@@ -24,10 +24,11 @@ is allocated only inside its own leaf test group machine.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/index.omg as index;
-use {compiler_source_to_psi}/mono.omg as mono;
-use {compiler_source_to_psi}/lower.omg as lower;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/driver/driver.omg as driver;
+use {compiler_source_to_psi}/pipeline/01_analyze/00_resolved-program-to-typed-program/type_decls.omg as tdecls;
+use {compiler_source_to_psi}/representations/prepared_program.omg as mono;
+use {compiler_source_to_psi}/pipeline/02_lower/00_prepared-program-to-lowered-psi/lower_driver.omg as lower;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check_cfg.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
 use project_loader.omg as loader;
@@ -45,7 +46,7 @@ machine compile_all_diag(
 ) -> u8 terminates? {
     |psi|::reset_psi_module(pm);
     |mono|::reset_mono(mono);
-    transition |index|::resolve_layouts(src, prog) {
+    transition |tdecls|::resolve_layouts(src, prog) {
         true -> walk(src, ts, prog, mono, ir, cs, pm, 1),
         _ -> 1
     }
@@ -150,7 +151,7 @@ machine find_machine_lit(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit
     requires i < 512 terminates? {
         let d: |arena|::Decl = prog.decls[i];
         transition d.kind == |arena|::DECL_MACHINE
-            && d.file_id == fid
+            && (d.file_id as u64) == fid
             && span_eq_lit(src, d.name_start, d.name_len, lit)
         {
             true -> i,
@@ -175,10 +176,10 @@ machine g1_direct_file_imports(
     // Positive 1: exact `samples/spec/packages/direct_file_imports` (`result()` -> 7, `main()` -> exit 0).
     let pos: [u8; 1217] = "language/core/numeric_conversion.omgm/value-cell.omgm/b.omgmain.omgpublic machine widen_u8_to_u32(value: u8) -> u32 { value as u32 }public data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric_conversion.omg as numeric; data Read = machine(value: |cell|::A) -> i32 reaches none; data Reader [copy] { read: Read; } data cell { case Stored; case Supplied; } machine select_read(cell: Reader, kind: cell) -> Read { transition kind { cell::Stored -> |cell|::read, cell::Supplied -> cell.read } } machine supplied(value: |cell|::A) -> i32 { 9 } machine result() -> i32 { let item: |b|::B = |b|::B { value: |cell|::A { value: 7 } }; let cell: Reader = Reader { read: supplied }; let stored: Read = select_read(cell, cell::Stored); let alternate: Read = select_read(cell, cell::Supplied); transition alternate(item.value) == 9 && |numeric|::widen_u8_to_u32(7u8) == 7 { true -> stored(item.value), false -> 0 } } machine main() crashes? Trap { transition result() == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
     |arena|::reset_program(prog);
-    let idx_ok: bool = |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_OMEGA, 0, 0, 36, 67, 65, ts, prog)
-        && |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 36, 16, 132, 82, ts, prog)
-        && |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 52, 7, 214, 65, ts, prog)
-        && |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 59, 8, 279, 938, ts, prog)
+    let idx_ok: bool = |driver|::scan_file_in_pkg(@pos[..], |arena|::PKG_OMEGA, 0, 0, 36, 67, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 36, 16, 132, 82, ts, prog)
+        && |driver|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 52, 7, 214, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 59, 8, 279, 938, ts, prog)
         && prog.file_count == 4;
     let cdiag: u8 = match idx_ok { true -> compile_all_diag(@pos[..], ts, prog, mono, ir, cs, @mutable pm), _ -> 11 };
     let cmp_ok: bool = idx_ok && cdiag == 0;
@@ -222,9 +223,9 @@ machine g1_direct_file_imports(
         // Positive 2: direct execution of supplied callable (`select_read(cell, cell::Supplied)`) -> returns 9.
         let sup: [u8; 762] = "m/value-cell.omgm/b.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/value-cell.omg as cell; use m/b.omg; data Read = machine(value: |cell|::A) -> i32 reaches none; data Reader [copy] { read: Read; } data cell { case Stored; case Supplied; } machine select_read(cell: Reader, kind: cell) -> Read { transition kind { cell::Stored -> |cell|::read, cell::Supplied -> cell.read } } machine supplied(value: |cell|::A) -> i32 { 9 } machine probe_supplied() -> i32 { let item: |b|::B = |b|::B { value: |cell|::A { value: 7 } }; let cell: Reader = Reader { read: supplied }; let alternate: Read = select_read(cell, cell::Supplied); alternate(item.value) }";
         |arena|::reset_program(prog);
-        let sup_ok: bool = |index|::scan_file_append(@sup[..], 0, 16, 31, 82, ts, prog)
-            && |index|::scan_file_append(@sup[..], 16, 7, 113, 65, ts, prog)
-            && |index|::scan_file_append(@sup[..], 23, 8, 178, 584, ts, prog)
+        let sup_ok: bool = |driver|::scan_file_append(@sup[..], 0, 16, 31, 82, ts, prog)
+            && |driver|::scan_file_append(@sup[..], 16, 7, 113, 65, ts, prog)
+            && |driver|::scan_file_append(@sup[..], 23, 8, 178, 584, ts, prog)
             && compile_all_machines_to_psi(@sup[..], ts, prog, mono, ir, cs, pm);
         let n_psup: [u8; 14] = "probe_supplied";
         let psup_did: u64 = find_machine_lit(@sup[..], prog, 3, @n_psup[..]);
@@ -238,16 +239,16 @@ machine g1_direct_file_imports(
         // Negative 1: file-local imports — `m/b.omg` imports `m/value-cell.omg as cell`, `main.omg` does not -> MUST FAIL.
         let neg_l: [u8; 253] = "m/value-cell.omgm/b.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/b.omg; machine main() -> i32 { |cell|::read(|cell|::A { value: 7 }) }";
         |arena|::reset_program(prog);
-        let ok_neg_l: bool = |index|::scan_file_append(@neg_l[..], 0, 16, 31, 82, ts, prog)
-            && |index|::scan_file_append(@neg_l[..], 16, 7, 113, 65, ts, prog)
-            && |index|::scan_file_append(@neg_l[..], 23, 8, 178, 75, ts, prog)
+        let ok_neg_l: bool = |driver|::scan_file_append(@neg_l[..], 0, 16, 31, 82, ts, prog)
+            && |driver|::scan_file_append(@neg_l[..], 16, 7, 113, 65, ts, prog)
+            && |driver|::scan_file_append(@neg_l[..], 23, 8, 178, 75, ts, prog)
             && !compile_all_machines_to_psi(@neg_l[..], ts, prog, mono, ir, cs, pm);
 
         // Negative 2: unqualified call to imported machine `read(...)` without `|cell|::` -> MUST FAIL.
         let neg_u: [u8; 190] = "m/value-cell.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; machine main() -> i32 { read(|cell|::A { value: 7 }) }";
         |arena|::reset_program(prog);
-        let ok_neg_u: bool = |index|::scan_file_append(@neg_u[..], 0, 16, 24, 82, ts, prog)
-            && |index|::scan_file_append(@neg_u[..], 16, 8, 106, 84, ts, prog)
+        let ok_neg_u: bool = |driver|::scan_file_append(@neg_u[..], 0, 16, 24, 82, ts, prog)
+            && |driver|::scan_file_append(@neg_u[..], 16, 8, 106, 84, ts, prog)
             && !compile_all_machines_to_psi(@neg_u[..], ts, prog, mono, ir, cs, pm);
 
         transition {
@@ -279,11 +280,11 @@ machine g2_visibility_and_direct_deps(
     |arena|::reset_program(prog);
     let pos_ok: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
         && |arena|::register_pkg_dep(prog, 1, 2, 3, 4, 3)
-        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 7, 10, 51, 50, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 17, 11, 101, 56, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], 1, 0, 28, 7, 157, 87, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], 2, 0, 35, 8, 244, 38, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 282, 140, ts, prog)
+        && |driver|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 7, 10, 51, 50, ts, prog)
+        && |driver|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 17, 11, 101, 56, ts, prog)
+        && |driver|::scan_file_in_pkg(@src[..], 1, 0, 28, 7, 157, 87, ts, prog)
+        && |driver|::scan_file_in_pkg(@src[..], 2, 0, 35, 8, 244, 38, ts, prog)
+        && |driver|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 282, 140, ts, prog)
         && compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
     let n_main: [u8; 4] = "main";
     let main_did: u64 = find_machine_lit(@src[..], prog, 5, @n_main[..]);
@@ -297,16 +298,16 @@ machine g2_visibility_and_direct_deps(
     // Negative 1: cross-package private call `|dep_api|::secret()` -> MUST FAIL.
     |arena|::reset_program(prog);
     let ok_neg_priv: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
-        && |index|::scan_file_in_pkg(@src[..], 1, 0, 28, 7, 157, 87, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 422, 75, ts, prog)
+        && |driver|::scan_file_in_pkg(@src[..], 1, 0, 28, 7, 157, 87, ts, prog)
+        && |driver|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 422, 75, ts, prog)
         && !compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
 
     // Negative 2: transitive dependency `{leaf}/leaf.omg` (only dep of `mid`, not `PKG_ROOT`) -> MUST FAIL.
     |arena|::reset_program(prog);
     let ok_neg_trans: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
         && |arena|::register_pkg_dep(prog, 1, 2, 3, 4, 3)
-        && |index|::scan_file_in_pkg(@src[..], 2, 0, 35, 8, 244, 38, ts, prog)
-        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 497, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(@src[..], 2, 0, 35, 8, 244, 38, ts, prog)
+        && |driver|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 497, 65, ts, prog)
         && !compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
 
     ok_p && ok_neg_priv && ok_neg_trans
@@ -332,9 +333,9 @@ machine g3_public_addresses_across_moves(
 
     // Baseline: private `helper` in `impl/v1.omg`, public `answer` in `a/api.omg`.
     |arena|::reset_program(prog);
-    let ok_a_idx: bool = |index|::scan_file_append(@src[..], 0, 11, 48, 30, ts, prog)
-        && |index|::scan_file_append(@src[..], 22, 9, 78, 66, ts, prog)
-        && |index|::scan_file_append(@src[..], 40, 8, 210, 56, ts, prog);
+    let ok_a_idx: bool = |driver|::scan_file_append(@src[..], 0, 11, 48, 30, ts, prog)
+        && |driver|::scan_file_append(@src[..], 22, 9, 78, 66, ts, prog)
+        && |driver|::scan_file_append(@src[..], 40, 8, 210, 56, ts, prog);
     let help_a: u64 = find_machine_lit(@src[..], prog, 1, @n_help[..]);
     let ans_a: u64 = find_machine_lit(@src[..], prog, 2, @n_ans[..]);
     let main_a: u64 = find_machine_lit(@src[..], prog, 3, @n_main[..]);
@@ -351,9 +352,9 @@ machine g3_public_addresses_across_moves(
 
     // Move private helper `impl/v1.omg` -> `impl/v2.omg`; `a/api.omg` stays -> same public address, unchanged caller runs!
     |arena|::reset_program(prog);
-    let ok_b_idx: bool = |index|::scan_file_append(@src[..], 11, 11, 48, 30, ts, prog)
-        && |index|::scan_file_append(@src[..], 22, 9, 144, 66, ts, prog)
-        && |index|::scan_file_append(@src[..], 40, 8, 210, 56, ts, prog);
+    let ok_b_idx: bool = |driver|::scan_file_append(@src[..], 11, 11, 48, 30, ts, prog)
+        && |driver|::scan_file_append(@src[..], 22, 9, 144, 66, ts, prog)
+        && |driver|::scan_file_append(@src[..], 40, 8, 210, 56, ts, prog);
     let ans_b: u64 = find_machine_lit(@src[..], prog, 2, @n_ans[..]);
     let main_b: u64 = find_machine_lit(@src[..], prog, 3, @n_main[..]);
     let addr_ans_b: u64 = |arena|::public_decl_address(@src[..], prog, ans_b);
@@ -368,9 +369,9 @@ machine g3_public_addresses_across_moves(
 
     // Move public declaration `a/api.omg` -> `b/api.omg` -> public address changes, old caller fails!
     |arena|::reset_program(prog);
-    let ok_c_idx: bool = |index|::scan_file_append(@src[..], 11, 11, 48, 30, ts, prog)
-        && |index|::scan_file_append(@src[..], 31, 9, 144, 66, ts, prog)
-        && |index|::scan_file_append(@src[..], 40, 8, 210, 56, ts, prog);
+    let ok_c_idx: bool = |driver|::scan_file_append(@src[..], 11, 11, 48, 30, ts, prog)
+        && |driver|::scan_file_append(@src[..], 31, 9, 144, 66, ts, prog)
+        && |driver|::scan_file_append(@src[..], 40, 8, 210, 56, ts, prog);
     let ans_c: u64 = find_machine_lit(@src[..], prog, 2, @n_ans[..]);
     let addr_ans_c: u64 = |arena|::public_decl_address(@src[..], prog, ans_c);
     let ok_c: bool = ok_c_idx && addr_ans_c != 0 && addr_ans_c != addr_ans_a
@@ -396,10 +397,10 @@ machine g4_generated_file_imports(
 
     // Positive: handwritten `base.omg` + generated `gen/val-calc.omg` + generated `parser.omg` + handwritten `main.omg` -> 17 + 15 = 32.
     |arena|::reset_program(prog);
-    let idx_ok: bool = |index|::scan_file_append(@src[..], 0, 8, 75, 61, ts, prog)
-        && |index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 8, 16, 136, 91, ts, prog)
-        && |index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 24, 10, 227, 104, ts, prog)
-        && |index|::scan_file_append(@src[..], 34, 8, 331, 106, ts, prog)
+    let idx_ok: bool = |driver|::scan_file_append(@src[..], 0, 8, 75, 61, ts, prog)
+        && |driver|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 8, 16, 136, 91, ts, prog)
+        && |driver|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 24, 10, 227, 104, ts, prog)
+        && |driver|::scan_file_append(@src[..], 34, 8, 331, 106, ts, prog)
         && prog.file_count == 4
         && prog.mods.file_is_gen[1] == 0
         && prog.mods.file_is_gen[2] == 1
@@ -417,19 +418,19 @@ machine g4_generated_file_imports(
 
     // Negative 1: generated file colliding with existing `base.omg` -> CHK_IMPORT_FILE_COLLISION.
     |arena|::reset_program(prog);
-    let ok_coll: bool = |index|::scan_file_append(@src[..], 0, 8, 75, 61, ts, prog)
-        && !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 0, 8, 75, 61, ts, prog)
+    let ok_coll: bool = |driver|::scan_file_append(@src[..], 0, 8, 75, 61, ts, prog)
+        && !|driver|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 0, 8, 75, 61, ts, prog)
         && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_FILE_COLLISION;
 
     // Negative 2: invalid generated filenames (`../escape.omg`, `gen\bad.omg`, `gen/noext`) -> CHK_IMPORT_INVALID_PATH.
     |arena|::reset_program(prog);
-    let ok_b1: bool = !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 42, 13, 75, 61, ts, prog)
+    let ok_b1: bool = !|driver|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 42, 13, 75, 61, ts, prog)
         && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH;
     |arena|::reset_program(prog);
-    let ok_b2: bool = !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 55, 11, 75, 61, ts, prog)
+    let ok_b2: bool = !|driver|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 55, 11, 75, 61, ts, prog)
         && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH;
     |arena|::reset_program(prog);
-    let ok_b3: bool = !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 66, 9, 75, 61, ts, prog)
+    let ok_b3: bool = !|driver|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 66, 9, 75, 61, ts, prog)
         && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH;
 
     ok_pos && ok_coll && ok_b1 && ok_b2 && ok_b3
@@ -624,7 +625,7 @@ machine g5_mono_array_field(
     mutable buf: |psi|::PsiBuffer;
     mutable st: |psi|::PsiExecState;
     let src: @[u8] = "data Box<T> [copy] { pad: T; arr: [u64; 4]; tail: T; } machine main() -> u64 { let xs: [u64; 4] = [1, 2, 77, 4]; let b: Box<u64> = Box { pad: 10, arr: xs, tail: 20 }; let a: [u64; 4] = b.arr; transition b.pad == 10 && a[0] == 1 && a[2] == 77 && a[3] == 4 && b.tail == 20 { true -> 42, _ -> 0 } }";
-    let ok_prep: bool = |index|::scan_file(src, ts, prog)
+    let ok_prep: bool = |driver|::scan_and_analyze_source(src, ts, prog)
         && compile_all_diag(src, ts, prog, mono, ir, cs, @mutable pm) == 0;
     pm.entry_machine_id = 2;
     let res: |psi|::PsiExecResult = match ok_prep

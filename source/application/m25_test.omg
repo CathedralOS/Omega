@@ -5,15 +5,17 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check_cfg.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_source_to_psi}/psi_opt.omg as popt;
+use {compiler_source_to_psi}/representations/checked_psi.omg as cpsi;
+use {compiler_source_to_psi}/driver/driver.omg as driver;
 use {omega_interpreter}/psi_wire.omg as psi;
-use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/pe64.omg as pe64;
-use {compiler_psi_to_native}/elf64.omg as elf64;
-use {compiler_psi_to_native}/macho64_arm64.omg as macho;
-use {compiler_psi_to_native}/obj_verify.omg as ov;
+use {compiler_psi_to_native}/representations/machine_program.omg as mp;
+use {compiler_psi_to_native}/representations/verified_image.omg as vimg;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/image_pe64.omg as pe64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/image_elf64.omg as elf64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/image_macho64.omg as macho;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/obj_verify.omg as ov;
 use cli.omg as cli;
 use diagnostics.omg as diag;
 
@@ -108,10 +110,10 @@ machine build_opt_sample_ir(prog: @mutable |arena|::ProgramArena, ir: @mutable |
 
 machine test_g1_all_six_psi_passes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     build_opt_sample_ir(prog, ir);
-    let st: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
+    let st: |cpsi|::PsiOptStats = |driver|::run_psi_opt_pipeline(prog, ir, cs, |cpsi|::OPT_ALL_CORE, false);
     st.ok
         && st.err_code == |cst|::CHK_OK
-        && st.passes_run == |popt|::OPT_ALL_CORE
+        && st.passes_run == |cpsi|::OPT_ALL_CORE
         && st.cfg_cleaned >= 2
         && st.sccp_folded >= 1
         && st.copies_propagated >= 1
@@ -127,16 +129,16 @@ machine test_g2_unsupported_and_recheck_defect(prog: @mutable |arena|::ProgramAr
     build_opt_sample_ir(prog, ir);
 
     // Negative twin 1: StateSpecialization refused
-    let s1: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_STATE_SPECIALIZATION, false);
+    let s1: |cpsi|::PsiOptStats = |driver|::run_psi_opt_pipeline(prog, ir, cs, |cpsi|::OPT_STATE_SPECIALIZATION, false);
     // Negative twin 2: RepresentationSpecialization refused
-    let s2: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_REPR_SPECIALIZATION, false);
+    let s2: |cpsi|::PsiOptStats = |driver|::run_psi_opt_pipeline(prog, ir, cs, |cpsi|::OPT_REPR_SPECIALIZATION, false);
     // Negative twin 3: LoopInvariantScalarMotion refused
-    let s3: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_LICM, false);
+    let s3: |cpsi|::PsiOptStats = |driver|::run_psi_opt_pipeline(prog, ir, cs, |cpsi|::OPT_LICM, false);
 
     // Positive run then inject a post-opt defect (corrupt opcode to invalid 250) and verify recheck catches CHK_OPT_DEFECT:
-    let s_ok: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
+    let s_ok: |cpsi|::PsiOptStats = |driver|::run_psi_opt_pipeline(prog, ir, cs, |cpsi|::OPT_ALL_CORE, false);
     ir.insts[1].op = 250;
-    let rc_bad: u8 = |popt|::recheck_opt_ir(prog, ir, cs);
+    let rc_bad: u8 = |driver|::recheck_opt_ir(prog, ir, cs);
 
     !s1.ok && s1.err_code == |cst|::CHK_OPT_UNSUPPORTED
         && !s2.ok && s2.err_code == |cst|::CHK_OPT_UNSUPPORTED
@@ -155,11 +157,11 @@ machine test_g3_identity_rollback_preopt_and_proof_protect(prog: @mutable |arena
     ir.erased_mode = 0;
 
     // 1. Empty selection (mask = 0): literal identity
-    let s_empty: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, 0, false);
+    let s_empty: |cpsi|::PsiOptStats = |driver|::run_psi_opt_pipeline(prog, ir, cs, 0, false);
     let id_ok: bool = s_empty.ok && s_empty.passes_run == 0 && !s_empty.rolled_back && ir.insts[12].op == orig_br_op;
 
     // 2. --disable-optimization rollback: literal identity + rolled_back == true + PreOptHistory retained
-    let s_dis: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, true);
+    let s_dis: |cpsi|::PsiOptStats = |driver|::run_psi_opt_pipeline(prog, ir, cs, |cpsi|::OPT_ALL_CORE, true);
     let rb_ok: bool = s_dis.ok && s_dis.passes_run == 0 && s_dis.rolled_back
         && ir.insts[12].op == orig_br_op
         && prog.preopt.dirty == 1
@@ -168,7 +170,7 @@ machine test_g3_identity_rollback_preopt_and_proof_protect(prog: @mutable |arena
 
     // 3. Protected proof instruction (INST_ERASED) survives DeadPureScalarElimination:
     ir.inst_flags[10] = |fir|::INST_ERASED; // protect v9 (const 99) as proof-only!
-    let s_prot: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_DEAD_PURE, false);
+    let s_prot: |cpsi|::PsiOptStats = |driver|::run_psi_opt_pipeline(prog, ir, cs, |cpsi|::OPT_DEAD_PURE, false);
     let prot_ok: bool = s_prot.ok && ir.insts[10].op == |fir|::OP_CONST_INT;
 
     id_ok && rb_ok && prot_ok && named_layout_rollbacks()
@@ -178,10 +180,10 @@ machine test_g3_identity_rollback_preopt_and_proof_protect(prog: @mutable |arena
 machine named_layout_rollbacks() -> bool terminates? {
     let thread: [u8; 23] = "X86ThreadDirectBranches";
     let elide: [u8; 24] = "X86ElideFallthroughJumps";
-    let first: u64 = |popt|::psi_opt_pass_bit(@thread[..]);
-    let second: u64 = |popt|::psi_opt_pass_bit(@elide[..]);
+    let first: u64 = |cpsi|::psi_opt_pass_bit(@thread[..]);
+    let second: u64 = |cpsi|::psi_opt_pass_bit(@elide[..]);
     first == (1u64 << 58) && second == (1u64 << 59)
-        && ((first | second) & |popt|::OPT_ALL_MASK) == (first | second)
+        && ((first | second) & |cpsi|::OPT_ALL_MASK) == (first | second)
 }
 
 // --- G4: Lock-Order Acyclic Total Order, Self-Loop (184) & Multi-Worker Cycle (185) ---
@@ -598,9 +600,9 @@ machine test_g9_interpreted_build_eval_neg(ts: @mutable |lex|::TokenStream, prog
 // --- G10: Published PE64 Object Verification & Tamper Negative Twins ---
 
 machine test_g10_pe64_verify() -> bool terminates? {
-    mutable out: |emit|::OutputBuffer;
-    mutable img: |pe64|::Pe64Image;
-    |emit|::reset_output(@mutable out);
+    mutable out: |mp|::OutputBuffer;
+    mutable img: |vimg|::Pe64Image;
+    |mp|::reset_output(@mutable out);
     // Minimal valid x86-64 machine: `mov eax, 42; ret`
     out.bytes[0] = 184; out.bytes[1] = 42; out.bytes[2] = 0; out.bytes[3] = 0; out.bytes[4] = 0;
     out.bytes[5] = 195;
@@ -609,29 +611,29 @@ machine test_g10_pe64_verify() -> bool terminates? {
     out.decl_offsets[1] = 0;
     out.ok = true;
     let built: bool = |pe64|::emit_pe64(@out, 1, @mutable img);
-    let pos: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@img.bytes[..], img.len);
+    let pos: |vimg|::ObjVerifyResult = |ov|::verify_pe64_image(@img.bytes[..], img.len);
 
     // Negative twin 1: W^X tamper on `.text` (set IMAGE_SCN_MEM_WRITE bit 0x80 at offset 431) -> CHK_OBJ_WX_VIOLATION (194)
     let saved_431: u8 = img.bytes[431];
     img.bytes[431] = saved_431 | 128;
-    let neg_wx: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@img.bytes[..], img.len);
+    let neg_wx: |vimg|::ObjVerifyResult = |ov|::verify_pe64_image(@img.bytes[..], img.len);
     img.bytes[431] = saved_431;
 
     // Negative twin 2: Section overlap (set `.idata` vaddr = 0x1000 = `.text` vaddr at offset 444..447) -> CHK_OBJ_SECTION_OVERLAP (193)
     let s444: u8 = img.bytes[444]; let s445: u8 = img.bytes[445]; let s446: u8 = img.bytes[446];
     img.bytes[444] = 0; img.bytes[445] = 16; img.bytes[446] = 0;
-    let neg_ov: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@img.bytes[..], img.len);
+    let neg_ov: |vimg|::ObjVerifyResult = |ov|::verify_pe64_image(@img.bytes[..], img.len);
     img.bytes[444] = s444; img.bytes[445] = s445; img.bytes[446] = s446;
 
     // Negative twin 3: Bad entry RVA (point AddressOfEntryPoint at 0x11000 = non-exec `.idata`) -> CHK_OBJ_ENTRY_OR_RELOC (195)
     let s169: u8 = img.bytes[169]; let s170: u8 = img.bytes[170];
     img.bytes[169] = 16; img.bytes[170] = 1;
-    let neg_ent: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@img.bytes[..], img.len);
+    let neg_ent: |vimg|::ObjVerifyResult = |ov|::verify_pe64_image(@img.bytes[..], img.len);
     img.bytes[169] = s169; img.bytes[170] = s170;
 
     // Negative twin 4: Bad DOS magic -> CHK_OBJ_HEADER (192)
     img.bytes[0] = 0;
-    let neg_hdr: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@img.bytes[..], img.len);
+    let neg_hdr: |vimg|::ObjVerifyResult = |ov|::verify_pe64_image(@img.bytes[..], img.len);
 
     built
         && pos.ok && pos.machine_arch == 34404 && pos.section_count == 3 && pos.entry_addr == 4096
@@ -644,9 +646,9 @@ machine test_g10_pe64_verify() -> bool terminates? {
 // --- G11: Published ELF64 Object Verification & Tamper Negative Twins ---
 
 machine test_g11_elf64_verify() -> bool terminates? {
-    mutable out: |emit|::OutputBuffer;
-    mutable img: |elf64|::Elf64Image;
-    |emit|::reset_output(@mutable out);
+    mutable out: |mp|::OutputBuffer;
+    mutable img: |vimg|::Elf64Image;
+    |mp|::reset_output(@mutable out);
     out.bytes[0] = 184; out.bytes[1] = 42; out.bytes[2] = 0; out.bytes[3] = 0; out.bytes[4] = 0;
     out.bytes[5] = 195;
     out.len = 6;
@@ -654,37 +656,37 @@ machine test_g11_elf64_verify() -> bool terminates? {
     out.decl_offsets[1] = 0;
     out.ok = true;
     let built: bool = |elf64|::emit_elf64(@out, 1, @mutable img);
-    let pos: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@img.bytes[..], img.len);
+    let pos: |vimg|::ObjVerifyResult = |ov|::verify_elf64_image(@img.bytes[..], img.len);
 
     // Negative twin 1: W^X tamper (`p_flags` at 68 = PF_R|PF_W|PF_X = 7) -> CHK_OBJ_WX_VIOLATION (194)
     let s68: u8 = img.bytes[68];
     img.bytes[68] = 7;
-    let neg_wx: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@img.bytes[..], img.len);
+    let neg_wx: |vimg|::ObjVerifyResult = |ov|::verify_elf64_image(@img.bytes[..], img.len);
     img.bytes[68] = s68;
 
     // Negative twin 2: Bad `E8 rel32` call target in `_start` stub (at 0x78 = 120, overwrite rel32 to 0x00100000) -> CHK_OBJ_ENTRY_OR_RELOC (195)
     let s123: u8 = img.bytes[123];
     img.bytes[123] = 16;
-    let neg_rel: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@img.bytes[..], img.len);
+    let neg_rel: |vimg|::ObjVerifyResult = |ov|::verify_elf64_image(@img.bytes[..], img.len);
     img.bytes[123] = s123;
 
     // Negative twin 3: `p_filesz > p_memsz` (zero `p_memsz` at offset 104) -> CHK_OBJ_SECTION_OVERLAP (193)
     let s104: u8 = img.bytes[104];
     img.bytes[104] = 0;
-    let neg_sz: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@img.bytes[..], img.len);
+    let neg_sz: |vimg|::ObjVerifyResult = |ov|::verify_elf64_image(@img.bytes[..], img.len);
     img.bytes[104] = s104;
 
     // Negative twin 4: Bad ELF magic -> CHK_OBJ_HEADER (192)
     img.bytes[0] = 0;
-    let neg_hdr: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@img.bytes[..], img.len);
+    let neg_hdr: |vimg|::ObjVerifyResult = |ov|::verify_elf64_image(@img.bytes[..], img.len);
 
     // Negative twins 5-7: Static ELF64 publication must refuse unresolved
     // Windows DLL import and IAT relocations (whether flagged or only in fixups[]).
-    mutable neg_img: |elf64|::Elf64Image;
-    out.fixups[0] = |emit|::Fixup {
-        kind: |emit|::FIXUP_DLL_IMPORT,
+    mutable neg_img: |vimg|::Elf64Image;
+    out.fixups[0] = |mp|::Fixup {
+        kind: |mp|::FIXUP_DLL_IMPORT,
         patch_pos: 0,
-        target_id: |emit|::WIN32_IMP_GET_CMDLINE_W,
+        target_id: |mp|::WIN32_IMP_GET_CMDLINE_W,
     };
     out.fixup_count = 1;
     out.has_dll_import = 1;
@@ -695,8 +697,8 @@ machine test_g11_elf64_verify() -> bool terminates? {
     out.dll_imp_mask = 0;
     let neg_dll_unflagged: bool = !|elf64|::emit_elf64(@out, 1, @mutable neg_img) && !neg_img.ok;
 
-    out.fixups[0] = |emit|::Fixup {
-        kind: |emit|::FIXUP_IAT_EXIT_PROCESS,
+    out.fixups[0] = |mp|::Fixup {
+        kind: |mp|::FIXUP_IAT_EXIT_PROCESS,
         patch_pos: 0,
         target_id: 0,
     };
@@ -715,9 +717,9 @@ machine test_g11_elf64_verify() -> bool terminates? {
 // --- G12: Published Mach-O ARM64 Verification, Tamper Twins & M25 Diagnostic Messages ---
 
 machine test_g12_macho64_and_diags() -> bool terminates? {
-    mutable out: |emit|::OutputBuffer;
-    mutable img: |macho|::MachO64Arm64Image;
-    |emit|::reset_output(@mutable out);
+    mutable out: |mp|::OutputBuffer;
+    mutable img: |vimg|::MachO64Arm64Image;
+    |mp|::reset_output(@mutable out);
     // Minimal AArch64 `mov w0, #42; ret` (8 bytes LE)
     out.bytes[0] = 64; out.bytes[1] = 5; out.bytes[2] = 128; out.bytes[3] = 82;
     out.bytes[4] = 192; out.bytes[5] = 3; out.bytes[6] = 95; out.bytes[7] = 214;
@@ -726,23 +728,23 @@ machine test_g12_macho64_and_diags() -> bool terminates? {
     out.decl_offsets[1] = 0;
     out.ok = true;
     let built: bool = |macho|::emit_macho64_arm64(@out, 1, @mutable img);
-    let pos: |ov|::ObjVerifyResult = |ov|::verify_macho64_image(@img.bytes[..], img.len);
+    let pos: |vimg|::ObjVerifyResult = |ov|::verify_macho64_image(@img.bytes[..], img.len);
 
     // Negative twin 1: W^X tamper on `__TEXT` `initprot` at offset 164 (set 7 = R|W|X) -> CHK_OBJ_WX_VIOLATION (194)
     let s164: u8 = img.bytes[164];
     img.bytes[164] = 7;
-    let neg_wx: |ov|::ObjVerifyResult = |ov|::verify_macho64_image(@img.bytes[..], img.len);
+    let neg_wx: |vimg|::ObjVerifyResult = |ov|::verify_macho64_image(@img.bytes[..], img.len);
     img.bytes[164] = s164;
 
     // Negative twin 2: Tamper `CS_SuperBlob` magic at 0x10000 (65536) -> CHK_OBJ_ENTRY_OR_RELOC (195)
     let s65536: u8 = img.bytes[65536];
     img.bytes[65536] = 0;
-    let neg_sig: |ov|::ObjVerifyResult = |ov|::verify_macho64_image(@img.bytes[..], img.len);
+    let neg_sig: |vimg|::ObjVerifyResult = |ov|::verify_macho64_image(@img.bytes[..], img.len);
     img.bytes[65536] = s65536;
 
     // Negative twin 3: Bad Mach-O header magic -> CHK_OBJ_HEADER (192)
     img.bytes[0] = 0;
-    let neg_hdr: |ov|::ObjVerifyResult = |ov|::verify_macho64_image(@img.bytes[..], img.len);
+    let neg_hdr: |vimg|::ObjVerifyResult = |ov|::verify_macho64_image(@img.bytes[..], img.len);
 
     // Verify diagnostics.omg covers 182..=195 with non-empty distinct messages:
     let m182: @[u8] = |diag|::chk_message(|cst|::CHK_OPT_UNSUPPORTED);

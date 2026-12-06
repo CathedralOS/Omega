@@ -546,13 +546,13 @@ public machine sat_add_u64(a: u64, b: u64) -> u64 terminates? {
 
 public machine pipeline_stats_record_ir(
     st: @mutable PipelineStats,
-    blocks: u64,
+    blk_count: u64,
     ops: u64,
     checked: bool,
     optimized: bool
 ) terminates? {
     st.bodies_lowered = sat_add_u64(st.bodies_lowered, 1);
-    st.psi_blocks_count = sat_add_u64(st.psi_blocks_count, blocks);
+    st.psi_blocks_count = sat_add_u64(st.psi_blocks_count, blk_count);
     st.psi_ops_count = sat_add_u64(st.psi_ops_count, ops);
     match checked {
         true -> { st.bodies_checked = sat_add_u64(st.bodies_checked, 1); },

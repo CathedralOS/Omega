@@ -1,0 +1,586 @@
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Canonical register-allocated machine representation, output buffer/view,
+unwind/line-map tables, and fixed-frame correspondence records for `02_allocate`
+and `03_emit` (`source/subsystems/compiler/psi-to-native/representations/`).
+
+Extracting `RegAllocPlan`, `OutputBuffer`, `Fixup`, `UnwindTable`,
+`LineMapTable`, `LineCursor`, and slab-backed `OutputView` / `UnwindView`
+wrappers here breaks the legacy `emit_arm64`/`elf64`/`macho64`/`pe64` -> `emit.omg`
+monolith dependency while preserving exact field layouts for seamless M3
+stage migration.
+
+Heavy structs (`OutputBuffer`, `RegAllocPlan`, `UnwindTable`, `LineMapTable`,
+`MachineProgram`) must always be passed by `@` or `@mutable` reference (never by
+value) to respect the 1 MiB Windows stack limit.
+*/
+
+/*
+Scope Boundary
+
+Owns ONLY `RegAllocPlan`, `OutputBuffer`, `Fixup`, `MachineOutputView`,
+`UnwindTable`, `UnwindFnEntry`, `UnwindView`, `LineMapTable`, `LineCursor`,
+`FrameReplayRecord`, `FixedFrameCorrespondence`, `MachineProgram`, and their
+fail-closed reset/append/view helpers. Performs no instruction encoding, register
+allocation passes, container header emission, or host OS syscalls.
+*/
+
+use representations/target_program.omg as tgt;
+use {compiler_foundation}/arena_slab.omg as slab;
+use {compiler_foundation}/check_state.omg as chk;
+
+// --- Register Allocation Constants & Plan (`regalloc.omg`) ---
+
+public const REG_NONE: u8 = 255;
+
+public const ARCH_X64_WIN: u8  = 1;
+public const ARCH_X64_SYSV: u8 = 2;
+public const ARCH_A64: u8      = 3;
+
+// Val flags (`val_flags[1024]`):
+public const VF_FUSED_CMP: u8  = 1;
+public const VF_CONST_IMM: u8  = 2;
+public const VF_FOLDED_ALL: u8 = 4;
+public const VF_FLOAT: u8      = 8;
+
+// Place flags (`place_flags[128]`):
+public const PF_ADDR_TAKEN: u8 = 1;
+public const PF_FLOAT: u8      = 2;
+public const PF_PARAM: u8      = 4;
+public const PF_WRITTEN: u8    = 8;
+
+public data RegAllocPlan {
+    val_reg: [u8; 1024];
+    val_flags: [u8; 1024];
+    val_def: [u16; 1024];
+    val_last_use: [u16; 1024];
+    val_use_count: [u16; 1024];
+    fold_uses: [u16; 1024];
+    place_reg: [u8; 128];
+    place_flags: [u8; 128];
+    place_first_use: [u16; 128];
+    place_last_use: [u16; 128];
+    block_start: [u16; 512];
+    block_end: [u16; 512];
+    backedge_src: [u16; 8];
+    backedge_dst: [u16; 8];
+    param_places: [u8; 8];
+    call_pos: [u16; 16];
+    callee_saved_mask: u32;
+    clobber_mask: u32;
+    callee_saved_count: u8;
+    backedge_count: u8;
+    call_count: u8;
+    param_count: u8;
+    has_call: u8;
+    has_self_tail: u8;
+    has_stack_place: u8;
+    has_spilled_val: u8;
+    has_stack_param: u8;
+    has_special_frame: u8;
+    is_leaf_frameless: u8;
+    arch: u8;
+    self_sret: u8;
+    sret_reg: u8;
+    frame_bytes: u32;
+}
+
+// --- Output Buffer, Fixups & Win32 Import IDs (`emit.omg` & `emit_arm64.omg`) ---
+
+public const MAX_OUT_BYTES: u64  = 65536;
+public const MAX_FIXUPS: u64     = 2048;
+public const OUT_BUF_CAP: u64    = 65536;
+public const OUT_MAX_FIXUPS: u64 = 2048;
+
+public const FIXUP_BLOCK: u8            = 1; // Intra-machine jump to BlockId
+public const FIXUP_CALL: u8             = 2; // Inter-machine call to DeclId
+public const FIXUP_IAT_EXIT_PROCESS: u8 = 3; // Win64 PE64 IAT ExitProcess call rel32
+public const FIXUP_DLL_IMPORT: u8       = 4; // Win64 multi-DLL PeLinkSpec import call rel32
+public const FIXUP_A64_B26: u8          = 4; // Intra-machine A64 `b` to BlockId
+public const FIXUP_A64_BL26: u8         = 5; // Inter-machine A64 `bl` to DeclId
+public const FIXUP_A64_B19: u8          = 6; // Intra-machine A64 `b.cond`/`cbz`/`cbnz` to BlockId
+
+public const WIN32_IMP_EXIT_PROCESS: u32             = 0;
+public const WIN32_IMP_GET_STD_HANDLE: u32           = 1;
+public const WIN32_IMP_CREATE_FILE_W: u32            = 2;
+public const WIN32_IMP_READ_FILE: u32                = 3;
+public const WIN32_IMP_WRITE_FILE: u32               = 4;
+public const WIN32_IMP_CLOSE_HANDLE: u32             = 5;
+public const WIN32_IMP_GET_CMDLINE_A: u32            = 6;
+public const WIN32_IMP_LSTRCPYN_A: u32               = 7;
+public const WIN32_IMP_VIRTUAL_ALLOC: u32            = 8;
+public const WIN32_IMP_UCRT_WRITE: u32               = 9;
+public const WIN32_IMP_UCRT_SETMODE: u32             = 10;
+public const WIN32_IMP_CREATE_FILE_A: u32            = 11;
+public const WIN32_IMP_CREATE_THREAD: u32            = 12;
+public const WIN32_IMP_WAIT_FOR_SINGLE_OBJ: u32      = 13;
+public const WIN32_IMP_GET_SYSTEM_INFO: u32          = 14;
+public const WIN32_IMP_WAIT_ON_ADDRESS: u32          = 15;
+public const WIN32_IMP_WAKE_BY_ADDR_SINGLE: u32      = 16;
+public const WIN32_IMP_WAKE_BY_ADDR_ALL: u32         = 17;
+public const WIN32_IMP_GET_CURRENT_PROCESS: u32      = 18;
+public const WIN32_IMP_DUPLICATE_HANDLE: u32         = 19;
+public const WIN32_IMP_GET_LAST_ERROR: u32           = 20;
+public const WIN32_IMP_SET_LAST_ERROR: u32           = 21;
+public const WIN32_IMP_GET_FILE_SIZE_EX: u32         = 22;
+public const WIN32_IMP_GET_CMDLINE_W: u32            = 23;
+public const WIN32_IMP_VIRTUAL_FREE: u32             = 24;
+public const WIN32_IMP_GET_LOGICAL_PROC_INFO_EX: u32 = 25;
+public const WIN32_IMP_MSVCRT_WRITE: u32             = 26;
+public const WIN32_IMP_MSVCRT_READ: u32              = 27;
+public const WIN32_IMP_MSVCRT_SETMODE: u32           = 28;
+public const WIN32_IMP_NT_QUERY_INFO_FILE: u32       = 29;
+public const WIN32_IMP_RTL_NTSTATUS_TO_DOS_ERR: u32  = 30;
+public const WIN32_IMP_DELETE_FILE_A: u32            = 31;
+public const WIN32_IMP_MOVE_FILE_EX_A: u32           = 32;
+public const WIN32_IMP_COUNT: u64                    = 33;
+
+public data Fixup [copy] {
+    kind: u8;
+    patch_pos: u32;
+    target_id: u32;
+}
+
+public data OutputBuffer {
+    bytes: [u8; 65536];
+    len: u64;
+    block_offsets: [u64; 512];
+    decl_offsets: [u64; 512];
+    decl_emitted: [u8; 512];
+    dirty_decl_max: u64;
+    fixups: [Fixup; 2048];
+    fixup_count: u64;
+    has_iat_fixup: u8;
+    has_dll_import: u8;
+    dll_imp_mask: u64;
+    ok: bool;
+}
+
+public machine reset_output(out: @mutable OutputBuffer) terminates? {
+    let lim: u64 = out.dirty_decl_max;
+    out.len = 0;
+    out.fixup_count = 0;
+    out.has_iat_fixup = 0;
+    out.has_dll_import = 0;
+    out.dll_imp_mask = 0;
+    out.dirty_decl_max = 0;
+    out.ok = false;
+    clear_decls(out, 0, lim);
+
+    machine clear_decls(out: @mutable OutputBuffer, i: u64, lim: u64) terminates? {
+        transition lim > 0 && i <= lim && i < 512 {
+            true -> do_c(out, i, lim),
+            _ -> {}
+        }
+    }
+    machine do_c(out: @mutable OutputBuffer, i: u64, lim: u64)
+    requires i < 512 terminates? {
+        out.decl_offsets[i] = 0;
+        out.decl_emitted[i] = 0;
+        transition { _ -> clear_decls(out, i + 1, lim) }
+    }
+}
+
+// Slab/file-backed OutputView wrapper for >64 KiB code & >512 decls streaming emission.
+public data MachineOutputView [copy] {
+    view: |slab|::OutputView;
+    target: u8;
+    arch: u8;
+    has_iat_fixup: u8;
+    has_dll_import: u8;
+    dll_imp_mask: u64;
+    decl_count: u32;
+    dirty_decl_max: u32;
+}
+
+public machine machine_output_view_init(
+    target: u8,
+    mode: u8,
+    cap: u64,
+    fixup_cap: u64,
+    extent_id: u32
+) -> MachineOutputView terminates? {
+    MachineOutputView {
+        view: |slab|::out_view_init(mode, cap, fixup_cap, extent_id),
+        target: target,
+        arch: |tgt|::target_arch(target),
+        has_iat_fixup: 0,
+        has_dll_import: 0,
+        dll_imp_mask: 0,
+        decl_count: 0,
+        dirty_decl_max: 0
+    }
+}
+
+// --- Unwind & LineMap Metadata (512-entry Fast Path + >512 Slab/View UnwindView) ---
+
+public const MAX_UNWIND_FNS: u64 = 512;
+public const MAX_LINE_ROWS: u64  = 2048;
+
+public const FRAME_REG_NONE: u8    = 0;
+public const FRAME_REG_X64_RBP: u8 = 5;
+public const FRAME_REG_A64_FP: u8  = 29;
+
+public const ARCH_DWARF_X64: u8 = 1;
+public const ARCH_DWARF_A64: u8 = 2;
+
+public data UnwindFnEntry [copy] {
+    decl_id: u32;
+    code_start: u32;
+    code_len: u32;
+    prologue_size: u16;
+    frame_reg: u8;
+    is_leaf: u8;
+    stack_alloc_bytes: u32;
+    saved_gpr_mask: u32;
+}
+
+// Slab/slice-backed unwind table descriptor lifted beyond 512 functions.
+public data UnwindView [copy] {
+    mode: u8;
+    count: u64;
+    cap: u64;
+    growth_count: u32;
+    extent_id: u32;
+    err_code: u8;
+    ok: bool;
+}
+
+public machine unwind_view_init(mode: u8, cap: u64, extent_id: u32) -> UnwindView terminates? {
+    transition cap > 0 {
+        true -> UnwindView {
+            mode: mode,
+            count: 0,
+            cap: cap,
+            growth_count: 0,
+            extent_id: extent_id,
+            err_code: |slab|::SLAB_ERR_NONE,
+            ok: true
+        },
+        _ -> UnwindView {
+            mode: mode,
+            count: 0,
+            cap: 0,
+            growth_count: 0,
+            extent_id: 0,
+            err_code: |slab|::SLAB_ERR_CAPACITY,
+            ok: false
+        }
+    }
+}
+
+public machine unwind_view_push(
+    view: @mutable UnwindView,
+    entries: @mutable [UnwindFnEntry],
+    entry: UnwindFnEntry
+) -> bool terminates? {
+    let idx: u64 = view.count;
+    transition view.ok && entry.code_len > 0 && idx < view.cap && idx < entries.length {
+        true -> do_push(view, entries, idx, entry),
+        _ -> fail_push(view)
+    }
+    machine do_push(
+        view: @mutable UnwindView,
+        entries: @mutable [UnwindFnEntry],
+        idx: u64,
+        entry: UnwindFnEntry
+    ) -> bool
+    requires idx < entries.length terminates? {
+        entries[idx] = entry;
+        view.count = idx + 1;
+        true
+    }
+    machine fail_push(view: @mutable UnwindView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = |slab|::SLAB_ERR_CAPACITY;
+        false
+    }
+}
+
+public machine unwind_view_get(
+    view: @UnwindView,
+    entries: @[UnwindFnEntry],
+    idx: u64
+) -> UnwindFnEntry terminates? {
+    transition view.ok && idx < view.count && idx < entries.length {
+        true -> rd(entries, idx),
+        _ -> UnwindFnEntry {
+            decl_id: 0,
+            code_start: 0,
+            code_len: 0,
+            prologue_size: 0,
+            frame_reg: 0,
+            is_leaf: 0,
+            stack_alloc_bytes: 0,
+            saved_gpr_mask: 0
+        }
+    }
+    machine rd(entries: @[UnwindFnEntry], idx: u64) -> UnwindFnEntry
+    requires idx < entries.length terminates? {
+        entries[idx]
+    }
+}
+
+public machine unwind_view_grow_copy(
+    view: @mutable UnwindView,
+    src: @[UnwindFnEntry],
+    dst: @mutable [UnwindFnEntry],
+    new_extent_id: u32
+) -> bool terminates? {
+    let cur: u64 = view.count;
+    let new_cap: u64 = dst.length;
+    transition view.ok && new_cap > view.cap && cur <= 1048576 && cur <= src.length && cur <= new_cap {
+        true -> walk(view, src, dst, cur, new_cap, new_extent_id, 0),
+        _ -> fail_g(view)
+    }
+    machine walk(
+        view: @mutable UnwindView,
+        src: @[UnwindFnEntry],
+        dst: @mutable [UnwindFnEntry],
+        cur: u64,
+        new_cap: u64,
+        new_eid: u32,
+        i: u64
+    ) -> bool
+    requires cur <= 1048576, cur <= src.length, cur <= dst.length terminates? {
+        transition i < cur {
+            true -> step(view, src, dst, cur, new_cap, new_eid, i),
+            _ -> finish(view, new_cap, new_eid)
+        }
+    }
+    machine step(
+        view: @mutable UnwindView,
+        src: @[UnwindFnEntry],
+        dst: @mutable [UnwindFnEntry],
+        cur: u64,
+        new_cap: u64,
+        new_eid: u32,
+        i: u64
+    ) -> bool
+    requires cur <= 1048576, i < cur, cur <= src.length, cur <= dst.length terminates? {
+        dst[i] = src[i];
+        transition { _ -> walk(view, src, dst, cur, new_cap, new_eid, i + 1) }
+    }
+    machine finish(view: @mutable UnwindView, new_cap: u64, new_eid: u32) -> bool terminates? {
+        view.cap = new_cap;
+        view.extent_id = new_eid;
+        view.growth_count = match view.growth_count < 4294967295u32 { true -> view.growth_count + 1, _ -> view.growth_count };
+        true
+    }
+    machine fail_g(view: @mutable UnwindView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = |slab|::SLAB_ERR_INVALID_GROW;
+        false
+    }
+}
+
+public data UnwindTable {
+    dirty: u8;
+    count: u64;
+    decl_id: [u32; 512];
+    code_start: [u32; 512];
+    code_len: [u32; 512];
+    prologue_size: [u16; 512];
+    stack_alloc_bytes: [u32; 512];
+    saved_gpr_mask: [u32; 512];
+    frame_reg: [u8; 512];
+    is_leaf: [u8; 512];
+    ok: bool;
+}
+
+public data LineMapTable {
+    dirty: u8;
+    count: u64;
+    code_offset: [u32; 2048];
+    line: [u32; 2048];
+    col: [u16; 2048];
+    file_id: [u16; 2048];
+    ok: bool;
+}
+
+public data LineCursor [copy] {
+    pos: u64;
+    line: u32;
+    col: u16;
+}
+
+public machine reset_unwind_table(ut: @mutable UnwindTable) terminates? {
+    let n: u64 = ut.count;
+    let was_dirty: bool = ut.dirty != 0;
+    ut.dirty = 0;
+    ut.count = 0;
+    ut.ok = true;
+    match was_dirty {
+        true -> zero_rows(ut, 0, n),
+        _ -> {}
+    };
+
+    machine zero_rows(ut: @mutable UnwindTable, i: u64, lim: u64) terminates? {
+        transition i < lim && i < 512 {
+            true -> step_z(ut, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_z(ut: @mutable UnwindTable, i: u64, lim: u64)
+    requires i < 512 terminates? {
+        ut.decl_id[i] = 0;
+        ut.code_start[i] = 0;
+        ut.code_len[i] = 0;
+        ut.prologue_size[i] = 0;
+        ut.stack_alloc_bytes[i] = 0;
+        ut.saved_gpr_mask[i] = 0;
+        ut.frame_reg[i] = 0;
+        ut.is_leaf[i] = 0;
+        transition { _ -> zero_rows(ut, i + 1, lim) }
+    }
+}
+
+public machine reset_line_map(lm: @mutable LineMapTable) terminates? {
+    let n: u64 = lm.count;
+    let was_dirty: bool = lm.dirty != 0;
+    lm.dirty = 0;
+    lm.count = 0;
+    lm.ok = true;
+    match was_dirty {
+        true -> zero_rows(lm, 0, n),
+        _ -> {}
+    };
+
+    machine zero_rows(lm: @mutable LineMapTable, i: u64, lim: u64) terminates? {
+        transition i < lim && i < 2048 {
+            true -> step_z(lm, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_z(lm: @mutable LineMapTable, i: u64, lim: u64)
+    requires i < 2048 terminates? {
+        lm.code_offset[i] = 0;
+        lm.line[i] = 0;
+        lm.col[i] = 0;
+        lm.file_id[i] = 0;
+        transition { _ -> zero_rows(lm, i + 1, lim) }
+    }
+}
+
+// --- Frame Replay & Fixed-Frame Correspondence (`VAL_FIXED_FRAME_CORRESPONDENCE`) ---
+
+public data FrameReplayRecord [copy] {
+    decl_id: u32;
+    arch: u8;
+    abi: u8;
+    is_leaf_frameless: u8;
+    self_sret: u8;
+    sret_reg: u8;
+    frame_reg: u8;
+    has_call: u8;
+    has_stack_place: u8;
+    has_spilled_val: u8;
+    callee_saved_count: u8;
+    callee_saved_mask: u32;
+    prologue_size: u16;
+    param_count: u16;
+    frame_bytes: u32;
+    code_start: u32;
+    code_len: u32;
+    layout_hash: u64;
+}
+
+public data FixedFrameCorrespondence [copy] {
+    decl_id: u32;
+    arch: u8;
+    abi: u8;
+    ok: bool;
+    err_code: u8;
+    expected_frame_bytes: u32;
+    actual_frame_bytes: u32;
+    expected_callee_saved_mask: u32;
+    actual_callee_saved_mask: u32;
+    expected_self_sret: bool;
+    actual_self_sret: bool;
+    expected_leaf: bool;
+    actual_leaf: bool;
+    stack_aligned_16: bool;
+    frame_layout_matched: bool;
+}
+
+// --- Top-Level `02_allocate` -> `03_emit` Representation (`MachineProgram`) ---
+
+public data MachineProgram {
+    decl_id: u32;
+    target: u8;
+    abi: u8;
+    arch: u8;
+    ok: bool;
+    err_code: u8;
+    opt_bypassed: bool;
+    plan: RegAllocPlan;
+    frame: FrameReplayRecord;
+    out_view: MachineOutputView;
+    unwind_view: UnwindView;
+    pre_opt_code_hash: u64;
+    post_opt_code_hash: u64;
+}
+
+public machine frame_replay_record_zero() -> FrameReplayRecord terminates? {
+    FrameReplayRecord {
+        decl_id: 0,
+        arch: 0,
+        abi: 0,
+        is_leaf_frameless: 0,
+        self_sret: 0,
+        sret_reg: REG_NONE,
+        frame_reg: FRAME_REG_NONE,
+        has_call: 0,
+        has_stack_place: 0,
+        has_spilled_val: 0,
+        callee_saved_count: 0,
+        callee_saved_mask: 0,
+        prologue_size: 0,
+        param_count: 0,
+        frame_bytes: 0,
+        code_start: 0,
+        code_len: 0,
+        layout_hash: 0
+    }
+}
+
+public machine machine_program_reset(
+    mp: @mutable MachineProgram,
+    decl_id: u32,
+    target: u8,
+    abi: u8
+) terminates? {
+    mp.decl_id = decl_id;
+    mp.target = target;
+    mp.abi = abi;
+    mp.arch = |tgt|::target_arch(target);
+    mp.ok = |tgt|::target_is_valid(target);
+    mp.err_code = match mp.ok { true -> |chk|::CHK_OK, _ -> |chk|::CHK_BAD_IR };
+    mp.opt_bypassed = false;
+    mp.plan.arch = match mp.arch == |tgt|::ARCH_AARCH64 {
+        true -> ARCH_A64,
+        _ -> match abi == |tgt|::ABI_WIN64 { true -> ARCH_X64_WIN, _ -> ARCH_X64_SYSV }
+    };
+    mp.plan.callee_saved_mask = 0;
+    mp.plan.clobber_mask = 0;
+    mp.plan.callee_saved_count = 0;
+    mp.plan.backedge_count = 0;
+    mp.plan.call_count = 0;
+    mp.plan.param_count = 0;
+    mp.plan.has_call = 0;
+    mp.plan.has_self_tail = 0;
+    mp.plan.has_stack_place = 0;
+    mp.plan.has_spilled_val = 0;
+    mp.plan.has_stack_param = 0;
+    mp.plan.has_special_frame = 0;
+    mp.plan.is_leaf_frameless = 0;
+    mp.plan.self_sret = 0;
+    mp.plan.sret_reg = REG_NONE;
+    mp.plan.frame_bytes = 0;
+    mp.frame = frame_replay_record_zero();
+    mp.out_view = machine_output_view_init(target, |slab|::SLAB_MODE_STACK, OUT_BUF_CAP, OUT_MAX_FIXUPS, 0);
+    mp.unwind_view = unwind_view_init(|slab|::SLAB_MODE_STACK, MAX_UNWIND_FNS, 0);
+    mp.pre_opt_code_hash = 0;
+    mp.post_opt_code_hash = 0;
+}

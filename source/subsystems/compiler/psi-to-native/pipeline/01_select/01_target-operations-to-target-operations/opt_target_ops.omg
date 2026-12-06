@@ -1,0 +1,502 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/target_operations.omg as tops;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Optional post-selection peephole, constant folding, and dead pure op pass on
+`TargetOperations` (`01_select/01_target-operations-to-target-operations`).
+When `disable_opt` (`--no-opt`) is true, bypasses all rewrites (`opt_bypassed = true`),
+leaves every `TargetOp` and `TargetBlock` untouched, and sets `rewritten_hash = selected_hash`.
+When enabled, records every rewrite in `SelectedReplayLog` while preserving
+`TargetBlock` boundaries, terminators, `src_ir_inst` links, and ABI shapes.
+*/
+
+public const OPT_RULE_NONE: u16              = 0;
+public const OPT_RULE_CONST_FOLD_BINOP: u16  = 10;
+public const OPT_RULE_CONST_FOLD_CMP: u16    = 11;
+public const OPT_RULE_CONST_FOLD_UNARY: u16  = 12;
+public const OPT_RULE_IDENTITY_ELIDE: u16    = 13;
+public const OPT_RULE_DEAD_PURE_OP: u16      = 14;
+public const OPT_RULE_FUSE_CMP_BRANCH: u16   = 15;
+
+machine fnv1a_step(h: u64, x: u64) -> u64 terminates? {
+    let hw: u64 in |numeric_policy|::Wrapping = (h ^ x) as + |numeric_policy|::Wrapping;
+    let pw: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
+    (hw * pw) as - |numeric_policy|::Wrapping
+}
+
+public machine compute_target_ops_hash(ops: @|tops|::TargetOperations) -> u64 terminates? {
+    let h0: u64 = 14695981039346656037u64;
+    let h1: u64 = fnv1a_step(h0, ops.decl_id as u64);
+    let h2: u64 = fnv1a_step(h1, ((ops.target as u64) << 16) | ((ops.abi as u64) << 8) | (ops.arch as u64));
+    let h3: u64 = fnv1a_step(h2, ((ops.op_count as u64) << 32) | (ops.block_count as u64));
+    let h4: u64 = fnv1a_step(h3, ((ops.param_count as u64) << 32) | (ops.ret_shape.type_id as u64));
+    let h5: u64 = fnv1a_step(h4, ((ops.ret_shape.class as u64) << 16) | (ops.ret_shape.phys_reg as u64));
+    let hp: u64 = hash_params(ops, 0, h5);
+    let hb: u64 = hash_blocks(ops, 0, hp);
+    hash_ops(ops, 0, hb)
+
+    machine hash_params(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64 terminates? {
+        transition i < (ops.param_count as u64) && i < |tops|::TOPS_MAX_PARAMS {
+            true -> step_p(ops, i, h),
+            _    -> h
+        }
+    }
+    machine step_p(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64
+    requires i < |tops|::TOPS_MAX_PARAMS terminates? {
+        let ps: |tops|::AbiParamShape = ops.param_shapes[i];
+        let nh: u64 = fnv1a_step(fnv1a_step(h, ((ps.place_id as u64) << 32) | (ps.type_id as u64)),
+            ((ps.class as u64) << 40) | ((ps.phys_reg as u64) << 32) | (ps.stack_off as u64));
+        hash_params(ops, i + 1, nh)
+    }
+    machine hash_blocks(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64 terminates? {
+        transition i < (ops.block_count as u64) && i < |tops|::TOPS_MAX_BLOCKS {
+            true -> step_b(ops, i, h),
+            _    -> h
+        }
+    }
+    machine step_b(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64
+    requires i < |tops|::TOPS_MAX_BLOCKS terminates? {
+        let b: |tops|::TargetBlock = ops.blocks[i];
+        let nh: u64 = fnv1a_step(fnv1a_step(h, ((b.first_op as u64) << 32) | (b.op_count as u64)),
+            ((b.term_op as u64) << 32) | (b.src_ir_block as u64));
+        hash_blocks(ops, i + 1, nh)
+    }
+    machine hash_ops(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64 terminates? {
+        transition i < (ops.op_count as u64) && i < |tops|::TOPS_MAX_OPS {
+            true -> step_o(ops, i, h),
+            _    -> h
+        }
+    }
+    machine step_o(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64
+    requires i < |tops|::TOPS_MAX_OPS terminates? {
+        let op: |tops|::TargetOp = ops.ops[i];
+        let h_a: u64 = fnv1a_step(h, ((op.opcode as u64) << 48) | ((op.flags as u64) << 32) | ((op.type_id as u64) << 16) | (op.src_ir_inst as u64));
+        let h_b: u64 = fnv1a_step(h_a, ((op.dst as u64) << 32) | (op.arg0 as u64));
+        let h_c: u64 = fnv1a_step(fnv1a_step(h_b, op.arg1 as u64), op.imm);
+        hash_ops(ops, i + 1, h_c)
+    }
+}
+
+machine log_opt_rewrite(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, op_idx: u32, src_ir: u16, before_op: u16, after_op: u16, rule_id: u16, flags: u16, before_imm: u64, after_imm: u64) terminates? {
+    _ = |tops|::selected_replay_log_push(log, |tops|::SelectedReplayRecord {
+        op_index: op_idx,
+        src_ir_inst: src_ir as u32,
+        before_opcode: before_op,
+        after_opcode: after_op,
+        rule_id: rule_id,
+        flags: flags,
+        before_imm: before_imm,
+        after_imm: after_imm
+    });
+    transition ops.rewrite_count < 4294967295u32 {
+        true -> { ops.rewrite_count = ops.rewrite_count + 1; },
+        _    -> {}
+    }
+}
+
+machine mask_for_type(ty: u16) -> u64 terminates? {
+    transition ty {
+        2  -> 1u64,                  // TY_BOOL
+        3  -> 255u64,                // TY_U8
+        9  -> 65535u64,              // TY_U16
+        4  -> 4294967295u64,         // TY_U32
+        11 -> 4294967295u64,         // TY_U32_WRAP
+        _  -> 18446744073709551615u64
+    }
+}
+
+machine is_foldable_binop(opcode: u16, flags: u16, ty: u16) -> bool terminates? {
+    let wrap_int: bool = ty == |fir|::TY_U32 || ty == |fir|::TY_U64 || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP
+        || ty == |fir|::TY_U8 || ty == |fir|::TY_U16;
+    let is_bit: bool = opcode == (|fir|::OP_BIT_AND as u16) || opcode == (|fir|::OP_BIT_OR as u16) || opcode == (|fir|::OP_BIT_XOR as u16);
+    let is_wrap_addsub: bool = opcode == (|fir|::OP_ADD_WRAP as u16) || opcode == (|fir|::OP_SUB_WRAP as u16);
+    (flags & |tops|::TOPF_ERASED) == 0 && (flags & |tops|::TOPF_TRAP) == 0 && wrap_int && (is_bit || is_wrap_addsub)
+}
+
+machine eval_const_binop(opcode: u16, a: u64, b: u64, ty: u16) -> u64 terminates? {
+    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    let raw: u64 = match opcode {
+        33 -> (aw + bw) as - |numeric_policy|::Wrapping, // OP_ADD_WRAP
+        34 -> (aw - bw) as - |numeric_policy|::Wrapping, // OP_SUB_WRAP
+        22 -> (a & b),                                   // OP_BIT_AND
+        23 -> (a | b),                                   // OP_BIT_OR
+        _  -> (a ^ b)                                    // OP_BIT_XOR
+    };
+    raw & mask_for_type(ty)
+}
+
+machine is_foldable_cmp(opcode: u16, flags: u16) -> bool terminates? {
+    (flags & |tops|::TOPF_ERASED) == 0
+        && (flags & |tops|::TOPF_SIGNED) == 0
+        && opcode >= (|fir|::OP_CMP_LT as u16)
+        && opcode <= (|fir|::OP_CMP_NEQ as u16)
+}
+
+machine eval_const_cmp(opcode: u16, a: u64, b: u64) -> u64 terminates? {
+    let res: bool = match opcode {
+        7  -> (a < b),
+        8  -> (a <= b),
+        9  -> (a == b),
+        _  -> (a != b)
+    };
+    match res { true -> 1u64, _ -> 0u64 }
+}
+
+machine is_pure_val_op(opcode: u16) -> bool terminates? {
+    transition opcode {
+        1  -> true, // OP_CONST_INT
+        4  -> true, // OP_ADD_TRAP
+        5  -> true, // OP_SUB_TRAP
+        7  -> true, // OP_CMP_LT
+        8  -> true, // OP_CMP_LE
+        9  -> true, // OP_CMP_EQ
+        10 -> true, // OP_CMP_NEQ
+        19 -> true, // OP_MUL_TRAP
+        22 -> true, // OP_BIT_AND
+        23 -> true, // OP_BIT_OR
+        24 -> true, // OP_CAST
+        25 -> true, // OP_SELECT
+        26 -> true, // OP_SHL
+        27 -> true, // OP_SHR
+        28 -> true, // OP_LOG_AND
+        29 -> true, // OP_LOG_OR
+        30 -> true, // OP_LOG_NOT
+        33 -> true, // OP_ADD_WRAP
+        34 -> true, // OP_SUB_WRAP
+        39 -> true, // OP_NEG_TRAP
+        40 -> true, // OP_BIT_NOT
+        41 -> true, // OP_BIT_XOR
+        _  -> false
+    }
+}
+
+machine opt_block_peepholes(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, b_first: u64, b_end: u64) terminates? {
+    // `const_op_plus1[vid] = op_idx + 1` (0 = not a known block-local constant).
+    mutable const_op_plus1: [u16; 1024];
+    walk_ops(ops, log, b_first, b_end, @mutable const_op_plus1)
+
+    machine walk_ops(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, i: u64, b_end: u64, ctab: @mutable [u16; 1024]) terminates? {
+        transition i < b_end && i < (ops.op_count as u64) && i < |tops|::TOPS_MAX_OPS {
+            true -> step_op(ops, log, i, b_end, ctab),
+            _    -> {}
+        }
+    }
+    machine step_op(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, i: u64, b_end: u64, ctab: @mutable [u16; 1024])
+    requires i < |tops|::TOPS_MAX_OPS terminates? {
+        let op: |tops|::TargetOp = ops.ops[i];
+        let erased: bool = (op.flags & |tops|::TOPF_ERASED) != 0 || op.opcode == (|fir|::OP_NOP as u16);
+        let a0_c_slot: u16 = match op.arg0 > 0 && op.arg0 < 1024 { true -> read_ctab(ctab, op.arg0 as u64), _ -> 0 };
+        let a1_c_slot: u16 = match op.arg1 > 0 && op.arg1 < 1024 { true -> read_ctab(ctab, op.arg1 as u64), _ -> 0 };
+        let s0: u64 = match a0_c_slot > 0 { true -> ((a0_c_slot - 1) as u64), _ -> |tops|::TOPS_MAX_OPS };
+        let s1: u64 = match a1_c_slot > 0 { true -> ((a1_c_slot - 1) as u64), _ -> |tops|::TOPS_MAX_OPS };
+        transition {
+            !erased && op.opcode == (|fir|::OP_CONST_INT as u16) -> {
+                record_const(ctab, op.dst as u64, (i + 1) as u16);
+                walk_ops(ops, log, i + 1, b_end, ctab)
+            },
+            !erased && is_foldable_binop(op.opcode, op.flags, op.type_id) && a0_c_slot > 0 && a1_c_slot > 0 -> {
+                fold_binop(ops, log, i, b_end, op, s0, s1, ctab)
+            },
+            !erased && is_foldable_cmp(op.opcode, op.flags) && a0_c_slot > 0 && a1_c_slot > 0 -> {
+                fold_cmp(ops, log, i, b_end, op, s0, s1, ctab)
+            },
+            !erased && op.opcode == (|fir|::OP_LOG_NOT as u16) && a0_c_slot > 0 -> {
+                fold_not(ops, log, i, b_end, op, s0, ctab)
+            },
+            !erased && op.opcode == (|fir|::OP_BIT_AND as u16) && ((a0_c_slot > 0 && read_const_imm(ops, s0) == 0) || (a1_c_slot > 0 && read_const_imm(ops, s1) == 0)) -> {
+                fold_zero_and(ops, log, i, b_end, op, ctab)
+            },
+            !erased && op.opcode == (|fir|::OP_CAST as u16) && a0_c_slot > 0 && op.type_id == read_op_type(ops, s0) -> {
+                fold_cast_const(ops, log, i, b_end, op, s0, ctab)
+            },
+            !erased && (op.opcode == (|fir|::OP_ADD_WRAP as u16) || op.opcode == (|fir|::OP_SUB_WRAP as u16) || op.opcode == (|fir|::OP_BIT_OR as u16) || op.opcode == (|fir|::OP_BIT_XOR as u16)) && a1_c_slot > 0 && read_const_imm(ops, s1) == 0 -> {
+                elide_identity_rhs0(ops, log, i, b_end, op, ctab)
+            },
+            _ -> walk_ops(ops, log, i + 1, b_end, ctab)
+        }
+    }
+    machine read_ctab(ctab: @[u16; 1024], vid: u64) -> u16
+    requires vid < 1024 terminates? {
+        ctab[vid]
+    }
+    machine record_const(ctab: @mutable [u16; 1024], dst: u64, slot_plus1: u16) terminates? {
+        transition dst > 0 && dst < 1024 {
+            true -> wr_c(ctab, dst, slot_plus1),
+            _    -> {}
+        }
+        machine wr_c(ctab: @mutable [u16; 1024], d: u64, v: u16)
+        requires d < 1024 terminates? {
+            ctab[d] = v;
+        }
+    }
+    machine read_const_imm(ops: @|tops|::TargetOperations, idx: u64) -> u64 terminates? {
+        transition idx < |tops|::TOPS_MAX_OPS {
+            true -> do_imm(ops, idx),
+            _    -> 1
+        }
+        machine do_imm(ops: @|tops|::TargetOperations, k: u64) -> u64
+        requires k < |tops|::TOPS_MAX_OPS terminates? {
+            ops.ops[k].imm
+        }
+    }
+    machine read_op_type(ops: @|tops|::TargetOperations, idx: u64) -> u16 terminates? {
+        transition idx < |tops|::TOPS_MAX_OPS {
+            true -> do_ty(ops, idx),
+            _    -> 0
+        }
+        machine do_ty(ops: @|tops|::TargetOperations, k: u64) -> u16
+        requires k < |tops|::TOPS_MAX_OPS terminates? {
+            ops.ops[k].type_id
+        }
+    }
+    machine write_const_op(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, i: u64, old_op: |tops|::TargetOp, val: u64, rule_id: u16, ctab: @mutable [u16; 1024])
+    requires i < |tops|::TOPS_MAX_OPS terminates? {
+        let new_flags: u16 = old_op.flags | |tops|::TOPF_CONST_IMM;
+        let new_op: u16 = |fir|::OP_CONST_INT as u16;
+        ops.ops[i] = |tops|::TargetOp {
+            opcode: new_op,
+            flags: new_flags,
+            type_id: old_op.type_id,
+            src_ir_inst: old_op.src_ir_inst,
+            dst: old_op.dst,
+            arg0: 0,
+            arg1: 0,
+            imm: val
+        };
+        record_const(ctab, old_op.dst as u64, (i + 1) as u16);
+        log_opt_rewrite(ops, log, i as u32, old_op.src_ir_inst, old_op.opcode, new_op, rule_id, new_flags, old_op.imm, val);
+    }
+    machine fold_binop(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, i: u64, b_end: u64, old_op: |tops|::TargetOp, s0: u64, s1: u64, ctab: @mutable [u16; 1024])
+    requires i < |tops|::TOPS_MAX_OPS terminates? {
+        let v0: u64 = read_const_imm(ops, s0);
+        let v1: u64 = read_const_imm(ops, s1);
+        let folded: u64 = eval_const_binop(old_op.opcode, v0, v1, old_op.type_id);
+        write_const_op(ops, log, i, old_op, folded, OPT_RULE_CONST_FOLD_BINOP, ctab);
+        walk_ops(ops, log, i + 1, b_end, ctab)
+    }
+    machine fold_cmp(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, i: u64, b_end: u64, old_op: |tops|::TargetOp, s0: u64, s1: u64, ctab: @mutable [u16; 1024])
+    requires i < |tops|::TOPS_MAX_OPS terminates? {
+        let v0: u64 = read_const_imm(ops, s0);
+        let v1: u64 = read_const_imm(ops, s1);
+        let folded: u64 = eval_const_cmp(old_op.opcode, v0, v1);
+        write_const_op(ops, log, i, old_op, folded, OPT_RULE_CONST_FOLD_CMP, ctab);
+        walk_ops(ops, log, i + 1, b_end, ctab)
+    }
+    machine fold_not(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, i: u64, b_end: u64, old_op: |tops|::TargetOp, s0: u64, ctab: @mutable [u16; 1024])
+    requires i < |tops|::TOPS_MAX_OPS terminates? {
+        let v0: u64 = read_const_imm(ops, s0);
+        let folded: u64 = match v0 == 0 { true -> 1u64, _ -> 0u64 };
+        write_const_op(ops, log, i, old_op, folded, OPT_RULE_CONST_FOLD_UNARY, ctab);
+        walk_ops(ops, log, i + 1, b_end, ctab)
+    }
+    machine fold_zero_and(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, i: u64, b_end: u64, old_op: |tops|::TargetOp, ctab: @mutable [u16; 1024])
+    requires i < |tops|::TOPS_MAX_OPS terminates? {
+        write_const_op(ops, log, i, old_op, 0, OPT_RULE_CONST_FOLD_BINOP, ctab);
+        walk_ops(ops, log, i + 1, b_end, ctab)
+    }
+    machine fold_cast_const(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, i: u64, b_end: u64, old_op: |tops|::TargetOp, s0: u64, ctab: @mutable [u16; 1024])
+    requires i < |tops|::TOPS_MAX_OPS terminates? {
+        let v0: u64 = read_const_imm(ops, s0);
+        write_const_op(ops, log, i, old_op, v0, OPT_RULE_IDENTITY_ELIDE, ctab);
+        walk_ops(ops, log, i + 1, b_end, ctab)
+    }
+    machine elide_identity_rhs0(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, i: u64, b_end: u64, old_op: |tops|::TargetOp, ctab: @mutable [u16; 1024])
+    requires i < |tops|::TOPS_MAX_OPS terminates? {
+        let new_op: u16 = |fir|::OP_CAST as u16;
+        ops.ops[i] = |tops|::TargetOp {
+            opcode: new_op,
+            flags: old_op.flags,
+            type_id: old_op.type_id,
+            src_ir_inst: old_op.src_ir_inst,
+            dst: old_op.dst,
+            arg0: old_op.arg0,
+            arg1: 0,
+            imm: 0
+        };
+        log_opt_rewrite(ops, log, i as u32, old_op.src_ir_inst, old_op.opcode, new_op, OPT_RULE_IDENTITY_ELIDE, old_op.flags, old_op.imm, 0);
+        walk_ops(ops, log, i + 1, b_end, ctab)
+    }
+}
+
+// Dead pure op cleanup when all ValId consumers are directly visible in TargetOp operands.
+machine dead_pure_cleanup(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog) terminates? {
+    let safe_dce: bool = has_only_direct_consumers(ops, 0);
+    transition safe_dce {
+        true -> run_dce(ops, log),
+        _    -> {}
+    }
+
+    machine op_uses_call_args(opcode: u16) -> bool terminates? {
+        transition opcode {
+            13  -> true, // OP_CALL
+            38  -> true, // OP_IO_CALL
+            44  -> true, // OP_MAKE_CASE
+            63  -> true, // OP_RANK_CHECK
+            66  -> true, // OP_LEMMA_CALL
+            74  -> true, // OP_ATOMIC_CAS
+            111 -> true, // OP_CALL_INDIRECT
+            112 -> true, // OP_PACK_SOME
+            121 -> true, // OP_PARK
+            _   -> false
+        }
+    }
+    machine has_only_direct_consumers(ops: @|tops|::TargetOperations, i: u64) -> bool terminates? {
+        transition i < (ops.op_count as u64) && i < |tops|::TOPS_MAX_OPS {
+            true -> chk_op(ops, i),
+            _    -> true
+        }
+        machine chk_op(ops: @|tops|::TargetOperations, idx: u64) -> bool
+        requires idx < |tops|::TOPS_MAX_OPS terminates? {
+            let o: |tops|::TargetOp = ops.ops[idx];
+            transition (o.flags & |tops|::TOPF_ERASED) == 0 && op_uses_call_args(o.opcode) {
+                true -> false,
+                _    -> has_only_direct_consumers(ops, idx + 1)
+            }
+        }
+    }
+    machine run_dce(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog) terminates? {
+        mutable uses: [u16; 1024];
+        count_uses(ops, 0, @mutable uses);
+        sweep_dead(ops, log, 0, @uses);
+    }
+    machine inc_u(uses: @mutable [u16; 1024], vid: u64) terminates? {
+        transition vid > 0 && vid < 1024 {
+            true -> do_inc(uses, vid),
+            _    -> {}
+        }
+        machine do_inc(uses: @mutable [u16; 1024], v: u64)
+        requires v < 1024 terminates? {
+            transition uses[v] < 65535 {
+                true -> { uses[v] = uses[v] + 1; },
+                _    -> {}
+            }
+        }
+    }
+    machine op_reads_place_arg0(opcode: u16) -> bool terminates? {
+        opcode == (|fir|::OP_READ as u16)
+            || opcode == (|fir|::OP_FIELD_READ as u16)
+            || opcode == (|fir|::OP_INDEX_READ as u16)
+            || opcode == (|fir|::OP_BORROW as u16)
+            || opcode == (|fir|::OP_DEREF_FIELD_READ as u16)
+            || opcode == (|fir|::OP_SLICE_LEN as u16)
+            || opcode == (|fir|::OP_SLICE_READ as u16)
+            || opcode == (|fir|::OP_MOVE as u16)
+            || opcode == (|fir|::OP_BORROW_FIELD as u16)
+            || opcode == (|fir|::OP_REBORROW as u16)
+            || opcode == (|fir|::OP_DEREF_READ as u16)
+            || opcode == (|fir|::OP_GET_TAG as u16)
+            || opcode == (|fir|::OP_CASE_PAYLOAD as u16)
+            || opcode == (|fir|::OP_STORAGE_ADDR as u16)
+            || opcode == (|fir|::OP_SIMD_LOAD as u16)
+            || opcode == (|fir|::OP_BYTE_VIEW_EST as u16)
+            || opcode == (|fir|::OP_WIRE_LOAD as u16)
+            || opcode == (|fir|::OP_ATOMIC_LOAD as u16)
+            || opcode == (|fir|::OP_ATOMIC_STORE as u16)
+            || opcode == (|fir|::OP_ATOMIC_SWAP as u16)
+            || opcode == (|fir|::OP_ATOMIC_RMW as u16)
+    }
+    machine count_uses(ops: @|tops|::TargetOperations, i: u64, uses: @mutable [u16; 1024]) terminates? {
+        transition i < (ops.op_count as u64) && i < |tops|::TOPS_MAX_OPS {
+            true -> step_u(ops, i, uses),
+            _    -> {}
+        }
+        machine step_u(ops: @|tops|::TargetOperations, idx: u64, uses: @mutable [u16; 1024])
+        requires idx < |tops|::TOPS_MAX_OPS terminates? {
+            let o: |tops|::TargetOp = ops.ops[idx];
+            let live: bool = (o.flags & |tops|::TOPF_ERASED) == 0 && o.opcode != (|fir|::OP_NOP as u16);
+            transition live {
+                true -> record_u(ops, idx, o, uses),
+                _    -> count_uses(ops, idx + 1, uses)
+            }
+        }
+        machine record_u(ops: @|tops|::TargetOperations, idx: u64, o: |tops|::TargetOp, uses: @mutable [u16; 1024]) terminates? {
+            let use_a0: bool = !op_reads_place_arg0(o.opcode) && o.opcode != (|fir|::OP_CONST_INT as u16) && o.opcode != (|fir|::OP_JUMP as u16);
+            let use_a1: bool = o.opcode != (|fir|::OP_BRANCH as u16) && o.opcode != (|fir|::OP_FIELD_WRITE as u16) && o.opcode != (|fir|::OP_DEREF_FIELD_WRITE as u16) && o.opcode != (|fir|::OP_MOVE as u16);
+            let use_im: bool = o.opcode == (|fir|::OP_SELECT as u16) || o.opcode == (|fir|::OP_FFMA as u16);
+            let _a0: u8 = match use_a0 { true -> { inc_u(uses, o.arg0 as u64); 0 }, _ -> 0 };
+            let _a1: u8 = match use_a1 { true -> { inc_u(uses, o.arg1 as u64); 0 }, _ -> 0 };
+            let _im: u8 = match use_im { true -> { inc_u(uses, o.imm); 0 }, _ -> 0 };
+            count_uses(ops, idx + 1, uses)
+        }
+    }
+    machine sweep_dead(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, i: u64, uses: @[u16; 1024]) terminates? {
+        transition i < (ops.op_count as u64) && i < |tops|::TOPS_MAX_OPS {
+            true -> step_d(ops, log, i, uses),
+            _    -> {}
+        }
+        machine step_d(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, idx: u64, uses: @[u16; 1024])
+        requires idx < |tops|::TOPS_MAX_OPS terminates? {
+            let o: |tops|::TargetOp = ops.ops[idx];
+            let live: bool = (o.flags & |tops|::TOPF_ERASED) == 0 && o.opcode != (|fir|::OP_NOP as u16);
+            let is_dead: bool = live && is_pure_val_op(o.opcode) && o.dst > 0 && o.dst < 1024 && read_u(uses, o.dst as u64) == 0;
+            transition is_dead {
+                true -> {
+                    let nf: u16 = o.flags | |tops|::TOPF_ERASED;
+                    let nop: u16 = |fir|::OP_NOP as u16;
+                    ops.ops[idx] = |tops|::TargetOp {
+                        opcode: nop,
+                        flags: nf,
+                        type_id: o.type_id,
+                        src_ir_inst: o.src_ir_inst,
+                        dst: o.dst,
+                        arg0: 0,
+                        arg1: 0,
+                        imm: 0
+                    };
+                    log_opt_rewrite(ops, log, idx as u32, o.src_ir_inst, o.opcode, nop, OPT_RULE_DEAD_PURE_OP, nf, o.imm, 0);
+                    sweep_dead(ops, log, idx + 1, uses)
+                },
+                _ -> sweep_dead(ops, log, idx + 1, uses)
+            }
+        }
+        machine read_u(uses: @[u16; 1024], v: u64) -> u16
+        requires v < 1024 terminates? {
+            uses[v]
+        }
+    }
+}
+
+public machine optimize_target_operations(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, disable_opt: bool) -> bool terminates? {
+    transition ops.ok && (ops.op_count as u64) <= |tops|::TOPS_MAX_OPS && (ops.block_count as u64) <= |tops|::TOPS_MAX_BLOCKS {
+        true -> run_opt(ops, log, disable_opt),
+        _    -> false
+    }
+    machine run_opt(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, disable_opt: bool) -> bool terminates? {
+        transition disable_opt {
+            true -> {
+                ops.opt_bypassed = true;
+                ops.rewrite_count = 0;
+                ops.rewritten_hash = compute_target_ops_hash(ops);
+                true
+            },
+            _ -> {
+                ops.opt_bypassed = false;
+                ops.rewrite_count = 0;
+                walk_blocks(ops, log, 0);
+                dead_pure_cleanup(ops, log);
+                ops.rewritten_hash = compute_target_ops_hash(ops);
+                true
+            }
+        }
+    }
+    machine walk_blocks(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, bi: u64) terminates? {
+        transition bi < (ops.block_count as u64) && bi < |tops|::TOPS_MAX_BLOCKS {
+            true -> step_blk(ops, log, bi),
+            _    -> {}
+        }
+    }
+    machine step_blk(ops: @mutable |tops|::TargetOperations, log: @mutable |tops|::SelectedReplayLog, bi: u64)
+    requires bi < |tops|::TOPS_MAX_BLOCKS terminates? {
+        let b: |tops|::TargetBlock = ops.blocks[bi];
+        let b_end: u32 = match (ops.op_count as u64) <= |tops|::TOPS_MAX_OPS && b.first_op <= ops.op_count && b.op_count <= ops.op_count - b.first_op {
+            true -> (b.first_op + b.op_count),
+            _    -> ops.op_count
+        };
+        opt_block_peepholes(ops, log, b.first_op as u64, b_end as u64);
+        walk_blocks(ops, log, bi + 1);
+    }
+}

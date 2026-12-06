@@ -1,0 +1,340 @@
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use representations/typed_program.omg as typed;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Frontend stage handoff descriptor for `01_analyze/01_typed-program-to-prepared-program`
+-> `02_lower/00_prepared-program-to-lowered-psi`.
+
+Owns the canonical monomorphization and specialization slice types (`TypeSubst`,
+`MonoTable`, `ResolvedType`, `ConstEvalRes`, `TraitImplArgRes`, `SpecLedger`,
+and `PreparedProgram`) so `02_lower` consumes specialization bindings and
+`BodyPrepared` without importing `mono.omg`.
+*/
+
+public const MAX_MONO_ARGS: u64 = 4;
+public const MAX_MONOS: u64 = 128;
+public const MAX_MONO_DEPTH: u64 = 16;
+
+public const MONO_NONE: u8 = 0;
+public const MONO_PENDING: u8 = 1;
+public const MONO_DONE: u8 = 2;
+
+public data TypeSubst [copy] {
+    template_decl: u64;   // Owning generic template DeclId (0 = non-generic)
+    arg_count: u8;        // <= 4 (non-lifetime args only)
+    arg_kinds: [u8; 4];   // GPARAM_TYPE or GPARAM_CONST
+    arg_types: [u16; 4];  // Concrete TypeId for GPARAM_TYPE slots
+    arg_consts: [u64; 4]; // Concrete u64 value for GPARAM_CONST slots
+}
+
+public data MonoTable {
+    // Indexed by MonoId 1..=mono_count (0 = ZII sentinel):
+    template_decl: [u64; 128];
+    arg_count: [u8; 128];
+    // Flattened 1D [mono_id * 4 + k] (size 128 * 4 = 512):
+    arg_kinds: [u8; 512];
+    arg_types: [u16; 512];
+    arg_consts: [u64; 512];
+
+    concrete_decl: [u64; 128]; // Allocated concrete DeclId in ProgramArena.decls[]
+    concrete_ty: [u16; 128];   // Interned TypeId (for DECL_DATA instantiations)
+    mangle_hash: [u64; 128];   // Deterministic FNV-1a hash of (template_name, arg_types, arg_consts)
+    state: [u8; 128];          // MONO_PENDING / MONO_DONE
+    depth: [u8; 128];          // Instantiation recursion depth (<= MAX_MONO_DEPTH)
+
+    buckets: [u16; 256];       // Open-addressed FNV-1a hash table -> MonoId (0 = empty)
+    dirty_buckets: [u16; 128]; // Indices written into buckets[] for O(active) reset_mono
+    dirty_bucket_count: u64;   // Always <= 128
+    mono_count: u64;           // Always <= 127
+    work_head: u64;            // Next MonoId to lower/check/emit (1..=mono_count)
+
+    // Active specialization context for 02_lower:
+    cur_subst: TypeSubst;
+    cur_depth: u64;
+
+    // Diagnostics:
+    err_code: u8;              // CHK_* code on failure (0 = OK)
+    err_pos: u64;
+    ok: bool;
+}
+
+public data ResolvedType [copy] {
+    type_id: u16;
+    elem_type: u16;
+    array_len: u64;
+    copy_kind: u8;
+    ok: bool;
+}
+
+public data ConstEvalRes [copy] {
+    ok: bool;
+    val: u64;
+}
+
+public data TraitImplArgRes [copy] {
+    ok: bool;
+    kind: u8;
+    decl_id: u64;
+}
+
+public data SpecLedger {
+    slices: [|pir|::SpecSliceHeader; 128];
+    count: u32;
+    ok: bool;
+}
+
+public data PreparedProgram [copy] {
+    typed: |typed|::TypedProgram;
+    spec_id: |pir|::SpecId;
+    origin_decl: |pir|::DeclId;
+    mono_id: u32;
+    mono_count: u64;
+    spec_slice: |pir|::SpecSliceHeader;
+    provider_count: u64;
+    const_count: u32;
+    err_kind: u8;
+    err_pos: u64;
+    ok: bool;
+}
+
+public machine empty_subst() -> TypeSubst terminates? {
+    TypeSubst {
+        template_decl: 0,
+        arg_count: 0,
+        arg_kinds: [0, 0, 0, 0],
+        arg_types: [0, 0, 0, 0],
+        arg_consts: [0, 0, 0, 0]
+    }
+}
+
+public machine reset_mono(mono: @mutable MonoTable) terminates? {
+    let dbc: u64 = mono.dirty_bucket_count;
+    mono.mono_count = 0;
+    mono.work_head = 1;
+    mono.dirty_bucket_count = 0;
+    mono.cur_subst = empty_subst();
+    mono.cur_depth = 0;
+    mono.err_code = 0;
+    mono.err_pos = 0;
+    mono.ok = true;
+    clear_dirty(mono, 0, dbc);
+
+    machine clear_dirty(mono: @mutable MonoTable, i: u64, lim: u64) terminates? {
+        transition i < lim && i < MAX_MONOS {
+            true -> step_d(mono, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_d(mono: @mutable MonoTable, i: u64, lim: u64)
+    requires i < MAX_MONOS terminates? {
+        let b: u64 = mono.dirty_buckets[i] as u64;
+        match b < 256 {
+            true -> { mono.buckets[b] = 0; },
+            _ -> {}
+        };
+        transition { _ -> clear_dirty(mono, i + 1, lim) }
+    }
+}
+
+public machine fail_mono(mono: @mutable MonoTable, code: u8, pos: u64) -> bool terminates? {
+    match mono.err_code == 0 {
+        true -> { mono.err_code = code; mono.err_pos = pos; },
+        _ -> {}
+    };
+    mono.ok = false;
+    false
+}
+
+public machine load_subst(mono: @MonoTable, mid: u64) -> TypeSubst terminates? {
+    transition mid > 0 && mid <= mono.mono_count && mid < MAX_MONOS {
+        true -> read_s(mono, mid, mid * 4),
+        _ -> empty_subst()
+    }
+    machine read_s(mono: @MonoTable, mid: u64, base: u64) -> TypeSubst
+    requires mid < MAX_MONOS, base < 509 terminates? {
+        TypeSubst {
+            template_decl: mono.template_decl[mid],
+            arg_count: mono.arg_count[mid],
+            arg_kinds: [mono.arg_kinds[base], mono.arg_kinds[base + 1], mono.arg_kinds[base + 2], mono.arg_kinds[base + 3]],
+            arg_types: [mono.arg_types[base], mono.arg_types[base + 1], mono.arg_types[base + 2], mono.arg_types[base + 3]],
+            arg_consts: [mono.arg_consts[base], mono.arg_consts[base + 1], mono.arg_consts[base + 2], mono.arg_consts[base + 3]]
+        }
+    }
+}
+
+public machine spec_slice_empty() -> |pir|::SpecSliceHeader terminates? {
+    |pir|::SpecSliceHeader {
+        spec_id: |pir|::spec_id_none(),
+        origin_decl: |pir|::decl_id_none(),
+        expr_offset: 0,
+        expr_len: 0,
+        coercion_offset: 0,
+        coercion_len: 0,
+        const_offset: 0,
+        const_len: 0
+    }
+}
+
+public machine spec_ledger_reset(led: @mutable SpecLedger) terminates? {
+    led.count = 0;
+    led.ok = true;
+}
+
+public machine spec_ledger_push(
+    led: @mutable SpecLedger,
+    hdr: |pir|::SpecSliceHeader
+) -> |pir|::SpecId terminates? {
+    transition led.ok && led.count < 127 {
+        true -> do_push(led, hdr),
+        _ -> { led.ok = false; |pir|::spec_id_none() }
+    }
+    machine do_push(led: @mutable SpecLedger, hdr: |pir|::SpecSliceHeader) -> |pir|::SpecId
+    requires led.count < 127 terminates? {
+        let next: u32 = led.count + 1;
+        let sid: |pir|::SpecId = |pir|::spec_id_of(next);
+        mutable item: |pir|::SpecSliceHeader = hdr;
+        item.spec_id = sid;
+        led.slices[next as u64] = item;
+        led.count = next;
+        sid
+    }
+}
+
+public machine spec_ledger_get(
+    led: @SpecLedger,
+    sid: |pir|::SpecId
+) -> |pir|::SpecSliceHeader terminates? {
+    transition sid.raw > 0 && sid.raw <= led.count && (sid.raw as u64) < MAX_MONOS {
+        true -> rd(led, sid.raw as u64),
+        _ -> spec_slice_empty()
+    }
+    machine rd(led: @SpecLedger, idx: u64) -> |pir|::SpecSliceHeader
+    requires idx < MAX_MONOS terminates? {
+        led.slices[idx]
+    }
+}
+
+public machine prepared_program_init(tp: |typed|::TypedProgram) -> PreparedProgram terminates? {
+    PreparedProgram {
+        typed: tp,
+        spec_id: |pir|::spec_id_none(),
+        origin_decl: |pir|::decl_id_none(),
+        mono_id: 0,
+        mono_count: 0,
+        spec_slice: spec_slice_empty(),
+        provider_count: 0,
+        const_count: 0,
+        err_kind: tp.err_kind,
+        err_pos: tp.err_pos,
+        ok: tp.ok
+    }
+}
+
+public machine prepared_program_from_mono(
+    tp: |typed|::TypedProgram,
+    prog: @|arena|::ProgramArena,
+    mt: @MonoTable,
+    prov: @|arena|::ProviderTable,
+    prep: @|pir|::BodyPrepared,
+    did: |pir|::DeclId
+) -> PreparedProgram terminates? {
+    let idx: u64 = did.raw as u64;
+    let mid: u32 = match idx > 0 && idx <= prog.decl_count && idx < |arena|::MAX_DECLS {
+        true -> read_mono_id(prog, idx),
+        _ -> 0
+    };
+    let origin: |pir|::DeclId = match idx > 0 && idx <= prog.decl_count && idx < |arena|::MAX_DECLS {
+        true -> read_origin_decl(prog, idx, did),
+        _ -> did
+    };
+    let ok: bool = tp.ok && mt.ok && prov.ok && prep.ok;
+    let ek: u8 = match {
+        mt.err_code != 0 -> mt.err_code,
+        prov.err_code != 0 -> prov.err_code,
+        _ -> tp.err_kind
+    };
+    let ep: u64 = match mt.err_pos != 0 { true -> mt.err_pos, _ -> tp.err_pos };
+    PreparedProgram {
+        typed: tp,
+        spec_id: prep.spec_id,
+        origin_decl: origin,
+        mono_id: mid,
+        mono_count: mt.mono_count,
+        spec_slice: |pir|::SpecSliceHeader {
+            spec_id: prep.spec_id,
+            origin_decl: origin,
+            expr_offset: 0,
+            expr_len: prep.expr_count,
+            coercion_offset: 0,
+            coercion_len: 0,
+            const_offset: 0,
+            const_len: prep.const_count
+        },
+        provider_count: prov.count,
+        const_count: prep.const_count,
+        err_kind: ek,
+        err_pos: ep,
+        ok: ok
+    }
+
+    machine read_mono_id(prog: @|arena|::ProgramArena, idx: u64) -> u32
+    requires idx < |arena|::MAX_DECLS terminates? {
+        prog.decls[idx].mono_id
+    }
+    machine read_origin_decl(prog: @|arena|::ProgramArena, idx: u64, fallback: |pir|::DeclId) -> |pir|::DeclId
+    requires idx < |arena|::MAX_DECLS terminates? {
+        let orig: u32 = prog.decls[idx].mono_origin_decl;
+        match orig != 0 { true -> |pir|::decl_id_of(orig), _ -> fallback }
+    }
+}
+
+public machine prepared_spec_expr_type(
+    prep: @|pir|::BodyPrepared,
+    eid: |pir|::ExprId
+) -> |pir|::TypeId terminates? {
+    transition eid.raw > 0 && eid.raw <= prep.expr_count && (eid.raw as u64) < |pir|::BODY_AST_MAX_EXPRS {
+        true -> rd(prep, eid.raw as u64),
+        _ -> |pir|::type_id_none()
+    }
+    machine rd(prep: @|pir|::BodyPrepared, idx: u64) -> |pir|::TypeId
+    requires idx < |pir|::BODY_AST_MAX_EXPRS terminates? {
+        prep.spec_expr_types[idx]
+    }
+}
+
+public machine prepared_spec_expr_sym(
+    prep: @|pir|::BodyPrepared,
+    eid: |pir|::ExprId
+) -> |pir|::SymbolId terminates? {
+    transition eid.raw > 0 && eid.raw <= prep.expr_count && (eid.raw as u64) < |pir|::BODY_AST_MAX_EXPRS {
+        true -> rd(prep, eid.raw as u64),
+        _ -> |pir|::symbol_id_none()
+    }
+    machine rd(prep: @|pir|::BodyPrepared, idx: u64) -> |pir|::SymbolId
+    requires idx < |pir|::BODY_AST_MAX_EXPRS terminates? {
+        prep.spec_expr_syms[idx]
+    }
+}
+
+public machine prepared_find_const(
+    prep: @|pir|::BodyPrepared,
+    eid: |pir|::ExprId
+) -> ConstEvalRes terminates? {
+    walk(prep, eid, 1)
+    machine walk(prep: @|pir|::BodyPrepared, eid: |pir|::ExprId, i: u64) -> ConstEvalRes terminates? {
+        transition eid.raw > 0 && i <= (prep.const_count as u64) && i < |pir|::BODY_SIDE_MAX_SPARSE {
+            true -> step(prep, eid, i),
+            _ -> ConstEvalRes { ok: false, val: 0 }
+        }
+    }
+    machine step(prep: @|pir|::BodyPrepared, eid: |pir|::ExprId, i: u64) -> ConstEvalRes
+    requires i < |pir|::BODY_SIDE_MAX_SPARSE terminates? {
+        transition prep.const_expr[i].raw == eid.raw {
+            true -> ConstEvalRes { ok: true, val: prep.const_val[i] },
+            _ -> walk(prep, eid, i + 1)
+        }
+    }
+}

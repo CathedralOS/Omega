@@ -158,6 +158,36 @@ machine test_lex_neg_bad_int_literals(ts: @mutable |lex|::TokenStream) -> bool t
     r1 && r2 && r3 && r4 && r5
 }
 
+machine test_lex_use_numeric_segments(ts: @mutable |lex|::TokenStream) -> bool terminates? {
+    let s1: [u8; 83] = "use pipeline/00_ingest/01_token-stream-to-parsed-program/parse_decls.omg as pdecls;";
+    let s2: [u8; 40] = "use {pkg}/03_emit/00_machine/verify.omg;";
+    let s3: [u8; 23] = "use 00_ingest/a.omg; 0x";
+    let s4: [u8; 22] = "use 0.1_alpha/1.2.omg;";
+    let r1: bool = |lex|::lex_slice(@s1[..], ts)
+        && ts.ok
+        && ts.count == 21
+        && ts.tokens[1].kind == |lex|::TOK_USE
+        && ts.tokens[4].kind == |lex|::TOK_IDENT
+        && ts.tokens[6].kind == |lex|::TOK_IDENT
+        && ts.tokens[19].kind == |lex|::TOK_AS
+        && ts.tokens[21].kind == |lex|::TOK_SEMI;
+    let r2: bool = |lex|::lex_slice(@s2[..], ts)
+        && ts.ok
+        && ts.count == 13
+        && ts.tokens[1].kind == |lex|::TOK_USE
+        && ts.tokens[6].kind == |lex|::TOK_IDENT
+        && ts.tokens[8].kind == |lex|::TOK_IDENT
+        && ts.tokens[13].kind == |lex|::TOK_SEMI;
+    let r3: bool = !|lex|::lex_slice(@s3[..], ts) && !ts.ok && ts.err_pos == 21;
+    let r4: bool = |lex|::lex_slice(@s4[..], ts)
+        && ts.ok
+        && ts.count == 7
+        && ts.tokens[2].kind == |lex|::TOK_IDENT
+        && ts.tokens[4].kind == |lex|::TOK_FLOAT
+        && ts.tokens[6].kind == |lex|::TOK_IDENT;
+    r1 && r2 && r3 && r4
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     |lex|::lifecycle_example()
         && test_lex_empty(ts)
@@ -172,4 +202,5 @@ public machine run_all(ts: @mutable |lex|::TokenStream) -> bool terminates? {
         && test_lex_neg_unterminated(ts)
         && test_lex_int_radix_and_suffixes(ts)
         && test_lex_neg_bad_int_literals(ts)
+        && test_lex_use_numeric_segments(ts)
 }

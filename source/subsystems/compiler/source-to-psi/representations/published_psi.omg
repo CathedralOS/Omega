@@ -1,0 +1,315 @@
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use {compiler_foundation}/check_state.omg as cst;
+use representations/checked_psi.omg as checked;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Frontend publication representation for `03_check/02_checked-psi-to-published-psi`
+and downstream artifact consumers (`psi-to-native` admission and `.psi` wire
+serialization).
+
+Contains zero `omega_source` imports. Captures the artifact manifest,
+provider demand closure, exported symbol table, and `.psi` wire metadata
+matching `encoding.md` (`PSITERM\0`, format marker `315`, vocab marker `143`,
+optional Section 6 summary marker `246`).
+*/
+
+public const PSI_WIRE_FORMAT_MARKER: u16 = 315;
+public const PSI_WIRE_VOCAB_MARKER: u16  = 143;
+public const PSI_WIRE_SEC6_MARKER: u8    = 246;
+
+public const PSI_MAX_EXPORT_SYMBOLS: u64   = 64;
+public const PSI_MAX_PROVIDER_DEMANDS: u64 = 64;
+
+public data PsiWireMetadata [copy] {
+    format_marker: u16;
+    vocab_marker: u16;
+    has_section6: bool;
+    entry_machine_id: u64;
+    machine_count: u32;
+    blk_count: u32;
+    op_count: u32;
+    wire_byte_len: u64;
+    pkg_name_hash: u64;
+    abi_hash: u64;
+}
+
+public data PsiExportedSymbol [copy] {
+    decl_id: u32;
+    name_hash: u64;
+    kind: u8;
+    flags: u8;
+    ret_type: u16;
+    param_count: u8;
+    field_count: u8;
+    contract_mask: u64;
+    effect_mask: u64;
+    wcsu_bytes: u32;
+    write_frame_mask: u64;
+}
+
+public data PsiProviderDemand [copy] {
+    slot_decl: u32;
+    slot_arg_hash: u64;
+    target_id: u8;
+    prov_kind: u8;
+    prov_decl: u32;
+    satisfied: bool;
+}
+
+public data PsiArtifactManifest {
+    entry_decl: |pir|::DeclId;
+    active_target: u8;
+    wire: PsiWireMetadata;
+    export_count: u64;
+    exports: [PsiExportedSymbol; 64];
+    demand_count: u64;
+    demands: [PsiProviderDemand; 64];
+    admitted_unsafe_mask: u64;
+    wcsu_limit_bytes: u64;
+    err_kind: u8;
+    ok: bool;
+}
+
+public data PublishedPsi [copy] {
+    entry_decl: |pir|::DeclId;
+    active_target: u8;
+    wire: PsiWireMetadata;
+    export_count: u32;
+    demand_count: u32;
+    all_demands_satisfied: bool;
+    admitted_unsafe_mask: u64;
+    wcsu_limit_bytes: u64;
+    err_kind: u8;
+    ok: bool;
+}
+
+public machine wire_metadata_init(entry_decl: |pir|::DeclId) -> PsiWireMetadata terminates? {
+    PsiWireMetadata {
+        format_marker: PSI_WIRE_FORMAT_MARKER,
+        vocab_marker: PSI_WIRE_VOCAB_MARKER,
+        has_section6: false,
+        entry_machine_id: entry_decl.raw as u64,
+        machine_count: 0,
+        blk_count: 0,
+        op_count: 0,
+        wire_byte_len: 0,
+        pkg_name_hash: 0,
+        abi_hash: 0
+    }
+}
+
+public machine published_manifest_reset(
+    m: @mutable PsiArtifactManifest,
+    entry_decl: |pir|::DeclId,
+    target: u8
+) terminates? {
+    m.entry_decl = entry_decl;
+    m.active_target = target;
+    m.wire = wire_metadata_init(entry_decl);
+    m.export_count = 0;
+    m.demand_count = 0;
+    m.admitted_unsafe_mask = 0;
+    m.wcsu_limit_bytes = 0;
+    m.err_kind = |cst|::CHK_OK;
+    m.ok = true;
+}
+
+public machine published_manifest_add_export(
+    m: @mutable PsiArtifactManifest,
+    sym: PsiExportedSymbol
+) -> bool terminates? {
+    transition m.ok && m.export_count < PSI_MAX_EXPORT_SYMBOLS {
+        true -> do_add(m, sym),
+        _ -> {
+            m.ok = false;
+            m.err_kind = |cst|::CHK_PSI_ADMISSION;
+            false
+        }
+    }
+    machine do_add(m: @mutable PsiArtifactManifest, sym: PsiExportedSymbol) -> bool
+    requires m.export_count < PSI_MAX_EXPORT_SYMBOLS terminates? {
+        let idx: u64 = m.export_count;
+        m.exports[idx] = sym;
+        m.export_count = idx + 1;
+        true
+    }
+}
+
+public machine published_manifest_add_demand(
+    m: @mutable PsiArtifactManifest,
+    dem: PsiProviderDemand
+) -> bool terminates? {
+    transition m.ok && m.demand_count < PSI_MAX_PROVIDER_DEMANDS {
+        true -> do_add(m, dem),
+        _ -> {
+            m.ok = false;
+            m.err_kind = |cst|::CHK_BOUNDARY_UNBOUND;
+            false
+        }
+    }
+    machine do_add(m: @mutable PsiArtifactManifest, dem: PsiProviderDemand) -> bool
+    requires m.demand_count < PSI_MAX_PROVIDER_DEMANDS terminates? {
+        let idx: u64 = m.demand_count;
+        m.demands[idx] = dem;
+        m.demand_count = idx + 1;
+        true
+    }
+}
+
+public machine published_manifest_collect_providers(
+    m: @mutable PsiArtifactManifest,
+    prov: @|arena|::ProviderTable
+) -> bool terminates? {
+    m.admitted_unsafe_mask = prov.admitted_unsafe_mask;
+    m.wcsu_limit_bytes = prov.wcsu_limit_bytes;
+    m.active_target = prov.active_target;
+    walk(m, prov, 1)
+    machine walk(m: @mutable PsiArtifactManifest, prov: @|arena|::ProviderTable, i: u64) -> bool terminates? {
+        transition i <= prov.count && i < |arena|::MAX_PROVIDERS {
+            true -> step(m, prov, i),
+            _ -> (m.ok && prov.ok)
+        }
+    }
+    machine step(m: @mutable PsiArtifactManifest, prov: @|arena|::ProviderTable, i: u64) -> bool
+    requires i < |arena|::MAX_PROVIDERS terminates? {
+        let pk: u8 = prov.prov_kind[i];
+        let pd: u32 = prov.prov_decl[i];
+        let dem: PsiProviderDemand = PsiProviderDemand {
+            slot_decl: prov.slot_decl[i],
+            slot_arg_hash: prov.slot_arg_hash[i],
+            target_id: prov.target_id[i],
+            prov_kind: pk,
+            prov_decl: pd,
+            satisfied: pk != |arena|::PROV_NONE && pd != |arena|::HANDLE_NONE
+        };
+        transition published_manifest_add_demand(m, dem) {
+            true -> walk(m, prov, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine published_manifest_collect_exports(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    m: @mutable PsiArtifactManifest
+) -> bool terminates? {
+    walk(src, prog, m, 1)
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable PsiArtifactManifest, did: u64) -> bool terminates? {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> step(src, prog, m, did),
+            _ -> m.ok
+        }
+    }
+    machine step(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable PsiArtifactManifest, did: u64) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_pub: bool = (d.flags & |arena|::FLAG_PUBLIC) != 0;
+        let ok: bool = !is_pub || push_pub(src, prog, m, did, d);
+        transition ok {
+            true -> walk(src, prog, m, did + 1),
+            _ -> false
+        }
+    }
+    machine push_pub(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        m: @mutable PsiArtifactManifest,
+        did: u64,
+        d: |arena|::Decl
+    ) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let nh: u64 = |arena|::fnv1a_span(src, d.name_start, d.name_len);
+        let wcsu: u64 = prog.work.wcsu_bytes[did];
+        let sym: PsiExportedSymbol = PsiExportedSymbol {
+            decl_id: |arena|::to_handle_u32(did),
+            name_hash: nh,
+            kind: d.kind,
+            flags: d.flags,
+            ret_type: 0,
+            param_count: match d.param_count <= 255 { true -> d.param_count as u8, _ -> 255 },
+            field_count: match d.member_count <= 255 { true -> d.member_count as u8, _ -> 255 },
+            contract_mask: d.contract_count,
+            effect_mask: prog.effects.derived_reaches[did] | prog.effects.decl_reaches[did],
+            wcsu_bytes: |arena|::to_handle_u32(wcsu),
+            write_frame_mask: prog.write_frames.param_write_mask[did]
+        };
+        published_manifest_add_export(m, sym)
+    }
+}
+
+public machine published_manifest_demands_satisfied(m: @PsiArtifactManifest) -> bool terminates? {
+    walk(m, 0)
+    machine walk(m: @PsiArtifactManifest, i: u64) -> bool terminates? {
+        transition i < m.demand_count && i < PSI_MAX_PROVIDER_DEMANDS {
+            true -> step(m, i),
+            _ -> true
+        }
+    }
+    machine step(m: @PsiArtifactManifest, i: u64) -> bool
+    requires i < PSI_MAX_PROVIDER_DEMANDS terminates? {
+        transition m.demands[i].satisfied {
+            true -> walk(m, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine published_psi_init(entry_decl: |pir|::DeclId, target: u8) -> PublishedPsi terminates? {
+    PublishedPsi {
+        entry_decl: entry_decl,
+        active_target: target,
+        wire: wire_metadata_init(entry_decl),
+        export_count: 0,
+        demand_count: 0,
+        all_demands_satisfied: true,
+        admitted_unsafe_mask: 0,
+        wcsu_limit_bytes: 0,
+        err_kind: |cst|::CHK_OK,
+        ok: true
+    }
+}
+
+public machine published_psi_from_manifest(
+    m: @PsiArtifactManifest,
+    cp: @|checked|::CheckedPsi
+) -> PublishedPsi terminates? {
+    let sat: bool = published_manifest_demands_satisfied(m);
+    let ok: bool = m.ok && cp.ok && sat;
+    PublishedPsi {
+        entry_decl: m.entry_decl,
+        active_target: m.active_target,
+        wire: m.wire,
+        export_count: |arena|::to_handle_u32(m.export_count),
+        demand_count: |arena|::to_handle_u32(m.demand_count),
+        all_demands_satisfied: sat,
+        admitted_unsafe_mask: m.admitted_unsafe_mask,
+        wcsu_limit_bytes: m.wcsu_limit_bytes,
+        err_kind: match !m.ok { true -> m.err_kind, _ -> cp.verdict.err_kind },
+        ok: ok
+    }
+}
+
+public machine published_psi_attach_wire(
+    pp: @mutable PublishedPsi,
+    m: @mutable PsiArtifactManifest,
+    machine_count: u32,
+    blk_count: u32,
+    op_count: u32,
+    wire_bytes: u64,
+    pkg_name_hash: u64,
+    abi_hash: u64,
+    has_section6: bool
+) terminates? {
+    m.wire.machine_count = machine_count;
+    m.wire.blk_count = blk_count;
+    m.wire.op_count = op_count;
+    m.wire.wire_byte_len = wire_bytes;
+    m.wire.pkg_name_hash = pkg_name_hash;
+    m.wire.abi_hash = abi_hash;
+    m.wire.has_section6 = has_section6;
+    pp.wire = m.wire;
+}

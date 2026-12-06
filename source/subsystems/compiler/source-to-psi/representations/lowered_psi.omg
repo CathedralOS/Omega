@@ -1,0 +1,475 @@
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use {compiler_math_kernel}/certificate.omg as kernel;
+use {compiler_math_kernel}/levels.omg as levels;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Frontend translation-cliff representation for `02_lower/00_prepared-program-to-lowered-psi`
+-> `03_check/00_lowered-psi-to-checked-psi`.
+
+Contains zero `omega_source` imports and zero `BodyAst`/`BodySymbols`/`BodyTypes`
+dependencies so `03_check/` stays strictly source-free. Also owns the canonical
+`DeclarationProofs` and `ResolvedImports` types/helpers shared between
+`project_loader.omg` (`00_ingest` streaming) and `03_check/` without crossing
+stage boundaries.
+*/
+
+// --- DeclarationProofs (indexed math decl spans & kernel verification) ---
+
+public const PROOF_SOURCE_CAP: u64 = 262144;
+public const PROOF_DECL_CAP: u64 = 64;
+public const PROOF_PARAM_CAP: u64 = 1024;
+public const PROOF_ALIAS_CAP: u64 = 128;
+public const PROOF_INVALID_SPAN: u32 = 262145;
+
+public data DeclarationProofs {
+    source: [u8; 262144];
+    length: u64;
+    declarations: [|kernel|::MathDeclDesc; 64];
+    count: u64;
+    parameters: [|kernel|::MathParameter; 1024];
+    parameter_count: u64;
+    aliases: [|kernel|::MathImport; 128];
+    alias_count: u64;
+}
+
+// File identities refer to the index the caller is admitting. Zero means
+// that the ordinary loader has no source file for this import.
+public data ResolvedImports {
+    files: [u64; 128];
+    public_only: [bool; 128];
+}
+
+public machine proofs_reset(proofs: @mutable DeclarationProofs) terminates? {
+    proofs.length = 0;
+    proofs.count = 0;
+    proofs.parameter_count = 0;
+    proofs.alias_count = 0;
+}
+
+machine proof_bytes_equal(left: @[u8], right: @[u8]) -> bool terminates? {
+    left.length == right.length && walk(left, right, 0)
+    machine walk(left: @[u8], right: @[u8], i: u64) -> bool terminates? {
+        transition i < left.length && i < right.length {
+            true -> match left[i] == right[i] { true -> walk(left, right, i + 1), false -> false },
+            false -> (i == left.length && i == right.length)
+        }
+    }
+}
+
+machine proof_retain(proofs: @mutable DeclarationProofs, source: @[u8], start: u64, size: u64) -> u32 terminates? {
+    let base: u64 = proofs.length;
+    transition start <= source.length && size <= source.length - start && base <= PROOF_SOURCE_CAP && size <= PROOF_SOURCE_CAP - base {
+        true -> {
+            copy(@mutable proofs.source[base..base + size], @source[start..start + size], 0);
+            proofs.length = base + size;
+            base as u32
+        },
+        false -> PROOF_INVALID_SPAN
+    }
+    machine copy(to: @mutable [u8], from: @[u8], i: u64) terminates? {
+        transition i < to.length && i < from.length {
+            true -> { to[i] = from[i]; copy(to, from, i + 1) },
+            false -> {}
+        }
+    }
+}
+
+machine proof_retain_parameters(
+    proofs: @mutable DeclarationProofs,
+    source: @[u8],
+    program: @|arena|::ProgramArena,
+    i: u64,
+    end: u64
+) -> bool terminates? {
+    let out: u64 = proofs.parameter_count;
+    transition {
+        i == end -> true,
+        i < end && i < PROOF_PARAM_CAP && out < PROOF_PARAM_CAP -> {
+            let p: |arena|::Param = program.params[i];
+            let name: u32 = proof_retain(proofs, source, p.name_start, p.name_len);
+            let ty: u32 = proof_retain(proofs, source, p.type_start, p.type_len);
+            match name < PROOF_INVALID_SPAN && ty < PROOF_INVALID_SPAN && p.name_len <= PROOF_SOURCE_CAP && p.type_len <= PROOF_SOURCE_CAP {
+                true -> {
+                    proofs.parameters[out] = |kernel|::MathParameter {
+                        name_start: name,
+                        name_len: p.name_len as u32,
+                        type_start: ty,
+                        type_len: p.type_len as u32
+                    };
+                    proofs.parameter_count = out + 1;
+                    proof_retain_parameters(proofs, source, program, i + 1, end)
+                },
+                false -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine proof_retain_definition(
+    proofs: @mutable DeclarationProofs,
+    source: @[u8],
+    program: @|arena|::ProgramArena,
+    did: u64,
+    owner: u64
+) -> bool
+requires did < 512 terminates? {
+    let d: |arena|::Decl = program.decls[did];
+    let out: u64 = proofs.count;
+    let first: u64 = proofs.parameter_count;
+    let name: u32 = proof_retain(proofs, source, d.name_start, d.name_len);
+    let ty: u32 = proof_retain(proofs, source, d.ret_type_start, d.ret_type_len);
+    let body: u32 = proof_retain(proofs, source, d.body_start, d.body_len);
+    let axiom: bool = (program.decl_proof_flags[did] & |arena|::FLAG_IS_AXIOM) != 0;
+    transition out < PROOF_DECL_CAP && name < PROOF_INVALID_SPAN && ty < PROOF_INVALID_SPAN && body < PROOF_INVALID_SPAN
+        && d.name_len <= PROOF_SOURCE_CAP && d.ret_type_len <= PROOF_SOURCE_CAP && d.body_len <= PROOF_SOURCE_CAP
+        && d.first_param <= 1024 && d.param_count <= 1024 - (d.first_param as u64)
+        && proof_retain_parameters(proofs, source, program, d.first_param as u64, (d.first_param as u64) + d.param_count) {
+        true -> {
+            mutable decl: |kernel|::MathDeclDesc = match axiom {
+                true -> |kernel|::math_decl_axiom(name, d.name_len as u32, ty, d.ret_type_len as u32),
+                false -> |kernel|::math_decl_theorem(name, d.name_len as u32, ty, d.ret_type_len as u32, body, d.body_len as u32)
+            };
+            decl.authored = true;
+            decl.exported = (d.flags & |arena|::FLAG_PUBLIC) != 0;
+            decl.file_id = match owner > 0 { true -> owner, false -> (d.file_id as u64) };
+            decl.first_parameter = first;
+            decl.parameter_count = d.param_count;
+            proofs.declarations[out] = decl;
+            proofs.count = out + 1;
+            true
+        },
+        false -> false
+    }
+}
+
+machine proof_retain_quotients(
+    proofs: @mutable DeclarationProofs,
+    source: @[u8],
+    program: @|arena|::ProgramArena,
+    i: u64
+) -> bool terminates? {
+    let out: u64 = proofs.count;
+    transition {
+        i > program.quotients.count -> true,
+        i < 16 && out < PROOF_DECL_CAP -> {
+            let did: u64 = program.quotients.decl_id[i] as u64;
+            match did > 0 && did < 512 {
+                true -> append(proofs, source, program, i, out, did),
+                false -> false
+            }
+        },
+        _ -> false
+    }
+    machine append(
+        proofs: @mutable DeclarationProofs,
+        source: @[u8],
+        program: @|arena|::ProgramArena,
+        i: u64,
+        out: u64,
+        did: u64
+    ) -> bool
+    requires i < 16, out < 64, did < 512 terminates? {
+        let d: |arena|::Decl = program.decls[did];
+        let name: u32 = proof_retain(proofs, source, d.name_start, d.name_len);
+        transition name < PROOF_INVALID_SPAN && d.name_len <= PROOF_SOURCE_CAP {
+            true -> {
+                let decl: |kernel|::MathDeclDesc = |kernel|::math_decl_quotient(
+                    name, d.name_len as u32, program.quotients.flags[i], 0, 0
+                );
+                proofs.declarations[out] = decl;
+                proofs.count = out + 1;
+                proof_retain_quotients(proofs, source, program, i + 1)
+            },
+            false -> false
+        }
+    }
+}
+
+public machine resolve_indexed_imports(
+    source: @[u8],
+    program: @|arena|::ProgramArena,
+    targets: @mutable ResolvedImports
+) terminates? {
+    walk(source, program, targets, 1)
+    machine walk(source: @[u8], program: @|arena|::ProgramArena, targets: @mutable ResolvedImports, i: u64) terminates? {
+        transition i <= program.import_count && i < PROOF_ALIAS_CAP {
+            true -> {
+                let owner: u64 = program.imports[i].file_id as u64;
+                let file: u64 = |arena|::resolve_file_alias(
+                    source, program, owner,
+                    program.mods.imp_eff_alias_start[i], program.mods.imp_eff_alias_len[i]
+                );
+                targets.files[i] = file;
+                targets.public_only[i] = owner < 64 && file < 64
+                    && program.mods.file_pkg_id[owner] != program.mods.file_pkg_id[file];
+                walk(source, program, targets, i + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine proof_remember_alias(
+    proofs: @mutable DeclarationProofs,
+    name: @[u8],
+    file: u64,
+    target_file: u64,
+    public_only: bool,
+    i: u64
+) -> bool terminates? {
+    transition {
+        i < proofs.alias_count && i < PROOF_ALIAS_CAP -> {
+            let row: |kernel|::MathImport = proofs.aliases[i];
+            let start: u64 = row.name_start as u64;
+            let size: u64 = row.name_len as u64;
+            let found: bool = row.file_id == file && start <= PROOF_SOURCE_CAP && size <= PROOF_SOURCE_CAP - start
+                && proof_bytes_equal(@proofs.source[start..start + size], name);
+            match found {
+                true -> (row.target_file == target_file && row.public_only == public_only),
+                false -> proof_remember_alias(proofs, name, file, target_file, public_only, i + 1)
+            }
+        },
+        i == proofs.alias_count && i < PROOF_ALIAS_CAP && name.length <= PROOF_SOURCE_CAP -> {
+            let start: u32 = proof_retain(proofs, name, 0, name.length);
+            match start < PROOF_INVALID_SPAN {
+                true -> {
+                    proofs.aliases[i] = |kernel|::MathImport {
+                        file_id: file,
+                        name_start: start,
+                        name_len: name.length as u32,
+                        target_file: target_file,
+                        public_only: public_only
+                    };
+                    proofs.alias_count = i + 1;
+                    true
+                },
+                false -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine proof_owns_definition(proofs: @DeclarationProofs, file: u64, i: u64) -> bool terminates? {
+    transition i < proofs.count && i < PROOF_DECL_CAP {
+        true -> match proofs.declarations[i].authored && proofs.declarations[i].file_id == file {
+            true -> true,
+            false -> proof_owns_definition(proofs, file, i + 1)
+        },
+        false -> false
+    }
+}
+
+machine proof_retain_imports(
+    proofs: @mutable DeclarationProofs,
+    source: @[u8],
+    program: @|arena|::ProgramArena,
+    targets: @ResolvedImports,
+    owner: u64,
+    i: u64
+) -> bool terminates? {
+    transition {
+        i > program.import_count -> true,
+        i < PROOF_ALIAS_CAP -> {
+            let rs: u64 = program.mods.imp_root_start[i];
+            let rel: u64 = program.mods.imp_rel_start[i];
+            let len: u64 = program.mods.imp_rel_len[i];
+            let foundation: bool = program.mods.imp_root_len[i] == 5 && rs <= source.length && 5 <= source.length - rs
+                && proof_bytes_equal(@source[rs..rs + 5], "omega")
+                && rel <= source.length && len <= source.length - rel
+                && proof_bytes_equal(@source[rel..rel + len], "language/core/foundation.omg");
+            let start: u64 = program.mods.imp_eff_alias_start[i];
+            let size: u64 = program.mods.imp_eff_alias_len[i];
+            let file: u64 = match owner > 0 { true -> owner, false -> (program.imports[i].file_id as u64) };
+            let linked: u64 = targets.files[i];
+            let target_file: u64 = match foundation { true -> |kernel|::FOUNDATION_FILE, false -> linked };
+            let public_only: bool = !foundation && targets.public_only[i];
+            let required: bool = foundation || (linked > 0 && proof_owns_definition(proofs, file, 0));
+            let ok: bool = !required || (size > 0 && start <= source.length && size <= source.length - start
+                && proof_remember_alias(proofs, @source[start..start + size], file, target_file, public_only, 0));
+            match ok {
+                true -> proof_retain_imports(proofs, source, program, targets, owner, i + 1),
+                false -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine proofs_collect(
+    proofs: @mutable DeclarationProofs,
+    source: @[u8],
+    program: @|arena|::ProgramArena,
+    file: u64,
+    targets: @ResolvedImports
+) -> bool terminates? {
+    declarations(proofs, source, program, file, 1)
+        && proof_retain_imports(proofs, source, program, targets, file, 1)
+        && proof_retain_quotients(proofs, source, program, 1)
+    machine declarations(
+        proofs: @mutable DeclarationProofs,
+        source: @[u8],
+        program: @|arena|::ProgramArena,
+        file: u64,
+        did: u64
+    ) -> bool terminates? {
+        transition {
+            did > program.decl_count -> true,
+            did < 512 -> match program.decls[did].kind != |arena|::DECL_MATH_DEF || proof_retain_definition(proofs, source, program, did, file) {
+                true -> declarations(proofs, source, program, file, did + 1),
+                false -> false
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine proofs_verify(proofs: @DeclarationProofs) -> bool terminates? {
+    let end: u64 = proofs.length;
+    let count: u64 = proofs.count;
+    let aliases: u64 = proofs.alias_count;
+    let parameters: u64 = proofs.parameter_count;
+    count == 0 || (end <= PROOF_SOURCE_CAP && count <= PROOF_DECL_CAP && aliases <= PROOF_ALIAS_CAP && parameters <= PROOF_PARAM_CAP
+        && |kernel|::verify_program_math_decls(
+            @proofs.source[0..end],
+            @proofs.declarations[0..count],
+            @proofs.aliases[0..aliases],
+            @proofs.parameters[0..parameters]
+        ) == |levels|::ERR_OK)
+}
+
+// --- LoweredPsi Handoff Summary (Terminal Psi FlatIR Wrapper) ---
+
+public data CapabilityOwnershipSummary [copy] {
+    has_borrow: bool;
+    has_suspend: bool;
+    has_act_claim: bool;
+    has_run_op: bool;
+    has_device_op: bool;
+    has_content_op: bool;
+    has_bounded_growth: bool;
+    has_m16_ops: bool;
+    has_m18_ops: bool;
+    has_m19_ops: bool;
+    has_sync_ops: bool;
+    has_simd_packed: bool;
+    has_proof_elide_op: bool;
+    admitted_unsafe_mask: u64;
+    wcsu_limit_bytes: u64;
+}
+
+public data LoweredPsi [copy] {
+    decl_id: |pir|::DeclId;
+    spec_id: |pir|::SpecId;
+    ret_type: u16;
+    place_count: u64;
+    val_count: u64;
+    inst_count: u64;
+    block_count: u64;
+    call_arg_count: u64;
+    crossing_count: u8;
+    prop_count: u16;
+    caps: CapabilityOwnershipSummary;
+    err_kind: u8;
+    err_pos: u64;
+    ok: bool;
+}
+
+public machine capability_summary_empty() -> CapabilityOwnershipSummary terminates? {
+    CapabilityOwnershipSummary {
+        has_borrow: false,
+        has_suspend: false,
+        has_act_claim: false,
+        has_run_op: false,
+        has_device_op: false,
+        has_content_op: false,
+        has_bounded_growth: false,
+        has_m16_ops: false,
+        has_m18_ops: false,
+        has_m19_ops: false,
+        has_sync_ops: false,
+        has_simd_packed: false,
+        has_proof_elide_op: false,
+        admitted_unsafe_mask: 0,
+        wcsu_limit_bytes: 0
+    }
+}
+
+public machine lowered_psi_init(
+    did: |pir|::DeclId,
+    sid: |pir|::SpecId
+) -> LoweredPsi terminates? {
+    LoweredPsi {
+        decl_id: did,
+        spec_id: sid,
+        ret_type: |fir|::TY_NONE,
+        place_count: 0,
+        val_count: 0,
+        inst_count: 0,
+        block_count: 0,
+        call_arg_count: 0,
+        crossing_count: 0,
+        prop_count: 0,
+        caps: capability_summary_empty(),
+        err_kind: 0,
+        err_pos: 0,
+        ok: true
+    }
+}
+
+public machine lowered_psi_from_flat_ir(
+    ir: @|fir|::FlatIR,
+    prov: @|arena|::ProviderTable,
+    sid: |pir|::SpecId
+) -> LoweredPsi terminates? {
+    let caps: CapabilityOwnershipSummary = CapabilityOwnershipSummary {
+        has_borrow: ir.has_borrow != 0,
+        has_suspend: ir.has_suspend != 0,
+        has_act_claim: ir.has_act_claim != 0,
+        has_run_op: ir.has_run_op != 0,
+        has_device_op: ir.has_device_op != 0,
+        has_content_op: ir.has_content_op != 0,
+        has_bounded_growth: ir.has_bounded_growth != 0,
+        has_m16_ops: ir.has_m16_ops != 0,
+        has_m18_ops: ir.has_m18_ops != 0,
+        has_m19_ops: ir.has_m19_ops != 0,
+        has_sync_ops: ir.has_sync_ops != 0,
+        has_simd_packed: ir.has_simd_packed != 0,
+        has_proof_elide_op: ir.has_proof_elide_op != 0,
+        admitted_unsafe_mask: prov.admitted_unsafe_mask,
+        wcsu_limit_bytes: prov.wcsu_limit_bytes
+    };
+    let did: |pir|::DeclId = |pir|::decl_id_of(|arena|::to_handle_u32(ir.decl_id));
+    let ek: u8 = match ir.err_kind != 0 { true -> ir.err_kind, _ -> prov.err_code };
+    LoweredPsi {
+        decl_id: did,
+        spec_id: sid,
+        ret_type: ir.ret_type,
+        place_count: ir.place_count,
+        val_count: ir.val_count,
+        inst_count: ir.inst_count,
+        block_count: ir.block_count,
+        call_arg_count: ir.call_arg_count,
+        crossing_count: ir.crossing_count,
+        prop_count: ir.proof.prop_count,
+        caps: caps,
+        err_kind: ek,
+        err_pos: ir.err_pos,
+        ok: ir.ok && prov.ok
+    }
+}
+
+public machine lowered_psi_is_valid(lp: @LoweredPsi) -> bool terminates? {
+    lp.ok && lp.decl_id.raw > 0 && lp.block_count > 0 && lp.inst_count > 0
+}
+
+public machine lowered_psi_reset_ir(ir: @mutable |fir|::FlatIR, did: u64, ret_ty: u16) terminates? {
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = did;
+    ir.ret_type = ret_ty;
+}

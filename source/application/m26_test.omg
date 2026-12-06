@@ -2,15 +2,13 @@
 // 10 positive/negative twin groups. Reusable 80 KiB slab allocated strictly in leaf `run_all_diag()` frame.
 
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/elf64.omg as elf64;
-use {compiler_psi_to_native}/elf64_arm64.omg as elf64_a64;
-use {compiler_psi_to_native}/macho64_arm64.omg as macho;
-use {compiler_psi_to_native}/pe64.omg as pe64;
-use {compiler_psi_to_native}/pe64_arm64.omg as pe64_a64;
-use {compiler_psi_to_native}/obj_verify.omg as ov;
+use {compiler_psi_to_native}/representations/machine_program.omg as mp;
+use {compiler_psi_to_native}/representations/verified_image.omg as vimg;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/image_elf64.omg as elf64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/image_macho64.omg as macho;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/image_pe64.omg as pe64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/obj_verify.omg as ov;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // --- Small bounds-checked byte-slice readers/writers for exact structural assertions ---
@@ -80,7 +78,7 @@ requires buf.length == 81920 terminates? {
     let code: [u8; 16] = [232, 0, 0, 0, 0, 184, 0, 0, 0, 0, 195, 144, 144, 144, 144, 144];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
     let lay: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_linked(@spec, @code[..], 16, 0, @mutable view, buf);
-    let pos: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@buf[..], view.len);
+    let pos: |vimg|::ObjVerifyResult = |ov|::verify_elf64_image(@buf[..], view.len);
 
     // Check R_X86_64_JUMP_SLOT (7), PT_INTERP string, PLT0 FF 35, and patched call opcode E8:
     let r_info0: u64 = match lay.rela_plt_off <= 65536 { true -> rd_u64_le(@buf[..], lay.rela_plt_off + 8), _ -> 0 };
@@ -95,7 +93,7 @@ requires buf.length == 81920 terminates? {
     // Negative twin 1: W^X tamper on PT_LOAD[1] p_flags (offset 176 + 4 = 180) -> CHK_OBJ_WX_VIOLATION (194)
     let saved_f: u8 = rd_u8(@buf[..], 180);
     wr_u8(buf, 180, 7);
-    let neg_wx: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@buf[..], view.len);
+    let neg_wx: |vimg|::ObjVerifyResult = |ov|::verify_elf64_image(@buf[..], view.len);
     wr_u8(buf, 180, saved_f);
 
     // Negative twin 2: ARM64 spec passed to x64 emitter must fail closed
@@ -126,8 +124,8 @@ machine test_g2_elf64_arm64_dynamic(buf: @mutable [u8]) -> bool terminates? {
     // 8B AArch64 code: placeholder bl + ret (0xD65F03C0)
     let code: [u8; 8] = [0, 0, 0, 148, 192, 3, 95, 214];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let lay: |elf64|::Elf64LinkedLayout = |elf64_a64|::emit_elf64_arm64_linked(@spec, @code[..], 8, 0, @mutable view, buf);
-    let pos: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@buf[..], view.len);
+    let lay: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_arm64_linked(@spec, @code[..], 8, 0, @mutable view, buf);
+    let pos: |vimg|::ObjVerifyResult = |ov|::verify_elf64_image(@buf[..], view.len);
 
     let r_info0: u64 = match lay.rela_plt_off <= 65536 { true -> rd_u64_le(@buf[..], lay.rela_plt_off + 8), _ -> 0 };
     let want_interp: [u8; 26] = "/lib/ld-linux-aarch64.so.1";
@@ -139,7 +137,7 @@ machine test_g2_elf64_arm64_dynamic(buf: @mutable [u8]) -> bool terminates? {
 
     // Negative twin: unaligned AArch64 code_len (5 bytes) must be refused
     mutable bad_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let bad_lay: |elf64|::Elf64LinkedLayout = |elf64_a64|::emit_elf64_arm64_linked(@spec, @code[..], 5, 0, @mutable bad_v, buf);
+    let bad_lay: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_arm64_linked(@spec, @code[..], 5, 0, @mutable bad_v, buf);
 
     ok_s && imp0 == 0 && ok_p && lay.ok && lay.phnum == 5
         && pos.ok && pos.machine_arch == 183
@@ -164,7 +162,7 @@ requires buf.length == 81920 terminates? {
     let code: [u8; 16] = [184, 1, 0, 0, 0, 195, 144, 144, 184, 2, 0, 0, 0, 195, 144, 144];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
     let lay: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_linked(@spec, @code[..], 16, 0, @mutable view, buf);
-    let pos: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@buf[..], view.len);
+    let pos: |vimg|::ObjVerifyResult = |ov|::verify_elf64_image(@buf[..], view.len);
 
     // Check ET_DYN (3), e_entry == 0, phnum == 4, and .gnu.hash DJB2 bloom + chain terminator bit:
     let etype: u16 = rd_u16_le(@buf[..], 16);
@@ -181,7 +179,7 @@ requires buf.length == 81920 terminates? {
     // Negative twin: zeroing PT_DYNAMIC p_type (offset 232) on ET_DYN must fail verify_elf64_image
     let saved_pt: u8 = rd_u8(@buf[..], 232);
     wr_u8(buf, 232, 0);
-    let neg_nodyn: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@buf[..], view.len);
+    let neg_nodyn: |vimg|::ObjVerifyResult = |ov|::verify_elf64_image(@buf[..], view.len);
     wr_u8(buf, 232, saved_pt);
 
     ok_s && lay.ok && lay.phnum == 4 && etype == 3 && e_entry == 0
@@ -193,7 +191,7 @@ requires buf.length == 81920 terminates? {
 
 machine test_g4_macho_arm64_dynamic(buf: @mutable [u8]) -> bool
 requires buf.length == 81920 terminates? {
-    mutable spec: |macho|::MachOLinkSpec;
+    mutable spec: |vimg|::MachOLinkSpec;
     |macho|::macho_link_spec_init(false, @mutable spec);
     let d0: [u8; 26] = "/usr/lib/libSystem.B.dylib";
     let s0: [u8; 5]  = "_puts";
@@ -205,8 +203,8 @@ requires buf.length == 81920 terminates? {
 
     let code: [u8; 8] = [0, 0, 0, 148, 192, 3, 95, 214];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let lay: |macho|::MachOLinkedLayout = |macho|::emit_macho64_arm64_linked(@spec, @code[..], 8, 0, @mutable view, buf);
-    let pos: |ov|::ObjVerifyResult = |ov|::verify_macho64_image(@buf[..], view.len);
+    let lay: |vimg|::MachOLinkedLayout = |macho|::emit_macho64_arm64_linked(@spec, @code[..], 8, 0, @mutable view, buf);
+    let pos: |vimg|::ObjVerifyResult = |ov|::verify_macho64_image(@buf[..], view.len);
 
     // Check dyld_chained_ptr_64_bind words at __DATA_CONST,__got (0x8000):
     let g_off: u64 = match lay.got_off <= 65536 { true -> lay.got_off, _ -> 0 };
@@ -234,7 +232,7 @@ requires buf.length == 81920 terminates? {
 // --- G5: Mach-O MH_DYLIB Shared Library (`.dylib`, LC_ID_DYLIB, ULEB128 export-trie round-trip) ---
 
 machine test_g5_macho_mh_dylib(buf: @mutable [u8]) -> bool terminates? {
-    mutable spec: |macho|::MachOLinkSpec;
+    mutable spec: |vimg|::MachOLinkSpec;
     |macho|::macho_link_spec_init(true, @mutable spec);
     let idn: [u8; 21] = "@rpath/libomega.dylib";
     let d0: [u8; 26]  = "/usr/lib/libSystem.B.dylib";
@@ -248,8 +246,8 @@ machine test_g5_macho_mh_dylib(buf: @mutable [u8]) -> bool terminates? {
 
     let code: [u8; 16] = [32, 0, 128, 210, 192, 3, 95, 214, 64, 0, 128, 210, 192, 3, 95, 214];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let lay: |macho|::MachOLinkedLayout = |macho|::emit_macho64_arm64_linked(@spec, @code[..], 16, 0, @mutable view, buf);
-    let pos: |ov|::ObjVerifyResult = |ov|::verify_macho64_image(@buf[..], view.len);
+    let lay: |vimg|::MachOLinkedLayout = |macho|::emit_macho64_arm64_linked(@spec, @code[..], 16, 0, @mutable view, buf);
+    let pos: |vimg|::ObjVerifyResult = |ov|::verify_macho64_image(@buf[..], view.len);
 
     // ULEB128 export-trie round-trip lookup (returns symbol_off + 1, or 0 if absent):
     let r0: u64 = |macho|::lookup_macho_export_trie(@buf[..], lay.exports_off, lay.exports_size, @e0[..]);
@@ -259,12 +257,12 @@ machine test_g5_macho_mh_dylib(buf: @mutable [u8]) -> bool terminates? {
     let sig_ok: bool = |macho|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 12);
 
     // Negative twin: MH_DYLIB without install_name must be refused
-    mutable bad_spec: |macho|::MachOLinkSpec;
+    mutable bad_spec: |vimg|::MachOLinkSpec;
     |macho|::macho_link_spec_init(true, @mutable bad_spec);
     mutable bad_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let bad_lay: |macho|::MachOLinkedLayout = |macho|::emit_macho64_arm64_linked(@bad_spec, @code[..], 16, 0, @mutable bad_v, buf);
+    let bad_lay: |vimg|::MachOLinkedLayout = |macho|::emit_macho64_arm64_linked(@bad_spec, @code[..], 16, 0, @mutable bad_v, buf);
 
-    ok_id && ord0 == 1 && ok_e && lay.ok && ftype == |macho|::MH_DYLIB
+    ok_id && ord0 == 1 && ok_e && lay.ok && ftype == |vimg|::MH_DYLIB
         && pos.ok && pos.entry_addr == 0 && lay.user_code_off <= 65536
         && r0 == lay.user_code_off + 1 && r1 == lay.user_code_off + 9 && r_abs == 0
         && sig_ok && !bad_lay.ok && !bad_v.ok
@@ -273,8 +271,8 @@ machine test_g5_macho_mh_dylib(buf: @mutable [u8]) -> bool terminates? {
 // --- G6: PE32+ x86-64 Multi-DLL Imports (4 DLLs, PeByName + PeByOrdinal, 6B FF 25 thunks) ---
 
 machine test_g6_pe64_x64_multi_dll(buf: @mutable [u8]) -> bool terminates? {
-    mutable spec: |pe64|::PeLinkSpec;
-    |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, false, @mutable spec);
+    mutable spec: |vimg|::PeLinkSpec;
+    |pe64|::pe_link_spec_init(|vimg|::PE_SUBSYS_CONSOLE, false, false, @mutable spec);
     let d0: [u8; 12] = "kernel32.dll";
     let d1: [u8; 10] = "ws2_32.dll";
     let d2: [u8; 10] = "user32.dll";
@@ -294,8 +292,8 @@ machine test_g6_pe64_x64_multi_dll(buf: @mutable [u8]) -> bool terminates? {
 
     let code: [u8; 16] = [232, 0, 0, 0, 0, 184, 0, 0, 0, 0, 195, 144, 144, 144, 144, 144];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_linked(@spec, @code[..], 16, 0, @mutable view, buf);
-    let pos: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], view.len);
+    let lay: |vimg|::Pe64LinkedLayout = |pe64|::emit_pe64_linked(@spec, @code[..], 16, 0, @mutable view, buf);
+    let pos: |vimg|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], view.len);
 
     // Verify 4 DLL import descriptors (5 * 20 = 100B), ordinal high bit (1<<63)|115 in IAT[i1], and 6B FF 25 thunk:
     let i1_iat_off: u64 = match lay.iat_rvas[1] >= lay.idata_rva {
@@ -320,8 +318,8 @@ machine test_g6_pe64_x64_multi_dll(buf: @mutable [u8]) -> bool terminates? {
 }
 
 machine test_g6_output_linked_win32(buf: @mutable [u8]) -> bool terminates? {
-    mutable out: |emit|::OutputBuffer;
-    |emit|::reset_output(@mutable out);
+    mutable out: |mp|::OutputBuffer;
+    |mp|::reset_output(@mutable out);
     // Synthetic verified machine body calling 2 Win32 DllImports across 2 DLLs:
     //   [0..5]   E8 00 00 00 00  (call KERNEL32.dll!GetStdHandle, WIN32_IMP_GET_STD_HANDLE=1)
     //   [5..10]  E8 00 00 00 00  (call ucrtbase.dll!_write, WIN32_IMP_UCRT_WRITE=9)
@@ -334,8 +332,8 @@ machine test_g6_output_linked_win32(buf: @mutable [u8]) -> bool terminates? {
     out.decl_offsets[1] = 0;
     out.decl_emitted[1] = 1;
     out.dirty_decl_max = 1;
-    out.fixups[0] = |emit|::Fixup { kind: |emit|::FIXUP_DLL_IMPORT, patch_pos: 0, target_id: |emit|::WIN32_IMP_GET_STD_HANDLE };
-    out.fixups[1] = |emit|::Fixup { kind: |emit|::FIXUP_DLL_IMPORT, patch_pos: 5, target_id: |emit|::WIN32_IMP_UCRT_WRITE };
+    out.fixups[0] = |mp|::Fixup { kind: |mp|::FIXUP_DLL_IMPORT, patch_pos: 0, target_id: |mp|::WIN32_IMP_GET_STD_HANDLE };
+    out.fixups[1] = |mp|::Fixup { kind: |mp|::FIXUP_DLL_IMPORT, patch_pos: 5, target_id: |mp|::WIN32_IMP_UCRT_WRITE };
     out.fixup_count = 2;
     out.has_dll_import = 1;
     // Also exercise all 10 system Win32 bindings across KERNEL32.dll + ucrtbase.dll in mask:
@@ -344,8 +342,8 @@ machine test_g6_output_linked_win32(buf: @mutable [u8]) -> bool terminates? {
     out.ok = true;
 
     mutable v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(@out, 1, @mutable v, buf);
-    let vr: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], v.len);
+    let lay: |vimg|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(@out, 1, @mutable v, buf);
+    let vr: |vimg|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], v.len);
     // 2 DLL descriptors (KERNEL32.dll + ucrtbase.dll + null = 60B), patched E8 calls at user_code_file+0 and +5:
     let ucf: u64 = lay.user_code_file as u64;
     let calls_patched: bool = ucf <= 65536
@@ -354,7 +352,7 @@ machine test_g6_output_linked_win32(buf: @mutable [u8]) -> bool terminates? {
 
     // Negative twin: invalid main_decl_id (0) must fail closed
     mutable bad_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let bad_lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(@out, 0, @mutable bad_v, buf);
+    let bad_lay: |vimg|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(@out, 0, @mutable bad_v, buf);
 
     lay.ok && v.ok && vr.ok && lay.idata_dir_size == 60 && calls_patched && !bad_lay.ok && !bad_v.ok
 }
@@ -362,8 +360,8 @@ machine test_g6_output_linked_win32(buf: @mutable [u8]) -> bool terminates? {
 // --- G7: PE32+ ARM64 Multi-DLL Imports (0xAA64, 12B adrp/ldr/br x16 thunks, bl call patch) ---
 
 machine test_g7_pe64_arm64_multi_dll(buf: @mutable [u8]) -> bool terminates? {
-    mutable spec: |pe64|::PeLinkSpec;
-    |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, true, @mutable spec);
+    mutable spec: |vimg|::PeLinkSpec;
+    |pe64|::pe_link_spec_init(|vimg|::PE_SUBSYS_CONSOLE, false, true, @mutable spec);
     let d0: [u8; 12] = "kernel32.dll";
     let d1: [u8; 10] = "ws2_32.dll";
     let dd0: u8 = |pe64|::pe_link_add_dll(@mutable spec, @d0[..]);
@@ -375,15 +373,15 @@ machine test_g7_pe64_arm64_multi_dll(buf: @mutable [u8]) -> bool terminates? {
 
     let code: [u8; 8] = [0, 0, 0, 148, 192, 3, 95, 214];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let lay: |pe64|::Pe64LinkedLayout = |pe64_a64|::emit_pe64_arm64_linked(@spec, @code[..], 8, 0, @mutable view, buf);
-    let pos: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], view.len);
+    let lay: |vimg|::Pe64LinkedLayout = |pe64|::emit_pe64_arm64_linked(@spec, @code[..], 8, 0, @mutable view, buf);
+    let pos: |vimg|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], view.len);
 
     // Check 12B ARM64 thunk ends with `br x16` (0xD61F0200 = 3592356352):
     let br_x16: u32 = rd_u32_le(@buf[..], (lay.thunks_file as u64) + 8);
 
     // Negative twin: unaligned ARM64 code length (6 bytes) refused
     mutable bad_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let bad_lay: |pe64|::Pe64LinkedLayout = |pe64_a64|::emit_pe64_arm64_linked(@spec, @code[..], 6, 0, @mutable bad_v, buf);
+    let bad_lay: |vimg|::Pe64LinkedLayout = |pe64|::emit_pe64_arm64_linked(@spec, @code[..], 6, 0, @mutable bad_v, buf);
 
     dd0 == 0 && dd1 == 1 && i0 == 0 && i1 == 1 && ok_p && lay.ok
         && pos.ok && pos.machine_arch == 43620 && br_x16 == 3592356352
@@ -395,24 +393,24 @@ machine test_g7_pe64_arm64_multi_dll(buf: @mutable [u8]) -> bool terminates? {
 machine test_g8_pe64_gui_and_uefi(buf: @mutable [u8]) -> bool
 requires buf.length == 81920 terminates? {
     // 1. GUI Subsystem (PE_SUBSYS_GUI = 2)
-    mutable gui_s: |pe64|::PeLinkSpec;
-    |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_GUI, false, false, @mutable gui_s);
+    mutable gui_s: |vimg|::PeLinkSpec;
+    |pe64|::pe_link_spec_init(|vimg|::PE_SUBSYS_GUI, false, false, @mutable gui_s);
     let d0: [u8; 10] = "user32.dll";
     let f0: [u8; 11] = "MessageBoxA";
     let dd0: u8 = |pe64|::pe_link_add_dll(@mutable gui_s, @d0[..]);
     let _i0: u8 = |pe64|::pe_link_add_import_name(@mutable gui_s, dd0, @f0[..]);
     let code: [u8; 8] = [184, 0, 0, 0, 0, 195, 144, 144];
     mutable gv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let glay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_linked(@gui_s, @code[..], 8, 0, @mutable gv, buf);
-    let gpos: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], gv.len);
+    let glay: |vimg|::Pe64LinkedLayout = |pe64|::emit_pe64_linked(@gui_s, @code[..], 8, 0, @mutable gv, buf);
+    let gpos: |vimg|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], gv.len);
     let gui_sub: u16 = rd_u16_le(@buf[..], 220);
 
     // 2. UEFI Application (PE_SUBSYS_EFI_APP = 10, 0 imports, >= 128 KiB stack, .reloc)
-    mutable efi_s: |pe64|::PeLinkSpec;
-    |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_EFI_APP, false, false, @mutable efi_s);
+    mutable efi_s: |vimg|::PeLinkSpec;
+    |pe64|::pe_link_spec_init(|vimg|::PE_SUBSYS_EFI_APP, false, false, @mutable efi_s);
     mutable ev: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let elay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_linked(@efi_s, @code[..], 8, 0, @mutable ev, buf);
-    let epos: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], ev.len);
+    let elay: |vimg|::Pe64LinkedLayout = |pe64|::emit_pe64_linked(@efi_s, @code[..], 8, 0, @mutable ev, buf);
+    let epos: |vimg|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], ev.len);
     let efi_sub: u16 = rd_u16_le(@buf[..], 220);
     let efi_stk: u64 = rd_u64_le(@buf[..], 224);
     let reloc_sz: u32 = rd_u32_le(@buf[..], 308);
@@ -420,21 +418,21 @@ requires buf.length == 81920 terminates? {
     // Negative twin 1: Tamper EFI_APP DataDirectory[1] Import Size (offset 276) nonzero -> CHK_OBJ_HEADER
     let saved_i: u8 = rd_u8(@buf[..], 276);
     wr_u8(buf, 276, 40);
-    let neg_efi_v: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], ev.len);
+    let neg_efi_v: |vimg|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], ev.len);
     wr_u8(buf, 276, saved_i);
 
     // Negative twin 2: EFI_APP with a DLL import must be refused by emitter
     let _bad_d: u8 = |pe64|::pe_link_add_dll(@mutable efi_s, @d0[..]);
     mutable bv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let blay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_linked(@efi_s, @code[..], 8, 0, @mutable bv, buf);
+    let blay: |vimg|::Pe64LinkedLayout = |pe64|::emit_pe64_linked(@efi_s, @code[..], 8, 0, @mutable bv, buf);
 
     // Negative twin 3: Invalid subsystem 99 refused
-    mutable sub_s: |pe64|::PeLinkSpec;
+    mutable sub_s: |vimg|::PeLinkSpec;
     |pe64|::pe_link_spec_init(99, false, false, @mutable sub_s);
-    let slay: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@sub_s, 8);
+    let slay: |vimg|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@sub_s, 8);
 
-    glay.ok && gpos.ok && gui_sub == |pe64|::PE_SUBSYS_GUI
-        && elay.ok && epos.ok && efi_sub == |pe64|::PE_SUBSYS_EFI_APP && efi_stk >= 131072 && reloc_sz == 12
+    glay.ok && gpos.ok && gui_sub == |vimg|::PE_SUBSYS_GUI
+        && elay.ok && epos.ok && efi_sub == |vimg|::PE_SUBSYS_EFI_APP && efi_stk >= 131072 && reloc_sz == 12
         && !neg_efi_v.ok && neg_efi_v.err_code == |cst|::CHK_OBJ_HEADER
         && !blay.ok && !slay.ok
 }
@@ -442,8 +440,8 @@ requires buf.length == 81920 terminates? {
 // --- G9: PE32+ Shared `.dll` (IMAGE_FILE_DLL=0x2022, DllMain=1, sorted IMAGE_EXPORT_DIRECTORY) ---
 
 machine test_g9_pe64_shared_dll(buf: @mutable [u8]) -> bool terminates? {
-    mutable spec: |pe64|::PeLinkSpec;
-    |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, true, false, @mutable spec);
+    mutable spec: |vimg|::PeLinkSpec;
+    |pe64|::pe_link_spec_init(|vimg|::PE_SUBSYS_CONSOLE, true, false, @mutable spec);
     let dlln: [u8; 9] = "omega.dll";
     // Add exports intentionally OUT OF ORDER to verify lexicographic sorting of AddressOfNames:
     let e0: [u8; 6] = "z_last";
@@ -456,8 +454,8 @@ machine test_g9_pe64_shared_dll(buf: @mutable [u8]) -> bool terminates? {
 
     let code: [u8; 24] = [184, 1, 0, 0, 0, 195, 144, 144, 184, 2, 0, 0, 0, 195, 144, 144, 184, 3, 0, 0, 0, 195, 144, 144];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_linked(@spec, @code[..], 24, 0, @mutable view, buf);
-    let pos: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], view.len);
+    let lay: |vimg|::Pe64LinkedLayout = |pe64|::emit_pe64_linked(@spec, @code[..], 24, 0, @mutable view, buf);
+    let pos: |vimg|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], view.len);
 
     // Check IMAGE_FILE_DLL (0x2022 = 8226), DllMain `mov eax, 1; ret`, and sorted export names:
     let chars: u16 = rd_u16_le(@buf[..], 150);
@@ -479,11 +477,11 @@ machine test_g9_pe64_shared_dll(buf: @mutable [u8]) -> bool terminates? {
         && rd_u16_le(@buf[..], ef + 68) == 0;
 
     // Negative twin: DLL without export_dll_name refused
-    mutable bad_s: |pe64|::PeLinkSpec;
-    |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, true, false, @mutable bad_s);
-    let bad_l: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@bad_s, 24);
+    mutable bad_s: |vimg|::PeLinkSpec;
+    |pe64|::pe_link_spec_init(|vimg|::PE_SUBSYS_CONSOLE, true, false, @mutable bad_s);
+    let bad_l: |vimg|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@bad_s, 24);
 
-    ok_s && lay.ok && pos.ok && chars == |pe64|::PE_CHAR_DLL && dllmain_ok && sorted_ok && ord_ok && !bad_l.ok
+    ok_s && lay.ok && pos.ok && chars == |vimg|::PE_CHAR_DLL && dllmain_ok && sorted_ok && ord_ok && !bad_l.ok
 }
 
 // --- G10: Callback Trampolines (x64 24B, ARM64 20B) & Byte-for-Byte Determinism ---
@@ -493,7 +491,7 @@ requires buf.length == 81920 terminates? {
     mutable t_x64: [u8; 32];
     mutable t_a64: [u8; 32];
     let n_x64: u64 = |pe64|::emit_callback_trampoline_x64(64, 1024, @mutable t_x64[..], 0);
-    let n_a64: u64 = |pe64_a64|::emit_callback_trampoline_arm64(16, 1024, @mutable t_a64[..], 0);
+    let n_a64: u64 = |pe64|::emit_callback_trampoline_arm64(16, 1024, @mutable t_a64[..], 0);
 
     // Verify x64 24B layout: sub rsp,40 (48 83 EC 28), mov eax,1024, test, jz, call 64, add rsp,40, ret (C3), nop (90)
     let x64_ok: bool = n_x64 == 24
@@ -511,8 +509,8 @@ requires buf.length == 81920 terminates? {
     let neg_x0: u64 = |pe64|::emit_callback_trampoline_x64(64, 0, @mutable t_x64[..], 0);
     let neg_x_hi: u64 = |pe64|::emit_callback_trampoline_x64(64, 70000, @mutable t_x64[..], 0);
     let neg_x_sp: u64 = |pe64|::emit_callback_trampoline_x64(64, 1024, @mutable t_x64[..], 16);
-    let neg_a0: u64 = |pe64_a64|::emit_callback_trampoline_arm64(16, 0, @mutable t_a64[..], 0);
-    let neg_a_sp: u64 = |pe64_a64|::emit_callback_trampoline_arm64(16, 1024, @mutable t_a64[..], 20);
+    let neg_a0: u64 = |pe64|::emit_callback_trampoline_arm64(16, 0, @mutable t_a64[..], 0);
+    let neg_a_sp: u64 = |pe64|::emit_callback_trampoline_arm64(16, 1024, @mutable t_a64[..], 20);
 
     // Determinism check: emit same ELF64 ET_DYN twice into dirty slab and compare FNV-1a hashes:
     mutable spec: |elf64|::ElfLinkSpec;

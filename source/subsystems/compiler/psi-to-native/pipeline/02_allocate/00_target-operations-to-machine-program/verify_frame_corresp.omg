@@ -1,0 +1,333 @@
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+`FixedFrameCorrespondence` (`VAL_FIXED_FRAME_CORRESPONDENCE`) validator for
+`02_allocate/00_target-operations-to-machine-program/verify_frame_corresp.omg`.
+
+Independently checks a finalized `MachineProgram` (`plan: RegAllocPlan` +
+`frame: FrameReplayRecord`) against its `FlatIR` and `TargetOperations` inputs:
+  1. `frame_bytes` 16-byte alignment, 32 MiB ceiling, and leaf-frameless
+     (`frame_bytes == 0`, `prologue_size == 0`, `FRAME_REG_NONE`) consistency.
+  2. Callee-save mask/count popcount consistency and ABI legality (`x18` never
+     set on AArch64; `rsp`/`rbp` never set on x86-64).
+  3. `self_sret` / `sret_reg` consistency across `RegAllocPlan`,
+     `FrameReplayRecord`, ABI rules (`rcx` Win64 / `rdi` SysV64 / `x8` AArch64),
+     and `TargetOperations.ret_shape`.
+  4. Stack slot bounds (`Place` offsets, `Val` slots, `self_sret` save slot,
+     callee-save spill area) fitting strictly inside `frame_bytes`, plus
+     `FrameReplayRecord.layout_hash` verification.
+
+Fails closed with `CHK_LAYOUT_PLAN_INVALID` (70) or `CHK_BAD_IR` (6).
+*/
+
+/*
+Scope Boundary
+
+Owns ONLY `verify_fixed_frame_correspondence`, `verify_machine_program_frame`,
+and `verify_fixed_frame_code`. Performs no register allocation, frame mutation,
+or machine byte emission.
+*/
+
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as chk;
+use representations/target_program.omg as tgt;
+use representations/target_operations.omg as tops;
+use representations/machine_program.omg as mp;
+use pipeline/02_allocate/00_target-operations-to-machine-program/regalloc.omg as ra;
+use pipeline/02_allocate/00_target-operations-to-machine-program/frame_plan.omg as fp;
+
+machine popcount_u32(m: u32) -> u8 terminates? {
+    walk(m, 0, 0)
+    machine walk(m: u32, bit: u64, acc: u8) -> u8 terminates? {
+        transition bit < 32 {
+            true -> step(m, bit, acc),
+            _ -> acc
+        }
+    }
+    machine step(m: u32, bit: u64, acc: u8) -> u8
+    requires bit < 32 terminates? {
+        let set: bool = ((m >> (bit as u32)) & 1u32) != 0;
+        let next: u8 = match set && acc < 32 { true -> (acc + 1), _ -> acc };
+        walk(m, bit + 1, next)
+    }
+}
+
+machine allowed_callee_saved_mask(arch: u8) -> u32 terminates? {
+    walk(arch, 0, 0)
+    machine walk(arch: u8, r: u64, acc: u32) -> u32 terminates? {
+        transition r < 32 {
+            true -> step(arch, r, acc),
+            _ -> acc
+        }
+    }
+    machine step(arch: u8, r: u64, acc: u32) -> u32
+    requires r < 32 terminates? {
+        let ok: bool = |ra|::is_callee_saved(arch, r as u8);
+        let next: u32 = match ok { true -> (acc | (1u32 << (r as u32))), _ -> acc };
+        walk(arch, r + 1, next)
+    }
+}
+
+machine check_place_bounds(ir: @|fir|::FlatIR, arch: u8, frame_bytes: u64) -> bool terminates? {
+    transition ir.place_count <= |fir|::MAX_PLACES {
+        true -> walk(ir, arch, frame_bytes, 1),
+        _ -> false
+    }
+    machine walk(ir: @|fir|::FlatIR, arch: u8, fb: u64, pid: u64) -> bool terminates? {
+        transition pid <= ir.place_count && pid < |fir|::MAX_PLACES {
+            true -> step(ir, arch, fb, pid),
+            _ -> true
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, arch: u8, fb: u64, pid: u64) -> bool
+    requires pid < |fir|::MAX_PLACES terminates? {
+        let erased: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0;
+        let off: u64 = match arch == |ra|::ARCH_A64 {
+            true -> (|fp|::a64_place_off(pid) as u64) + 8,
+            _ -> ir.places[pid].byte_offset
+        };
+        let slot_ok: bool = erased || off <= fb;
+        transition slot_ok {
+            true -> walk(ir, arch, fb, pid + 1),
+            _ -> false
+        }
+    }
+}
+
+machine check_stack_slots_fit(
+    ir: @|fir|::FlatIR,
+    plan: @|mp|::RegAllocPlan,
+    frame_bytes: u64
+) -> bool terminates? {
+    transition ir.place_count <= |fir|::MAX_PLACES && ir.val_count <= |fir|::MAX_VALS {
+        true -> match plan.is_leaf_frameless != 0 {
+            true -> (frame_bytes == 0),
+            _ -> check_non_leaf(ir, plan, frame_bytes)
+        },
+        _ -> false
+    }
+    machine check_non_leaf(ir: @|fir|::FlatIR, plan: @|mp|::RegAllocPlan, fb: u64) -> bool
+    requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS terminates? {
+        let is_a64: bool = plan.arch == |ra|::ARCH_A64;
+        let vb: u64 = match is_a64 { true -> 0, _ -> |fp|::x64_val_base(ir) };
+        transition vb <= |fp|::FRAME_MAX_VAL_BASE {
+            true -> check_bounded(ir, plan, fb, is_a64, vb),
+            _ -> false
+        }
+    }
+    machine check_bounded(ir: @|fir|::FlatIR, plan: @|mp|::RegAllocPlan, fb: u64, is_a64: bool, vb: u64) -> bool
+    requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS, vb <= |fp|::FRAME_MAX_VAL_BASE terminates? {
+        let self_sret: bool = plan.self_sret != 0;
+        let cs_bytes: u64 = (|fp|::callee_save_spill_bytes(plan)) as u64;
+        let vals_end: u64 = match is_a64 {
+            true -> ((ir.place_count + ir.val_count) * 8),
+            _ -> (vb + ir.val_count * 8)
+        };
+        let after_sret: u64 = match self_sret { true -> (vals_end + 8), _ -> vals_end };
+        let min_needed: u64 = after_sret + cs_bytes + 16;
+        min_needed <= fb && check_place_bounds(ir, plan.arch, fb)
+    }
+}
+
+machine compute_expected_frame_bytes(
+    ir: @|fir|::FlatIR,
+    plan: @|mp|::RegAllocPlan,
+    abi: u8,
+    max_call_ret_bytes: u32,
+    max_outgoing_args: u32
+) -> u64 terminates? {
+    transition ir.place_count <= |fir|::MAX_PLACES && ir.val_count <= |fir|::MAX_VALS {
+        true -> calc(ir, plan, abi, max_call_ret_bytes, max_outgoing_args),
+        _ -> 0
+    }
+    machine calc(
+        ir: @|fir|::FlatIR,
+        plan: @|mp|::RegAllocPlan,
+        abi: u8,
+        max_call_ret_bytes: u32,
+        max_outgoing_args: u32
+    ) -> u64
+    requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS terminates? {
+        let is_a64: bool = |tgt|::abi_is_arm64(abi);
+        let vb: u64 = match is_a64 { true -> 0, _ -> |fp|::x64_val_base(ir) };
+        transition vb <= |fp|::FRAME_MAX_VAL_BASE {
+            true -> calc_bounded(ir, plan, abi, max_call_ret_bytes, max_outgoing_args, is_a64, vb),
+            _ -> 0
+        }
+    }
+    machine calc_bounded(
+        ir: @|fir|::FlatIR,
+        plan: @|mp|::RegAllocPlan,
+        abi: u8,
+        max_call_ret_bytes: u32,
+        max_outgoing_args: u32,
+        is_a64: bool,
+        vb: u64
+    ) -> u64
+    requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS, vb <= |fp|::FRAME_MAX_VAL_BASE terminates? {
+        let self_sret: bool = plan.self_sret != 0;
+        let cs_bytes: u64 = (|fp|::callee_save_spill_bytes(plan)) as u64;
+        let vals_end: u64 = match is_a64 {
+            true -> ((ir.place_count + ir.val_count) * 8),
+            _ -> (vb + ir.val_count * 8)
+        };
+        let after_sret: u64 = match self_sret { true -> (vals_end + 8), _ -> vals_end };
+        let rcr: u64 = max_call_ret_bytes as u64;
+        let call_ret_al: u64 = match !is_a64 && rcr > 0 && rcr <= |fp|::FRAME_MAX_VAL_BASE {
+            true -> (((rcr + 7) / 8) * 8),
+            _ -> 0
+        };
+        let cs_base: u64 = after_sret + call_ret_al;
+        let has_call: bool = plan.has_call != 0 || max_outgoing_args > 0;
+        let out_area: u64 = |fp|::compute_outgoing_area(has_call, max_outgoing_args as u64, abi);
+        let raw: u64 = cs_base + cs_bytes + out_area + 16;
+        match plan.is_leaf_frameless != 0 {
+            true -> 0,
+            _ -> |ra|::align_frame_16(raw)
+        }
+    }
+}
+
+machine verify_internal(
+    ir: @|fir|::FlatIR,
+    has_tops: bool,
+    tops_ok: bool,
+    tops_decl_id: u32,
+    tops_abi: u8,
+    tops_uses_sret: bool,
+    tops_sret_reg: u8,
+    tops_max_call_ret_bytes: u32,
+    tops_max_outgoing_args: u32,
+    prog_mp: @|mp|::MachineProgram
+) -> |mp|::FixedFrameCorrespondence terminates? {
+    let arch: u8 = prog_mp.plan.arch;
+    let abi: u8 = prog_mp.abi;
+    let is_a64_abi: bool = |tgt|::abi_is_arm64(abi);
+    let is_x64_abi: bool = |tgt|::abi_is_x64(abi);
+    let valid_arch_abi: bool = (is_a64_abi && arch == |ra|::ARCH_A64)
+        || (is_x64_abi && (arch == |ra|::ARCH_X64_WIN || arch == |ra|::ARCH_X64_SYSV));
+
+    let expected_sret: bool = prog_mp.plan.self_sret != 0;
+    let actual_sret: bool = prog_mp.frame.self_sret != 0;
+    let exp_sret_reg: u8 = |ra|::abi_sret_reg(arch, expected_sret);
+    let sret_ok: bool = expected_sret == actual_sret
+        && prog_mp.plan.sret_reg == exp_sret_reg
+        && prog_mp.frame.sret_reg == exp_sret_reg
+        && (!has_tops || (tops_uses_sret == expected_sret
+            && (!tops_uses_sret || tops_sret_reg == exp_sret_reg || tops_sret_reg == |tops|::ABI_REG_NONE)));
+
+    let allowed_cs: u32 = allowed_callee_saved_mask(arch);
+    let exp_cs_mask: u32 = prog_mp.plan.callee_saved_mask & allowed_cs;
+    let act_cs_mask: u32 = prog_mp.frame.callee_saved_mask;
+    let pop_cs: u8 = popcount_u32(exp_cs_mask);
+    let cs_ok: bool = prog_mp.plan.callee_saved_mask == exp_cs_mask
+        && prog_mp.plan.callee_saved_mask == act_cs_mask
+        && prog_mp.plan.callee_saved_count == prog_mp.frame.callee_saved_count
+        && prog_mp.plan.callee_saved_count == pop_cs;
+
+    let expected_leaf: bool = prog_mp.plan.has_call == 0
+        && prog_mp.plan.has_stack_place == 0
+        && prog_mp.plan.has_spilled_val == 0
+        && prog_mp.plan.callee_saved_count == 0
+        && prog_mp.plan.has_stack_param == 0
+        && prog_mp.plan.has_special_frame == 0
+        && !expected_sret;
+    let actual_leaf: bool = prog_mp.frame.is_leaf_frameless != 0;
+    let leaf_ok: bool = expected_leaf == actual_leaf
+        && (prog_mp.plan.is_leaf_frameless != 0) == actual_leaf;
+
+    let max_ret_b: u32 = match has_tops { true -> tops_max_call_ret_bytes, _ -> 0 };
+    let max_out_a: u32 = match has_tops { true -> tops_max_outgoing_args, _ -> 0 };
+    let exp_fb_u64: u64 = compute_expected_frame_bytes(ir, @prog_mp.plan, abi, max_ret_b, max_out_a);
+    let exp_fb: u32 = match exp_fb_u64 <= |fp|::FRAME_MAX_BYTES {
+        true -> (exp_fb_u64 as u32),
+        _ -> 4294967295u32
+    };
+    let act_fb: u32 = prog_mp.frame.frame_bytes;
+
+    let aligned_16: bool = (prog_mp.plan.frame_bytes & 15u32) == 0
+        && (act_fb & 15u32) == 0
+        && prog_mp.plan.frame_bytes == act_fb
+        && act_fb <= 33554432u32
+        && (!actual_leaf || act_fb == 0)
+        && (actual_leaf || act_fb >= 16u32);
+
+    let exp_freg: u8 = |fp|::compute_frame_reg(arch, prog_mp.frame.is_leaf_frameless);
+    let exp_prol: u16 = |fp|::compute_prologue_size(arch, abi, prog_mp.frame.is_leaf_frameless, act_fb, prog_mp.frame.callee_saved_count);
+    let exp_hash: u64 = |fp|::compute_frame_layout_hash(@prog_mp.frame);
+
+    let hdr_ok: bool = prog_mp.ok
+        && ir.ok
+        && valid_arch_abi
+        && prog_mp.decl_id == prog_mp.frame.decl_id
+        && prog_mp.abi == prog_mp.frame.abi
+        && prog_mp.plan.arch == prog_mp.frame.arch
+        && (!has_tops || (tops_ok && tops_decl_id == prog_mp.decl_id && tops_abi == prog_mp.abi));
+
+    let slots_ok: bool = check_stack_slots_fit(ir, @prog_mp.plan, act_fb as u64);
+    let layout_matched: bool = hdr_ok
+        && slots_ok
+        && prog_mp.frame.frame_reg == exp_freg
+        && prog_mp.frame.prologue_size == exp_prol
+        && prog_mp.frame.layout_hash == exp_hash
+        && (!has_tops || act_fb == exp_fb);
+
+    let all_ok: bool = layout_matched && aligned_16 && cs_ok && sret_ok && leaf_ok;
+    let err: u8 = match {
+        all_ok -> |chk|::CHK_OK,
+        !prog_mp.ok || !ir.ok || !valid_arch_abi -> |chk|::CHK_BAD_IR,
+        _ -> |chk|::CHK_LAYOUT_PLAN_INVALID
+    };
+
+    |mp|::FixedFrameCorrespondence {
+        decl_id: prog_mp.decl_id,
+        arch: arch,
+        abi: abi,
+        ok: all_ok,
+        err_code: err,
+        expected_frame_bytes: match has_tops { true -> exp_fb, _ -> prog_mp.plan.frame_bytes },
+        actual_frame_bytes: act_fb,
+        expected_callee_saved_mask: exp_cs_mask,
+        actual_callee_saved_mask: act_cs_mask,
+        expected_self_sret: expected_sret,
+        actual_self_sret: actual_sret,
+        expected_leaf: expected_leaf,
+        actual_leaf: actual_leaf,
+        stack_aligned_16: aligned_16,
+        frame_layout_matched: layout_matched
+    }
+}
+
+public machine verify_fixed_frame_correspondence(
+    ir: @|fir|::FlatIR,
+    tops: @|tops|::TargetOperations,
+    prog_mp: @|mp|::MachineProgram
+) -> |mp|::FixedFrameCorrespondence terminates? {
+    verify_internal(
+        ir,
+        true,
+        tops.ok,
+        tops.decl_id,
+        tops.abi,
+        tops.ret_shape.uses_sret,
+        tops.ret_shape.sret_reg,
+        tops.max_call_ret_bytes,
+        tops.max_outgoing_args,
+        prog_mp
+    )
+}
+
+public machine verify_machine_program_frame(
+    ir: @|fir|::FlatIR,
+    prog_mp: @|mp|::MachineProgram
+) -> |mp|::FixedFrameCorrespondence terminates? {
+    verify_internal(ir, false, true, 0, 0, false, |tops|::ABI_REG_NONE, 0, 0, prog_mp)
+}
+
+public machine verify_fixed_frame_code(
+    ir: @|fir|::FlatIR,
+    tops: @|tops|::TargetOperations,
+    prog_mp: @|mp|::MachineProgram
+) -> u8 terminates? {
+    verify_fixed_frame_correspondence(ir, tops, prog_mp).err_code
+}

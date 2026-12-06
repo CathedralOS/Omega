@@ -26,26 +26,30 @@ under Windows' 1 MiB stack limit.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/index.omg as index;
-use {compiler_source_to_psi}/mono.omg as mono;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/driver/driver.omg as driver;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/parse_decls.omg as pdecls;
+use {compiler_source_to_psi}/representations/prepared_program.omg as mono;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check_cfg.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
-use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_arm64.omg as a64;
-use {compiler_psi_to_native}/pe64.omg as pe64;
+use {compiler_psi_to_native}/representations/machine_program.omg as mp;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/encode_x64.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/encode_arm64.omg as a64;
+use {compiler_psi_to_native}/representations/verified_image.omg as vimg;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/image_pe64.omg as pe64;
+use {compiler_psi_to_native}/driver/driver.omg as native;
 
 // --- Compact byte-pattern helpers for native emission verification ---
 
-machine has_x64_seq2(out: @|emit|::OutputBuffer, b0: u8, b1: u8) -> bool terminates? {
+machine has_x64_seq2(out: @|mp|::OutputBuffer, b0: u8, b1: u8) -> bool terminates? {
     walk(out, b0, b1, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool terminates? {
+    machine walk(out: @|mp|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool terminates? {
         transition i < 65535 && i + 1 < out.len {
             true -> step(out, b0, b1, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool
+    machine step(out: @|mp|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool
     requires i < 65535 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 {
             true -> true,
@@ -54,15 +58,15 @@ machine has_x64_seq2(out: @|emit|::OutputBuffer, b0: u8, b1: u8) -> bool termina
     }
 }
 
-machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
+machine has_x64_seq3(out: @|mp|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
     walk(out, b0, b1, b2, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
+    machine walk(out: @|mp|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
         transition i < 65534 && i + 2 < out.len {
             true -> step(out, b0, b1, b2, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
+    machine step(out: @|mp|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
     requires i < 65534 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
             true -> true,
@@ -71,15 +75,15 @@ machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool
     }
 }
 
-machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool terminates? {
+machine has_a64_word(out: @|mp|::OutputBuffer, want: u32) -> bool terminates? {
     walk(out, want, 0)
-    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
+    machine walk(out: @|mp|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
         transition i < 65532 && i + 3 < out.len {
             true -> step(out, want, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool
+    machine step(out: @|mp|::OutputBuffer, want: u32, i: u64) -> bool
     requires i < 65532 terminates? {
         let w: u32 = (out.bytes[i] as u32)
             | ((out.bytes[i + 1] as u32) << 8)
@@ -92,12 +96,12 @@ machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool terminates? 
     }
 }
 
-machine rd_u16_pe(img: @|pe64|::Pe64Image, pos: u64) -> u16
+machine rd_u16_pe(img: @|vimg|::Pe64Image, pos: u64) -> u16
 requires pos < 66559 terminates? {
     (img.bytes[pos] as u16) | ((img.bytes[pos + 1] as u16) << 8)
 }
 
-machine rd_u32_pe(img: @|pe64|::Pe64Image, pos: u64) -> u32
+machine rd_u32_pe(img: @|vimg|::Pe64Image, pos: u64) -> u32
 requires pos < 66557 terminates? {
     (img.bytes[pos] as u32)
         | ((img.bytes[pos + 1] as u32) << 8)
@@ -127,7 +131,7 @@ machine g1_asm_cfg_clobbers(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     // Positive A: Lexer recognizes `asm` and `clobbers` keywords
     let kw_src: [u8; 16] = "asm clobbers { }";
@@ -144,8 +148,8 @@ machine g1_asm_cfg_clobbers(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_TRANSITION, type_id: |fir|::TY_UNIT, dst: 0, arg0: 2, arg1: 1, imm: 1, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let pos_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
-    |emit|::reset_output(out);
-    let emit_with_tr: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
+    |mp|::reset_output(out);
+    let emit_with_tr: bool = |native|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
     let len_with_tr: u64 = out.len;
 
     // Verify 0-byte adjacent transition: identical IR without OP_ASM_TRANSITION has exact same emitted byte length!
@@ -155,8 +159,8 @@ machine g1_asm_cfg_clobbers(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_ADD_REG, arg1: 2, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let zero_byte_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
-    |emit|::reset_output(out);
-    let emit_no_tr: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && out.len == len_with_tr;
+    |mp|::reset_output(out);
+    let emit_no_tr: bool = |native|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && out.len == len_with_tr;
 
     // Negative 1: Raw bytes / colon label / deriver-only iretq / inline ret rejected with CHK_ASM_UNKNOWN_OP
     let neg_raw: bool = chk_bad_asm_op(prog, ir, cs, |fir|::ASM_OP_RAW_BYTES);
@@ -197,7 +201,7 @@ machine g2_asm_regs_mxcsr_barriers(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     // Positive: parallel registers, tracked memory load, mfence barrier, MXCSR modify + restore
     _ = reset_unit_ir(prog, ir);
@@ -208,8 +212,8 @@ machine g2_asm_regs_mxcsr_barriers(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_LDMXCSR, arg1: 0, imm: 2, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let pos_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
-    |emit|::reset_output(out);
-    let x64_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
+    |mp|::reset_output(out);
+    let x64_ok: bool = |native|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
         && has_x64_seq3(out, 15, 174, 240); // mfence (0F AE F0)
 
     // Positive ARM64: DMB SY (0xD5033FBF) & WFI (0xD503207F)
@@ -219,8 +223,8 @@ machine g2_asm_regs_mxcsr_barriers(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_WFI, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
     let a64_chk: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
-    |emit|::reset_output(out);
-    let a64_ok: bool = |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out)
+    |mp|::reset_output(out);
+    let a64_ok: bool = |native|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out)
         && has_a64_word(out, 3573759935u32)
         && has_a64_word(out, 3573751935u32);
 
@@ -321,17 +325,17 @@ machine g5_uefi_pe64(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
-    mutable efi_img: |pe64|::Pe64Image;
+    mutable efi_img: |vimg|::Pe64Image;
 
     // Positive: valid UEFI image check + real PE32+ EFI Application emission
     _ = reset_unit_ir(prog, ir);
     let good_imm: u64 = (10u64 << 32) | 128u64; // subsys=10, idata=0, stack=128 KiB
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_UEFI_IMAGE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 65536, arg1: 131072, imm: good_imm, src_tok: 0 }, 0);
     let pos_chk: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
-    |emit|::reset_output(out);
-    let code_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
+    |mp|::reset_output(out);
+    let code_ok: bool = |native|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
     out.ok = code_ok;
     let efi_ok: bool = |pe64|::emit_uefi_pe64(out, 131072, @mutable efi_img)
         && efi_img.ok
@@ -370,42 +374,42 @@ machine g6_foreign_bindings(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     // Negative 1: Retired `via` and `ExternalBinding` rejected in Pass 1 with CHK_FOREIGN_RETIRED_VIA
     let bad_via: [u8; 32] = "machine f() via c_lib { 0 }     ";
-    let r_via: bool = !|index|::scan_file(@bad_via[..], ts, prog) && prog.err_kind == |arena|::CHK_FOREIGN_RETIRED_VIA;
+    let r_via: bool = !|driver|::scan_and_analyze_source(@bad_via[..], ts, prog) && prog.err_kind == |arena|::CHK_FOREIGN_RETIRED_VIA;
     let bad_eb: [u8; 36] = "data Bad { x: ExternalBinding; }    ";
-    let r_eb: bool = !|index|::scan_file(@bad_eb[..], ts, prog) && prog.err_kind == |arena|::CHK_FOREIGN_RETIRED_VIA;
+    let r_eb: bool = !|driver|::scan_and_analyze_source(@bad_eb[..], ts, prog) && prog.err_kind == |arena|::CHK_FOREIGN_RETIRED_VIA;
 
     // Positive: Build-owned DllImport (MXCSR envelope) + Syscall (no FP envelope, emits `syscall` 0F 05) + FunctionFieldBinding
     _ = reset_unit_ir(prog, ir);
-    let fid_dll: u64 = |index|::register_foreign_bind_checked(prog, 1, |arena|::FBIND_DLL_IMPORT, |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK, 1, 111, 222, 1, 0);
-    let fid_sys: u64 = |index|::register_foreign_bind_checked(prog, 2, |arena|::FBIND_SYSCALL, |arena|::FBF_SYSCALL_DIRECT | |arena|::FBF_LIFETIME_PART_OK, 2, 333, 0, 1, 0);
-    let fid_fld: u64 = |index|::register_foreign_bind_checked(prog, 3, |arena|::FBIND_FN_FIELD, |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK | |arena|::FBF_FIELD_REFLECT_OK, 1, 444, 0, 1, 24);
+    let fid_dll: u64 = |pdecls|::register_foreign_bind_checked(prog, 1, |arena|::FBIND_DLL_IMPORT, |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK, 1, 111, 222, 1, 0);
+    let fid_sys: u64 = |pdecls|::register_foreign_bind_checked(prog, 2, |arena|::FBIND_SYSCALL, |arena|::FBF_SYSCALL_DIRECT | |arena|::FBF_LIFETIME_PART_OK, 2, 333, 0, 1, 0);
+    let fid_fld: u64 = |pdecls|::register_foreign_bind_checked(prog, 3, |arena|::FBIND_FN_FIELD, |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK | |arena|::FBF_FIELD_REFLECT_OK, 1, 444, 0, 1, 24);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FOREIGN_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: fid_dll, arg1: 5, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FOREIGN_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: fid_sys, arg1: 2, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FOREIGN_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: fid_fld, arg1: 5, imm: 0, src_tok: 0 }, 0);
     let pos_ok: bool = fid_dll > 0 && fid_sys > 0 && fid_fld > 0 && close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
-    |emit|::reset_output(out);
-    let x64_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
+    |mp|::reset_output(out);
+    let x64_ok: bool = |native|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
         && has_x64_seq3(out, 15, 174, 92)  // stmxcsr
         && has_x64_seq3(out, 15, 174, 84)  // ldmxcsr
         && has_x64_seq2(out, 15, 5);       // syscall (0F 05)
-    |emit|::reset_output(out);
-    let a64_ok: bool = |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out)
+    |mp|::reset_output(out);
+    let a64_ok: bool = |native|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out)
         && has_a64_word(out, 3577431049u32) // mrs x9, fpcr
         && has_a64_word(out, 3575333897u32) // msr fpcr, x9
         && has_a64_word(out, 3556769793u32); // svc #0
 
     // Negative 2: Returning DLL call without FP-control envelope -> CHK_ASM_FP_CONTROL
     _ = reset_unit_ir(prog, ir);
-    let fid2: u64 = |index|::register_foreign_bind_checked(prog, 1, |arena|::FBIND_DLL_IMPORT, |arena|::FBF_LIFETIME_PART_OK, 1, 111, 222, 1, 0);
+    let fid2: u64 = |pdecls|::register_foreign_bind_checked(prog, 1, |arena|::FBIND_DLL_IMPORT, |arena|::FBF_LIFETIME_PART_OK, 1, 111, 222, 1, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FOREIGN_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: fid2, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let neg_fp: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_FP_CONTROL;
 
     // Negative 3: FunctionFieldBinding missing reflection flag -> CHK_FOREIGN_BIND_INVALID
-    let neg_fld: bool = |index|::register_foreign_bind_checked(prog, 4, |arena|::FBIND_FN_FIELD, |arena|::FBF_LIFETIME_PART_OK, 1, 555, 0, 1, 8) == 0
+    let neg_fld: bool = |pdecls|::register_foreign_bind_checked(prog, 4, |arena|::FBIND_FN_FIELD, |arena|::FBF_LIFETIME_PART_OK, 1, 555, 0, 1, 8) == 0
         && prog.err_kind == |arena|::CHK_FOREIGN_BIND_INVALID;
 
     r_via && r_eb && pos_ok && x64_ok && a64_ok && neg_fp && neg_fld
@@ -451,21 +455,21 @@ machine g8_opaque_representations(
 ) -> bool terminates? {
     // Positive: reference-only Unbound opaque allowed; Selected + Inert by-value allowed
     _ = reset_unit_ir(prog, ir);
-    let o_unb: u64 = |index|::register_opaque_repr_checked(prog, 10, |arena|::OPAQUE_UNBOUND, |arena|::OPQ_REF_ONLY, 0, 0, 0);
-    let o_sel: u64 = |index|::register_opaque_repr_checked(prog, 11, |arena|::OPAQUE_SELECTED, |arena|::OPQ_INERT_PROVED | |arena|::OPQ_BY_VALUE_USED, 32, 8, 999);
+    let o_unb: u64 = |pdecls|::register_opaque_repr_checked(prog, 10, |arena|::OPAQUE_UNBOUND, |arena|::OPQ_REF_ONLY, 0, 0, 0);
+    let o_sel: u64 = |pdecls|::register_opaque_repr_checked(prog, 11, |arena|::OPAQUE_SELECTED, |arena|::OPQ_INERT_PROVED | |arena|::OPQ_BY_VALUE_USED, 32, 8, 999);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPAQUE_USE, type_id: |fir|::TY_UNIT, dst: 0, arg0: o_unb, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPAQUE_USE, type_id: |fir|::TY_UNIT, dst: 0, arg0: o_sel, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let pos_ok: bool = o_unb > 0 && o_sel > 0 && close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
 
     // Negative 1: By-value use of Unbound opaque -> CHK_OPAQUE_UNBOUND
     _ = reset_unit_ir(prog, ir);
-    let o_u2: u64 = |index|::register_opaque_repr_checked(prog, 10, |arena|::OPAQUE_UNBOUND, |arena|::OPQ_REF_ONLY, 0, 0, 0);
+    let o_u2: u64 = |pdecls|::register_opaque_repr_checked(prog, 10, |arena|::OPAQUE_UNBOUND, |arena|::OPQ_REF_ONLY, 0, 0, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPAQUE_USE, type_id: |fir|::TY_UNIT, dst: 0, arg0: o_u2, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let neg_unb: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_OPAQUE_UNBOUND;
 
     // Negative 2: By-value use of Selected opaque WITHOUT transitive Inert proof -> CHK_OPAQUE_NOT_INERT
     _ = reset_unit_ir(prog, ir);
-    let o_ni: u64 = |index|::register_opaque_repr_checked(prog, 12, |arena|::OPAQUE_SELECTED, |arena|::OPQ_BY_VALUE_USED, 32, 8, 888);
+    let o_ni: u64 = |pdecls|::register_opaque_repr_checked(prog, 12, |arena|::OPAQUE_SELECTED, |arena|::OPQ_BY_VALUE_USED, 32, 8, 888);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPAQUE_USE, type_id: |fir|::TY_UNIT, dst: 0, arg0: o_ni, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let neg_inert: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_OPAQUE_NOT_INERT;
 
@@ -478,26 +482,26 @@ machine g9_private_callbacks(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     // Positive: cited callback slot with acyclic invokes (slot 1 -> bit 2, slot 2 -> 0) + 1-to-1 thunk emission
     _ = reset_unit_ir(prog, ir);
-    let c1: u64 = |index|::register_callback_slot_checked(prog, 20, 21, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 4, 4096, 777);
-    let c2: u64 = |index|::register_callback_slot_checked(prog, 23, 24, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 0, 4112, 778);
+    let c1: u64 = |pdecls|::register_callback_slot_checked(prog, 20, 21, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 4, 4096, 777);
+    let c2: u64 = |pdecls|::register_callback_slot_checked(prog, 23, 24, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 0, 4112, 778);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALLBACK_THUNK, type_id: |fir|::TY_UNIT, dst: 0, arg0: c1, arg1: 2, imm: 0, src_tok: 0 }, 0);
     let pos_ok: bool = c1 == 1 && c2 == 2 && close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
-    |emit|::reset_output(out);
-    let thunk_ok: bool = |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
+    |mp|::reset_output(out);
+    let thunk_ok: bool = |native|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
         && has_x64_seq3(out, 243, 15, 30); // endbr64 prefix (F3 0F 1E FA)
 
     // Negative 1: Uncited callback slot -> CHK_CALLBACK_SLOT_INVALID
-    let neg_uncited: bool = |index|::register_callback_slot_checked(prog, 25, 26, 22, 0, 0, 0, 0) == 0
+    let neg_uncited: bool = |pdecls|::register_callback_slot_checked(prog, 25, 26, 22, 0, 0, 0, 0) == 0
         && prog.err_kind == |arena|::CHK_CALLBACK_SLOT_INVALID;
 
     // Negative 2: Cyclic direct synchronous `invokes` (1 -> 2 and 2 -> 1) -> CHK_CALLBACK_INVOKE_CYCLE
     _ = reset_unit_ir(prog, ir);
-    let cyc1: u64 = |index|::register_callback_slot_checked(prog, 20, 21, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 4, 4096, 777);
-    let cyc2: u64 = |index|::register_callback_slot_checked(prog, 23, 24, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 2, 4112, 778);
+    let cyc1: u64 = |pdecls|::register_callback_slot_checked(prog, 20, 21, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 4, 4096, 777);
+    let cyc2: u64 = |pdecls|::register_callback_slot_checked(prog, 23, 24, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 2, 4112, 778);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALLBACK_THUNK, type_id: |fir|::TY_UNIT, dst: 0, arg0: cyc1, arg1: 2, imm: 0, src_tok: 0 }, 0);
     let neg_cyc: bool = cyc1 == 1 && cyc2 == 2 && close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CALLBACK_INVOKE_CYCLE;
 
@@ -511,10 +515,10 @@ machine g10_assumed_contracts_removed(
     prog: @mutable |arena|::ProgramArena
 ) -> bool terminates? {
     let bad_src: [u8; 56] = "machine b() { let x = Build::assume_binding_contract; } ";
-    let neg_ok: bool = !|index|::scan_file(@bad_src[..], ts, prog) && prog.err_kind == |arena|::CHK_ASSUMED_CONTRACT_REMOVED;
+    let neg_ok: bool = !|driver|::scan_and_analyze_source(@bad_src[..], ts, prog) && prog.err_kind == |arena|::CHK_ASSUMED_CONTRACT_REMOVED;
 
     let good_src: [u8; 32] = "machine b() -> u64 { 42 }       ";
-    let pos_ok: bool = |index|::scan_file(@good_src[..], ts, prog) && prog.ok;
+    let pos_ok: bool = |driver|::scan_and_analyze_source(@good_src[..], ts, prog) && prog.ok;
 
     neg_ok && pos_ok
 }
@@ -528,7 +532,7 @@ machine g11_external_roots_ap(
 ) -> bool terminates? {
     // Positive: unique external root installed -> interruption_fence -> AP Admitted(1)->Invoked(2)->Started(3)
     _ = reset_unit_ir(prog, ir);
-    let r1: u64 = |index|::register_ext_root_checked(prog, 30, 1, |arena|::EROOT_AP_ENTRY, |arena|::AP_ADMITTED, 1, 500, 16384);
+    let r1: u64 = |pdecls|::register_ext_root_checked(prog, 30, 1, |arena|::EROOT_AP_ENTRY, |arena|::AP_ADMITTED, 1, 500, 16384);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_EXT_ROOT_INSTALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: r1, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_EXT_ROOT_INSTALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: r1, arg1: 1, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_AP_TRANSITION, type_id: |fir|::TY_UNIT, dst: 0, arg0: r1, arg1: |arena|::AP_ADMITTED as u64, imm: |arena|::AP_INVOKED as u64, src_tok: 0 }, 0);
@@ -536,7 +540,7 @@ machine g11_external_roots_ap(
     let pos_ok: bool = r1 == 1 && close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
 
     // Negative 1: Duplicate external root for `(owner_decl=30, install_op=1)` -> CHK_EXT_ROOT_DUPLICATE
-    let neg_dup: bool = |index|::register_ext_root_checked(prog, 30, 1, |arena|::EROOT_AP_ENTRY, |arena|::AP_ADMITTED, 1, 501, 16384) == 0
+    let neg_dup: bool = |pdecls|::register_ext_root_checked(prog, 30, 1, |arena|::EROOT_AP_ENTRY, |arena|::AP_ADMITTED, 1, 501, 16384) == 0
         && prog.err_kind == |arena|::CHK_EXT_ROOT_DUPLICATE;
 
     // Negative 2: `Atomic::interruption_fence` without an installed root -> CHK_EXT_ROOT_FENCE
@@ -613,7 +617,7 @@ machine g12_state_plan_and_psi_halt(
     // Negative 3: Unsupported native DLL call in portable PsiTargetEnv faults (`PSI_OUTCOME_FAULTED = 3`)
     _ = reset_unit_ir(prog, ir);
     ir.decl_id = 1;
-    let fid: u64 = |index|::register_foreign_bind_checked(prog, 1, |arena|::FBIND_DLL_IMPORT, |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK, 1, 111, 222, 1, 0);
+    let fid: u64 = |pdecls|::register_foreign_bind_checked(prog, 1, |arena|::FBIND_DLL_IMPORT, |arena|::FBF_NEEDS_FP_ENVELOPE | |arena|::FBF_LIFETIME_PART_OK, 1, 111, 222, 1, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FOREIGN_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: fid, arg1: 5, imm: 0, src_tok: 0 }, 0);
     let f_ir_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |psi|::reset_psi_module(@mutable pm);
@@ -633,7 +637,7 @@ public machine run_all_diag(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> u64 terminates? {
     transition {
         !g1_asm_cfg_clobbers(ts, prog, ir, cs, out)      -> 1,

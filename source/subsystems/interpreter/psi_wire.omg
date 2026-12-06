@@ -1520,7 +1520,7 @@ machine resolve_field_size_at(prog: @|arena|::ProgramArena, owner_did: u64, targ
     mutable stk: FieldSearchStack;
     transition owner_did > 0 && owner_did < 512 {
         true -> {
-            stk.fm[0] = prog.decls[owner_did].first_member;
+            stk.fm[0] = prog.decls[owner_did].first_member as u64;
             stk.mc[0] = prog.decls[owner_did].member_count;
             stk.k[0] = 0;
             stk.is_mono[0] = prog.decls[owner_did].mono_origin_decl > 0;
@@ -1579,7 +1579,7 @@ machine resolve_field_size_at(prog: @|arena|::ProgramArena, owner_did: u64, targ
             }
         };
         let m_did: u64 = match use_pt {
-            true -> prog.types[m_tid].decl_id,
+            true -> prog.types[m_tid].decl_id as u64,
             _ -> match |fir|::is_data_type(mem.type_id) { true -> |fir|::data_decl_id(mem.type_id), _ -> 0 }
         };
         let is_arr_m: bool = (use_pt && prog.types[m_tid].kind == |arena|::TYK_ARRAY) || (fr_is_mono && mem.type_id == |fir|::TY_ARRAY);
@@ -1589,7 +1589,7 @@ machine resolve_field_size_at(prog: @|arena|::ProgramArena, owner_did: u64, targ
         transition {
             moff == toff && (is_arr_m || m_did == 0) -> m_sz,
             m_did > 0 && m_did < 512 && moff <= toff && m_sz > 0 && off_diff < m_sz && top < 7 -> {
-                stk.fm[top + 1] = prog.decls[m_did].first_member;
+                stk.fm[top + 1] = prog.decls[m_did].first_member as u64;
                 stk.mc[top + 1] = prog.decls[m_did].member_count;
                 stk.k[top + 1] = 0;
                 stk.is_mono[top + 1] = prog.decls[m_did].mono_origin_decl > 0;
@@ -3498,7 +3498,10 @@ public machine ieee_f64_mul(a: u64, b: u64) -> u64 terminates? {
         let mb_raw: u64 = match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) };
         let mb: u64 = shl_w(mb_raw, 11);
         let p: U128 = mul_u64_full(ma, mb);
-        pack_f64_rne(sr, ea + eb + 1, p.hi, p.lo, false)
+        transition ea >= -1022 && ea <= 1024 && eb >= -1022 && eb <= 1024 {
+            true -> pack_f64_rne(sr, ea + eb + 1, p.hi, p.lo, false),
+            _ -> 0
+        }
     }
 }
 
@@ -3572,6 +3575,13 @@ public machine ieee_f64_fma(a: u64, b: u64, c: u64) -> u64 terminates? {
         let ea: i64 = decode_f64_exp(ea_r);
         let eb: i64 = decode_f64_exp(eb_r);
         let ec: i64 = decode_f64_exp(ec_r);
+        transition ea >= -1022 && ea <= 1024 && eb >= -1022 && eb <= 1024 && ec >= -1022 && ec <= 1024 {
+            true -> finish_fma(sp, ea, ea_r, fa, eb, eb_r, fb, sc, ec, ec_r, fc),
+            _ -> 0
+        }
+    }
+    machine finish_fma(sp: u64, ea: i64, ea_r: u64, fa: u64, eb: i64, eb_r: u64, fb: u64, sc: u64, ec: i64, ec_r: u64, fc: u64) -> u64
+    requires ea >= -1022, ea <= 1024, eb >= -1022, eb <= 1024, ec >= -1022, ec <= 1024 terminates? {
         let ma_raw: u64 = match ea_r == 0 { true -> fa, _ -> (4503599627370496u64 | fa) };
         let ma: u64 = shl_w(ma_raw, 10);
         let mb_raw: u64 = match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) };

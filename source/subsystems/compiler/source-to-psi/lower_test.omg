@@ -3,9 +3,9 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use index.omg as index;
-use mono.omg as mono;
-use lower.omg as lower;
+use representations/prepared_program.omg as mono;
+use pipeline/02_lower/00_prepared-program-to-lowered-psi/lower_driver.omg as lower;
+use driver/driver.omg as driver;
 
 machine lower_plain(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |mono|::reset_mono(mono);
@@ -14,7 +14,7 @@ machine lower_plain(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mut
 }
 machine test_lower_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
-    let ok1: bool = |index|::scan_file(@src[..], ts, prog);
+    let ok1: bool = |driver|::scan_and_analyze_source(@src[..], ts, prog);
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
     ok2
         && ir.ok
@@ -30,7 +30,7 @@ machine test_lower_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |a
 machine test_lower_params_locals_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     // End-to-end Pass 1 -> Pass 2 with params, mutable local, reassignment, and + / -.
     let src: [u8; 87] = "machine calc(mutable: u32, b: u32) -> u32 { mutable x: u32 = mutable + b; x = x - 1; x}";
-    let ok1: bool = |index|::scan_file(@src[..], ts, prog);
+    let ok1: bool = |driver|::scan_and_analyze_source(@src[..], ts, prog);
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
     // Places: [1]=a, [2]=b, [3]=x (mutable)
     // Insts: [1]Read(a) [2]Read(b) [3]Add [4]Store(x) [5]Read(x) [6]Const(1) [7]Sub [8]Store(x) [9]Read(x) [10]Return
@@ -49,14 +49,14 @@ machine test_lower_params_locals_assign(ts: @mutable |lex|::TokenStream, prog: @
 
 machine test_lower_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     let src: [u8; 17] = "machine noop() {}";
-    let ok1: bool = |index|::scan_file(@src[..], ts, prog);
+    let ok1: bool = |driver|::scan_and_analyze_source(@src[..], ts, prog);
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
     ok2 && ir.ok && ir.ret_type == |fir|::TY_UNIT && ir.inst_count == 1 && ir.insts[1].op == |fir|::OP_RETURN && ir.insts[1].arg0 == 0
 }
 
 machine test_lower_neg_immutable_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     let src: [u8; 49] = "machine bad() -> u32 { let x: u32 = 1; x = 2; x }";
-    let ok1: bool = |index|::scan_file(@src[..], ts, prog);
+    let ok1: bool = |driver|::scan_and_analyze_source(@src[..], ts, prog);
     let ok2: bool = lower_plain(@src[..], prog, mono, 1, ts, ir);
     ok1 && !ok2 && !ir.ok && ts.count == 0
 }
@@ -68,22 +68,22 @@ machine test_lower_borrowed_assignment(ts: @mutable |lex|::TokenStream, prog: @m
     let rebind: [u8; 83] = "machine f(a: @mutable u32, b: @mutable u32) { mutable r: @mutable u32 = a; r = b; }";
     let through_frozen: [u8; 63] = "machine f(a: @mutable u32) { let r: @mutable u32 = a; $r = 7; }";
     let payload: [u8; 69] = "machine f(a: @mutable u32) { mutable r: @mutable u32 = a; r = 7u32; }";
-    let explicit_ok: bool = |index|::scan_file(@explicit[..], ts, prog)
+    let explicit_ok: bool = |driver|::scan_and_analyze_source(@explicit[..], ts, prog)
         && lower_plain(@explicit[..], prog, mono, 2, ts, ir) && ir.ok
         && last_write(ir, |fir|::OP_DEREF_WRITE, 1);
-    let bare_ok: bool = |index|::scan_file(@bare[..], ts, prog)
+    let bare_ok: bool = |driver|::scan_and_analyze_source(@bare[..], ts, prog)
         && !lower_plain(@bare[..], prog, mono, 2, ts, ir) && !ir.ok
         && ir.err_kind == |arena|::CHK_IMMUTABLE_WRITE && ir.err_pos == 78;
-    let frozen_ok: bool = |index|::scan_file(@frozen[..], ts, prog)
+    let frozen_ok: bool = |driver|::scan_and_analyze_source(@frozen[..], ts, prog)
         && !lower_plain(@frozen[..], prog, mono, 1, ts, ir) && !ir.ok
         && ir.err_kind == |arena|::CHK_IMMUTABLE_WRITE && ir.err_pos == 71;
-    let rebind_ok: bool = |index|::scan_file(@rebind[..], ts, prog)
+    let rebind_ok: bool = |driver|::scan_and_analyze_source(@rebind[..], ts, prog)
         && lower_plain(@rebind[..], prog, mono, 1, ts, ir) && ir.ok
         && last_write(ir, |fir|::OP_STORE, 3);
-    let write_ok: bool = |index|::scan_file(@through_frozen[..], ts, prog)
+    let write_ok: bool = |driver|::scan_and_analyze_source(@through_frozen[..], ts, prog)
         && lower_plain(@through_frozen[..], prog, mono, 1, ts, ir) && ir.ok
         && last_write(ir, |fir|::OP_DEREF_WRITE, 2);
-    let payload_refused: bool = |index|::scan_file(@payload[..], ts, prog)
+    let payload_refused: bool = |driver|::scan_and_analyze_source(@payload[..], ts, prog)
         && !lower_plain(@payload[..], prog, mono, 1, ts, ir) && !ir.ok;
     explicit_ok && bare_ok && frozen_ok && rebind_ok && write_ok && payload_refused
 
@@ -102,17 +102,17 @@ machine test_lower_neg_unknown_and_mismatch(ts: @mutable |lex|::TokenStream, pro
     let s5: [u8; 44] = "machine bad() -> u32 { mutable y = 1u32; y }";
     let s6: [u8; 43] = "machine bad(x: u32) -> u32 { let y = x; y }";
     let s7: [u8; 47] = "machine bad(x: u32) -> u32 { mutable y = x; y }";
-    let r1: bool = |index|::scan_file(@s1[..], ts, prog) && !lower_plain(@s1[..], prog, mono, 1, ts, ir);
-    let r2: bool = |index|::scan_file(@s2[..], ts, prog) && !lower_plain(@s2[..], prog, mono, 1, ts, ir);
-    let r3: bool = |index|::scan_file(@s3[..], ts, prog) && !lower_plain(@s3[..], prog, mono, 1, ts, ir);
-    let r4: bool = |index|::scan_file(@s4[..], ts, prog) && !lower_plain(@s4[..], prog, mono, 1, ts, ir);
-    let r5: bool = |index|::scan_file(@s5[..], ts, prog) && !lower_plain(@s5[..], prog, mono, 1, ts, ir);
-    let r6: bool = |index|::scan_file(@s6[..], ts, prog) && !lower_plain(@s6[..], prog, mono, 1, ts, ir);
-    let r7: bool = |index|::scan_file(@s7[..], ts, prog) && !lower_plain(@s7[..], prog, mono, 1, ts, ir);
+    let r1: bool = |driver|::scan_and_analyze_source(@s1[..], ts, prog) && !lower_plain(@s1[..], prog, mono, 1, ts, ir);
+    let r2: bool = |driver|::scan_and_analyze_source(@s2[..], ts, prog) && !lower_plain(@s2[..], prog, mono, 1, ts, ir);
+    let r3: bool = |driver|::scan_and_analyze_source(@s3[..], ts, prog) && !lower_plain(@s3[..], prog, mono, 1, ts, ir);
+    let r4: bool = |driver|::scan_and_analyze_source(@s4[..], ts, prog) && !lower_plain(@s4[..], prog, mono, 1, ts, ir);
+    let r5: bool = |driver|::scan_and_analyze_source(@s5[..], ts, prog) && !lower_plain(@s5[..], prog, mono, 1, ts, ir);
+    let r6: bool = |driver|::scan_and_analyze_source(@s6[..], ts, prog) && !lower_plain(@s6[..], prog, mono, 1, ts, ir);
+    let r7: bool = |driver|::scan_and_analyze_source(@s7[..], ts, prog) && !lower_plain(@s7[..], prog, mono, 1, ts, ir);
     let s8: [u8; 47] = "machine bad() { let mutable slot: u32 = 1u32; }";
     let s9: [u8; 34] = "machine bad(mutable slot: u32) { }";
-    let retired_local: bool = |index|::scan_file(@s8[..], ts, prog) && !lower_plain(@s8[..], prog, mono, 1, ts, ir);
-    let retired_parameter: bool = !|index|::scan_file(@s9[..], ts, prog);
+    let retired_local: bool = |driver|::scan_and_analyze_source(@s8[..], ts, prog) && !lower_plain(@s8[..], prog, mono, 1, ts, ir);
+    let retired_parameter: bool = !|driver|::scan_and_analyze_source(@s9[..], ts, prog);
     r1 && r2 && r3 && r4 && r5 && r6 && r7 && retired_local && retired_parameter
 }
 

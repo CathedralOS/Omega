@@ -1,0 +1,170 @@
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use representations/parsed_program.omg as parsed;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Frontend stage handoff descriptor for `00_ingest/02_parsed-program-to-resolved-program`
+-> `01_analyze/00_resolved-program-to-typed-program`.
+
+Adds `BodySymbols` summary metadata and import/scope resolution handles on top
+of the frozen `ParsedProgram` without copying `ProgramArena` or `BodyAst`.
+*/
+
+public const SYM_KIND_NONE: u8    = 0;
+public const SYM_KIND_DECL: u8    = 1;
+public const SYM_KIND_PARAM: u8   = 2;
+public const SYM_KIND_LOCAL: u8   = 3;
+public const SYM_KIND_IMPORT: u8  = 4;
+public const SYM_KIND_FIELD: u8   = 5;
+public const SYM_KIND_VARIANT: u8 = 6;
+public const SYM_KIND_TYPE: u8    = 7;
+
+public data ImportResolutionMeta [copy] {
+    import_count: u64;
+    file_count: u64;
+    proof_import_id: u32;
+    unsafe_import_id: u32;
+    access_import_id: u32;
+    atomic_import_id: u32;
+    dep_count: u64;
+    ok: bool;
+}
+
+public data ResolvedProgram [copy] {
+    parsed: |parsed|::ParsedProgram;
+    imports: ImportResolutionMeta;
+    sym_expr_count: u32;
+    sym_ty_count: u32;
+    resolved_decl_count: u32;
+    err_kind: u8;
+    err_pos: u64;
+    ok: bool;
+}
+
+public machine import_meta_empty() -> ImportResolutionMeta terminates? {
+    ImportResolutionMeta {
+        import_count: 0,
+        file_count: 0,
+        proof_import_id: |arena|::HANDLE_NONE,
+        unsafe_import_id: |arena|::HANDLE_NONE,
+        access_import_id: |arena|::HANDLE_NONE,
+        atomic_import_id: |arena|::HANDLE_NONE,
+        dep_count: 0,
+        ok: true
+    }
+}
+
+public machine import_meta_from_arena(prog: @|arena|::ProgramArena) -> ImportResolutionMeta terminates? {
+    ImportResolutionMeta {
+        import_count: prog.import_count,
+        file_count: prog.file_count,
+        proof_import_id: prog.proof_import_id,
+        unsafe_import_id: prog.unsafe_import_id,
+        access_import_id: prog.access_import_id,
+        atomic_import_id: prog.atomic_import_id,
+        dep_count: prog.mods.dep_count,
+        ok: prog.ok
+    }
+}
+
+public machine resolved_program_init(pp: |parsed|::ParsedProgram) -> ResolvedProgram terminates? {
+    ResolvedProgram {
+        parsed: pp,
+        imports: import_meta_empty(),
+        sym_expr_count: 0,
+        sym_ty_count: 0,
+        resolved_decl_count: |arena|::to_handle_u32(pp.decl_count),
+        err_kind: pp.err_kind,
+        err_pos: pp.err_pos,
+        ok: pp.ok
+    }
+}
+
+public machine resolved_program_from_arena(
+    pp: |parsed|::ParsedProgram,
+    prog: @|arena|::ProgramArena,
+    syms: @|pir|::BodySymbols
+) -> ResolvedProgram terminates? {
+    let im: ImportResolutionMeta = import_meta_from_arena(prog);
+    let ok: bool = pp.ok && prog.ok && syms.ok;
+    ResolvedProgram {
+        parsed: pp,
+        imports: im,
+        sym_expr_count: syms.expr_count,
+        sym_ty_count: syms.ty_count,
+        resolved_decl_count: |arena|::to_handle_u32(prog.decl_count),
+        err_kind: prog.err_kind,
+        err_pos: prog.err_pos,
+        ok: ok
+    }
+}
+
+public machine resolved_attach_body_symbols(
+    rp: @mutable ResolvedProgram,
+    syms: @|pir|::BodySymbols
+) terminates? {
+    rp.sym_expr_count = syms.expr_count;
+    rp.sym_ty_count = syms.ty_count;
+    match !syms.ok {
+        true -> { rp.ok = false; },
+        _ -> {}
+    };
+}
+
+public machine resolved_expr_symbol(
+    syms: @|pir|::BodySymbols,
+    eid: |pir|::ExprId
+) -> |pir|::SymbolId terminates? {
+    transition eid.raw > 0 && eid.raw <= syms.expr_count && (eid.raw as u64) < |pir|::BODY_AST_MAX_EXPRS {
+        true -> rd(syms, eid.raw as u64),
+        _ -> |pir|::symbol_id_none()
+    }
+    machine rd(syms: @|pir|::BodySymbols, idx: u64) -> |pir|::SymbolId
+    requires idx < |pir|::BODY_AST_MAX_EXPRS terminates? {
+        syms.expr_syms[idx]
+    }
+}
+
+public machine resolved_ty_symbol(
+    syms: @|pir|::BodySymbols,
+    tid: |pir|::TypeSyntaxId
+) -> |pir|::SymbolId terminates? {
+    transition tid.raw > 0 && tid.raw <= syms.ty_count && (tid.raw as u64) < |pir|::BODY_AST_MAX_TY {
+        true -> rd(syms, tid.raw as u64),
+        _ -> |pir|::symbol_id_none()
+    }
+    machine rd(syms: @|pir|::BodySymbols, idx: u64) -> |pir|::SymbolId
+    requires idx < |pir|::BODY_AST_MAX_TY terminates? {
+        syms.ty_syms[idx]
+    }
+}
+
+public machine resolved_lookup_import_file(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    cur_fid: |pir|::FileId,
+    alias_s: u64,
+    alias_l: u64
+) -> |pir|::FileId terminates? {
+    let fid: u64 = |arena|::resolve_file_alias(src, prog, cur_fid.raw as u64, alias_s, alias_l);
+    |pir|::file_id_of(|arena|::to_handle_u32(fid))
+}
+
+public machine resolved_lookup_decl(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    parent_decl: |pir|::DeclId,
+    file_id: |pir|::FileId,
+    want_kind: u8,
+    require_pub: bool,
+    name_s: u64,
+    name_l: u64
+) -> |pir|::DeclId terminates? {
+    let did: u64 = |arena|::lookup_decl_scoped(
+        src, prog, parent_decl.raw as u64, file_id.raw as u64,
+        want_kind, require_pub, name_s, name_l
+    );
+    |pir|::decl_id_of(|arena|::to_handle_u32(did))
+}

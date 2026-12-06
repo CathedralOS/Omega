@@ -1,8 +1,9 @@
 use executable_output.omg as output;
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_arm64.omg as arm;
-use {compiler_psi_to_native}/pe64.omg as pe;
+use {compiler_psi_to_native}/representations/machine_program.omg as mp;
+use {compiler_psi_to_native}/representations/verified_image.omg as vimg;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/encode_arm64.omg as enc_a64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/image_pe64.omg as img_pe;
 use {omega}/language/core/filesystem_authority.omg as auth;
 use {system}/filesystem.omg as fs;
 
@@ -177,7 +178,7 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
             true -> {
                 let kind: u8 = kinds[i];
                 let pos: u64 = positions[i] as u64;
-                let ok: bool = match kind == |emit|::FIXUP_CALL || (!x64 && kind == |arm|::FIXUP_A64_BL26) {
+                let ok: bool = match kind == |mp|::FIXUP_CALL || (!x64 && kind == |mp|::FIXUP_A64_BL26) {
                     true -> blocks? cover(file, clen, pos, 4, page)
                         && patch_site(page, clen, x64, pos, targets[i] as u64, offsets, emitted),
                     _ -> true
@@ -195,8 +196,8 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
         let at: u64 = match pos >= page.base { true -> pos - page.base, _ -> WINDOW_CAP };
         transition at <= WINDOW_PATCH_LIMIT {
             true -> match x64 {
-                true -> |pe|::patch_call_site(@mutable page.bytes[at..at + 4], pos, target, offsets, emitted),
-                _ -> |arm|::patch_call_site(@mutable page.bytes[at..at + 4], clen, pos, target, offsets, emitted)
+                true -> |img_pe|::patch_call_site(@mutable page.bytes[at..at + 4], pos, target, offsets, emitted),
+                _ -> |enc_a64|::patch_call_site(@mutable page.bytes[at..at + 4], clen, pos, target, offsets, emitted)
             },
             _ -> false
         }
@@ -204,16 +205,16 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
 }
 
 public machine patch_imports(file: |fs|::File, view: @|slab|::OutputView,
-    layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 36], kinds: @[u8], positions: @[u32], targets: @[u32]) -> bool
+    layout: @|vimg|::Pe64LinkedLayout, imports: @[u8; 36], kinds: @[u8], positions: @[u32], targets: @[u32]) -> bool
 blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
     mutable page: Window;
     let count: u64 = view.fixup_count;
-    transition view.ok && layout.ok && view.len <= |pe|::PE_MAX_LINKED_CODE
+    transition view.ok && layout.ok && view.len <= |vimg|::PE_MAX_LINKED_CODE
         && count <= kinds.length && count <= positions.length && count <= targets.length {
         true -> blocks? walk(file, view.len, layout, imports, kinds, positions, targets, count, 0, @mutable page),
         _ -> false
     }
-    machine walk(file: |fs|::File, clen: u64, layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 36],
+    machine walk(file: |fs|::File, clen: u64, layout: @|vimg|::Pe64LinkedLayout, imports: @[u8; 36],
         kinds: @[u8], positions: @[u32], targets: @[u32], count: u64, i: u64, page: @mutable Window) -> bool
     requires count <= kinds.length, count <= positions.length, count <= targets.length
     blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
@@ -230,7 +231,7 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
             _ -> blocks? flush(file, page)
         }
     }
-    machine walk_chunk(file: |fs|::File, clen: u64, layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 36],
+    machine walk_chunk(file: |fs|::File, clen: u64, layout: @|vimg|::Pe64LinkedLayout, imports: @[u8; 36],
         kinds: @[u8], positions: @[u32], targets: @[u32], count: u64, i: u64, left: u64, page: @mutable Window) -> bool
     requires count <= kinds.length, count <= positions.length, count <= targets.length
     blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
@@ -238,7 +239,7 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
             true -> {
                 let kind: u8 = kinds[i];
                 let pos: u64 = positions[i] as u64;
-                let width: u64 = |pe|::import_patch_width(kind);
+                let width: u64 = |img_pe|::import_patch_width(kind);
                 let ok: bool = match width == 0 {
                     true -> true,
                     _ -> blocks? cover(file, clen, pos, width, page)
@@ -252,11 +253,11 @@ blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite t
             _ -> true
         }
     }
-    machine patch_site(page: @mutable Window, layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 36],
+    machine patch_site(page: @mutable Window, layout: @|vimg|::Pe64LinkedLayout, imports: @[u8; 36],
         kind: u8, pos: u64, target: u64, width: u64) -> bool terminates? {
         let at: u64 = match pos >= page.base { true -> pos - page.base, _ -> WINDOW_CAP };
         transition at <= WINDOW_CAP && width <= 5 && width <= WINDOW_CAP - at {
-            true -> |pe|::patch_import_site(layout, imports, @mutable page.bytes[at..at + width], kind, pos, target),
+            true -> |img_pe|::patch_import_site(layout, imports, @mutable page.bytes[at..at + width], kind, pos, target),
             _ -> false
         }
     }

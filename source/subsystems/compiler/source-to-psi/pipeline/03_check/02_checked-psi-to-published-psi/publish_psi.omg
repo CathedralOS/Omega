@@ -1,0 +1,482 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use representations/lowered_psi.omg as lpsi;
+use representations/checked_psi.omg as cpsi;
+use representations/published_psi.omg as ppsi;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Stage 03_check/02_checked-psi-to-published-psi: finalizes a checked frontend
+unit into a sealed `PublishedPsi` artifact and `PsiArtifactManifest`.
+
+Responsibilities:
+  1. Admit only sound `CheckedPsi` machine bodies (`checked_psi_soundness_ok`)
+     into `PsiArtifactManifest` while accumulating wire block/op counts.
+  2. Close provider demands from `ProviderTable`, refusing unbound boundaries
+     (`CHK_BOUNDARY_UNBOUND`) or invalid provider tables (`prov.err_code`).
+  3. Collect the public exported symbol table (`PsiExportedSymbol` manifest)
+     and compute deterministic ABI hash + Section 6 readiness.
+  4. Provide `DeclarationProofs` collection/verification/emission hooks over
+     `representations/lowered_psi.omg` without crossing into `03_check/00`,
+     `03_check/01`, or `{omega_source}`.
+*/
+
+machine mix_u64(h: u64, v: u64) -> u64 terminates? {
+    let wh: u64 in |numeric_policy|::Wrapping = h as + |numeric_policy|::Wrapping;
+    let wv: u64 in |numeric_policy|::Wrapping = v as + |numeric_policy|::Wrapping;
+    let prime: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
+    ((wh ^ wv) * prime) as - |numeric_policy|::Wrapping
+}
+
+machine sat_add_u32(a: u32, b: u32) -> u32 terminates? {
+    let sum: u64 = (a as u64) + (b as u64);
+    match sum <= 4294967295u64 {
+        true -> sum as u32,
+        _ -> 4294967295u32
+    }
+}
+
+public machine publish_manifest_begin(
+    m: @mutable |ppsi|::PsiArtifactManifest,
+    entry_decl: |pir|::DeclId,
+    target: u8
+) terminates? {
+    |ppsi|::published_manifest_reset(m, entry_decl, target);
+}
+
+public machine publish_admit_checked_body(
+    m: @mutable |ppsi|::PsiArtifactManifest,
+    cp: @|cpsi|::CheckedPsi,
+    ir: @|fir|::FlatIR
+) -> bool terminates? {
+    let sound_ok: bool = |cpsi|::checked_psi_soundness_ok(cp)
+        && |lpsi|::lowered_psi_is_valid(@cp.lowered);
+    transition sound_ok && m.ok {
+        true -> {
+            let blks32: u32 = |arena|::to_handle_u32(ir.block_count);
+            let ops32: u32 = |arena|::to_handle_u32(ir.inst_count);
+            m.wire.machine_count = sat_add_u32(m.wire.machine_count, 1);
+            m.wire.blk_count = sat_add_u32(m.wire.blk_count, blks32);
+            m.wire.op_count = sat_add_u32(m.wire.op_count, ops32);
+            m.admitted_unsafe_mask = m.admitted_unsafe_mask | cp.lowered.caps.admitted_unsafe_mask;
+            true
+        },
+        _ -> {
+            m.ok = false;
+            match m.err_kind == |cst|::CHK_OK {
+                true -> {
+                    m.err_kind = match cp.verdict.err_kind != |cst|::CHK_OK {
+                        true -> cp.verdict.err_kind,
+                        _ -> |cst|::CHK_PSI_ADMISSION
+                    };
+                },
+                _ -> {}
+            };
+            false
+        }
+    }
+}
+
+public machine publish_close_provider_demands(
+    m: @mutable |ppsi|::PsiArtifactManifest,
+    prov: @|arena|::ProviderTable
+) -> bool terminates? {
+    let target_ok: bool = prov.active_target == 0 || m.active_target == 0 || prov.active_target == m.active_target;
+    let collected: bool = target_ok && |ppsi|::published_manifest_collect_providers(m, prov);
+    let satisfied: bool = collected && |ppsi|::published_manifest_demands_satisfied(m);
+    transition satisfied {
+        true -> {
+            m.admitted_unsafe_mask = m.admitted_unsafe_mask | prov.admitted_unsafe_mask;
+            m.wcsu_limit_bytes = prov.wcsu_limit_bytes;
+            true
+        },
+        _ -> {
+            m.ok = false;
+            match m.err_kind == |cst|::CHK_OK {
+                true -> {
+                    m.err_kind = match !prov.ok && prov.err_code != |cst|::CHK_OK {
+                        true -> prov.err_code,
+                        _ -> |cst|::CHK_BOUNDARY_UNBOUND
+                    };
+                },
+                _ -> {}
+            };
+            false
+        }
+    }
+}
+
+public machine publish_collect_exports(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    m: @mutable |ppsi|::PsiArtifactManifest
+) -> bool terminates? {
+    let ok: bool = |ppsi|::published_manifest_collect_exports(src, prog, m);
+    match ok && m.export_count > 0 {
+        true -> { m.wire.has_section6 = true; },
+        _ -> {}
+    };
+    ok && m.ok
+}
+
+public machine publish_compute_abi_hash(m: @|ppsi|::PsiArtifactManifest) -> u64 terminates? {
+    let h0: u64 = 14695981039346656037u64;
+    let h1: u64 = mix_u64(h0, m.entry_decl.raw as u64);
+    let h2: u64 = mix_u64(h1, m.active_target as u64);
+    let h3: u64 = mix_u64(h2, m.admitted_unsafe_mask);
+    let h4: u64 = mix_u64(h3, m.wcsu_limit_bytes);
+    let h5: u64 = hash_exports(m, 0, h4);
+    hash_demands(m, 0, h5)
+
+    machine hash_exports(m: @|ppsi|::PsiArtifactManifest, i: u64, acc: u64) -> u64 terminates? {
+        transition i < m.export_count && i < |ppsi|::PSI_MAX_EXPORT_SYMBOLS {
+            true -> step_exp(m, i, acc),
+            _ -> acc
+        }
+    }
+    machine step_exp(m: @|ppsi|::PsiArtifactManifest, i: u64, acc: u64) -> u64
+    requires i < |ppsi|::PSI_MAX_EXPORT_SYMBOLS terminates? {
+        let s: |ppsi|::PsiExportedSymbol = m.exports[i];
+        let a1: u64 = mix_u64(acc, s.name_hash);
+        let a2: u64 = mix_u64(a1, ((s.kind as u64) << 8) | (s.flags as u64));
+        let a3: u64 = mix_u64(a2, s.effect_mask);
+        let a4: u64 = mix_u64(a3, s.write_frame_mask);
+        hash_exports(m, i + 1, a4)
+    }
+    machine hash_demands(m: @|ppsi|::PsiArtifactManifest, i: u64, acc: u64) -> u64 terminates? {
+        transition i < m.demand_count && i < |ppsi|::PSI_MAX_PROVIDER_DEMANDS {
+            true -> step_dem(m, i, acc),
+            _ -> acc
+        }
+    }
+    machine step_dem(m: @|ppsi|::PsiArtifactManifest, i: u64, acc: u64) -> u64
+    requires i < |ppsi|::PSI_MAX_PROVIDER_DEMANDS terminates? {
+        let d: |ppsi|::PsiProviderDemand = m.demands[i];
+        let a1: u64 = mix_u64(acc, d.slot_arg_hash);
+        let a2: u64 = mix_u64(a1, ((d.prov_kind as u64) << 32) | (d.prov_decl as u64));
+        hash_demands(m, i + 1, a2)
+    }
+}
+
+public machine publish_collect_declaration_proofs(
+    proofs: @mutable |lpsi|::DeclarationProofs,
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    file_id: u64,
+    targets: @|lpsi|::ResolvedImports
+) -> bool terminates? {
+    |lpsi|::proofs_collect(proofs, src, prog, file_id, targets)
+}
+
+public machine publish_verify_declaration_proofs(
+    proofs: @|lpsi|::DeclarationProofs
+) -> bool terminates? {
+    |lpsi|::proofs_verify(proofs)
+}
+
+public machine publish_emit_declaration_proofs(
+    proofs: @mutable |lpsi|::DeclarationProofs,
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    m: @mutable |ppsi|::PsiArtifactManifest
+) -> bool terminates? {
+    mutable targets: |lpsi|::ResolvedImports;
+    |lpsi|::resolve_indexed_imports(src, prog, @mutable targets);
+    |lpsi|::proofs_reset(proofs);
+    let collected: bool = |lpsi|::proofs_collect(proofs, src, prog, 0, @targets);
+    let verified: bool = collected && |lpsi|::proofs_verify(proofs);
+    transition verified {
+        true -> true,
+        _ -> {
+            m.ok = false;
+            match m.err_kind == |cst|::CHK_OK {
+                true -> { m.err_kind = |cst|::CHK_THEOREM_UNPROVED; },
+                _ -> {}
+            };
+            false
+        }
+    }
+}
+
+public machine publish_seal_psi(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    proofs: @|lpsi|::DeclarationProofs,
+    cp: @|cpsi|::CheckedPsi,
+    m: @mutable |ppsi|::PsiArtifactManifest
+) -> |ppsi|::PublishedPsi terminates? {
+    let entry_ok: bool = m.entry_decl.raw > 0;
+    let check_ok: bool = |cpsi|::checked_psi_soundness_ok(cp);
+    let prov_ok: bool = publish_close_provider_demands(m, prov);
+    let exp_ok: bool = publish_collect_exports(src, prog, m);
+    let proofs_ok: bool = |lpsi|::proofs_verify(proofs);
+    match !entry_ok || !check_ok || !proofs_ok {
+        true -> {
+            m.ok = false;
+            match m.err_kind == |cst|::CHK_OK {
+                true -> {
+                    m.err_kind = match !proofs_ok {
+                        true -> |cst|::CHK_THEOREM_UNPROVED,
+                        _ -> match cp.verdict.err_kind != |cst|::CHK_OK {
+                            true -> cp.verdict.err_kind,
+                            _ -> |cst|::CHK_PSI_ADMISSION
+                        }
+                    };
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    let _all_ok: bool = entry_ok && check_ok && prov_ok && exp_ok && proofs_ok;
+    m.wire.abi_hash = publish_compute_abi_hash(m);
+    m.wire.has_section6 = m.export_count > 0;
+    |ppsi|::published_psi_from_manifest(m, cp)
+}
+
+public machine publish_attach_encoded_wire(
+    pp: @mutable |ppsi|::PublishedPsi,
+    m: @mutable |ppsi|::PsiArtifactManifest,
+    machine_count: u32,
+    blk_count: u32,
+    op_count: u32,
+    wire_bytes: u64,
+    pkg_name_hash: u64,
+    abi_hash: u64,
+    has_section6: bool
+) terminates? {
+    |ppsi|::published_psi_attach_wire(
+        pp, m, machine_count, blk_count, op_count, wire_bytes, pkg_name_hash, abi_hash, has_section6
+    );
+}
+
+// --- Per-body publication & provider-demand closure (folded from #9671 publish.omg) ---
+
+public const PUB_OK: u8 = 0;
+public const PUB_ERR_UNCHECKED: u8 = 1;
+public const PUB_ERR_INVALID_DECL: u8 = 2;
+public const PUB_ERR_EMPTY_BODY: u8 = 3;
+public const PUB_ERR_UNRESOLVED_PROVIDER: u8 = 4;
+public const PUB_ERR_AMBIGUOUS_PROVIDER: u8 = 5;
+
+public data PublishedBodyMeta [copy] {
+    ok: bool;
+    err_code: u8;
+    decl_id: u32;
+    block_count: u32;
+    inst_count: u32;
+    provider_demand_count: u32;
+    derived_crashes: u8;
+    derived_reaches: u64;
+    sealed: bool;
+}
+
+public machine empty_published_meta() -> PublishedBodyMeta terminates? {
+    PublishedBodyMeta {
+        ok: false,
+        err_code: PUB_ERR_UNCHECKED,
+        decl_id: 0,
+        block_count: 0,
+        inst_count: 0,
+        provider_demand_count: 0,
+        derived_crashes: 0,
+        derived_reaches: 0,
+        sealed: false
+    }
+}
+
+machine fail_meta(code: u8, did: u64) -> PublishedBodyMeta terminates? {
+    let did32: u32 = match did <= 4294967295u64 { true -> did as u32, _ -> 4294967295u32 };
+    PublishedBodyMeta {
+        ok: false,
+        err_code: code,
+        decl_id: did32,
+        block_count: 0,
+        inst_count: 0,
+        provider_demand_count: 0,
+        derived_crashes: 0,
+        derived_reaches: 0,
+        sealed: false
+    }
+}
+
+machine boundary_owner_of_callee(prog: @|arena|::ProgramArena, callee_did: u64) -> u64 terminates? {
+    transition callee_did > 0 && callee_did < 512 && callee_did <= prog.decl_count {
+        true -> inspect_decl(prog, callee_did),
+        _ -> 0
+    }
+    machine inspect_decl(prog: @|arena|::ProgramArena, did: u64) -> u64
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_bop: bool = (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0;
+        let par: u64 = d.parent_decl as u64;
+        transition is_bop && par > 0 && par < 512 {
+            true -> check_parent(prog, par),
+            _ -> 0
+        }
+    }
+    machine check_parent(prog: @|arena|::ProgramArena, par: u64) -> u64
+    requires par < 512 terminates? {
+        transition prog.decls[par].kind == |arena|::DECL_BOUNDARY {
+            true -> par,
+            _ -> 0
+        }
+    }
+}
+
+// Count calls in `ir` that target boundary requirements owned by a `DECL_BOUNDARY`.
+public machine count_provider_demands(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR) -> u32 terminates? {
+    walk(prog, ir, 1, 0)
+    machine walk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i: u64, acc: u32) -> u32 terminates? {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step(prog, ir, i, acc),
+            _ -> acc
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i: u64, acc: u32) -> u32
+    requires i < |fir|::MAX_INSTS terminates? {
+        let ins: |fir|::Inst = ir.insts[i];
+        let is_demand: bool = ins.op == |fir|::OP_CALL
+            && boundary_owner_of_callee(prog, ins.arg0) > 0;
+        let next_acc: u32 = match is_demand && acc < 4294967295u32 {
+            true -> acc + 1,
+            _ -> acc
+        };
+        walk(prog, ir, i + 1, next_acc)
+    }
+}
+
+// Verify that every boundary provider demanded by `ir` has a unique binding in `prov`.
+public machine verify_provider_demand_closure(
+    prog: @|arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    ir: @|fir|::FlatIR
+) -> u8 terminates? {
+    walk(prog, prov, ir, 1)
+    machine walk(
+        prog: @|arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
+        ir: @|fir|::FlatIR,
+        i: u64
+    ) -> u8 terminates? {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step(prog, prov, ir, i),
+            _ -> PUB_OK
+        }
+    }
+    machine step(
+        prog: @|arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
+        ir: @|fir|::FlatIR,
+        i: u64
+    ) -> u8
+    requires i < |fir|::MAX_INSTS terminates? {
+        let ins: |fir|::Inst = ir.insts[i];
+        let owner: u64 = match ins.op == |fir|::OP_CALL {
+            true -> boundary_owner_of_callee(prog, ins.arg0),
+            _ -> 0
+        };
+        transition owner > 0 {
+            true -> check_slot(prog, prov, ir, i, owner),
+            _ -> walk(prog, prov, ir, i + 1)
+        }
+    }
+    machine check_slot(
+        prog: @|arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
+        ir: @|fir|::FlatIR,
+        i: u64,
+        owner: u64
+    ) -> u8
+    requires i < |fir|::MAX_INSTS terminates? {
+        let res: |arena|::ProviderLookupRes = |arena|::lookup_provider(prov, owner, 0);
+        transition res.ambiguous {
+            true -> PUB_ERR_AMBIGUOUS_PROVIDER,
+            _ -> match res.found {
+                true -> walk(prog, prov, ir, i + 1),
+                _ -> PUB_ERR_UNRESOLVED_PROVIDER
+            }
+        }
+    }
+}
+
+// Seal a checked `FlatIR` body into a `PublishedBodyMeta` record.
+// Refuses fail-closed if the checker verdict is false or the body is empty.
+public machine publish_checked_body(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState
+) -> PublishedBodyMeta terminates? {
+    transition !cs.ok {
+        true -> fail_meta(PUB_ERR_UNCHECKED, ir.decl_id),
+        _ -> check_shape(prog, ir, cs)
+    }
+    machine check_shape(
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState
+    ) -> PublishedBodyMeta terminates? {
+        let decl_bad: bool = ir.decl_id == 0 || ir.decl_id >= 512
+            || (prog.decl_count > 0 && ir.decl_id > prog.decl_count);
+        let body_empty: bool = ir.block_count == 0 || ir.inst_count == 0;
+        transition decl_bad {
+            true -> fail_meta(PUB_ERR_INVALID_DECL, ir.decl_id),
+            _ -> match body_empty {
+                true -> fail_meta(PUB_ERR_EMPTY_BODY, ir.decl_id),
+                _ -> seal_ok(prog, ir, cs)
+            }
+        }
+    }
+    machine seal_ok(
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState
+    ) -> PublishedBodyMeta terminates? {
+        let did32: u32 = match ir.decl_id <= 4294967295u64 { true -> ir.decl_id as u32, _ -> 4294967295u32 };
+        let blk32: u32 = match ir.block_count <= 4294967295u64 { true -> ir.block_count as u32, _ -> 4294967295u32 };
+        let ins32: u32 = match ir.inst_count <= 4294967295u64 { true -> ir.inst_count as u32, _ -> 4294967295u32 };
+        let demands: u32 = count_provider_demands(prog, ir);
+        PublishedBodyMeta {
+            ok: true,
+            err_code: PUB_OK,
+            decl_id: did32,
+            block_count: blk32,
+            inst_count: ins32,
+            provider_demand_count: demands,
+            derived_crashes: cs.derived_crashes,
+            derived_reaches: cs.derived_reaches,
+            sealed: true
+        }
+    }
+}
+
+// Seal a checked `FlatIR` body and enforce provider-demand closure against `prov`.
+public machine publish_checked_body_with_providers(
+    prog: @|arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState
+) -> PublishedBodyMeta terminates? {
+    let base: PublishedBodyMeta = publish_checked_body(prog, ir, cs);
+    transition !base.ok {
+        true -> base,
+        _ -> check_prov(prog, prov, ir, base)
+    }
+    machine check_prov(
+        prog: @|arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
+        ir: @|fir|::FlatIR,
+        base: PublishedBodyMeta
+    ) -> PublishedBodyMeta terminates? {
+        let rc: u8 = verify_provider_demand_closure(prog, prov, ir);
+        transition rc == PUB_OK {
+            true -> base,
+            _ -> fail_meta(rc, ir.decl_id)
+        }
+    }
+}

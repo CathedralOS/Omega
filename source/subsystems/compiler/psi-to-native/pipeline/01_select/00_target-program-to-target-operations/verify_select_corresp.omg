@@ -1,0 +1,212 @@
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/target_program.omg as tp;
+use representations/target_operations.omg as tops;
+use pipeline/01_select/00_target-program-to-target-operations/abi_lowering.omg as abilow;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Validates `TargetOperationCorrespondence` at the boundary of
+`01_select/00_target-program-to-target-operations`:
+1. Target/ABI/Decl metadata matches between `TargetProgram`, `FlatIR`, and `TargetOperations`.
+2. `TargetOperations.ret_shape` and `param_shapes[0..param_count]` match `abi_lowering`.
+3. Every `TargetBlock` covers a valid contiguous op range and valid `term_op`.
+4. Every `TargetOp` maps back to a live `FlatIR` instruction (`1..=ir.inst_count`) and
+   every non-erased `FlatIR` instruction maps forward to at least one `TargetOp`.
+*/
+
+public const SCORR_ERR_OK: u8             = 0;
+public const SCORR_ERR_INVALID_HDR: u8    = 1;
+public const SCORR_ERR_RET_ABI: u8        = 2;
+public const SCORR_ERR_PARAM_ABI: u8      = 3;
+public const SCORR_ERR_BLOCK_RANGE: u8    = 4;
+public const SCORR_ERR_BAD_SRC_INST: u8   = 5;
+public const SCORR_ERR_UNMAPPED_INST: u8  = 6;
+
+machine ret_shapes_equal(a: |tops|::AbiReturnShape, b: |tops|::AbiReturnShape) -> bool terminates? {
+    a.type_id == b.type_id
+        && a.class == b.class
+        && a.phys_reg == b.phys_reg
+        && a.uses_sret == b.uses_sret
+        && a.sret_reg == b.sret_reg
+        && a.byte_size == b.byte_size
+}
+
+machine param_shapes_equal(a: |tops|::AbiParamShape, b: |tops|::AbiParamShape) -> bool terminates? {
+    a.place_id == b.place_id
+        && a.type_id == b.type_id
+        && a.class == b.class
+        && a.phys_reg == b.phys_reg
+        && a.stack_off == b.stack_off
+        && a.byte_size == b.byte_size
+}
+
+machine verify_params_match(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations) -> bool terminates? {
+    let abi: u8 = ops.abi;
+    let start_rk: u64 = match ops.ret_shape.uses_sret && |abilow|::abi_sret_uses_arg_slot(abi) { true -> 1, _ -> 0 };
+    walk_p(prog, ir, ops, abi, 1, |abilow|::AbiCursor { ok: true, reg_k: start_rk, fp_k: 0, stk_k: 0 }, 0)
+
+    machine walk_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, abi: u8, pid: u64, cur: |abilow|::AbiCursor, p_idx: u64) -> bool
+    requires cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= 4194304 terminates? {
+        transition pid <= ir.place_count && pid < |fir|::MAX_PLACES {
+            true -> step_p(prog, ir, ops, abi, pid, cur, p_idx),
+            _    -> (p_idx == (ops.param_count as u64))
+        }
+    }
+    machine step_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, abi: u8, pid: u64, cur: |abilow|::AbiCursor, p_idx: u64) -> bool
+    requires pid < |fir|::MAX_PLACES, cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= 4194304 terminates? {
+        transition ir.places[pid].kind == |fir|::PLACE_PARAM {
+            true -> chk_one(prog, ir, ops, abi, pid, cur, p_idx),
+            _    -> walk_p(prog, ir, ops, abi, pid + 1, cur, p_idx)
+        }
+    }
+    machine chk_one(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, abi: u8, pid: u64, cur: |abilow|::AbiCursor, p_idx: u64) -> bool
+    requires pid < |fir|::MAX_PLACES, cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= 4194304 terminates? {
+        transition p_idx < (ops.param_count as u64) && p_idx < |tops|::TOPS_MAX_PARAMS {
+            true -> do_chk(prog, ir, ops, abi, pid, cur, p_idx),
+            _    -> false
+        }
+    }
+    machine do_chk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, abi: u8, pid: u64, cur: |abilow|::AbiCursor, p_idx: u64) -> bool
+    requires pid < |fir|::MAX_PLACES, p_idx < |tops|::TOPS_MAX_PARAMS, cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= 4194304 terminates? {
+        let exp: |tops|::AbiParamShape = |abilow|::classify_param_at(prog, ir, pid, abi, cur);
+        let next_cur: |abilow|::AbiCursor = |abilow|::advance_param_cursor(prog, ir, pid, abi, cur);
+        let eq: bool = param_shapes_equal(ops.param_shapes[p_idx], exp);
+        transition eq && next_cur.ok && next_cur.reg_k <= 64 && next_cur.fp_k <= 64 && next_cur.stk_k <= 4194304 {
+            true -> walk_p(prog, ir, ops, abi, pid + 1, next_cur, p_idx + 1),
+            _    -> false
+        }
+    }
+}
+
+machine verify_blocks(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations) -> bool terminates? {
+    let hdr_ok: bool = (ops.block_count as u64) <= |tops|::TOPS_MAX_BLOCKS
+        && (ops.op_count as u64) <= |tops|::TOPS_MAX_OPS
+        && (ir.block_count == 0 || (ops.block_count as u64) == ir.block_count);
+    transition hdr_ok {
+        true -> walk_b(ir, ops, 0),
+        _    -> false
+    }
+    machine walk_b(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, bi: u64) -> bool terminates? {
+        transition bi < (ops.block_count as u64) && bi < |tops|::TOPS_MAX_BLOCKS {
+            true -> step_b(ir, ops, bi),
+            _    -> true
+        }
+    }
+    machine step_b(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, bi: u64) -> bool
+    requires bi < |tops|::TOPS_MAX_BLOCKS terminates? {
+        let b: |tops|::TargetBlock = ops.blocks[bi];
+        let range_ok: bool = (b.first_op as u64) <= |tops|::TOPS_MAX_OPS
+            && (b.op_count as u64) <= |tops|::TOPS_MAX_OPS
+            && b.first_op <= ops.op_count
+            && b.op_count <= ops.op_count - b.first_op;
+        let term_ok: bool = match range_ok && b.op_count > 0 {
+            true -> (b.term_op >= b.first_op && b.term_op < b.first_op + b.op_count && (b.term_op as u64) < |tops|::TOPS_MAX_OPS),
+            _    -> true
+        };
+        let src_ok: bool = match ir.block_count > 0 {
+            true -> ((b.src_ir_block as u64) >= 1 && (b.src_ir_block as u64) <= ir.block_count),
+            _    -> (b.src_ir_block == 0)
+        };
+        transition range_ok && term_ok && src_ok {
+            true -> walk_b(ir, ops, bi + 1),
+            _    -> false
+        }
+    }
+}
+
+machine mark_ops_mapped(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, mapped: @mutable [u8; 1024]) -> bool terminates? {
+    walk_o(ir, ops, 0, mapped)
+    machine walk_o(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, oi: u64, mapped: @mutable [u8; 1024]) -> bool terminates? {
+        transition oi < (ops.op_count as u64) && oi < |tops|::TOPS_MAX_OPS {
+            true -> step_o(ir, ops, oi, mapped),
+            _    -> true
+        }
+    }
+    machine step_o(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, oi: u64, mapped: @mutable [u8; 1024]) -> bool
+    requires oi < |tops|::TOPS_MAX_OPS terminates? {
+        let src: u64 = ops.ops[oi].src_ir_inst as u64;
+        transition src > 0 && src <= ir.inst_count && src < |fir|::MAX_INSTS {
+            true -> set_m(ir, ops, oi, src, mapped),
+            _    -> false
+        }
+    }
+    machine set_m(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, oi: u64, src: u64, mapped: @mutable [u8; 1024]) -> bool
+    requires src < 1024 terminates? {
+        mapped[src] = 1;
+        walk_o(ir, ops, oi + 1, mapped)
+    }
+}
+
+machine find_first_unmapped_ir(ir: @|fir|::FlatIR, mapped: @[u8; 1024]) -> u32 terminates? {
+    walk_i(ir, mapped, 1)
+    machine walk_i(ir: @|fir|::FlatIR, mapped: @[u8; 1024], i: u64) -> u32 terminates? {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step_i(ir, mapped, i),
+            _    -> 0
+        }
+    }
+    machine step_i(ir: @|fir|::FlatIR, mapped: @[u8; 1024], i: u64) -> u32
+    requires i < |fir|::MAX_INSTS terminates? {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let is_nop: bool = ir.insts[i].op == |fir|::OP_NOP;
+        let need_map: bool = !erased && !is_nop;
+        transition need_map && mapped[i] == 0 {
+            true -> (i as u32),
+            _    -> walk_i(ir, mapped, i + 1)
+        }
+    }
+}
+
+public machine verify_target_operation_correspondence(tp_prog: @|tp|::TargetProgram, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations) -> |tops|::TargetOperationCorrespondence terminates? {
+    let hdr_ok: bool = tp_prog.ok
+        && ops.ok
+        && ops.target == tp_prog.target
+        && ops.abi == tp_prog.abi
+        && ops.arch == tp_prog.arch
+        && (ops.decl_id as u64) == ir.decl_id
+        && (ops.op_count as u64) <= |tops|::TOPS_MAX_OPS
+        && (ops.block_count as u64) <= |tops|::TOPS_MAX_BLOCKS
+        && (ops.param_count as u64) <= |tops|::TOPS_MAX_PARAMS;
+    let exp_ret: |tops|::AbiReturnShape = |abilow|::classify_return_shape(prog, ir.decl_id, ir.ret_type, tp_prog.abi);
+    let ret_ok: bool = ret_shapes_equal(ops.ret_shape, exp_ret);
+    let params_ok: bool = verify_params_match(prog, ir, ops);
+    let blk_ok: bool = verify_blocks(ir, ops);
+
+    mutable mapped: [u8; 1024];
+    let ops_ok: bool = mark_ops_mapped(ir, ops, @mutable mapped);
+    let unmapped: u32 = match ops_ok { true -> find_first_unmapped_ir(ir, @mapped), _ -> 0 };
+
+    let err_code: u8 = match {
+        !hdr_ok     -> SCORR_ERR_INVALID_HDR,
+        !ret_ok     -> SCORR_ERR_RET_ABI,
+        !params_ok  -> SCORR_ERR_PARAM_ABI,
+        !blk_ok     -> SCORR_ERR_BLOCK_RANGE,
+        !ops_ok     -> SCORR_ERR_BAD_SRC_INST,
+        unmapped != 0 -> SCORR_ERR_UNMAPPED_INST,
+        _           -> SCORR_ERR_OK
+    };
+    let decl32: u32 = match ir.decl_id <= 4294967295u64 { true -> (ir.decl_id as u32), _ -> 4294967295u32 };
+    let inst32: u32 = match ir.inst_count <= 4294967295u64 { true -> (ir.inst_count as u32), _ -> 4294967295u32 };
+    let blk32: u32 = match ir.block_count <= 4294967295u64 { true -> (ir.block_count as u32), _ -> 4294967295u32 };
+    |tops|::TargetOperationCorrespondence {
+        decl_id: decl32,
+        target: tp_prog.target,
+        abi: tp_prog.abi,
+        ok: err_code == SCORR_ERR_OK,
+        err_code: err_code,
+        ir_inst_count: inst32,
+        selected_op_count: ops.op_count,
+        ir_block_count: blk32,
+        selected_block_count: ops.block_count,
+        unmapped_ir_inst: unmapped,
+        ret_abi_matched: ret_ok,
+        params_matched: params_ok
+    }
+}
+
+public machine verify_target_operation_correspondence_code(tp_prog: @|tp|::TargetProgram, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations) -> u8 terminates? {
+    let r: |tops|::TargetOperationCorrespondence = verify_target_operation_correspondence(tp_prog, prog, ir, ops);
+    r.err_code
+}

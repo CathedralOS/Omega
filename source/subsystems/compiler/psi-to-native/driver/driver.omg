@@ -1,28 +1,234 @@
-// Emit each checked body with the target's calling convention. Once the bodies
-// have addresses, patch their calls in the completed output buffer.
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Orchestration driver for the 6-stage `psi-to-native` backend pipeline
+(`source/subsystems/compiler/psi-to-native/driver/driver.omg`):
+  1. `00_admit/00_published-psi-to-target-program` (`admit_target`, `verify_install`,
+     `verify_provider`, `verify_provider_corresp`)
+  2. `01_select/00_target-program-to-target-operations` (`select_x64`, `select_arm64`,
+     `verify_select_corresp`)
+  3. `01_select/01_target-operations-to-target-operations` (`opt_target_ops`,
+     `replay_select_opt`; bypassed identically under `disable_opt` / `--no-opt`)
+  4. `02_allocate/00_target-operations-to-machine-program` (`regalloc`, `frame_plan`,
+     `verify_frame_corresp`)
+  5. `02_allocate/01_machine-program-to-machine-program` (`opt_machine_x64`,
+     `opt_machine_arm64`; bypassed identically under `disable_opt` / `--no-opt`)
+  6. `03_emit/00_machine-program-to-verified-image` (`encode_x64`, `encode_arm64`,
+     `image_elf64`, `image_macho64`, `image_pe64`, `unwind_debug`, `obj_verify`)
+
+Preserves all streaming body-emission entry points (`emit_body_with_plan`,
+`emit_body_with_plan_stats`, `emit_body`, `emit_body_with_stats`,
+`finish_program`, `patch_calls`) over canonical `|mp|::OutputBuffer` and
+`|mp|::RegAllocPlan`, exposes full stage-pipeline orchestration
+(`compile_target_program_pipeline`, `compile_target_program_with_contracts_pipeline`,
+`compile_body_pipeline`), and executes true cross-stage validator dispatch in
+`run_backend_validators_full`.
+*/
+
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
 use {compiler_foundation}/pipeline_ir.omg as pir;
-use emit.omg as x64;
-use emit_arm64.omg as arm64;
-use regalloc.omg as ra;
+
+use representations/target_program.omg as tp;
+use representations/target_operations.omg as tops;
+use representations/machine_program.omg as mp;
+use representations/verified_image.omg as vimg;
+
+use pipeline/00_admit/00_published-psi-to-target-program/admit_target.omg as admit;
+use pipeline/00_admit/00_published-psi-to-target-program/verify_install.omg as vinst;
+use pipeline/00_admit/00_published-psi-to-target-program/verify_provider.omg as vprov;
+use pipeline/00_admit/00_published-psi-to-target-program/verify_provider_corresp.omg as vcorr;
+
+use pipeline/01_select/00_target-program-to-target-operations/select_x64.omg as sel_x64;
+use pipeline/01_select/00_target-program-to-target-operations/select_arm64.omg as sel_a64;
+use pipeline/01_select/00_target-program-to-target-operations/verify_select_corresp.omg as v_sel;
+
+use pipeline/01_select/01_target-operations-to-target-operations/opt_target_ops.omg as opt_tops;
+use pipeline/01_select/01_target-operations-to-target-operations/replay_select_opt.omg as r_sel;
+
+use pipeline/02_allocate/00_target-operations-to-machine-program/regalloc.omg as ra;
+use pipeline/02_allocate/00_target-operations-to-machine-program/frame_plan.omg as fp;
+use pipeline/02_allocate/00_target-operations-to-machine-program/verify_frame_corresp.omg as v_frm;
+
+use pipeline/02_allocate/01_machine-program-to-machine-program/opt_machine_x64.omg as opt_x64;
+use pipeline/02_allocate/01_machine-program-to-machine-program/opt_machine_arm64.omg as opt_a64;
+
+use pipeline/03_emit/00_machine-program-to-verified-image/encode_x64.omg as enc_x64;
+use pipeline/03_emit/00_machine-program-to-verified-image/encode_arm64.omg as enc_a64;
+use pipeline/03_emit/00_machine-program-to-verified-image/image_elf64.omg as img_elf;
+use pipeline/03_emit/00_machine-program-to-verified-image/image_macho64.omg as img_macho;
+use pipeline/03_emit/00_machine-program-to-verified-image/image_pe64.omg as img_pe;
+use pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;
+use pipeline/03_emit/00_machine-program-to-verified-image/obj_verify.omg as ov;
+
+// --- Pipeline Outcome Record ---
+
+public data BackendPipelineResult [copy] {
+    ok: bool;
+    err_code: u8;
+    target_prog: |tp|::TargetProgram;
+    frame_layout: |fp|::FrameLayoutPlan;
+    select_corresp: |tops|::TargetOperationCorrespondence;
+    select_replay: |tops|::SelectedInstructionRewriteReplay;
+    frame_corresp: |mp|::FixedFrameCorrespondence;
+    obj_verify: |vimg|::ObjVerifyResult;
+    validate_report: |vimg|::BackendValidateReport;
+    code_len: u64;
+    image_len: u64;
+}
+
+machine empty_select_corresp(decl_id: u32, target: u8, abi: u8) -> |tops|::TargetOperationCorrespondence terminates? {
+    |tops|::TargetOperationCorrespondence {
+        decl_id: decl_id,
+        target: target,
+        abi: abi,
+        ok: false,
+        err_code: |v_sel|::SCORR_ERR_INVALID_HDR,
+        ir_inst_count: 0,
+        selected_op_count: 0,
+        ir_block_count: 0,
+        selected_block_count: 0,
+        unmapped_ir_inst: 0,
+        ret_abi_matched: false,
+        params_matched: false
+    }
+}
+
+machine empty_select_replay(decl_id: u32, target: u8) -> |tops|::SelectedInstructionRewriteReplay terminates? {
+    |tops|::SelectedInstructionRewriteReplay {
+        decl_id: decl_id,
+        target: target,
+        applied: false,
+        ok: false,
+        err_code: |r_sel|::REPLAY_ERR_HEADER,
+        pre_opt_op_count: 0,
+        post_opt_op_count: 0,
+        rewrite_count: 0,
+        pre_opt_hash: 0,
+        post_opt_hash: 0,
+        replayed_hash: 0,
+        failing_record: 0
+    }
+}
+
+machine empty_frame_corresp(decl_id: u32, arch: u8, abi: u8) -> |mp|::FixedFrameCorrespondence terminates? {
+    |mp|::FixedFrameCorrespondence {
+        decl_id: decl_id,
+        arch: arch,
+        abi: abi,
+        ok: false,
+        err_code: |chk|::CHK_LAYOUT_PLAN_INVALID,
+        expected_frame_bytes: 0,
+        actual_frame_bytes: 0,
+        expected_callee_saved_mask: 0,
+        actual_callee_saved_mask: 0,
+        expected_self_sret: false,
+        actual_self_sret: false,
+        expected_leaf: false,
+        actual_leaf: false,
+        stack_aligned_16: false,
+        frame_layout_matched: false
+    }
+}
+
+machine empty_obj_verify() -> |vimg|::ObjVerifyResult terminates? {
+    |vimg|::ObjVerifyResult {
+        ok: false,
+        err_code: |chk|::CHK_OBJ_HEADER,
+        machine_arch: 0,
+        section_count: 0,
+        entry_addr: 0
+    }
+}
+
+machine empty_validate_report() -> |vimg|::BackendValidateReport terminates? {
+    |vimg|::BackendValidateReport {
+        ok: true,
+        err_code: |chk|::CHK_OK,
+        passed_mask: 0,
+        failed_mask: 0,
+        inapplicable_mask: 0
+    }
+}
+
+// --- Legacy / Streaming Body Emission Entry Points ---
+
+public machine regalloc_arch_for_target(target: u8) -> u8 terminates? {
+    transition target {
+        1 -> |mp|::ARCH_X64_SYSV,
+        2 -> |mp|::ARCH_A64,
+        3 -> |mp|::ARCH_A64,
+        4 -> |mp|::ARCH_X64_WIN,
+        5 -> |mp|::ARCH_A64,
+        6 -> |mp|::ARCH_X64_SYSV,
+        _ -> 0
+    }
+}
+
+machine emit_body_with_allocated_plan(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    plan: @mutable |mp|::RegAllocPlan,
+    out: @mutable |mp|::OutputBuffer
+) -> bool terminates? {
+    transition target {
+        1 -> |enc_x64|::emit_x64_append_plan(prog, ir, cs, |enc_x64|::ABI_SYSV64, plan, out),
+        2 -> |enc_a64|::emit_arm64_append_plan(prog, ir, cs, |enc_a64|::ABI_AAPCS64, plan, out),
+        3 -> |enc_a64|::emit_arm64_append_plan(prog, ir, cs, |enc_a64|::ABI_MACOS_ARM64, plan, out),
+        4 -> |enc_x64|::emit_x64_append_plan(prog, ir, cs, |enc_x64|::ABI_WIN64, plan, out),
+        5 -> |enc_a64|::emit_arm64_append_plan(prog, ir, cs, |enc_a64|::ABI_WIN_ARM64, plan, out),
+        6 -> |enc_x64|::emit_x64_append_plan(prog, ir, cs, |enc_x64|::ABI_SYSV64, plan, out),
+        _ -> false
+    }
+}
+
+machine emit_body_with_allocated_plan_debug(
+    target: u8,
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    file_id: u16,
+    plan: @mutable |mp|::RegAllocPlan,
+    out: @mutable |mp|::OutputBuffer,
+    ut: @mutable |mp|::UnwindTable,
+    lm: @mutable |mp|::LineMapTable
+) -> bool terminates? {
+    transition target {
+        1 -> |enc_x64|::emit_x64_append_plan_debug(src, prog, ir, cs, |enc_x64|::ABI_SYSV64, file_id, plan, out, ut, lm),
+        2 -> |enc_a64|::emit_arm64_append_plan_debug(src, prog, ir, cs, |enc_a64|::ABI_AAPCS64, file_id, plan, out, ut, lm),
+        3 -> |enc_a64|::emit_arm64_append_plan_debug(src, prog, ir, cs, |enc_a64|::ABI_MACOS_ARM64, file_id, plan, out, ut, lm),
+        4 -> |enc_x64|::emit_x64_append_plan_debug(src, prog, ir, cs, |enc_x64|::ABI_WIN64, file_id, plan, out, ut, lm),
+        5 -> |enc_a64|::emit_arm64_append_plan_debug(src, prog, ir, cs, |enc_a64|::ABI_WIN_ARM64, file_id, plan, out, ut, lm),
+        6 -> |enc_x64|::emit_x64_append_plan_debug(src, prog, ir, cs, |enc_x64|::ABI_SYSV64, file_id, plan, out, ut, lm),
+        _ -> false
+    }
+}
 
 public machine emit_body_with_plan(
     target: u8,
     prog: @|arena|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
-    plan: @mutable |ra|::RegAllocPlan,
-    out: @mutable |x64|::OutputBuffer
+    plan: @mutable |mp|::RegAllocPlan,
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
-    transition target {
-        1 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
-        2 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_AAPCS64, out),
-        3 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, out),
-        4 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_WIN64, plan, out),
-        5 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_WIN_ARM64, out),
-        6 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
+    let ra_arch: u8 = regalloc_arch_for_target(target);
+    let ready: bool = ra_arch != 0
+        && ir.ok
+        && cs.ok
+        && ir.place_count <= |fir|::MAX_PLACES
+        && ir.val_count <= |fir|::MAX_VALS
+        && ir.block_count > 0
+        && ir.block_count < |fir|::MAX_BLOCKS;
+    transition ready {
+        true -> {
+            |ra|::plan_regalloc_auto(prog, ir, ra_arch, plan);
+            emit_body_with_allocated_plan(target, prog, ir, cs, plan, out)
+        },
         _ -> false
     }
 }
@@ -32,8 +238,8 @@ public machine emit_body_with_plan_stats(
     prog: @|arena|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
-    plan: @mutable |ra|::RegAllocPlan,
-    out: @mutable |x64|::OutputBuffer,
+    plan: @mutable |mp|::RegAllocPlan,
+    out: @mutable |mp|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
 ) -> bool terminates? {
     let before: u64 = out.len;
@@ -46,23 +252,59 @@ public machine emit_body_with_plan_stats(
     ok
 }
 
+public machine emit_body_with_plan_debug(
+    target: u8,
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    file_id: u16,
+    plan: @mutable |mp|::RegAllocPlan,
+    out: @mutable |mp|::OutputBuffer,
+    ut: @mutable |mp|::UnwindTable,
+    lm: @mutable |mp|::LineMapTable
+) -> bool terminates? {
+    let ra_arch: u8 = regalloc_arch_for_target(target);
+    let ready: bool = ra_arch != 0
+        && ir.ok
+        && cs.ok
+        && ir.place_count <= |fir|::MAX_PLACES
+        && ir.val_count <= |fir|::MAX_VALS
+        && ir.block_count > 0
+        && ir.block_count < |fir|::MAX_BLOCKS;
+    transition ready {
+        true -> {
+            |ra|::plan_regalloc_auto(prog, ir, ra_arch, plan);
+            emit_body_with_allocated_plan_debug(target, src, prog, ir, cs, file_id, plan, out, ut, lm)
+        },
+        _ -> false
+    }
+}
+
 public machine emit_body(
     target: u8,
     prog: @|arena|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
-    out: @mutable |x64|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
-    // These are the target IDs in the hosted CLI's BuildConfig.
-    transition target {
-        1 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_SYSV64, out),
-        2 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_AAPCS64, out),
-        3 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, out),
-        4 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_WIN64, out),
-        5 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_WIN_ARM64, out),
-        6 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_SYSV64, out),
-        _ -> false
-    }
+    mutable plan: |mp|::RegAllocPlan;
+    emit_body_with_plan(target, prog, ir, cs, @mutable plan, out)
+}
+
+public machine emit_body_debug(
+    target: u8,
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    file_id: u16,
+    out: @mutable |mp|::OutputBuffer,
+    ut: @mutable |mp|::UnwindTable,
+    lm: @mutable |mp|::LineMapTable
+) -> bool terminates? {
+    mutable plan: |mp|::RegAllocPlan;
+    emit_body_with_plan_debug(target, src, prog, ir, cs, file_id, @mutable plan, out, ut, lm)
 }
 
 public machine emit_body_with_stats(
@@ -70,7 +312,7 @@ public machine emit_body_with_stats(
     prog: @|arena|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
-    out: @mutable |x64|::OutputBuffer,
+    out: @mutable |mp|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
 ) -> bool terminates? {
     let before: u64 = out.len;
@@ -83,17 +325,1051 @@ public machine emit_body_with_stats(
     ok
 }
 
-public machine finish_program(target: u8, main_id: u64, out: @mutable |x64|::OutputBuffer) -> u64 terminates? {
+// --- Register-Allocated Architecture Emit Facades (for application tests & E2E helpers) ---
+
+public machine emit_x64_append(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    abi: u8,
+    out: @mutable |mp|::OutputBuffer
+) -> bool terminates? {
+    let abi_ok: bool = abi == |enc_x64|::ABI_WIN64 || abi == |enc_x64|::ABI_SYSV64;
+    let ready: bool = abi_ok
+        && ir.ok
+        && cs.ok
+        && ir.place_count <= |fir|::MAX_PLACES
+        && ir.val_count <= |fir|::MAX_VALS
+        && ir.block_count > 0
+        && ir.block_count < |fir|::MAX_BLOCKS;
+    transition ready {
+        true -> run_x64(prog, ir, cs, abi, out),
+        _ -> false
+    }
+    machine run_x64(
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|chk|::CheckState,
+        abi: u8,
+        out: @mutable |mp|::OutputBuffer
+    ) -> bool terminates? {
+        let ra_arch: u8 = match abi == |enc_x64|::ABI_WIN64 { true -> |mp|::ARCH_X64_WIN, _ -> |mp|::ARCH_X64_SYSV };
+        mutable plan: |mp|::RegAllocPlan;
+        |ra|::plan_regalloc_auto(prog, ir, ra_arch, @mutable plan);
+        |enc_x64|::emit_x64_append_plan(prog, ir, cs, abi, @mutable plan, out)
+    }
+}
+
+public machine emit_x64(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    abi: u8,
+    out: @mutable |mp|::OutputBuffer
+) -> bool terminates? {
+    |mp|::reset_output(out);
+    transition emit_x64_append(prog, ir, cs, abi, out) && |enc_x64|::patch_call_fixups(out) {
+        true -> true,
+        _ -> fail_clean(out)
+    }
+    machine fail_clean(out: @mutable |mp|::OutputBuffer) -> bool terminates? {
+        |mp|::reset_output(out);
+        false
+    }
+}
+
+public machine emit_x64_append_debug(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    abi: u8,
+    file_id: u16,
+    out: @mutable |mp|::OutputBuffer,
+    ut: @mutable |mp|::UnwindTable,
+    lm: @mutable |mp|::LineMapTable
+) -> bool terminates? {
+    let abi_ok: bool = abi == |enc_x64|::ABI_WIN64 || abi == |enc_x64|::ABI_SYSV64;
+    let ready: bool = abi_ok
+        && ir.ok
+        && cs.ok
+        && ir.place_count <= |fir|::MAX_PLACES
+        && ir.val_count <= |fir|::MAX_VALS
+        && ir.block_count > 0
+        && ir.block_count < |fir|::MAX_BLOCKS;
+    transition ready {
+        true -> run_x64_dbg(src, prog, ir, cs, abi, file_id, out, ut, lm),
+        _ -> false
+    }
+    machine run_x64_dbg(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|chk|::CheckState,
+        abi: u8,
+        file_id: u16,
+        out: @mutable |mp|::OutputBuffer,
+        ut: @mutable |mp|::UnwindTable,
+        lm: @mutable |mp|::LineMapTable
+    ) -> bool terminates? {
+        let ra_arch: u8 = match abi == |enc_x64|::ABI_WIN64 { true -> |mp|::ARCH_X64_WIN, _ -> |mp|::ARCH_X64_SYSV };
+        mutable plan: |mp|::RegAllocPlan;
+        |ra|::plan_regalloc_auto(prog, ir, ra_arch, @mutable plan);
+        |enc_x64|::emit_x64_append_plan_debug(src, prog, ir, cs, abi, file_id, @mutable plan, out, ut, lm)
+    }
+}
+
+public machine emit_arm64_append(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    abi: u8,
+    out: @mutable |mp|::OutputBuffer
+) -> bool terminates? {
+    let abi_ok: bool = abi == |enc_a64|::ABI_AAPCS64 || abi == |enc_a64|::ABI_WIN_ARM64 || abi == |enc_a64|::ABI_MACOS_ARM64;
+    let ready: bool = abi_ok
+        && ir.ok
+        && cs.ok
+        && ir.place_count < 128
+        && ir.val_count < 1024;
+    transition ready {
+        true -> run_a64(prog, ir, cs, abi, out),
+        _ -> { out.ok = false; false }
+    }
+    machine run_a64(
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|chk|::CheckState,
+        abi: u8,
+        out: @mutable |mp|::OutputBuffer
+    ) -> bool terminates? {
+        mutable plan: |mp|::RegAllocPlan;
+        |ra|::plan_regalloc_auto(prog, ir, |mp|::ARCH_A64, @mutable plan);
+        |enc_a64|::emit_arm64_append_plan(prog, ir, cs, abi, @mutable plan, out)
+    }
+}
+
+public machine emit_arm64(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    abi: u8,
+    out: @mutable |mp|::OutputBuffer
+) -> bool terminates? {
+    |mp|::reset_output(out);
+    transition emit_arm64_append(prog, ir, cs, abi, out) && |enc_a64|::patch_arm64_fixups(out) {
+        true -> true,
+        _ -> fail_clean(out)
+    }
+    machine fail_clean(out: @mutable |mp|::OutputBuffer) -> bool terminates? {
+        |mp|::reset_output(out);
+        false
+    }
+}
+
+public machine emit_arm64_append_debug(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    abi: u8,
+    file_id: u16,
+    out: @mutable |mp|::OutputBuffer,
+    ut: @mutable |mp|::UnwindTable,
+    lm: @mutable |mp|::LineMapTable
+) -> bool terminates? {
+    let abi_ok: bool = abi == |enc_a64|::ABI_AAPCS64 || abi == |enc_a64|::ABI_WIN_ARM64 || abi == |enc_a64|::ABI_MACOS_ARM64;
+    let ready: bool = abi_ok
+        && ir.ok
+        && cs.ok
+        && ir.place_count < 128
+        && ir.val_count < 1024;
+    transition ready {
+        true -> run_a64_dbg(src, prog, ir, cs, abi, file_id, out, ut, lm),
+        _ -> { out.ok = false; false }
+    }
+    machine run_a64_dbg(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|chk|::CheckState,
+        abi: u8,
+        file_id: u16,
+        out: @mutable |mp|::OutputBuffer,
+        ut: @mutable |mp|::UnwindTable,
+        lm: @mutable |mp|::LineMapTable
+    ) -> bool terminates? {
+        mutable plan: |mp|::RegAllocPlan;
+        |ra|::plan_regalloc_auto(prog, ir, |mp|::ARCH_A64, @mutable plan);
+        |enc_a64|::emit_arm64_append_plan_debug(src, prog, ir, cs, abi, file_id, @mutable plan, out, ut, lm)
+    }
+}
+
+public machine finish_program(target: u8, main_id: u64, out: @mutable |mp|::OutputBuffer) -> u64 terminates? {
     transition main_id > 0 && patch_calls(target, out) {
         true -> main_id,
         _ -> 0
     }
 }
 
-public machine patch_calls(target: u8, out: @mutable |x64|::OutputBuffer) -> bool terminates? {
+public machine patch_calls(target: u8, out: @mutable |mp|::OutputBuffer) -> bool terminates? {
     // Linux x86-64 (1), Windows x86-64 (4), and macOS x86-64 (6) share the x86 call encoding.
-    transition target == 1 || target == 4 || target == 6 {
-        true -> |x64|::patch_call_fixups(out),
-        _ -> |arm64|::patch_arm64_fixups(out)
+    transition target {
+        1 -> |enc_x64|::patch_call_fixups(out),
+        4 -> |enc_x64|::patch_call_fixups(out),
+        6 -> |enc_x64|::patch_call_fixups(out),
+        2 -> |enc_a64|::patch_arm64_fixups(out),
+        3 -> |enc_a64|::patch_arm64_fixups(out),
+        5 -> |enc_a64|::patch_arm64_fixups(out),
+        _ -> false
     }
+}
+
+// --- Stage Helper Entry Points (`00_admit` -> `01_select` -> `02_allocate` -> `03_emit`) ---
+
+public machine select_target_calling_plan(target: u8) -> |admit|::TargetCallingPlan terminates? {
+    |admit|::select_calling_plan(target)
+}
+
+public machine admit_target_program(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    entry_decl_id: u32,
+    psi_format_marker: u16,
+    psi_vocab_marker: u16,
+    hash_lo: u64,
+    hash_hi: u64
+) -> |tp|::TargetProgram terminates? {
+    |admit|::admit_published_psi_target(
+        target,
+        prog,
+        prov,
+        entry_decl_id,
+        psi_format_marker,
+        psi_vocab_marker,
+        hash_lo,
+        hash_hi
+    )
+}
+
+public machine select_target_operations(
+    tp_prog: @|tp|::TargetProgram,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    out_tops: @mutable |tops|::TargetOperations,
+    out_log: @mutable |tops|::SelectedReplayLog
+) -> bool terminates? {
+    transition {
+        !tp_prog.ok -> false,
+        |tp|::abi_is_x64(tp_prog.abi) -> |sel_x64|::select_x64_machine(tp_prog, prog, ir, cs, out_tops, out_log),
+        |tp|::abi_is_arm64(tp_prog.abi) -> |sel_a64|::select_arm64_machine(tp_prog, prog, ir, cs, out_tops, out_log),
+        _ -> false
+    }
+}
+
+public machine copy_target_operations(
+    src: @|tops|::TargetOperations,
+    dst: @mutable |tops|::TargetOperations
+) terminates? {
+    dst.decl_id = src.decl_id;
+    dst.target = src.target;
+    dst.abi = src.abi;
+    dst.arch = src.arch;
+    dst.ok = src.ok;
+    dst.err_code = src.err_code;
+    dst.op_count = src.op_count;
+    dst.block_count = src.block_count;
+    dst.param_count = src.param_count;
+    dst.val_count = src.val_count;
+    dst.place_count = src.place_count;
+    dst.max_call_ret_bytes = src.max_call_ret_bytes;
+    dst.max_outgoing_args = src.max_outgoing_args;
+    dst.ret_shape = src.ret_shape;
+    dst.selected_hash = src.selected_hash;
+    dst.rewritten_hash = src.rewritten_hash;
+    dst.rewrite_count = src.rewrite_count;
+    dst.opt_bypassed = src.opt_bypassed;
+    copy_params(src, dst, 0);
+    copy_blocks(src, dst, 0);
+    copy_ops(src, dst, 0);
+
+    machine copy_params(src: @|tops|::TargetOperations, dst: @mutable |tops|::TargetOperations, i: u64) terminates? {
+        transition i < (src.param_count as u64) && i < |tops|::TOPS_MAX_PARAMS {
+            true -> step_p(src, dst, i),
+            _ -> {}
+        }
+        machine step_p(src: @|tops|::TargetOperations, dst: @mutable |tops|::TargetOperations, i: u64)
+        requires i < |tops|::TOPS_MAX_PARAMS terminates? {
+            dst.param_shapes[i] = src.param_shapes[i];
+            copy_params(src, dst, i + 1);
+        }
+    }
+    machine copy_blocks(src: @|tops|::TargetOperations, dst: @mutable |tops|::TargetOperations, i: u64) terminates? {
+        transition i < (src.block_count as u64) && i < |tops|::TOPS_MAX_BLOCKS {
+            true -> step_b(src, dst, i),
+            _ -> {}
+        }
+        machine step_b(src: @|tops|::TargetOperations, dst: @mutable |tops|::TargetOperations, i: u64)
+        requires i < |tops|::TOPS_MAX_BLOCKS terminates? {
+            dst.blocks[i] = src.blocks[i];
+            copy_blocks(src, dst, i + 1);
+        }
+    }
+    machine copy_ops(src: @|tops|::TargetOperations, dst: @mutable |tops|::TargetOperations, i: u64) terminates? {
+        transition i < (src.op_count as u64) && i < |tops|::TOPS_MAX_OPS {
+            true -> step_o(src, dst, i),
+            _ -> {}
+        }
+        machine step_o(src: @|tops|::TargetOperations, dst: @mutable |tops|::TargetOperations, i: u64)
+        requires i < |tops|::TOPS_MAX_OPS terminates? {
+            dst.ops[i] = src.ops[i];
+            copy_ops(src, dst, i + 1);
+        }
+    }
+}
+
+public machine optimize_selected_operations(
+    ops: @mutable |tops|::TargetOperations,
+    log: @mutable |tops|::SelectedReplayLog,
+    disable_opt: bool
+) -> bool terminates? {
+    |opt_tops|::optimize_target_operations(ops, log, disable_opt)
+}
+
+public machine allocate_and_frame_machine(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    tops: @|tops|::TargetOperations,
+    out_mp: @mutable |mp|::MachineProgram
+) -> |fp|::FrameLayoutPlan terminates? {
+    let ok_alloc: bool = |ra|::allocate_target_operations(prog, ir, tops, out_mp);
+    transition ok_alloc {
+        true -> |fp|::populate_machine_frame(prog, ir, tops, out_mp),
+        _ -> |fp|::frame_layout_zero()
+    }
+}
+
+public machine optimize_machine_stage(
+    ir: @|fir|::FlatIR,
+    prog_mp: @mutable |mp|::MachineProgram,
+    disable_opt: bool
+) -> bool terminates? {
+    transition {
+        !prog_mp.ok -> false,
+        |tp|::abi_is_x64(prog_mp.abi) -> run_x64(ir, prog_mp, disable_opt),
+        |tp|::abi_is_arm64(prog_mp.abi) -> run_a64(ir, prog_mp, disable_opt),
+        _ -> false
+    }
+    machine run_x64(ir: @|fir|::FlatIR, prog_mp: @mutable |mp|::MachineProgram, disable_opt: bool) -> bool terminates? {
+        mutable layout: |opt_x64|::BlockLayoutOrderX64;
+        |opt_x64|::optimize_machine_x64(ir, prog_mp, @mutable layout, disable_opt).ok
+    }
+    machine run_a64(ir: @|fir|::FlatIR, prog_mp: @mutable |mp|::MachineProgram, disable_opt: bool) -> bool terminates? {
+        mutable layout: |opt_a64|::BlockLayoutOrderArm64;
+        |opt_a64|::optimize_machine_arm64(ir, prog_mp, @mutable layout, disable_opt).ok
+    }
+}
+
+public machine emit_machine_body(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    prog_mp: @mutable |mp|::MachineProgram,
+    out: @mutable |mp|::OutputBuffer
+) -> bool terminates? {
+    transition prog_mp.ok {
+        true -> emit_body_with_allocated_plan(prog_mp.target, prog, ir, cs, @mutable prog_mp.plan, out),
+        _ -> false
+    }
+}
+
+public machine record_machine_unwind_frame(
+    prog_mp: @|mp|::MachineProgram,
+    code_start: u32,
+    code_len: u32,
+    ut: @mutable |mp|::UnwindTable
+) -> bool terminates? {
+    |ud|::record_unwind_fn(
+        ut,
+        prog_mp.decl_id,
+        code_start,
+        code_len,
+        prog_mp.frame.prologue_size,
+        prog_mp.frame.frame_bytes,
+        prog_mp.frame.callee_saved_mask,
+        prog_mp.frame.frame_reg,
+        prog_mp.frame.is_leaf_frameless
+    )
+}
+
+machine copy_image_slice(src: @[u8], len: u64, dst: @mutable [u8], out_len: @mutable u64) -> bool terminates? {
+    transition len > 0 && len <= 1048576 && len <= src.length && len <= dst.length {
+        true -> walk(src, len, dst, out_len, 0),
+        _ -> {
+            $out_len = 0;
+            false
+        }
+    }
+    machine walk(src: @[u8], len: u64, dst: @mutable [u8], out_len: @mutable u64, i: u64) -> bool
+    requires len <= 1048576, len <= src.length, len <= dst.length terminates? {
+        transition i < len {
+            true -> step(src, len, dst, out_len, i),
+            _ -> {
+                $out_len = len;
+                true
+            }
+        }
+    }
+    machine step(src: @[u8], len: u64, dst: @mutable [u8], out_len: @mutable u64, i: u64) -> bool
+    requires len <= 1048576, len <= src.length, len <= dst.length, i < len terminates? {
+        dst[i] = src[i];
+        walk(src, len, dst, out_len, i + 1)
+    }
+}
+
+public machine emit_container_image_for_target(
+    target: u8,
+    out: @|mp|::OutputBuffer,
+    main_decl_id: u64,
+    dst_bytes: @mutable [u8],
+    out_len: @mutable u64
+) -> bool terminates? {
+    $out_len = 0;
+    transition target {
+        1 -> do_elf64(out, main_decl_id, dst_bytes, out_len),
+        2 -> do_elf64_a64(out, main_decl_id, dst_bytes, out_len),
+        3 -> do_macho64_a64(out, main_decl_id, dst_bytes, out_len),
+        4 -> do_pe64(out, main_decl_id, dst_bytes, out_len),
+        5 -> do_pe64_a64(out, main_decl_id, dst_bytes, out_len),
+        6 -> do_macho64_x64(out, main_decl_id, dst_bytes, out_len),
+        _ -> false
+    }
+    machine do_elf64(out: @|mp|::OutputBuffer, main_id: u64, dst: @mutable [u8], out_len: @mutable u64) -> bool terminates? {
+        mutable img: |vimg|::Elf64Image;
+        let ok: bool = |img_elf|::emit_elf64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= |vimg|::ELF64_MAX_IMAGE {
+            true -> copy_image_slice(@img.bytes[0..img.len], img.len, dst, out_len),
+            _ -> false
+        }
+    }
+    machine do_elf64_a64(out: @|mp|::OutputBuffer, main_id: u64, dst: @mutable [u8], out_len: @mutable u64) -> bool terminates? {
+        mutable img: |vimg|::Elf64Arm64Image;
+        let ok: bool = |img_elf|::emit_elf64_arm64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= |vimg|::ELF64_ARM64_MAX_IMAGE {
+            true -> copy_image_slice(@img.bytes[0..img.len], img.len, dst, out_len),
+            _ -> false
+        }
+    }
+    machine do_macho64_a64(out: @|mp|::OutputBuffer, main_id: u64, dst: @mutable [u8], out_len: @mutable u64) -> bool terminates? {
+        mutable img: |vimg|::MachO64Arm64Image;
+        let ok: bool = |img_macho|::emit_macho64_arm64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= |vimg|::MACHO64_MAX_IMAGE {
+            true -> copy_image_slice(@img.bytes[0..img.len], img.len, dst, out_len),
+            _ -> false
+        }
+    }
+    machine do_macho64_x64(out: @|mp|::OutputBuffer, main_id: u64, dst: @mutable [u8], out_len: @mutable u64) -> bool terminates? {
+        mutable img: |vimg|::MachO64Arm64Image;
+        let ok: bool = |img_macho|::emit_macho64_x86_64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= |vimg|::MACHO64_MAX_IMAGE {
+            true -> copy_image_slice(@img.bytes[0..img.len], img.len, dst, out_len),
+            _ -> false
+        }
+    }
+    machine do_pe64(out: @|mp|::OutputBuffer, main_id: u64, dst: @mutable [u8], out_len: @mutable u64) -> bool terminates? {
+        mutable img: |vimg|::Pe64Image;
+        let ok: bool = |img_pe|::emit_pe64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= |vimg|::PE64_IMAGE_SIZE {
+            true -> copy_image_slice(@img.bytes[0..img.len], img.len, dst, out_len),
+            _ -> false
+        }
+    }
+    machine do_pe64_a64(out: @|mp|::OutputBuffer, main_id: u64, dst: @mutable [u8], out_len: @mutable u64) -> bool terminates? {
+        mutable img: |vimg|::Pe64Arm64Image;
+        let ok: bool = |img_pe|::emit_pe64_arm64(out, main_id, @mutable img);
+        transition ok && img.ok && img.len <= |vimg|::PE64_ARM64_IMAGE_SIZE {
+            true -> copy_image_slice(@img.bytes[0..img.len], img.len, dst, out_len),
+            _ -> false
+        }
+    }
+}
+
+// --- Cross-Stage Backend Validator Dispatch (`VAL_*` bitmask) ---
+
+public machine run_backend_validators_full(
+    target: u8,
+    mask: u64,
+    tp_prog: @|tp|::TargetProgram,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    has_select: bool,
+    pre_ops: @|tops|::TargetOperations,
+    post_ops: @|tops|::TargetOperations,
+    sel_log: @|tops|::SelectedReplayLog,
+    has_frame: bool,
+    prog_mp: @|mp|::MachineProgram,
+    has_install: bool,
+    install_tbl: @|tp|::InstallHandlerTable,
+    has_provider_req: bool,
+    provider_req: @|tp|::ProviderAdmissionReq,
+    has_corresp: bool,
+    corresp_tbl: @|tp|::CorrespTable,
+    has_image: bool,
+    image_bytes: @[u8],
+    image_len: u64
+) -> |vimg|::BackendValidateReport terminates? {
+    let unknown_bits: u64 = mask & (~|vimg|::VAL_ALL_BACKEND);
+    transition {
+        mask == 0 -> empty_validate_report(),
+        unknown_bits != 0 -> |vimg|::BackendValidateReport {
+            ok: false,
+            err_code: |chk|::CHK_OBJ_HEADER,
+            passed_mask: 0,
+            failed_mask: unknown_bits,
+            inapplicable_mask: 0
+        },
+        _ -> run_all(
+            target, mask, tp_prog, prog, ir,
+            has_select, pre_ops, post_ops, sel_log,
+            has_frame, prog_mp,
+            has_install, install_tbl,
+            has_provider_req, provider_req,
+            has_corresp, corresp_tbl,
+            has_image, image_bytes, image_len
+        )
+    }
+
+    machine run_all(
+        target: u8,
+        mask: u64,
+        tp_prog: @|tp|::TargetProgram,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        has_select: bool,
+        pre_ops: @|tops|::TargetOperations,
+        post_ops: @|tops|::TargetOperations,
+        sel_log: @|tops|::SelectedReplayLog,
+        has_frame: bool,
+        prog_mp: @|mp|::MachineProgram,
+        has_install: bool,
+        install_tbl: @|tp|::InstallHandlerTable,
+        has_provider_req: bool,
+        provider_req: @|tp|::ProviderAdmissionReq,
+        has_corresp: bool,
+        corresp_tbl: @|tp|::CorrespTable,
+        has_image: bool,
+        image_bytes: @[u8],
+        image_len: u64
+    ) -> |vimg|::BackendValidateReport terminates? {
+        mutable passed: u64 = 0;
+        mutable failed: u64 = 0;
+        mutable inapp: u64 = 0;
+        mutable first_err: u8 = |chk|::CHK_OK;
+
+        // Bit 0: PublishedObject (`03_emit/obj_verify`)
+        match (mask & |vimg|::VAL_PUBLISHED_OBJECT) != 0 {
+            true -> match has_image {
+                true -> {
+                    let r_obj: |vimg|::ObjVerifyResult = |ov|::verify_object_for_target(target, image_bytes, image_len);
+                    match r_obj.ok {
+                        true -> { passed = passed | |vimg|::VAL_PUBLISHED_OBJECT; },
+                        _ -> {
+                            failed = failed | |vimg|::VAL_PUBLISHED_OBJECT;
+                            first_err = match first_err == |chk|::CHK_OK { true -> r_obj.err_code, _ -> first_err };
+                        }
+                    };
+                },
+                _ -> { inapp = inapp | |vimg|::VAL_PUBLISHED_OBJECT; }
+            },
+            _ -> {}
+        };
+
+        // Bit 1: InstallationAdmission (`00_admit/verify_install`)
+        match (mask & |vimg|::VAL_INSTALLATION_ADMISSION) != 0 {
+            true -> match has_install {
+                true -> {
+                    let r_inst: |tp|::InstallVerifyResult = |vinst|::verify_installation_admission(install_tbl);
+                    match r_inst.ok {
+                        true -> { passed = passed | |vimg|::VAL_INSTALLATION_ADMISSION; },
+                        _ -> {
+                            failed = failed | |vimg|::VAL_INSTALLATION_ADMISSION;
+                            first_err = match first_err == |chk|::CHK_OK { true -> r_inst.err_code, _ -> first_err };
+                        }
+                    };
+                },
+                _ -> { inapp = inapp | |vimg|::VAL_INSTALLATION_ADMISSION; }
+            },
+            _ -> {}
+        };
+
+        // Bit 2: ProviderAdmission (`00_admit/verify_provider`)
+        match (mask & |vimg|::VAL_PROVIDER_ADMISSION) != 0 {
+            true -> match has_provider_req {
+                true -> {
+                    let r_prov: |tp|::ProviderVerifyResult = |vprov|::verify_provider_admission(provider_req);
+                    match r_prov.ok {
+                        true -> { passed = passed | |vimg|::VAL_PROVIDER_ADMISSION; },
+                        _ -> {
+                            failed = failed | |vimg|::VAL_PROVIDER_ADMISSION;
+                            first_err = match first_err == |chk|::CHK_OK { true -> r_prov.err_code, _ -> first_err };
+                        }
+                    };
+                },
+                _ -> { inapp = inapp | |vimg|::VAL_PROVIDER_ADMISSION; }
+            },
+            _ -> {}
+        };
+
+        // Bit 3: ProviderCorrespondence (`00_admit/verify_provider_corresp`)
+        match (mask & |vimg|::VAL_PROVIDER_CORRESPONDENCE) != 0 {
+            true -> match has_corresp {
+                true -> {
+                    let r_corr: |tp|::CorrespVerifyResult = |vcorr|::verify_provider_correspondence(corresp_tbl);
+                    match r_corr.ok {
+                        true -> { passed = passed | |vimg|::VAL_PROVIDER_CORRESPONDENCE; },
+                        _ -> {
+                            failed = failed | |vimg|::VAL_PROVIDER_CORRESPONDENCE;
+                            first_err = match first_err == |chk|::CHK_OK { true -> r_corr.err_code, _ -> first_err };
+                        }
+                    };
+                },
+                _ -> { inapp = inapp | |vimg|::VAL_PROVIDER_CORRESPONDENCE; }
+            },
+            _ -> {}
+        };
+
+        // Bit 4: TargetOperationCorrespondence (`01_select/00/verify_select_corresp`)
+        match (mask & |vimg|::VAL_TARGET_OP_CORRESPONDENCE) != 0 {
+            true -> match has_select {
+                true -> {
+                    let r_sel: |tops|::TargetOperationCorrespondence = |v_sel|::verify_target_operation_correspondence(tp_prog, prog, ir, pre_ops);
+                    match r_sel.ok {
+                        true -> { passed = passed | |vimg|::VAL_TARGET_OP_CORRESPONDENCE; },
+                        _ -> {
+                            failed = failed | |vimg|::VAL_TARGET_OP_CORRESPONDENCE;
+                            first_err = match first_err == |chk|::CHK_OK { true -> |chk|::CHK_BAD_IR, _ -> first_err };
+                        }
+                    };
+                },
+                _ -> { inapp = inapp | |vimg|::VAL_TARGET_OP_CORRESPONDENCE; }
+            },
+            _ -> {}
+        };
+
+        // Bit 5: FixedFrameCorrespondence (`02_allocate/00/verify_frame_corresp`)
+        match (mask & |vimg|::VAL_FIXED_FRAME_CORRESPONDENCE) != 0 {
+            true -> match has_frame {
+                true -> {
+                    let r_frm: |mp|::FixedFrameCorrespondence = match has_select {
+                        true -> |v_frm|::verify_fixed_frame_correspondence(ir, post_ops, prog_mp),
+                        _ -> |v_frm|::verify_machine_program_frame(ir, prog_mp)
+                    };
+                    match r_frm.ok {
+                        true -> { passed = passed | |vimg|::VAL_FIXED_FRAME_CORRESPONDENCE; },
+                        _ -> {
+                            failed = failed | |vimg|::VAL_FIXED_FRAME_CORRESPONDENCE;
+                            first_err = match first_err == |chk|::CHK_OK { true -> r_frm.err_code, _ -> first_err };
+                        }
+                    };
+                },
+                _ -> { inapp = inapp | |vimg|::VAL_FIXED_FRAME_CORRESPONDENCE; }
+            },
+            _ -> {}
+        };
+
+        // Bit 6: SelectedInstructionRewriteReplay (`01_select/01/replay_select_opt`)
+        match (mask & |vimg|::VAL_SELECTED_INST_REWRITE_REPLAY) != 0 {
+            true -> match has_select {
+                true -> {
+                    let r_rep: |tops|::SelectedInstructionRewriteReplay = |r_sel|::verify_selected_rewrite_replay(pre_ops, post_ops, sel_log);
+                    match r_rep.ok {
+                        true -> { passed = passed | |vimg|::VAL_SELECTED_INST_REWRITE_REPLAY; },
+                        _ -> {
+                            failed = failed | |vimg|::VAL_SELECTED_INST_REWRITE_REPLAY;
+                            first_err = match first_err == |chk|::CHK_OK { true -> |chk|::CHK_OPT_DEFECT, _ -> first_err };
+                        }
+                    };
+                },
+                _ -> { inapp = inapp | |vimg|::VAL_SELECTED_INST_REWRITE_REPLAY; }
+            },
+            _ -> {}
+        };
+
+        |vimg|::BackendValidateReport {
+            ok: failed == 0,
+            err_code: match failed == 0 { true -> |chk|::CHK_OK, _ -> first_err },
+            passed_mask: passed,
+            failed_mask: failed,
+            inapplicable_mask: inapp
+        }
+    }
+}
+
+public machine run_backend_validators(target: u8, image_bytes: @[u8], mask: u64) -> u8 terminates? {
+    |ov|::run_backend_validators(target, image_bytes, mask)
+}
+
+// --- Full 6-Stage Backend Pipeline Orchestrators ---
+
+// Compile one already-admitted `TargetProgram` body through stages:
+// `01_select/00 -> 01_select/01 -> 02_allocate/00 -> 02_allocate/01 -> 03_emit/00`
+// appending encoded bytes into `out`.
+public machine compile_body_pipeline(
+    tp_prog: @|tp|::TargetProgram,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    disable_opt: bool,
+    out: @mutable |mp|::OutputBuffer,
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    mutable pre_ops: |tops|::TargetOperations;
+    mutable post_ops: |tops|::TargetOperations;
+    mutable sel_log: |tops|::SelectedReplayLog;
+    mutable prog_mp: |mp|::MachineProgram;
+
+    let decl32: u32 = (ir.decl_id & 4294967295u64) as u32;
+    let sel_ok: bool = select_target_operations(tp_prog, prog, ir, cs, @mutable pre_ops, @mutable sel_log);
+    let scorr: |tops|::TargetOperationCorrespondence = match sel_ok {
+        true -> |v_sel|::verify_target_operation_correspondence(tp_prog, prog, ir, @pre_ops),
+        _ -> empty_select_corresp(decl32, tp_prog.target, tp_prog.abi)
+    };
+    copy_target_operations(@pre_ops, @mutable post_ops);
+    let opt_ok: bool = sel_ok && scorr.ok
+        && optimize_selected_operations(@mutable post_ops, @mutable sel_log, disable_opt);
+    let srep: |tops|::SelectedInstructionRewriteReplay = match opt_ok {
+        true -> |r_sel|::verify_selected_rewrite_replay(@pre_ops, @post_ops, @sel_log),
+        _ -> empty_select_replay(decl32, tp_prog.target)
+    };
+    let fl_plan: |fp|::FrameLayoutPlan = match opt_ok && srep.ok {
+        true -> allocate_and_frame_machine(prog, ir, @post_ops, @mutable prog_mp),
+        _ -> |fp|::frame_layout_zero()
+    };
+    let fcorr: |mp|::FixedFrameCorrespondence = match fl_plan.ok {
+        true -> |v_frm|::verify_fixed_frame_correspondence(ir, @post_ops, @prog_mp),
+        _ -> empty_frame_corresp(decl32, prog_mp.arch, tp_prog.abi)
+    };
+    let mopt_ok: bool = fl_plan.ok && fcorr.ok
+        && optimize_machine_stage(ir, @mutable prog_mp, disable_opt);
+
+    let before: u64 = out.len;
+    let emit_ok: bool = mopt_ok && emit_machine_body(prog, ir, cs, @mutable prog_mp, out);
+    let delta: u64 = match emit_ok && out.len >= before { true -> out.len - before, _ -> 0 };
+    match emit_ok {
+        true -> |pir|::pipeline_stats_record_emit(stats, delta),
+        _ -> {}
+    };
+    emit_ok
+}
+
+// End-to-end single-program 6-stage backend pipeline with full admission contracts
+// and cross-stage `run_backend_validators_full` dispatch:
+// `00_admit/00 -> 01_select/00 -> 01_select/01 -> 02_allocate/00 -> 02_allocate/01 -> 03_emit/00`.
+public machine compile_target_program_with_contracts_pipeline(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    entry_decl_id: u32,
+    psi_format_marker: u16,
+    psi_vocab_marker: u16,
+    hash_lo: u64,
+    hash_hi: u64,
+    has_install: bool,
+    install_tbl: @|tp|::InstallHandlerTable,
+    has_provider_req: bool,
+    provider_req: @|tp|::ProviderAdmissionReq,
+    has_corresp: bool,
+    corresp_tbl: @|tp|::CorrespTable,
+    disable_opt: bool,
+    validator_mask: u64,
+    out: @mutable |mp|::OutputBuffer,
+    image_buf: @mutable [u8],
+    stats: @mutable |pir|::PipelineStats
+) -> BackendPipelineResult terminates? {
+    let tp_prog: |tp|::TargetProgram = |admit|::admit_target_with_contracts(
+        target,
+        prog,
+        prov,
+        entry_decl_id,
+        psi_format_marker,
+        psi_vocab_marker,
+        hash_lo,
+        hash_hi,
+        has_install,
+        install_tbl,
+        has_provider_req,
+        provider_req,
+        has_corresp,
+        corresp_tbl
+    );
+    transition !tp_prog.ok {
+        true -> fail_admit(
+            target, tp_prog, prog, ir,
+            has_install, install_tbl,
+            has_provider_req, provider_req,
+            has_corresp, corresp_tbl,
+            validator_mask
+        ),
+        _ -> run_stages(
+            target, tp_prog, prog, ir, cs, entry_decl_id,
+            has_install, install_tbl,
+            has_provider_req, provider_req,
+            has_corresp, corresp_tbl,
+            disable_opt, validator_mask, out, image_buf, stats
+        )
+    }
+
+    machine fail_admit(
+        target: u8,
+        tp_prog: |tp|::TargetProgram,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        has_install: bool,
+        install_tbl: @|tp|::InstallHandlerTable,
+        has_provider_req: bool,
+        provider_req: @|tp|::ProviderAdmissionReq,
+        has_corresp: bool,
+        corresp_tbl: @|tp|::CorrespTable,
+        validator_mask: u64
+    ) -> BackendPipelineResult terminates? {
+        mutable dummy_ops: |tops|::TargetOperations;
+        mutable dummy_log: |tops|::SelectedReplayLog;
+        mutable dummy_mp: |mp|::MachineProgram;
+        let empty_bytes: [u8; 1] = [0];
+        let rep: |vimg|::BackendValidateReport = run_backend_validators_full(
+            target,
+            validator_mask,
+            @tp_prog,
+            prog,
+            ir,
+            false,
+            @dummy_ops,
+            @dummy_ops,
+            @dummy_log,
+            false,
+            @dummy_mp,
+            has_install,
+            install_tbl,
+            has_provider_req,
+            provider_req,
+            has_corresp,
+            corresp_tbl,
+            false,
+            @empty_bytes[0..0],
+            0
+        );
+        let decl32: u32 = (ir.decl_id & 4294967295u64) as u32;
+        BackendPipelineResult {
+            ok: false,
+            err_code: tp_prog.err_code,
+            target_prog: tp_prog,
+            frame_layout: |fp|::frame_layout_zero(),
+            select_corresp: empty_select_corresp(decl32, tp_prog.target, tp_prog.abi),
+            select_replay: empty_select_replay(decl32, tp_prog.target),
+            frame_corresp: empty_frame_corresp(decl32, tp_prog.arch, tp_prog.abi),
+            obj_verify: empty_obj_verify(),
+            validate_report: rep,
+            code_len: 0,
+            image_len: 0
+        }
+    }
+
+    machine run_stages(
+        target: u8,
+        tp_prog: |tp|::TargetProgram,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|chk|::CheckState,
+        entry_decl_id: u32,
+        has_install: bool,
+        install_tbl: @|tp|::InstallHandlerTable,
+        has_provider_req: bool,
+        provider_req: @|tp|::ProviderAdmissionReq,
+        has_corresp: bool,
+        corresp_tbl: @|tp|::CorrespTable,
+        disable_opt: bool,
+        validator_mask: u64,
+        out: @mutable |mp|::OutputBuffer,
+        image_buf: @mutable [u8],
+        stats: @mutable |pir|::PipelineStats
+    ) -> BackendPipelineResult terminates? {
+        mutable pre_ops: |tops|::TargetOperations;
+        mutable post_ops: |tops|::TargetOperations;
+        mutable sel_log: |tops|::SelectedReplayLog;
+        mutable prog_mp: |mp|::MachineProgram;
+
+        let decl32: u32 = (ir.decl_id & 4294967295u64) as u32;
+
+        // 01_select/00: target selection + TargetOperationCorrespondence
+        let sel_ok: bool = select_target_operations(@tp_prog, prog, ir, cs, @mutable pre_ops, @mutable sel_log);
+        let scorr: |tops|::TargetOperationCorrespondence = match sel_ok {
+            true -> |v_sel|::verify_target_operation_correspondence(@tp_prog, prog, ir, @pre_ops),
+            _ -> empty_select_corresp(decl32, tp_prog.target, tp_prog.abi)
+        };
+
+        // 01_select/01: optional X -> X target-op optimization + rewrite replay verification
+        copy_target_operations(@pre_ops, @mutable post_ops);
+        let opt_ok: bool = sel_ok && scorr.ok
+            && optimize_selected_operations(@mutable post_ops, @mutable sel_log, disable_opt);
+        let srep: |tops|::SelectedInstructionRewriteReplay = match opt_ok {
+            true -> |r_sel|::verify_selected_rewrite_replay(@pre_ops, @post_ops, @sel_log),
+            _ -> empty_select_replay(decl32, tp_prog.target)
+        };
+
+        // 02_allocate/00: linear-scan regalloc + frame layout + FixedFrameCorrespondence
+        let fl_plan: |fp|::FrameLayoutPlan = match opt_ok && srep.ok {
+            true -> allocate_and_frame_machine(prog, ir, @post_ops, @mutable prog_mp),
+            _ -> |fp|::frame_layout_zero()
+        };
+        let fcorr: |mp|::FixedFrameCorrespondence = match fl_plan.ok {
+            true -> |v_frm|::verify_fixed_frame_correspondence(ir, @post_ops, @prog_mp),
+            _ -> empty_frame_corresp(decl32, tp_prog.arch, tp_prog.abi)
+        };
+
+        // 02_allocate/01: optional X -> X post-allocation machine optimization
+        let mopt_ok: bool = fl_plan.ok && fcorr.ok
+            && optimize_machine_stage(ir, @mutable prog_mp, disable_opt);
+
+        // 03_emit/00: machine byte emission + fixups + container image + object verify
+        |mp|::reset_output(out);
+        let emit_ok: bool = mopt_ok
+            && emit_machine_body(prog, ir, cs, @mutable prog_mp, out)
+            && patch_calls(target, out);
+        match emit_ok {
+            true -> |pir|::pipeline_stats_record_emit(stats, out.len),
+            _ -> {}
+        };
+
+        mutable img_len: u64 = 0;
+        let want_img: bool = emit_ok && image_buf.length > 0;
+        let img_ok: bool = match want_img {
+            true -> emit_container_image_for_target(target, out, entry_decl_id as u64, image_buf, @mutable img_len),
+            _ -> emit_ok
+        };
+        let ov_res: |vimg|::ObjVerifyResult = match want_img && img_ok && img_len <= image_buf.length {
+            true -> |ov|::verify_object_for_target(target, @image_buf[0..img_len], img_len),
+            _ -> empty_obj_verify()
+        };
+
+        let empty_bytes: [u8; 1] = [0];
+        let rep: |vimg|::BackendValidateReport = match want_img && img_ok && img_len <= image_buf.length {
+            true -> run_backend_validators_full(
+                target,
+                validator_mask,
+                @tp_prog,
+                prog,
+                ir,
+                sel_ok,
+                @pre_ops,
+                @post_ops,
+                @sel_log,
+                fl_plan.ok,
+                @prog_mp,
+                has_install,
+                install_tbl,
+                has_provider_req,
+                provider_req,
+                has_corresp,
+                corresp_tbl,
+                true,
+                @image_buf[0..img_len],
+                img_len
+            ),
+            _ -> run_backend_validators_full(
+                target,
+                validator_mask,
+                @tp_prog,
+                prog,
+                ir,
+                sel_ok,
+                @pre_ops,
+                @post_ops,
+                @sel_log,
+                fl_plan.ok,
+                @prog_mp,
+                has_install,
+                install_tbl,
+                has_provider_req,
+                provider_req,
+                has_corresp,
+                corresp_tbl,
+                false,
+                @empty_bytes[0..0],
+                0
+            )
+        };
+
+        let all_ok: bool = emit_ok && img_ok && (!want_img || ov_res.ok) && rep.ok;
+        let err_code: u8 = match {
+            all_ok -> |chk|::CHK_OK,
+            !sel_ok || !scorr.ok -> |chk|::CHK_BAD_IR,
+            !opt_ok || !srep.ok -> |chk|::CHK_OPT_DEFECT,
+            !fl_plan.ok || !fcorr.ok -> fcorr.err_code,
+            !mopt_ok -> |chk|::CHK_OPT_DEFECT,
+            !emit_ok -> |chk|::CHK_BAD_IR,
+            want_img && !img_ok -> |chk|::CHK_OBJ_HEADER,
+            want_img && !ov_res.ok -> ov_res.err_code,
+            !rep.ok -> rep.err_code,
+            _ -> |chk|::CHK_BAD_IR
+        };
+
+        BackendPipelineResult {
+            ok: all_ok,
+            err_code: err_code,
+            target_prog: tp_prog,
+            frame_layout: fl_plan,
+            select_corresp: scorr,
+            select_replay: srep,
+            frame_corresp: fcorr,
+            obj_verify: ov_res,
+            validate_report: rep,
+            code_len: out.len,
+            image_len: img_len
+        }
+    }
+}
+
+public machine compile_target_program_pipeline(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    entry_decl_id: u32,
+    disable_opt: bool,
+    validator_mask: u64,
+    out: @mutable |mp|::OutputBuffer,
+    image_buf: @mutable [u8],
+    stats: @mutable |pir|::PipelineStats
+) -> BackendPipelineResult terminates? {
+    mutable empty_inst: |tp|::InstallHandlerTable;
+    mutable empty_prov: |tp|::ProviderAdmissionReq;
+    mutable empty_corr: |tp|::CorrespTable;
+    compile_target_program_with_contracts_pipeline(
+        target,
+        prog,
+        prov,
+        ir,
+        cs,
+        entry_decl_id,
+        0,
+        0,
+        0,
+        0,
+        false,
+        @empty_inst,
+        false,
+        @empty_prov,
+        false,
+        @empty_corr,
+        disable_opt,
+        validator_mask,
+        out,
+        image_buf,
+        stats
+    )
 }

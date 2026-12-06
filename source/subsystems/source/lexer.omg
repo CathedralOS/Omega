@@ -1052,6 +1052,39 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
     }
 }
 
+machine in_use_path(ts: @TokenStream) -> bool terminates? {
+    walk(ts, ts.count, 0)
+    machine walk(ts: @TokenStream, i: u64, steps: u64) -> bool terminates? {
+        transition i >= 1 && i < TOK_CAP && steps < 64 {
+            true -> step(ts, i, steps),
+            _ -> false
+        }
+    }
+    machine step(ts: @TokenStream, i: u64, steps: u64) -> bool
+    requires i >= 1, i < TOK_CAP, steps < 64 terminates? {
+        let k: u16 = ts.tokens[i].kind;
+        transition {
+            k == TOK_USE -> true,
+            k == TOK_SEMI || k == TOK_AS || k == TOK_EOF || k == TOK_LBRACE -> false,
+            k == TOK_RBRACE -> check_use_root(ts, i),
+            _ -> walk(ts, i - 1, steps + 1)
+        }
+    }
+    machine check_use_root(ts: @TokenStream, i: u64) -> bool
+    requires i >= 1, i < TOK_CAP terminates? {
+        transition i >= 4 {
+            true -> match_root(ts, i),
+            _ -> false
+        }
+    }
+    machine match_root(ts: @TokenStream, i: u64) -> bool
+    requires i >= 4, i < TOK_CAP terminates? {
+        ts.tokens[i - 1].kind == TOK_IDENT
+            && ts.tokens[i - 2].kind == TOK_LBRACE
+            && ts.tokens[i - 3].kind == TOK_USE
+    }
+}
+
 // --- Entry point ---
 
 public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminates? {
@@ -1265,6 +1298,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         let c: u8 = src[idx];
         let is_ic: bool = tbl[c as u64] <= 1;
         transition {
+            c == 46 && in_use_path(ts) -> emit_float(src, start, idx, ts, tbl),
             c == 46 -> fail_at(ts, idx), // Reject multiple dots (e.g. `1.2.3`)
             (c == 101 || c == 69) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45) -> check_float_exp_start(src, start, idx + 2, ts, tbl),
             c == 101 || c == 69 -> check_float_exp_start(src, start, idx + 1, ts, tbl),
@@ -1283,6 +1317,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
     requires start <= idx, idx < src.length terminates? {
         let c: u8 = src[idx];
         transition {
+            c == 46 && in_use_path(ts) -> emit_float(src, start, idx, ts, tbl),
             c == 46 -> fail_at(ts, idx), // Reject `.` inside exponent
             tbl[c as u64] <= 1 -> check_float_exp_start(src, start, idx + 1, ts, tbl),
             _ -> emit_float(src, start, idx, ts, tbl)
@@ -1291,8 +1326,9 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
     machine emit_float(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires start <= end, end <= src.length terminates? {
         let len: u64 = end - start;
-        transition validate_float_token(src, start, len) {
-            true -> push_and_go(src, start, end, TOK_FLOAT, ts, tbl),
+        transition {
+            validate_float_token(src, start, len) -> push_and_go(src, start, end, TOK_FLOAT, ts, tbl),
+            in_use_path(ts) -> push_and_go(src, start, end, TOK_IDENT, ts, tbl),
             _ -> fail_at(ts, start)
         }
     }
@@ -1302,6 +1338,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         transition {
             len == 1 || validate_int_token(src, start, len) -> push_and_go(src, start, end, TOK_INT, ts, tbl),
             !is_non_decimal_prefix(src, start, end) && validate_float_token(src, start, len) -> push_and_go(src, start, end, TOK_FLOAT, ts, tbl),
+            in_use_path(ts) -> push_and_go(src, start, end, TOK_IDENT, ts, tbl),
             _ -> fail_at(ts, start)
         }
     }

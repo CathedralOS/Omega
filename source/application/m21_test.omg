@@ -4,15 +4,17 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/index.omg as index;
-use {compiler_source_to_psi}/mono.omg as mono;
-use {compiler_source_to_psi}/lower.omg as lower;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/driver/driver.omg as driver;
+use {compiler_source_to_psi}/representations/prepared_program.omg as mono;
+use {compiler_source_to_psi}/pipeline/02_lower/00_prepared-program-to-lowered-psi/lower_driver.omg as lower;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check_cfg.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_psi_to_native}/regalloc.omg as ra;
-use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_arm64.omg as a64;
-use {compiler_psi_to_native}/pe64.omg as pe64;
+use {compiler_psi_to_native}/pipeline/02_allocate/00_target-operations-to-machine-program/regalloc.omg as ra;
+use {compiler_psi_to_native}/representations/machine_program.omg as mp;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/encode_x64.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/encode_arm64.omg as a64;
+use {compiler_psi_to_native}/representations/verified_image.omg as vimg;
+use {compiler_psi_to_native}/driver/driver.omg as native;
 use e2e_helpers.omg as e2e;
 
 machine lower_decl(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
@@ -30,24 +32,24 @@ machine compile_decl_x64(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
-    |emit|::reset_output(out);
-    |index|::scan_file(src, ts, prog)
+    |mp|::reset_output(out);
+    |driver|::scan_and_analyze_source(src, ts, prog)
         && lower_decl(src, prog, mono, did, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64(prog, ir, cs, abi, out)
+        && |native|::emit_x64(prog, ir, cs, abi, out)
 }
 
-machine has_seq2(out: @|emit|::OutputBuffer, b0: u8, b1: u8) -> bool terminates? {
+machine has_seq2(out: @|mp|::OutputBuffer, b0: u8, b1: u8) -> bool terminates? {
     walk(out, 0, b0, b1)
-    machine walk(out: @|emit|::OutputBuffer, i: u64, b0: u8, b1: u8) -> bool terminates? {
+    machine walk(out: @|mp|::OutputBuffer, i: u64, b0: u8, b1: u8) -> bool terminates? {
         transition i < 65535 && i + 1 < out.len {
             true -> step(out, i, b0, b1),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, i: u64, b0: u8, b1: u8) -> bool
+    machine step(out: @|mp|::OutputBuffer, i: u64, b0: u8, b1: u8) -> bool
     requires i < 65535 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 {
             true -> true,
@@ -56,15 +58,15 @@ machine has_seq2(out: @|emit|::OutputBuffer, b0: u8, b1: u8) -> bool terminates?
     }
 }
 
-machine a64_no_x18(out: @|emit|::OutputBuffer) -> bool terminates? {
+machine a64_no_x18(out: @|mp|::OutputBuffer) -> bool terminates? {
     walk(out, 0)
-    machine walk(out: @|emit|::OutputBuffer, off: u64) -> bool terminates? {
+    machine walk(out: @|mp|::OutputBuffer, off: u64) -> bool terminates? {
         transition off <= 65532 && off + 4 <= out.len {
             true -> step(out, off),
             _ -> true
         }
     }
-    machine step(out: @|emit|::OutputBuffer, off: u64) -> bool
+    machine step(out: @|mp|::OutputBuffer, off: u64) -> bool
     requires off <= 65532 terminates? {
         let w: u32 = (out.bytes[off] as u32)
             | ((out.bytes[off + 1] as u32) << 8)
@@ -86,12 +88,12 @@ machine test_g1_frameless_leaf_and_place_promo(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     let src: [u8; 75] = "machine add2(a: u64, b: u64) -> u64 requires a <= 1000, b <= 1000 { a + b }";
     let ok_w: bool = compile_decl_x64(@src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
-    mutable plan_w: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_w);
+    mutable plan_w: |mp|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |mp|::ARCH_X64_WIN, false, @mutable plan_w);
     let pos_w: bool = ok_w
         && plan_w.is_leaf_frameless == 1
         && plan_w.place_reg[1] == 1  // rcx
@@ -101,8 +103,8 @@ machine test_g1_frameless_leaf_and_place_promo(
         && out.bytes[out.len - 1] == 195;
 
     let ok_s: bool = compile_decl_x64(@src[..], 1, |emit|::ABI_SYSV64, ts, prog, mono, ir, cs, out);
-    mutable plan_s: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan_s);
+    mutable plan_s: |mp|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |mp|::ARCH_X64_SYSV, false, @mutable plan_s);
     let pos_s: bool = ok_s
         && plan_s.is_leaf_frameless == 1
         && plan_s.place_reg[1] == 7  // rdi
@@ -113,8 +115,8 @@ machine test_g1_frameless_leaf_and_place_promo(
     // Negative twin: stack-resident array local disables frameless leaf and forces stack frame (`push rbp`).
     let neg_src: [u8; 80] = "machine get(i: u64) -> u8 requires i < 4 { mutable a: [u8; 4]; a[i] = 42; a[i] }";
     let ok_n: bool = compile_decl_x64(@neg_src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
-    mutable plan_n: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_n);
+    mutable plan_n: |mp|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |mp|::ARCH_X64_WIN, false, @mutable plan_n);
     let neg_ok: bool = ok_n
         && plan_n.is_leaf_frameless == 0
         && plan_n.has_stack_place == 1
@@ -131,12 +133,12 @@ machine test_g2_imm_folding_and_peepholes(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     let src: [u8; 67] = "machine inc_sh(n: u64) -> u64 requires n <= 1000 { (n + 1) >> 2 }  ";
     let ok: bool = compile_decl_x64(@src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
-    mutable plan: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan);
+    mutable plan: |mp|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |mp|::ARCH_X64_WIN, false, @mutable plan);
     // Neither `1` nor `2` emits `movabs rax, imm64` (48 B8 = 72, 184)!
     let pos_ok: bool = ok
         && plan.is_leaf_frameless == 1
@@ -157,32 +159,32 @@ machine test_g3_fused_cmp_and_fallthrough(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     let src: [u8; 76] = "machine clamp(x: u64) -> u64 { transition x <= 100 { true -> x, _ -> 100 } }";
     let ok_x: bool = compile_decl_x64(@src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
     let fix_x: u64 = out.fixup_count;
     let len_x: u64 = out.len;
-    let ok_a: bool = |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out);
+    let ok_a: bool = |native|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out);
     let fix_a: u64 = out.fixup_count;
     let pos_ok: bool = ok_x && fix_x == 1 && len_x > 0 && len_x < 48 && ok_a && fix_a == 1 && a64_no_x18(out);
 
     // Negative twin: comparison value used in a non-branch return cannot be fused away!
     let neg_src: [u8; 42] = "machine is_le(x: u64) -> bool { x <= 100 }";
     let ok_n: bool = compile_decl_x64(@neg_src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
-    mutable plan_n: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_n);
+    mutable plan_n: |mp|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |mp|::ARCH_X64_WIN, false, @mutable plan_n);
     let neg_ok: bool = ok_n && !any_fused(ir, @plan_n, 1);
 
     pos_ok && neg_ok
 
-    machine any_fused(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, v: u64) -> bool terminates? {
+    machine any_fused(ir: @|fir|::FlatIR, plan: @|mp|::RegAllocPlan, v: u64) -> bool terminates? {
         transition v <= ir.val_count && v < 512 {
             true -> step_af(ir, plan, v),
             _ -> false
         }
     }
-    machine step_af(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, v: u64) -> bool
+    machine step_af(ir: @|fir|::FlatIR, plan: @|mp|::RegAllocPlan, v: u64) -> bool
     requires v < 512 terminates? {
         transition |ra|::is_fused_cmp(plan, v) {
             true -> true,
@@ -198,13 +200,13 @@ machine test_g4_self_tail_loop_and_rsl_copy(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     // `(n, a, b) -> (n - 1, b, a ^ b)` exercises RSL parallel copy (`a <- b` while `b <- a ^ b` reads both)!
     let src: [u8; 116] = "machine fib(n: u64, a: u64, b: u64) -> u64 terminates? { transition n > 0 { true -> fib(n - 1, b, a ^ b), _ -> a } }";
     let ok_x: bool = compile_decl_x64(@src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
-    mutable plan: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan);
+    mutable plan: |mp|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |mp|::ARCH_X64_WIN, false, @mutable plan);
     let pos_x: bool = ok_x
         && plan.has_self_tail == 1
         && plan.has_call == 0
@@ -214,14 +216,14 @@ machine test_g4_self_tail_loop_and_rsl_copy(
 
     // Negative twin: non-self tail call (`caller` -> `callee`) sets `has_self_tail == 0` and emits `FIXUP_CALL`!
     let neg_src: [u8; 92] = "machine id(x: u64) -> u64 { x } machine call_id(x: u64) -> u64 { id(x) }                    ";
-    |emit|::reset_output(out);
-    let ok_n: bool = |index|::scan_file(@neg_src[..], ts, prog)
-        && lower_decl(@neg_src[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
-        && lower_decl(@neg_src[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
+    |mp|::reset_output(out);
+    let ok_n: bool = |driver|::scan_and_analyze_source(@neg_src[..], ts, prog)
+        && lower_decl(@neg_src[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |native|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
+        && lower_decl(@neg_src[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |native|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
         && |emit|::patch_call_fixups(out);
-    mutable plan_n: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_n);
-    let neg_ok: bool = ok_n && plan_n.has_self_tail == 0 && out.fixup_count == 1 && out.fixups[0].kind == |emit|::FIXUP_CALL;
+    mutable plan_n: |mp|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |mp|::ARCH_X64_WIN, false, @mutable plan_n);
+    let neg_ok: bool = ok_n && plan_n.has_self_tail == 0 && out.fixup_count == 1 && out.fixups[0].kind == |mp|::FIXUP_CALL;
 
     pos_x && neg_ok
 }
@@ -233,16 +235,16 @@ machine test_g5_callee_saved_abi_win64_sysv64(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     let src: [u8; 120] = "machine leaf(x: u64) -> u64 requires x <= 1000 { x + 1 } machine caller(a: u64) -> u64 requires a <= 500 { a ^ leaf(a) }";
-    let ok_w: bool = |index|::scan_file(@src[..], ts, prog)
+    let ok_w: bool = |driver|::scan_and_analyze_source(@src[..], ts, prog)
         && lower_decl(@src[..], prog, mono, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
-    mutable plan_w: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_w);
-    mutable plan_s: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan_s);
+    mutable plan_w: |mp|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |mp|::ARCH_X64_WIN, false, @mutable plan_w);
+    mutable plan_s: |mp|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |mp|::ARCH_X64_SYSV, false, @mutable plan_s);
     // Win64 callee-saved mask = rbx(3),rsi(6),rdi(7),r12..r15(12..15) = 0xF0C8 = 61640
     // SysV64 callee-saved mask = rbx(3),r12..r15(12..15) = 0xF008 = 61448 (NEVER rsi/rdi!)
     let pos_ok: bool = ok_w
@@ -254,11 +256,11 @@ machine test_g5_callee_saved_abi_win64_sysv64(
         && (plan_s.callee_saved_mask & (~61448u32)) == 0;
 
     // Negative twin: rsi(6) and rdi(7) are caller-saved on SysV64, callee-saved on Win64; rax(0)/rsp(4)/rbp(5) never callee-saved!
-    let neg_ok: bool = !|ra|::is_callee_saved(|ra|::ARCH_X64_SYSV, 6)
-        && !|ra|::is_callee_saved(|ra|::ARCH_X64_SYSV, 7)
-        && |ra|::is_callee_saved(|ra|::ARCH_X64_WIN, 6)
-        && |ra|::is_callee_saved(|ra|::ARCH_X64_WIN, 7)
-        && !|ra|::is_callee_saved(|ra|::ARCH_X64_WIN, 0);
+    let neg_ok: bool = !|ra|::is_callee_saved(|mp|::ARCH_X64_SYSV, 6)
+        && !|ra|::is_callee_saved(|mp|::ARCH_X64_SYSV, 7)
+        && |ra|::is_callee_saved(|mp|::ARCH_X64_WIN, 6)
+        && |ra|::is_callee_saved(|mp|::ARCH_X64_WIN, 7)
+        && !|ra|::is_callee_saved(|mp|::ARCH_X64_WIN, 0);
 
     let _o: u64 = out.len;
     pos_ok && neg_ok
@@ -271,16 +273,16 @@ machine test_g6_register_pressure_spill_and_pe64(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
-    mutable img: |pe64|::Pe64Image;
+    mutable img: |vimg|::Pe64Image;
     let src: [u8; 206] = "machine main() -> u64 { let a: u64 = 1; let b: u64 = 2; let c: u64 = 3; let d: u64 = 4; let e: u64 = 5; let f: u64 = 6; let g: u64 = 7; let h: u64 = 8; let i: u64 = 9; let j: u64 = 10; a+b+c+d+e+f+g+h+i+j }";
     let ok_p: bool = |e2e|::compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, @mutable img)
         && img.ok && img.len == 66560 && out.ok && out.len > 0;
 
     // Negative twin: `!cs.ok` refuses emission with 0 bytes!
     cs.ok = false;
-    let neg_ok: bool = !|emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && !out.ok && out.len == 0;
+    let neg_ok: bool = !|native|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && !out.ok && out.len == 0;
 
     ok_p && neg_ok
 }
@@ -292,12 +294,12 @@ machine test_g7_fp_xmm_regalloc(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     let src: [u8; 68] = "machine fdot(a: f64, b: f64, acc: f64) -> f64 { acc + (a * b) }     ";
     let ok: bool = compile_decl_x64(@src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
-    mutable plan: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan);
+    mutable plan: |mp|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |mp|::ARCH_X64_WIN, false, @mutable plan);
     let pos_ok: bool = ok
         && plan.is_leaf_frameless == 1
         && plan.place_reg[1] < 5
@@ -308,12 +310,12 @@ machine test_g7_fp_xmm_regalloc(
 
     // Negative twin: FP value live across a call MUST NOT be allocated to volatile xmm0..xmm4!
     let neg_src: [u8; 95] = "machine idf(x: f64) -> f64 { x } machine fcall(a: f64) -> f64 { let b: f64 = idf(a); a + b }   ";
-    let ok_n: bool = |index|::scan_file(@neg_src[..], ts, prog)
+    let ok_n: bool = |driver|::scan_and_analyze_source(@neg_src[..], ts, prog)
         && lower_decl(@neg_src[..], prog, mono, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
-    mutable plan_n: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_n);
-    let neg_ok: bool = ok_n && plan_n.has_call == 1 && plan_n.place_reg[1] == |ra|::REG_NONE;
+    mutable plan_n: |mp|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |mp|::ARCH_X64_WIN, false, @mutable plan_n);
+    let neg_ok: bool = ok_n && plan_n.has_call == 1 && plan_n.place_reg[1] == |mp|::REG_NONE;
 
     pos_ok && neg_ok
 }
@@ -325,23 +327,23 @@ machine test_g8_arm64_regalloc_and_x18_safety(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     let add_src: [u8; 75] = "machine add2(a: u64, b: u64) -> u64 requires a <= 1000, b <= 1000 { a + b }";
-    let ok_add: bool = |index|::scan_file(@add_src[..], ts, prog)
+    let ok_add: bool = |driver|::scan_and_analyze_source(@add_src[..], ts, prog)
         && lower_decl(@add_src[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out);
+        && |native|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out);
     // Frameless AArch64 leaf: `add x0, x0, x1; ret` <= 12 bytes (3 words), 4-byte aligned, zero x18!
     let pos_add: bool = ok_add && out.ok && out.len >= 8 && out.len <= 24 && (out.len & 3) == 0 && a64_no_x18(out);
 
     let fib_src: [u8; 116] = "machine fib(n: u64, a: u64, b: u64) -> u64 terminates? { transition n > 0 { true -> fib(n - 1, b, a ^ b), _ -> a } }";
-    let ok_fib: bool = |index|::scan_file(@fib_src[..], ts, prog)
+    let ok_fib: bool = |driver|::scan_and_analyze_source(@fib_src[..], ts, prog)
         && lower_decl(@fib_src[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
-    mutable plan_f: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan_f);
+        && |native|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
+    mutable plan_f: |mp|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |mp|::ARCH_A64, false, @mutable plan_f);
     let pos_fib: bool = ok_fib
         && plan_f.has_self_tail == 1
         && plan_f.is_leaf_frameless == 1
@@ -350,8 +352,8 @@ machine test_g8_arm64_regalloc_and_x18_safety(
         && a64_no_x18(out);
 
     // Negative twin: x18 is NEVER callee-saved / allocatable, and invalid ABI 99 is refused!
-    let neg_ok: bool = !|ra|::is_callee_saved(|ra|::ARCH_A64, 18)
-        && !|a64|::emit_arm64(prog, ir, cs, 99, out);
+    let neg_ok: bool = !|ra|::is_callee_saved(|mp|::ARCH_A64, 18)
+        && !|native|::emit_arm64(prog, ir, cs, 99, out);
 
     pos_add && pos_fib && neg_ok
 }
@@ -362,49 +364,49 @@ public machine run_all_diag(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> u8 terminates? {
     transition test_g1_frameless_leaf_and_place_promo(ts, prog, mono, ir, cs, out) {
         false -> 1,
         _ -> g2(ts, prog, mono, ir, cs, out)
     }
-    machine g2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |mp|::OutputBuffer) -> u8 terminates? {
         transition test_g2_imm_folding_and_peepholes(ts, prog, mono, ir, cs, out) {
             false -> 2,
             _ -> g3(ts, prog, mono, ir, cs, out)
         }
     }
-    machine g3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |mp|::OutputBuffer) -> u8 terminates? {
         transition test_g3_fused_cmp_and_fallthrough(ts, prog, mono, ir, cs, out) {
             false -> 3,
             _ -> g4(ts, prog, mono, ir, cs, out)
         }
     }
-    machine g4(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g4(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |mp|::OutputBuffer) -> u8 terminates? {
         transition test_g4_self_tail_loop_and_rsl_copy(ts, prog, mono, ir, cs, out) {
             false -> 4,
             _ -> g5(ts, prog, mono, ir, cs, out)
         }
     }
-    machine g5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |mp|::OutputBuffer) -> u8 terminates? {
         transition test_g5_callee_saved_abi_win64_sysv64(ts, prog, mono, ir, cs, out) {
             false -> 5,
             _ -> g6(ts, prog, mono, ir, cs, out)
         }
     }
-    machine g6(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g6(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |mp|::OutputBuffer) -> u8 terminates? {
         transition test_g6_register_pressure_spill_and_pe64(ts, prog, mono, ir, cs, out) {
             false -> 6,
             _ -> g7(ts, prog, mono, ir, cs, out)
         }
     }
-    machine g7(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g7(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |mp|::OutputBuffer) -> u8 terminates? {
         transition test_g7_fp_xmm_regalloc(ts, prog, mono, ir, cs, out) {
             false -> 7,
             _ -> g8(ts, prog, mono, ir, cs, out)
         }
     }
-    machine g8(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g8(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |mp|::OutputBuffer) -> u8 terminates? {
         transition test_g8_arm64_regalloc_and_x18_safety(ts, prog, mono, ir, cs, out) {
             false -> 8,
             _ -> 0

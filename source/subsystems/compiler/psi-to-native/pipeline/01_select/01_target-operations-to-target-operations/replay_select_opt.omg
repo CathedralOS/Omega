@@ -1,0 +1,317 @@
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/target_operations.omg as tops;
+use pipeline/01_select/01_target-operations-to-target-operations/opt_target_ops.omg as opt;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Post-optimization `SelectedInstructionRewriteReplay` checker
+(`01_select/01_target-operations-to-target-operations`).
+Verifies that `post_ops` produced by `optimize_target_operations` preserves all
+ABI shapes, `TargetBlock` boundaries, terminators, `src_ir_inst` mappings, and
+exact `--no-opt` identity when bypassed, and that every rewrite between `pre_ops`
+and `post_ops` is justified by a valid `SelectedReplayRecord` in `log`.
+*/
+
+public const REPLAY_ERR_OK: u8              = 0;
+public const REPLAY_ERR_HEADER: u8          = 1;
+public const REPLAY_ERR_ABI_MISMATCH: u8    = 2;
+public const REPLAY_ERR_BLOCK_INVARIANT: u8 = 3;
+public const REPLAY_ERR_TERM_INVARIANT: u8  = 4;
+public const REPLAY_ERR_BYPASS_MUTATED: u8  = 5;
+public const REPLAY_ERR_HASH_MISMATCH: u8   = 6;
+public const REPLAY_ERR_LOG_RECORD: u8      = 7;
+public const REPLAY_ERR_UNLOGGED_EDIT: u8   = 8;
+
+machine is_terminator_opcode(opcode: u16) -> bool terminates? {
+    opcode == (|fir|::OP_RETURN as u16)
+        || opcode == (|fir|::OP_BRANCH as u16)
+        || opcode == (|fir|::OP_JUMP as u16)
+        || opcode == (|fir|::OP_UNREACHABLE as u16)
+        || opcode == (|fir|::OP_CRASH as u16)
+        || opcode == (|fir|::OP_PROCESS_EXIT as u16)
+}
+
+machine ret_shapes_eq(a: |tops|::AbiReturnShape, b: |tops|::AbiReturnShape) -> bool terminates? {
+    a.type_id == b.type_id
+        && a.class == b.class
+        && a.phys_reg == b.phys_reg
+        && a.uses_sret == b.uses_sret
+        && a.sret_reg == b.sret_reg
+        && a.byte_size == b.byte_size
+}
+
+machine param_shapes_eq(a: |tops|::AbiParamShape, b: |tops|::AbiParamShape) -> bool terminates? {
+    a.place_id == b.place_id
+        && a.type_id == b.type_id
+        && a.class == b.class
+        && a.phys_reg == b.phys_reg
+        && a.stack_off == b.stack_off
+        && a.byte_size == b.byte_size
+}
+
+machine ops_eq(a: |tops|::TargetOp, b: |tops|::TargetOp) -> bool terminates? {
+    a.opcode == b.opcode
+        && a.flags == b.flags
+        && a.type_id == b.type_id
+        && a.src_ir_inst == b.src_ir_inst
+        && a.dst == b.dst
+        && a.arg0 == b.arg0
+        && a.arg1 == b.arg1
+        && a.imm == b.imm
+}
+
+machine verify_abi_preserved(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations) -> bool terminates? {
+    let r_ok: bool = ret_shapes_eq(pre_ops.ret_shape, post_ops.ret_shape);
+    let c_ok: bool = pre_ops.param_count == post_ops.param_count && (pre_ops.param_count as u64) <= |tops|::TOPS_MAX_PARAMS;
+    transition r_ok && c_ok {
+        true -> walk_p(pre_ops, post_ops, 0),
+        _    -> false
+    }
+    machine walk_p(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, i: u64) -> bool terminates? {
+        transition i < (pre_ops.param_count as u64) && i < |tops|::TOPS_MAX_PARAMS {
+            true -> step_p(pre_ops, post_ops, i),
+            _    -> true
+        }
+    }
+    machine step_p(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, i: u64) -> bool
+    requires i < |tops|::TOPS_MAX_PARAMS terminates? {
+        transition param_shapes_eq(pre_ops.param_shapes[i], post_ops.param_shapes[i]) {
+            true -> walk_p(pre_ops, post_ops, i + 1),
+            _    -> false
+        }
+    }
+}
+
+machine verify_blocks_preserved(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations) -> u8 terminates? {
+    let cnt_ok: bool = pre_ops.block_count == post_ops.block_count
+        && pre_ops.op_count == post_ops.op_count
+        && (pre_ops.block_count as u64) <= |tops|::TOPS_MAX_BLOCKS
+        && (pre_ops.op_count as u64) <= |tops|::TOPS_MAX_OPS;
+    transition cnt_ok {
+        true -> walk_b(pre_ops, post_ops, 0),
+        _    -> REPLAY_ERR_BLOCK_INVARIANT
+    }
+    machine walk_b(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, bi: u64) -> u8 terminates? {
+        transition bi < (pre_ops.block_count as u64) && bi < |tops|::TOPS_MAX_BLOCKS {
+            true -> step_b(pre_ops, post_ops, bi),
+            _    -> REPLAY_ERR_OK
+        }
+    }
+    machine step_b(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, bi: u64) -> u8
+    requires bi < |tops|::TOPS_MAX_BLOCKS terminates? {
+        let pb: |tops|::TargetBlock = pre_ops.blocks[bi];
+        let qb: |tops|::TargetBlock = post_ops.blocks[bi];
+        let same_b: bool = pb.first_op == qb.first_op
+            && pb.op_count == qb.op_count
+            && pb.term_op == qb.term_op
+            && pb.src_ir_block == qb.src_ir_block
+            && qb.first_op <= post_ops.op_count
+            && qb.op_count <= post_ops.op_count - qb.first_op;
+        transition same_b {
+            true -> match qb.op_count > 0 {
+                true -> chk_term(pre_ops, post_ops, bi, qb.term_op as u64),
+                _    -> walk_b(pre_ops, post_ops, bi + 1)
+            },
+            _ -> REPLAY_ERR_BLOCK_INVARIANT
+        }
+    }
+    machine chk_term(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, bi: u64, tidx: u64) -> u8 terminates? {
+        transition tidx < (post_ops.op_count as u64) && tidx < |tops|::TOPS_MAX_OPS {
+            true -> do_term(pre_ops, post_ops, bi, tidx),
+            _    -> REPLAY_ERR_TERM_INVARIANT
+        }
+    }
+    machine do_term(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, bi: u64, tidx: u64) -> u8
+    requires tidx < |tops|::TOPS_MAX_OPS terminates? {
+        let pre_t: |tops|::TargetOp = pre_ops.ops[tidx];
+        let post_t: |tops|::TargetOp = post_ops.ops[tidx];
+        let pre_er: bool = (pre_t.flags & |tops|::TOPF_ERASED) != 0;
+        let post_er: bool = (post_t.flags & |tops|::TOPF_ERASED) != 0;
+        let valid_term: bool = (pre_er && post_er)
+            || (!post_er && post_t.opcode == pre_t.opcode && is_terminator_opcode(post_t.opcode));
+        transition valid_term {
+            true -> walk_b(pre_ops, post_ops, bi + 1),
+            _    -> REPLAY_ERR_TERM_INVARIANT
+        }
+    }
+}
+
+machine verify_ops_identical(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations) -> bool terminates? {
+    walk_i(pre_ops, post_ops, 0)
+    machine walk_i(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, i: u64) -> bool terminates? {
+        transition i < (pre_ops.op_count as u64) && i < |tops|::TOPS_MAX_OPS {
+            true -> step_i(pre_ops, post_ops, i),
+            _    -> true
+        }
+    }
+    machine step_i(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, i: u64) -> bool
+    requires i < |tops|::TOPS_MAX_OPS terminates? {
+        transition ops_eq(pre_ops.ops[i], post_ops.ops[i]) {
+            true -> walk_i(pre_ops, post_ops, i + 1),
+            _    -> false
+        }
+    }
+}
+
+machine is_opt_rule(rule_id: u16) -> bool terminates? {
+    rule_id >= |opt|::OPT_RULE_CONST_FOLD_BINOP && rule_id <= |opt|::OPT_RULE_FUSE_CMP_BRANCH
+}
+
+data ReplayCheckOutcome [copy] {
+    err_code: u8;
+    failing_record: u32;
+}
+
+machine verify_opt_replay_records(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, log: @|tops|::SelectedReplayLog) -> ReplayCheckOutcome terminates? {
+    // Stores `ri + 1` (0 = untouched by opt passes) for the latest optimization record per TargetOp.
+    mutable last_rec: [u16; 1024];
+    let log_res: ReplayCheckOutcome = walk_log(pre_ops, post_ops, log, 0, 0, @mutable last_rec);
+    transition log_res.err_code == REPLAY_ERR_OK {
+        true -> walk_ops(pre_ops, post_ops, log, 0, @last_rec),
+        _    -> log_res
+    }
+
+    machine set_last(last_rec: @mutable [u16; 1024], idx: u64, ri_plus1: u16) terminates? {
+        transition idx < 1024 {
+            true -> wr_m(last_rec, idx, ri_plus1),
+            _    -> {}
+        }
+        machine wr_m(last_rec: @mutable [u16; 1024], k: u64, v: u16)
+        requires k < 1024 terminates? {
+            last_rec[k] = v;
+        }
+    }
+    machine read_last(last_rec: @[u16; 1024], idx: u64) -> u16
+    requires idx < 1024 terminates? {
+        last_rec[idx]
+    }
+    machine walk_log(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, log: @|tops|::SelectedReplayLog, ri: u64, opt_cnt: u64, last_rec: @mutable [u16; 1024]) -> ReplayCheckOutcome
+    requires opt_cnt <= ri terminates? {
+        transition ri < (log.count as u64) && ri < |tops|::TOPS_MAX_REPLAY_RECORDS {
+            true -> step_r(pre_ops, post_ops, log, ri, opt_cnt, last_rec),
+            _    -> match opt_cnt == (post_ops.rewrite_count as u64) {
+                true -> ReplayCheckOutcome { err_code: REPLAY_ERR_OK, failing_record: 0 },
+                _    -> ReplayCheckOutcome { err_code: REPLAY_ERR_LOG_RECORD, failing_record: match ri <= 4294967295u64 { true -> (ri as u32), _ -> 4294967295u32 } }
+            }
+        }
+    }
+    machine step_r(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, log: @|tops|::SelectedReplayLog, ri: u64, opt_cnt: u64, last_rec: @mutable [u16; 1024]) -> ReplayCheckOutcome
+    requires ri < |tops|::TOPS_MAX_REPLAY_RECORDS, opt_cnt <= ri terminates? {
+        let rec: |tops|::SelectedReplayRecord = log.records[ri];
+        transition is_opt_rule(rec.rule_id) {
+            true -> chk_opt_rec(pre_ops, post_ops, log, ri, opt_cnt, rec, last_rec),
+            _    -> walk_log(pre_ops, post_ops, log, ri + 1, opt_cnt, last_rec)
+        }
+    }
+    machine chk_opt_rec(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, log: @|tops|::SelectedReplayLog, ri: u64, opt_cnt: u64, rec: |tops|::SelectedReplayRecord, last_rec: @mutable [u16; 1024]) -> ReplayCheckOutcome
+    requires ri < |tops|::TOPS_MAX_REPLAY_RECORDS, opt_cnt <= ri terminates? {
+        let op_i: u64 = rec.op_index as u64;
+        transition op_i < (post_ops.op_count as u64) && op_i < |tops|::TOPS_MAX_OPS {
+            true -> verify_one_rec(pre_ops, post_ops, log, ri, opt_cnt, rec, op_i, last_rec),
+            _    -> ReplayCheckOutcome { err_code: REPLAY_ERR_LOG_RECORD, failing_record: ri as u32 }
+        }
+    }
+    machine verify_one_rec(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, log: @|tops|::SelectedReplayLog, ri: u64, opt_cnt: u64, rec: |tops|::SelectedReplayRecord, idx: u64, last_rec: @mutable [u16; 1024]) -> ReplayCheckOutcome
+    requires ri < |tops|::TOPS_MAX_REPLAY_RECORDS, opt_cnt <= ri, idx < |tops|::TOPS_MAX_OPS terminates? {
+        let pre_o: |tops|::TargetOp = pre_ops.ops[idx];
+        let post_o: |tops|::TargetOp = post_ops.ops[idx];
+        let ok_rec: bool = rec.src_ir_inst == (pre_o.src_ir_inst as u32)
+            && post_o.src_ir_inst == pre_o.src_ir_inst
+            && post_o.dst == pre_o.dst
+            && !is_terminator_opcode(rec.before_opcode);
+        transition ok_rec {
+            true -> {
+                set_last(last_rec, idx, (ri + 1) as u16);
+                walk_log(pre_ops, post_ops, log, ri + 1, opt_cnt + 1, last_rec)
+            },
+            _ -> ReplayCheckOutcome { err_code: REPLAY_ERR_LOG_RECORD, failing_record: ri as u32 }
+        }
+    }
+    machine walk_ops(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, log: @|tops|::SelectedReplayLog, idx: u64, last_rec: @[u16; 1024]) -> ReplayCheckOutcome terminates? {
+        transition idx < (post_ops.op_count as u64) && idx < |tops|::TOPS_MAX_OPS {
+            true -> step_op(pre_ops, post_ops, log, idx, last_rec),
+            _    -> ReplayCheckOutcome { err_code: REPLAY_ERR_OK, failing_record: 0 }
+        }
+    }
+    machine step_op(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, log: @|tops|::SelectedReplayLog, idx: u64, last_rec: @[u16; 1024]) -> ReplayCheckOutcome
+    requires idx < |tops|::TOPS_MAX_OPS terminates? {
+        let pre_o: |tops|::TargetOp = pre_ops.ops[idx];
+        let post_o: |tops|::TargetOp = post_ops.ops[idx];
+        let same_id: bool = pre_o.src_ir_inst == post_o.src_ir_inst && pre_o.dst == post_o.dst;
+        let lslot: u16 = read_last(last_rec, idx);
+        let lidx: u64 = match lslot > 0 { true -> ((lslot - 1) as u64), _ -> 0 };
+        transition {
+            !same_id -> ReplayCheckOutcome { err_code: REPLAY_ERR_UNLOGGED_EDIT, failing_record: idx as u32 },
+            lslot > 0 && lidx < (log.count as u64) && lidx < |tops|::TOPS_MAX_REPLAY_RECORDS -> chk_final_rec(pre_ops, post_ops, log, idx, lidx, post_o, last_rec),
+            ops_eq(pre_o, post_o) -> walk_ops(pre_ops, post_ops, log, idx + 1, last_rec),
+            _ -> ReplayCheckOutcome { err_code: REPLAY_ERR_UNLOGGED_EDIT, failing_record: idx as u32 }
+        }
+    }
+    machine chk_final_rec(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, log: @|tops|::SelectedReplayLog, idx: u64, ri: u64, post_o: |tops|::TargetOp, last_rec: @[u16; 1024]) -> ReplayCheckOutcome
+    requires ri < |tops|::TOPS_MAX_REPLAY_RECORDS terminates? {
+        let rec: |tops|::SelectedReplayRecord = log.records[ri];
+        let final_ok: bool = rec.after_opcode == post_o.opcode
+            && rec.after_imm == post_o.imm
+            && rec.flags == post_o.flags;
+        transition final_ok {
+            true -> walk_ops(pre_ops, post_ops, log, idx + 1, last_rec),
+            _    -> ReplayCheckOutcome { err_code: REPLAY_ERR_LOG_RECORD, failing_record: ri as u32 }
+        }
+    }
+}
+
+public machine verify_selected_rewrite_replay(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, log: @|tops|::SelectedReplayLog) -> |tops|::SelectedInstructionRewriteReplay terminates? {
+    let hdr_ok: bool = pre_ops.ok
+        && post_ops.ok
+        && pre_ops.decl_id == post_ops.decl_id
+        && pre_ops.target == post_ops.target
+        && pre_ops.abi == post_ops.abi
+        && pre_ops.arch == post_ops.arch
+        && log.ok
+        && log.decl_id == pre_ops.decl_id
+        && (log.count as u64) <= |tops|::TOPS_MAX_REPLAY_RECORDS;
+    let abi_ok: bool = verify_abi_preserved(pre_ops, post_ops);
+    let blk_err: u8 = verify_blocks_preserved(pre_ops, post_ops);
+    let pre_h: u64 = |opt|::compute_target_ops_hash(pre_ops);
+    let post_h: u64 = |opt|::compute_target_ops_hash(post_ops);
+    let hash_ok: bool = pre_h == pre_ops.selected_hash && post_h == post_ops.rewritten_hash;
+
+    let bypass_ok: bool = match post_ops.opt_bypassed {
+        true -> (post_ops.rewrite_count == 0 && post_h == pre_h && verify_ops_identical(pre_ops, post_ops)),
+        _    -> true
+    };
+    let replay_out: ReplayCheckOutcome = match hdr_ok && abi_ok && blk_err == REPLAY_ERR_OK && hash_ok && !post_ops.opt_bypassed {
+        true -> verify_opt_replay_records(pre_ops, post_ops, log),
+        _    -> ReplayCheckOutcome { err_code: REPLAY_ERR_OK, failing_record: 0 }
+    };
+
+    let err_code: u8 = match {
+        !hdr_ok                              -> REPLAY_ERR_HEADER,
+        !abi_ok                              -> REPLAY_ERR_ABI_MISMATCH,
+        blk_err != REPLAY_ERR_OK             -> blk_err,
+        !hash_ok                             -> REPLAY_ERR_HASH_MISMATCH,
+        !bypass_ok                           -> REPLAY_ERR_BYPASS_MUTATED,
+        replay_out.err_code != REPLAY_ERR_OK -> replay_out.err_code,
+        _                                    -> REPLAY_ERR_OK
+    };
+    |tops|::SelectedInstructionRewriteReplay {
+        decl_id: pre_ops.decl_id,
+        target: pre_ops.target,
+        applied: !post_ops.opt_bypassed,
+        ok: err_code == REPLAY_ERR_OK,
+        err_code: err_code,
+        pre_opt_op_count: pre_ops.op_count,
+        post_opt_op_count: post_ops.op_count,
+        rewrite_count: post_ops.rewrite_count,
+        pre_opt_hash: pre_h,
+        post_opt_hash: post_ops.rewritten_hash,
+        replayed_hash: post_h,
+        failing_record: replay_out.failing_record
+    }
+}
+
+public machine verify_selected_rewrite_replay_code(pre_ops: @|tops|::TargetOperations, post_ops: @|tops|::TargetOperations, log: @|tops|::SelectedReplayLog) -> u8 terminates? {
+    let r: |tops|::SelectedInstructionRewriteReplay = verify_selected_rewrite_replay(pre_ops, post_ops, log);
+    r.err_code
+}

@@ -4,10 +4,11 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use index.omg as index;
-use mono.omg as mono;
-use lower.omg as lower;
-use check.omg as chk;
+use representations/prepared_program.omg as mono;
+use pipeline/01_analyze/01_typed-program-to-prepared-program/prepare_layout.omg as prep_lay;
+use pipeline/02_lower/00_prepared-program-to-lowered-psi/lower_driver.omg as lower;
+use pipeline/03_check/00_lowered-psi-to-checked-psi/check_cfg.omg as chk;
+use driver/driver.omg as driver;
 use {compiler_foundation}/check_state.omg as cst;
 use case_copies_test.omg as case_copies;
 
@@ -17,7 +18,7 @@ machine lower_plain(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mut
     |lower|::lower_machine_mono(src, prog, mono, did, @es, 0, ts, ir)
 }
 machine compile_and_check(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
-    let ok1: bool = |index|::scan_file(src, ts, prog);
+    let ok1: bool = |driver|::scan_and_analyze_source(src, ts, prog);
     let ok2: bool = ok1 && lower_plain(src, prog, mono, 1, ts, ir);
     ok2 && |chk|::check_machine(prog, ir, cs)
 }
@@ -130,7 +131,7 @@ machine test_check_transition_guards(ts: @mutable |lex|::TokenStream, prog: @mut
 machine test_check_calls_and_requires(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // Positive twin: callee proves a+100 from `requires a <= 100`; caller proves 42 <= 100!
     let pos: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
-    let ok_p1: bool = |index|::scan_file(@pos[..], ts, prog)
+    let ok_p1: bool = |driver|::scan_and_analyze_source(@pos[..], ts, prog)
         && lower_plain(@pos[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
     let ok_p2: bool = ok_p1
@@ -139,7 +140,7 @@ machine test_check_calls_and_requires(ts: @mutable |lex|::TokenStream, prog: @mu
 
     // Negative twin: caller passes 150 > 100 -> MUST REJECT with CHK_CALL_PRECOND!
     let neg: [u8; 94] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(150) }";
-    let ok_n1: bool = |index|::scan_file(@neg[..], ts, prog)
+    let ok_n1: bool = |driver|::scan_and_analyze_source(@neg[..], ts, prog)
         && lower_plain(@neg[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
     let ok_n2: bool = ok_n1
@@ -153,7 +154,7 @@ machine test_check_calls_and_requires(ts: @mutable |lex|::TokenStream, prog: @mu
 machine test_check_data_records(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // Positive twin: field-sensitive mutation (writing p.x preserves p.y == 20, proves 50 + 20 = 70 <= 255)!
     let pos: [u8; 116] = "data Point { x: u8; y: u8; } machine main() -> u8 { mutable p: Point = Point { x: 10, y: 20 }; p.x = 50; p.x + p.y }";
-    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+    let ok_p: bool = |driver|::scan_and_analyze_source(@pos[..], ts, prog)
         && prog.decls[1].byte_size == 2
         && prog.decls[1].align == 1
         && lower_plain(@pos[..], prog, mono, 2, ts, ir)
@@ -162,14 +163,14 @@ machine test_check_data_records(ts: @mutable |lex|::TokenStream, prog: @mutable 
 
     // Negative twin 1: reading uninitialized field p.y -> CHK_UNINIT_READ!
     let neg1: [u8; 89] = "data Point { x: u8; y: u8; } machine main() -> u8 { let p: Point = Point { x: 10 }; p.y }";
-    let ok_n1: bool = |index|::scan_file(@neg1[..], ts, prog)
+    let ok_n1: bool = |driver|::scan_and_analyze_source(@neg1[..], ts, prog)
         && lower_plain(@neg1[..], prog, mono, 2, ts, ir)
         && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_UNINIT_READ;
 
     // Negative twin 2: field sum overflow (200 + 100 > 255) -> CHK_ADD_OVERFLOW!
     let neg2: [u8; 104] = "data Point { x: u8; y: u8; } machine main() -> u8 { let p: Point = Point { x: 200, y: 100 }; p.x + p.y }";
-    let ok_n2: bool = |index|::scan_file(@neg2[..], ts, prog)
+    let ok_n2: bool = |driver|::scan_and_analyze_source(@neg2[..], ts, prog)
         && lower_plain(@neg2[..], prog, mono, 2, ts, ir)
         && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_ADD_OVERFLOW;
@@ -204,7 +205,7 @@ machine test_check_arrays_and_borrows(ts: @mutable |lex|::TokenStream, prog: @mu
 machine test_check_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // Positive twin: const K=10, K * 4 / 2 = 20, proved <= 255 for `as u8`!
     let pos: [u8; 72] = "const K: u64 = 10; machine f() -> u8 { let x: u64 = K * 4 / 2; x as u8 }";
-    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+    let ok_p: bool = |driver|::scan_and_analyze_source(@pos[..], ts, prog)
         && lower_plain(@pos[..], prog, mono, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && cs.ok;
@@ -324,7 +325,7 @@ machine test_check_signed_ints_and_negation(ts: @mutable |lex|::TokenStream, pro
 machine test_check_bitwise_layout_and_nested_data(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // Positive 1: real packed/aligned layout (`Mixed` = 12B, align 4) + `size_of`/`align_of` + `~` and `^`.
     let pos1: [u8; 134] = "data Mixed { a: u8; b: u32; c: u8; } machine f() -> u64 { let s: u64 = size_of::<Mixed>(); let al: u64 = align_of::<Mixed>(); s + al }";
-    let ok_p1: bool = |index|::scan_file(@pos1[..], ts, prog)
+    let ok_p1: bool = |driver|::scan_and_analyze_source(@pos1[..], ts, prog)
         && prog.decls[1].byte_size == 12
         && prog.decls[1].align == 4
         && lower_plain(@pos1[..], prog, mono, 2, ts, ir)
@@ -333,7 +334,7 @@ machine test_check_bitwise_layout_and_nested_data(ts: @mutable |lex|::TokenStrea
 
     // Positive 2: bitwise `~` and `^` + nested `data` read/write (`o.inner.x`).
     let pos2: [u8; 218] = "data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine f() -> u8 { mutable o: Outer = Outer { tag: 10, inner: Inner { x: 20, y: 30 } }; o.inner.x = 40; ((~0u8 ^ 255u8) & 15u8) + o.inner.x + o.tag }";
-    let ok_p2: bool = |index|::scan_file(@pos2[..], ts, prog)
+    let ok_p2: bool = |driver|::scan_and_analyze_source(@pos2[..], ts, prog)
         && prog.decls[1].byte_size == 4 && prog.decls[1].align == 2
         && prog.decls[2].byte_size == 6 && prog.decls[2].align == 2
         && lower_plain(@pos2[..], prog, mono, 3, ts, ir)
@@ -342,7 +343,7 @@ machine test_check_bitwise_layout_and_nested_data(ts: @mutable |lex|::TokenStrea
 
     // Negative: nested `data` field overflow (200 + 100 > 255 -> CHK_ADD_OVERFLOW).
     let neg: [u8; 179] = "data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine bad() -> u8 { mutable o: Outer = Outer { tag: 100, inner: Inner { x: 200, y: 1 } }; o.inner.x + o.tag }";
-    let ok_n: bool = |index|::scan_file(@neg[..], ts, prog)
+    let ok_n: bool = |driver|::scan_and_analyze_source(@neg[..], ts, prog)
         && lower_plain(@neg[..], prog, mono, 3, ts, ir)
         && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_ADD_OVERFLOW;
@@ -373,7 +374,7 @@ machine test_check_mut_slices_and_subslices(ts: @mutable |lex|::TokenStream, pro
 machine test_check_sums_and_exhaustiveness(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // Positive: sum `data Opt [copy] { case None; case Some(v: u64); }`, layout 16B/align 8, `size_of`/`align_of`, exhaustive match + payload bind.
     let pos: [u8; 214] = "data Opt [copy] { case None; case Some(v: u64); } machine main() -> u64 { let o: Opt = Opt::Some(42); let sz: u64 = size_of::<Opt>(); let al: u64 = align_of::<Opt>(); match o { Opt::None -> 0, Opt::Some(x) -> x } }";
-    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+    let ok_p: bool = |driver|::scan_and_analyze_source(@pos[..], ts, prog)
         && prog.decls[1].byte_size == 16 && prog.decls[1].align == 8
         && lower_plain(@pos[..], prog, mono, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
@@ -381,22 +382,22 @@ machine test_check_sums_and_exhaustiveness(ts: @mutable |lex|::TokenStream, prog
 
     // Negative: non-exhaustive sum match missing `Opt::None` -> CHK_NON_EXHAUSTIVE!
     let neg: [u8; 111] = "data Opt [copy] { case None; case Some(v: u64); } machine bad(o: @Opt) -> u64 { match o { Opt::Some(x) -> x } }";
-    let ok_n: bool = |index|::scan_file(@neg[..], ts, prog)
+    let ok_n: bool = |driver|::scan_and_analyze_source(@neg[..], ts, prog)
         && lower_plain(@neg[..], prog, mono, 2, ts, ir)
         && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_NON_EXHAUSTIVE;
 
     let alone: [u8; 127] = "data Tag [copy] { case First; case Second; } machine duplicate(value: Tag) { let first: Tag = value; let second: Tag = value; }";
-    let ok_alone: bool = |index|::scan_file(@alone[..], ts, prog)
+    let ok_alone: bool = |driver|::scan_and_analyze_source(@alone[..], ts, prog)
         && lower_plain(@alone[..], prog, mono, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
     let with_record: [u8; 154] = "data Other { field: u64; } data Tag [copy] { case First; case Second; } machine duplicate(value: Tag) { let first: Tag = value; let second: Tag = value; }";
-    let ok_with_record: bool = |index|::scan_file(@with_record[..], ts, prog)
+    let ok_with_record: bool = |driver|::scan_and_analyze_source(@with_record[..], ts, prog)
         && lower_plain(@with_record[..], prog, mono, 3, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
 
     let calls: [u8; 646] = "data Tag [copy] { case Clear; case Set; } machine take(value: Tag) -> u64 requires value in Tag::Set { 1 } machine good(input: Tag) -> u64 { let saved: Tag = input; transition saved in Tag::Set { true -> take(input), false -> 0 } } machine bad(value: Tag, input: Tag) -> u64 { transition value in Tag::Set { true -> take(input), false -> 0 } } machine observe(value: @Tag) -> u64 requires value in Tag::Set { 1 } machine borrowed(value: Tag) -> u64 { transition value in Tag::Set { true -> observe(@value), false -> 0 } } machine wrong_borrow(value: Tag, other: Tag) -> u64 { transition value in Tag::Set { true -> observe(@other), false -> 0 } }";
-    let ok_calls: bool = |index|::scan_file(@calls[..], ts, prog)
+    let ok_calls: bool = |driver|::scan_and_analyze_source(@calls[..], ts, prog)
         && lower_plain(@calls[..], prog, mono, 3, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && lower_plain(@calls[..], prog, mono, 4, ts, ir)
@@ -422,7 +423,7 @@ machine test_check_range_and_record_patterns(ts: @mutable |lex|::TokenStream, pr
 
     // Positive 3: record destructuring in `let Pt { x, y } = p;` and `match p { Pt { x: a, y: b } -> a + b }`.
     let pos3: [u8; 145] = "data Pt { x: u8; y: u8; } machine sum_pt() -> u8 { let p: Pt = Pt { x: 10, y: 20 }; let Pt { x, y } = p; match p { Pt { x: a, y: b } -> a + b } }";
-    let ok_p3: bool = |index|::scan_file(@pos3[..], ts, prog)
+    let ok_p3: bool = |driver|::scan_and_analyze_source(@pos3[..], ts, prog)
         && lower_plain(@pos3[..], prog, mono, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && cs.ok;
@@ -437,7 +438,7 @@ machine test_check_range_and_record_patterns(ts: @mutable |lex|::TokenStream, pr
 machine test_check_never_type(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // Positive: `Never` arm unifies with `u8` and marks continuation dead.
     let pos: [u8; 129] = "machine diverge() -> Never terminates? { diverge() } machine main(x: u8) -> u8 terminates? { match x { 0 -> diverge(), _ -> x } }";
-    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+    let ok_p: bool = |driver|::scan_and_analyze_source(@pos[..], ts, prog)
         && lower_plain(@pos[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && lower_plain(@pos[..], prog, mono, 2, ts, ir)
@@ -454,7 +455,7 @@ machine test_check_never_type(ts: @mutable |lex|::TokenStream, prog: @mutable |a
 machine test_check_general_contracts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // Positive: multi-var `requires a + b <= 100` + `ensures result >= a` (callee proof, caller check, and caller use).
     let pos: [u8; 144] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b } machine main() -> u8 { let r: u8 = add_b(30, 40); r - 30 }";
-    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+    let ok_p: bool = |driver|::scan_and_analyze_source(@pos[..], ts, prog)
         && lower_plain(@pos[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && lower_plain(@pos[..], prog, mono, 2, ts, ir)
@@ -463,7 +464,7 @@ machine test_check_general_contracts(ts: @mutable |lex|::TokenStream, prog: @mut
 
     // Negative 1: caller violates `requires a + b <= 100` (60 + 50 = 110 > 100) -> CHK_CALL_PRECOND!
     let neg1: [u8; 124] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b } machine main() -> u8 { add_b(60, 50) }";
-    let ok_n1: bool = |index|::scan_file(@neg1[..], ts, prog)
+    let ok_n1: bool = |driver|::scan_and_analyze_source(@neg1[..], ts, prog)
         && lower_plain(@neg1[..], prog, mono, 2, ts, ir)
         && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_CALL_PRECOND;
@@ -478,7 +479,7 @@ machine test_check_general_contracts(ts: @mutable |lex|::TokenStream, prog: @mut
 machine test_check_loop_invariants(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // Positive: nested 2-state `walk -> step -> walk` loop invariants checked on entry AND preserved on tail-call back-edge.
     let pos: [u8; 323] = "machine main() -> u8 terminates? { walk(0, 0) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 50 terminates? { transition i < 5 { true -> step(i, acc), _ -> acc + i } } machine step(i: u8, acc: u8) -> u8 requires i < 5, acc <= 50 terminates? { transition acc <= 40 { true -> walk(i + 1, acc + 10), _ -> acc } } }";
-    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+    let ok_p: bool = |driver|::scan_and_analyze_source(@pos[..], ts, prog)
         && lower_plain(@pos[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && lower_plain(@pos[..], prog, mono, 2, ts, ir)
@@ -489,7 +490,7 @@ machine test_check_loop_invariants(ts: @mutable |lex|::TokenStream, prog: @mutab
 
     // Negative: back-edge `walk(i + 1, acc + 10)` violates `acc <= 50` (50 + 10 = 60 > 50) -> CHK_CALL_PRECOND!
     let neg: [u8; 186] = "machine main() -> u8 terminates? { walk(0, 0) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 50 terminates? { transition i < 5 { true -> walk(i + 1, acc + 10), _ -> acc } } }";
-    let ok_n: bool = |index|::scan_file(@neg[..], ts, prog)
+    let ok_n: bool = |driver|::scan_and_analyze_source(@neg[..], ts, prog)
         && lower_plain(@neg[..], prog, mono, 2, ts, ir)
         && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_CALL_PRECOND;
@@ -500,7 +501,7 @@ machine test_check_loop_invariants(ts: @mutable |lex|::TokenStream, prog: @mutab
 // --- Milestone 5 (D6-D7): Affine Ownership, [copy]/[linear], Per-Field NLL Loans, Reborrows, @write, Lifetimes ---
 
 machine check_decl_id(src: @[u8], did: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
-    |index|::scan_file(src, ts, prog)
+    |driver|::scan_and_analyze_source(src, ts, prog)
         && lower_plain(src, prog, mono, did, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
 }
@@ -520,7 +521,7 @@ machine test_check_m5_affine_and_copy(ts: @mutable |lex|::TokenStream, prog: @mu
 
     // T2 Negative: `[copy]` record containing affine field -> CHK_COPY_CONTAINS_NONCOPY!
     let t2_n: [u8; 76] = "data Box { x: u64; } data Bad [copy] { b: Box; } machine main() -> u64 { 0 }";
-    let ok2n: bool = !|index|::scan_file(@t2_n[..], ts, prog) && prog.err_kind == |cst|::CHK_COPY_CONTAINS_NONCOPY;
+    let ok2n: bool = !|driver|::scan_and_analyze_source(@t2_n[..], ts, prog) && prog.err_kind == |cst|::CHK_COPY_CONTAINS_NONCOPY;
 
     ok1p && ok1n && ok2p && ok2n
 }
@@ -644,7 +645,7 @@ machine compile_and_check_mono_prov(
     |mono|::reset_mono(mono);
     let ok_scan: bool = match already_scanned {
         true -> prog.ok,
-        _ -> |index|::scan_file(src, ts, prog)
+        _ -> |driver|::scan_and_analyze_source(src, ts, prog)
     };
     let orig_dc: u64 = prog.decl_count;
     let use_topo: bool = prog.term.dirty != 0 && prog.term.topo_count > 0;
@@ -676,7 +677,7 @@ machine compile_and_check_mono_prov(
     requires idx < 512, did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
-        let par_tpl: bool = d.parent_decl > 0 && d.parent_decl < 512 && is_parent_tpl(prog, d.parent_decl);
+        let par_tpl: bool = d.parent_decl > 0 && d.parent_decl < 512 && is_parent_tpl(prog, d.parent_decl as u64);
         transition d.kind == |arena|::DECL_MACHINE && !is_tpl && !par_tpl {
             true -> check_one(src, run_chk, prov, ts, prog, mono, use_topo, idx, lim, did, ir, cs),
             _ -> walk_decls(src, run_chk, prov, ts, prog, mono, use_topo, idx + 1, lim, ir, cs)
@@ -940,7 +941,7 @@ machine test_check_m7_inheritance_boundaries_and_encapsulation(
 ) -> bool terminates? {
     // T5 + T6 + T7 + T8 + T9 Positive: `boundary trait CS: BS` with explicit `reaches`, target-keyed ProviderTable swap (`MS` on target 1, `TS` on target 2), and `CS` passed as static impl to `cs::<CS>(7)`.
     let g33_p: [u8; 360] = "trait BS{machine put(v:u64)->u64 requires v<=50;} boundary trait CS:BS{machine ping()->u64 reaches CS;} MS satisfies CS{machine put(v:u64)->u64 requires v<=100{v+1} machine ping()->u64{1}} TS satisfies CS{machine put(v:u64)->u64{v} machine ping()->u64{2}} machine cs<const S:BS>(v:u64)->u64 requires v<=50{S::put(v)} machine main()->u64{CS::ping()^cs::<CS>(7)}";
-    let scan_ok: bool = |index|::scan_file(@g33_p[..], ts, prog);
+    let scan_ok: bool = |driver|::scan_and_analyze_source(@g33_p[..], ts, prog);
     mutable prov: |arena|::ProviderTable;
     |arena|::reset_providers(@mutable prov, 1);
     let b1: bool = scan_ok && |arena|::bind_provider(@mutable prov, 3, 0, 1, |arena|::PROV_CHECKED, 5)
@@ -962,7 +963,7 @@ machine test_check_m7_inheritance_boundaries_and_encapsulation(
 
     // T6 Negative 2: published contract stability — caller passes 60 (violates `CS::p` `v <= 50`, even though `MS` allows `v <= 100`) -> CHK_CALL_PRECOND!
     let t6_nc: [u8; 158] = "machine main()->u64{CS::p(60)} boundary trait CS{machine p(v:u64)->u64 requires v<=50 reaches CS;} MS satisfies CS{machine p(v:u64)->u64 requires v<=100{v+1}}";
-    let sc_nc: bool = |index|::scan_file(@t6_nc[..], ts, prog);
+    let sc_nc: bool = |driver|::scan_and_analyze_source(@t6_nc[..], ts, prog);
     |arena|::reset_providers(@mutable prov, 1);
     let b_nc: bool = sc_nc && |arena|::bind_provider(@mutable prov, 2, 0, 1, |arena|::PROV_CHECKED, 4);
     let ok6nc: bool = b_nc && !compile_and_check_indexed_prov(@t6_nc[..], @prov, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
@@ -994,7 +995,7 @@ machine test_check_m8_reaches_and_crashes(
     // T1 + T2 + T3 + T4 Positive: boundary-parent inheritance (`NetSend: Net`), `reaches none` (`Rd::tot`), slot name != op reach (`WC::now` -> `TO`), `crashes Trap` (Must).
     let g34_p: [u8; 637] = "boundary trait Net{} boundary trait NetSend:Net{machine send()->u64 reaches NetSend;} S satisfies NetSend{machine send()->u64{1}} boundary trait Rd{machine tot()->u64 reaches none;} R satisfies Rd{machine tot()->u64{7}} boundary trait TO{} boundary trait WC{machine now()->u64 reaches TO;} W satisfies WC{machine now()->u64{9}} public machine may_trap()->Never crashes Trap{crash(Trap);} machine priv_trap()->Never crashes Trap{crash(Trap);} machine f()->u64 reaches NetSend{NetSend::send()} machine pure()->u64 reaches none{Rd::tot()} machine clk()->u64 reaches TO{WC::now()} machine main()->u64 reaches Net+NetSend+TO{f()^pure()^clk()}";
     |arena|::reset_providers(@mutable prov, 1);
-    let ok_p: bool = |index|::scan_file(@g34_p[..], ts, prog)
+    let ok_p: bool = |driver|::scan_and_analyze_source(@g34_p[..], ts, prog)
         && |arena|::bind_provider(@mutable prov, 2, 0, 1, |arena|::PROV_CHECKED, 4)
         && |arena|::bind_provider(@mutable prov, 6, 0, 1, |arena|::PROV_CHECKED, 8)
         && |arena|::bind_provider(@mutable prov, 11, 0, 1, |arena|::PROV_CHECKED, 13)
@@ -1003,21 +1004,21 @@ machine test_check_m8_reaches_and_crashes(
     // T1 Negative: `reaches NetOnly` calling `File::w()` (`reaches FileWrite`) -> CHK_EFFECT_REACHES!
     let t1_n: [u8; 193] = "machine main()->u64 reaches NetOnly{File::w()} boundary trait NetOnly{} boundary trait FileWrite{} boundary trait File{machine w()->u64 reaches FileWrite;} F satisfies File{machine w()->u64{1}}";
     |arena|::reset_providers(@mutable prov, 1);
-    let ok1n: bool = |index|::scan_file(@t1_n[..], ts, prog)
+    let ok1n: bool = |driver|::scan_and_analyze_source(@t1_n[..], ts, prog)
         && |arena|::bind_provider(@mutable prov, 4, 0, 1, |arena|::PROV_CHECKED, 6)
         && !compile_and_check_indexed_prov(@t1_n[..], @prov, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_EFFECT_REACHES;
 
     // T2 Negative: `reaches none` calling `Con::w(65)` (`reaches StdOut`) -> CHK_EFFECT_REACHES!
     let t2_n: [u8; 166] = "machine main()->u64 reaches none{Con::w(65)} boundary trait StdOut{} boundary trait Con{machine w(b:u8)->u64 reaches StdOut;} C satisfies Con{machine w(b:u8)->u64{1}}";
     |arena|::reset_providers(@mutable prov, 1);
-    let ok2n: bool = |index|::scan_file(@t2_n[..], ts, prog)
+    let ok2n: bool = |driver|::scan_and_analyze_source(@t2_n[..], ts, prog)
         && |arena|::bind_provider(@mutable prov, 3, 0, 1, |arena|::PROV_CHECKED, 5)
         && !compile_and_check_indexed_prov(@t2_n[..], @prov, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_EFFECT_REACHES;
 
     // T3 Negative: slot name (`WallClock`) != op reach (`TimeObs`) -> CHK_EFFECT_REACHES!
     let t3_n: [u8; 187] = "machine main()->u64 reaches WallClock{WallClock::now()} boundary trait TimeObs{} boundary trait WallClock{machine now()->u64 reaches TimeObs;} W satisfies WallClock{machine now()->u64{9}}";
     |arena|::reset_providers(@mutable prov, 1);
-    let ok3n: bool = |index|::scan_file(@t3_n[..], ts, prog)
+    let ok3n: bool = |driver|::scan_and_analyze_source(@t3_n[..], ts, prog)
         && |arena|::bind_provider(@mutable prov, 3, 0, 1, |arena|::PROV_CHECKED, 5)
         && !compile_and_check_indexed_prov(@t3_n[..], @prov, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_EFFECT_REACHES;
 
@@ -1027,7 +1028,7 @@ machine test_check_m8_reaches_and_crashes(
     let t4_n2: [u8; 39] = "machine bad_priv()->Never{crash(Trap);}";
     let ok4n2: bool = !compile_and_check_mono(@t4_n2[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_EFFECT_CRASHES;
     let t4_n3: [u8; 37] = "machine bad_cn()->u64 crashes none{0}";
-    let ok4n3: bool = !|index|::scan_file(@t4_n3[..], ts, prog);
+    let ok4n3: bool = !|driver|::scan_and_analyze_source(@t4_n3[..], ts, prog);
     let t4_n4: [u8; 37] = "machine bad_mc()->u64 crashes Trap{1}";
     let ok4n4: bool = !compile_and_check_mono(@t4_n4[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_EFFECT_CRASHES;
 
@@ -1222,7 +1223,7 @@ machine test_check_m9_dropped_by_cleanup(
 
     // T9 Negative (a): cleanup machine declares `crashes Trap` -> CHK_DOMAIN_CLEANUP_FAIL!
     let t9_na: [u8; 83] = "data G [linear] dropped by rel{id:u64;} machine rel(g:G) crashes Trap{let G{id}=g;}";
-    let ok9na: bool = !|index|::scan_file(@t9_na[..], ts, prog) && prog.err_kind == |cst|::CHK_DOMAIN_CLEANUP_FAIL;
+    let ok9na: bool = !|driver|::scan_and_analyze_source(@t9_na[..], ts, prog) && prog.err_kind == |cst|::CHK_DOMAIN_CLEANUP_FAIL;
 
     // T9 Negative (b): stripping cleanup-bearing domain `h as -H` -> CHK_DOMAIN_CLEANUP_FAIL!
     let t9_nb: [u8; 155] = "data G{id:u64;} domain G::H dropped by rel; machine rel(g:G in H){let G{id}=g;} machine main()->u64{let g:G=G{id:7};let h:G in H=g as +H;let r:G=h as -H;0}";
@@ -1356,10 +1357,10 @@ machine test_check_m10_missing_measure_and_process_exit(
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     let t7_n: [u8; 71] = "machine loop_bad(n:u64)->u64{transition n==0{true->0,_->loop_bad(n-1)}}";
-    let ok7n: bool = !|index|::scan_file(@t7_n[..], ts, prog) && prog.err_kind == |cst|::CHK_TERM_MISSING_MEASURE;
+    let ok7n: bool = !|driver|::scan_and_analyze_source(@t7_n[..], ts, prog) && prog.err_kind == |cst|::CHK_TERM_MISSING_MEASURE;
 
     let t7_n2: [u8; 35] = "machine bare_t()->u64 terminates{0}";
-    let ok7n2: bool = !|index|::scan_file(@t7_n2[..], ts, prog);
+    let ok7n2: bool = !|driver|::scan_and_analyze_source(@t7_n2[..], ts, prog);
 
     let t7_p2: [u8; 81] = "machine loop_ok(n:u64)->u64 terminates?{transition n==0{true->0,_->loop_ok(n-1)}}";
     let ok7p2: bool = compile_and_check_mono(@t7_p2[..], ts, prog, mono, ir, cs);
@@ -1658,12 +1659,12 @@ machine test_check_m12_native_borrows_and_admission(
     |arena|::reset_providers(@mutable prov, 1);
     let adm7: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_RAW_MEM_READ)
         && |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_RAW_MEM_WRITE);
-    let ok7p: bool = adm7 && |index|::scan_file(@t7_p[..], ts, prog) && lower_plain(@t7_p[..], prog, mono, 1, ts, ir) && |chk|::check_machine_prov(prog, @prov, ir, cs);
+    let ok7p: bool = adm7 && |driver|::scan_and_analyze_source(@t7_p[..], ts, prog) && lower_plain(@t7_p[..], prog, mono, 1, ts, ir) && |chk|::check_machine_prov(prog, @prov, ir, cs);
 
     // T7 negative (a): missing RawMemoryWrite opt-in -> CHK_UNSAFE_NOT_ADMITTED
     |arena|::reset_providers(@mutable prov, 1);
     let adm7a: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_RAW_MEM_READ);
-    let ok7na: bool = adm7a && |index|::scan_file(@t7_p[..], ts, prog) && lower_plain(@t7_p[..], prog, mono, 1, ts, ir)
+    let ok7na: bool = adm7a && |driver|::scan_and_analyze_source(@t7_p[..], ts, prog) && lower_plain(@t7_p[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine_prov(prog, @prov, ir, cs) && cs.err_kind == |cst|::CHK_UNSAFE_NOT_ADMITTED;
 
     // T7 negative (b): Build::enable_unsafe::<Unsafe> MUST reject with CHK_UNSAFE_NOT_ADMITTED
@@ -1675,18 +1676,18 @@ machine test_check_m12_native_borrows_and_admission(
     let t8_p: [u8; 173] = "use {omega}/language/core/unsafe.omg as unsafe; machine up_ok(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);$m=7;$r}";
     |arena|::reset_providers(@mutable prov, 1);
     let adm8: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_BORROW_UPGRADE);
-    let ok8p: bool = adm8 && |index|::scan_file(@t8_p[..], ts, prog) && lower_plain(@t8_p[..], prog, mono, 1, ts, ir) && |chk|::check_machine_prov(prog, @prov, ir, cs);
+    let ok8p: bool = adm8 && |driver|::scan_and_analyze_source(@t8_p[..], ts, prog) && lower_plain(@t8_p[..], prog, mono, 1, ts, ir) && |chk|::check_machine_prov(prog, @prov, ir, cs);
 
     // T8 negative (a): missing dependency edge ceiling -> CHK_UNSAFE_NOT_ADMITTED
     prov.active_edge = 1;
-    let ok8na: bool = |index|::scan_file(@t8_p[..], ts, prog) && lower_plain(@t8_p[..], prog, mono, 1, ts, ir)
+    let ok8na: bool = |driver|::scan_and_analyze_source(@t8_p[..], ts, prog) && lower_plain(@t8_p[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine_prov(prog, @prov, ir, cs) && cs.err_kind == |cst|::CHK_UNSAFE_NOT_ADMITTED;
 
     // T8 negative (b): reading `$r` while `m` is active -> CHK_BORROW_CONFLICT
     let t8_nb: [u8; 186] = "use {omega}/language/core/unsafe.omg as unsafe; machine up_bad(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);let v:u64=$r;$m=7;v}";
     |arena|::reset_providers(@mutable prov, 1);
     let adm8b: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_BORROW_UPGRADE);
-    let ok8nb: bool = adm8b && |index|::scan_file(@t8_nb[..], ts, prog) && lower_plain(@t8_nb[..], prog, mono, 1, ts, ir)
+    let ok8nb: bool = adm8b && |driver|::scan_and_analyze_source(@t8_nb[..], ts, prog) && lower_plain(@t8_nb[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine_prov(prog, @prov, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT;
 
     transition {
@@ -1714,7 +1715,7 @@ machine test_check_m12_logical_work_and_wcsu(
     let t9_p: [u8; 58] = "machine work_ok(x:u8)->u8{transition x<10{true->x+1,_->x}}";
     |arena|::reset_providers(@mutable prov, 1);
     |arena|::set_wcsu_limit(@mutable prov, 256);
-    let ok9p_idx: bool = |index|::scan_file(@t9_p[..], ts, prog);
+    let ok9p_idx: bool = |driver|::scan_and_analyze_source(@t9_p[..], ts, prog);
     prog.work.work_req_ceiling[1] = 32;
     let ok9p: bool = ok9p_idx && lower_plain(@t9_p[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine_prov(prog, @prov, ir, cs)
@@ -1728,7 +1729,7 @@ machine test_check_m12_logical_work_and_wcsu(
 
     // T9 negative (b): unmeasured cycle requesting finite bound -> CHK_WORK_BOUND_EXCEEDED
     let t9_nb: [u8; 77] = "machine rec_w(n:u64)->u64 terminates?{transition n==0{true->0,_->rec_w(n-1)}}";
-    let ok9nb_idx: bool = |index|::scan_file(@t9_nb[..], ts, prog);
+    let ok9nb_idx: bool = |driver|::scan_and_analyze_source(@t9_nb[..], ts, prog);
     prog.work.work_req_ceiling[1] = 100;
     let ok9nb: bool = ok9nb_idx && lower_plain(@t9_nb[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine_prov(prog, @prov, ir, cs) && cs.err_kind == |cst|::CHK_WORK_BOUND_EXCEEDED;
@@ -1736,7 +1737,7 @@ machine test_check_m12_logical_work_and_wcsu(
     // T9 negative (c): WCSU limit exceeded -> CHK_WCSU_EXCEEDED
     |arena|::reset_providers(@mutable prov, 1);
     |arena|::set_wcsu_limit(@mutable prov, 16);
-    let ok9nc: bool = |index|::scan_file(@t9_p[..], ts, prog) && lower_plain(@t9_p[..], prog, mono, 1, ts, ir)
+    let ok9nc: bool = |driver|::scan_and_analyze_source(@t9_p[..], ts, prog) && lower_plain(@t9_p[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine_prov(prog, @prov, ir, cs) && cs.err_kind == |cst|::CHK_WCSU_EXCEEDED;
 
     transition {
@@ -1753,7 +1754,7 @@ machine test_check_m12_logical_work_and_wcsu(
 // Group 54 (T1): CLayout vs PackedLayout queries, stable #N / retired #N, and invalid LayoutPlan rejection.
 machine test_check_m13_layout_plans_and_queries(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     let t1_p: [u8; 229] = "data Pair{a#1:u8;b#2:u32;retired#3;}machine q()->u64{let s1:u64=size_of::<CLayout<Pair>>();let a1:u64=align_of::<CLayout<Pair>>();let s2:u64=size_of::<PackedLayout<Pair>>();let a2:u64=align_of::<PackedLayout<Pair>>();s1+a1+s2+a2}";
-    let ok1p: bool = |index|::scan_file(@t1_p[..], ts, prog)
+    let ok1p: bool = |driver|::scan_and_analyze_source(@t1_p[..], ts, prog)
         && lower_plain(@t1_p[..], prog, mono, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && prog.layout_plans.plan_count >= 2
@@ -1766,7 +1767,7 @@ machine test_check_m13_layout_plans_and_queries(ts: @mutable |lex|::TokenStream,
     let e2: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 1, |arena|::FPLAN_AT, 0, 0, 0);
     let p_ov: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 1, 99, |arena|::BYTE_ORDER_NATIVE, 0, 8, 4, fe_ov, 2);
     let ok1na: bool = e1 > 0 && e2 > 0 && p_ov > 0
-        && !|index|::validate_layout_plan(prog, p_ov as u64, 0)
+        && !|prep_lay|::validate_layout_plan(prog, p_ov as u64, 0)
         && prog.err_kind == |cst|::CHK_LAYOUT_PLAN_INVALID;
 
     // Negative (b): missing field coverage in LayoutPlan -> CHK_LAYOUT_PLAN_INVALID
@@ -1774,12 +1775,12 @@ machine test_check_m13_layout_plans_and_queries(ts: @mutable |lex|::TokenStream,
     let e3: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_AT, 0, 0, 0);
     let p_miss: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 1, 98, |arena|::BYTE_ORDER_NATIVE, 0, 8, 4, fe_miss, 1);
     let ok1nb: bool = e3 > 0 && p_miss > 0
-        && !|index|::validate_layout_plan(prog, p_miss as u64, 0)
+        && !|prep_lay|::validate_layout_plan(prog, p_miss as u64, 0)
         && prog.err_kind == |cst|::CHK_LAYOUT_PLAN_INVALID;
 
     // Negative (c): mixed numbered and unnumbered fields -> CHK_LAYOUT_PLAN_INVALID
     let t1_nc: [u8; 25] = "data BadId{a#1:u8;b:u32;}";
-    let ok1nc: bool = !|index|::scan_file(@t1_nc[..], ts, prog) && prog.err_kind == |cst|::CHK_LAYOUT_PLAN_INVALID;
+    let ok1nc: bool = !|driver|::scan_and_analyze_source(@t1_nc[..], ts, prog) && prog.err_kind == |cst|::CHK_LAYOUT_PLAN_INVALID;
 
     transition {
         !ok1p -> 201,
@@ -1793,22 +1794,22 @@ machine test_check_m13_layout_plans_and_queries(ts: @mutable |lex|::TokenStream,
 // Group 55 (T2 + T3): recast zero-copy valid vs padding exposure and bit-validity checks.
 machine test_check_m13_recast_padding_and_bit_validity(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     let t2_p: [u8; 176] = "data Pair{a:u8;b:u32;}data Raw4{x:u32;}machine ok_rc(p:PackedLayout<Pair>,bits:u32,r:Raw4)->u64{let r1:@[u8;5]=@p as @[u8;5];let r2:@f32=@bits as @f32;let r3:@u32=@r as @u32;1}";
-    let ok2p: bool = |index|::scan_file(@t2_p[..], ts, prog)
+    let ok2p: bool = |driver|::scan_and_analyze_source(@t2_p[..], ts, prog)
         && lower_plain(@t2_p[..], prog, mono, 3, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
 
     let t2_n: [u8; 90] = "data Pair{a:u8;b:u32;}machine bad_pad(c:CLayout<Pair>)->u64{let r:@[u8;8]=@c as @[u8;8];0}";
-    let ok2n: bool = |index|::scan_file(@t2_n[..], ts, prog)
+    let ok2n: bool = |driver|::scan_and_analyze_source(@t2_n[..], ts, prog)
         && lower_plain(@t2_n[..], prog, mono, 2, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RECAST_PADDING;
 
     let t3_na: [u8; 67] = "machine bad_bool()->u64{let raw:[u8;1];let r:@bool=@raw as @bool;0}";
-    let ok3na: bool = |index|::scan_file(@t3_na[..], ts, prog)
+    let ok3na: bool = |driver|::scan_and_analyze_source(@t3_na[..], ts, prog)
         && lower_plain(@t3_na[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RECAST_INVALID_BITS;
 
     let t3_nb: [u8; 93] = "data MySum{case A(v:u32);case B;}machine bad_sum(raw:u64)->u64{let r:@MySum=@raw as @MySum;0}";
-    let ok3nb: bool = |index|::scan_file(@t3_nb[..], ts, prog)
+    let ok3nb: bool = |driver|::scan_and_analyze_source(@t3_nb[..], ts, prog)
         && lower_plain(@t3_nb[..], prog, mono, 2, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RECAST_INVALID_BITS;
 
@@ -1824,27 +1825,27 @@ machine test_check_m13_recast_padding_and_bit_validity(ts: @mutable |lex|::Token
 // Group 56 (T4 + T5 + T6): recast alignment/size, slice<->array, access rules & mutable handback.
 machine test_check_m13_recast_geometry_slices_and_authority(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     let t4_p: [u8; 210] = "data A8{x:u64;}data A4{a:u32;b:u32;}machine ok_g(a8:A8)->u64{let arr:[u8;16];mutable x:u32=1;let r1:@A4=@a8 as @A4;let r2:@[u8;16]=@arr[0..16] as @[u8;16];let r3:@mutable [u8;4]=@mutable x as @mutable [u8;4];1}";
-    let ok4p: bool = |index|::scan_file(@t4_p[..], ts, prog)
+    let ok4p: bool = |driver|::scan_and_analyze_source(@t4_p[..], ts, prog)
         && lower_plain(@t4_p[..], prog, mono, 3, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
 
     let t4_n: [u8; 86] = "data A8{x:u64;}data A4{a:u32;b:u32;}machine bad_al(a4:A4)->u64{let r:@A8=@a4 as @A8;0}";
-    let ok4n: bool = |index|::scan_file(@t4_n[..], ts, prog)
+    let ok4n: bool = |driver|::scan_and_analyze_source(@t4_n[..], ts, prog)
         && lower_plain(@t4_n[..], prog, mono, 3, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RECAST_GEOMETRY;
 
     let t5_n: [u8; 60] = "machine bad_sl(s:@[u8])->u64{let r:@[u8;16]=s as @[u8;16];0}";
-    let ok5n: bool = |index|::scan_file(@t5_n[..], ts, prog)
+    let ok5n: bool = |driver|::scan_and_analyze_source(@t5_n[..], ts, prog)
         && lower_plain(@t5_n[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RECAST_GEOMETRY;
 
     let t6_na: [u8; 70] = "machine bad_widen(x:u32)->u64{let r:@mutable u32=@x as @mutable u32;0}";
-    let ok6na: bool = |index|::scan_file(@t6_na[..], ts, prog)
+    let ok6na: bool = |driver|::scan_and_analyze_source(@t6_na[..], ts, prog)
         && lower_plain(@t6_na[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RECAST_AUTHORITY;
 
     let t6_nb: [u8; 99] = "machine bad_mbool()->u64{mutable b:bool=true;let r:@mutable [u8;1]=@mutable b as @mutable [u8;1];0}";
-    let ok6nb: bool = |index|::scan_file(@t6_nb[..], ts, prog)
+    let ok6nb: bool = |driver|::scan_and_analyze_source(@t6_nb[..], ts, prog)
         && lower_plain(@t6_nb[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RECAST_INVALID_BITS;
 
@@ -1861,17 +1862,17 @@ machine test_check_m13_recast_geometry_slices_and_authority(ts: @mutable |lex|::
 // Group 57 (T7 + T8): byte_view shared read vs padding exposure; mutable write vs invalid bits.
 machine test_check_m13_byte_views(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     let t7_p: [u8; 196] = "machine ok_bv()->u8{let arr:[u32;4];mutable m:[u32;2];let s:@[u8]=@arr as @[u8];let n:u64=s.length;let b:u8=s[15];let ms:@mutable [u8]=@mutable m as @mutable [u8];let mn:u64=ms.length;ms[0]=127;b}";
-    let ok7p: bool = |index|::scan_file(@t7_p[..], ts, prog)
+    let ok7p: bool = |driver|::scan_and_analyze_source(@t7_p[..], ts, prog)
         && lower_plain(@t7_p[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
 
     let t7_n: [u8; 80] = "data Pad8{a:u8;b:u64;}machine bad_bv_pad(r:Pad8)->u64{let s:@[u8]=@r as @[u8];0}";
-    let ok7n: bool = |index|::scan_file(@t7_n[..], ts, prog)
+    let ok7n: bool = |driver|::scan_and_analyze_source(@t7_n[..], ts, prog)
         && lower_plain(@t7_n[..], prog, mono, 2, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RECAST_PADDING;
 
     let t8_n: [u8; 96] = "machine bad_bv_bool()->u64{mutable f:[bool;4];let s:@mutable [u8]=@mutable f as @mutable [u8];0}";
-    let ok8n: bool = |index|::scan_file(@t8_n[..], ts, prog)
+    let ok8n: bool = |driver|::scan_and_analyze_source(@t8_n[..], ts, prog)
         && lower_plain(@t8_n[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RECAST_INVALID_BITS;
 
@@ -1886,17 +1887,17 @@ machine test_check_m13_byte_views(ts: @mutable |lex|::TokenStream, prog: @mutabl
 // Group 58 (T9): wire codec LE/BE encode/decode, out-of-bounds read, and narrowing wire integer totality.
 machine test_check_m13_wire_codecs_and_bounds(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     let t9_p: [u8; 282] = "machine ok_wire()->u64{mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_u16_be(s,0,4660);write_u32_be(s,2,305419896);write_u64_be(s,6,72623859790382856);let a:u16=read_u16_be(s,0);let b:u32=read_u32_be(s,2);let c:u64=read_u64_be(s,6);c}";
-    let ok9p: bool = |index|::scan_file(@t9_p[..], ts, prog)
+    let ok9p: bool = |driver|::scan_and_analyze_source(@t9_p[..], ts, prog)
         && lower_plain(@t9_p[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
 
     let t9_na: [u8; 107] = "machine bad_wire_oob()->u32{let buf:[u8;16];let s:@[u8]=@buf as @[u8];let n:u64=s.length;read_u32_be(s,14)}";
-    let ok9na: bool = |index|::scan_file(@t9_na[..], ts, prog)
+    let ok9na: bool = |driver|::scan_and_analyze_source(@t9_na[..], ts, prog)
         && lower_plain(@t9_na[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_BYTE_VIEW_BOUNDS;
 
     let t9_nb: [u8; 146] = "machine bad_wire_nar(x:u64)->u64{mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_int_at(s,0,x,2);0}";
-    let ok9nb: bool = |index|::scan_file(@t9_nb[..], ts, prog)
+    let ok9nb: bool = |driver|::scan_and_analyze_source(@t9_nb[..], ts, prog)
         && lower_plain(@t9_nb[..], prog, mono, 1, ts, ir)
         && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_WIRE_DECODE_TOTALITY;
 
@@ -2059,7 +2060,7 @@ machine run_m6_generics(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|:
 machine test_check_named_callable_factory(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // End-to-end Pass 1 -> Pass 2 -> Pass 3 check of factories returning a named `ByteReader` alias.
     let src: [u8; 327] = "data ByteReader = machine(offset: u32) -> u8 requires offset < 256 reaches none; machine read_zero(offset: u32) -> u8 requires offset < 256 reaches none { 0 } machine open_reader(ready: bool, reader: ByteReader) -> ByteReader requires ready { reader } machine make_reader(ready: bool) -> ByteReader requires ready { read_zero }";
-    let ok_scan: bool = |index|::scan_file(@src[..], ts, prog);
+    let ok_scan: bool = |driver|::scan_and_analyze_source(@src[..], ts, prog);
     let ok_open: bool = ok_scan
         && lower_plain(@src[..], prog, mono, 3, ts, ir)
         && |chk|::check_machine(prog, ir, cs)

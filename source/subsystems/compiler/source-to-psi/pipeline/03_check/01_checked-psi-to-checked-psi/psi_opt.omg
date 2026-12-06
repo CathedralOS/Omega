@@ -1,94 +1,53 @@
-/*
-Mechanism (Notes Last Updated: 2026-11-30)
-
-This file implements MARK III's 6 Core Psi Optimization Passes
-(`source/subsystems/compiler/source-to-psi/psi_opt.omg`) in exact canonical
-order matching `b2f71900bb32a`:
-  (0) `OPT_CFG_CLEANUP`   — ControlFlowCleanup
-  (1) `OPT_SCCP`          — SparseConditionalConstantPropagation
-  (2) `OPT_COPY_PROP`     — CopyPropagation
-  (3) `OPT_GVN`           — GlobalValueNumbering
-  (4) `OPT_DEAD_PURE`     — DeadPureScalarElimination
-  (5) `OPT_PROOF_ELISION` — ProofCheckElision
-
-Pipeline contract:
-  `Check(unopt) -> PreOptHistory -> PsiPasses (0..5) -> Check(opt)`
-  - Unimplemented passes (`OPT_STATE_SPECIALIZATION`, `OPT_REPR_SPECIALIZATION`,
-    `OPT_LICM`, or any bit above bit 5) are refused with `CHK_OPT_UNSUPPORTED` (182).
-  - Empty selection (`req_mask == 0`) or `disable_opt == true` (`--disable-optimization`)
-    preserves literal identity without mutating `FlatIR`.
-  - Any post-optimization Pass 3 recheck failure is refused with `CHK_OPT_DEFECT` (183).
-  - Proof-only (`INST_ERASED`) and call/effect instructions are strictly protected.
-*/
-
-/*
-Scope Boundary
-
-Owns ONLY `PsiOptStats`, the 6 canonical Psi optimization passes, `PreOptHistory`
-capture, and `run_psi_opt_pipeline`. Never allocates a `FlatIR` on the stack.
-*/
-
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
+use representations/checked_psi.omg as cpsi;
 
-// --- Canonical Psi Optimization Pass Bitmask ---
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
 
-public const OPT_CFG_CLEANUP: u32          = 1;   // (0) ControlFlowCleanup
-public const OPT_SCCP: u32                 = 2;   // (1) SparseConditionalConstantPropagation
-public const OPT_COPY_PROP: u32            = 4;   // (2) CopyPropagation
-public const OPT_GVN: u32                  = 8;   // (3) GlobalValueNumbering
-public const OPT_DEAD_PURE: u32            = 16;  // (4) DeadPureScalarElimination
-public const OPT_PROOF_ELISION: u32        = 32;  // (5) ProofCheckElision
-public const OPT_ALL_CORE: u32             = 63;  // Bits 0..=5
+Stage 03_check/01_checked-psi-to-checked-psi: optional X-to-X Psi optimization
+passes (--no-opt bypassable). Uses canonical CheckedPsi / PsiOptStats / OPT_*
+from representations/checked_psi.omg without importing check.omg or 03_check/00.
 
-// Unimplemented passes — explicitly refused with CHK_OPT_UNSUPPORTED (182):
+Post-optimization re-verification is orchestrated by driver.omg invoking
+03_check/00_lowered-psi-to-checked-psi after this stage completes.
+*/
+
+public const OPT_CFG_CLEANUP: u32          = 1;
+public const OPT_SCCP: u32                 = 2;
+public const OPT_COPY_PROP: u32            = 4;
+public const OPT_GVN: u32                  = 8;
+public const OPT_DEAD_PURE: u32            = 16;
+public const OPT_PROOF_ELISION: u32        = 32;
+public const OPT_ALL_CORE: u32             = 63;
 public const OPT_STATE_SPECIALIZATION: u32 = 64;
 public const OPT_REPR_SPECIALIZATION: u32  = 128;
 public const OPT_LICM: u32                 = 256;
+public const OPT_INLINE_LEAF_CALL: u64     = 512;
+public const OPT_SIMD_FUSION: u64          = 1024;
+public const OPT_POW2_REM_MASK: u64        = 2048;
+public const OPT_ALL_MASK: u64             = 1152921504606846975u64;
 
-// Additional named pass bits (u64 bitmask for `--disable-optimization <ExactName>`):
-public const OPT_INLINE_LEAF_CALL: u64     = 512;   // bit 9:  SelectedAcyclicCallInlining
-public const OPT_SIMD_FUSION: u64          = 1024;  // bit 10: SelectedPackedVectorPromotion
-public const OPT_POW2_REM_MASK: u64        = 2048;  // bit 11: UnsignedPowerOfTwoRemainderMask
-public const OPT_ALL_MASK: u64             = 1152921504606846975u64; // Bits 0..=59 (all 60 named passes)
-
-public data PsiOptStats [copy] {
-    ok: bool;
-    err_code: u8;
-    rolled_back: bool;
-    passes_run: u32;
-    cfg_cleaned: u32;
-    sccp_folded: u32;
-    copies_propagated: u32;
-    gvn_eliminated: u32;
-    dead_eliminated: u32;
-    proofs_elided: u32;
-    preopt_slot: u64;
-}
-
-public machine empty_opt_stats() -> PsiOptStats terminates? {
-    PsiOptStats {
-        ok: false,
-        err_code: 0,
-        rolled_back: false,
-        passes_run: 0,
-        cfg_cleaned: 0,
-        sccp_folded: 0,
-        copies_propagated: 0,
-        gvn_eliminated: 0,
-        dead_eliminated: 0,
-        proofs_elided: 0,
-        preopt_slot: 0
-    }
+public machine empty_opt_stats() -> |cpsi|::PsiOptStats terminates? {
+    |cpsi|::empty_opt_stats()
 }
 
 public machine validate_opt_mask(req_mask: u32) -> u8 terminates? {
-    transition (req_mask & (~63u32)) != 0 {
-        true -> |cst|::CHK_OPT_UNSUPPORTED,
-        _ -> |cst|::CHK_OK
-    }
+    |cpsi|::validate_opt_mask(req_mask)
+}
+
+public machine psi_opt_effective_mask(req_mask: u32, disable_mask: u64) -> u32 terminates? {
+    |cpsi|::psi_opt_effective_mask(req_mask, disable_mask)
+}
+
+public machine psi_opt_pass_bit_span(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
+    |cpsi|::psi_opt_pass_bit_span(buf, start, len)
+}
+
+public machine psi_opt_pass_bit(name: @[u8]) -> u64 terminates? {
+    |cpsi|::psi_opt_pass_bit(name)
 }
 
 // --- Shared small helpers ---
@@ -330,7 +289,7 @@ machine clr_u16_128(arr: @mutable [u16; 128], i: u64, lim: u64) terminates? {
     }
 }
 
-public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
+public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats) terminates? {
     transition ir.block_count <= 1 {
         true -> {},
         _ -> {
@@ -342,12 +301,12 @@ public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable 
     }
 }
 
-machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, is_const: @mutable [u8; 1024], cval: @mutable [u64; 1024], reached: @mutable [u8; 256]) terminates? {
+machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, is_const: @mutable [u8; 1024], cval: @mutable [u64; 1024], reached: @mutable [u8; 256]) terminates? {
     transition ir.block_count <= 1 {
         true -> {},
         _ -> run_cfg(ir, stats, is_const, cval, reached)
     }
-    machine run_cfg(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, is_const: @mutable [u8; 1024], cval: @mutable [u64; 1024], reached: @mutable [u8; 256]) terminates? {
+    machine run_cfg(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, is_const: @mutable [u8; 1024], cval: @mutable [u64; 1024], reached: @mutable [u8; 256]) terminates? {
         clr_u8_1024(is_const, 1, ir.val_count);
         clr_u8_256(reached, 1, ir.block_count);
         seed_consts(ir, is_const, cval, 1);
@@ -377,13 +336,13 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
         ic[dst] = 1;
         cv[dst] = v;
     }
-    machine fold_branches(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64) terminates? {
+    machine fold_branches(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64) terminates? {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_fb(ir, ic, cv, stats, idx),
             _ -> {}
         }
     }
-    machine step_fb(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64)
+    machine step_fb(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         match ins.op == |fir|::OP_BRANCH {
@@ -392,7 +351,7 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
         };
         transition { _ -> fold_branches(ir, ic, cv, stats, idx + 1) }
     }
-    machine try_fold_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    machine try_fold_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS terminates? {
         let same_tgt: bool = ins.arg1 == ins.imm && ins.arg1 > 0;
         let cond_const: bool = ins.arg0 > 0 && ins.arg0 < 512 && is_c(ic, ins.arg0);
@@ -476,13 +435,13 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
         reached[b] = 1;
         prev == 0
     }
-    machine clean_unreachable_blks(ir: @mutable |fir|::FlatIR, reached: @[u8; 256], stats: @mutable PsiOptStats, b: u64) terminates? {
+    machine clean_unreachable_blks(ir: @mutable |fir|::FlatIR, reached: @[u8; 256], stats: @mutable |cpsi|::PsiOptStats, b: u64) terminates? {
         transition b <= ir.block_count && b < 256 {
             true -> step_cu(ir, reached, stats, b),
             _ -> {}
         }
     }
-    machine step_cu(ir: @mutable |fir|::FlatIR, reached: @[u8; 256], stats: @mutable PsiOptStats, b: u64)
+    machine step_cu(ir: @mutable |fir|::FlatIR, reached: @[u8; 256], stats: @mutable |cpsi|::PsiOptStats, b: u64)
     requires b < 256 terminates? {
         let blk: |fir|::Block = ir.blocks[b];
         match reached[b] == 0 {
@@ -491,20 +450,20 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
         };
         transition { _ -> clean_unreachable_blks(ir, reached, stats, b + 1) }
     }
-    machine nop_blk(ir: @mutable |fir|::FlatIR, blk: |fir|::Block, stats: @mutable PsiOptStats) terminates? {
+    machine nop_blk(ir: @mutable |fir|::FlatIR, blk: |fir|::Block, stats: @mutable |cpsi|::PsiOptStats) terminates? {
         let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
         match ok_rng {
             true -> walk_nop(ir, blk.first_inst, blk.first_inst + blk.inst_count, blk.term_inst, stats),
             _ -> {}
         };
     }
-    machine walk_nop(ir: @mutable |fir|::FlatIR, i: u64, end_i: u64, tidx: u64, stats: @mutable PsiOptStats) terminates? {
+    machine walk_nop(ir: @mutable |fir|::FlatIR, i: u64, end_i: u64, tidx: u64, stats: @mutable |cpsi|::PsiOptStats) terminates? {
         transition i < end_i && i < 512 {
             true -> step_nop(ir, i, end_i, tidx, stats),
             _ -> {}
         }
     }
-    machine step_nop(ir: @mutable |fir|::FlatIR, i: u64, end_i: u64, tidx: u64, stats: @mutable PsiOptStats)
+    machine step_nop(ir: @mutable |fir|::FlatIR, i: u64, end_i: u64, tidx: u64, stats: @mutable |cpsi|::PsiOptStats)
     requires i < 512 terminates? {
         match i != tidx && ir.insts[i].op != |fir|::OP_NOP {
             true -> {
@@ -545,23 +504,23 @@ machine eval_const_binop(op: u8, ty: u16, a: u64, b: u64) -> FoldRes terminates?
     }
 }
 
-public machine opt_pass_sccp(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
+public machine opt_pass_sccp(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats) terminates? {
     mutable is_const: [u8; 1024];
     mutable cval: [u64; 1024];
     opt_pass_sccp_buf(ir, stats, @mutable is_const, @mutable cval);
 }
 
-machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, is_const: @mutable [u8; 1024], cval: @mutable [u64; 1024]) terminates? {
+machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, is_const: @mutable [u8; 1024], cval: @mutable [u64; 1024]) terminates? {
     clr_u8_1024(is_const, 1, ir.val_count);
     walk_i(ir, is_const, cval, stats, 1);
 
-    machine walk_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64) terminates? {
+    machine walk_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64) terminates? {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, ic, cv, stats, idx),
             _ -> {}
         }
     }
-    machine step_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64)
+    machine step_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
@@ -571,7 +530,7 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
         };
         transition { _ -> walk_i(ir, ic, cv, stats, idx + 1) }
     }
-    machine handle_inst(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    machine handle_inst(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS terminates? {
         transition {
             ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> record_c(ic, cv, ins.dst, ins.imm),
@@ -586,7 +545,7 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
         ic[dst] = 1;
         cv[dst] = v;
     }
-    machine try_un_not(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    machine try_un_not(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < 512 terminates? {
         match ic[ins.arg0] != 0 {
             true -> {
@@ -596,7 +555,7 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         };
     }
-    machine try_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    machine try_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS, ins.arg0 < 512 terminates? {
         match ic[ins.arg0] != 0 {
             true -> {
@@ -610,7 +569,7 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         };
     }
-    machine try_bin(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    machine try_bin(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < 512, ins.arg1 < 512 terminates? {
         match ic[ins.arg0] != 0 && ic[ins.arg1] != 0 {
             true -> {
@@ -623,7 +582,7 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         };
     }
-    machine commit_fold(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, dst: u64, val: u64)
+    machine commit_fold(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64, dst: u64, val: u64)
     requires idx < |fir|::MAX_INSTS, dst < |fir|::MAX_VALS terminates? {
         ir.insts[idx].op = |fir|::OP_CONST_INT;
         ir.insts[idx].arg0 = 0;
@@ -638,13 +597,13 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
 
 // --- Pass (2): CopyPropagation ---
 
-public machine opt_pass_copy_prop(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
+public machine opt_pass_copy_prop(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats) terminates? {
     mutable alias: [u16; 1024];
     mutable place_val: [u16; 128];
     opt_pass_copy_prop_buf(ir, stats, @mutable alias, @mutable place_val);
 }
 
-machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, alias: @mutable [u16; 1024], place_val: @mutable [u16; 128]) terminates? {
+machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, alias: @mutable [u16; 1024], place_val: @mutable [u16; 128]) terminates? {
     clr_u16_1024(alias, 1, ir.val_count);
     mutable any_alias: bool = false;
     walk_blks(ir, alias, place_val, @mutable any_alias, 1);
@@ -748,12 +707,12 @@ data GvnTable {
     dst: [u16; 64];
 }
 
-public machine opt_pass_gvn(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
+public machine opt_pass_gvn(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats) terminates? {
     mutable alias: [u16; 1024];
     opt_pass_gvn_buf(ir, stats, @mutable alias);
 }
 
-machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, alias: @mutable [u16; 1024]) terminates? {
+machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, alias: @mutable [u16; 1024]) terminates? {
     clr_u16_1024(alias, 1, ir.val_count);
     mutable tbl: GvnTable;
     mutable any_elim: bool = false;
@@ -763,13 +722,13 @@ machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats
         _ -> {}
     };
 
-    machine walk_blks(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, b: u64) terminates? {
+    machine walk_blks(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable |cpsi|::PsiOptStats, b: u64) terminates? {
         transition b <= ir.block_count && b < 256 {
             true -> step_b(ir, alias, tbl, any_e, stats, b),
             _ -> {}
         }
     }
-    machine step_b(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, b: u64)
+    machine step_b(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable |cpsi|::PsiOptStats, b: u64)
     requires b < 256 terminates? {
         tbl.count = 0;
         let blk: |fir|::Block = ir.blocks[b];
@@ -780,13 +739,13 @@ machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats
         };
         transition { _ -> walk_blks(ir, alias, tbl, any_e, stats, b + 1) }
     }
-    machine walk_i(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, end_i: u64) terminates? {
+    machine walk_i(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable |cpsi|::PsiOptStats, idx: u64, end_i: u64) terminates? {
         transition idx < end_i && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, alias, tbl, any_e, stats, idx, end_i),
             _ -> {}
         }
     }
-    machine step_i(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, end_i: u64)
+    machine step_i(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable |cpsi|::PsiOptStats, idx: u64, end_i: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
@@ -796,7 +755,7 @@ machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats
         };
         transition { _ -> walk_i(ir, alias, tbl, any_e, stats, idx + 1, end_i) }
     }
-    machine handle_gvn(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    machine handle_gvn(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable |cpsi|::PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS terminates? {
         let r0: u64 = resolve_alias(alias, ins.arg0);
         let r1: u64 = resolve_alias(alias, ins.arg1);
@@ -822,7 +781,7 @@ machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats
             _ -> lookup_gvn(tbl, op, ty, c0, c1, i + 1)
         }
     }
-    machine elim_dup(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, dst: u64, canon: u64)
+    machine elim_dup(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], any_e: @mutable bool, stats: @mutable |cpsi|::PsiOptStats, idx: u64, dst: u64, canon: u64)
     requires idx < |fir|::MAX_INSTS, dst < |fir|::MAX_VALS, canon < |fir|::MAX_VALS terminates? {
         alias[dst] = canon as u16;
         ir.insts[idx].op = |fir|::OP_NOP;
@@ -850,12 +809,12 @@ machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats
 
 // --- Pass (4): DeadPureScalarElimination (protects proof & call values) ---
 
-public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
+public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats) terminates? {
     mutable uses: [u16; 1024];
     opt_pass_dead_pure_buf(ir, stats, @mutable uses);
 }
 
-machine opt_pass_dead_pure_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, uses: @mutable [u16; 1024]) terminates? {
+machine opt_pass_dead_pure_buf(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, uses: @mutable [u16; 1024]) terminates? {
     clr_u16_1024(uses, 1, ir.val_count);
     count_all_uses(ir, uses, 1);
     count_call_arg_uses(ir, uses, 1);
@@ -943,13 +902,13 @@ machine opt_pass_dead_pure_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
         inc_u(uses, ir.call_args[ca]);
         transition { _ -> count_call_arg_uses(ir, uses, ca + 1) }
     }
-    machine sweep_dead(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 1024], stats: @mutable PsiOptStats, idx: u64) terminates? {
+    machine sweep_dead(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64) terminates? {
         transition idx >= 1 && idx < |fir|::MAX_INSTS {
             true -> step_sw(ir, uses, stats, idx),
             _ -> {}
         }
     }
-    machine step_sw(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 1024], stats: @mutable PsiOptStats, idx: u64)
+    machine step_sw(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64)
     requires idx >= 1, idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
@@ -962,7 +921,7 @@ machine opt_pass_dead_pure_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
             _ -> {}
         }
     }
-    machine try_elim(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    machine try_elim(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS terminates? {
         match uses[ins.dst] == 0 {
             true -> {
@@ -992,24 +951,24 @@ machine opt_pass_dead_pure_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
 
 // --- Pass (5): ProofCheckElision ---
 
-public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats) terminates? {
+public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable |cpsi|::PsiOptStats) terminates? {
     transition cs.ok {
         true -> walk_i(ir, cs, stats, 1),
         _ -> {}
     }
-    machine walk_i(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats, idx: u64) terminates? {
+    machine walk_i(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable |cpsi|::PsiOptStats, idx: u64) terminates? {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, cs, stats, idx),
             _ -> {}
         }
     }
-    machine step_i(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats, idx: u64)
+    machine step_i(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable |cpsi|::PsiOptStats, idx: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         try_elide(ir, cs, stats, idx, ins);
         transition { _ -> walk_i(ir, cs, stats, idx + 1) }
     }
-    machine try_elide(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    machine try_elide(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable |cpsi|::PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS terminates? {
         transition {
             (ins.op == |fir|::OP_ASSERT_REQ || ins.op == |fir|::OP_ASSERT_ENS || ins.op == |fir|::OP_DOMAIN_ASSERT) && ins.arg0 > 0 && ins.arg0 < 512 -> elide_assert(ir, cs, stats, idx, ins.arg0),
@@ -1017,7 +976,7 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|cst|::Ch
             _ -> {}
         }
     }
-    machine elide_assert(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats, idx: u64, pred_v: u64)
+    machine elide_assert(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable |cpsi|::PsiOptStats, idx: u64, pred_v: u64)
     requires idx < |fir|::MAX_INSTS, pred_v < 1024 terminates? {
         match cs.val_known[pred_v] == 1 && cs.val_lo[pred_v] == 1 && cs.val_hi[pred_v] == 1 && cs.val_lo_neg[pred_v] == 0 && cs.val_hi_neg[pred_v] == 0 {
             true -> {
@@ -1027,7 +986,7 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|cst|::Ch
             _ -> {}
         };
     }
-    machine elide_crash(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats, idx: u64, guard_v: u64)
+    machine elide_crash(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable |cpsi|::PsiOptStats, idx: u64, guard_v: u64)
     requires idx < |fir|::MAX_INSTS, guard_v < 1024 terminates? {
         match cs.val_known[guard_v] == 1 && cs.val_lo[guard_v] == 0 && cs.val_hi[guard_v] == 0 && cs.val_lo_neg[guard_v] == 0 && cs.val_hi_neg[guard_v] == 0 {
             true -> {
@@ -1041,15 +1000,15 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|cst|::Ch
 
 // --- Packed NEON Peephole Fusion (`bsl.16b`, `mla.4s`, `sqrshrn.4h + sqrshrn2.8h`) ---
 
-public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
+public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats) terminates? {
     walk_f(ir, stats, 1)
-    machine walk_f(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64) terminates? {
+    machine walk_f(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, idx: u64) terminates? {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_f(ir, stats, idx),
             _ -> {}
         }
     }
-    machine step_f(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64)
+    machine step_f(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, idx: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         match ins.op == |fir|::OP_SIMD_PACKED {
@@ -1064,7 +1023,7 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
             _ -> 0
         }
     }
-    machine try_fuse(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    machine try_fuse(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS terminates? {
         let pk: u64 = ins.imm & 255;
         let d0: u64 = def_of(ir, ins.arg0);
@@ -1076,7 +1035,7 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
             _ -> {}
         }
     }
-    machine fuse_bsl(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, d0: u64, d1: u64)
+    machine fuse_bsl(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, idx: u64, d0: u64, d1: u64)
     requires idx < |fir|::MAX_INSTS, d0 < 1024, d1 < 1024 terminates? {
         let i0: |fir|::Inst = ir.insts[d0];
         let i1: |fir|::Inst = ir.insts[d1];
@@ -1104,7 +1063,7 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
             }
         };
     }
-    machine fuse_mla(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, a0: u64, a1: u64, d0: u64, d1: u64)
+    machine fuse_mla(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, idx: u64, a0: u64, a1: u64, d0: u64, d1: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         transition {
             d1 > 0 && d1 < 1024 -> try_mla_side(ir, stats, idx, a0, d1),
@@ -1112,7 +1071,7 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
             _ -> {}
         }
     }
-    machine try_mla_side(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, acc_v: u64, mul_di: u64)
+    machine try_mla_side(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, idx: u64, acc_v: u64, mul_di: u64)
     requires idx < |fir|::MAX_INSTS, mul_di < 1024 terminates? {
         let mi: |fir|::Inst = ir.insts[mul_di];
         match mi.op == |fir|::OP_SIMD_PACKED && (mi.imm & 255) == |fir|::SIMD_PK_VPMULLD {
@@ -1125,7 +1084,7 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
             _ -> {}
         };
     }
-    machine fuse_sqrshrn(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, d0: u64, d1: u64)
+    machine fuse_sqrshrn(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, idx: u64, d0: u64, d1: u64)
     requires idx < |fir|::MAX_INSTS, d0 < 1024, d1 < 1024 terminates? {
         let i0: |fir|::Inst = ir.insts[d0];
         let i1: |fir|::Inst = ir.insts[d1];
@@ -1148,7 +1107,7 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
 
 // --- Bounded Acyclic Leaf-Call Inlining (single-block leaf <= 24 insts, 0 calls) ---
 
-public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats) -> u64 terminates? {
+public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats) -> u64 terminates? {
     let eligible: bool = callee.ok && callee.block_count == 1
         && callee.inst_count >= 1 && callee.inst_count <= 24
         && callee.decl_id > 0 && callee.decl_id != caller.decl_id
@@ -1172,13 +1131,13 @@ public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee:
             _ -> is_acyclic_leaf(c, idx + 1)
         }
     }
-    machine scan_calls(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, inlined: u64) -> u64 terminates? {
+    machine scan_calls(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, idx: u64, inlined: u64) -> u64 terminates? {
         transition idx <= caller.inst_count && idx < |fir|::MAX_INSTS && inlined < 16 {
             true -> step_call(caller, callee, stats, idx, inlined),
             _ -> inlined
         }
     }
-    machine step_call(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, inlined: u64) -> u64
+    machine step_call(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, idx: u64, inlined: u64) -> u64
     requires idx < |fir|::MAX_INSTS, inlined < 16 terminates? {
         let ins: |fir|::Inst = caller.insts[idx];
         let is_hit: bool = ins.op == |fir|::OP_CALL && ins.arg0 == callee.decl_id
@@ -1189,7 +1148,7 @@ public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee:
             _ -> scan_calls(caller, callee, stats, idx + 1, inlined)
         }
     }
-    machine do_inline(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, call_ins: |fir|::Inst, inlined: u64) -> u64
+    machine do_inline(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, idx: u64, call_ins: |fir|::Inst, inlined: u64) -> u64
     requires idx < |fir|::MAX_INSTS, inlined < 16 terminates? {
         // Inline single-instruction packed-SIMD / pure leaf callees directly in-place at `idx`:
         let pk_idx: u64 = find_single_packed(callee, 1, 0);
@@ -1213,7 +1172,7 @@ public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee:
             _ -> find_single_packed(c, idx + 1, found)
         }
     }
-    machine rewrite_packed_call(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, call_ins: |fir|::Inst, pk_idx: u64, inlined: u64) -> u64
+    machine rewrite_packed_call(caller: @mutable |fir|::FlatIR, callee: @|fir|::FlatIR, stats: @mutable |cpsi|::PsiOptStats, idx: u64, call_ins: |fir|::Inst, pk_idx: u64, inlined: u64) -> u64
     requires idx < |fir|::MAX_INSTS, pk_idx < 1024, inlined < 16 terminates? {
         let pk_ins: |fir|::Inst = callee.insts[pk_idx];
         let pk: u64 = pk_ins.imm & 255;
@@ -1242,245 +1201,29 @@ public machine opt_pass_inline_leaf_call(caller: @mutable |fir|::FlatIR, callee:
     }
 }
 
-// --- Named Optimization Pass `<ExactName>` Parser & Per-Pass Rollback ---
+// --- Pure CheckedPsi -> CheckedPsi Optimization Pipeline (rechecked by 03_check/00 in driver) ---
 
-machine opt_span_eq(buf: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
-    transition len == lit.length && start <= buf.length && len <= buf.length - start {
-        true -> walk(buf, start, len, lit, 0),
-        _ -> false
-    }
-    machine walk(buf: @[u8], start: u64, len: u64, lit: @[u8], i: u64) -> bool
-    requires start <= buf.length, len <= buf.length - start, len == lit.length terminates? {
-        transition i < len {
-            true -> step(buf, start, len, lit, i),
-            _ -> true
-        }
-    }
-    machine step(buf: @[u8], start: u64, len: u64, lit: @[u8], i: u64) -> bool
-    requires start <= buf.length, len <= buf.length - start, len == lit.length, i < len terminates? {
-        transition buf[start + i] == lit[i] {
-            true -> walk(buf, start, len, lit, i + 1),
-            _ -> false
-        }
-    }
+public machine psi_opt_needs_recheck(stats: @|cpsi|::PsiOptStats) -> bool terminates? {
+    (stats.cfg_cleaned | stats.sccp_folded | stats.copies_propagated | stats.gvn_eliminated) != 0
 }
 
-machine opt_bit_psi(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
-    let n0: [u8; 18]  = "ControlFlowCleanup";
-    let n1: [u8; 36]  = "SparseConditionalConstantPropagation";
-    let n2: [u8; 15]  = "CopyPropagation";
-    let n3: [u8; 20]  = "GlobalValueNumbering";
-    let n4: [u8; 25]  = "DeadPureScalarElimination";
-    let n5: [u8; 17]  = "ProofCheckElision";
-    let n6: [u8; 19]  = "StateSpecialization";
-    let n7: [u8; 28]  = "RepresentationSpecialization";
-    let n8: [u8; 25]  = "LoopInvariantScalarMotion";
-    let n9: [u8; 27]  = "SelectedAcyclicCallInlining";
-    let n10: [u8; 29] = "SelectedPackedVectorPromotion";
-    let n11: [u8; 31] = "UnsignedPowerOfTwoRemainderMask";
-    transition {
-        opt_span_eq(buf, start, len, @n0[..])  -> (OPT_CFG_CLEANUP as u64),
-        opt_span_eq(buf, start, len, @n1[..])  -> (OPT_SCCP as u64),
-        opt_span_eq(buf, start, len, @n2[..])  -> (OPT_COPY_PROP as u64),
-        opt_span_eq(buf, start, len, @n3[..])  -> (OPT_GVN as u64),
-        opt_span_eq(buf, start, len, @n4[..])  -> (OPT_DEAD_PURE as u64),
-        opt_span_eq(buf, start, len, @n5[..])  -> (OPT_PROOF_ELISION as u64),
-        opt_span_eq(buf, start, len, @n6[..])  -> (OPT_STATE_SPECIALIZATION as u64),
-        opt_span_eq(buf, start, len, @n7[..])  -> (OPT_REPR_SPECIALIZATION as u64),
-        opt_span_eq(buf, start, len, @n8[..])  -> (OPT_LICM as u64),
-        opt_span_eq(buf, start, len, @n9[..])  -> OPT_INLINE_LEAF_CALL,
-        opt_span_eq(buf, start, len, @n10[..]) -> OPT_SIMD_FUSION,
-        opt_span_eq(buf, start, len, @n11[..]) -> OPT_POW2_REM_MASK,
-        _ -> 0
-    }
-}
-
-machine opt_bit_backend_a(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
-    let n12: [u8; 36] = "SelectedIncomingU12ExactAddImmediate";
-    let n13: [u8; 33] = "X86RelaxConditionalBranchesToRel8";
-    let n14: [u8; 41] = "SelectedIncomingU12ExactSubtractImmediate";
-    let n15: [u8; 44] = "Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz";
-    let n16: [u8; 48] = "SharedEntryFixedViewCopyAfterCompareBeforeBranch";
-    let n17: [u8; 51] = "ActiveResidentImmediateU64MultiUseRematerialization";
-    let n18: [u8; 49] = "Aarch64SelectShortestMovnSeededI64Materialization";
-    let n19: [u8; 34] = "X86SelectXorZeroI64Materialization";
-    let n20: [u8; 50] = "X86SelectMovR32Imm32ZeroExtendedI64Materialization";
-    let n21: [u8; 50] = "X86SelectMovR64Imm32SignExtendedI64Materialization";
-    let n22: [u8; 39] = "Aarch64ElideSameViewCopyI64BeforeReturn";
-    let n23: [u8; 44] = "Aarch64ElideSameViewCopyI64BeforeCompareZero";
-    transition {
-        opt_span_eq(buf, start, len, @n12[..]) -> (1u64 << 12),
-        opt_span_eq(buf, start, len, @n13[..]) -> (1u64 << 13),
-        opt_span_eq(buf, start, len, @n14[..]) -> (1u64 << 14),
-        opt_span_eq(buf, start, len, @n15[..]) -> (1u64 << 15),
-        opt_span_eq(buf, start, len, @n16[..]) -> (1u64 << 16),
-        opt_span_eq(buf, start, len, @n17[..]) -> (1u64 << 17),
-        opt_span_eq(buf, start, len, @n18[..]) -> (1u64 << 18),
-        opt_span_eq(buf, start, len, @n19[..]) -> (1u64 << 19),
-        opt_span_eq(buf, start, len, @n20[..]) -> (1u64 << 20),
-        opt_span_eq(buf, start, len, @n21[..]) -> (1u64 << 21),
-        opt_span_eq(buf, start, len, @n22[..]) -> (1u64 << 22),
-        opt_span_eq(buf, start, len, @n23[..]) -> (1u64 << 23),
-        _ -> 0
-    }
-}
-
-machine opt_bit_backend_b(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
-    let n24: [u8; 54] = "Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperand";
-    let n25: [u8; 55] = "Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperand";
-    let n26: [u8; 35] = "SelectedIncomingU12CompareImmediate";
-    let n27: [u8; 43] = "SelectedIncomingLiteralExtensionElimination";
-    let n28: [u8; 37] = "SelectedIncomingU12Load8IndexedOffset";
-    let n29: [u8; 42] = "SelectedIncomingLiteralCopyMaterialization";
-    let n30: [u8; 40] = "SelectedIncomingU12ByteViewAddressOffset";
-    let n31: [u8; 39] = "SelectedIncomingExactDivideIdentityCopy";
-    let n32: [u8; 55] = "SelectedIncomingWrappingRemainderOneZeroMaterialization";
-    let n33: [u8; 45] = "SelectedIncomingBitwiseAndZeroMaterialization";
-    let n34: [u8; 42] = "SelectedIncomingBitwiseXorZeroIdentityCopy";
-    let n35: [u8; 43] = "SelectedIncomingWrappingAddZeroIdentityCopy";
-    transition {
-        opt_span_eq(buf, start, len, @n24[..]) -> (1u64 << 24),
-        opt_span_eq(buf, start, len, @n25[..]) -> (1u64 << 25),
-        opt_span_eq(buf, start, len, @n26[..]) -> (1u64 << 26),
-        opt_span_eq(buf, start, len, @n27[..]) -> (1u64 << 27),
-        opt_span_eq(buf, start, len, @n28[..]) -> (1u64 << 28),
-        opt_span_eq(buf, start, len, @n29[..]) -> (1u64 << 29),
-        opt_span_eq(buf, start, len, @n30[..]) -> (1u64 << 30),
-        opt_span_eq(buf, start, len, @n31[..]) -> (1u64 << 31),
-        opt_span_eq(buf, start, len, @n32[..]) -> (1u64 << 32),
-        opt_span_eq(buf, start, len, @n33[..]) -> (1u64 << 33),
-        opt_span_eq(buf, start, len, @n34[..]) -> (1u64 << 34),
-        opt_span_eq(buf, start, len, @n35[..]) -> (1u64 << 35),
-        _ -> 0
-    }
-}
-
-machine opt_bit_backend_c(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
-    let n36: [u8; 42] = "SelectedIncomingBitwiseAndOnesIdentityCopy";
-    let n37: [u8; 64] = "SelectedIncomingWrappingRemainderZeroDividendZeroMaterialization";
-    let n38: [u8; 58] = "SelectedIncomingExactDivideZeroDividendZeroMaterialization";
-    let n39: [u8; 45] = "SelectedIncomingSaturatingAddZeroIdentityCopy";
-    let n40: [u8; 50] = "SelectedIncomingSaturatingSubtractZeroIdentityCopy";
-    let n41: [u8; 47] = "SelectedIncomingSaturatingDivideOneIdentityCopy";
-    let n42: [u8; 63] = "SelectedIncomingSaturatingDivideZeroDividendZeroMaterialization";
-    let n43: [u8; 64] = "SelectedIncomingSaturatingSubtractZeroMinuendZeroMaterialization";
-    let n44: [u8; 54] = "SelectedIncomingSaturatingAddUpperBoundMaterialization";
-    let n45: [u8; 60] = "SelectedIncomingWrappingRemainderMinusOneZeroMaterialization";
-    let n46: [u8; 73] = "SelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterialization";
-    transition {
-        opt_span_eq(buf, start, len, @n36[..]) -> (1u64 << 36),
-        opt_span_eq(buf, start, len, @n37[..]) -> (1u64 << 37),
-        opt_span_eq(buf, start, len, @n38[..]) -> (1u64 << 38),
-        opt_span_eq(buf, start, len, @n39[..]) -> (1u64 << 39),
-        opt_span_eq(buf, start, len, @n40[..]) -> (1u64 << 40),
-        opt_span_eq(buf, start, len, @n41[..]) -> (1u64 << 41),
-        opt_span_eq(buf, start, len, @n42[..]) -> (1u64 << 42),
-        opt_span_eq(buf, start, len, @n43[..]) -> (1u64 << 43),
-        opt_span_eq(buf, start, len, @n44[..]) -> (1u64 << 44),
-        opt_span_eq(buf, start, len, @n45[..]) -> (1u64 << 45),
-        opt_span_eq(buf, start, len, @n46[..]) -> (1u64 << 46),
-        _ -> 0
-    }
-}
-
-machine opt_bit_backend_d(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
-    let n47: [u8; 31] = "SelectedSameBlockCopyI64Removal";
-    let n48: [u8; 33] = "SelectedRedundantExtensionRemoval";
-    let n49: [u8; 25] = "SelectedAddressOffsetFold";
-    let n50: [u8; 27] = "SelectedConstantBooleanFold";
-    let n51: [u8; 26] = "SelectedConstantBranchFold";
-    let n52: [u8; 26] = "SelectedDeadCompareRemoval";
-    let n53: [u8; 31] = "SelectedRedundantCompareRemoval";
-    let n54: [u8; 32] = "SelectedEquivalentCompareRemoval";
-    let n55: [u8; 29] = "SelectedCopiedCallOperandFold";
-    let n56: [u8; 28] = "SelectedStoredLoadForwarding";
-    let n57: [u8; 20] = "X86ScaledIndexedLoad";
-    let n58: [u8; 23] = "X86ThreadDirectBranches";
-    let n59: [u8; 24] = "X86ElideFallthroughJumps";
-    transition {
-        opt_span_eq(buf, start, len, @n47[..]) -> (1u64 << 47),
-        opt_span_eq(buf, start, len, @n48[..]) -> (1u64 << 48),
-        opt_span_eq(buf, start, len, @n49[..]) -> (1u64 << 49),
-        opt_span_eq(buf, start, len, @n50[..]) -> (1u64 << 50),
-        opt_span_eq(buf, start, len, @n51[..]) -> (1u64 << 51),
-        opt_span_eq(buf, start, len, @n52[..]) -> (1u64 << 52),
-        opt_span_eq(buf, start, len, @n53[..]) -> (1u64 << 53),
-        opt_span_eq(buf, start, len, @n54[..]) -> (1u64 << 54),
-        opt_span_eq(buf, start, len, @n55[..]) -> (1u64 << 55),
-        opt_span_eq(buf, start, len, @n56[..]) -> (1u64 << 56),
-        opt_span_eq(buf, start, len, @n57[..]) -> (1u64 << 57),
-        opt_span_eq(buf, start, len, @n58[..]) -> (1u64 << 58),
-        opt_span_eq(buf, start, len, @n59[..]) -> (1u64 << 59),
-        _ -> 0
-    }
-}
-
-public machine psi_opt_pass_bit_span(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
-    let b0: u64 = opt_bit_psi(buf, start, len);
-    transition b0 != 0 {
-        true -> b0,
-        _ -> try_a(buf, start, len)
-    }
-    machine try_a(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
-        let b1: u64 = opt_bit_backend_a(buf, start, len);
-        transition b1 != 0 {
-            true -> b1,
-            _ -> try_b(buf, start, len)
-        }
-    }
-    machine try_b(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
-        let b2: u64 = opt_bit_backend_b(buf, start, len);
-        transition b2 != 0 {
-            true -> b2,
-            _ -> try_c(buf, start, len)
-        }
-    }
-    machine try_c(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
-        let b3: u64 = opt_bit_backend_c(buf, start, len);
-        transition b3 != 0 {
-            true -> b3,
-            _ -> opt_bit_backend_d(buf, start, len)
-        }
-    }
-}
-
-public machine psi_opt_pass_bit(name: @[u8]) -> u64 terminates? {
-    psi_opt_pass_bit_span(name, 0, name.length)
-}
-
-public machine psi_opt_effective_mask(req_mask: u32, disable_mask: u64) -> u32 terminates? {
-    let dis_lo: u32 = (disable_mask & 4294967295u64) as u32;
-    req_mask & (~dis_lo)
-}
-
-// --- Stage 03_check/01: CheckedPsi -> CheckedPsi (pure optimization passes) ---
-//
-// Pre-opt checking (03_check/00), post-opt self-checking (03_check/00), and
-// publication sealing (03_check/02) are orchestrated by `driver/driver.omg`
-// so this stage stays strictly decoupled from `03_check/00`.
-
-public machine opt_stats_needs_recheck(st: PsiOptStats) -> bool terminates? {
-    (st.cfg_cleaned | st.sccp_folded | st.copies_propagated | st.gvn_eliminated) != 0
-}
-
-public machine optimize_checked_ir(
+public machine run_psi_opt_passes(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     req_mask: u32,
     disable_mask: u64
-) -> PsiOptStats terminates? {
-    mutable st: PsiOptStats = empty_opt_stats();
-    let v_err: u8 = validate_opt_mask(req_mask);
-    transition v_err != |cst|::CHK_OK {
-        true -> fail_st(@mutable st, v_err),
+) -> |cpsi|::PsiOptStats terminates? {
+    mutable st: |cpsi|::PsiOptStats = |cpsi|::empty_opt_stats();
+    let v_err: u8 = |cpsi|::validate_opt_mask(req_mask);
+    transition {
+        v_err != |cst|::CHK_OK -> fail_st(@mutable st, v_err),
+        !cs.ok -> fail_st(@mutable st, match cs.err_kind != 0 { true -> cs.err_kind, _ -> |cst|::CHK_BAD_IR }),
         _ -> record_and_run(prog, ir, cs, req_mask, disable_mask, @mutable st)
     }
 
-    machine fail_st(st: @mutable PsiOptStats, code: u8) -> PsiOptStats terminates? {
-        st.ok = false;
-        st.err_code = code;
-        PsiOptStats {
+    machine snapshot(st: @|cpsi|::PsiOptStats) -> |cpsi|::PsiOptStats terminates? {
+        |cpsi|::PsiOptStats {
             ok: st.ok, err_code: st.err_code, rolled_back: st.rolled_back,
             passes_run: st.passes_run, cfg_cleaned: st.cfg_cleaned, sccp_folded: st.sccp_folded,
             copies_propagated: st.copies_propagated, gvn_eliminated: st.gvn_eliminated,
@@ -1488,57 +1231,71 @@ public machine optimize_checked_ir(
         }
     }
 
-    machine record_and_run(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, req_mask: u32, disable_mask: u64, st: @mutable PsiOptStats) -> PsiOptStats terminates? {
-        let eff_mask: u32 = psi_opt_effective_mask(req_mask, disable_mask);
+    machine fail_st(st: @mutable |cpsi|::PsiOptStats, code: u8) -> |cpsi|::PsiOptStats terminates? {
+        st.ok = false;
+        st.err_code = code;
+        snapshot(st)
+    }
+
+    machine record_and_run(
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        req_mask: u32,
+        disable_mask: u64,
+        st: @mutable |cpsi|::PsiOptStats
+    ) -> |cpsi|::PsiOptStats terminates? {
+        let eff_mask: u32 = |cpsi|::psi_opt_effective_mask(req_mask, disable_mask);
         let did16: u16 = (ir.decl_id & 65535) as u16;
         st.preopt_slot = |arena|::push_preopt_summary(prog, did16, cs.derived_crashes, cs.derived_reaches, 0, eff_mask, 1);
-        // Empty selection or full rollback: literal identity (zero IR mutations):
         transition eff_mask == 0 {
             true -> finish_identity(disable_mask != 0, st),
             _ -> run_passes(ir, cs, req_mask, eff_mask, disable_mask, st)
         }
     }
 
-    machine finish_identity(rolled: bool, st: @mutable PsiOptStats) -> PsiOptStats terminates? {
+    machine finish_identity(rolled: bool, st: @mutable |cpsi|::PsiOptStats) -> |cpsi|::PsiOptStats terminates? {
         st.ok = true;
         st.err_code = |cst|::CHK_OK;
         st.rolled_back = rolled;
-        PsiOptStats {
-            ok: st.ok, err_code: st.err_code, rolled_back: st.rolled_back,
-            passes_run: st.passes_run, cfg_cleaned: st.cfg_cleaned, sccp_folded: st.sccp_folded,
-            copies_propagated: st.copies_propagated, gvn_eliminated: st.gvn_eliminated,
-            dead_eliminated: st.dead_eliminated, proofs_elided: st.proofs_elided, preopt_slot: st.preopt_slot
-        }
+        snapshot(st)
     }
 
-    machine run_passes(ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, req_mask: u32, eff_mask: u32, disable_mask: u64, st: @mutable PsiOptStats) -> PsiOptStats terminates? {
-        let simd_disabled: bool = (disable_mask & OPT_SIMD_FUSION) != 0;
+    machine run_passes(
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        req_mask: u32,
+        eff_mask: u32,
+        disable_mask: u64,
+        st: @mutable |cpsi|::PsiOptStats
+    ) -> |cpsi|::PsiOptStats terminates? {
+        let simd_disabled: bool = (disable_mask & |cpsi|::OPT_SIMD_FUSION) != 0;
         st.rolled_back = (eff_mask != req_mask) || simd_disabled;
-        match (eff_mask & OPT_CFG_CLEANUP) != 0 {
+        match (eff_mask & |cpsi|::OPT_CFG_CLEANUP) != 0 {
             true -> {
                 match ir.block_count > 1 {
                     true -> opt_pass_cfg_cleanup_buf(ir, st, @mutable cs.opt_is_const, @mutable cs.opt_cval, @mutable cs.opt_reached),
                     _ -> {}
                 };
-                st.passes_run = st.passes_run | OPT_CFG_CLEANUP;
+                st.passes_run = st.passes_run | |cpsi|::OPT_CFG_CLEANUP;
             },
             _ -> {}
         };
-        match (eff_mask & OPT_SCCP) != 0 {
-            true -> { opt_pass_sccp_buf(ir, st, @mutable cs.opt_is_const, @mutable cs.opt_cval); st.passes_run = st.passes_run | OPT_SCCP; },
+        match (eff_mask & |cpsi|::OPT_SCCP) != 0 {
+            true -> { opt_pass_sccp_buf(ir, st, @mutable cs.opt_is_const, @mutable cs.opt_cval); st.passes_run = st.passes_run | |cpsi|::OPT_SCCP; },
             _ -> {}
         };
-        match (eff_mask & OPT_COPY_PROP) != 0 {
-            true -> { opt_pass_copy_prop_buf(ir, st, @mutable cs.opt_alias, @mutable cs.opt_pv); st.passes_run = st.passes_run | OPT_COPY_PROP; },
+        match (eff_mask & |cpsi|::OPT_COPY_PROP) != 0 {
+            true -> { opt_pass_copy_prop_buf(ir, st, @mutable cs.opt_alias, @mutable cs.opt_pv); st.passes_run = st.passes_run | |cpsi|::OPT_COPY_PROP; },
             _ -> {}
         };
-        match (eff_mask & OPT_GVN) != 0 {
+        match (eff_mask & |cpsi|::OPT_GVN) != 0 {
             true -> {
                 match ir.inst_count >= 2 {
                     true -> opt_pass_gvn_buf(ir, st, @mutable cs.opt_alias),
                     _ -> {}
                 };
-                st.passes_run = st.passes_run | OPT_GVN;
+                st.passes_run = st.passes_run | |cpsi|::OPT_GVN;
             },
             _ -> {}
         };
@@ -1546,27 +1303,89 @@ public machine optimize_checked_ir(
             true -> opt_pass_simd_fusion(ir, st),
             _ -> {}
         };
-        match (eff_mask & OPT_DEAD_PURE) != 0 {
-            true -> { opt_pass_dead_pure_buf(ir, st, @mutable cs.opt_uses); st.passes_run = st.passes_run | OPT_DEAD_PURE; },
+        match (eff_mask & |cpsi|::OPT_DEAD_PURE) != 0 {
+            true -> { opt_pass_dead_pure_buf(ir, st, @mutable cs.opt_uses); st.passes_run = st.passes_run | |cpsi|::OPT_DEAD_PURE; },
             _ -> {}
         };
-        match (eff_mask & OPT_PROOF_ELISION) != 0 {
+        match (eff_mask & |cpsi|::OPT_PROOF_ELISION) != 0 {
             true -> {
                 match ir.has_proof_elide_op != 0 {
                     true -> opt_pass_proof_elision(ir, cs, st),
                     _ -> {}
                 };
-                st.passes_run = st.passes_run | OPT_PROOF_ELISION;
+                st.passes_run = st.passes_run | |cpsi|::OPT_PROOF_ELISION;
             },
             _ -> {}
         };
         st.ok = true;
         st.err_code = |cst|::CHK_OK;
-        PsiOptStats {
-            ok: st.ok, err_code: st.err_code, rolled_back: st.rolled_back,
-            passes_run: st.passes_run, cfg_cleaned: st.cfg_cleaned, sccp_folded: st.sccp_folded,
-            copies_propagated: st.copies_propagated, gvn_eliminated: st.gvn_eliminated,
-            dead_eliminated: st.dead_eliminated, proofs_elided: st.proofs_elided, preopt_slot: st.preopt_slot
-        }
+        snapshot(st)
+    }
+}
+
+public machine run_psi_opt_passes_flag(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    req_mask: u32,
+    disable_opt: bool
+) -> |cpsi|::PsiOptStats terminates? {
+    let dmask: u64 = match disable_opt { true -> |cpsi|::OPT_ALL_MASK, _ -> 0 };
+    run_psi_opt_passes(prog, ir, cs, req_mask, dmask)
+}
+
+// Pure CheckedPsi -> CheckedPsi transform. When `psi_opt_needs_recheck(@st)` is true,
+// `recheck_ok` is cleared to false so `driver.omg` must invoke `03_check/00` to re-verify.
+public machine run_psi_opt_checked(
+    prog: @mutable |arena|::ProgramArena,
+    cp: |cpsi|::CheckedPsi,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    req_mask: u32,
+    disable_mask: u64,
+    disable_opt: bool
+) -> |cpsi|::CheckedPsi terminates? {
+    let v_err: u8 = |cpsi|::validate_opt_mask(req_mask);
+    transition {
+        !cp.verdict.ok -> cp,
+        v_err != |cst|::CHK_OK -> fail_checked(cp, v_err),
+        disable_opt -> bypass_checked(prog, cp, ir, cs),
+        _ -> run_checked(prog, cp, ir, cs, req_mask, disable_mask)
+    }
+
+    machine fail_checked(cp: |cpsi|::CheckedPsi, err: u8) -> |cpsi|::CheckedPsi terminates? {
+        mutable st: |cpsi|::PsiOptStats = |cpsi|::empty_opt_stats();
+        st.ok = false;
+        st.err_code = err;
+        |cpsi|::checked_psi_with_opt(cp, st, 0, false, false)
+    }
+
+    machine bypass_checked(
+        prog: @mutable |arena|::ProgramArena,
+        cp: |cpsi|::CheckedPsi,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState
+    ) -> |cpsi|::CheckedPsi terminates? {
+        let did16: u16 = (ir.decl_id & 65535) as u16;
+        let slot: u64 = |arena|::push_preopt_summary(prog, did16, cs.derived_crashes, cs.derived_reaches, 0, 0, 1);
+        mutable st: |cpsi|::PsiOptStats = |cpsi|::empty_opt_stats();
+        st.ok = true;
+        st.err_code = |cst|::CHK_OK;
+        st.rolled_back = true;
+        st.preopt_slot = slot;
+        |cpsi|::checked_psi_with_opt(cp, st, slot, cp.recheck_ok, true)
+    }
+
+    machine run_checked(
+        prog: @mutable |arena|::ProgramArena,
+        cp: |cpsi|::CheckedPsi,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        req_mask: u32,
+        disable_mask: u64
+    ) -> |cpsi|::CheckedPsi terminates? {
+        let st: |cpsi|::PsiOptStats = run_psi_opt_passes(prog, ir, cs, req_mask, disable_mask);
+        let recheck_ok: bool = st.ok && !psi_opt_needs_recheck(@st) && cp.recheck_ok;
+        |cpsi|::checked_psi_with_opt(cp, st, st.preopt_slot, recheck_ok, false)
     }
 }

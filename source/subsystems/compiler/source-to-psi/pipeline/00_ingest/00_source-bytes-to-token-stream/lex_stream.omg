@@ -1,0 +1,393 @@
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/arena_slab.omg as slab;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use representations/token_stream.omg as ts_rep;
+use representations/parsed_program.omg as parsed;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Stage `00_ingest/00_source-bytes-to-token-stream`: streaming lexer entry points,
+token cursor/window helpers, and raw-source trivia/item-boundary scanners.
+
+Lexing populates caller-owned `{omega_source}/lexer.omg::TokenStream` (zero-syscall
+fast path) or extent-backed `{compiler_foundation}/arena_slab.omg::TokenStreamView`
+slices, and returns a compact `[copy]` `TokenStreamHandoff` / `TokenCursor` so
+downstream stages never copy `TokenStream` across frames.
+*/
+
+/*
+Scope Boundary
+
+Owns ONLY source byte lexing, token offset shifting for streaming item windows,
+comment/whitespace trivia skipping, and top-level item/brace boundary scanning.
+Does not allocate `ProgramArena` declarations or construct `BodyAst`.
+*/
+
+public machine scan_tokens(
+    src: @[u8],
+    fid: |pir|::FileId,
+    ts: @mutable |lex|::TokenStream
+) -> |ts_rep|::TokenStreamHandoff terminates? {
+    |lex|::reset_tokens(ts);
+    let _ok: bool = |lex|::lex_slice(src, ts);
+    |ts_rep|::token_handoff_from_stream(fid, src.length, ts)
+}
+
+public machine scan_tokens_range(
+    src: @[u8],
+    start: u64,
+    end: u64,
+    fid: |pir|::FileId,
+    ts: @mutable |lex|::TokenStream
+) -> |ts_rep|::TokenStreamHandoff
+requires start <= end, end <= src.length terminates? {
+    |lex|::reset_tokens(ts);
+    let _ok: bool = |lex|::lex_slice(@src[start .. end], ts);
+    shift_tokens(ts, start);
+    |ts_rep|::token_handoff_from_stream(fid, src.length, ts)
+}
+
+public machine scan_tokens_window(
+    src: @[u8],
+    item_s: u64,
+    item_e: u64,
+    fid: |pir|::FileId,
+    ts: @mutable |lex|::TokenStream
+) -> |ts_rep|::TokenStreamHandoff
+requires item_s <= item_e, item_e <= src.length terminates? {
+    |lex|::reset_tokens(ts);
+    let lex_ok: bool = |lex|::lex_slice(@src[item_s .. item_e], ts);
+    match lex_ok {
+        true -> shift_tokens(ts, item_s),
+        _ -> {}
+    };
+    |ts_rep|::token_handoff_from_stream(fid, src.length, ts)
+}
+
+public machine scan_tokens_into_view(
+    src: @[u8],
+    fid: |pir|::FileId,
+    ts: @mutable |lex|::TokenStream,
+    view: @mutable |slab|::TokenStreamView,
+    kinds: @mutable [u16],
+    starts: @mutable [u64],
+    lens: @mutable [u64]
+) -> |ts_rep|::TokenStreamHandoff terminates? {
+    |lex|::reset_tokens(ts);
+    let lex_ok: bool = |lex|::lex_slice(src, ts);
+    match lex_ok {
+        true -> copy_to_view(ts, view, kinds, starts, lens, 1),
+        _ -> { view.ok = false; }
+    };
+    |ts_rep|::token_handoff_from_view(fid, src.length, view)
+
+    machine copy_to_view(
+        ts: @|lex|::TokenStream,
+        view: @mutable |slab|::TokenStreamView,
+        kinds: @mutable [u16],
+        starts: @mutable [u64],
+        lens: @mutable [u64],
+        i: u64
+    ) terminates? {
+        transition i <= ts.count && i < |lex|::TOK_CAP && view.ok {
+            true -> push_one(ts, view, kinds, starts, lens, i),
+            _ -> {}
+        }
+    }
+
+    machine push_one(
+        ts: @|lex|::TokenStream,
+        view: @mutable |slab|::TokenStreamView,
+        kinds: @mutable [u16],
+        starts: @mutable [u64],
+        lens: @mutable [u64],
+        i: u64
+    )
+    requires i < |lex|::TOK_CAP terminates? {
+        let tok: |lex|::Token = ts.tokens[i];
+        let _ok: bool = |slab|::ts_view_push(view, kinds, starts, lens, tok.kind, tok.start, tok.len);
+        transition { _ -> copy_to_view(ts, view, kinds, starts, lens, i + 1) }
+    }
+}
+
+public machine scan_small_tokens(
+    src: @[u8],
+    start: u64,
+    end: u64,
+    st: @mutable |lex|::SmallTokenStream
+) -> bool
+requires start <= end, end <= src.length terminates? {
+    |lex|::lex_slice_small(@src[start .. end], st)
+}
+
+public machine reset_tokens(ts: @mutable |lex|::TokenStream) terminates? {
+    |lex|::reset_tokens(ts);
+}
+
+public machine shift_tokens(ts: @mutable |lex|::TokenStream, base: u64) terminates? {
+    transition base > 0 && base <= 1000000000 {
+        true -> walk(ts, base, 1),
+        _ -> {}
+    }
+
+    machine walk(ts: @mutable |lex|::TokenStream, base: u64, i: u64)
+    requires base <= 1000000000 terminates? {
+        transition i <= ts.count && i < |lex|::TOK_CAP {
+            true -> step(ts, base, i),
+            _ -> {}
+        }
+    }
+
+    machine step(ts: @mutable |lex|::TokenStream, base: u64, i: u64)
+    requires base <= 1000000000, i < |lex|::TOK_CAP terminates? {
+        let s: u64 = ts.tokens[i].start;
+        transition s <= 1000000000 {
+            true -> write_s(ts, base, i, s),
+            _ -> {}
+        }
+    }
+
+    machine write_s(ts: @mutable |lex|::TokenStream, base: u64, i: u64, s: u64)
+    requires base <= 1000000000, i < |lex|::TOK_CAP, s <= 1000000000 terminates? {
+        ts.tokens[i].start = base + s;
+        transition { _ -> walk(ts, base, i + 1) }
+    }
+}
+
+public machine make_cursor(
+    fid: |pir|::FileId,
+    ts: @|lex|::TokenStream
+) -> |ts_rep|::TokenCursor terminates? {
+    |ts_rep|::token_cursor_from_stream(fid, ts)
+}
+
+public machine tok_kind(ts: @|lex|::TokenStream, i: u64) -> u16 terminates? {
+    |ts_rep|::ts_kind_at(ts, i)
+}
+
+public machine tok_start(ts: @|lex|::TokenStream, i: u64) -> u64 terminates? {
+    |ts_rep|::ts_start_at(ts, i)
+}
+
+public machine tok_len(ts: @|lex|::TokenStream, i: u64) -> u64 terminates? {
+    |ts_rep|::ts_len_at(ts, i)
+}
+
+public machine tok_end(ts: @|lex|::TokenStream, i: u64) -> u64 terminates? {
+    |ts_rep|::ts_end_at(ts, i)
+}
+
+public machine tok_span(ts: @|lex|::TokenStream, i: u64) -> |pir|::ByteSpan terminates? {
+    |ts_rep|::ts_span_at(ts, i)
+}
+
+public machine is_name_tok(k: u16) -> bool terminates? {
+    |ts_rep|::ts_is_name_tok(k)
+}
+
+public machine skip_ws_and_comments(src: @[u8], cur: u64, end: u64) -> u64
+requires end <= src.length terminates? {
+    |parsed|::skip_ws_and_comments(src, cur, end)
+}
+
+public machine skip_stream_ws_and_comments(
+    src: @[u8],
+    cur: u64,
+    end: u64,
+    in_line_comment: bool
+) -> |parsed|::StreamTrivia
+requires end <= src.length terminates? {
+    |parsed|::skip_stream_ws_and_comments(src, cur, end, in_line_comment)
+}
+
+// Returns the exclusive end offset of a complete top-level item starting at `start`,
+// or `0` if the item is truncated before `end` (sliding-window refill signal).
+public machine find_top_item_end_exact(src: @[u8], start: u64, end: u64) -> u64
+requires start <= end, end <= src.length terminates? {
+    transition start < 1000000000 && start + 4 <= end {
+        true -> chk_use(src, start, end),
+        _ -> scan(src, start, end, 0, 0, false)
+    }
+
+    machine chk_use(src: @[u8], start: u64, end: u64) -> u64
+    requires start < 1000000000, start + 4 <= end, end <= src.length terminates? {
+        transition src[start] == 117 && src[start + 1] == 115 && src[start + 2] == 101 && src[start + 3] <= 32 {
+            true -> scan_use_semi(src, start + 4, end),
+            _ -> scan(src, start, end, 0, 0, false)
+        }
+    }
+
+    machine scan_use_semi(src: @[u8], i: u64, end: u64) -> u64
+    requires end <= src.length terminates? {
+        transition i < end {
+            true -> step_use(src, i, end),
+            _ -> 0
+        }
+    }
+
+    machine step_use(src: @[u8], i: u64, end: u64) -> u64
+    requires i < end, end <= src.length terminates? {
+        transition src[i] == 59 {
+            true -> (i + 1),
+            _ -> scan_use_semi(src, i + 1, end)
+        }
+    }
+
+    machine scan(src: @[u8], i: u64, end: u64, depth: u64, bdepth: u64, in_str: bool) -> u64
+    requires end <= src.length terminates? {
+        transition i < end {
+            true -> step(src, i, end, depth, bdepth, in_str),
+            _ -> 0
+        }
+    }
+
+    machine step(src: @[u8], i: u64, end: u64, depth: u64, bdepth: u64, in_str: bool) -> u64
+    requires i < end, end <= src.length terminates? {
+        let c: u8 = src[i];
+        transition {
+            in_str && c == 92 && i + 1 < end -> scan(src, i + 2, end, depth, bdepth, true),
+            in_str && c == 34 -> scan(src, i + 1, end, depth, bdepth, false),
+            in_str -> scan(src, i + 1, end, depth, bdepth, true),
+            c == 34 -> scan(src, i + 1, end, depth, bdepth, true),
+            c == 47 && i + 1 < end && src[i + 1] == 47 -> skip_c(src, i + 2, end, depth, bdepth),
+            c == 47 && i + 1 < end && src[i + 1] == 42 -> skip_blk(src, i + 2, end, 1, depth, bdepth),
+            c == 123 && depth < 1000000 -> scan(src, i + 1, end, depth + 1, bdepth, false),
+            c == 125 && depth == 1 -> after_rbrace(src, i + 1, end),
+            c == 125 && depth > 1 -> scan(src, i + 1, end, depth - 1, bdepth, false),
+            c == 91 && bdepth < 1000000 -> scan(src, i + 1, end, depth, bdepth + 1, false),
+            c == 93 && bdepth > 0 -> scan(src, i + 1, end, depth, bdepth - 1, false),
+            c == 59 && depth == 0 && bdepth == 0 -> (i + 1),
+            _ -> scan(src, i + 1, end, depth, bdepth, false)
+        }
+    }
+
+    machine after_rbrace(src: @[u8], i: u64, end: u64) -> u64
+    requires end <= src.length terminates? {
+        transition i < end {
+            true -> chk_semi(src, i, end),
+            _ -> i
+        }
+        machine chk_semi(src: @[u8], i: u64, end: u64) -> u64
+        requires i < end, end <= src.length terminates? {
+            let c: u8 = src[i];
+            transition {
+                c == 59 -> (i + 1),
+                c == 32 || c == 9 -> after_rbrace(src, i + 1, end),
+                _ -> i
+            }
+        }
+    }
+
+    machine skip_c(src: @[u8], i: u64, end: u64, depth: u64, bdepth: u64) -> u64
+    requires end <= src.length terminates? {
+        transition i < end {
+            true -> step_c(src, i, end, depth, bdepth),
+            _ -> 0
+        }
+    }
+
+    machine step_c(src: @[u8], i: u64, end: u64, depth: u64, bdepth: u64) -> u64
+    requires i < end, end <= src.length terminates? {
+        transition src[i] == 10 {
+            true -> scan(src, i + 1, end, depth, bdepth, false),
+            _ -> skip_c(src, i + 1, end, depth, bdepth)
+        }
+    }
+
+    machine skip_blk(src: @[u8], i: u64, end: u64, cdepth: u64, depth: u64, bdepth: u64) -> u64
+    requires end <= src.length terminates? {
+        transition i < end {
+            true -> step_blk(src, i, end, cdepth, depth, bdepth),
+            _ -> 0
+        }
+    }
+
+    machine step_blk(src: @[u8], i: u64, end: u64, cdepth: u64, depth: u64, bdepth: u64) -> u64
+    requires i < end, end <= src.length terminates? {
+        let c: u8 = src[i];
+        transition {
+            c == 47 && i + 1 < end && src[i + 1] == 42 && cdepth < 1000000 -> skip_blk(src, i + 2, end, cdepth + 1, depth, bdepth),
+            c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth == 1 -> scan(src, i + 2, end, depth, bdepth, false),
+            c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth > 1 -> skip_blk(src, i + 2, end, cdepth - 1, depth, bdepth),
+            _ -> skip_blk(src, i + 1, end, cdepth, depth, bdepth)
+        }
+    }
+}
+
+public machine find_top_item_end(src: @[u8], start: u64, end: u64) -> u64
+requires start <= end, end <= src.length terminates? {
+    let e: u64 = find_top_item_end_exact(src, start, end);
+    match e > start {
+        true -> e,
+        _ -> end
+    }
+}
+
+// Find the opening `{` of a top-level machine body inside `[start .. end)`, skipping comments/strings/parens/brackets.
+public machine find_first_top_lbrace(src: @[u8], start: u64, end: u64) -> u64
+requires start <= end, end <= src.length terminates? {
+    scan(src, start, end, 0, 0, false)
+
+    machine scan(src: @[u8], i: u64, end: u64, pdepth: u64, bdepth: u64, in_str: bool) -> u64
+    requires end <= src.length terminates? {
+        transition i < end {
+            true -> step(src, i, end, pdepth, bdepth, in_str),
+            _ -> end
+        }
+    }
+
+    machine step(src: @[u8], i: u64, end: u64, pdepth: u64, bdepth: u64, in_str: bool) -> u64
+    requires i < end, end <= src.length terminates? {
+        let c: u8 = src[i];
+        transition {
+            in_str && c == 92 && i + 1 < end -> scan(src, i + 2, end, pdepth, bdepth, true),
+            in_str && c == 34 -> scan(src, i + 1, end, pdepth, bdepth, false),
+            in_str -> scan(src, i + 1, end, pdepth, bdepth, true),
+            c == 34 -> scan(src, i + 1, end, pdepth, bdepth, true),
+            c == 47 && i + 1 < end && src[i + 1] == 47 -> skip_c(src, i + 2, end, pdepth, bdepth),
+            c == 47 && i + 1 < end && src[i + 1] == 42 -> skip_blk(src, i + 2, end, 1, pdepth, bdepth),
+            c == 40 && pdepth < 1000000 -> scan(src, i + 1, end, pdepth + 1, bdepth, false),
+            c == 41 && pdepth > 0 -> scan(src, i + 1, end, pdepth - 1, bdepth, false),
+            c == 91 && bdepth < 1000000 -> scan(src, i + 1, end, pdepth, bdepth + 1, false),
+            c == 93 && bdepth > 0 -> scan(src, i + 1, end, pdepth, bdepth - 1, false),
+            c == 123 && pdepth == 0 && bdepth == 0 -> i,
+            _ -> scan(src, i + 1, end, pdepth, bdepth, false)
+        }
+    }
+
+    machine skip_c(src: @[u8], i: u64, end: u64, pdepth: u64, bdepth: u64) -> u64
+    requires end <= src.length terminates? {
+        transition i < end {
+            true -> step_c(src, i, end, pdepth, bdepth),
+            _ -> end
+        }
+    }
+
+    machine step_c(src: @[u8], i: u64, end: u64, pdepth: u64, bdepth: u64) -> u64
+    requires i < end, end <= src.length terminates? {
+        transition src[i] == 10 {
+            true -> scan(src, i + 1, end, pdepth, bdepth, false),
+            _ -> skip_c(src, i + 1, end, pdepth, bdepth)
+        }
+    }
+
+    machine skip_blk(src: @[u8], i: u64, end: u64, cdepth: u64, pdepth: u64, bdepth: u64) -> u64
+    requires end <= src.length terminates? {
+        transition i < end {
+            true -> step_blk(src, i, end, cdepth, pdepth, bdepth),
+            _ -> end
+        }
+    }
+
+    machine step_blk(src: @[u8], i: u64, end: u64, cdepth: u64, pdepth: u64, bdepth: u64) -> u64
+    requires i < end, end <= src.length terminates? {
+        let c: u8 = src[i];
+        transition {
+            c == 47 && i + 1 < end && src[i + 1] == 42 && cdepth < 1000000 -> skip_blk(src, i + 2, end, cdepth + 1, pdepth, bdepth),
+            c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth == 1 -> scan(src, i + 2, end, pdepth, bdepth, false),
+            c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth > 1 -> skip_blk(src, i + 2, end, cdepth - 1, pdepth, bdepth),
+            _ -> skip_blk(src, i + 1, end, cdepth, pdepth, bdepth)
+        }
+    }
+}

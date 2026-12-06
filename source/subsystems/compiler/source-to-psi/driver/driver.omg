@@ -2,16 +2,342 @@
 // the same body selection, lowering and checks before consuming the result.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
-use index.omg as index;
-use mono.omg as mono;
-use lower.omg as lower;
-use pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
-use pipeline/03_check/00_lowered-psi-to-checked-psi/private_progress.omg as progress;
+use representations/token_stream.omg as ts_rep;
+use representations/parsed_program.omg as parsed;
+use representations/resolved_program.omg as resolved;
+use representations/typed_program.omg as typed;
+use representations/prepared_program.omg as prep;
+use representations/lowered_psi.omg as lpsi;
+use representations/checked_psi.omg as cpsi;
+use representations/published_psi.omg as ppsi;
+use pipeline/00_ingest/00_source-bytes-to-token-stream/lex_stream.omg as lex_s;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/parse_decls.omg as pdecls;
+use pipeline/00_ingest/02_parsed-program-to-resolved-program/resolve_names.omg as res_s;
+use pipeline/01_analyze/00_resolved-program-to-typed-program/type_decls.omg as tdecls;
+use pipeline/02_lower/00_prepared-program-to-lowered-psi/lower_driver.omg as ldrv;
+use pipeline/03_check/00_lowered-psi-to-checked-psi/check_cfg.omg as ccfg;
+use pipeline/03_check/00_lowered-psi-to-checked-psi/bounded_progress.omg as bprog;
 use pipeline/03_check/01_checked-psi-to-checked-psi/psi_opt.omg as popt;
-use pipeline/03_check/02_checked-psi-to-published-psi/publish.omg as pub_psi;
+use pipeline/03_check/02_checked-psi-to-published-psi/publish_psi.omg as pub;
+
+// Orchestrate 00_ingest/* -> 01_analyze/00 over a single source buffer.
+public machine scan_and_analyze_source(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena
+) -> bool terminates? {
+    |lex_s|::reset_tokens(ts);
+    let pp: |parsed|::ParsedProgram = |pdecls|::scan_file_into(src, ts, prog);
+    mutable syms: |pir|::BodySymbols;
+    |pir|::body_symbols_reset(@mutable syms, 0, 0);
+    let rp: |resolved|::ResolvedProgram = match pp.ok {
+        true -> |res_s|::resolve_program_names(src, pp, prog, 0, 0, @syms),
+        _ -> |resolved|::resolved_program_init(pp)
+    };
+    mutable tys: |pir|::BodyTypes;
+    |pir|::body_types_reset(@mutable tys, 0);
+    let tp: |typed|::TypedProgram = match rp.ok {
+        true -> |tdecls|::check_types(src, ts, @rp, prog, @tys, false),
+        _ -> |typed|::typed_program_init(rp)
+    };
+    tp.ok && prog.ok
+}
+
+public machine scan_file_in_pkg(
+    src: @[u8],
+    pkg_id: u16,
+    is_gen: u8,
+    path_start: u64,
+    path_len: u64,
+    src_start: u64,
+    src_len: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena
+) -> bool terminates? {
+    let old_imp: u64 = prog.import_count;
+    let old_decl: u64 = prog.decl_count;
+    transition old_imp < |arena|::MAX_IMPORTS && old_decl < |arena|::MAX_DECLS {
+        true -> run_scan(src, pkg_id, is_gen, path_start, path_len, src_start, src_len, old_imp, old_decl, ts, prog),
+        _ -> |arena|::fail_program(prog, src_start)
+    }
+
+    machine run_scan(
+        src: @[u8],
+        pkg_id: u16,
+        is_gen: u8,
+        path_start: u64,
+        path_len: u64,
+        src_start: u64,
+        src_len: u64,
+        old_imp: u64,
+        old_decl: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool
+    requires old_imp < |arena|::MAX_IMPORTS, old_decl < |arena|::MAX_DECLS terminates? {
+        let scanned: bool = |pdecls|::scan_file_in_pkg(
+            src, pkg_id, is_gen, path_start, path_len, src_start, src_len, ts, prog
+        );
+        let pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_STACK, 512, 1024, 0);
+        let th: |ts_rep|::TokenStreamHandoff = |ts_rep|::token_handoff_init(|pir|::file_id_of(1), src.length);
+        mutable pp: |parsed|::ParsedProgram = |parsed|::parsed_program_from_arena(prog, pv, th);
+        pp.ok = scanned && prog.ok;
+        mutable syms: |pir|::BodySymbols;
+        |pir|::body_symbols_reset(@mutable syms, 0, 0);
+        let rp: |resolved|::ResolvedProgram = match pp.ok {
+            true -> |res_s|::resolve_program_names(src, pp, prog, old_imp, old_decl, @syms),
+            _ -> |resolved|::resolved_program_init(pp)
+        };
+        mutable tys: |pir|::BodyTypes;
+        |pir|::body_types_reset(@mutable tys, 0);
+        let tp: |typed|::TypedProgram = match rp.ok {
+            true -> |tdecls|::check_types(src, ts, @rp, prog, @tys, false),
+            _ -> |typed|::typed_program_init(rp)
+        };
+        match !(rp.ok && tp.ok) {
+            true -> { prog.ok = false; },
+            _ -> {}
+        };
+        rp.ok && tp.ok && prog.ok
+    }
+}
+
+public machine scan_file_append(
+    src: @[u8],
+    path_start: u64,
+    path_len: u64,
+    src_start: u64,
+    src_len: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena
+) -> bool terminates? {
+    scan_file_in_pkg(src, |arena|::PKG_ROOT, 0, path_start, path_len, src_start, src_len, ts, prog)
+}
+
+public machine scan_generated_file_append(
+    src: @[u8],
+    pkg_id: u16,
+    path_start: u64,
+    path_len: u64,
+    src_start: u64,
+    src_len: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena
+) -> bool terminates? {
+    scan_file_in_pkg(src, pkg_id, 1, path_start, path_len, src_start, src_len, ts, prog)
+}
+
+public machine scan_file(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena
+) -> bool terminates? {
+    |arena|::reset_program(prog);
+    scan_file_append(src, 0, 0, 0, src.length, ts, prog)
+}
+
+public machine finish_stream_file_batch_ex(
+    src: @[u8],
+    fid: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    do_term: bool
+) -> bool terminates? {
+    let ok_decls: bool = |pdecls|::finish_stream_file_batch_decls(fid, prog);
+    let pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_STACK, 512, 1024, 0);
+    let f32: u32 = match fid <= 4294967295u64 { true -> fid as u32, _ -> 4294967295u32 };
+    let th: |ts_rep|::TokenStreamHandoff = |ts_rep|::token_handoff_init(|pir|::file_id_of(f32), src.length);
+    mutable pp: |parsed|::ParsedProgram = |parsed|::parsed_program_from_arena(prog, pv, th);
+    pp.ok = ok_decls && prog.ok;
+    mutable syms: |pir|::BodySymbols;
+    |pir|::body_symbols_reset(@mutable syms, 0, 0);
+    let rp: |resolved|::ResolvedProgram = match pp.ok {
+        true -> |res_s|::resolve_program_names(src, pp, prog, 0, 0, @syms),
+        _ -> |resolved|::resolved_program_init(pp)
+    };
+    mutable tys: |pir|::BodyTypes;
+    |pir|::body_types_reset(@mutable tys, 0);
+    let tp: |typed|::TypedProgram = match rp.ok {
+        true -> |tdecls|::check_batch_types(src, ts, @rp, prog, @tys, do_term),
+        _ -> |typed|::typed_program_init(rp)
+    };
+    tp.ok && prog.ok
+}
+
+public machine finish_stream_file_batch(
+    src: @[u8],
+    fid: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena
+) -> bool terminates? {
+    finish_stream_file_batch_ex(src, fid, ts, prog, true)
+}
+
+public machine recheck_opt_ir(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> u8 terminates? {
+    let ok: bool = |ccfg|::check_machine(prog, ir, cs);
+    transition ok {
+        true -> |cst|::CHK_OK,
+        _ -> {
+            cs.ok = false;
+            cs.err_kind = |cst|::CHK_OPT_DEFECT;
+            |cst|::CHK_OPT_DEFECT
+        }
+    }
+}
+
+public machine run_psi_opt_pipeline(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    req_mask: u32,
+    disable_opt: bool
+) -> |cpsi|::PsiOptStats terminates? {
+    let v_err: u8 = |cpsi|::validate_opt_mask(req_mask);
+    transition v_err != |cst|::CHK_OK {
+        true -> fail_stats(v_err),
+        _ -> check_and_run(prog, ir, cs, req_mask, disable_opt)
+    }
+
+    machine fail_stats(code: u8) -> |cpsi|::PsiOptStats terminates? {
+        mutable st: |cpsi|::PsiOptStats = |cpsi|::empty_opt_stats();
+        st.ok = false;
+        st.err_code = code;
+        st
+    }
+
+    machine check_and_run(
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        req_mask: u32,
+        disable_opt: bool
+    ) -> |cpsi|::PsiOptStats terminates? {
+        let chk_ok: bool = |ccfg|::check_machine(prog, ir, cs);
+        transition chk_ok {
+            true -> run_passes(prog, ir, cs, req_mask, disable_opt),
+            _ -> fail_stats(match cs.err_kind != 0 { true -> cs.err_kind, _ -> |cst|::CHK_BAD_IR })
+        }
+    }
+
+    machine run_passes(
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        req_mask: u32,
+        disable_opt: bool
+    ) -> |cpsi|::PsiOptStats terminates? {
+        mutable st: |cpsi|::PsiOptStats = |popt|::run_psi_opt_passes_flag(prog, ir, cs, req_mask, disable_opt);
+        let need_recheck: bool = st.ok && !disable_opt && |popt|::psi_opt_needs_recheck(@st);
+        match need_recheck {
+            true -> {
+                let rc: u8 = recheck_opt_ir(prog, ir, cs);
+                match rc != |cst|::CHK_OK {
+                    true -> { st.ok = false; st.err_code = rc; },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+        st
+    }
+}
+
+// Unified 03_check driver flow:
+//   03_check/00 (sole soundness verdict)
+//   -> 03_check/01 (optional X->X psi_opt, bypassed when disable_mask disables all)
+//   -> 03_check/00 self-check (CHK_OPT_DEFECT on any post-opt defect)
+//   -> 03_check/02 (checked-body publication seal)
+public machine check_opt_and_publish_ir(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    req_mask: u32,
+    disable_mask: u64
+) -> |cpsi|::PsiOptStats terminates? {
+    let v_err: u8 = |cpsi|::validate_opt_mask(req_mask);
+    transition v_err != |cst|::CHK_OK {
+        true -> fail_st(v_err),
+        _ -> check_unopt(prog, ir, cs, req_mask, disable_mask)
+    }
+
+    machine fail_st(code: u8) -> |cpsi|::PsiOptStats terminates? {
+        mutable st: |cpsi|::PsiOptStats = |cpsi|::empty_opt_stats();
+        st.ok = false;
+        st.err_code = code;
+        st
+    }
+
+    machine check_unopt(
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        req_mask: u32,
+        disable_mask: u64
+    ) -> |cpsi|::PsiOptStats terminates? {
+        transition |ccfg|::check_machine(prog, ir, cs) {
+            true -> run_opt(prog, ir, cs, req_mask, disable_mask),
+            _ -> fail_st(match cs.err_kind != 0 { true -> cs.err_kind, _ -> |cst|::CHK_BAD_IR })
+        }
+    }
+
+    machine run_opt(
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        req_mask: u32,
+        disable_mask: u64
+    ) -> |cpsi|::PsiOptStats terminates? {
+        let st: |cpsi|::PsiOptStats = |popt|::run_psi_opt_passes(prog, ir, cs, req_mask, disable_mask);
+        transition !st.ok {
+            true -> st,
+            _ -> recheck_and_publish(prog, ir, cs, st)
+        }
+    }
+
+    machine recheck_and_publish(
+        prog: @mutable |arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        st: |cpsi|::PsiOptStats
+    ) -> |cpsi|::PsiOptStats terminates? {
+        let rc: u8 = match |popt|::psi_opt_needs_recheck(@st) {
+            true -> recheck_opt_ir(prog, ir, cs),
+            _ -> |cst|::CHK_OK
+        };
+        let pub_ok: bool = match rc == |cst|::CHK_OK {
+            true -> |pub|::publish_checked_body(prog, ir, cs).ok,
+            _ -> false
+        };
+        let final_rc: u8 = match rc != |cst|::CHK_OK {
+            true -> rc,
+            _ -> match pub_ok {
+                true -> |cst|::CHK_OK,
+                _ -> |cst|::CHK_OPT_DEFECT
+            }
+        };
+        |cpsi|::PsiOptStats {
+            ok: final_rc == |cst|::CHK_OK,
+            err_code: final_rc,
+            rolled_back: st.rolled_back,
+            passes_run: st.passes_run,
+            cfg_cleaned: st.cfg_cleaned,
+            sccp_folded: st.sccp_folded,
+            copies_propagated: st.copies_propagated,
+            gvn_eliminated: st.gvn_eliminated,
+            dead_eliminated: st.dead_eliminated,
+            proofs_elided: st.proofs_elided,
+            preopt_slot: st.preopt_slot
+        }
+    }
+}
 
 public machine check_source(
     src: @[u8],
@@ -20,7 +346,7 @@ public machine check_source(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    |index|::scan_file(src, ts, prog) && check_program(src, false, ts, prog, ir, cs)
+    scan_and_analyze_source(src, ts, prog) && check_program(src, false, ts, prog, ir, cs)
 }
 
 public machine check_source_with_stats(
@@ -33,8 +359,8 @@ public machine check_source_with_stats(
     stats: @mutable |pir|::PipelineStats
 ) -> bool terminates? {
     stats.source_bytes = |pir|::sat_add_u64(stats.source_bytes, src.length);
-    stats.opt_bypassed = disable_opt;
-    let scanned: bool = |index|::scan_file(src, ts, prog);
+    stats.opt_bypassed = stats.opt_bypassed || disable_opt;
+    let scanned: bool = scan_and_analyze_source(src, ts, prog);
     match scanned {
         true -> {
             stats.files_count = match prog.file_count <= 4294967295u64 { true -> prog.file_count as u32, _ -> 4294967295u32 };
@@ -67,7 +393,7 @@ public machine check_loaded_program_with_stats(
     stats.source_bytes = |pir|::sat_add_u64(stats.source_bytes, src.length);
     stats.files_count = match prog.file_count <= 4294967295u64 { true -> prog.file_count as u32, _ -> 4294967295u32 };
     stats.decls_count = match prog.decl_count <= 4294967295u64 { true -> prog.decl_count as u32, _ -> 4294967295u32 };
-    stats.opt_bypassed = disable_opt;
+    stats.opt_bypassed = stats.opt_bypassed || disable_opt;
     check_program_with_stats(src, true, ts, prog, ir, cs, disable_opt, stats)
 }
 
@@ -81,21 +407,27 @@ machine check_program_with_stats(
     disable_opt: bool,
     stats: @mutable |pir|::PipelineStats
 ) -> bool terminates? {
-    mutable mt: |mono|::MonoTable;
-    |mono|::reset_mono(@mutable mt);
-    transition prog.has_atomic_types {
-        true -> {
-            let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, ir, cs);
-            ok && |chk|::verify_program_termination(prog, cs)
-        },
-        _ -> walk(src, project, ts, prog, @mutable mt, 1, ir, cs, disable_opt, stats)
-    }
+    stats.opt_bypassed = stats.opt_bypassed || disable_opt;
+    mutable mt: |prep|::MonoTable;
+    |prep|::reset_mono(@mutable mt);
+    let ok_pp: bool = !prog.has_atomic_types
+        || private_progress_mono(src, 0, 0, 0, project, ts, prog, @mutable mt, ir, cs);
+    prog.private_progress_checked = prog.has_atomic_types && ok_pp;
+    mutable def_prov: |arena|::ProviderTable;
+    |arena|::reset_providers(@mutable def_prov, 1);
+    mutable manifest: |ppsi|::PsiArtifactManifest;
+    |pub|::publish_manifest_begin(@mutable manifest, |pir|::decl_id_none(), 0);
+    let ok: bool = ok_pp && walk(src, project, ts, prog, @mutable mt, @def_prov, @mutable manifest, 1, ir, cs, disable_opt, stats);
+    prog.private_progress_checked = false;
+    ok
     machine walk(
         src: @[u8],
         project: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |prep|::MonoTable,
+        def_prov: @|arena|::ProviderTable,
+        manifest: @mutable |ppsi|::PsiArtifactManifest,
         did: u64,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
@@ -103,8 +435,8 @@ machine check_program_with_stats(
         stats: @mutable |pir|::PipelineStats
     ) -> bool terminates? {
         transition did <= prog.decl_count && did < 512 {
-            true -> step(src, project, ts, prog, mt, did, ir, cs, disable_opt, stats),
-            _ -> |chk|::verify_program_termination(prog, cs)
+            true -> step(src, project, ts, prog, mt, def_prov, manifest, did, ir, cs, disable_opt, stats),
+            _ -> finish(prog, manifest, cs)
         }
     }
     machine step(
@@ -112,7 +444,9 @@ machine check_program_with_stats(
         project: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |prep|::MonoTable,
+        def_prov: @|arena|::ProviderTable,
+        manifest: @mutable |ppsi|::PsiArtifactManifest,
         did: u64,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
@@ -120,12 +454,35 @@ machine check_program_with_stats(
         stats: @mutable |pir|::PipelineStats
     ) -> bool
     requires did < 512 terminates? {
-        let ok: bool = !selects_body(prog, did, project)
+        let selected: bool = selects_body(prog, did, project);
+        let ok_body: bool = !selected
             || check_body_with_stats(src, prog, mt, did, ts, ir, cs, disable_opt, stats);
+        let ok: bool = match ok_body && selected {
+            true -> admit_body(def_prov, manifest, ir, cs),
+            _ -> ok_body
+        };
         transition ok {
-            true -> walk(src, project, ts, prog, mt, did + 1, ir, cs, disable_opt, stats),
+            true -> walk(src, project, ts, prog, mt, def_prov, manifest, did + 1, ir, cs, disable_opt, stats),
             _ -> false
         }
+    }
+    machine admit_body(
+        def_prov: @|arena|::ProviderTable,
+        manifest: @mutable |ppsi|::PsiArtifactManifest,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState
+    ) -> bool terminates? {
+        let lp: |lpsi|::LoweredPsi = |lpsi|::lowered_psi_from_flat_ir(ir, def_prov, |pir|::spec_id_none());
+        let cp: |cpsi|::CheckedPsi = |cpsi|::checked_psi_from_state(lp, cs);
+        |pub|::publish_admit_checked_body(manifest, @cp, ir)
+    }
+    machine finish(
+        prog: @mutable |arena|::ProgramArena,
+        manifest: @|ppsi|::PsiArtifactManifest,
+        cs: @mutable |cst|::CheckState
+    ) -> bool terminates? {
+        let _abi_h: u64 = |pub|::publish_compute_abi_hash(manifest);
+        |ccfg|::verify_program_termination(prog, cs)
     }
 }
 
@@ -137,168 +494,212 @@ machine check_program(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    mutable mt: |mono|::MonoTable;
-    |mono|::reset_mono(@mutable mt);
-    transition prog.has_atomic_types {
-        true -> {
-            let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, ir, cs);
-            ok && |chk|::verify_program_termination(prog, cs)
-        },
-        _ -> walk(src, project, ts, prog, @mutable mt, 1, ir, cs)
-    }
-    machine walk(
-        src: @[u8],
-        project: bool,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
-        did: u64,
-        ir: @mutable |fir|::FlatIR,
-        cs: @mutable |cst|::CheckState
-    ) -> bool terminates? {
-        transition did <= prog.decl_count && did < 512 {
-            true -> step(src, project, ts, prog, mt, did, ir, cs),
-            _ -> |chk|::verify_program_termination(prog, cs)
-        }
-    }
-    machine step(
-        src: @[u8],
-        project: bool,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
-        did: u64,
-        ir: @mutable |fir|::FlatIR,
-        cs: @mutable |cst|::CheckState
-    ) -> bool
-    requires did < 512 terminates? {
-        let ok: bool = !selects_body(prog, did, project)
-            || check_body(src, prog, mt, did, ts, ir, cs);
-        transition ok {
-            true -> walk(src, project, ts, prog, mt, did + 1, ir, cs),
-            _ -> false
-        }
-    }
+    mutable stats: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    check_program_with_stats(src, project, ts, prog, ir, cs, false, @mutable stats)
 }
 
-public machine recheck_opt_ir(
+public machine pipeline_stats_record_fe_timings(
+    stats: @mutable |pir|::PipelineStats,
+    lower_us: u64,
+    check_us: u64,
+    psi_opt_us: u64
+) terminates? {
+    stats.lower_us = |pir|::sat_add_u64(stats.lower_us, lower_us);
+    stats.check_us = |pir|::sat_add_u64(stats.check_us, check_us);
+    stats.psi_opt_us = |pir|::sat_add_u64(stats.psi_opt_us, psi_opt_us);
+}
+
+// Canonical stage 1+2 (01_analyze/01 -> 02_lower/00): prepare monomorphization substitution and lower `did` under `prov`.
+public machine compile_body_lower_prov(
+    src: @[u8],
     prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |prep|::MonoTable,
+    prov: @|arena|::ProviderTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+requires did < 512 terminates? {
+    let mid: u64 = prog.decls[did].mono_id as u64;
+    let sub: |prep|::TypeSubst = match mid > 0 {
+        true -> |prep|::load_subst(mt, mid),
+        _ -> |prep|::empty_subst()
+    };
+    |ldrv|::lower_machine_mono_prov(src, prog, mt, prov, did, @sub, 0, ts, ir)
+}
+
+// Canonical stage 3 (03_check/00): unoptimized Lowered-Form check under `prov`.
+public machine compile_body_check_unopt_prov(
+    prog: @mutable |arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
     ir: @|fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) -> u8 terminates? {
-    transition |chk|::check_machine(prog, ir, cs) {
-        true -> |cst|::CHK_OK,
-        _ -> |cst|::CHK_OPT_DEFECT
+) -> bool terminates? {
+    let lp: |lpsi|::LoweredPsi = |lpsi|::lowered_psi_from_flat_ir(ir, prov, |pir|::spec_id_none());
+    let cp: |cpsi|::CheckedPsi = |ccfg|::check_lowered_psi_prov(prog, prov, lp, ir, cs);
+    cp.ok
+}
+
+// Canonical stage 4+5 (03_check/01 -> 03_check/00 recheck): snapshot pre-opt summary,
+// run enabled Psi optimization passes, recheck optimized IR under `prov`, preserve
+// pre-optimization reaches, and record stats.
+public machine compile_body_opt_recheck_prov(
+    prog: @mutable |arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    did: u64,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    opt_mask: u32,
+    disable_opt_mask: u64,
+    disable_opt: bool,
+    stats: @mutable |pir|::PipelineStats
+) -> bool
+requires did < 512 terminates? {
+    let v_err: u8 = |cpsi|::validate_opt_mask(opt_mask);
+    transition v_err != |cst|::CHK_OK {
+        true -> {
+            cs.ok = false;
+            cs.err_kind = v_err;
+            |pir|::pipeline_stats_record_ir(stats, ir.block_count, ir.inst_count, false, false);
+            false
+        },
+        _ -> run_opt_stage(prog, prov, did, ir, cs, opt_mask, disable_opt_mask, disable_opt, stats)
+    }
+
+    machine run_opt_stage(
+        prog: @mutable |arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
+        did: u64,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        opt_mask: u32,
+        disable_opt_mask: u64,
+        disable_opt: bool,
+        stats: @mutable |pir|::PipelineStats
+    ) -> bool
+    requires did < 512 terminates? {
+        let eff_mask: u32 = match disable_opt {
+            true -> 0u32,
+            _ -> |cpsi|::psi_opt_effective_mask(opt_mask, disable_opt_mask)
+        };
+        let opt_bypass: bool = disable_opt || eff_mask == 0;
+        match opt_bypass {
+            true -> { stats.opt_bypassed = true; },
+            _ -> {}
+        };
+        let lp: |lpsi|::LoweredPsi = |lpsi|::lowered_psi_from_flat_ir(ir, prov, |pir|::spec_id_none());
+        let cp: |cpsi|::CheckedPsi = |cpsi|::checked_psi_from_state(lp, cs);
+        let cp_opt: |cpsi|::CheckedPsi = |popt|::run_psi_opt_checked(prog, cp, ir, cs, opt_mask, disable_opt_mask, disable_opt);
+        let cp_re: |cpsi|::CheckedPsi = |ccfg|::recheck_checked_psi_prov(
+            prog, prov, cp_opt, cp_opt.opt_stats, cp_opt.preopt_slot, opt_bypass, ir, cs
+        );
+        let ran_opt: bool = cp_re.ok && !opt_bypass && cp_re.opt_stats.passes_run != 0;
+        |pir|::pipeline_stats_record_ir(stats, ir.block_count, ir.inst_count, cp_re.ok, ran_opt);
+        cp_re.ok
     }
 }
 
-// Unified 03_check driver flow:
-//   03_check/00 (sole soundness verdict)
-//   -> 03_check/01 (optional X->X psi_opt, bypassed when disable_mask disables all)
-//   -> 03_check/00 self-check (CHK_OPT_DEFECT on any post-opt defect)
-//   -> 03_check/02 (checked-body publication seal)
-public machine check_opt_and_publish_ir(
+public machine compile_body_opt_recheck_prov_nostats(
     prog: @mutable |arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    did: u64,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    req_mask: u32,
-    disable_mask: u64
-) -> |popt|::PsiOptStats terminates? {
-    let v_err: u8 = |popt|::validate_opt_mask(req_mask);
-    transition v_err != |cst|::CHK_OK {
-        true -> fail_st(v_err),
-        _ -> check_unopt(prog, ir, cs, req_mask, disable_mask)
-    }
+    opt_mask: u32,
+    disable_opt_mask: u64,
+    disable_opt: bool
+) -> bool
+requires did < 512 terminates? {
+    mutable stats: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    compile_body_opt_recheck_prov(prog, prov, did, ir, cs, opt_mask, disable_opt_mask, disable_opt, @mutable stats)
+}
 
-    machine fail_st(code: u8) -> |popt|::PsiOptStats terminates? {
-        mutable st: |popt|::PsiOptStats = |popt|::empty_opt_stats();
-        st.ok = false;
-        st.err_code = code;
-        st
+// Canonical single-body pipeline under explicit `ProviderTable`:
+// `prepare_mono -> lower -> check_unopt -> [if opt_mask != 0 && !disable_opt: psi_opt -> recheck_opt]`.
+public machine compile_body_canonical_prov(
+    src: @[u8],
+    prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |prep|::MonoTable,
+    prov: @|arena|::ProviderTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    opt_mask: u32,
+    disable_opt_mask: u64,
+    disable_opt: bool,
+    stats: @mutable |pir|::PipelineStats
+) -> bool
+requires did < 512 terminates? {
+    match disable_opt || opt_mask == 0 {
+        true -> { stats.opt_bypassed = true; },
+        _ -> {}
+    };
+    let lowered: bool = compile_body_lower_prov(src, prog, mt, prov, did, ts, ir);
+    transition lowered {
+        true -> check_and_opt(prog, prov, did, ir, cs, opt_mask, disable_opt_mask, disable_opt, stats),
+        _ -> false
     }
-
-    machine check_unopt(
+    machine check_and_opt(
         prog: @mutable |arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
+        did: u64,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        req_mask: u32,
-        disable_mask: u64
-    ) -> |popt|::PsiOptStats terminates? {
-        transition |chk|::check_machine(prog, ir, cs) {
-            true -> run_opt(prog, ir, cs, req_mask, disable_mask),
-            _ -> fail_st(cs.err_kind)
-        }
-    }
-
-    machine run_opt(
-        prog: @mutable |arena|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
-        cs: @mutable |cst|::CheckState,
-        req_mask: u32,
-        disable_mask: u64
-    ) -> |popt|::PsiOptStats terminates? {
-        let st: |popt|::PsiOptStats = |popt|::optimize_checked_ir(prog, ir, cs, req_mask, disable_mask);
-        transition !st.ok {
-            true -> st,
-            _ -> recheck_and_publish(prog, ir, cs, st)
-        }
-    }
-
-    machine recheck_and_publish(
-        prog: @mutable |arena|::ProgramArena,
-        ir: @|fir|::FlatIR,
-        cs: @mutable |cst|::CheckState,
-        st: |popt|::PsiOptStats
-    ) -> |popt|::PsiOptStats terminates? {
-        let rc: u8 = match |popt|::opt_stats_needs_recheck(st) {
-            true -> recheck_opt_ir(prog, ir, cs),
-            _ -> |cst|::CHK_OK
-        };
-        let pub_ok: bool = match rc == |cst|::CHK_OK {
-            true -> |pub_psi|::publish_checked_body(prog, ir, cs).ok,
-            _ -> false
-        };
-        let final_rc: u8 = match rc != |cst|::CHK_OK {
-            true -> rc,
-            _ -> match pub_ok {
-                true -> |cst|::CHK_OK,
-                _ -> |cst|::CHK_OPT_DEFECT
+        opt_mask: u32,
+        disable_opt_mask: u64,
+        disable_opt: bool,
+        stats: @mutable |pir|::PipelineStats
+    ) -> bool
+    requires did < 512 terminates? {
+        let ok_unopt: bool = compile_body_check_unopt_prov(prog, prov, ir, cs);
+        transition ok_unopt {
+            true -> compile_body_opt_recheck_prov(prog, prov, did, ir, cs, opt_mask, disable_opt_mask, disable_opt, stats),
+            _ -> {
+                |pir|::pipeline_stats_record_ir(stats, ir.block_count, ir.inst_count, false, false);
+                false
             }
-        };
-        |popt|::PsiOptStats {
-            ok: final_rc == |cst|::CHK_OK,
-            err_code: final_rc,
-            rolled_back: st.rolled_back,
-            passes_run: st.passes_run,
-            cfg_cleaned: st.cfg_cleaned,
-            sccp_folded: st.sccp_folded,
-            copies_propagated: st.copies_propagated,
-            gvn_eliminated: st.gvn_eliminated,
-            dead_eliminated: st.dead_eliminated,
-            proofs_elided: st.proofs_elided,
-            preopt_slot: st.preopt_slot
         }
     }
+}
+
+// Canonical single-body pipeline with default `ProviderTable`.
+public machine compile_body_canonical(
+    src: @[u8],
+    prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |prep|::MonoTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    opt_mask: u32,
+    disable_opt: bool,
+    stats: @mutable |pir|::PipelineStats
+) -> bool
+requires did < 512 terminates? {
+    mutable prov: |arena|::ProviderTable;
+    |arena|::reset_providers(@mutable prov, 1);
+    compile_body_canonical_prov(src, prog, mt, @prov, did, ts, ir, cs, opt_mask, 0, disable_opt, stats)
 }
 
 public machine check_body(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
-    mt: @mutable |mono|::MonoTable,
+    mt: @mutable |prep|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool
 requires did < 512 terminates? {
-    lower_decl_with_mono(src, prog, mt, did, ts, ir)
-        && check_opt_and_publish_ir(prog, ir, cs, |popt|::OPT_ALL_CORE, |popt|::OPT_ALL_MASK).ok
+    mutable stats: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    compile_body_canonical(src, prog, mt, did, ts, ir, cs, |cpsi|::OPT_ALL_CORE, false, @mutable stats)
 }
 
 public machine check_body_with_stats(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
-    mt: @mutable |mono|::MonoTable,
+    mt: @mutable |prep|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
     ir: @mutable |fir|::FlatIR,
@@ -307,32 +708,13 @@ public machine check_body_with_stats(
     stats: @mutable |pir|::PipelineStats
 ) -> bool
 requires did < 512 terminates? {
-    let lowered: bool = lower_decl_with_mono(src, prog, mt, did, ts, ir);
-    transition lowered {
-        true -> run_check_and_opt(prog, ir, cs, disable_opt, stats),
-        _ -> false
-    }
-    machine run_check_and_opt(
-        prog: @mutable |arena|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
-        cs: @mutable |cst|::CheckState,
-        disable_opt: bool,
-        stats: @mutable |pir|::PipelineStats
-    ) -> bool terminates? {
-        let dmask: u64 = match disable_opt { true -> |popt|::OPT_ALL_MASK, _ -> 0 };
-        let opt_st: |popt|::PsiOptStats = check_opt_and_publish_ir(
-            prog, ir, cs, |popt|::OPT_ALL_CORE, dmask
-        );
-        let ran_opt: bool = opt_st.ok && !disable_opt && opt_st.passes_run != 0;
-        |pir|::pipeline_stats_record_ir(stats, ir.block_count, ir.inst_count, opt_st.ok, ran_opt);
-        opt_st.ok
-    }
+    compile_body_canonical(src, prog, mt, did, ts, ir, cs, |cpsi|::OPT_ALL_CORE, disable_opt, stats)
 }
 
 public machine optimize_body(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
-    mt: @mutable |mono|::MonoTable,
+    mt: @mutable |prep|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
     ir: @mutable |fir|::FlatIR,
@@ -340,73 +722,26 @@ public machine optimize_body(
     disable_opt: bool
 ) -> bool
 requires did < 512 terminates? {
-    let dmask: u64 = match disable_opt { true -> |popt|::OPT_ALL_MASK, _ -> 0 };
-    lower_decl_with_mono(src, prog, mt, did, ts, ir)
-        && check_opt_and_publish_ir(prog, ir, cs, |popt|::OPT_ALL_CORE, dmask).ok
+    mutable stats: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    compile_body_canonical(src, prog, mt, did, ts, ir, cs, |cpsi|::OPT_ALL_CORE, disable_opt, @mutable stats)
 }
 
 machine lower_decl_with_mono(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
-    mt: @mutable |mono|::MonoTable,
+    mt: @mutable |prep|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
     ir: @mutable |fir|::FlatIR
 ) -> bool
 requires did < 512 terminates? {
-    let mid: u64 = prog.decls[did].mono_id;
-    let sub: |mono|::TypeSubst = match mid > 0 {
-        true -> |mono|::load_subst(mt, mid),
-        _ -> |mono|::empty_subst()
-    };
-    |lower|::lower_machine_mono(src, prog, mt, did, @sub, 0, ts, ir)
+    mutable prov: |arena|::ProviderTable;
+    |arena|::reset_providers(@mutable prov, 1);
+    compile_body_lower_prov(src, prog, mt, @prov, did, ts, ir)
 }
 
 public machine is_main_decl_name(src: @[u8], s: u64, l: u64) -> bool terminates? {
-    let want: [u8; 4] = "main";
-    |index|::span_eq_lit(src, s, l, @want[..])
-}
-
-machine is_entry_start_decl_name(src: @[u8], s: u64, l: u64) -> bool terminates? {
-    let want: [u8; 11] = "entry_start";
-    |index|::span_eq_lit(src, s, l, @want[..])
-}
-
-machine decl_is_user_pkg(prog: @|arena|::ProgramArena, d: |arena|::Decl) -> bool terminates? {
-    transition d.file_id > 0 && d.file_id < 64 {
-        true -> (prog.mods.file_pkg_id[d.file_id] != |arena|::PKG_OMEGA),
-        _ -> true
-    }
-}
-
-machine decl_has_mono_gparam(prog: @|arena|::ProgramArena, did: u64) -> bool
-requires did < 512 terminates? {
-    let d: |arena|::Decl = prog.decls[did];
-    walk(prog, d.first_gparam, d.gparam_count, 0)
-    machine walk(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64) -> bool terminates? {
-        transition k < gc && fg > 0 && fg < 256 && k < 32 && fg + k < 256 {
-            true -> step(prog, fg, gc, k),
-            _ -> false
-        }
-    }
-    machine step(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64) -> bool
-    requires fg < 256, k < 32, fg + k < 256 terminates? {
-        transition prog.gparams[fg + k].kind != |arena|::GPARAM_LIFETIME {
-            true -> true,
-            _ -> walk(prog, fg, gc, k + 1)
-        }
-    }
-}
-
-machine decl_is_generic_tpl(prog: @|arena|::ProgramArena, did: u64) -> bool
-requires did < 512 terminates? {
-    let d: |arena|::Decl = prog.decls[did];
-    let self_gen: bool = d.gparam_count > 0 && d.mono_origin_decl == 0
-        && decl_has_mono_gparam(prog, did);
-    let par: u64 = d.parent_decl;
-    let par_gen: bool = par > 0 && par < 512 && prog.decls[par].gparam_count > 0
-        && prog.decls[par].mono_origin_decl == 0 && decl_has_mono_gparam(prog, par);
-    self_gen || par_gen
+    |parsed|::is_main_decl_name(src, s, l)
 }
 
 public machine decl_matches_entry(
@@ -416,20 +751,13 @@ public machine decl_matches_entry(
     entry_name_s: u64,
     entry_name_l: u64
 ) -> bool terminates? {
-    let fid_ok: bool = entry_fid == 0 || d.file_id == entry_fid;
-    transition fid_ok {
-        true -> match entry_name_l > 0 {
-            true -> |index|::spans_eq(src, d.name_start, d.name_len, entry_name_s, entry_name_l),
-            _ -> is_entry_start_decl_name(src, d.name_start, d.name_len)
-                || is_main_decl_name(src, d.name_start, d.name_len)
-        },
-        _ -> false
-    }
+    let ef32: u32 = match entry_fid <= 4294967295u64 { true -> entry_fid as u32, _ -> 4294967295u32 };
+    |parsed|::decl_matches_entry(src, d, |pir|::file_id_of(ef32), entry_name_s, entry_name_l)
 }
 
 // A retry may depend on a field initialized or released by the caller. Verify
 // all reachable steps from the selected entry before publishing that product.
-machine private_progress(
+machine private_progress_mono(
     src: @[u8],
     efid: u64,
     ens: u64,
@@ -437,13 +765,12 @@ machine private_progress(
     project: bool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |prep|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    mutable bodies: |progress|::Bodies;
-    mutable mt: |mono|::MonoTable;
-    |mono|::reset_mono(@mutable mt);
-    walk(src, efid, ens, enl, project, ts, prog, ir, cs, @mutable bodies, @mutable mt, 1, 0)
+    mutable bodies: |bprog|::Bodies;
+    walk(src, efid, ens, enl, project, ts, prog, ir, cs, @mutable bodies, mt, 1, 0)
     machine walk(
         src: @[u8],
         efid: u64,
@@ -454,14 +781,14 @@ machine private_progress(
         prog: @mutable |arena|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        b: @mutable |progress|::Bodies,
-        mt: @mutable |mono|::MonoTable,
+        b: @mutable |bprog|::Bodies,
+        mt: @mutable |prep|::MonoTable,
         did: u64,
         root: u64
     ) -> bool terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> one(src, efid, ens, enl, project, ts, prog, ir, cs, b, mt, did, root),
-            _ -> |chk|::check_closed_progress(prog, b, root, cs)
+            _ -> |ccfg|::check_closed_progress(prog, b, root, cs)
         }
     }
     machine one(
@@ -474,8 +801,8 @@ machine private_progress(
         prog: @mutable |arena|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        b: @mutable |progress|::Bodies,
-        mt: @mutable |mono|::MonoTable,
+        b: @mutable |bprog|::Bodies,
+        mt: @mutable |prep|::MonoTable,
         did: u64,
         root: u64
     ) -> bool
@@ -488,12 +815,28 @@ machine private_progress(
         };
         let next_root: u64 = match { !entry -> root, root == 0 -> did, _ -> 512 };
         let valid: bool = !body || (lower_decl_with_mono(src, prog, mt, did, ts, ir)
-            && |chk|::check_and_retain_machine(prog, ir, b, cs));
+            && |ccfg|::check_and_retain_machine(prog, ir, b, cs));
         transition valid {
             true -> walk(src, efid, ens, enl, project, ts, prog, ir, cs, b, mt, did + 1, next_root),
             _ -> false
         }
     }
+}
+
+machine private_progress(
+    src: @[u8],
+    efid: u64,
+    ens: u64,
+    enl: u64,
+    project: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    mutable mt: |prep|::MonoTable;
+    |prep|::reset_mono(@mutable mt);
+    private_progress_mono(src, efid, ens, enl, project, ts, prog, @mutable mt, ir, cs)
 }
 
 public machine prepare_private_progress(
@@ -515,9 +858,72 @@ public machine prepare_private_progress(
 
 public machine selects_body(prog: @|arena|::ProgramArena, did: u64, project: bool) -> bool
 requires did < 512 terminates? {
-    let d: |arena|::Decl = prog.decls[did];
-    d.kind == |arena|::DECL_MACHINE
-        && (d.flags & |arena|::FLAG_HAS_BODY) != 0
-        && !decl_is_generic_tpl(prog, did)
-        && (!project || decl_is_user_pkg(prog, d))
+    |parsed|::selects_body(prog, |pir|::decl_id_of(did as u32), project)
+}
+
+public machine sync_arena_to_program_view(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    pv: @mutable |slab|::ProgramView,
+    decl_kinds: @mutable [u8],
+    decl_hashes: @mutable [u64],
+    buckets: @mutable [u32]
+) -> bool terminates? {
+    walk_sync(src, prog, pv, decl_kinds, decl_hashes, buckets, 1)
+    machine walk_sync(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        pv: @mutable |slab|::ProgramView,
+        decl_kinds: @mutable [u8],
+        decl_hashes: @mutable [u64],
+        buckets: @mutable [u32],
+        did: u64
+    ) -> bool terminates? {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> step_sync(src, prog, pv, decl_kinds, decl_hashes, buckets, did),
+            _ -> pv.ok
+        }
+    }
+    machine step_sync(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        pv: @mutable |slab|::ProgramView,
+        decl_kinds: @mutable [u8],
+        decl_hashes: @mutable [u64],
+        buckets: @mutable [u32],
+        did: u64
+    ) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let nh: u64 = |arena|::fnv1a_span(src, d.name_start, d.name_len);
+        let id: u32 = |slab|::prog_view_push_decl(pv, decl_kinds, decl_hashes, buckets, d.kind, nh);
+        transition id > 0 {
+            true -> walk_sync(src, prog, pv, decl_kinds, decl_hashes, buckets, did + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine lookup_decl_in_program_view(
+    pv: @|slab|::ProgramView,
+    decl_hashes: @[u64],
+    buckets: @[u32],
+    name_hash: u64
+) -> u32 terminates? {
+    |slab|::prog_view_lookup_hash(pv, decl_hashes, buckets, name_hash)
+}
+
+public machine check_loaded_program_with_view(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    pv: @mutable |slab|::ProgramView,
+    decl_kinds: @mutable [u8],
+    decl_hashes: @mutable [u64],
+    buckets: @mutable [u32],
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    sync_arena_to_program_view(src, prog, pv, decl_kinds, decl_hashes, buckets)
+        && check_program(src, true, ts, prog, ir, cs)
 }

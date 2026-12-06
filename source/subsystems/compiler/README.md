@@ -37,9 +37,9 @@ for the full stage contracts, invariants, and execution plan.
 
 ## Current Layout
 
-| Directory | Current role | Target migration |
+| Directory | Converged role & stage structure | Enforcement |
 | --- | --- | --- |
-| [foundation](foundation) | Shared arenas, handles, and flat IR representations (`compiler_foundation`). | Canonical dense handles (`FileId`, `DeclId`, `ExprId`, `StmtId`, `TypeSyntaxId`, `SymbolId`, `TypeId`, `SpecId`) and additive table definitions. |
-| [source-to-psi](source-to-psi) | Driver, indexer, monomorphizer, lowerer, lowered-form checker, and `psi_opt` (`compiler_source_to_psi`). | Split into four uniform phase buckets (`00_ingest`, `01_analyze`, `02_lower`, `03_check`) containing nested `NN_x-to-y` / `NN_x-to-x` stage packages. |
-| [psi-to-native](psi-to-native) | Native driver, register allocator, x86-64/ARM64 emitters, container writers, and object verifier (`compiler_psi_to_native`). | Organize into four uniform phase buckets (`00_admit`, `01_select`, `02_allocate`, `03_emit`) containing nested `NN_x-to-y` / `NN_x-to-x` stage packages. |
-| [math-kernel](math-kernel) | Predicative sMLTT proof kernel (`whnf`, `typing`, `inductive`, `certificate`). | Invoked by `03_check/00_lowered-psi-to-checked-psi` alongside structural ownership and interval/zone checking. |
+| [foundation](foundation) | Shared arenas, canonical dense ZII handles (`FileId`, `DeclId`, `ExprId`, `StmtId`, `TypeSyntaxId`, `SymbolId`, `TypeId`, `SpecId`), additive side-table definitions, `FlatIR`, and `PipelineStats` (`compiler_foundation`). | Source-free foundation checked by `mbx xtask check-boundary`. |
+| [source-to-psi](source-to-psi) | Frontend pipeline (`compiler_source_to_psi`): `driver/` orchestrator, `representations/` stage handoffs, `pipeline/00_ingest`..`03_check` (`NN_x-to-y` / `NN_x-to-x` stage packages), and root `*_test.omg` suites; legacy root monoliths retired. | Stage DAG and source-free `03_check/` enforced by `mbx xtask check-boundary`. |
+| [psi-to-native](psi-to-native) | Native backend pipeline (`compiler_psi_to_native`): `driver/` orchestrator, `representations/` stage handoffs, and `pipeline/00_admit`..`03_emit` (`NN_x-to-y` / `NN_x-to-x` stage packages); legacy root monoliths retired. | Stage DAG enforced by `mbx xtask check-boundary`. |
+| [math-kernel](math-kernel) | Predicative sMLTT proof kernel (`whnf`, `typing`, `inductive`, `certificate`), invoked by `03_check/00_lowered-psi-to-checked-psi` alongside structural ownership and interval/zone checking (and declaration proof checks via `representations/lowered_psi.omg`). | Invoked inside source-free `03_check/` and enforced by `mbx xtask check-boundary`. |

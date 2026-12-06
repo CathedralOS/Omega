@@ -1,0 +1,672 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/target_program.omg as tp;
+use representations/target_operations.omg as tops;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Target ABI parameter/return classification, call-cursor advancement, and
+aggregate/array sizing shared within `01_select/00_target-program-to-target-operations`.
+Covers all six hosted ABIs (`ABI_WIN64`, `ABI_SYSV64`, `ABI_AAPCS64`,
+`ABI_WIN_ARM64`, `ABI_MACOS_ARM64`, `ABI_MACOS_X64`) without touching
+post-selection optimization (`01_select/01`) or register allocation (`02_allocate`).
+*/
+
+public const SEL_RULE_NONE: u16               = 0;
+public const SEL_RULE_ERASED_OP: u16          = 1;
+public const SEL_RULE_FUSED_CMP_BRANCH: u16   = 2;
+public const SEL_RULE_CONST_IMM_LEGALIZE: u16 = 3;
+public const SEL_RULE_SRET_CALL: u16          = 4;
+public const SEL_RULE_TAIL_CALL: u16          = 5;
+public const SEL_RULE_ARM64_UIMM12: u16       = 6;
+public const SEL_RULE_X64_SIMM32: u16         = 7;
+
+const FRAME_LIMIT_BYTES: u64 = 33554432;
+const STACK_WORDS_LIMIT: u64 = 4194304;
+
+public data AbiCursor [copy] {
+    ok: bool;
+    reg_k: u64;
+    fp_k: u64;
+    stk_k: u64;
+}
+
+public machine abi_reg_count(abi: u8) -> u64 terminates? {
+    transition abi {
+        1 -> 4, // ABI_WIN64: rcx, rdx, r8, r9
+        2 -> 6, // ABI_SYSV64: rdi, rsi, rdx, rcx, r8, r9
+        6 -> 6, // ABI_MACOS_X64: SysV AMD64
+        3 -> 8, // ABI_AAPCS64: x0..x7
+        4 -> 8, // ABI_WIN_ARM64: x0..x7
+        5 -> 8, // ABI_MACOS_ARM64: x0..x7
+        _ -> 0
+    }
+}
+
+public machine abi_shadow_bytes(abi: u8) -> u64 terminates? {
+    match abi == |tp|::ABI_WIN64 { true -> 32, _ -> 0 }
+}
+
+public machine abi_sret_phys_reg(abi: u8) -> u8 terminates? {
+    transition abi {
+        1 -> 1, // rcx (Win64)
+        2 -> 7, // rdi (SysV64)
+        6 -> 7, // rdi (macOS x86-64)
+        3 -> 8, // x8 (AAPCS64)
+        4 -> 8, // x8 (Win ARM64)
+        5 -> 8, // x8 (macOS ARM64)
+        _ -> |tops|::ABI_REG_NONE
+    }
+}
+
+public machine abi_sret_uses_arg_slot(abi: u8) -> bool terminates? {
+    abi == |tp|::ABI_WIN64 || abi == |tp|::ABI_SYSV64 || abi == |tp|::ABI_MACOS_X64
+}
+
+public machine abi_needs_sret(abi: u8, aggregate_bytes: u64) -> bool terminates? {
+    transition abi == |tp|::ABI_WIN64 {
+        true -> (aggregate_bytes > 8),
+        _    -> (aggregate_bytes > 16)
+    }
+}
+
+public machine abi_arg_phys_reg(abi: u8, k: u64) -> u8 terminates? {
+    transition {
+        abi == |tp|::ABI_WIN64 -> match k {
+            0 -> 1, // rcx
+            1 -> 2, // rdx
+            2 -> 8, // r8
+            3 -> 9, // r9
+            _ -> |tops|::ABI_REG_NONE
+        },
+        abi == |tp|::ABI_SYSV64 || abi == |tp|::ABI_MACOS_X64 -> match k {
+            0 -> 7, // rdi
+            1 -> 6, // rsi
+            2 -> 2, // rdx
+            3 -> 1, // rcx
+            4 -> 8, // r8
+            5 -> 9, // r9
+            _ -> |tops|::ABI_REG_NONE
+        },
+        |tp|::abi_is_arm64(abi) -> match k < 8 {
+            true -> (k as u8), // x0..x7
+            _    -> |tops|::ABI_REG_NONE
+        },
+        _ -> |tops|::ABI_REG_NONE
+    }
+}
+
+public machine is_scalar_float_type(ty: u16) -> bool terminates? {
+    ty == |fir|::TY_F32 || ty == |fir|::TY_F64
+}
+
+public machine is_scalar_gpr_type(ty: u16) -> bool terminates? {
+    transition ty {
+        2  -> true, // TY_BOOL
+        3  -> true, // TY_U8
+        4  -> true, // TY_U32
+        5  -> true, // TY_U64
+        7  -> true, // TY_BORROW
+        8  -> true, // TY_BORROW_MUT
+        9  -> true, // TY_U16
+        11 -> true, // TY_U32_WRAP
+        12 -> true, // TY_U64_WRAP
+        13 -> true, // TY_I8
+        14 -> true, // TY_I16
+        15 -> true, // TY_I32
+        16 -> true, // TY_I64
+        18 -> true, // TY_BORROW_WRITE
+        24 -> true, // TY_ADDRESS
+        _  -> (|fir|::is_uint_width(ty) || |fir|::is_sint_width(ty) || |fir|::is_callable_type(ty) || |fir|::is_ptr_type(ty))
+    }
+}
+
+public machine aggregate_carrier(ty: u16) -> bool terminates? {
+    |fir|::is_data_type(ty) || ty == |fir|::TY_SLICE || ty == |fir|::TY_ARRAY
+}
+
+public machine aggregate_stack_words(size: u64) -> u64
+ensures result <= 2097152 terminates? {
+    match size <= 16777216 { true -> ((size + 7) / 8), _ -> 0 }
+}
+
+public machine strip_base_type(prog: @|arena|::ProgramArena, raw_ty: u16) -> u16 terminates? {
+    match raw_ty > |fir|::TY_QUAL_BASE || raw_ty == |fir|::TY_U32_WRAP || raw_ty == |fir|::TY_U64_WRAP {
+        true -> |fir|::strip_domains(prog, raw_ty),
+        _    -> raw_ty
+    }
+}
+
+public machine type_byte_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
+    let bty: u16 = strip_base_type(prog, ty);
+    transition {
+        |fir|::is_data_type(bty) -> lookup_decl_bytes(prog, |fir|::data_decl_id(bty)),
+        bty == |fir|::TY_SLICE -> 16,
+        bty == |fir|::TY_UNIT || bty == |fir|::TY_NEVER -> 0,
+        _ -> |fir|::scalar_byte_size(bty)
+    }
+    machine lookup_decl_bytes(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> read_sz(prog, did),
+            _    -> 0
+        }
+    }
+    machine read_sz(prog: @|arena|::ProgramArena, did: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        prog.decls[did].byte_size
+    }
+}
+
+public machine aggregate_result_size(prog: @|arena|::ProgramArena, decl_id: u64, ty: u16) -> u64 terminates? {
+    let carrier: u16 = |fir|::strip_domains(prog, ty);
+    transition {
+        carrier == |fir|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_arr_ret(prog, decl_id),
+        carrier != |fir|::TY_ARRAY && aggregate_carrier(carrier) -> type_byte_size(prog, carrier),
+        _ -> 0
+    }
+    machine read_arr_ret(prog: @|arena|::ProgramArena, did: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        prog.decls[did].align
+    }
+}
+
+public machine place_arr_bytes(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u64
+requires pid < |fir|::MAX_PLACES terminates? {
+    let p: |fir|::Place = ir.places[pid];
+    let esz: u64 = type_byte_size(prog, p.elem_type);
+    let fc: u64 = p.field_count;
+    match {
+        esz <= 1 && fc <= 16777216 -> fc,
+        esz <= 8 && fc <= 2097152  -> (esz * fc),
+        esz <= 64 && fc <= 262144  -> (esz * fc),
+        esz <= 4096 && fc <= 4096  -> (esz * fc),
+        _ -> 0
+    }
+}
+
+public machine arr_val_byte_size(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, src_v: u64) -> u64
+requires src_v <= |fir|::MAX_VALS terminates? {
+    let di: u64 = match src_v < |fir|::MAX_VALS { true -> ir.vals[src_v].def_inst, _ -> 0 };
+    transition di > 0 && di < |fir|::MAX_INSTS {
+        true -> from_def(prog, ir, di),
+        _    -> 0
+    }
+    machine from_def(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, di: u64) -> u64
+    requires di < |fir|::MAX_INSTS terminates? {
+        let ins: |fir|::Inst = ir.insts[di];
+        let pid: u64 = ins.arg0;
+        transition {
+            (ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN) && pid > 0 && pid < |fir|::MAX_VALS
+                && ir.vals[pid].def_inst < di -> arr_val_byte_size(prog, ir, pid),
+            (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && pid > 0 && pid < |fir|::MAX_PLACES -> place_arr_bytes(prog, ir, pid),
+            (ins.op == |fir|::OP_FIELD_READ || ins.op == |fir|::OP_DEREF_FIELD_READ) && pid > 0 && pid < |fir|::MAX_PLACES
+                -> from_field(prog, ir, pid, ins.op == |fir|::OP_DEREF_FIELD_READ, ins.imm),
+            (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_IO_CALL) && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS
+                -> aggregate_result_size(prog, ins.arg0, |fir|::TY_ARRAY),
+            ins.op == |fir|::OP_SIMD_PACKED && (ins.imm & 255) != 59 -> 16,
+            _ -> 0
+        }
+    }
+    machine from_field(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, is_deref: bool, f_off: u64) -> u64
+    requires pid < |fir|::MAX_PLACES terminates? {
+        let raw_ty: u16 = match is_deref { true -> ir.places[pid].elem_type, _ -> ir.places[pid].type_id };
+        let rty: u16 = |fir|::strip_domains(prog, raw_ty);
+        let did: u64 = match |fir|::is_data_type(rty) { true -> |fir|::data_decl_id(rty), _ -> 0 };
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> find_m(prog, did, f_off),
+            _    -> 0
+        }
+    }
+    machine find_m(prog: @|arena|::ProgramArena, did: u64, f_off: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        walk_m(prog, d.first_member as u64, d.member_count, d.byte_size, f_off, 0)
+    }
+    machine walk_m(prog: @|arena|::ProgramArena, fm: u64, mc: u64, dsz: u64, f_off: u64, k: u64) -> u64 terminates? {
+        transition k < mc && k < 128 && fm < 512 && fm + k < 512 {
+            true -> chk_m(prog, fm, mc, dsz, f_off, k, fm + k),
+            _    -> 0
+        }
+    }
+    machine chk_m(prog: @|arena|::ProgramArena, fm: u64, mc: u64, dsz: u64, f_off: u64, k: u64, mslot: u64) -> u64
+    requires k < mc, k < 128, fm < 512, mslot < 512 terminates? {
+        let m: |arena|::Member = prog.members[mslot];
+        let next_off: u64 = match k + 1 < mc && mslot + 1 < 512 {
+            true -> prog.members[mslot + 1].byte_offset,
+            _    -> dsz
+        };
+        let tid: u64 = m.type_id as u64;
+        transition {
+            m.byte_offset == f_off && tid > 0 && tid < 256 && prog.types[tid].kind == |arena|::TYK_ARRAY -> prog.types[tid].byte_size,
+            m.byte_offset == f_off && next_off >= m.byte_offset -> (next_off - m.byte_offset),
+            _ -> walk_m(prog, fm, mc, dsz, f_off, k + 1)
+        }
+    }
+}
+
+public machine is_callee_param_erased(prog: @|arena|::ProgramArena, callee_did: u64, k: u64) -> bool terminates? {
+    transition callee_did > 0 && callee_did < |arena|::MAX_DECLS {
+        true -> chk_fp(prog, prog.decls[callee_did].first_param as u64, k),
+        _    -> false
+    }
+    machine chk_fp(prog: @|arena|::ProgramArena, fp: u64, k: u64) -> bool terminates? {
+        transition fp < 1024 && k < 1024 && fp + k < 1024 {
+            true -> ((prog.param_flags[fp + k] & |arena|::PARAM_ERASED) != 0),
+            _    -> false
+        }
+    }
+}
+
+public machine classify_return_shape(prog: @|arena|::ProgramArena, decl_id: u64, raw_ret_ty: u16, abi: u8) -> |tops|::AbiReturnShape terminates? {
+    let bty: u16 = strip_base_type(prog, raw_ret_ty);
+    let rsz: u64 = aggregate_result_size(prog, decl_id, bty);
+    let erased: bool = raw_ret_ty == |fir|::TY_NONE || bty == |fir|::TY_UNIT || bty == |fir|::TY_NEVER || |fir|::is_erased_type(prog, raw_ret_ty);
+    let agg: bool = aggregate_carrier(bty);
+    let sret: bool = !erased && agg && abi_needs_sret(abi, rsz);
+    let is_fp: bool = !erased && !agg && is_scalar_float_type(bty);
+    let ssz: u64 = type_byte_size(prog, bty);
+    transition {
+        erased -> |tops|::AbiReturnShape {
+            type_id: bty,
+            class: |tops|::ABI_CLASS_ERASED,
+            phys_reg: |tops|::ABI_REG_NONE,
+            uses_sret: false,
+            sret_reg: |tops|::ABI_REG_NONE,
+            pad: 0,
+            byte_size: 0
+        },
+        sret -> |tops|::AbiReturnShape {
+            type_id: bty,
+            class: |tops|::ABI_CLASS_SRET,
+            phys_reg: 0, // rax on x64 / x0 on arm64 returns the sret pointer
+            uses_sret: true,
+            sret_reg: abi_sret_phys_reg(abi),
+            pad: 0,
+            byte_size: rsz
+        },
+        agg -> |tops|::AbiReturnShape {
+            type_id: bty,
+            class: |tops|::ABI_CLASS_GPR,
+            phys_reg: 0,
+            uses_sret: false,
+            sret_reg: |tops|::ABI_REG_NONE,
+            pad: 0,
+            byte_size: rsz
+        },
+        is_fp -> |tops|::AbiReturnShape {
+            type_id: bty,
+            class: |tops|::ABI_CLASS_FP,
+            phys_reg: 0, // xmm0 on x64 / v0 on arm64
+            uses_sret: false,
+            sret_reg: |tops|::ABI_REG_NONE,
+            pad: 0,
+            byte_size: ssz
+        },
+        _ -> |tops|::AbiReturnShape {
+            type_id: bty,
+            class: |tops|::ABI_CLASS_GPR,
+            phys_reg: 0,
+            uses_sret: false,
+            sret_reg: |tops|::ABI_REG_NONE,
+            pad: 0,
+            byte_size: ssz
+        }
+    }
+}
+
+machine param_byte_size(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, bty: u16) -> u64
+requires pid < |fir|::MAX_PLACES terminates? {
+    match bty == |fir|::TY_ARRAY {
+        true -> place_arr_bytes(prog, ir, pid),
+        _    -> type_byte_size(prog, bty)
+    }
+}
+
+public machine classify_param_at(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, abi: u8, cur: AbiCursor) -> |tops|::AbiParamShape
+requires pid < |fir|::MAX_PLACES, cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= STACK_WORDS_LIMIT terminates? {
+    let p: |fir|::Place = ir.places[pid];
+    let is_er: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
+    let bty: u16 = strip_base_type(prog, p.type_id);
+    let sz: u64 = param_byte_size(prog, ir, pid, bty);
+    let sz32: u32 = match sz <= 16777216 { true -> (sz as u32), _ -> 16777216 };
+    let pid32: u32 = pid as u32;
+    let reg_cnt: u64 = abi_reg_count(abi);
+    let shadow: u64 = abi_shadow_bytes(abi);
+    let is_fp: bool = is_scalar_float_type(bty);
+    let is_agg: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_ARRAY;
+    let two_slot: bool = bty == |fir|::TY_SLICE || (is_agg && sz > 8 && sz <= 16);
+    let stk_off: u32 = match cur.stk_k <= STACK_WORDS_LIMIT { true -> ((shadow + cur.stk_k * 8) as u32), _ -> 0 };
+    transition {
+        is_er -> |tops|::AbiParamShape {
+            place_id: pid32,
+            type_id: bty,
+            class: |tops|::ABI_CLASS_ERASED,
+            phys_reg: |tops|::ABI_REG_NONE,
+            stack_off: 0,
+            byte_size: 0
+        },
+        abi == |tp|::ABI_WIN64 && is_fp -> match cur.reg_k < reg_cnt {
+            true -> |tops|::AbiParamShape {
+                place_id: pid32,
+                type_id: bty,
+                class: |tops|::ABI_CLASS_FP,
+                phys_reg: (cur.reg_k as u8),
+                stack_off: 0,
+                byte_size: sz32
+            },
+            _ -> |tops|::AbiParamShape {
+                place_id: pid32,
+                type_id: bty,
+                class: |tops|::ABI_CLASS_STACK,
+                phys_reg: |tops|::ABI_REG_NONE,
+                stack_off: stk_off,
+                byte_size: sz32
+            }
+        },
+        abi == |tp|::ABI_WIN64 -> match cur.reg_k < reg_cnt {
+            true -> |tops|::AbiParamShape {
+                place_id: pid32,
+                type_id: bty,
+                class: |tops|::ABI_CLASS_GPR,
+                phys_reg: abi_arg_phys_reg(abi, cur.reg_k),
+                stack_off: 0,
+                byte_size: sz32
+            },
+            _ -> |tops|::AbiParamShape {
+                place_id: pid32,
+                type_id: bty,
+                class: |tops|::ABI_CLASS_STACK,
+                phys_reg: |tops|::ABI_REG_NONE,
+                stack_off: stk_off,
+                byte_size: sz32
+            }
+        },
+        is_fp -> match cur.fp_k < 8 {
+            true -> |tops|::AbiParamShape {
+                place_id: pid32,
+                type_id: bty,
+                class: |tops|::ABI_CLASS_FP,
+                phys_reg: (cur.fp_k as u8),
+                stack_off: 0,
+                byte_size: sz32
+            },
+            _ -> |tops|::AbiParamShape {
+                place_id: pid32,
+                type_id: bty,
+                class: |tops|::ABI_CLASS_STACK,
+                phys_reg: |tops|::ABI_REG_NONE,
+                stack_off: stk_off,
+                byte_size: sz32
+            }
+        },
+        two_slot -> match cur.reg_k + 2 <= reg_cnt {
+            true -> |tops|::AbiParamShape {
+                place_id: pid32,
+                type_id: bty,
+                class: |tops|::ABI_CLASS_GPR,
+                phys_reg: abi_arg_phys_reg(abi, cur.reg_k),
+                stack_off: 0,
+                byte_size: sz32
+            },
+            _ -> |tops|::AbiParamShape {
+                place_id: pid32,
+                type_id: bty,
+                class: |tops|::ABI_CLASS_STACK,
+                phys_reg: |tops|::ABI_REG_NONE,
+                stack_off: stk_off,
+                byte_size: sz32
+            }
+        },
+        is_agg && sz > 16 -> |tops|::AbiParamShape {
+            place_id: pid32,
+            type_id: bty,
+            class: |tops|::ABI_CLASS_STACK,
+            phys_reg: |tops|::ABI_REG_NONE,
+            stack_off: stk_off,
+            byte_size: sz32
+        },
+        _ -> match cur.reg_k < reg_cnt {
+            true -> |tops|::AbiParamShape {
+                place_id: pid32,
+                type_id: bty,
+                class: |tops|::ABI_CLASS_GPR,
+                phys_reg: abi_arg_phys_reg(abi, cur.reg_k),
+                stack_off: 0,
+                byte_size: sz32
+            },
+            _ -> |tops|::AbiParamShape {
+                place_id: pid32,
+                type_id: bty,
+                class: |tops|::ABI_CLASS_STACK,
+                phys_reg: |tops|::ABI_REG_NONE,
+                stack_off: stk_off,
+                byte_size: sz32
+            }
+        }
+    }
+}
+
+public machine argument_cursor_after_type(ty: u16, sz: u64, abi: u8, cur: AbiCursor) -> AbiCursor
+requires cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= STACK_WORDS_LIMIT terminates? {
+    let reg_cnt: u64 = abi_reg_count(abi);
+    let nw: u64 = aggregate_stack_words(sz);
+    let is_fp: bool = is_scalar_float_type(ty);
+    let is_agg: bool = |fir|::is_data_type(ty) || ty == |fir|::TY_ARRAY;
+    transition {
+        is_agg && (sz == 0 || sz > 16777216) -> AbiCursor { ok: false, reg_k: cur.reg_k, fp_k: cur.fp_k, stk_k: cur.stk_k },
+        abi == |tp|::ABI_WIN64 -> match cur.reg_k < reg_cnt {
+            true -> AbiCursor { ok: true, reg_k: cur.reg_k + 1, fp_k: cur.fp_k, stk_k: cur.stk_k },
+            _    -> AbiCursor { ok: true, reg_k: cur.reg_k, fp_k: cur.fp_k, stk_k: cur.stk_k + 1 }
+        },
+        is_fp -> match cur.fp_k < 8 {
+            true -> AbiCursor { ok: true, reg_k: cur.reg_k, fp_k: cur.fp_k + 1, stk_k: cur.stk_k },
+            _    -> AbiCursor { ok: true, reg_k: cur.reg_k, fp_k: cur.fp_k, stk_k: cur.stk_k + 1 }
+        },
+        ty == |fir|::TY_SLICE || (is_agg && sz > 8 && sz <= 16) -> match cur.reg_k + 2 <= reg_cnt {
+            true -> AbiCursor { ok: true, reg_k: cur.reg_k + 2, fp_k: cur.fp_k, stk_k: cur.stk_k },
+            _    -> AbiCursor { ok: true, reg_k: cur.reg_k, fp_k: cur.fp_k, stk_k: cur.stk_k + 2 }
+        },
+        is_agg && sz > 16 -> AbiCursor { ok: true, reg_k: cur.reg_k, fp_k: cur.fp_k, stk_k: cur.stk_k + nw },
+        _ -> match cur.reg_k < reg_cnt {
+            true -> AbiCursor { ok: true, reg_k: cur.reg_k + 1, fp_k: cur.fp_k, stk_k: cur.stk_k },
+            _    -> AbiCursor { ok: true, reg_k: cur.reg_k, fp_k: cur.fp_k, stk_k: cur.stk_k + 1 }
+        }
+    }
+}
+
+public machine advance_param_cursor(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, abi: u8, cur: AbiCursor) -> AbiCursor
+requires pid < |fir|::MAX_PLACES, cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= STACK_WORDS_LIMIT terminates? {
+    let p: |fir|::Place = ir.places[pid];
+    let is_er: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
+    let bty: u16 = strip_base_type(prog, p.type_id);
+    let sz: u64 = param_byte_size(prog, ir, pid, bty);
+    transition is_er {
+        true -> cur,
+        _    -> argument_cursor_after_type(bty, sz, abi, cur)
+    }
+}
+
+public machine classify_machine_abi(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out_tops: @mutable |tops|::TargetOperations) -> bool terminates? {
+    let abi: u8 = out_tops.abi;
+    let rshape: |tops|::AbiReturnShape = classify_return_shape(prog, ir.decl_id, ir.ret_type, abi);
+    out_tops.ret_shape = rshape;
+    out_tops.val_count = match ir.val_count <= 4294967295u64 { true -> (ir.val_count as u32), _ -> 4294967295u32 };
+    out_tops.place_count = match ir.place_count <= 4294967295u64 { true -> (ir.place_count as u32), _ -> 4294967295u32 };
+    let start_rk: u64 = match rshape.uses_sret && abi_sret_uses_arg_slot(abi) { true -> 1, _ -> 0 };
+    let init_cur: AbiCursor = AbiCursor { ok: true, reg_k: start_rk, fp_k: 0, stk_k: 0 };
+    walk_params(prog, ir, abi, 1, init_cur, 0, out_tops)
+
+    machine walk_params(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, pid: u64, cur: AbiCursor, p_idx: u64, out_tops: @mutable |tops|::TargetOperations) -> bool
+    requires cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= STACK_WORDS_LIMIT terminates? {
+        transition pid <= ir.place_count && pid < |fir|::MAX_PLACES {
+            true -> step_param(prog, ir, abi, pid, cur, p_idx, out_tops),
+            _    -> finish_params(p_idx, out_tops)
+        }
+    }
+    machine step_param(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, pid: u64, cur: AbiCursor, p_idx: u64, out_tops: @mutable |tops|::TargetOperations) -> bool
+    requires pid < |fir|::MAX_PLACES, cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= STACK_WORDS_LIMIT terminates? {
+        let p: |fir|::Place = ir.places[pid];
+        transition p.kind == |fir|::PLACE_PARAM {
+            true -> emit_param(prog, ir, abi, pid, cur, p_idx, out_tops),
+            _    -> walk_params(prog, ir, abi, pid + 1, cur, p_idx, out_tops)
+        }
+    }
+    machine emit_param(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, pid: u64, cur: AbiCursor, p_idx: u64, out_tops: @mutable |tops|::TargetOperations) -> bool
+    requires pid < |fir|::MAX_PLACES, cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= STACK_WORDS_LIMIT terminates? {
+        let shape: |tops|::AbiParamShape = classify_param_at(prog, ir, pid, abi, cur);
+        let next_cur: AbiCursor = advance_param_cursor(prog, ir, pid, abi, cur);
+        let ok_set: bool = match p_idx < |tops|::TOPS_MAX_PARAMS {
+            true -> |tops|::target_operations_set_param_shape(out_tops, p_idx as u32, shape),
+            _    -> false
+        };
+        transition ok_set && next_cur.ok && next_cur.reg_k <= 64 && next_cur.fp_k <= 64 && next_cur.stk_k <= STACK_WORDS_LIMIT {
+            true -> walk_params(prog, ir, abi, pid + 1, next_cur, p_idx + 1, out_tops),
+            _    -> false
+        }
+    }
+    machine finish_params(p_idx: u64, out_tops: @mutable |tops|::TargetOperations) -> bool terminates? {
+        transition p_idx <= |tops|::TOPS_MAX_PARAMS {
+            true -> {
+                out_tops.param_count = p_idx as u32;
+                true
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine count_call_stack_slots(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, abi: u8) -> u64 terminates? {
+    let ret_sz: u64 = aggregate_result_size(prog, ins.arg0, ins.type_id);
+    let sret: bool = abi_needs_sret(abi, ret_sz) && abi_sret_uses_arg_slot(abi);
+    let start_rk: u64 = match sret { true -> 1, _ -> 0 };
+    let first_a: u64 = ins.arg1;
+    let argc: u64 = ins.imm;
+    transition first_a <= 512 && argc <= 512 && first_a + argc <= 512 {
+        true -> walk(prog, ir, ins.arg0, first_a, 0, argc, abi, AbiCursor { ok: true, reg_k: start_rk, fp_k: 0, stk_k: 0 }),
+        _    -> 0
+    }
+    machine walk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cid: u64, first_a: u64, k: u64, argc: u64, abi: u8, cur: AbiCursor) -> u64
+    requires first_a <= 512, argc <= 512, first_a + argc <= 512, cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= STACK_WORDS_LIMIT terminates? {
+        transition k < argc && first_a + k < 512 {
+            true -> step(prog, ir, cid, first_a, k, first_a + k, argc, abi, cur),
+            _    -> cur.stk_k
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cid: u64, first_a: u64, k: u64, slot: u64, argc: u64, abi: u8, cur: AbiCursor) -> u64
+    requires first_a <= 512, argc <= 512, first_a + argc <= 512, k < argc, slot < 512, cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= STACK_WORDS_LIMIT terminates? {
+        let vid: u64 = ir.call_args[slot];
+        let is_er: bool = is_callee_param_erased(prog, cid, k) || (vid > 0 && vid < |fir|::MAX_VALS && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
+        let next: AbiCursor = match is_er {
+            true -> cur,
+            _    -> adv_val(prog, ir, vid, abi, cur)
+        };
+        transition next.ok && next.reg_k <= 64 && next.fp_k <= 64 && next.stk_k <= STACK_WORDS_LIMIT {
+            true -> walk(prog, ir, cid, first_a, k + 1, argc, abi, next),
+            _    -> (STACK_WORDS_LIMIT + 1)
+        }
+    }
+    machine adv_val(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, abi: u8, cur: AbiCursor) -> AbiCursor
+    requires cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= STACK_WORDS_LIMIT terminates? {
+        transition vid > 0 && vid < |fir|::MAX_VALS {
+            true -> do_adv(prog, ir, vid, abi, cur),
+            _    -> cur
+        }
+    }
+    machine do_adv(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, abi: u8, cur: AbiCursor) -> AbiCursor
+    requires vid < |fir|::MAX_VALS, cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= STACK_WORDS_LIMIT terminates? {
+        let ty: u16 = strip_base_type(prog, ir.vals[vid].type_id);
+        let sz: u64 = match ty == |fir|::TY_ARRAY { true -> arr_val_byte_size(prog, ir, vid), _ -> type_byte_size(prog, ty) };
+        argument_cursor_after_type(ty, sz, abi, cur)
+    }
+}
+
+public machine scan_call_frame_requirements(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, out_tops: @mutable |tops|::TargetOperations) terminates? {
+    walk(prog, ir, abi, 1, 0, 0, out_tops)
+    machine walk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, i: u64, max_ret: u64, max_slots: u64, out_tops: @mutable |tops|::TargetOperations)
+    terminates? {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step(prog, ir, abi, i, max_ret, max_slots, out_tops),
+            _    -> finish(max_ret, max_slots, out_tops)
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, i: u64, max_ret: u64, max_slots: u64, out_tops: @mutable |tops|::TargetOperations)
+    requires i < |fir|::MAX_INSTS terminates? {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let ins: |fir|::Inst = ir.insts[i];
+        let is_call: bool = !erased && (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_IO_CALL || ins.op == |fir|::OP_CALL_INDIRECT);
+        let rsz: u64 = match !erased && (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_IO_CALL) {
+            true -> aggregate_result_size(prog, ins.arg0, ins.type_id),
+            _    -> 0
+        };
+        let aligned_rsz: u64 = match rsz > 0 && rsz <= 16777216 { true -> (((rsz + 7) / 8) * 8), _ -> 0 };
+        let slots: u64 = match is_call { true -> count_call_stack_slots(prog, ir, ins, abi), _ -> 0 };
+        let next_ret: u64 = match aligned_rsz > max_ret { true -> aligned_rsz, _ -> max_ret };
+        let next_slots: u64 = match slots > max_slots { true -> slots, _ -> max_slots };
+        walk(prog, ir, abi, i + 1, next_ret, next_slots, out_tops)
+    }
+    machine finish(max_ret: u64, max_slots: u64, out_tops: @mutable |tops|::TargetOperations) terminates? {
+        out_tops.max_call_ret_bytes = match max_ret <= 16777216 { true -> (max_ret as u32), _ -> 16777216 };
+        out_tops.max_outgoing_args = match max_slots <= 65535 { true -> (max_slots as u32), _ -> 65535 };
+    }
+}
+
+machine fnv1a_step(h: u64, x: u64) -> u64 terminates? {
+    let hw: u64 in |numeric_policy|::Wrapping = (h ^ x) as + |numeric_policy|::Wrapping;
+    let pw: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
+    (hw * pw) as - |numeric_policy|::Wrapping
+}
+
+public machine compute_target_ops_hash(ops: @|tops|::TargetOperations) -> u64 terminates? {
+    let h0: u64 = 14695981039346656037u64;
+    let h1: u64 = fnv1a_step(h0, ops.decl_id as u64);
+    let h2: u64 = fnv1a_step(h1, ((ops.target as u64) << 16) | ((ops.abi as u64) << 8) | (ops.arch as u64));
+    let h3: u64 = fnv1a_step(h2, ((ops.op_count as u64) << 32) | (ops.block_count as u64));
+    let h4: u64 = fnv1a_step(h3, ((ops.param_count as u64) << 32) | (ops.ret_shape.type_id as u64));
+    let h5: u64 = fnv1a_step(h4, ((ops.ret_shape.class as u64) << 16) | (ops.ret_shape.phys_reg as u64));
+    let hp: u64 = hash_params(ops, 0, h5);
+    let hb: u64 = hash_blocks(ops, 0, hp);
+    hash_ops(ops, 0, hb)
+
+    machine hash_params(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64 terminates? {
+        transition i < (ops.param_count as u64) && i < |tops|::TOPS_MAX_PARAMS {
+            true -> step_p(ops, i, h),
+            _    -> h
+        }
+    }
+    machine step_p(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64
+    requires i < |tops|::TOPS_MAX_PARAMS terminates? {
+        let ps: |tops|::AbiParamShape = ops.param_shapes[i];
+        let nh: u64 = fnv1a_step(fnv1a_step(h, ((ps.place_id as u64) << 32) | (ps.type_id as u64)),
+            ((ps.class as u64) << 40) | ((ps.phys_reg as u64) << 32) | (ps.stack_off as u64));
+        hash_params(ops, i + 1, nh)
+    }
+    machine hash_blocks(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64 terminates? {
+        transition i < (ops.block_count as u64) && i < |tops|::TOPS_MAX_BLOCKS {
+            true -> step_b(ops, i, h),
+            _    -> h
+        }
+    }
+    machine step_b(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64
+    requires i < |tops|::TOPS_MAX_BLOCKS terminates? {
+        let b: |tops|::TargetBlock = ops.blocks[i];
+        let nh: u64 = fnv1a_step(fnv1a_step(h, ((b.first_op as u64) << 32) | (b.op_count as u64)),
+            ((b.term_op as u64) << 32) | (b.src_ir_block as u64));
+        hash_blocks(ops, i + 1, nh)
+    }
+    machine hash_ops(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64 terminates? {
+        transition i < (ops.op_count as u64) && i < |tops|::TOPS_MAX_OPS {
+            true -> step_o(ops, i, h),
+            _    -> h
+        }
+    }
+    machine step_o(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64
+    requires i < |tops|::TOPS_MAX_OPS terminates? {
+        let op: |tops|::TargetOp = ops.ops[i];
+        let h_a: u64 = fnv1a_step(h, ((op.opcode as u64) << 48) | ((op.flags as u64) << 32) | ((op.type_id as u64) << 16) | (op.src_ir_inst as u64));
+        let h_b: u64 = fnv1a_step(h_a, ((op.dst as u64) << 32) | (op.arg0 as u64));
+        let h_c: u64 = fnv1a_step(fnv1a_step(h_b, op.arg1 as u64), op.imm);
+        hash_ops(ops, i + 1, h_c)
+    }
+}

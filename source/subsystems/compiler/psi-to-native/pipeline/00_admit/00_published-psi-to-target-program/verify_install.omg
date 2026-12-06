@@ -1,0 +1,102 @@
+use {compiler_foundation}/check_state.omg as chk;
+use representations/target_program.omg as tp;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+`00_admit/00_published-psi-to-target-program` installation-admission verifier:
+  - Interrupt stack budgets: non-zero, 16-byte aligned, `measured <= admitted`.
+  - Reciprocal `sim_mask` symmetry: handler `i` can run simultaneously with `j`
+    iff `j` can run simultaneously with `i`; non-reentrant handlers cannot have
+    their own self-bit set in `sim_mask`.
+  - Platform assumption admission: `Bootstrap` and target interrupt-delivery
+    assumptions must be explicitly admitted in `admitted_assumptions`.
+
+Uses canonical PODs and constants from `representations/target_program.omg`.
+Fails closed with `CHK_INSTALL_ADMISSION`.
+*/
+
+machine inst_ok() -> |tp|::InstallVerifyResult terminates? {
+    |tp|::InstallVerifyResult {
+        ok: true,
+        err_code: |chk|::CHK_OK,
+        reason: |tp|::INST_REASON_OK,
+        failing_handler: 0
+    }
+}
+
+machine inst_fail(reason: u8, h: u8) -> |tp|::InstallVerifyResult terminates? {
+    |tp|::InstallVerifyResult {
+        ok: false,
+        err_code: |chk|::CHK_INSTALL_ADMISSION,
+        reason: reason,
+        failing_handler: h
+    }
+}
+
+public machine verify_installation_admission(tbl: @|tp|::InstallHandlerTable) -> |tp|::InstallVerifyResult terminates? {
+    let n: u64 = tbl.handler_count as u64;
+    let unadm: u32 = tbl.required_assumptions & (tbl.admitted_assumptions ^ 4294967295u32);
+    transition unadm != 0 {
+        true -> inst_fail(|tp|::INST_REASON_ASSUMPTION, 0),
+        _ -> check_cnt(tbl, n)
+    }
+    machine check_cnt(tbl: @|tp|::InstallHandlerTable, n: u64) -> |tp|::InstallVerifyResult terminates? {
+        transition n <= 16 {
+            true -> check_handlers(tbl, 0, n),
+            _ -> inst_fail(|tp|::INST_REASON_COUNT, 0)
+        }
+    }
+    machine check_handlers(tbl: @|tp|::InstallHandlerTable, i: u64, n: u64) -> |tp|::InstallVerifyResult
+    requires n <= 16, i <= n terminates? {
+        transition i < n {
+            true -> check_one(tbl, i, n),
+            _ -> inst_ok()
+        }
+    }
+    machine check_one(tbl: @|tp|::InstallHandlerTable, i: u64, n: u64) -> |tp|::InstallVerifyResult
+    requires n <= 16, i < n terminates? {
+        let m_st: u32 = tbl.measured_stack[i];
+        let a_st: u32 = tbl.admitted_stack[i];
+        transition m_st == 0 || m_st > a_st {
+            true -> inst_fail(|tp|::INST_REASON_STACK_BUDGET, i as u8),
+            _ -> check_align(tbl, i, n, m_st)
+        }
+    }
+    machine check_align(tbl: @|tp|::InstallHandlerTable, i: u64, n: u64, m_st: u32) -> |tp|::InstallVerifyResult
+    requires n <= 16, i < n terminates? {
+        transition (m_st & 15u32) != 0 {
+            true -> inst_fail(|tp|::INST_REASON_STACK_ALIGN, i as u8),
+            _ -> check_reent(tbl, i, n)
+        }
+    }
+    machine check_reent(tbl: @|tp|::InstallHandlerTable, i: u64, n: u64) -> |tp|::InstallVerifyResult
+    requires n <= 16, i < n terminates? {
+        let self_bit: u16 = 1u16 << (i as u16);
+        let mask_i: u16 = tbl.sim_mask[i];
+        transition tbl.reentrant[i] == 0 && (mask_i & self_bit) != 0 {
+            true -> inst_fail(|tp|::INST_REASON_NON_REENTRANT, i as u8),
+            _ -> check_sym(tbl, i, 0, n, mask_i)
+        }
+    }
+    machine check_sym(tbl: @|tp|::InstallHandlerTable, i: u64, j: u64, n: u64, mask_i: u16) -> |tp|::InstallVerifyResult
+    requires n <= 16, i < n, j <= n terminates? {
+        transition j < n {
+            true -> check_pair(tbl, i, j, n, mask_i),
+            _ -> check_handlers(tbl, i + 1, n)
+        }
+    }
+    machine check_pair(tbl: @|tp|::InstallHandlerTable, i: u64, j: u64, n: u64, mask_i: u16) -> |tp|::InstallVerifyResult
+    requires n <= 16, i < n, j < n terminates? {
+        let ij: bool = ((mask_i >> (j as u16)) & 1u16) != 0;
+        let ji: bool = ((tbl.sim_mask[j] >> (i as u16)) & 1u16) != 0;
+        transition ij != ji {
+            true -> inst_fail(|tp|::INST_REASON_SIM_ASYMMETRIC, i as u8),
+            _ -> check_sym(tbl, i, j + 1, n, mask_i)
+        }
+    }
+}
+
+public machine verify_installation_admission_code(tbl: @|tp|::InstallHandlerTable) -> u8 terminates? {
+    verify_installation_admission(tbl).err_code
+}

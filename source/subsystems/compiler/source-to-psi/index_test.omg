@@ -2,11 +2,12 @@
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
-use index.omg as index;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/parse_decls.omg as pdecls;
+use driver/driver.omg as driver;
 
 machine test_index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     let src: [u8; 104] = "use math.omg as m; public data Pair { a: u32; b: u32; } public machine f(p: Pair) -> u32 { { p.a+p.b } }";
-    let ok: bool = |index|::scan_file(@src[..], ts, prog);
+    let ok: bool = |driver|::scan_and_analyze_source(@src[..], ts, prog);
     ok
         && prog.ok
         && ts.count == 0
@@ -28,7 +29,7 @@ machine test_index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|:
 machine test_index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     // Bare `use` (no alias), 0-field data, 0-param void machine, multi-param machine.
     let src: [u8; 72] = "use a.omg; data Empty {} machine noop() {} machine add(x: u8, y: u8) {} ";
-    let ok: bool = |index|::scan_file(@src[..], ts, prog);
+    let ok: bool = |driver|::scan_and_analyze_source(@src[..], ts, prog);
     ok
         && prog.import_count == 1
         && prog.imports[1].alias_len == 0
@@ -42,7 +43,7 @@ machine test_index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStr
 machine test_index_braces_in_strings_and_comments(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     // Brace-skipper operates on tokens, so '{' inside strings/comments cannot fool it!
     let src: [u8; 55] = "machine s() { let x = \"{{{\"; /* {{{ */ } data After {} ";
-    let ok: bool = |index|::scan_file(@src[..], ts, prog);
+    let ok: bool = |driver|::scan_and_analyze_source(@src[..], ts, prog);
     ok
         && prog.decl_count == 2
         && prog.decls[1].kind == |arena|::DECL_MACHINE
@@ -57,17 +58,17 @@ machine test_index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable
     let s2: [u8; 10] = "let x = 1;";
     let s3: [u8; 20] = "data Bad { a: u32 } ";
     let s4: [u8; 17] = "public use a.omg;";
-    let r1: bool = !|index|::scan_file(@s1[..], ts, prog) && !prog.ok && prog.err_pos == 20 && ts.count == 0;
-    let r2: bool = !|index|::scan_file(@s2[..], ts, prog) && !prog.ok && prog.err_pos == 0 && ts.count == 0;
-    let r3: bool = !|index|::scan_file(@s3[..], ts, prog) && !prog.ok && ts.count == 0;
-    let r4: bool = !|index|::scan_file(@s4[..], ts, prog) && !prog.ok && ts.count == 0;
+    let r1: bool = !|driver|::scan_and_analyze_source(@s1[..], ts, prog) && !prog.ok && prog.err_pos == 20 && ts.count == 0;
+    let r2: bool = !|driver|::scan_and_analyze_source(@s2[..], ts, prog) && !prog.ok && prog.err_pos == 0 && ts.count == 0;
+    let r3: bool = !|driver|::scan_and_analyze_source(@s3[..], ts, prog) && !prog.ok && ts.count == 0;
+    let r4: bool = !|driver|::scan_and_analyze_source(@s4[..], ts, prog) && !prog.ok && ts.count == 0;
     r1 && r2 && r3 && r4
 }
 
 machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     // Positive: exact-file imports (explicit alias, default stem alias, package-rooted `{omega}`) + `module satisfies` conformance.
     let pos: [u8; 138] = "use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric_conversion.omg as numeric; trait Ev {} module satisfies Ev {}";
-    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+    let ok_p: bool = |driver|::scan_and_analyze_source(@pos[..], ts, prog)
         && prog.ok
         && prog.import_count == 3
         && prog.mods.imp_root_len[1] == 0
@@ -93,17 +94,17 @@ machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStre
     let n10: [u8; 21] = "use m/value-cell.omg;";
     let n11: [u8; 32] = "use dir/value.omg as value-cell;";
     let ok_paths: bool =
-        (!|index|::scan_file(@n1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n3[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n4[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n5[..], ts, prog) && !prog.ok)
-        && (!|index|::scan_file(@n6[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n7[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n8[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n9[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n10[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n11[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH);
+        (!|driver|::scan_and_analyze_source(@n1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|driver|::scan_and_analyze_source(@n2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|driver|::scan_and_analyze_source(@n3[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|driver|::scan_and_analyze_source(@n4[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|driver|::scan_and_analyze_source(@n5[..], ts, prog) && !prog.ok)
+        && (!|driver|::scan_and_analyze_source(@n6[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|driver|::scan_and_analyze_source(@n7[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|driver|::scan_and_analyze_source(@n8[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|driver|::scan_and_analyze_source(@n9[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|driver|::scan_and_analyze_source(@n10[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|driver|::scan_and_analyze_source(@n11[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH);
 
     // Negative builtin type aliases.
     let b1: [u8; 16] = "use a.omg as u8;";
@@ -111,24 +112,24 @@ machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStre
     let b3: [u8; 16] = "use a.omg as u0;";
     let b4: [u8; 18] = "use a.omg as bool;";
     let ok_bi: bool =
-        (!|index|::scan_file(@b1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
-        && (!|index|::scan_file(@b2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
-        && (!|index|::scan_file(@b3[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
-        && (!|index|::scan_file(@b4[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS);
+        (!|driver|::scan_and_analyze_source(@b1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
+        && (!|driver|::scan_and_analyze_source(@b2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
+        && (!|driver|::scan_and_analyze_source(@b3[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
+        && (!|driver|::scan_and_analyze_source(@b4[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS);
 
     // Negative duplicate aliases in one file (default stem and explicit).
     let d1: [u8; 25] = "use a/x.omg; use b/x.omg;";
     let d2: [u8; 31] = "use a.omg as m; use b.omg as m;";
     let ok_dup: bool =
-        (!|index|::scan_file(@d1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_DUP_ALIAS)
-        && (!|index|::scan_file(@d2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_DUP_ALIAS);
+        (!|driver|::scan_and_analyze_source(@d1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_DUP_ALIAS)
+        && (!|driver|::scan_and_analyze_source(@d2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_DUP_ALIAS);
 
     // Negative retired `module` headers.
     let m1: [u8; 26] = "module foo; machine m() {}";
     let m2: [u8; 33] = "public module foo; machine m() {}";
     let ok_mod: bool =
-        (!|index|::scan_file(@m1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_MODULE_HEADER_RETIRED)
-        && (!|index|::scan_file(@m2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_MODULE_HEADER_RETIRED);
+        (!|driver|::scan_and_analyze_source(@m1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_MODULE_HEADER_RETIRED)
+        && (!|driver|::scan_and_analyze_source(@m2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_MODULE_HEADER_RETIRED);
 
     ok_p && ok_paths && ok_bi && ok_dup && ok_mod
 }
@@ -136,7 +137,7 @@ machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStre
 machine test_index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     // Positive 1: named callable alias `ByteReader` (omitted `crashes`/`terminates` use safe defaults) + factories returning `ByteReader`.
     let pos_factory: [u8; 327] = "data ByteReader = machine(offset: u32) -> u8 requires offset < 256 reaches none; machine read_zero(offset: u32) -> u8 requires offset < 256 reaches none { 0 } machine open_reader(ready: bool, reader: ByteReader) -> ByteReader requires ready { reader } machine make_reader(ready: bool) -> ByteReader requires ready { read_zero }";
-    let ok_pos: bool = |index|::scan_file(@pos_factory[..], ts, prog)
+    let ok_pos: bool = |driver|::scan_and_analyze_source(@pos_factory[..], ts, prog)
         && prog.ok
         && prog.decl_count == 4
         && prog.decls[1].kind == |arena|::DECL_CALLABLE_ALIAS
@@ -149,7 +150,7 @@ machine test_index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|
 
     // Positive 2: callable alias with lifetime binder on `machine<'a>(...)`.
     let pos_lt: [u8; 110] = "data Borrowed = machine<'a>(x: @'a u64) -> @'a u64 reaches none; machine id<'a>(f: Borrowed) -> Borrowed { f }";
-    let ok_lt: bool = |index|::scan_file(@pos_lt[..], ts, prog)
+    let ok_lt: bool = |driver|::scan_and_analyze_source(@pos_lt[..], ts, prog)
         && prog.ok
         && prog.decls[1].kind == |arena|::DECL_CALLABLE_ALIAS
         && prog.decls[1].lifetime_count == 1;
@@ -164,14 +165,14 @@ machine test_index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|
     let neg_arr_alias: [u8; 60] = "data Readers = [machine(offset: u32) -> u8 reaches none; 2];";
     let neg_let: [u8; 141] = "machine read_zero(offset: u32) -> u8 reaches none { 0 } machine bad() -> u8 { let r: machine(offset: u32) -> u8 reaches none = read_zero; 0 }";
     let ok_neg: bool =
-        (!|index|::scan_file(@neg_ret[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 36)
-        && (!|index|::scan_file(@neg_param[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 20)
-        && (!|index|::scan_file(@neg_field[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 22)
-        && (!|index|::scan_file(@neg_nested_p[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 24)
-        && (!|index|::scan_file(@neg_nested_r[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 37)
-        && (!|index|::scan_file(@neg_gparam[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 23)
-        && (!|index|::scan_file(@neg_arr_alias[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 16)
-        && (!|index|::scan_file(@neg_let[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 85);
+        (!|driver|::scan_and_analyze_source(@neg_ret[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 36)
+        && (!|driver|::scan_and_analyze_source(@neg_param[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 20)
+        && (!|driver|::scan_and_analyze_source(@neg_field[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 22)
+        && (!|driver|::scan_and_analyze_source(@neg_nested_p[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 24)
+        && (!|driver|::scan_and_analyze_source(@neg_nested_r[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 37)
+        && (!|driver|::scan_and_analyze_source(@neg_gparam[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 23)
+        && (!|driver|::scan_and_analyze_source(@neg_arr_alias[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 16)
+        && (!|driver|::scan_and_analyze_source(@neg_let[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 85);
 
     ok_pos && ok_lt && ok_neg
 }
@@ -179,8 +180,8 @@ machine test_index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|
 machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     // Positive 1: positional & named evidence binders (`Order satisfies Trait<...>` and `const Buf: Trait<'a, T>`) across trait, machine, data, trait requirement, and concrete conformance.
     let pos_mixed: [u8; 546] = "trait Reading { machine floor() -> u64; } trait Ranked<T> { machine cmp(a: T, b: T) -> bool; } trait Buffered<'a, T> {} trait Carrier<Mark, Reader satisfies Reading, Tag> { machine floor() -> u64 { Reading::floor::<Reader>() } } trait Sorter { machine sort<T, const Order: Ranked<T>>(x: T) -> T; } machine pick<'a, T, Order satisfies Ranked<T>, const Buf: Buffered<'a, T>>(x: T) -> T { x } data Boxed<T, Order satisfies Ranked<T>> { value: T; } Seven satisfies Reading { machine floor() -> u64 { 7 } } Chosen satisfies Carrier<u64, Seven, i32> {}";
-    let p1_scan: bool = |index|::scan_file(@pos_mixed[..], ts, prog);
-    let gp_base: u64 = prog.decls[6].first_gparam;
+    let p1_scan: bool = |driver|::scan_and_analyze_source(@pos_mixed[..], ts, prog);
+    let gp_base: u64 = prog.decls[6].first_gparam as u64;
     let ok_p1: bool = p1_scan
         && prog.ok
         && prog.decls[6].kind == |arena|::DECL_TRAIT
@@ -191,7 +192,7 @@ machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream
 
     // Positive 2: generic trait requirement with evidence binder implemented using renamed binders (`<U, Cmp satisfies Ranked<U>>`).
     let pos_rename: [u8; 208] = "trait Ranked<T> { machine cmp(a: T) -> T; } trait Sorter { machine sort<T, const Order: Ranked<T>>(x: T) -> T; } MySort satisfies Sorter { machine sort<U, Cmp satisfies Ranked<U>>(x: U) -> U { Cmp::cmp(x) } }";
-    let ok_p2: bool = |index|::scan_file(@pos_rename[..], ts, prog) && prog.ok;
+    let ok_p2: bool = |driver|::scan_and_analyze_source(@pos_rename[..], ts, prog) && prog.ok;
 
     // Negative twins: malformed, misordered, unknown, non-conforming, or missing evidence binders with exact diagnostic kinds and byte positions.
     let neg_subj: [u8; 75] = "trait Ranked {} machine sort<Element, Order: Element satisfies Ranked>() {}";
@@ -205,16 +206,16 @@ machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream
     let neg_sat_miss: [u8; 90] = "trait Reading {} trait Carrier<M, R satisfies Reading> {} Chosen satisfies Carrier<u64> {}";
     let neg_req_gp: [u8; 132] = "trait A {} trait B {} trait S { machine f<T, const O: A>(x: T) -> T; } Bad satisfies S { machine f<T, const O: B>(x: T) -> T { x } }";
     let ok_neg: bool =
-        (!|index|::scan_file(@neg_subj[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 43)
-        && (!|index|::scan_file(@neg_missing[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 28)
-        && (!|index|::scan_file(@neg_nonident[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 28)
-        && (!|index|::scan_file(@neg_lt_sat[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 57)
-        && (!|index|::scan_file(@neg_lt_const[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 54)
-        && (!|index|::scan_file(@neg_unknown[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 28)
-        && (!|index|::scan_file(@neg_data[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 47)
-        && (!|index|::scan_file(@neg_sat_arg[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 131)
-        && (!|index|::scan_file(@neg_sat_miss[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 83)
-        && (!|index|::scan_file(@neg_req_gp[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH && prog.err_pos == 97);
+        (!|driver|::scan_and_analyze_source(@neg_subj[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 43)
+        && (!|driver|::scan_and_analyze_source(@neg_missing[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 28)
+        && (!|driver|::scan_and_analyze_source(@neg_nonident[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 28)
+        && (!|driver|::scan_and_analyze_source(@neg_lt_sat[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 57)
+        && (!|driver|::scan_and_analyze_source(@neg_lt_const[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 54)
+        && (!|driver|::scan_and_analyze_source(@neg_unknown[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 28)
+        && (!|driver|::scan_and_analyze_source(@neg_data[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 47)
+        && (!|driver|::scan_and_analyze_source(@neg_sat_arg[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 131)
+        && (!|driver|::scan_and_analyze_source(@neg_sat_miss[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 83)
+        && (!|driver|::scan_and_analyze_source(@neg_req_gp[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH && prog.err_pos == 97);
 
     ok_p1 && ok_p2 && ok_neg
 }
@@ -222,7 +223,7 @@ machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream
 machine test_index_nested_machine_scopes_and_layout(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     // Positive 1: depth-3 nested machines (`outer` -> `mid` -> `inner`) plus sibling `sib` retain exact `parent_decl` chain.
     let pos_d3: [u8; 152] = "machine outer(x: u64) -> u64 { mid(x) machine mid(y: u64) -> u64 { inner(y) machine inner(z: u64) -> u64 { sib(z) } } machine sib(w: u64) -> u64 { w } }";
-    let ok_d3: bool = |index|::scan_file(@pos_d3[..], ts, prog)
+    let ok_d3: bool = |driver|::scan_and_analyze_source(@pos_d3[..], ts, prog)
         && prog.ok
         && prog.decl_count == 4
         && prog.decls[1].parent_decl == 0
@@ -232,7 +233,7 @@ machine test_index_nested_machine_scopes_and_layout(ts: @mutable |lex|::TokenStr
 
     // Positive 2: inline `satisfies` implementation with a nested helper.
     let pos_sat: [u8; 124] = "trait Step { machine run() -> u64; } Impl satisfies Step { machine run() -> u64 { helper() machine helper() -> u64 { 7 } } }";
-    let ok_sat: bool = |index|::scan_file(@pos_sat[..], ts, prog)
+    let ok_sat: bool = |driver|::scan_and_analyze_source(@pos_sat[..], ts, prog)
         && prog.ok
         && prog.decl_count == 5
         && prog.decls[5].parent_decl == 4;
@@ -242,15 +243,15 @@ machine test_index_nested_machine_scopes_and_layout(ts: @mutable |lex|::TokenStr
     let neg_after: [u8; 81] = "machine outer() -> u64 { helper() machine helper() -> u64 { 1 } let x: u64 = 2; }";
     let neg_after_d2: [u8; 110] = "machine outer() -> u64 { mid() machine mid() -> u64 { inner() machine inner() -> u64 { 1 } let x: u64 = 2; } }";
     let ok_neg: bool =
-        (!|index|::scan_file(@neg_pub[..], ts, prog) && !prog.ok && prog.err_pos == 34)
-        && (!|index|::scan_file(@neg_after[..], ts, prog) && !prog.ok && prog.err_pos == 64)
-        && (!|index|::scan_file(@neg_after_d2[..], ts, prog) && !prog.ok && prog.err_pos == 91);
+        (!|driver|::scan_and_analyze_source(@neg_pub[..], ts, prog) && !prog.ok && prog.err_pos == 34)
+        && (!|driver|::scan_and_analyze_source(@neg_after[..], ts, prog) && !prog.ok && prog.err_pos == 64)
+        && (!|driver|::scan_and_analyze_source(@neg_after_d2[..], ts, prog) && !prog.ok && prog.err_pos == 91);
 
     ok_d3 && ok_sat && ok_neg
 }
 
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-    |index|::lifecycle_example()
+    |pdecls|::lifecycle_example()
         && test_index_file(ts, prog)
         && test_index_bare_use_empty_data_void_machine(ts, prog)
         && test_index_braces_in_strings_and_comments(ts, prog)

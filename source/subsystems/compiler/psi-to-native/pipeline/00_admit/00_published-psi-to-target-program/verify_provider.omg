@@ -1,0 +1,102 @@
+use {compiler_foundation}/check_state.omg as chk;
+use representations/target_program.omg as tp;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+`00_admit/00_published-psi-to-target-program` provider-admission verifier:
+  - Cohort issuer seal: sealed provider cohorts must carry a non-zero seal
+    matching `expected_issuer_seal` and a non-empty cohort.
+  - Authority leaves: every reviewed authority leaf must be admitted in
+    `admitted_authority_mask` and its physical classification in
+    `admitted_phys_class_mask`.
+  - Same-stack budget: `caller_frame_bytes + provider_stack_contrib <= admitted_stack_ceiling`
+    checked without u32 overflow.
+
+Uses canonical PODs and constants from `representations/target_program.omg`.
+Fails closed with `CHK_PROVIDER_ADMISSION`.
+*/
+
+machine prov_ok(total_stack: u64) -> |tp|::ProviderVerifyResult terminates? {
+    |tp|::ProviderVerifyResult {
+        ok: true,
+        err_code: |chk|::CHK_OK,
+        reason: |tp|::PROV_REASON_OK,
+        failing_leaf: 0,
+        total_stack_bytes: total_stack
+    }
+}
+
+machine prov_fail(reason: u8, leaf: u8) -> |tp|::ProviderVerifyResult terminates? {
+    |tp|::ProviderVerifyResult {
+        ok: false,
+        err_code: |chk|::CHK_PROVIDER_ADMISSION,
+        reason: reason,
+        failing_leaf: leaf,
+        total_stack_bytes: 0
+    }
+}
+
+public machine verify_provider_admission(req: @|tp|::ProviderAdmissionReq) -> |tp|::ProviderVerifyResult terminates? {
+    transition !req.cohort_sealed {
+        true -> prov_fail(|tp|::PROV_REASON_UNSEALED, 0),
+        _ -> check_seal(req)
+    }
+    machine check_seal(req: @|tp|::ProviderAdmissionReq) -> |tp|::ProviderVerifyResult terminates? {
+        transition req.issuer_seal == 0 || req.issuer_seal != req.expected_issuer_seal {
+            true -> prov_fail(|tp|::PROV_REASON_BAD_SEAL, 0),
+            _ -> check_cohort(req)
+        }
+    }
+    machine check_cohort(req: @|tp|::ProviderAdmissionReq) -> |tp|::ProviderVerifyResult terminates? {
+        transition req.cohort_member_count == 0 {
+            true -> prov_fail(|tp|::PROV_REASON_EMPTY_COHORT, 0),
+            _ -> check_stack(req)
+        }
+    }
+    machine check_stack(req: @|tp|::ProviderAdmissionReq) -> |tp|::ProviderVerifyResult terminates? {
+        let total: u64 = (req.caller_frame_bytes as u64) + (req.provider_stack_contrib as u64);
+        let ceil: u64 = req.admitted_stack_ceiling as u64;
+        let lc: u64 = req.leaf_count as u64;
+        transition total > ceil || lc > 16 {
+            true -> prov_fail(|tp|::PROV_REASON_STACK_BUDGET, 0),
+            _ -> check_leaves(req, 0, lc, total)
+        }
+    }
+    machine check_leaves(req: @|tp|::ProviderAdmissionReq, i: u64, lc: u64, total: u64) -> |tp|::ProviderVerifyResult
+    requires lc <= 16, i <= lc terminates? {
+        transition i < lc {
+            true -> check_one(req, i, lc, total),
+            _ -> prov_ok(total)
+        }
+    }
+    machine check_one(req: @|tp|::ProviderAdmissionReq, i: u64, lc: u64, total: u64) -> |tp|::ProviderVerifyResult
+    requires lc <= 16, i < lc terminates? {
+        let auth: u64 = req.leaf_authority_bit[i];
+        let unadm: u64 = auth & (req.admitted_authority_mask ^ 18446744073709551615u64);
+        transition auth == 0 || unadm != 0 {
+            true -> prov_fail(|tp|::PROV_REASON_AUTH_LEAF, i as u8),
+            _ -> check_phys(req, i, lc, total)
+        }
+    }
+    machine check_phys(req: @|tp|::ProviderAdmissionReq, i: u64, lc: u64, total: u64) -> |tp|::ProviderVerifyResult
+    requires lc <= 16, i < lc terminates? {
+        let pc: u8 = req.leaf_phys_class[i];
+        transition pc >= 32 {
+            true -> prov_fail(|tp|::PROV_REASON_PHYS_CLASS, i as u8),
+            _ -> check_phys2(req, i, lc, total, pc)
+        }
+    }
+    machine check_phys2(req: @|tp|::ProviderAdmissionReq, i: u64, lc: u64, total: u64, pc: u8) -> |tp|::ProviderVerifyResult
+    requires lc <= 16, i < lc, pc < 32 terminates? {
+        let bit: u32 = 1u32 << (pc as u32);
+        transition (req.admitted_phys_class_mask & bit) == 0 {
+            true -> prov_fail(|tp|::PROV_REASON_PHYS_CLASS, i as u8),
+            _ -> check_leaves(req, i + 1, lc, total)
+        }
+    }
+}
+
+public machine verify_provider_admission_code(req: @|tp|::ProviderAdmissionReq) -> u8 terminates? {
+    verify_provider_admission(req).err_code
+}

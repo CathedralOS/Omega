@@ -24,12 +24,13 @@ Stack discipline: `CheckState` is allocated only inside leaf `run_proof_groups()
 
 use {omega_bignum}/bignum.omg as bn;
 use {omega_bignum}/float_bits.omg as fbits;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check_cfg.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/bounded_proof.omg as bp;
-use {compiler_psi_to_native}/verify_install.omg as vinst;
-use {compiler_psi_to_native}/verify_provider.omg as vprov;
-use {compiler_psi_to_native}/verify_corresp.omg as vcorr;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/bounded_progress.omg as bp;
+use {compiler_psi_to_native}/representations/target_program.omg as tp;
+use {compiler_psi_to_native}/pipeline/00_admit/00_published-psi-to-target-program/verify_install.omg as vinst;
+use {compiler_psi_to_native}/pipeline/00_admit/00_published-psi-to-target-program/verify_provider.omg as vprov;
+use {compiler_psi_to_native}/pipeline/00_admit/00_published-psi-to-target-program/verify_provider_corresp.omg as vcorr;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/editable_build.omg as ebuild;
 use {omega_package_manager}/txn_journal.omg as tjour;
@@ -299,41 +300,41 @@ machine run_proof_groups() -> u8 terminates? {
 // --- G6: verify_install.omg (`installation-admission`) ---
 
 machine test_g6_verify_install() -> bool terminates? {
-    mutable tbl: |vinst|::InstallHandlerTable = |vinst|::InstallHandlerTable {
+    mutable tbl: |tp|::InstallHandlerTable = |tp|::InstallHandlerTable {
         handler_count: 2,
         measured_stack: [512, 1024, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         admitted_stack: [1024, 2048, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         sim_mask:       [2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], // symmetric: 0<->1
         reentrant:      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        required_assumptions: |vinst|::ASSUMP_BOOTSTRAP | |vinst|::ASSUMP_X86_IRQ_DELIVERY,
-        admitted_assumptions: |vinst|::ASSUMP_BOOTSTRAP | |vinst|::ASSUMP_X86_IRQ_DELIVERY
+        required_assumptions: |tp|::ASSUMP_BOOTSTRAP | |tp|::ASSUMP_X86_IRQ_DELIVERY,
+        admitted_assumptions: |tp|::ASSUMP_BOOTSTRAP | |tp|::ASSUMP_X86_IRQ_DELIVERY
     };
-    let r_pos: |vinst|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
+    let r_pos: |tp|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
 
     // Negative twin 1: asymmetric sim_mask (0->1 without 1->0)
     tbl.sim_mask[1] = 0;
-    let r_asym: |vinst|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
+    let r_asym: |tp|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
     tbl.sim_mask[1] = 1;
 
     // Negative twin 2: non-reentrant handler with self-bit set
     tbl.sim_mask[0] = 3;
-    let r_reent: |vinst|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
+    let r_reent: |tp|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
     tbl.sim_mask[0] = 2;
 
     // Negative twin 3: unapproved X86InterruptDelivery assumption
-    tbl.admitted_assumptions = |vinst|::ASSUMP_BOOTSTRAP;
-    let r_assump: |vinst|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
+    tbl.admitted_assumptions = |tp|::ASSUMP_BOOTSTRAP;
+    let r_assump: |tp|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
 
     r_pos.ok
-        && !r_asym.ok && r_asym.err_code == |cst|::CHK_INSTALL_ADMISSION && r_asym.reason == |vinst|::INST_REASON_SIM_ASYMMETRIC
-        && !r_reent.ok && r_reent.reason == |vinst|::INST_REASON_NON_REENTRANT
-        && !r_assump.ok && r_assump.reason == |vinst|::INST_REASON_ASSUMPTION
+        && !r_asym.ok && r_asym.err_code == |cst|::CHK_INSTALL_ADMISSION && r_asym.reason == |tp|::INST_REASON_SIM_ASYMMETRIC
+        && !r_reent.ok && r_reent.reason == |tp|::INST_REASON_NON_REENTRANT
+        && !r_assump.ok && r_assump.reason == |tp|::INST_REASON_ASSUMPTION
 }
 
 // --- G7: verify_provider.omg (`provider-admission`) ---
 
 machine test_g7_verify_provider() -> bool terminates? {
-    mutable req: |vprov|::ProviderAdmissionReq = |vprov|::ProviderAdmissionReq {
+    mutable req: |tp|::ProviderAdmissionReq = |tp|::ProviderAdmissionReq {
         cohort_sealed: true,
         issuer_seal: 987654321u64,
         expected_issuer_seal: 987654321u64,
@@ -347,32 +348,32 @@ machine test_g7_verify_provider() -> bool terminates? {
         provider_stack_contrib: 768,
         admitted_stack_ceiling: 2048
     };
-    let r_pos: |vprov|::ProviderVerifyResult = |vprov|::verify_provider_admission(@req);
+    let r_pos: |tp|::ProviderVerifyResult = |vprov|::verify_provider_admission(@req);
 
     // Negative twin 1: forged issuer seal
     req.issuer_seal = 111111u64;
-    let r_seal: |vprov|::ProviderVerifyResult = |vprov|::verify_provider_admission(@req);
+    let r_seal: |tp|::ProviderVerifyResult = |vprov|::verify_provider_admission(@req);
     req.issuer_seal = 987654321u64;
 
     // Negative twin 2: unapproved permission leaf
     req.leaf_authority_bit[1] = 8;
-    let r_leaf: |vprov|::ProviderVerifyResult = |vprov|::verify_provider_admission(@req);
+    let r_leaf: |tp|::ProviderVerifyResult = |vprov|::verify_provider_admission(@req);
     req.leaf_authority_bit[1] = 4;
 
     // Negative twin 3: same-stack budget exceeded
     req.provider_stack_contrib = 2000;
-    let r_stk: |vprov|::ProviderVerifyResult = |vprov|::verify_provider_admission(@req);
+    let r_stk: |tp|::ProviderVerifyResult = |vprov|::verify_provider_admission(@req);
 
     r_pos.ok && r_pos.total_stack_bytes == 1280
-        && !r_seal.ok && r_seal.err_code == |cst|::CHK_PROVIDER_ADMISSION && r_seal.reason == |vprov|::PROV_REASON_BAD_SEAL
-        && !r_leaf.ok && r_leaf.reason == |vprov|::PROV_REASON_AUTH_LEAF
-        && !r_stk.ok && r_stk.reason == |vprov|::PROV_REASON_STACK_BUDGET
+        && !r_seal.ok && r_seal.err_code == |cst|::CHK_PROVIDER_ADMISSION && r_seal.reason == |tp|::PROV_REASON_BAD_SEAL
+        && !r_leaf.ok && r_leaf.reason == |tp|::PROV_REASON_AUTH_LEAF
+        && !r_stk.ok && r_stk.reason == |tp|::PROV_REASON_STACK_BUDGET
 }
 
 // --- G8: verify_corresp.omg (`provider-correspondence`) ---
 
 machine test_g8_verify_corresp() -> bool terminates? {
-    mutable tbl: |vcorr|::CorrespTable = |vcorr|::CorrespTable {
+    mutable tbl: |tp|::CorrespTable = |tp|::CorrespTable {
         demand_count: 2,
         demand_schema_hash:  [1001, 2002, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         demand_abi_tag:      [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -390,20 +391,20 @@ machine test_g8_verify_corresp() -> bool terminates? {
         cb_nat_arity:      [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         cb_nat_ret_ty:     [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     };
-    let r_pos: |vcorr|::CorrespVerifyResult = |vcorr|::verify_provider_correspondence(@tbl);
+    let r_pos: |tp|::CorrespVerifyResult = |vcorr|::verify_provider_correspondence(@tbl);
 
     // Negative twin 1: ABI mismatch on binding
     tbl.binding_abi_tag[0] = 9;
-    let r_abi: |vcorr|::CorrespVerifyResult = |vcorr|::verify_provider_correspondence(@tbl);
+    let r_abi: |tp|::CorrespVerifyResult = |vcorr|::verify_provider_correspondence(@tbl);
     tbl.binding_abi_tag[0] = 2;
 
     // Negative twin 2: callback arity mismatch
     tbl.cb_nat_arity[0] = 3;
-    let r_cb: |vcorr|::CorrespVerifyResult = |vcorr|::verify_provider_correspondence(@tbl);
+    let r_cb: |tp|::CorrespVerifyResult = |vcorr|::verify_provider_correspondence(@tbl);
 
     r_pos.ok
-        && !r_abi.ok && r_abi.err_code == |cst|::CHK_PROVIDER_CORRESP && r_abi.reason == |vcorr|::CORR_REASON_ABI_MISMATCH
-        && !r_cb.ok && r_cb.reason == |vcorr|::CORR_REASON_CB_ARITY
+        && !r_abi.ok && r_abi.err_code == |cst|::CHK_PROVIDER_CORRESP && r_abi.reason == |tp|::CORR_REASON_ABI_MISMATCH
+        && !r_cb.ok && r_cb.reason == |tp|::CORR_REASON_CB_ARITY
 }
 
 // --- G9: editable_build.omg ---

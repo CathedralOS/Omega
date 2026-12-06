@@ -1,0 +1,264 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as chk;
+use representations/target_program.omg as tp;
+use representations/target_operations.omg as tops;
+use pipeline/01_select/00_target-program-to-target-operations/abi_lowering.omg as abilow;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+AArch64 instruction selection (`ABI_AAPCS64`, `ABI_WIN_ARM64`,
+`ABI_MACOS_ARM64`). Lowers verified `FlatIR` blocks and instructions into
+target-legalized `TargetOperations` with dedicated `x8` indirect `sret`,
+`uimm12` (`<= 4095`) immediate legalization, 8-arg `x0..x7` tail-call checks,
+and cmp+`b.cc` fusion markers while preserving `src_ir_inst` 1:1.
+*/
+
+machine const_signed_bits(ins: |fir|::Inst) -> u64 terminates? {
+    let z: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
+    let m: u64 in |numeric_policy|::Wrapping = ins.imm as + |numeric_policy|::Wrapping;
+    match ins.arg0 != 0 {
+        true -> (z - m) as - |numeric_policy|::Wrapping,
+        _    -> ins.imm
+    }
+}
+
+machine fits_a64_uimm12(bits: u64) -> bool terminates? {
+    bits <= 4095
+}
+
+machine fits_a64_movz16(bits: u64) -> bool terminates? {
+    bits <= 65535
+}
+
+machine is_cmp_op(op: u8) -> bool terminates? {
+    (op >= |fir|::OP_CMP_LT && op <= |fir|::OP_CMP_NEQ) || op == |fir|::OP_FCMP
+}
+
+machine is_fusable_branch(ir: @|fir|::FlatIR, b_first: u64, idx: u64, ins: |fir|::Inst) -> bool terminates? {
+    transition ins.op == |fir|::OP_BRANCH && idx > b_first && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS {
+        true -> chk_def(ir, b_first, idx, ins.arg0),
+        _    -> false
+    }
+    machine chk_def(ir: @|fir|::FlatIR, b_first: u64, idx: u64, cond_v: u64) -> bool
+    requires cond_v < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[cond_v].def_inst;
+        transition di >= b_first && di < idx && di < |fir|::MAX_INSTS {
+            true -> chk_cmp(ir, di),
+            _    -> false
+        }
+    }
+    machine chk_cmp(ir: @|fir|::FlatIR, di: u64) -> bool
+    requires di < |fir|::MAX_INSTS terminates? {
+        let cins: |fir|::Inst = ir.insts[di];
+        (ir.inst_flags[di] & |fir|::INST_ERASED) == 0 && is_cmp_op(cins.op)
+    }
+}
+
+machine check_arm64_tail_eligible(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, term_idx: u64, ins: |fir|::Inst, abi: u8, caller_sret: bool) -> bool
+requires idx < |fir|::MAX_INSTS terminates? {
+    let reg_cnt: u64 = |abilow|::abi_reg_count(abi);
+    let rsz: u64 = |abilow|::aggregate_result_size(prog, ins.arg0, ins.type_id);
+    let callee_sret: bool = |abilow|::abi_needs_sret(abi, rsz);
+    let next_is_ret: bool = match idx + 1 == term_idx && term_idx < |fir|::MAX_INSTS {
+        true -> chk_ret(ir, term_idx, ins.dst),
+        _    -> false
+    };
+    transition !caller_sret && !callee_sret && next_is_ret
+        && !|fir|::is_data_type(ins.type_id) && ins.type_id != |fir|::TY_ARRAY
+        && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS && ins.imm <= reg_cnt {
+        true -> true,
+        _    -> false
+    }
+    machine chk_ret(ir: @|fir|::FlatIR, tidx: u64, call_dst: u64) -> bool
+    requires tidx < |fir|::MAX_INSTS terminates? {
+        let r: |fir|::Inst = ir.insts[tidx];
+        r.op == |fir|::OP_RETURN && (r.arg0 == 0 || r.arg0 == call_dst)
+    }
+}
+
+machine log_sel_event(log: @mutable |tops|::SelectedReplayLog, op_idx: u32, ir_idx: u32, before_op: u16, after_op: u16, rule_id: u16, flags: u16, before_imm: u64, after_imm: u64) -> bool terminates? {
+    |tops|::selected_replay_log_push(log, |tops|::SelectedReplayRecord {
+        op_index: op_idx,
+        src_ir_inst: ir_idx,
+        before_opcode: before_op,
+        after_opcode: after_op,
+        rule_id: rule_id,
+        flags: flags,
+        before_imm: before_imm,
+        after_imm: after_imm
+    })
+}
+
+machine select_one_arm64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, caller_sret: bool, b_first: u64, b_term: u64, idx: u64, out_tops: @mutable |tops|::TargetOperations, out_log: @mutable |tops|::SelectedReplayLog) -> bool
+requires idx > 0, idx < |fir|::MAX_INSTS terminates? {
+    let ins: |fir|::Inst = ir.insts[idx];
+    let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+    let bty: u16 = |abilow|::strip_base_type(prog, ins.type_id);
+    let pol: u64 = |fir|::policy_mode_from_mask(|fir|::type_domain_mask(prog, ins.type_id));
+    let is_signed: bool = |fir|::is_signed_type(bty);
+    let is_wrap: bool = pol == |fir|::ARITH_WRAP;
+    let is_trap: bool = pol == |fir|::ARITH_TRAP;
+    let is_const: bool = !erased && ins.op == |fir|::OP_CONST_INT;
+    let const_bits: u64 = match is_const { true -> const_signed_bits(ins), _ -> ins.imm };
+    let uimm12_ok: bool = is_const && fits_a64_uimm12(const_bits);
+    let movz16_ok: bool = is_const && fits_a64_movz16(const_bits);
+    let imm_ok: bool = uimm12_ok || movz16_ok;
+    let is_call: bool = !erased && (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_IO_CALL);
+    let call_sret: bool = is_call && |abilow|::abi_needs_sret(abi, |abilow|::aggregate_result_size(prog, ins.arg0, ins.type_id));
+    let is_tail: bool = is_call && ins.op == |fir|::OP_CALL && check_arm64_tail_eligible(prog, ir, idx, b_term, ins, abi, caller_sret);
+    let fused_cmp: bool = !erased && is_fusable_branch(ir, b_first, idx, ins);
+
+    let f0: u16 = match erased { true -> |tops|::TOPF_ERASED, _ -> |tops|::TOPF_NONE };
+    let f1: u16 = match is_signed { true -> (f0 | |tops|::TOPF_SIGNED), _ -> f0 };
+    let f2: u16 = match is_wrap { true -> (f1 | |tops|::TOPF_WRAP), _ -> f1 };
+    let f3: u16 = match is_trap { true -> (f2 | |tops|::TOPF_TRAP), _ -> f2 };
+    let f4: u16 = match fused_cmp { true -> (f3 | |tops|::TOPF_FUSED_CMP), _ -> f3 };
+    let f5: u16 = match imm_ok { true -> (f4 | |tops|::TOPF_CONST_IMM), _ -> f4 };
+    let f6: u16 = match call_sret { true -> (f5 | |tops|::TOPF_SRET_CALL), _ -> f5 };
+    let flags: u16 = match is_tail { true -> (f6 | |tops|::TOPF_TAIL_CALL), _ -> f6 };
+
+    let out_op: u16 = match erased { true -> (|fir|::OP_NOP as u16), _ -> (ins.op as u16) };
+    let dst32: u32 = match ins.dst <= 4294967295u64 { true -> (ins.dst as u32), _ -> 4294967295u32 };
+    let arg0_32: u32 = match ins.arg0 <= 4294967295u64 { true -> (ins.arg0 as u32), _ -> 4294967295u32 };
+    let arg1_32: u32 = match ins.arg1 <= 4294967295u64 { true -> (ins.arg1 as u32), _ -> 4294967295u32 };
+    let top: |tops|::TargetOp = |tops|::TargetOp {
+        opcode: out_op,
+        flags: flags,
+        type_id: bty,
+        src_ir_inst: idx as u16,
+        dst: dst32,
+        arg0: arg0_32,
+        arg1: arg1_32,
+        imm: const_bits
+    };
+    let op_slot: u32 = |tops|::target_operations_push_op(out_tops, top);
+    transition (op_slot as u64) < |tops|::TOPS_MAX_OPS {
+        true -> record_events(op_slot, idx as u32, ins, out_op, flags, const_bits, erased, fused_cmp, call_sret, is_tail, is_const, uimm12_ok, imm_ok, out_log),
+        _    -> false
+    }
+    machine record_events(op_slot: u32, ir_idx: u32, ins: |fir|::Inst, out_op: u16, flags: u16, const_bits: u64, erased: bool, fused_cmp: bool, call_sret: bool, is_tail: bool, is_const: bool, uimm12_ok: bool, imm_ok: bool, out_log: @mutable |tops|::SelectedReplayLog) -> bool terminates? {
+        let ok_e: bool = match erased {
+            true -> log_sel_event(out_log, op_slot, ir_idx, ins.op as u16, out_op, |abilow|::SEL_RULE_ERASED_OP, flags, ins.imm, 0),
+            _    -> true
+        };
+        let ok_f: bool = ok_e && match fused_cmp {
+            true -> log_sel_event(out_log, op_slot, ir_idx, ins.op as u16, out_op, |abilow|::SEL_RULE_FUSED_CMP_BRANCH, flags, ins.imm, ins.imm),
+            _    -> true
+        };
+        let ok_s: bool = ok_f && match call_sret {
+            true -> log_sel_event(out_log, op_slot, ir_idx, ins.op as u16, out_op, |abilow|::SEL_RULE_SRET_CALL, flags, ins.imm, ins.imm),
+            _    -> true
+        };
+        let ok_t: bool = ok_s && match is_tail {
+            true -> log_sel_event(out_log, op_slot, ir_idx, ins.op as u16, out_op, |abilow|::SEL_RULE_TAIL_CALL, flags, ins.imm, ins.imm),
+            _    -> true
+        };
+        let rid: u16 = match uimm12_ok { true -> |abilow|::SEL_RULE_ARM64_UIMM12, _ -> |abilow|::SEL_RULE_CONST_IMM_LEGALIZE };
+        let ok_c: bool = ok_t && match is_const && (ins.arg0 != 0 || imm_ok) {
+            true -> log_sel_event(out_log, op_slot, ir_idx, ins.op as u16, out_op, rid, flags, ins.imm, const_bits),
+            _    -> true
+        };
+        ok_c || true
+    }
+}
+
+public machine select_arm64_machine(tp_prog: @|tp|::TargetProgram, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out_tops: @mutable |tops|::TargetOperations, out_log: @mutable |tops|::SelectedReplayLog) -> bool terminates? {
+    let decl32: u32 = match ir.decl_id <= 4294967295u64 { true -> (ir.decl_id as u32), _ -> 4294967295u32 };
+    |tops|::target_operations_reset(out_tops, decl32, tp_prog.target, tp_prog.abi);
+    |tops|::selected_replay_log_reset(out_log, decl32);
+    transition tp_prog.ok && |tp|::abi_is_arm64(tp_prog.abi) && ir.ok && cs.ok {
+        true -> run_select(tp_prog, prog, ir, out_tops, out_log),
+        _    -> fail_sel(out_tops, out_log, 1)
+    }
+    machine fail_sel(out_tops: @mutable |tops|::TargetOperations, out_log: @mutable |tops|::SelectedReplayLog, code: u8) -> bool terminates? {
+        out_tops.ok = false;
+        out_tops.err_code = code;
+        out_log.ok = false;
+        false
+    }
+    machine run_select(tp_prog: @|tp|::TargetProgram, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out_tops: @mutable |tops|::TargetOperations, out_log: @mutable |tops|::SelectedReplayLog) -> bool terminates? {
+        let ok_abi: bool = |abilow|::classify_machine_abi(prog, ir, out_tops);
+        |abilow|::scan_call_frame_requirements(prog, ir, tp_prog.abi, out_tops);
+        let caller_sret: bool = out_tops.ret_shape.uses_sret;
+        transition ok_abi {
+            true -> match ir.block_count == 0 {
+                true -> run_flat_fallback(prog, ir, tp_prog.abi, caller_sret, out_tops, out_log),
+                _    -> walk_blocks(prog, ir, tp_prog.abi, caller_sret, 1, out_tops, out_log)
+            },
+            _ -> fail_sel(out_tops, out_log, 2)
+        }
+    }
+    machine run_flat_fallback(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, caller_sret: bool, out_tops: @mutable |tops|::TargetOperations, out_log: @mutable |tops|::SelectedReplayLog) -> bool terminates? {
+        let first_op: u32 = out_tops.op_count;
+        let term_ir: u64 = ir.inst_count;
+        let ok_ops: bool = walk_range(prog, ir, abi, caller_sret, 1, term_ir, 1, ir.inst_count, out_tops, out_log);
+        let end_op: u32 = out_tops.op_count;
+        let op_cnt: u32 = match end_op >= first_op { true -> (end_op - first_op), _ -> 0 };
+        let term_op: u32 = match op_cnt > 0 && end_op > 0 { true -> (end_op - 1), _ -> first_op };
+        let b_slot: u64 = match ok_ops {
+            true -> (|tops|::target_operations_push_block(out_tops, |tops|::TargetBlock {
+                first_op: first_op,
+                op_count: op_cnt,
+                term_op: term_op,
+                src_ir_block: 0
+            }) as u64),
+            _ -> |tops|::TOPS_MAX_BLOCKS
+        };
+        transition ok_ops && b_slot < |tops|::TOPS_MAX_BLOCKS {
+            true -> finalize_ok(out_tops),
+            _    -> fail_sel(out_tops, out_log, 3)
+        }
+    }
+    machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, caller_sret: bool, blk_id: u64, out_tops: @mutable |tops|::TargetOperations, out_log: @mutable |tops|::SelectedReplayLog) -> bool terminates? {
+        transition blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
+            true -> step_block(prog, ir, abi, caller_sret, blk_id, out_tops, out_log),
+            _    -> finalize_ok(out_tops)
+        }
+    }
+    machine step_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, caller_sret: bool, blk_id: u64, out_tops: @mutable |tops|::TargetOperations, out_log: @mutable |tops|::SelectedReplayLog) -> bool
+    requires blk_id < |fir|::MAX_BLOCKS terminates? {
+        let b: |fir|::Block = ir.blocks[blk_id];
+        let first_op: u32 = out_tops.op_count;
+        let ok_ops: bool = walk_range(prog, ir, abi, caller_sret, b.first_inst, b.term_inst, b.first_inst, b.inst_count, out_tops, out_log);
+        let end_op: u32 = out_tops.op_count;
+        let op_cnt: u32 = match end_op >= first_op { true -> (end_op - first_op), _ -> 0 };
+        let term_op: u32 = match op_cnt > 0 && end_op > 0 { true -> (end_op - 1), _ -> first_op };
+        let b_slot: u64 = match ok_ops {
+            true -> (|tops|::target_operations_push_block(out_tops, |tops|::TargetBlock {
+                first_op: first_op,
+                op_count: op_cnt,
+                term_op: term_op,
+                src_ir_block: blk_id as u32
+            }) as u64),
+            _ -> |tops|::TOPS_MAX_BLOCKS
+        };
+        transition ok_ops && b_slot < |tops|::TOPS_MAX_BLOCKS {
+            true -> walk_blocks(prog, ir, abi, caller_sret, blk_id + 1, out_tops, out_log),
+            _    -> fail_sel(out_tops, out_log, 3)
+        }
+    }
+    machine walk_range(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, caller_sret: bool, b_first: u64, b_term: u64, cur: u64, rem: u64, out_tops: @mutable |tops|::TargetOperations, out_log: @mutable |tops|::SelectedReplayLog) -> bool terminates? {
+        transition rem > 0 && cur > 0 && cur <= ir.inst_count && cur < |fir|::MAX_INSTS {
+            true -> step_inst(prog, ir, abi, caller_sret, b_first, b_term, cur, rem, out_tops, out_log),
+            _    -> (rem == 0)
+        }
+    }
+    machine step_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, caller_sret: bool, b_first: u64, b_term: u64, cur: u64, rem: u64, out_tops: @mutable |tops|::TargetOperations, out_log: @mutable |tops|::SelectedReplayLog) -> bool
+    requires cur > 0, cur < |fir|::MAX_INSTS, rem > 0 terminates? {
+        let ok_i: bool = select_one_arm64_inst(prog, ir, abi, caller_sret, b_first, b_term, cur, out_tops, out_log);
+        transition ok_i {
+            true -> walk_range(prog, ir, abi, caller_sret, b_first, b_term, cur + 1, rem - 1, out_tops, out_log),
+            _    -> false
+        }
+    }
+    machine finalize_ok(out_tops: @mutable |tops|::TargetOperations) -> bool terminates? {
+        let h: u64 = |abilow|::compute_target_ops_hash(out_tops);
+        out_tops.selected_hash = h;
+        out_tops.rewritten_hash = h;
+        out_tops.ok = true;
+        true
+    }
+}

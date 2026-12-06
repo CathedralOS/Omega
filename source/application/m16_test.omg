@@ -29,14 +29,16 @@ simultaneously under Windows' 1 MiB stack limit.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/index.omg as index;
-use {compiler_source_to_psi}/mono.omg as mono;
-use {compiler_source_to_psi}/lower.omg as lower;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/driver/driver.omg as driver;
+use {compiler_source_to_psi}/representations/prepared_program.omg as mono;
+use {compiler_source_to_psi}/pipeline/02_lower/00_prepared-program-to-lowered-psi/lower_driver.omg as lower;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check_cfg.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
-use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/representations/machine_program.omg as mp;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/encode_x64.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/encode_arm64.omg as a64;
+use {compiler_psi_to_native}/driver/driver.omg as native;
 
 // --- Compact helpers ---
 
@@ -51,20 +53,20 @@ machine compile_and_check(
 ) -> bool terminates? {
     |mono|::reset_mono(mono);
     let sub: |mono|::TypeSubst = |mono|::empty_subst();
-    |index|::scan_file(src, ts, prog)
+    |driver|::scan_and_analyze_source(src, ts, prog)
         && |lower|::lower_machine_mono(src, prog, mono, did, @sub, 0, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
 }
 
-machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
+machine has_x64_seq3(out: @|mp|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
     walk(out, b0, b1, b2, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
+    machine walk(out: @|mp|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
         transition i < 65534 && i + 2 < out.len {
             true -> step(out, b0, b1, b2, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
+    machine step(out: @|mp|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
     requires i < 65534 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
             true -> true,
@@ -73,15 +75,15 @@ machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool
     }
 }
 
-machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool terminates? {
+machine has_a64_word(out: @|mp|::OutputBuffer, want: u32) -> bool terminates? {
     walk(out, want, 0)
-    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
+    machine walk(out: @|mp|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
         transition i < 65532 && i + 3 < out.len {
             true -> step(out, want, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool
+    machine step(out: @|mp|::OutputBuffer, want: u32, i: u64) -> bool
     requires i < 65532 terminates? {
         let w: u32 = (out.bytes[i] as u32)
             | ((out.bytes[i + 1] as u32) << 8)
@@ -104,7 +106,7 @@ machine g1_runtime_callables(
 ) -> bool terminates? {
     // Positive: closed callable alias + operations record
     let pos_src: [u8; 158] = "data Op = machine(x: u64) -> u64 reaches none; data Ops { run: Op; } machine inc(x: u64) -> u64 reaches none { x } machine main(f: Op, x: u64) -> u64 { f(x) }";
-    let ok_scan: bool = |index|::scan_file(@pos_src[..], ts, prog);
+    let ok_scan: bool = |driver|::scan_and_analyze_source(@pos_src[..], ts, prog);
     let ok_flags: bool = ok_scan
         && (prog.callables.flags[1] & |arena|::CALLF_IS_CALLABLE) != 0
         && (prog.callables.flags[1] & (|arena|::CALLF_OPEN_REACHES | |arena|::CALLF_OPEN_CRASHES)) == 0;
@@ -122,11 +124,11 @@ machine g1_runtime_callables(
 
     // Negative 1: open callable contract (omits reaches/crashes) in runtime parameter -> CHK_CALLABLE_OPEN_RUNTIME
     let neg_open: [u8; 81] = "data OpenOp = machine(x: u64) -> u64; machine bad(f: OpenOp, x: u64) -> u64 { x }";
-    let r_open: bool = !|index|::scan_file(@neg_open[..], ts, prog) && prog.err_kind == |arena|::CHK_CALLABLE_OPEN_RUNTIME;
+    let r_open: bool = !|driver|::scan_and_analyze_source(@neg_open[..], ts, prog) && prog.err_kind == |arena|::CHK_CALLABLE_OPEN_RUNTIME;
 
     // Negative 2: refinement failure (target has crashes? Trap, alias has default Never) -> CHK_CALLABLE_REFINE
     let neg_ref: [u8; 140] = "data PureOp = machine(x: u64) -> u64 reaches none; machine risky(x: u64) -> u64 reaches none crashes? Trap { x } machine main() -> u64 { 0 }";
-    let ok_ns: bool = |index|::scan_file(@neg_ref[..], ts, prog);
+    let ok_ns: bool = |driver|::scan_and_analyze_source(@neg_ref[..], ts, prog);
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 3;
     ir.ret_type = |fir|::TY_CALLABLE_BASE + 1;
@@ -150,16 +152,16 @@ machine g2_static_vs_runtime_callables(
 ) -> bool terminates? {
     // Positive: open callable alias allowed in static generic param `F: OpenPred`
     let pos_src: [u8; 92] = "data OpenPred = machine(v: u64) -> bool; machine apply<F: OpenPred>(x: u64) -> bool { F(x) }";
-    let ok_static: bool = |index|::scan_file(@pos_src[..], ts, prog)
+    let ok_static: bool = |driver|::scan_and_analyze_source(@pos_src[..], ts, prog)
         && (prog.callables.flags[1] & |arena|::CALLF_OPEN_REACHES) != 0;
 
     // Negative 1: open callable alias in data field (runtime position) -> CHK_CALLABLE_OPEN_RUNTIME
     let neg_fld: [u8; 69] = "data OpenPred = machine(v: u64) -> bool; data Holder { p: OpenPred; }";
-    let r_fld: bool = !|index|::scan_file(@neg_fld[..], ts, prog) && prog.err_kind == |arena|::CHK_CALLABLE_OPEN_RUNTIME;
+    let r_fld: bool = !|driver|::scan_and_analyze_source(@neg_fld[..], ts, prog) && prog.err_kind == |arena|::CHK_CALLABLE_OPEN_RUNTIME;
 
     // Negative 2: selecting an unclosed generic template machine into a runtime callable -> CHK_CALLABLE_UNCLOSED
     let neg_gen: [u8; 120] = "data IdOp = machine(x: u64) -> u64 reaches none; machine id<T>(x: T) -> T reaches none { x } machine main() -> u64 { 0 }";
-    let ok_gs: bool = |index|::scan_file(@neg_gen[..], ts, prog);
+    let ok_gs: bool = |driver|::scan_and_analyze_source(@neg_gen[..], ts, prog);
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 3;
     ir.ret_type = |fir|::TY_CALLABLE_BASE + 1;
@@ -183,7 +185,7 @@ machine g3_some_packages_layout(
 ) -> bool terminates? {
     // Positive: `data Reader<'a, some S>` with uniform borrow + callable fields
     let pos_src: [u8; 132] = "data ReadInto<S> = machine(st: @mutable S) -> u64 reaches none; data Reader<'a, some S> { state: @'a mutable S; read: ReadInto<S>; }";
-    let ok_scan: bool = |index|::scan_file(@pos_src[..], ts, prog)
+    let ok_scan: bool = |driver|::scan_and_analyze_source(@pos_src[..], ts, prog)
         && prog.some_tbl.some_count[2] == 1
         && (prog.some_tbl.some_flags[2] & |arena|::SOMEF_UNIFORM_OK) != 0;
 
@@ -211,11 +213,11 @@ machine g3_some_packages_layout(
 
     // Negative 2: non-uniform inline `S` field -> CHK_SOME_NON_UNIFORM
     let neg_unif: [u8; 38] = "data BadPkg<some S> { inline_val: S; }";
-    let r_unif: bool = !|index|::scan_file(@neg_unif[..], ts, prog) && prog.err_kind == |arena|::CHK_SOME_NON_UNIFORM;
+    let r_unif: bool = !|driver|::scan_and_analyze_source(@neg_unif[..], ts, prog) && prog.err_kind == |arena|::CHK_SOME_NON_UNIFORM;
 
     // Negative 3: explicit type argument `Reader<u64>` -> CHK_SOME_EXPLICIT_ARG
     let neg_exp: [u8; 75] = "data Reader<some S> { state: @S; } machine bad(r: Reader<u64>) -> u64 { 0 }";
-    let r_exp: bool = !|index|::scan_file(@neg_exp[..], ts, prog) && prog.err_kind == |arena|::CHK_SOME_EXPLICIT_ARG;
+    let r_exp: bool = !|driver|::scan_and_analyze_source(@neg_exp[..], ts, prog) && prog.err_kind == |arena|::CHK_SOME_EXPLICIT_ARG;
 
     ok_scan && ok_pack && r_wm && r_unif && r_exp
 }
@@ -230,7 +232,7 @@ machine g4_some_openings_and_owning(
 ) -> bool terminates? {
     // Positive: owning [linear] `some` package via uniform Owner<S> wrapper
     let own_src: [u8; 81] = "data OwnedTask<some S> [linear] { owner: Owner<S>; } machine dummy() -> u64 { 0 }";
-    let ok_own: bool = |index|::scan_file(@own_src[..], ts, prog)
+    let ok_own: bool = |driver|::scan_and_analyze_source(@own_src[..], ts, prog)
         && (prog.some_tbl.some_flags[1] & |arena|::SOMEF_OWNING_LINEAR) != 0
         && prog.decls[1].copy_kind == |arena|::COPY_LINEAR;
 
@@ -294,7 +296,7 @@ machine g5_dispatch_and_native(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -302,7 +304,7 @@ machine g5_dispatch_and_native(
     |psi|::reset_psi_module(@mutable pm);
 
     let src: [u8; 60] = "machine target() -> u64 { 42 } machine caller() -> u64 { 0 }";
-    let ok_s: bool = |index|::scan_file(@src[..], ts, prog);
+    let ok_s: bool = |driver|::scan_and_analyze_source(@src[..], ts, prog);
 
     // Lower & append machine 1 (`target`: returns 42)
     |mono|::reset_mono(mono);
@@ -336,12 +338,12 @@ machine g5_dispatch_and_native(
     let ok_psi: bool = rt_ok && res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 42;
 
     // Positive: x86-64 emits `lea rax, [rip+disp32]` (48 8D 05) + `call r10` (41 FF D2)
-    let ok_x64: bool = |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
+    let ok_x64: bool = |native|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
         && has_x64_seq3(out, 72, 141, 5)
         && has_x64_seq3(out, 65, 255, 210);
 
     // Positive: AArch64 emits `adr x9, #0` (0x10000009) + `blr x9` (0xD63F0120)
-    let ok_a64: bool = |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out)
+    let ok_a64: bool = |native|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out)
         && has_a64_word(out, 268435465u32)
         && has_a64_word(out, 3594453280u32);
 
@@ -369,7 +371,7 @@ machine g6_hermetic_const_eval(
 ) -> bool terminates? {
     // Positive 1: recursive terminating `fib(10) == 55`
     let src_fib: [u8; 147] = "machine fib(n: u64) -> u64 reaches none terminates by n { transition n <= 1 { true -> n, _ -> fib(n - 1) + fib(n - 2) } } const F10: u64 = fib(10);";
-    let ok_s1: bool = |index|::scan_file(@src_fib[..], ts, prog);
+    let ok_s1: bool = |driver|::scan_and_analyze_source(@src_fib[..], ts, prog);
     let r_fib: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_fib[..], prog, 2, 5000);
     let ok_fib: bool = ok_s1 && r_fib.ok && r_fib.value == 55;
 
@@ -379,14 +381,14 @@ machine g6_hermetic_const_eval(
 
     // Positive 2 & Negative 2: `div_exact(10, 2) == 5` passes, `div_exact(10, 0)` rejects with CHK_DIV_ZERO
     let src_div: [u8; 131] = "machine div_exact(a: u64, b: u64) -> u64 reaches none { a / b } const D1: u64 = div_exact(10, 2); const D0: u64 = div_exact(10, 0);";
-    let ok_s2: bool = |index|::scan_file(@src_div[..], ts, prog);
+    let ok_s2: bool = |driver|::scan_and_analyze_source(@src_div[..], ts, prog);
     let r_d1: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_div[..], prog, 2, 500);
     let r_d0: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_div[..], prog, 3, 500);
     let ok_div: bool = ok_s2 && r_d1.ok && r_d1.value == 5 && !r_d0.ok && r_d0.err_kind == |cst|::CHK_DIV_ZERO;
 
     // Negative 3: impure `reaches ProcessExit` machine in `const` -> CHK_CONST_NON_HERMETIC
     let src_eff: [u8; 76] = "machine impure() -> u64 reaches ProcessExit { 1 } const BAD: u64 = impure();";
-    let ok_s3: bool = |index|::scan_file(@src_eff[..], ts, prog);
+    let ok_s3: bool = |driver|::scan_and_analyze_source(@src_eff[..], ts, prog);
     let r_eff: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_eff[..], prog, 2, 500);
     let ok_eff: bool = ok_s3 && !r_eff.ok && r_eff.err_kind == |arena|::CHK_CONST_NON_HERMETIC;
 
@@ -410,13 +412,13 @@ machine g7_reflection(
     let neg_bad: [u8; 87] = "data Pt [copy] { x: u64; } machine bad() -> FieldInfo { |reflect|::field(Pt::missing) }";
     |mono|::reset_mono(mono);
     let sub: |mono|::TypeSubst = |mono|::empty_subst();
-    let ok_bs: bool = |index|::scan_file(@neg_bad[..], ts, prog)
+    let ok_bs: bool = |driver|::scan_and_analyze_source(@neg_bad[..], ts, prog)
         && !|lower|::lower_machine_mono(@neg_bad[..], prog, mono, 2, @sub, 0, ts, ir)
         && ir.err_kind == |arena|::CHK_REFLECT_BAD_SELECTOR;
 
     // Negative 2: cross-file private data reflection -> CHK_REFLECT_VISIBILITY
     let neg_vis: [u8; 90] = "data Secret [copy] { k: u64; } machine leak() -> FieldInfo { |reflect|::field(Secret::k) }";
-    let ok_vs_scan: bool = |index|::scan_file(@neg_vis[..], ts, prog);
+    let ok_vs_scan: bool = |driver|::scan_and_analyze_source(@neg_vis[..], ts, prog);
     // Simulate `Secret` living in file 1 (private) while `leak` lives in file 2
     match ok_vs_scan {
         true -> { prog.decls[1].file_id = 1; prog.decls[2].file_id = 2; },
@@ -439,7 +441,7 @@ machine g8_dependent_values(
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     let src: [u8; 30] = "machine m(x: u64) -> u64 { x }";
-    let ok_s: bool = |index|::scan_file(@src[..], ts, prog);
+    let ok_s: bool = |driver|::scan_and_analyze_source(@src[..], ts, prog);
 
     // Negative 1: mutating a pinned value while dependent borrow is live -> CHK_WITNESS_LOAN_MUTATED
     |fir|::reset_flat_ir(ir);
@@ -492,20 +494,20 @@ machine g9_constants(
 ) -> bool terminates? {
     // Positive: type-scoped `const EfiStatus::SUCCESS: EfiStatus = ...;` binds owner_decl
     let pos_src: [u8; 77] = "data EfiStatus [copy] { code: u64; } const EfiStatus::SUCCESS: EfiStatus = 0;";
-    let ok_pos: bool = |index|::scan_file(@pos_src[..], ts, prog)
+    let ok_pos: bool = |driver|::scan_and_analyze_source(@pos_src[..], ts, prog)
         && prog.const_eval.owner_decl[2] == 1;
 
     // Negative 1: `[linear]` type in `const` -> CHK_CONST_NON_COPY
     let neg_lin: [u8; 58] = "data Handle [linear] { fd: u64; } const BAD_H: Handle = 0;";
-    let r_lin: bool = !|index|::scan_file(@neg_lin[..], ts, prog) && prog.err_kind == |arena|::CHK_CONST_NON_COPY;
+    let r_lin: bool = !|driver|::scan_and_analyze_source(@neg_lin[..], ts, prog) && prog.err_kind == |arena|::CHK_CONST_NON_COPY;
 
     // Negative 2: `address_of` in `const` -> CHK_CONST_NON_HERMETIC
     let neg_ao: [u8; 72] = "machine target() -> u64 { 1 } const A: address = address_of::<target>();";
-    let r_ao: bool = !|index|::scan_file(@neg_ao[..], ts, prog) && prog.err_kind == |arena|::CHK_CONST_NON_HERMETIC;
+    let r_ao: bool = !|driver|::scan_and_analyze_source(@neg_ao[..], ts, prog) && prog.err_kind == |arena|::CHK_CONST_NON_HERMETIC;
 
     // Negative 3: `code_layout` in `const` -> CHK_CODE_LAYOUT_CONST
     let neg_cl: [u8; 76] = "machine target() -> u64 { 1 } const L: CodeLayout = code_layout::<target>();";
-    let r_cl: bool = !|index|::scan_file(@neg_cl[..], ts, prog) && prog.err_kind == |arena|::CHK_CODE_LAYOUT_CONST;
+    let r_cl: bool = !|driver|::scan_and_analyze_source(@neg_cl[..], ts, prog) && prog.err_kind == |arena|::CHK_CODE_LAYOUT_CONST;
 
     ok_pos && r_lin && r_ao && r_cl
 }
@@ -518,7 +520,7 @@ machine g10_addresses_align_layout(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -526,7 +528,7 @@ machine g10_addresses_align_layout(
 
     // Positive: `address_of(@x)` (storage NS 0x8000...) and `address_of::<helper>()` (code NS 0x4000...) are disjoint in Psi
     let src_addr: [u8; 135] = "machine helper() -> u64 { 1 } machine get_s(x: u64) -> address { address_of(@x) } machine get_c() -> address { address_of::<helper>() }";
-    let ok_s: bool = |index|::scan_file(@src_addr[..], ts, prog);
+    let ok_s: bool = |driver|::scan_and_analyze_source(@src_addr[..], ts, prog);
     |psi|::reset_psi_module(@mutable pm);
     |mono|::reset_mono(mono);
     let sub: |mono|::TypeSubst = |mono|::empty_subst();
@@ -554,7 +556,7 @@ machine g10_addresses_align_layout(
     // Positive: `code_layout::<helper>()` compiles & emits native x86-64, but faults in pure Psi!
     let src_cl: [u8; 83] = "machine helper() -> u64 { 1 } machine q() -> CodeLayout { code_layout::<helper>() }";
     let ok_cl_chk: bool = compile_and_check(@src_cl[..], ts, prog, mono, ir, cs, 2);
-    let ok_cl_x64: bool = ok_cl_chk && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
+    let ok_cl_x64: bool = ok_cl_chk && |native|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
     |psi|::reset_psi_module(@mutable pm);
     let ok_cl_psi_app: bool = ok_cl_chk && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
@@ -713,7 +715,7 @@ public machine run_all_diag(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> u64 terminates? {
     transition {
         !g1_runtime_callables(ts, prog, ir, cs) -> 1,
@@ -737,7 +739,7 @@ public machine run_all(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |mp|::OutputBuffer
 ) -> bool terminates? {
     g1_runtime_callables(ts, prog, ir, cs)
         && g2_static_vs_runtime_callables(ts, prog, ir, cs)

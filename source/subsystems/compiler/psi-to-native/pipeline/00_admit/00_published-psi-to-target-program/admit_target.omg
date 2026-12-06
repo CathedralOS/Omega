@@ -1,0 +1,270 @@
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/check_state.omg as chk;
+use representations/target_program.omg as tp;
+use pipeline/00_admit/00_published-psi-to-target-program/verify_install.omg as vinst;
+use pipeline/00_admit/00_published-psi-to-target-program/verify_provider.omg as vprov;
+use pipeline/00_admit/00_published-psi-to-target-program/verify_provider_corresp.omg as vcorr;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+`00_admit/00_published-psi-to-target-program` target admission and calling-plan
+selection for all 6 hosted targets (`linux_x86_64`, `linux_arm64`,
+`macos_arm64`, `macos_x86_64`, `windows_x86_64`, `windows_arm64`).
+
+Binds a checked `ProgramArena` + Psi wire/provider metadata into a canonical
+`TargetProgram` and `TargetCallingPlan`, running optional installation,
+provider, and provider-correspondence admission verifiers fail-closed.
+*/
+
+public const PSI_EXPECTED_FORMAT_MARKER: u16 = 315;
+public const PSI_EXPECTED_VOCAB_MARKER: u16  = 143;
+
+public data TargetCallingPlan [copy] {
+    target: u8;
+    abi: u8;
+    arch: u8;
+    obj_format: u8;
+    gpr_arg_count: u8;
+    shadow_bytes: u8;
+    sret_threshold_bytes: u8;
+    sret_reg: u8;
+    stack_align_bytes: u8;
+    reserve_x18: bool;
+    is_darwin: bool;
+    ok: bool;
+}
+
+public machine select_target_abi(target: u8) -> u8 terminates? {
+    |tp|::target_default_abi(target)
+}
+
+public machine select_calling_plan(target: u8) -> TargetCallingPlan terminates? {
+    let valid: bool = |tp|::target_is_valid(target);
+    let abi: u8 = select_target_abi(target);
+    let arch: u8 = |tp|::target_arch(target);
+    let fmt: u8 = |tp|::target_obj_format(target);
+    transition !valid {
+        true -> TargetCallingPlan {
+            target: target,
+            abi: |tp|::ABI_NONE,
+            arch: |tp|::ARCH_NONE,
+            obj_format: |tp|::OBJ_FMT_NONE,
+            gpr_arg_count: 0,
+            shadow_bytes: 0,
+            sret_threshold_bytes: 0,
+            sret_reg: 255,
+            stack_align_bytes: 0,
+            reserve_x18: false,
+            is_darwin: false,
+            ok: false
+        },
+        _ -> build_plan(target, abi, arch, fmt)
+    }
+
+    machine build_plan(target: u8, abi: u8, arch: u8, fmt: u8) -> TargetCallingPlan terminates? {
+        let is_win64: bool = abi == |tp|::ABI_WIN64;
+        let is_a64: bool = arch == |tp|::ARCH_AARCH64;
+        let gpr_cnt: u8 = match {
+            is_a64 -> 8,
+            is_win64 -> 4,
+            _ -> 6
+        };
+        let shadow: u8 = match is_win64 { true -> 32, _ -> 0 };
+        let sret_lim: u8 = match is_win64 { true -> 8, _ -> 16 };
+        let sret_r: u8 = match {
+            is_a64 -> 8,     // x8
+            is_win64 -> 1,   // rcx
+            _ -> 7           // rdi
+        };
+        let is_darwin: bool = target == |tp|::TGT_MACOS_ARM64 || target == |tp|::TGT_MACOS_X86_64;
+        let res_x18: bool = target == |tp|::TGT_WINDOWS_ARM64 || target == |tp|::TGT_MACOS_ARM64;
+        TargetCallingPlan {
+            target: target,
+            abi: abi,
+            arch: arch,
+            obj_format: fmt,
+            gpr_arg_count: gpr_cnt,
+            shadow_bytes: shadow,
+            sret_threshold_bytes: sret_lim,
+            sret_reg: sret_r,
+            stack_align_bytes: 16,
+            reserve_x18: res_x18,
+            is_darwin: is_darwin,
+            ok: true
+        }
+    }
+}
+
+machine verify_provider_table_for_target(prov: @|arena|::ProviderTable, target: u8) -> u8 terminates? {
+    transition !prov.ok {
+        true -> match prov.err_code != |chk|::CHK_OK { true -> prov.err_code, _ -> |chk|::CHK_PROVIDER_ADMISSION },
+        _ -> check_rows(prov, target, 1)
+    }
+    machine check_rows(prov: @|arena|::ProviderTable, target: u8, i: u64) -> u8 terminates? {
+        transition i <= prov.count && i < |arena|::MAX_PROVIDERS {
+            true -> step_row(prov, target, i),
+            _ -> |chk|::CHK_OK
+        }
+    }
+    machine step_row(prov: @|arena|::ProviderTable, target: u8, i: u64) -> u8
+    requires i < |arena|::MAX_PROVIDERS terminates? {
+        let pk: u8 = prov.prov_kind[i];
+        let pd: u32 = prov.prov_decl[i];
+        let pt: u8 = prov.target_id[i];
+        let abi: u8 = |tp|::target_default_abi(target);
+        let tgt_ok: bool = pt == 0 || pt == target || pt == abi;
+        let bound_ok: bool = pk != |arena|::PROV_NONE && pd != |arena|::HANDLE_NONE;
+        transition {
+            !tgt_ok -> |chk|::CHK_PROVIDER_CORRESP,
+            !bound_ok -> |chk|::CHK_BOUNDARY_UNBOUND,
+            _ -> check_rows(prov, target, i + 1)
+        }
+    }
+}
+
+public machine admit_published_psi_target(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    entry_decl_id: u32,
+    psi_format_marker: u16,
+    psi_vocab_marker: u16,
+    hash_lo: u64,
+    hash_hi: u64
+) -> |tp|::TargetProgram terminates? {
+    let plan: TargetCallingPlan = select_calling_plan(target);
+    let markers_ok: bool = (psi_format_marker == 0 && psi_vocab_marker == 0)
+        || (psi_format_marker == PSI_EXPECTED_FORMAT_MARKER && psi_vocab_marker == PSI_EXPECTED_VOCAB_MARKER);
+    let entry_ok: bool = entry_decl_id > 0 && (entry_decl_id as u64) <= prog.decl_count && (entry_decl_id as u64) < |arena|::MAX_DECLS;
+    let prov_err: u8 = verify_provider_table_for_target(prov, target);
+    transition {
+        !plan.ok || !markers_ok -> |tp|::target_program_fail(target, |chk|::CHK_PSI_ADMISSION),
+        !entry_ok -> |tp|::target_program_fail(target, |chk|::CHK_PSI_ADMISSION),
+        prov_err != |chk|::CHK_OK -> |tp|::target_program_fail(target, prov_err),
+        _ -> build_tp(target, prog, prov, entry_decl_id, psi_format_marker, psi_vocab_marker, hash_lo, hash_hi)
+    }
+
+    machine build_tp(
+        target: u8,
+        prog: @|arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
+        entry_decl_id: u32,
+        psi_format_marker: u16,
+        psi_vocab_marker: u16,
+        hash_lo: u64,
+        hash_hi: u64
+    ) -> |tp|::TargetProgram terminates? {
+        let mut_base: |tp|::TargetProgram = |tp|::target_program_init(
+            target,
+            entry_decl_id,
+            entry_decl_id as u64,
+            psi_format_marker,
+            psi_vocab_marker
+        );
+        |tp|::TargetProgram {
+            target: mut_base.target,
+            abi: mut_base.abi,
+            arch: mut_base.arch,
+            obj_format: mut_base.obj_format,
+            entry_decl_id: mut_base.entry_decl_id,
+            entry_machine_id: mut_base.entry_machine_id,
+            psi_format_marker: mut_base.psi_format_marker,
+            psi_vocab_marker: mut_base.psi_vocab_marker,
+            machine_count: |arena|::to_handle_u32(prog.decl_count),
+            type_count: |arena|::to_handle_u32(prog.type_count),
+            provider_slot_count: |arena|::to_handle_u32(prov.count),
+            provider_binding_count: |arena|::to_handle_u32(prov.count),
+            artifact_hash_lo: hash_lo,
+            artifact_hash_hi: hash_hi,
+            admitted_unsafe_mask: prov.admitted_unsafe_mask,
+            has_install_table: false,
+            has_provider_req: false,
+            has_corresp_table: false,
+            ok: mut_base.ok,
+            err_code: mut_base.err_code
+        }
+    }
+}
+
+public machine admit_target_with_contracts(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    entry_decl_id: u32,
+    psi_format_marker: u16,
+    psi_vocab_marker: u16,
+    hash_lo: u64,
+    hash_hi: u64,
+    has_install: bool,
+    install_tbl: @|tp|::InstallHandlerTable,
+    has_provider_req: bool,
+    provider_req: @|tp|::ProviderAdmissionReq,
+    has_corresp: bool,
+    corresp_tbl: @|tp|::CorrespTable
+) -> |tp|::TargetProgram terminates? {
+    let base: |tp|::TargetProgram = admit_published_psi_target(
+        target,
+        prog,
+        prov,
+        entry_decl_id,
+        psi_format_marker,
+        psi_vocab_marker,
+        hash_lo,
+        hash_hi
+    );
+    transition !base.ok {
+        true -> base,
+        _ -> check_contracts(base, has_install, install_tbl, has_provider_req, provider_req, has_corresp, corresp_tbl)
+    }
+
+    machine check_contracts(
+        base: |tp|::TargetProgram,
+        has_install: bool,
+        install_tbl: @|tp|::InstallHandlerTable,
+        has_provider_req: bool,
+        provider_req: @|tp|::ProviderAdmissionReq,
+        has_corresp: bool,
+        corresp_tbl: @|tp|::CorrespTable
+    ) -> |tp|::TargetProgram terminates? {
+        let inst_res: |tp|::InstallVerifyResult = match has_install {
+            true -> |vinst|::verify_installation_admission(install_tbl),
+            _ -> |tp|::InstallVerifyResult { ok: true, err_code: |chk|::CHK_OK, reason: |tp|::INST_REASON_OK, failing_handler: 0 }
+        };
+        let prov_res: |tp|::ProviderVerifyResult = match has_provider_req {
+            true -> |vprov|::verify_provider_admission(provider_req),
+            _ -> |tp|::ProviderVerifyResult { ok: true, err_code: |chk|::CHK_OK, reason: |tp|::PROV_REASON_OK, failing_leaf: 0, total_stack_bytes: 0 }
+        };
+        let corr_res: |tp|::CorrespVerifyResult = match has_corresp {
+            true -> |vcorr|::verify_provider_correspondence(corresp_tbl),
+            _ -> |tp|::CorrespVerifyResult { ok: true, err_code: |chk|::CHK_OK, reason: |tp|::CORR_REASON_OK, failing_index: 0 }
+        };
+        transition {
+            !inst_res.ok -> |tp|::target_program_fail(base.target, inst_res.err_code),
+            !prov_res.ok -> |tp|::target_program_fail(base.target, prov_res.err_code),
+            !corr_res.ok -> |tp|::target_program_fail(base.target, corr_res.err_code),
+            _ -> |tp|::TargetProgram {
+                target: base.target,
+                abi: base.abi,
+                arch: base.arch,
+                obj_format: base.obj_format,
+                entry_decl_id: base.entry_decl_id,
+                entry_machine_id: base.entry_machine_id,
+                psi_format_marker: base.psi_format_marker,
+                psi_vocab_marker: base.psi_vocab_marker,
+                machine_count: base.machine_count,
+                type_count: base.type_count,
+                provider_slot_count: base.provider_slot_count,
+                provider_binding_count: base.provider_binding_count,
+                artifact_hash_lo: base.artifact_hash_lo,
+                artifact_hash_hi: base.artifact_hash_hi,
+                admitted_unsafe_mask: base.admitted_unsafe_mask,
+                has_install_table: has_install,
+                has_provider_req: has_provider_req,
+                has_corresp_table: has_corresp,
+                ok: true,
+                err_code: |chk|::CHK_OK
+            }
+        }
+    }
+}

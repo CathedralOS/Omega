@@ -22,7 +22,11 @@ are allocated only inside their own leaf group machines so frames never nest sim
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
+use {compiler_source_to_psi}/driver/driver.omg as driver;
+use {compiler_psi_to_native}/representations/machine_program.omg as mp;
+use {compiler_psi_to_native}/driver/driver.omg as native;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
@@ -808,6 +812,150 @@ machine test_pipeline_debug_cli(av: @mutable |cspec|::CliArgv) -> bool terminate
 
     ok_rc == 0 && plan.stats && plan.disable_optimization
         && plan.dump_mask == all_dumps && neg_rc == 64
+        && test_pipeline_cli_conflicts_and_dups(av)
+        && test_pipeline_cli_saved_psi(av)
+}
+
+machine cli_parse_2(av: @mutable |cspec|::CliArgv, a0: @[u8], a1: @[u8], a2: @[u8]) -> u8 terminates? {
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, a0);
+    _ = |cspec|::argv_push(av, a1);
+    _ = |cspec|::argv_push(av, a2);
+    mutable plan: |cspec|::SpecCliPlan;
+    |cspec|::parse_spec_cli(av, @mutable plan)
+}
+
+machine cli_parse_3(av: @mutable |cspec|::CliArgv, a0: @[u8], a1: @[u8], a2: @[u8], a3: @[u8]) -> u8 terminates? {
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, a0);
+    _ = |cspec|::argv_push(av, a1);
+    _ = |cspec|::argv_push(av, a2);
+    _ = |cspec|::argv_push(av, a3);
+    mutable plan: |cspec|::SpecCliPlan;
+    |cspec|::parse_spec_cli(av, @mutable plan)
+}
+
+machine cli_parse_4(av: @mutable |cspec|::CliArgv, a0: @[u8], a1: @[u8], a2: @[u8], a3: @[u8], a4: @[u8]) -> u8 terminates? {
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, a0);
+    _ = |cspec|::argv_push(av, a1);
+    _ = |cspec|::argv_push(av, a2);
+    _ = |cspec|::argv_push(av, a3);
+    _ = |cspec|::argv_push(av, a4);
+    mutable plan: |cspec|::SpecCliPlan;
+    |cspec|::parse_spec_cli(av, @mutable plan)
+}
+
+machine test_pipeline_cli_conflicts_and_dups(av: @mutable |cspec|::CliArgv) -> bool terminates? {
+    let c_bld: [u8; 5]  = "build";
+    let f_sts: [u8; 7]  = "--stats";
+    let f_nopt: [u8; 8] = "--no-opt";
+    let f_dopt: [u8; 22] = "--disable-optimization";
+    let p_cfc: [u8; 18] = "ControlFlowCleanup";
+    let p_dpe: [u8; 25] = "DeadPureScalarElimination";
+    let f_dpsi: [u8; 10] = "--dump-psi";
+    let f_dpub: [u8; 16] = "--dump-published";
+    let f_dast: [u8; 10] = "--dump-ast";
+    let f_dsym: [u8; 14] = "--dump-symbols";
+    let f_dty: [u8; 12]  = "--dump-types";
+    let f_dspc: [u8; 12] = "--dump-specs";
+    let f_dchk: [u8; 14] = "--dump-checked";
+    let f_dpo: [u8; 14]  = "--dump-psi-opt";
+    let inp: [u8; 8] = "main.omg";
+
+    // `--no-opt` + `--disable-optimization` (bare & named pass, both orders) -> 64
+    let c1: u8 = cli_parse_3(av, @c_bld[..], @f_nopt[..], @f_dopt[..], @inp[..]);
+    let c2: u8 = cli_parse_3(av, @c_bld[..], @f_dopt[..], @f_nopt[..], @inp[..]);
+    let c3: u8 = cli_parse_4(av, @c_bld[..], @f_nopt[..], @f_dopt[..], @p_cfc[..], @inp[..]);
+    let c4: u8 = cli_parse_4(av, @c_bld[..], @f_dopt[..], @p_cfc[..], @f_nopt[..], @inp[..]);
+
+    // Duplicate debug/opt flags -> 64
+    let d1: u8 = cli_parse_3(av, @c_bld[..], @f_sts[..], @f_sts[..], @inp[..]);
+    let d2: u8 = cli_parse_3(av, @c_bld[..], @f_nopt[..], @f_nopt[..], @inp[..]);
+    let d3: u8 = cli_parse_3(av, @c_bld[..], @f_dpsi[..], @f_dpsi[..], @inp[..]);
+    let d4: u8 = cli_parse_3(av, @c_bld[..], @f_dpub[..], @f_dpub[..], @inp[..]);
+    let d5: u8 = cli_parse_3(av, @c_bld[..], @f_dast[..], @f_dast[..], @inp[..]);
+    let d6: u8 = cli_parse_3(av, @c_bld[..], @f_dsym[..], @f_dsym[..], @inp[..]);
+    let d7: u8 = cli_parse_3(av, @c_bld[..], @f_dty[..], @f_dty[..], @inp[..]);
+    let d8: u8 = cli_parse_3(av, @c_bld[..], @f_dspc[..], @f_dspc[..], @inp[..]);
+    let d9: u8 = cli_parse_3(av, @c_bld[..], @f_dchk[..], @f_dchk[..], @inp[..]);
+    let d10: u8 = cli_parse_3(av, @c_bld[..], @f_dpo[..], @f_dpo[..], @inp[..]);
+    let d11: u8 = cli_parse_3(av, @c_bld[..], @f_dopt[..], @f_dopt[..], @inp[..]);
+
+    // Repeatable `--disable-optimization <pass>` remains allowed -> 0
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_bld[..]);
+    _ = |cspec|::argv_push(av, @f_dopt[..]);
+    _ = |cspec|::argv_push(av, @p_cfc[..]);
+    _ = |cspec|::argv_push(av, @f_dopt[..]);
+    _ = |cspec|::argv_push(av, @p_dpe[..]);
+    _ = |cspec|::argv_push(av, @inp[..]);
+    mutable rep_plan: |cspec|::SpecCliPlan;
+    let rep_rc: u8 = |cspec|::parse_spec_cli(av, @mutable rep_plan);
+
+    c1 == 64 && c2 == 64 && c3 == 64 && c4 == 64
+        && d1 == 64 && d2 == 64 && d3 == 64 && d4 == 64
+        && d5 == 64 && d6 == 64 && d7 == 64 && d8 == 64
+        && d9 == 64 && d10 == 64 && d11 == 64
+        && rep_rc == 0 && rep_plan.disable_opt_mask != 0 && !rep_plan.no_opt
+}
+
+machine test_pipeline_cli_saved_psi(av: @mutable |cspec|::CliArgv) -> bool terminates? {
+    let c_bld: [u8; 5]  = "build";
+    let c_run: [u8; 3]  = "run";
+    let c_chk: [u8; 5]  = "check";
+    let f_sts: [u8; 7]  = "--stats";
+    let f_nopt: [u8; 8] = "--no-opt";
+    let f_dopt: [u8; 22] = "--disable-optimization";
+    let p_cfc: [u8; 18] = "ControlFlowCleanup";
+    let f_dpsi: [u8; 10] = "--dump-psi";
+    let f_dpub: [u8; 16] = "--dump-published";
+    let f_dast: [u8; 10] = "--dump-ast";
+    let psi_lo: [u8; 8] = "prog.psi";
+    let psi_hi: [u8; 8] = "PROG.PSI";
+
+    let s1: u8 = cli_parse_2(av, @c_bld[..], @f_sts[..], @psi_lo[..]);
+    let s2: u8 = cli_parse_2(av, @c_bld[..], @f_nopt[..], @psi_lo[..]);
+    let s3: u8 = cli_parse_3(av, @c_bld[..], @f_dopt[..], @p_cfc[..], @psi_lo[..]);
+    let s4: u8 = cli_parse_2(av, @c_bld[..], @f_dpsi[..], @psi_lo[..]);
+    let s5: u8 = cli_parse_2(av, @c_bld[..], @f_dpub[..], @psi_lo[..]);
+    let s6: u8 = cli_parse_2(av, @c_bld[..], @f_dast[..], @psi_hi[..]);
+    let s7: u8 = cli_parse_2(av, @c_run[..], @f_sts[..], @psi_lo[..]);
+
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_chk[..]);
+    _ = |cspec|::argv_push(av, @psi_lo[..]);
+    mutable chk_plan: |cspec|::SpecCliPlan;
+    let s8: u8 = |cspec|::parse_spec_cli(av, @mutable chk_plan);
+
+    s1 == 64 && s2 == 64 && s3 == 64 && s4 == 64
+        && s5 == 64 && s6 == 64 && s7 == 64 && s8 == 64
+}
+
+machine test_driver_stats_leaf() -> bool terminates? {
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |cst|::CheckState;
+    mutable rplan: |mp|::RegAllocPlan;
+    mutable out: |mp|::OutputBuffer;
+    mutable st: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    |mp|::reset_output(@mutable out);
+    let src: [u8; 40] = "machine main() -> u64 terminates? { 42 }";
+    let chk_ok: bool = |driver|::check_source_with_stats(@src[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, false, @mutable st);
+    let em_ok: bool = chk_ok && |native|::emit_body_with_plan_stats(4, @prog, @ir, @cs, @mutable rplan, @mutable out, @mutable st);
+
+    mutable st_noopt: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    let noopt_ok: bool = |driver|::check_source_with_stats(@src[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, true, @mutable st_noopt);
+
+    chk_ok && em_ok && noopt_ok
+        && st.source_bytes == 40
+        && (st.decls_count as u64) >= 1
+        && st.bodies_lowered >= 1 && st.bodies_checked >= 1
+        && st.psi_blocks_count >= 1 && st.psi_ops_count >= 1
+        && st.bodies_emitted == 1 && st.code_bytes > 0
+        && !st.opt_bypassed
+        && st_noopt.opt_bypassed && st_noopt.bodies_optimized == 0
 }
 
 // --- Public Layer 20 Diagnostic Entry Point (returns 0 on 10/10 pass, or 1..10 failing group) ---
@@ -846,7 +994,8 @@ public machine run_all_diag() -> u64 terminates? {
         let ok: bool = test_g10_compile_control_and_grants(av)
             && test_body_ast_leaf()
             && test_side_tables_leaf()
-            && test_pipeline_debug_cli(av);
+            && test_pipeline_debug_cli(av)
+            && test_driver_stats_leaf();
         transition ok { true -> 0, _ -> 10 }
     }
 }

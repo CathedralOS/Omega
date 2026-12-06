@@ -26,14 +26,14 @@ Windows' 1 MiB stack limit.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/index.omg as index;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/driver/driver.omg as driver;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/parse_decls.omg as pdecls;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check_cfg.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_source_to_psi}/psi_opt.omg as popt;
+use {compiler_source_to_psi}/representations/checked_psi.omg as cpsi;
 use {omega_interpreter}/psi_wire.omg as psi;
-use {compiler_psi_to_native}/elf64.omg as elf64;
-use {compiler_psi_to_native}/elf64_arm64.omg as elf64_a64;
-use {compiler_psi_to_native}/macho64_arm64.omg as macho;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/image_elf64.omg as elf64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/image_macho64.omg as macho;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/lockfile.omg as lock;
 use {omega_package_manager}/graph.omg as graph;
@@ -345,8 +345,8 @@ machine g8_scoped_config_ocreq() -> bool terminates? {
         && !|elf64|::validate_elf_load_align_64k(4096)
         && |elf64|::validate_elf_pt_interp(@interp_x64[..])
         && !|elf64|::validate_elf_pt_interp(@interp_bad[..])
-        && |elf64_a64|::validate_elf_arm64_load_align_64k(65536)
-        && |elf64_a64|::validate_elf_arm64_pt_interp(@interp_a64[..]);
+        && |elf64|::validate_elf_arm64_load_align_64k(65536)
+        && |elf64|::validate_elf_arm64_pt_interp(@interp_a64[..]);
 
     // OCREQ v1 outer 16-byte framing: magic "OCREQ\x01\x00\x00" + subject_len=2 + invoc_len=2 + 4 payload bytes:
     let f_ok: [u8; 20]    = [79, 67, 82, 69, 81, 1, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4];
@@ -367,9 +367,9 @@ machine g9_exclusions_opt_shapes(prog: @mutable |arena|::ProgramArena, ir: @muta
     // Slot 1: clean pre-opt summary (no Trap, no Console, history retained).
     // Slot 2: pre-opt had Trap (even if post-opt pruned it), history retained.
     // Slot 3: missing pre-opt history (history_retained = 0) -> rejects
-    let s1: u64 = |index|::register_preopt_summary(prog, 1, 0, 0, 0, 0, 1);
-    let s2: u64 = |index|::register_preopt_summary(prog, 2, |arena|::CRASH_TRAP, 0, 0, 1, 1);
-    let s3: u64 = |index|::register_preopt_summary(prog, 3, 0, 0, 0, 0, 0);
+    let s1: u64 = |pdecls|::register_preopt_summary(prog, 1, 0, 0, 0, 0, 1);
+    let s2: u64 = |pdecls|::register_preopt_summary(prog, 2, |arena|::CRASH_TRAP, 0, 0, 1, 1);
+    let s3: u64 = |pdecls|::register_preopt_summary(prog, 3, 0, 0, 0, 0, 0);
 
     let excl_pos: bool = s1 == 1 && begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_BEHAVIOR_EXCL_CHK, s1, |arena|::CRASH_TRAP as u64, 0)
@@ -444,7 +444,7 @@ machine g9_build_exclude_service_part1(
     mutable excl_mask: u64 = 0;
     mutable err_pos: u64 = 0;
     let neg_uncalled_op: bool = |cli|::parse_build_file(b_uncalled_bad, ts, cfg, prov)
-        && |index|::scan_file(p_simple, ts, prog)
+        && |driver|::scan_and_analyze_source(p_simple, ts, prog)
         && |cli|::resolve_build_policies_with_prog(b_uncalled_bad, cfg, p_simple, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable excl_mask, @mutable err_pos) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     // 3. Positive: uncalled helper exclusion ignored + dormant machine ignored + conservative `reaches TermOut` noop body passes:
@@ -452,7 +452,7 @@ machine g9_build_exclude_service_part1(
     let p_pos: @[u8] = "public boundary trait TermOut { machine emit() reaches TermOut; } public boundary trait Disk { machine sync() reaches Disk; } public SilentOut satisfies TermOut { machine emit() reaches none {} } public SilentDisk satisfies Disk { machine sync() reaches none {} } machine noop_log() reaches TermOut {} machine dormant() reaches TermOut { TermOut::emit(); } machine dormant_disk() reaches Disk { Disk::sync(); } machine main() reaches TermOut { noop_log(); }";
     excl_mask = 0;
     let pos_ok: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov)
-        && |index|::scan_file(p_pos, ts, prog)
+        && |driver|::scan_and_analyze_source(p_pos, ts, prog)
         && |cli|::resolve_build_policies_with_prog(b_pos, cfg, p_pos, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable excl_mask, @mutable err_pos) == 0
         && excl_mask != 0
         && |cli|::cli_check_loaded_prog_prov_excl(p_pos, ts, prog, prov, ef, ir, cs)
@@ -479,7 +479,7 @@ machine g9_build_exclude_service_part2(
     let p_neg_call: @[u8] = "public boundary trait TermOut { machine emit() reaches TermOut; } public boundary trait Disk { machine sync() reaches Disk; } public SilentOut satisfies TermOut { machine emit() reaches none {} } public SilentDisk satisfies Disk { machine sync() reaches none {} } machine main() reaches TermOut { TermOut::emit(); }";
     excl_mask = 0;
     let neg_call: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov)
-        && |index|::scan_file(p_neg_call, ts, prog)
+        && |driver|::scan_and_analyze_source(p_neg_call, ts, prog)
         && |cli|::resolve_build_policies_with_prog(b_pos, cfg, p_neg_call, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable excl_mask, @mutable err_pos) == 0
         && |cli|::cli_check_loaded_prog_prov_excl(p_neg_call, ts, prog, prov, ef, ir, cs)
         && |cli|::verify_excluded_services_closure_with_facts(p_neg_call, prog, prov, ef, true, 0, 0, 0, excl_mask) == |arena|::CHK_BEHAVIOR_EXCLUDED;
@@ -489,7 +489,7 @@ machine g9_build_exclude_service_part2(
     let p_par: @[u8] = "public boundary trait OutputParent {} public boundary trait SubOut: OutputParent { machine emit() reaches SubOut; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     excl_mask = 0;
     let neg_parent: bool = |cli|::parse_build_file(b_par, ts, cfg, prov)
-        && |index|::scan_file(p_par, ts, prog)
+        && |driver|::scan_and_analyze_source(p_par, ts, prog)
         && |cli|::resolve_build_policies_with_prog(b_par, cfg, p_par, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable excl_mask, @mutable err_pos) == 0
         && |cli|::cli_check_loaded_prog_prov_excl(p_par, ts, prog, prov, ef, ir, cs)
         && |cli|::verify_excluded_services_closure_with_facts(p_par, prog, prov, ef, true, 0, 0, 0, excl_mask) == |arena|::CHK_BEHAVIOR_EXCLUDED;
@@ -534,8 +534,8 @@ machine g9_m5a_twins_b1(
     let b_excl_err: @[u8] = "use io_api.omg as io; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|io|::StandardError>(builder); }";
     let b_excl_in: @[u8] = "use io_api.omg as io; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|io|::StandardInput>(builder); }";
     |arena|::reset_program(prog);
-    let sc_io1: bool = |index|::scan_file_in_pkg(p_io, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog)
-        && |index|::scan_file_in_pkg(p_io, |arena|::PKG_ROOT, 0, 10, 8, 414, 129, ts, prog);
+    let sc_io1: bool = |driver|::scan_file_in_pkg(p_io, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog)
+        && |driver|::scan_file_in_pkg(p_io, |arena|::PKG_ROOT, 0, 10, 8, 414, 129, ts, prog);
     mask = 0;
     let b1_out_rej: bool = sc_io1
         && |cli|::parse_build_file(b_excl_out, ts, cfg, prov)
@@ -550,8 +550,8 @@ machine g9_m5a_twins_b1(
         && |cli|::verify_excluded_services_closure_with_facts(p_io, prog, prov, ef, true, 0, 0, 0, mask) == 0;
     let p_err_call: @[u8] = "io_api.omgmain.omgpublic boundary trait StandardOutput {} public boundary trait StandardError {} public boundary trait StandardInput {} public boundary trait Console { machine write(t: @[u8]) reaches StandardOutput; machine write_line(t: @[u8]) reaches StandardOutput; machine read_line(buf: u64) -> u64 reaches StandardInput; } public boundary trait ErrorConsole { machine write(t: @[u8]) reaches StandardError; }use io_api.omg as io; machine main() reaches |io|::StandardError { |io|::ErrorConsole::write(\"err\"); }";
     |arena|::reset_program(prog);
-    let sc_io2: bool = |index|::scan_file_in_pkg(p_err_call, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog)
-        && |index|::scan_file_in_pkg(p_err_call, |arena|::PKG_ROOT, 0, 10, 8, 414, 102, ts, prog);
+    let sc_io2: bool = |driver|::scan_file_in_pkg(p_err_call, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog)
+        && |driver|::scan_file_in_pkg(p_err_call, |arena|::PKG_ROOT, 0, 10, 8, 414, 102, ts, prog);
     mask = 0;
     let b1_stderr_rej: bool = sc_io2
         && |cli|::parse_build_file(b_excl_err, ts, cfg, prov)
@@ -560,8 +560,8 @@ machine g9_m5a_twins_b1(
         && |cli|::verify_excluded_services_closure_with_facts(p_err_call, prog, prov, ef, true, 0, 0, 0, mask) == |arena|::CHK_BEHAVIOR_EXCLUDED;
     let p_in_call: @[u8] = "io_api.omgmain.omgpublic boundary trait StandardOutput {} public boundary trait StandardError {} public boundary trait StandardInput {} public boundary trait Console { machine write(t: @[u8]) reaches StandardOutput; machine write_line(t: @[u8]) reaches StandardOutput; machine read_line(buf: u64) -> u64 reaches StandardInput; } public boundary trait ErrorConsole { machine write(t: @[u8]) reaches StandardError; }use io_api.omg as io; machine main() reaches |io|::StandardInput terminates? { let x: u64 = |io|::Console::read_line(0); }";
     |arena|::reset_program(prog);
-    let sc_io3: bool = |index|::scan_file_in_pkg(p_in_call, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog)
-        && |index|::scan_file_in_pkg(p_in_call, |arena|::PKG_ROOT, 0, 10, 8, 414, 122, ts, prog);
+    let sc_io3: bool = |driver|::scan_file_in_pkg(p_in_call, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog)
+        && |driver|::scan_file_in_pkg(p_in_call, |arena|::PKG_ROOT, 0, 10, 8, 414, 122, ts, prog);
     mask = 0;
     let b1_stdin_rej: bool = sc_io3
         && |cli|::parse_build_file(b_excl_in, ts, cfg, prov)
@@ -587,8 +587,8 @@ machine g9_m5a_twins_b3_m1(
     // B3: Two-file same-named boundary trait disambiguation + bogus alias rejection
     let src_2f: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies TermOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let sc2f_ok: bool = |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 9, 8, 82, 153, ts, prog);
+    let sc2f_ok: bool = |driver|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 9, 8, 82, 153, ts, prog);
     let b_2f_pos: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|app|::TermOut, |app|::SilentOut>(builder); Build::exclude_service::<|app|::TermOut>(builder); }";
     let b_2f_bogus: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|bogus|::TermOut>(builder); }";
     mask = 0;
@@ -646,7 +646,7 @@ machine g9_find_first_bnd_op(prog: @|arena|::ProgramArena, d: u64) -> u64 termin
     requires d < 512 terminates? {
         let dc: |arena|::Decl = prog.decls[d];
         let is_bo: bool = dc.kind == |arena|::DECL_MACHINE && dc.parent_decl > 0 && dc.parent_decl < 512
-            && prog.decls[dc.parent_decl].kind == |arena|::DECL_BOUNDARY;
+            && prog.decls[dc.parent_decl as u64].kind == |arena|::DECL_BOUNDARY;
         transition is_bo {
             true -> d,
             _ -> g9_find_first_bnd_op(prog, d + 1)
@@ -691,8 +691,8 @@ machine g9_r2_twins_clk_fs(
     let b_clk: @[u8] = "use {system}/clock.omg; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|clock|::Clock, |clock|::NoopClk>(builder, windows_x86_64); Build::exclude_service::<|clock|::Clock>(builder); }";
     let b_delay: @[u8] = "use {system}/clock.omg; use {omega}/language/core/time_authority.omg as ta; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|clock|::Clock, |clock|::NoopClk>(builder, windows_x86_64); Build::exclude_service::<|ta|::ExecutionDelay>(builder); }";
     |arena|::reset_program(prog);
-    let sc_clk: bool = |index|::scan_file_in_pkg(p_clk, |arena|::PKG_OMEGA, 0, 0, 16, 24, 143, ts, prog)
-        && |index|::scan_file_in_pkg(p_clk, |arena|::PKG_ROOT, 0, 16, 8, 167, 17, ts, prog);
+    let sc_clk: bool = |driver|::scan_file_in_pkg(p_clk, |arena|::PKG_OMEGA, 0, 0, 16, 24, 143, ts, prog)
+        && |driver|::scan_file_in_pkg(p_clk, |arena|::PKG_ROOT, 0, 16, 8, 167, 17, ts, prog);
     let clk_op_d: u64 = match sc_clk { true -> g9_find_first_bnd_op(prog, 1), _ -> 0 };
     let clk_main_d: u64 = match sc_clk { true -> g9_find_first_top_machine(prog, 1), _ -> 0 };
     let rec_clk_ok: bool = clk_op_d > 0 && clk_main_d > 0
@@ -722,8 +722,8 @@ machine g9_r2_twins_clk_fs(
     let b_fs_mq: @[u8] = "use {system}/filesystem.omg as fs; use {omega}/language/core/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|fs|::Filesystem, |fs|::NoopFs>(builder, windows_x86_64); Build::exclude_service::<|fsa|::FilesystemMetadataQuery>(builder); }";
     let b_fs_wr: @[u8] = "use {system}/filesystem.omg as fs; use {omega}/language/core/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|fs|::Filesystem, |fs|::NoopFs>(builder, windows_x86_64); Build::exclude_service::<|fsa|::FilesystemContentWrite>(builder); }";
     |arena|::reset_program(prog);
-    let sc_fs: bool = |index|::scan_file_in_pkg(p_fs, |arena|::PKG_OMEGA, 0, 0, 21, 29, 157, ts, prog)
-        && |index|::scan_file_in_pkg(p_fs, |arena|::PKG_ROOT, 0, 21, 8, 186, 17, ts, prog);
+    let sc_fs: bool = |driver|::scan_file_in_pkg(p_fs, |arena|::PKG_OMEGA, 0, 0, 21, 29, 157, ts, prog)
+        && |driver|::scan_file_in_pkg(p_fs, |arena|::PKG_ROOT, 0, 21, 8, 186, 17, ts, prog);
     let fs_op_d: u64 = match sc_fs { true -> g9_find_first_bnd_op(prog, 1), _ -> 0 };
     let fs_main_d: u64 = match sc_fs { true -> g9_find_first_top_machine(prog, 1), _ -> 0 };
     let rec_fs_ok: bool = fs_op_d > 0 && fs_main_d > 0
@@ -775,7 +775,7 @@ machine g9_r2_twins_alias_ambig(
     let p_empty: @[u8] = "machine main() {}";
     |arena|::reset_program(prog);
     svc_m = 0; std_m = 0;
-    let un_par_ok: bool = |index|::scan_file(p_empty, ts, prog)
+    let un_par_ok: bool = |driver|::scan_and_analyze_source(p_empty, ts, prog)
         && |cli|::parse_build_file(b_un_par, ts, cfg, prov)
         && |cli|::resolve_build_policies_with_prog_ex(b_un_par, cfg, p_empty, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
         && (std_m & (1u64 << (|cli|::STD_BIT_BORROW_UPGRADE as u64))) != 0
@@ -784,8 +784,8 @@ machine g9_r2_twins_alias_ambig(
     // R2-B3: Two files both define `TermOut`; main.omg imports `other.omg as other;` + calls unqualified `TermOut::emit()`
     let src_2h4: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; } public OtherSilent satisfies TermOut { machine emit() reaches none {} }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies TermOut { machine emit() reaches none {} } machine main() reaches TermOut { TermOut::emit(); }";
     |arena|::reset_program(prog);
-    let sc_2h4: bool = |index|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 0, 9, 17, 137, ts, prog)
-        && |index|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 9, 8, 154, 211, ts, prog);
+    let sc_2h4: bool = |driver|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 0, 9, 17, 137, ts, prog)
+        && |driver|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 9, 8, 154, 211, ts, prog);
     let b_2h4_app: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|other|::TermOut, |other|::OtherSilent>(builder, windows_x86_64); Build::select_provider::<|app|::TermOut, |app|::SilentOut>(builder, windows_x86_64); Build::exclude_service::<|app|::TermOut>(builder); }";
     let b_2h4_oth: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|other|::TermOut, |other|::OtherSilent>(builder, windows_x86_64); Build::select_provider::<|app|::TermOut, |app|::SilentOut>(builder, windows_x86_64); Build::exclude_service::<|other|::TermOut>(builder); }";
     svc_m = 0; std_m = 0;
@@ -803,8 +803,8 @@ machine g9_r2_twins_alias_ambig(
 
     // R2-B4: `select_provider` bogus alias, nonexistent impl, and two-file unqualified ambiguity rejection
     |arena|::reset_program(prog);
-    let sc_2f: bool = |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 9, 8, 82, 153, ts, prog);
+    let sc_2f: bool = |driver|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 9, 8, 82, 153, ts, prog);
     let b_sp_alias: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|bogus|::TermOut, |app|::SilentOut>(builder, windows_x86_64); }";
     let b_sp_impl: @[u8] = "use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|app|::TermOut, |app|::NoSuchImpl>(builder, windows_x86_64); }";
     let b_sp_ambig: @[u8] = "use other.omg; use main.omg; machine build(builder: @mutable BuildPlan) { Build::select_provider::<TermOut, SilentOut>(builder, windows_x86_64); }";
@@ -852,8 +852,8 @@ machine g9_r3_twins_f1_b1(
 
     // Finding 1 (`ADV_sel_prov_cross_file_mismatch`): reject `select_provider::<|other|::TermOut, |app|::SilentOut>` when `main.omg` declares local `TermOut`, accept `CrossSilent satisfies |other|::TermOut`
     |arena|::reset_program(prog);
-    let sc_2h4: bool = |index|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 0, 9, 17, 137, ts, prog)
-        && |index|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 9, 8, 154, 211, ts, prog);
+    let sc_2h4: bool = |driver|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 0, 9, 17, 137, ts, prog)
+        && |driver|::scan_file_in_pkg(src_2h4, |arena|::PKG_ROOT, 0, 9, 8, 154, 211, ts, prog);
     let b_sp_mismatch: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|other|::TermOut, |app|::SilentOut>(builder, windows_x86_64); }";
     let f1_neg: bool = sc_2h4
         && |cli|::parse_build_file(b_sp_mismatch, ts, cfg, prov)
@@ -861,8 +861,8 @@ machine g9_r3_twins_f1_b1(
 
     let src_cross: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public CrossSilent satisfies |other|::TermOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let sc_cross: bool = |index|::scan_file_in_pkg(src_cross, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_cross, |arena|::PKG_ROOT, 0, 9, 8, 82, 188, ts, prog);
+    let sc_cross: bool = |driver|::scan_file_in_pkg(src_cross, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(src_cross, |arena|::PKG_ROOT, 0, 9, 8, 82, 188, ts, prog);
     let b_sp_cross: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|other|::TermOut, |app|::CrossSilent>(builder, windows_x86_64); }";
     svc_m = 0; std_m = 0;
     let f1_pos: bool = sc_cross
@@ -874,7 +874,7 @@ machine g9_r3_twins_f1_b1(
     let b_r3b1: @[u8] = "use {omega}/language/core/filesystem_authority.omg as fsa; use {omega}/language/core/network_authority.omg as na; use {omega}/language/core/presentation_authority.omg as pa; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|fsa|::FilesystemContentRead>(builder); Build::exclude_service::<|na|::NetworkSend>(builder); Build::exclude_service::<|na|::NetworkInitiateContact>(builder); Build::exclude_service::<|pa|::WindowEventDispatch>(builder); Build::exclude_service::<|pa|::WindowEventObservation>(builder); }";
     |arena|::reset_program(prog);
     svc_m = 0; std_m = 0;
-    let r3b1_ok: bool = |index|::scan_file(p_empty, ts, prog)
+    let r3b1_ok: bool = |driver|::scan_and_analyze_source(p_empty, ts, prog)
         && |cli|::parse_build_file(b_r3b1, ts, cfg, prov)
         && |cli|::resolve_build_policies_with_prog_ex(b_r3b1, cfg, p_empty, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
         && (std_m & (1u64 << (|cli|::STD_BIT_FS_READ as u64))) != 0
@@ -906,7 +906,7 @@ machine g9_r3_twins_b2_b3(
     // R3-B2: PKG_ROOT user boundary trait reaching skipped core authorities (`ExecutionDelay` / `FilesystemMetadataQuery`)
     let p_r3b2: @[u8] = "use {omega}/language/core/time_authority.omg as ta; use {omega}/language/core/filesystem_authority.omg as fsa; public boundary trait MyDelay { machine pause() reaches MyDelay + |ta|::ExecutionDelay; } public boundary trait MyFs { machine check_it() reaches MyFs + |fsa|::FilesystemMetadataQuery; } machine main() reaches MyDelay + MyFs { MyDelay::pause(); MyFs::check_it(); }";
     |arena|::reset_program(prog);
-    let sc_r3b2: bool = |index|::scan_file(p_r3b2, ts, prog);
+    let sc_r3b2: bool = |driver|::scan_and_analyze_source(p_r3b2, ts, prog);
     let op_delay_d: u64 = match sc_r3b2 { true -> g9_find_first_bnd_op(prog, 1), _ -> 0 };
     let r3b2_main_d: u64 = match sc_r3b2 { true -> g9_find_first_top_machine(prog, 1), _ -> 0 };
     let rec_r3b2_ok: bool = op_delay_d > 0 && op_delay_d < 512 && r3b2_main_d > 0
@@ -943,8 +943,8 @@ machine g9_r3_twins_b2_b3(
     // R3-B3: parent-trait inheritance across two files both declaring `OutputParent`
     let src_r3b3: @[u8] = "other.omgmain.omgpublic boundary trait OutputParent {}use other.omg as other; public boundary trait OutputParent {} public boundary trait SubOut : OutputParent { machine emit() reaches SubOut; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     |arena|::reset_program(prog);
-    let sc_r3b3: bool = |index|::scan_file_in_pkg(src_r3b3, |arena|::PKG_ROOT, 0, 0, 9, 17, 37, ts, prog)
-        && |index|::scan_file_in_pkg(src_r3b3, |arena|::PKG_ROOT, 0, 9, 8, 54, 259, ts, prog);
+    let sc_r3b3: bool = |driver|::scan_file_in_pkg(src_r3b3, |arena|::PKG_ROOT, 0, 0, 9, 17, 37, ts, prog)
+        && |driver|::scan_file_in_pkg(src_r3b3, |arena|::PKG_ROOT, 0, 9, 8, 54, 259, ts, prog);
     let b_par_app: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|app|::SubOut, |app|::SilentSub>(builder, windows_x86_64); Build::exclude_service::<|app|::OutputParent>(builder); }";
     let b_par_oth: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|app|::SubOut, |app|::SilentSub>(builder, windows_x86_64); Build::exclude_service::<|other|::OutputParent>(builder); }";
     svc_m = 0; std_m = 0;
@@ -979,8 +979,8 @@ machine g9_r3_twins_b4(
 
     // R3-B4: `>32` machines in `build.omg` (called `#34` active, uncalled `#35` ignored, `build()` last `#34`, and `>128` fails closed)
     |arena|::reset_program(prog);
-    let sc_2f: bool = |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 9, 8, 82, 153, ts, prog);
+    let sc_2f: bool = |driver|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 9, 8, 82, 153, ts, prog);
     let b_36: @[u8] = "use other.omg as other; use main.omg as app; use {omega}/language/core/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { h34(builder); } machine m0() {} machine m1() {} machine m2() {} machine m3() {} machine m4() {} machine m5() {} machine m6() {} machine m7() {} machine m8() {} machine m9() {} machine m10() {} machine m11() {} machine m12() {} machine m13() {} machine m14() {} machine m15() {} machine m16() {} machine m17() {} machine m18() {} machine m19() {} machine m20() {} machine m21() {} machine m22() {} machine m23() {} machine m24() {} machine m25() {} machine m26() {} machine m27() {} machine m28() {} machine m29() {} machine m30() {} machine m31() {} machine h34(b: @mutable BuildPlan) { Build::exclude_service::<|app|::TermOut>(b); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(b); } machine h35(b: @mutable BuildPlan) { Build::exclude_service::<|other|::TermOut>(b); }";
     let b_36_last: @[u8] = "use main.omg as app; machine h0(b: @mutable BuildPlan) { Build::exclude_service::<|app|::TermOut>(b); } machine m0() {} machine m1() {} machine m2() {} machine m3() {} machine m4() {} machine m5() {} machine m6() {} machine m7() {} machine m8() {} machine m9() {} machine m10() {} machine m11() {} machine m12() {} machine m13() {} machine m14() {} machine m15() {} machine m16() {} machine m17() {} machine m18() {} machine m19() {} machine m20() {} machine m21() {} machine m22() {} machine m23() {} machine m24() {} machine m25() {} machine m26() {} machine m27() {} machine m28() {} machine m29() {} machine m30() {} machine m31() {} machine m32() {} machine build(builder: @mutable BuildPlan) {}";
     svc_m = 0; std_m = 0;
@@ -1085,8 +1085,8 @@ machine g9_r4_twins_req_col(
     // Finding 1 (`ADV_r3_requires_after_op_neg`): `requires OutputParent;` after `machine emit() reaches SubOut;` + positive twin
     let src_req_op: @[u8] = "other.omgmain.omgpublic boundary trait OutputParent {}use other.omg as other; public boundary trait OutputParent {} public boundary trait SubOut { machine emit() reaches SubOut; requires OutputParent; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     |arena|::reset_program(prog);
-    let sc_req_op: bool = |index|::scan_file_in_pkg(src_req_op, |arena|::PKG_ROOT, 0, 0, 9, 17, 37, ts, prog)
-        && |index|::scan_file_in_pkg(src_req_op, |arena|::PKG_ROOT, 0, 9, 8, 54, 267, ts, prog);
+    let sc_req_op: bool = |driver|::scan_file_in_pkg(src_req_op, |arena|::PKG_ROOT, 0, 0, 9, 17, 37, ts, prog)
+        && |driver|::scan_file_in_pkg(src_req_op, |arena|::PKG_ROOT, 0, 9, 8, 54, 267, ts, prog);
     let b_par_app: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|app|::SubOut, |app|::SilentSub>(builder, windows_x86_64); Build::exclude_service::<|app|::OutputParent>(builder); }";
     let b_par_oth: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|app|::SubOut, |app|::SilentSub>(builder, windows_x86_64); Build::exclude_service::<|other|::OutputParent>(builder); }";
     svc_m = 0; std_m = 0;
@@ -1106,7 +1106,7 @@ machine g9_r4_twins_req_col(
     let b_par_local: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::select_provider::<SubOut, SilentSub>(builder, windows_x86_64); Build::exclude_service::<OutputParent>(builder); }";
     |arena|::reset_program(prog);
     svc_m = 0; std_m = 0;
-    let req_cmt_neg: bool = |index|::scan_file(p_req_cmt, ts, prog)
+    let req_cmt_neg: bool = |driver|::scan_and_analyze_source(p_req_cmt, ts, prog)
         && |cli|::parse_build_file(b_par_local, ts, cfg, prov)
         && |cli|::resolve_build_policies_with_prog_ex(b_par_local, cfg, p_req_cmt, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
         && |cli|::cli_check_loaded_prog_prov_excl(p_req_cmt, ts, prog, prov, ef, ir, cs)
@@ -1116,7 +1116,7 @@ machine g9_r4_twins_req_col(
     let p_col_cmt: @[u8] = "public boundary trait OutputParent {} public boundary trait SubOut // comment before colon\n : OutputParent { machine emit() reaches SubOut; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     |arena|::reset_program(prog);
     svc_m = 0; std_m = 0;
-    let col_cmt_neg: bool = |index|::scan_file(p_col_cmt, ts, prog)
+    let col_cmt_neg: bool = |driver|::scan_and_analyze_source(p_col_cmt, ts, prog)
         && |cli|::parse_build_file(b_par_local, ts, cfg, prov)
         && |cli|::resolve_build_policies_with_prog_ex(b_par_local, cfg, p_col_cmt, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0
         && |cli|::cli_check_loaded_prog_prov_excl(p_col_cmt, ts, prog, prov, ef, ir, cs)
@@ -1150,8 +1150,8 @@ machine g9_r4_twins_plus_sat(
     let src_plus_cmt_idx: @[u8] = "other.omgmain.omgpublic boundary trait OutputParent {}use other.omg as other; public boundary trait OutputParent {} public boundary trait P1 {} public boundary trait SubOut : P1                        { machine emit() reaches SubOut; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     let src_plus_cmt: @[u8] = "other.omgmain.omgpublic boundary trait OutputParent {}use other.omg as other; public boundary trait OutputParent {} public boundary trait P1 {} public boundary trait SubOut : P1 // cmt\n + OutputParent { machine emit() reaches SubOut; } public SilentSub satisfies SubOut { machine emit() reaches none {} } machine main() reaches SubOut { SubOut::emit(); }";
     |arena|::reset_program(prog);
-    let sc_plus: bool = |index|::scan_file_in_pkg(src_plus_cmt_idx, |arena|::PKG_ROOT, 0, 0, 9, 17, 37, ts, prog)
-        && |index|::scan_file_in_pkg(src_plus_cmt_idx, |arena|::PKG_ROOT, 0, 9, 8, 54, 300, ts, prog);
+    let sc_plus: bool = |driver|::scan_file_in_pkg(src_plus_cmt_idx, |arena|::PKG_ROOT, 0, 0, 9, 17, 37, ts, prog)
+        && |driver|::scan_file_in_pkg(src_plus_cmt_idx, |arena|::PKG_ROOT, 0, 9, 8, 54, 300, ts, prog);
     svc_m = 0; std_m = 0;
     let plus_cmt_neg: bool = sc_plus
         && |cli|::parse_build_file(b_par_app, ts, cfg, prov)
@@ -1167,8 +1167,8 @@ machine g9_r4_twins_plus_sat(
     // R4-B1: `pol_sat_matches_slot` comment skipping (`// |other|::` rejected; `// { fake brace\n |other|::TermOut` accepted)
     let src_sat_cmt_neg: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies TermOut // |other|::\n{ machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let sc_sat_neg: bool = |index|::scan_file_in_pkg(src_sat_cmt_neg, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_sat_cmt_neg, |arena|::PKG_ROOT, 0, 9, 8, 82, 190, ts, prog);
+    let sc_sat_neg: bool = |driver|::scan_file_in_pkg(src_sat_cmt_neg, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(src_sat_cmt_neg, |arena|::PKG_ROOT, 0, 9, 8, 82, 190, ts, prog);
     let b_sat_cross: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|other|::TermOut, |app|::SilentOut>(builder, windows_x86_64); }";
     svc_m = 0; std_m = 0;
     let sat_cmt_neg: bool = sc_sat_neg
@@ -1177,8 +1177,8 @@ machine g9_r4_twins_plus_sat(
 
     let src_sat_cmt_pos: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies // { fake brace\n |other|::TermOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let sc_sat_pos: bool = |index|::scan_file_in_pkg(src_sat_cmt_pos, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_sat_cmt_pos, |arena|::PKG_ROOT, 0, 9, 8, 82, 203, ts, prog);
+    let sc_sat_pos: bool = |driver|::scan_file_in_pkg(src_sat_cmt_pos, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(src_sat_cmt_pos, |arena|::PKG_ROOT, 0, 9, 8, 82, 203, ts, prog);
     svc_m = 0; std_m = 0;
     let sat_cmt_pos: bool = sc_sat_pos
         && |cli|::parse_build_file(b_sat_cross, ts, cfg, prov)
@@ -1207,7 +1207,7 @@ machine g9_r4_twins_sys_dep(
     let b_sys_uncalled: @[u8] = "use {omega}/build/dependency.omg; use {system}/console.omg as con; machine unused_sys(b: @mutable BuildPlan) { let s: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" }); _ = |dependency|::add(b, s); } machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|con|::Console>(builder); }";
     let b_sys_withdep: @[u8] = "use {omega}/build/dependency.omg; use {system}/console.omg as con; machine build(builder: @mutable BuildPlan) { let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" }); _ = |dependency|::add(builder, sys); Build::exclude_service::<|con|::Console>(builder); }";
     |arena|::reset_program(prog);
-    let sc_clean: bool = |index|::scan_file(p_clean, ts, prog);
+    let sc_clean: bool = |driver|::scan_and_analyze_source(p_clean, ts, prog);
     svc_m = 0; std_m = 0;
     let sys_nodep_neg: bool = sc_clean
         && |cli|::parse_build_file(b_sys_nodep, ts, cfg, prov)
@@ -1262,7 +1262,7 @@ machine g9_r5_twins_interp_policy(
 
     |arena|::reset_program(prog);
     let p_clean: @[u8] = "machine main() {}";
-    let ok_nosys: bool = |index|::scan_file(p_clean, ts, prog)
+    let ok_nosys: bool = |driver|::scan_and_analyze_source(p_clean, ts, prog)
         && |cli|::parse_build_file_policies(b_prod_nosys, ts, cfg, prov)
         && !cfg.has_system_dep
         && |cli|::resolve_build_policies_with_prog_ex(b_prod_nosys, cfg, p_clean, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == |arena|::CHK_BEHAVIOR_EXCLUDED;
@@ -1289,32 +1289,32 @@ machine g9_r5_twins_sat_space(
     // R5-B1 positive 1: space between `|other|` and `::TermOut`
     let s_sp: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies |other| ::TermOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let ok_sp: bool = |index|::scan_file_in_pkg(s_sp, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(s_sp, |arena|::PKG_ROOT, 0, 9, 8, 82, 187, ts, prog)
+    let ok_sp: bool = |driver|::scan_file_in_pkg(s_sp, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(s_sp, |arena|::PKG_ROOT, 0, 9, 8, 82, 187, ts, prog)
         && |cli|::parse_build_file(b_sat, ts, cfg, prov)
         && |cli|::resolve_build_policies_with_prog_ex(b_sat, cfg, s_sp, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0;
 
     // R5-B1 positive 2: block comment between `|other|` and `::TermOut`
     let s_cmt: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies |other| /* c */ ::TermOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let ok_cmt: bool = |index|::scan_file_in_pkg(s_cmt, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(s_cmt, |arena|::PKG_ROOT, 0, 9, 8, 82, 195, ts, prog)
+    let ok_cmt: bool = |driver|::scan_file_in_pkg(s_cmt, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(s_cmt, |arena|::PKG_ROOT, 0, 9, 8, 82, 195, ts, prog)
         && |cli|::parse_build_file(b_sat, ts, cfg, prov)
         && |cli|::resolve_build_policies_with_prog_ex(b_sat, cfg, s_cmt, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0;
 
     // R5-B1 negative 1: wrong trait name after `|other| ::`
     let s_bad_name: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies |other| ::WrongOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let ok_bad_name: bool = |index|::scan_file_in_pkg(s_bad_name, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(s_bad_name, |arena|::PKG_ROOT, 0, 9, 8, 82, 188, ts, prog)
+    let ok_bad_name: bool = |driver|::scan_file_in_pkg(s_bad_name, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(s_bad_name, |arena|::PKG_ROOT, 0, 9, 8, 82, 188, ts, prog)
         && |cli|::parse_build_file(b_sat, ts, cfg, prov)
         && |cli|::resolve_build_policies_with_prog_ex(b_sat, cfg, s_bad_name, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == |arena|::CHK_BOUNDARY_UNBOUND;
 
     // R5-B1 negative 2: wrong alias `|wrong| ::TermOut`
     let s_bad_alias: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use main.omg as wrong; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies |wrong| ::TermOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let ok_bad_alias: bool = |index|::scan_file_in_pkg(s_bad_alias, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(s_bad_alias, |arena|::PKG_ROOT, 0, 9, 8, 82, 186, ts, prog)
+    let ok_bad_alias: bool = |driver|::scan_file_in_pkg(s_bad_alias, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(s_bad_alias, |arena|::PKG_ROOT, 0, 9, 8, 82, 186, ts, prog)
         && |cli|::parse_build_file(b_sat, ts, cfg, prov)
         && |cli|::resolve_build_policies_with_prog_ex(b_sat, cfg, s_bad_alias, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == |arena|::CHK_BOUNDARY_UNBOUND;
 
@@ -1345,28 +1345,28 @@ machine g9_r7_eu_sel(
     let b_ok_eu: @[u8] = "use {omega}/language/core/unsafe.omg as un; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|un|::RawMemoryRead>(builder); }";
     |arena|::reset_program(prog);
     let miss_all: bool = |cli|::parse_build_file_policies(b_no_eu, ts, cfg, prov)
-        && |index|::scan_file(p_eu_call, ts, prog)
+        && |driver|::scan_and_analyze_source(p_eu_call, ts, prog)
         && |cli|::cli_check_loaded_prog_prov_excl(p_eu_call, ts, prog, prov, ef, ir, cs);
     let eu_call_neg: bool = miss_all
         && (ef.any_direct_std_reach & |cli|::cli_missing_unsafe_std_mask(prov)) != 0
         && |cli|::verify_excluded_services_closure_with_facts_ex(p_eu_call, prog, prov, ef, true, 0, 0, 0, 0, |cli|::cli_missing_unsafe_std_mask(prov)) == |arena|::CHK_BEHAVIOR_EXCLUDED;
     |arena|::reset_program(prog);
     let eu_call_pos: bool = |cli|::parse_build_file_policies(b_ok_eu, ts, cfg, prov)
-        && |index|::scan_file(p_eu_call, ts, prog)
+        && |driver|::scan_and_analyze_source(p_eu_call, ts, prog)
         && |cli|::cli_check_loaded_prog_prov_excl(p_eu_call, ts, prog, prov, ef, ir, cs)
         && (ef.any_direct_std_reach & |cli|::cli_missing_unsafe_std_mask(prov)) == 0
         && |cli|::verify_excluded_services_closure_with_facts_ex(p_eu_call, prog, prov, ef, true, 0, 0, 0, 0, |cli|::cli_missing_unsafe_std_mask(prov)) == 0;
     |arena|::reset_program(prog);
     let eu_uncalled_pos: bool = |cli|::parse_build_file_policies(b_no_eu, ts, cfg, prov)
-        && |index|::scan_file(p_eu_uncalled, ts, prog)
+        && |driver|::scan_and_analyze_source(p_eu_uncalled, ts, prog)
         && |cli|::cli_check_loaded_prog_prov_excl(p_eu_uncalled, ts, prog, prov, ef, ir, cs)
         && |cli|::verify_excluded_services_closure_with_facts_ex(p_eu_uncalled, prog, prov, ef, true, 0, 0, 0, 0, |cli|::cli_missing_unsafe_std_mask(prov)) == 0;
 
     // Reviewer Finding 1 (`p1`/`p3`): non-terminal `select_provider` on non-`interpreter` target skips missing-impl check (`p3`).
     let src_p3: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } machine main() {}";
     |arena|::reset_program(prog);
-    let sc_p3: bool = |index|::scan_file_in_pkg(src_p3, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(src_p3, |arena|::PKG_ROOT, 0, 9, 8, 82, 107, ts, prog);
+    let sc_p3: bool = |driver|::scan_file_in_pkg(src_p3, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
+        && |driver|::scan_file_in_pkg(src_p3, |arena|::PKG_ROOT, 0, 9, 8, 82, 107, ts, prog);
     let b_nt_win: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"step.omg\" }; Build::select_provider::<|other|::TermOut, |app|::MissingImpl>(builder, windows_x86_64); }";
     let b_nt_interp_bad: @[u8] = "use other.omg as other; use main.omg as app; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"step.omg\" }; Build::select_provider::<|other|::TermOut, |app|::MissingImpl>(builder, interpreter); }";
     let b_uncalled_sel: @[u8] = "use other.omg as other; use main.omg as app; machine unused(b: @mutable BuildPlan) { Build::select_provider::<|other|::TermOut, |app|::MissingImpl>(b, interpreter); } machine build(builder: @mutable BuildPlan) {}";
@@ -1482,22 +1482,22 @@ machine g9_excl_opt_invariance_leaf(
     mutable mask_p: u64 = 0;
     mutable ep: u64 = 0;
     let pos0: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov)
-        && |index|::scan_file(p_pos, ts, prog)
+        && |driver|::scan_and_analyze_source(p_pos, ts, prog)
         && |cli|::resolve_build_policies_with_prog(b_pos, cfg, p_pos, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask_p, @mutable ep) == 0
         && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_pos, 0, 0, 0, 0, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf)
         && |cli|::verify_excluded_services_closure_with_facts(p_pos, prog, prov, ef, true, 0, 0, 0, mask_p) == 0;
-    let pos_all: bool = |index|::scan_file(p_pos, ts, prog)
-        && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_pos, 0, 0, 0, |popt|::OPT_ALL_MASK, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf)
+    let pos_all: bool = |driver|::scan_and_analyze_source(p_pos, ts, prog)
+        && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_pos, 0, 0, 0, |cpsi|::OPT_ALL_MASK, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf)
         && |cli|::verify_excluded_services_closure_with_facts(p_pos, prog, prov, ef, true, 0, 0, 0, mask_p) == 0;
 
     mutable mask_n: u64 = 0;
     let neg0: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov)
-        && |index|::scan_file(p_neg, ts, prog)
+        && |driver|::scan_and_analyze_source(p_neg, ts, prog)
         && |cli|::resolve_build_policies_with_prog(b_pos, cfg, p_neg, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask_n, @mutable ep) == 0
         && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_neg, 0, 0, 0, 0, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf)
         && |cli|::verify_excluded_services_closure_with_facts(p_neg, prog, prov, ef, true, 0, 0, 0, mask_n) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    let neg_all: bool = |index|::scan_file(p_neg, ts, prog)
-        && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_neg, 0, 0, 0, |popt|::OPT_ALL_MASK, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf)
+    let neg_all: bool = |driver|::scan_and_analyze_source(p_neg, ts, prog)
+        && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_neg, 0, 0, 0, |cpsi|::OPT_ALL_MASK, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf)
         && |cli|::verify_excluded_services_closure_with_facts(p_neg, prog, prov, ef, true, 0, 0, 0, mask_n) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     pos0 && pos_all && neg0 && neg_all
@@ -1510,9 +1510,9 @@ machine g10_quotients(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::
     let fl_full: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_IS_MERE | |arena|::QUOTF_OPAQUE | |arena|::QUOTF_DECIDES_EQ;
     let fl_nomere: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_OPAQUE;
     let fl_nodec: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_IS_MERE | |arena|::QUOTF_OPAQUE;
-    let q_ok: u64     = |index|::register_quotient_decl(prog, 1, 2, fl_full, 12345);
-    let q_nomere: u64 = |index|::register_quotient_decl(prog, 3, 2, fl_nomere, 12346);
-    let q_nodec: u64  = |index|::register_quotient_decl(prog, 4, 2, fl_nodec, 12347);
+    let q_ok: u64     = |pdecls|::register_quotient_decl(prog, 1, 2, fl_full, 12345);
+    let q_nomere: u64 = |pdecls|::register_quotient_decl(prog, 3, 2, fl_nomere, 12346);
+    let q_nodec: u64  = |pdecls|::register_quotient_decl(prog, 4, 2, fl_nodec, 12347);
 
     // Positive: project + lift with congruence + decides_eq:
     let pos: bool = q_ok == 1 && begin_m19_ir(ir)
@@ -1631,9 +1631,9 @@ machine g12_psi_admission_and_struct_pred(prog: @mutable |arena|::ProgramArena, 
     // Structural predicates standard `Equatable` expansion (Psi + Pass 3):
     let fl_ok: u8 = |arena|::SPREDF_CANON_ORDER | |arena|::SPREDF_NO_DUP | |arena|::SPREDF_HAS_IEEE | |arena|::SPREDF_IEEE_EXACT;
     let fl_bad_ieee: u8 = |arena|::SPREDF_CANON_ORDER | |arena|::SPREDF_NO_DUP | |arena|::SPREDF_HAS_IEEE;
-    let sp_rec: u64 = |index|::register_struct_pred(prog, 1, |arena|::SPRED_SHAPE_RECORD, 2, 2, fl_ok);
-    let sp_erased: u64 = |index|::register_struct_pred(prog, 2, |arena|::SPRED_SHAPE_ALL_ERASED, 1, 0, fl_ok);
-    let sp_ieee_bad: u64 = |index|::register_struct_pred(prog, 3, |arena|::SPRED_SHAPE_RECORD, 1, 1, fl_bad_ieee);
+    let sp_rec: u64 = |pdecls|::register_struct_pred(prog, 1, |arena|::SPRED_SHAPE_RECORD, 2, 2, fl_ok);
+    let sp_erased: u64 = |pdecls|::register_struct_pred(prog, 2, |arena|::SPRED_SHAPE_ALL_ERASED, 1, 0, fl_ok);
+    let sp_ieee_bad: u64 = |pdecls|::register_struct_pred(prog, 3, |arena|::SPRED_SHAPE_RECORD, 1, 1, fl_bad_ieee);
 
     let ok_sp_psi: bool = |psi|::psi_validate_struct_pred_canon(|arena|::SPRED_SHAPE_ZERO_REC, true, true, false, false)
         && !|psi|::psi_validate_struct_pred_canon(|arena|::SPRED_SHAPE_ALL_ERASED, true, true, false, false)

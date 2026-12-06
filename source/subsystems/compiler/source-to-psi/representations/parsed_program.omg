@@ -1,0 +1,585 @@
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/arena_slab.omg as slab;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use representations/token_stream.omg as tok;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Frontend stage handoff descriptor for `00_ingest/01_token-stream-to-parsed-program`
+-> `00_ingest/02_parsed-program-to-resolved-program` and downstream read-only
+AST consumers (`01_analyze`, `02_lower`).
+
+`ParsedProgram` keeps only compact handles, `ProgramView`, declaration counts,
+and active `BodyAst` summary counts on the stack while `ProgramArena` and
+per-machine `BodyAst` (including cold `ByteSpan` arrays) stay in caller-owned
+frames passed by `@` / `@mutable` borrow. Shared pure span, trivia, header, and
+cold-`ByteSpan` lookup helpers live here so stages never import `index.omg`.
+*/
+
+public data StreamTrivia [copy] {
+    next: u64;
+    in_line_comment: bool;
+}
+
+public data NameArgsSpan [copy] {
+    name_s: u64;
+    name_l: u64;
+    args_s: u64;
+    args_l: u64;
+}
+
+public data QualNameSpan [copy] {
+    is_qual: bool;
+    alias_s: u64;
+    alias_l: u64;
+    name_s: u64;
+    name_l: u64;
+}
+
+public data ParsedProgram [copy] {
+    active_decl: |pir|::DeclId;
+    active_file: |pir|::FileId;
+    view: |slab|::ProgramView;
+    token_handoff: |tok|::TokenStreamHandoff;
+    file_count: u64;
+    import_count: u64;
+    decl_count: u64;
+    type_count: u64;
+    ast_root_stmt: |pir|::StmtId;
+    ast_expr_count: u32;
+    ast_stmt_count: u32;
+    ast_extra_count: u32;
+    ast_ty_count: u32;
+    err_kind: u8;
+    err_pos: u64;
+    ok: bool;
+}
+
+public machine parsed_program_init() -> ParsedProgram terminates? {
+    ParsedProgram {
+        active_decl: |pir|::decl_id_none(),
+        active_file: |pir|::file_id_none(),
+        view: |slab|::prog_view_init(|slab|::SLAB_MODE_STACK, 512, 1024, 0),
+        token_handoff: |tok|::token_handoff_init(|pir|::file_id_none(), 0),
+        file_count: 0,
+        import_count: 0,
+        decl_count: 0,
+        type_count: 0,
+        ast_root_stmt: |pir|::stmt_id_none(),
+        ast_expr_count: 0,
+        ast_stmt_count: 0,
+        ast_extra_count: 0,
+        ast_ty_count: 0,
+        err_kind: 0,
+        err_pos: 0,
+        ok: true
+    }
+}
+
+public machine parsed_program_from_arena(
+    prog: @|arena|::ProgramArena,
+    view: |slab|::ProgramView,
+    th: |tok|::TokenStreamHandoff
+) -> ParsedProgram terminates? {
+    ParsedProgram {
+        active_decl: |pir|::decl_id_none(),
+        active_file: th.file_id,
+        view: view,
+        token_handoff: th,
+        file_count: prog.file_count,
+        import_count: prog.import_count,
+        decl_count: prog.decl_count,
+        type_count: prog.type_count,
+        ast_root_stmt: |pir|::stmt_id_none(),
+        ast_expr_count: 0,
+        ast_stmt_count: 0,
+        ast_extra_count: 0,
+        ast_ty_count: 0,
+        err_kind: prog.err_kind,
+        err_pos: prog.err_pos,
+        ok: prog.ok && th.ok
+    }
+}
+
+public machine parsed_program_attach_body(
+    pp: @mutable ParsedProgram,
+    ast: @|pir|::BodyAst
+) terminates? {
+    pp.active_decl = ast.decl_id;
+    pp.active_file = ast.file_id;
+    pp.ast_root_stmt = ast.root_stmt;
+    pp.ast_expr_count = ast.expr_count;
+    pp.ast_stmt_count = ast.stmt_count;
+    pp.ast_extra_count = ast.extra_count;
+    pp.ast_ty_count = ast.ty_count;
+    match !ast.ok {
+        true -> {
+            pp.ok = false;
+            pp.err_kind = ast.err_kind;
+            pp.err_pos = ast.err_pos as u64;
+        },
+        _ -> {}
+    };
+}
+
+// --- Cold ByteSpan & Frozen BodyAst Read-Only Accessors ---
+
+public machine parsed_body_expr_span(
+    ast: @|pir|::BodyAst,
+    eid: |pir|::ExprId
+) -> |pir|::ByteSpan terminates? {
+    transition eid.raw > 0 && eid.raw <= ast.expr_count && (eid.raw as u64) < |pir|::BODY_AST_MAX_EXPRS {
+        true -> rd(ast, eid.raw as u64),
+        _ -> |pir|::ByteSpan { start_byte: 0, len: 0 }
+    }
+    machine rd(ast: @|pir|::BodyAst, idx: u64) -> |pir|::ByteSpan
+    requires idx < |pir|::BODY_AST_MAX_EXPRS terminates? {
+        ast.expr_spans[idx]
+    }
+}
+
+public machine parsed_body_stmt_span(
+    ast: @|pir|::BodyAst,
+    sid: |pir|::StmtId
+) -> |pir|::ByteSpan terminates? {
+    transition sid.raw > 0 && sid.raw <= ast.stmt_count && (sid.raw as u64) < |pir|::BODY_AST_MAX_STMTS {
+        true -> rd(ast, sid.raw as u64),
+        _ -> |pir|::ByteSpan { start_byte: 0, len: 0 }
+    }
+    machine rd(ast: @|pir|::BodyAst, idx: u64) -> |pir|::ByteSpan
+    requires idx < |pir|::BODY_AST_MAX_STMTS terminates? {
+        ast.stmt_spans[idx]
+    }
+}
+
+public machine parsed_body_ty_span(
+    ast: @|pir|::BodyAst,
+    tid: |pir|::TypeSyntaxId
+) -> |pir|::ByteSpan terminates? {
+    transition tid.raw > 0 && tid.raw <= ast.ty_count && (tid.raw as u64) < |pir|::BODY_AST_MAX_TY {
+        true -> rd(ast, tid.raw as u64),
+        _ -> |pir|::ByteSpan { start_byte: 0, len: 0 }
+    }
+    machine rd(ast: @|pir|::BodyAst, idx: u64) -> |pir|::ByteSpan
+    requires idx < |pir|::BODY_AST_MAX_TY terminates? {
+        ast.ty_spans[idx]
+    }
+}
+
+public machine parsed_body_expr_node(
+    ast: @|pir|::BodyAst,
+    eid: |pir|::ExprId
+) -> |pir|::AstExprNode terminates? {
+    transition eid.raw > 0 && eid.raw <= ast.expr_count && (eid.raw as u64) < |pir|::BODY_AST_MAX_EXPRS {
+        true -> rd(ast, eid.raw as u64),
+        _ -> |pir|::AstExprNode { kind: 0, flags: 0, a: 0, b: 0, extra_start: 0, extra_len: 0 }
+    }
+    machine rd(ast: @|pir|::BodyAst, idx: u64) -> |pir|::AstExprNode
+    requires idx < |pir|::BODY_AST_MAX_EXPRS terminates? {
+        ast.exprs[idx]
+    }
+}
+
+public machine parsed_body_stmt_node(
+    ast: @|pir|::BodyAst,
+    sid: |pir|::StmtId
+) -> |pir|::AstStmtNode terminates? {
+    transition sid.raw > 0 && sid.raw <= ast.stmt_count && (sid.raw as u64) < |pir|::BODY_AST_MAX_STMTS {
+        true -> rd(ast, sid.raw as u64),
+        _ -> |pir|::AstStmtNode { kind: 0, flags: 0, a: 0, b: 0, extra_start: 0, extra_len: 0 }
+    }
+    machine rd(ast: @|pir|::BodyAst, idx: u64) -> |pir|::AstStmtNode
+    requires idx < |pir|::BODY_AST_MAX_STMTS terminates? {
+        ast.stmts[idx]
+    }
+}
+
+public machine parsed_body_ty_node(
+    ast: @|pir|::BodyAst,
+    tid: |pir|::TypeSyntaxId
+) -> |pir|::AstTypeSyntaxNode terminates? {
+    transition tid.raw > 0 && tid.raw <= ast.ty_count && (tid.raw as u64) < |pir|::BODY_AST_MAX_TY {
+        true -> rd(ast, tid.raw as u64),
+        _ -> |pir|::AstTypeSyntaxNode { kind: 0, flags: 0, a: 0, b: 0 }
+    }
+    machine rd(ast: @|pir|::BodyAst, idx: u64) -> |pir|::AstTypeSyntaxNode
+    requires idx < |pir|::BODY_AST_MAX_TY terminates? {
+        ast.ty_nodes[idx]
+    }
+}
+
+public machine parsed_body_extra_at(ast: @|pir|::BodyAst, idx: u32) -> u32 terminates? {
+    transition idx > 0 && idx <= ast.extra_count && (idx as u64) < |pir|::BODY_AST_MAX_EXTRA {
+        true -> rd(ast, idx as u64),
+        _ -> 0
+    }
+    machine rd(ast: @|pir|::BodyAst, i: u64) -> u32
+    requires i < |pir|::BODY_AST_MAX_EXTRA terminates? {
+        ast.extra[i]
+    }
+}
+
+// --- Pure Span, Trivia, and Header Lookup Helpers ---
+
+public machine spans_eq(src: @[u8], s1: u64, l1: u64, s2: u64, l2: u64) -> bool terminates? {
+    transition l1 == l2 && s1 <= src.length && l1 <= src.length - s1 && s2 <= src.length && l2 <= src.length - s2 {
+        true -> cmp(src, s1, s2, l1, 0),
+        _ -> false
+    }
+    machine cmp(src: @[u8], s1: u64, s2: u64, len: u64, i: u64) -> bool
+    requires s1 <= src.length, len <= src.length - s1, s2 <= src.length, len <= src.length - s2 terminates? {
+        transition i < len {
+            true -> step(src, s1, s2, len, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], s1: u64, s2: u64, len: u64, i: u64) -> bool
+    requires s1 <= src.length, len <= src.length - s1, s2 <= src.length, len <= src.length - s2, i < len terminates? {
+        transition src[s1 + i] == src[s2 + i] {
+            true -> cmp(src, s1, s2, len, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine span_eq_lit(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
+    transition len == lit.length && start <= src.length && len <= src.length - start {
+        true -> cmp(src, start, lit, 0),
+        _ -> false
+    }
+    machine cmp(src: @[u8], start: u64, lit: @[u8], i: u64) -> bool
+    requires start <= src.length, lit.length <= src.length - start terminates? {
+        transition i < lit.length {
+            true -> step(src, start, lit, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], start: u64, lit: @[u8], i: u64) -> bool
+    requires start <= src.length, lit.length <= src.length - start, i < lit.length terminates? {
+        transition src[start + i] == lit[i] {
+            true -> cmp(src, start, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine trim_span_start(src: @[u8], i: u64, end: u64) -> u64 terminates? {
+    walk(src, i, end)
+    machine walk(src: @[u8], cur: u64, end: u64) -> u64 terminates? {
+        transition cur < end && cur < src.length {
+            true -> step(src, cur, end),
+            _ -> cur
+        }
+    }
+    machine step(src: @[u8], cur: u64, end: u64) -> u64
+    requires cur < src.length terminates? {
+        transition src[cur] <= 32 {
+            true -> walk(src, cur + 1, end),
+            _ -> cur
+        }
+    }
+}
+
+public machine trim_span_end(src: @[u8], start: u64, end: u64) -> u64 terminates? {
+    walk(src, start, end)
+    machine walk(src: @[u8], start: u64, e: u64) -> u64 terminates? {
+        transition e > start && e <= src.length {
+            true -> step(src, start, e),
+            _ -> e
+        }
+    }
+    machine step(src: @[u8], start: u64, e: u64) -> u64
+    requires e > start, e <= src.length terminates? {
+        transition src[e - 1] <= 32 {
+            true -> walk(src, start, e - 1),
+            _ -> e
+        }
+    }
+}
+
+public machine find_top_byte(src: @[u8], start: u64, end: u64, want: u8) -> u64 terminates? {
+    walk(src, start, end, want, 0)
+    machine walk(src: @[u8], i: u64, end: u64, want: u8, depth: u64) -> u64 terminates? {
+        transition i < end && i < src.length {
+            true -> step(src, i, end, want, depth),
+            _ -> end
+        }
+    }
+    machine step(src: @[u8], i: u64, end: u64, want: u8, depth: u64) -> u64
+    requires i < src.length terminates? {
+        let b: u8 = src[i];
+        transition {
+            depth == 0 && b == want -> i,
+            (b == 60 || b == 91 || b == 40) && depth < 32 -> walk(src, i + 1, end, want, depth + 1),
+            (b == 62 || b == 93 || b == 41) && depth > 0 -> walk(src, i + 1, end, want, depth - 1),
+            _ -> walk(src, i + 1, end, want, depth)
+        }
+    }
+}
+
+public machine skip_stream_ws_and_comments(
+    src: @[u8],
+    cur: u64,
+    end: u64,
+    in_line_comment: bool
+) -> StreamTrivia
+requires end <= src.length terminates? {
+    transition {
+        in_line_comment -> skip_nl(src, cur, end),
+        cur < end -> check(src, cur, end),
+        _ -> StreamTrivia { next: end, in_line_comment: false }
+    }
+    machine check(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur < end, end <= src.length terminates? {
+        let c: u8 = src[cur];
+        transition {
+            c <= 32 -> skip_stream_ws_and_comments(src, cur + 1, end, false),
+            c == 47 && cur + 1 < end && src[cur + 1] == 47 -> skip_nl(src, cur + 2, end),
+            c == 47 && cur + 1 < end && src[cur + 1] == 42 -> skip_blk(src, cur, cur + 2, end, 1),
+            _ -> StreamTrivia { next: cur, in_line_comment: false }
+        }
+    }
+    machine skip_nl(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires end <= src.length terminates? {
+        transition cur < end {
+            true -> step_nl(src, cur, end),
+            _ -> StreamTrivia { next: end, in_line_comment: true }
+        }
+    }
+    machine step_nl(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur < end, end <= src.length terminates? {
+        transition src[cur] == 10 {
+            true -> skip_stream_ws_and_comments(src, cur + 1, end, false),
+            _ -> skip_nl(src, cur + 1, end)
+        }
+    }
+    machine skip_blk(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> StreamTrivia
+    requires end <= src.length terminates? {
+        transition i < end {
+            true -> step_blk(src, open_pos, i, end, cdepth),
+            _ -> StreamTrivia { next: open_pos, in_line_comment: false }
+        }
+    }
+    machine step_blk(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> StreamTrivia
+    requires i < end, end <= src.length terminates? {
+        let c: u8 = src[i];
+        transition {
+            c == 47 && i + 1 < end && src[i + 1] == 42 && cdepth < 1000000 -> skip_blk(src, open_pos, i + 2, end, cdepth + 1),
+            c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth == 1 -> skip_stream_ws_and_comments(src, i + 2, end, false),
+            c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth > 1 -> skip_blk(src, open_pos, i + 2, end, cdepth - 1),
+            _ -> skip_blk(src, open_pos, i + 1, end, cdepth)
+        }
+    }
+}
+
+public machine skip_ws_and_comments(src: @[u8], cur: u64, end: u64) -> u64
+requires end <= src.length terminates? {
+    let trivia: StreamTrivia = skip_stream_ws_and_comments(src, cur, end, false);
+    trivia.next
+}
+
+// --- Declaration Header Lookup Helpers (no index.omg dependency) ---
+
+public machine decl_kind_at(prog: @|arena|::ProgramArena, did: |pir|::DeclId) -> u8 terminates? {
+    let idx: u64 = did.raw as u64;
+    transition idx > 0 && idx <= prog.decl_count && idx < |arena|::MAX_DECLS {
+        true -> rd(prog, idx),
+        _ -> |arena|::DECL_NONE
+    }
+    machine rd(prog: @|arena|::ProgramArena, idx: u64) -> u8
+    requires idx < |arena|::MAX_DECLS terminates? {
+        prog.decls[idx].kind
+    }
+}
+
+public machine decl_flags_at(prog: @|arena|::ProgramArena, did: |pir|::DeclId) -> u8 terminates? {
+    let idx: u64 = did.raw as u64;
+    transition idx > 0 && idx <= prog.decl_count && idx < |arena|::MAX_DECLS {
+        true -> rd(prog, idx),
+        _ -> 0
+    }
+    machine rd(prog: @|arena|::ProgramArena, idx: u64) -> u8
+    requires idx < |arena|::MAX_DECLS terminates? {
+        prog.decls[idx].flags
+    }
+}
+
+public machine decl_name_span(prog: @|arena|::ProgramArena, did: |pir|::DeclId) -> |pir|::ByteSpan terminates? {
+    let idx: u64 = did.raw as u64;
+    transition idx > 0 && idx <= prog.decl_count && idx < |arena|::MAX_DECLS {
+        true -> rd(prog, idx),
+        _ -> |pir|::ByteSpan { start_byte: 0, len: 0 }
+    }
+    machine rd(prog: @|arena|::ProgramArena, idx: u64) -> |pir|::ByteSpan
+    requires idx < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[idx];
+        |pir|::ByteSpan {
+            start_byte: |arena|::to_handle_u32(d.name_start),
+            len: |arena|::to_handle_u32(d.name_len)
+        }
+    }
+}
+
+public machine decl_body_span(prog: @|arena|::ProgramArena, did: |pir|::DeclId) -> |pir|::ByteSpan terminates? {
+    let idx: u64 = did.raw as u64;
+    transition idx > 0 && idx <= prog.decl_count && idx < |arena|::MAX_DECLS {
+        true -> rd(prog, idx),
+        _ -> |pir|::ByteSpan { start_byte: 0, len: 0 }
+    }
+    machine rd(prog: @|arena|::ProgramArena, idx: u64) -> |pir|::ByteSpan
+    requires idx < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[idx];
+        |pir|::ByteSpan {
+            start_byte: |arena|::to_handle_u32(d.body_start),
+            len: |arena|::to_handle_u32(d.body_len)
+        }
+    }
+}
+
+public machine decl_ret_type_span(prog: @|arena|::ProgramArena, did: |pir|::DeclId) -> |pir|::ByteSpan terminates? {
+    let idx: u64 = did.raw as u64;
+    transition idx > 0 && idx <= prog.decl_count && idx < |arena|::MAX_DECLS {
+        true -> rd(prog, idx),
+        _ -> |pir|::ByteSpan { start_byte: 0, len: 0 }
+    }
+    machine rd(prog: @|arena|::ProgramArena, idx: u64) -> |pir|::ByteSpan
+    requires idx < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[idx];
+        |pir|::ByteSpan {
+            start_byte: |arena|::to_handle_u32(d.ret_type_start),
+            len: |arena|::to_handle_u32(d.ret_type_len)
+        }
+    }
+}
+
+public machine decl_has_body(prog: @|arena|::ProgramArena, did: |pir|::DeclId) -> bool terminates? {
+    (decl_flags_at(prog, did) & |arena|::FLAG_HAS_BODY) != 0
+}
+
+machine decl_has_mono_gparam(prog: @|arena|::ProgramArena, did: u64) -> bool
+requires did < |arena|::MAX_DECLS terminates? {
+    let d: |arena|::Decl = prog.decls[did];
+    walk(prog, d.first_gparam as u64, d.gparam_count, 0)
+    machine walk(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64) -> bool terminates? {
+        transition k < gc && fg > 0 && fg < |arena|::MAX_GPARAMS && k < 32 && fg + k < |arena|::MAX_GPARAMS {
+            true -> step(prog, fg, gc, k),
+            _ -> false
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64) -> bool
+    requires fg < |arena|::MAX_GPARAMS, k < 32, fg + k < |arena|::MAX_GPARAMS terminates? {
+        transition prog.gparams[fg + k].kind != |arena|::GPARAM_LIFETIME {
+            true -> true,
+            _ -> walk(prog, fg, gc, k + 1)
+        }
+    }
+}
+
+public machine decl_is_generic_tpl(prog: @|arena|::ProgramArena, did: |pir|::DeclId) -> bool terminates? {
+    let idx: u64 = did.raw as u64;
+    transition idx > 0 && idx <= prog.decl_count && idx < |arena|::MAX_DECLS {
+        true -> chk(prog, idx),
+        _ -> false
+    }
+    machine chk(prog: @|arena|::ProgramArena, idx: u64) -> bool
+    requires idx < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[idx];
+        let self_gen: bool = d.gparam_count > 0 && d.mono_origin_decl == 0
+            && decl_has_mono_gparam(prog, idx);
+        let par: u64 = d.parent_decl as u64;
+        let par_gen: bool = par > 0 && par < |arena|::MAX_DECLS
+            && prog.decls[par].gparam_count > 0
+            && prog.decls[par].mono_origin_decl == 0
+            && decl_has_mono_gparam(prog, par);
+        self_gen || par_gen
+    }
+}
+
+public machine is_main_decl_name(src: @[u8], s: u64, l: u64) -> bool terminates? {
+    let want: [u8; 4] = "main";
+    span_eq_lit(src, s, l, @want[..])
+}
+
+public machine is_entry_start_decl_name(src: @[u8], s: u64, l: u64) -> bool terminates? {
+    let want: [u8; 11] = "entry_start";
+    span_eq_lit(src, s, l, @want[..])
+}
+
+public machine decl_matches_entry(
+    src: @[u8],
+    d: |arena|::Decl,
+    entry_fid: |pir|::FileId,
+    entry_name_s: u64,
+    entry_name_l: u64
+) -> bool terminates? {
+    let fid_ok: bool = entry_fid.raw == 0 || d.file_id == entry_fid.raw;
+    transition fid_ok {
+        true -> match entry_name_l > 0 {
+            true -> spans_eq(src, d.name_start, d.name_len, entry_name_s, entry_name_l),
+            _ -> is_entry_start_decl_name(src, d.name_start, d.name_len)
+                || is_main_decl_name(src, d.name_start, d.name_len)
+        },
+        _ -> false
+    }
+}
+
+public machine selects_body(
+    prog: @|arena|::ProgramArena,
+    did: |pir|::DeclId,
+    project: bool
+) -> bool terminates? {
+    let idx: u64 = did.raw as u64;
+    transition idx > 0 && idx <= prog.decl_count && idx < |arena|::MAX_DECLS {
+        true -> chk(prog, did, idx, project),
+        _ -> false
+    }
+    machine chk(prog: @|arena|::ProgramArena, did: |pir|::DeclId, idx: u64, project: bool) -> bool
+    requires idx < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[idx];
+        let user_pkg: bool = match d.file_id > 0 && (d.file_id as u64) < |arena|::MAX_FILES {
+            true -> (prog.mods.file_pkg_id[d.file_id as u64] != |arena|::PKG_OMEGA),
+            _ -> true
+        };
+        d.kind == |arena|::DECL_MACHINE
+            && (d.flags & |arena|::FLAG_HAS_BODY) != 0
+            && !decl_is_generic_tpl(prog, did)
+            && (!project || user_pkg)
+    }
+}
+
+public machine lookup_decl_layout_flags(prog: @|arena|::ProgramArena, did: u64) -> u8 terminates? {
+    walk(prog, did, 32)
+    machine walk(prog: @|arena|::ProgramArena, did: u64, i: u64) -> u8 terminates? {
+        transition i <= prog.type_count && i < |arena|::MAX_TYPES {
+            true -> step(prog, did, i),
+            _ -> 0
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, did: u64, i: u64) -> u8
+    requires i < |arena|::MAX_TYPES terminates? {
+        let te: |arena|::TypeEntry = prog.types[i];
+        transition (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && (te.decl_id as u64) == did {
+            true -> te.layout_flags,
+            _ -> walk(prog, did, i + 1)
+        }
+    }
+}
+
+public machine prog_near_capacity(prog: @|arena|::ProgramArena) -> bool terminates? {
+    prog.decl_count >= 192
+        || prog.param_count >= 256
+        || prog.member_count >= 256
+        || prog.import_count >= 64
+        || prog.variant_count >= 64
+        || prog.req_count >= 128
+        || prog.contract_count >= 128
+        || prog.lifetime_count >= 64
+        || prog.gparam_count >= 128
+        || prog.type_count >= 128
+        || prog.trait_op_count >= 128
+        || prog.trait_parent_count >= 64
+        || prog.sat_row_count >= 128
+        || prog.domain_count >= 32
+        || prog.qual_type_count >= 64
+}

@@ -1,0 +1,757 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Required frame layout, stack slot offset calculation, callee-saved register
+spill sizing, 16-byte alignment, prologue/epilogue descriptor population on
+`MachineProgram`, and bare-metal / interrupt static stack depth calculation
+across x86-64 and ARM64 (`02_allocate/00_target-operations-to-machine-program/frame_plan.omg`).
+
+All computations here are required `02_allocate/00` transformations (never
+bypassed under `--no-opt`). Slot geometries match `emit.omg` (negative `[rbp - off]`
+slots + Win64 32B shadow + outgoing stack area) and `emit_arm64.omg` (positive
+`[sp + off]` slots + `x8` sret save + `x19..x28` callee-save area) verbatim.
+*/
+
+/*
+Scope Boundary
+
+Owns ONLY `FrameLayoutPlan`, `InterruptStackResult`, stack slot offset helpers,
+`plan_frame_layout`, `populate_machine_frame`, `compute_frame_layout_hash`, and
+static call-closure / bare-metal interrupt stack depth calculation. Performs no
+register allocation, `FixedFrameCorrespondence` auditing, or byte encoding.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as chk;
+use representations/target_program.omg as tgt;
+use representations/target_operations.omg as tops;
+use representations/machine_program.omg as mp;
+use pipeline/02_allocate/00_target-operations-to-machine-program/regalloc.omg as ra;
+
+public const FRAME_MAX_BYTES: u64       = 33554432; // 32 MiB
+public const FRAME_MAX_VAL_BASE: u64    = 16777216; // 16 MiB
+public const FRAME_CALL_DEPTH_CAP: u64  = 16777216;
+public const FRAME_X64_IRQ_HW_BYTES: u64 = 40;      // RIP + CS + RFLAGS + RSP + SS
+public const FRAME_X64_IRQ_ERR_BYTES: u64 = 48;     // + 8B hardware error code
+public const FRAME_A64_IRQ_HW_BYTES: u64 = 16;      // ELR_EL1 + SPSR_EL1 / FP+LR pair
+
+public data FrameLayoutPlan [copy] {
+    decl_id: u32;
+    arch: u8;
+    abi: u8;
+    is_leaf_frameless: u8;
+    self_sret: u8;
+    sret_reg: u8;
+    frame_reg: u8;
+    has_call: u8;
+    has_stack_place: u8;
+    has_spilled_val: u8;
+    callee_saved_count: u8;
+    callee_saved_mask: u32;
+    callee_saved_bytes: u32;
+    val_base_off: u64;
+    sret_save_off: u64;
+    call_sret_off: u64;
+    call_ret_bytes: u64;
+    cs_base_off: u64;
+    outgoing_bytes: u64;
+    shadow_bytes: u64;
+    raw_frame_bytes: u64;
+    frame_bytes: u32;
+    prologue_size: u16;
+    epilogue_size: u16;
+    red_zone_bytes: u32;
+    ok: bool;
+}
+
+public data InterruptStackResult [copy] {
+    ok: bool;
+    err_code: u8;
+    total_stack_bytes: u64;
+    hw_frame_bytes: u64;
+    max_call_depth_bytes: u64;
+    exceeds_budget: bool;
+}
+
+// --- Stack Slot Offset & Callee-Save Sizing Helpers ---
+
+public machine align_up_8(v: u64) -> u64 terminates? {
+    transition v <= FRAME_MAX_BYTES {
+        true -> (((v + 7) / 8) * 8),
+        _ -> v
+    }
+}
+
+public machine x64_val_base(ir: @|fir|::FlatIR) -> u64 terminates? {
+    |fir|::align_up(ir.frame_bytes, 8)
+}
+
+public machine x64_place_off(ir: @|fir|::FlatIR, pid: u64) -> u64 terminates? {
+    transition pid >= 1 && pid < |fir|::MAX_PLACES {
+        true -> read_p(ir, pid),
+        _ -> 0
+    }
+    machine read_p(ir: @|fir|::FlatIR, pid: u64) -> u64
+    requires pid < |fir|::MAX_PLACES terminates? {
+        ir.places[pid].byte_offset
+    }
+}
+
+public machine x64_val_off(vb: u64, vid: u64) -> u64
+requires vb <= FRAME_MAX_VAL_BASE, vid <= |fir|::MAX_VALS
+ensures result <= 16785408 terminates? {
+    vb + vid * 8
+}
+
+public machine a64_place_off(pid: u64) -> u32 terminates? {
+    transition pid >= 1 && pid < |fir|::MAX_PLACES {
+        true -> ((pid - 1) * 8) as u32,
+        _ -> 0
+    }
+}
+
+public machine a64_val_off(place_count: u64, vid: u64) -> u32 terminates? {
+    transition place_count < |fir|::MAX_PLACES && vid >= 1 && vid < |fir|::MAX_VALS {
+        true -> ((place_count + vid - 1) * 8) as u32,
+        _ -> 0
+    }
+}
+
+public machine callee_save_spill_bytes(plan: @|mp|::RegAllocPlan) -> u32
+ensures result <= 256 terminates? {
+    let cnt: u32 = match plan.callee_saved_count <= 32 {
+        true -> (plan.callee_saved_count as u32),
+        _ -> 32
+    };
+    cnt * 8
+}
+
+public machine callee_save_slot_off(arch: u8, cs_base: u64, slot: u64) -> u64 terminates? {
+    transition cs_base <= FRAME_MAX_VAL_BASE && slot < 32 {
+        true -> match arch == |ra|::ARCH_A64 {
+            true -> (cs_base + slot * 8),
+            _ -> (cs_base + (slot + 1) * 8)
+        },
+        _ -> 0
+    }
+}
+
+public machine abi_shadow_bytes(abi: u8) -> u64
+ensures result <= 32 terminates? {
+    match abi == |tgt|::ABI_WIN64 { true -> 32, _ -> 0 }
+}
+
+public machine compute_outgoing_area(has_call: bool, max_outgoing_slots: u64, abi: u8) -> u64
+ensures result <= FRAME_MAX_BYTES + 32 terminates? {
+    let is_a64: bool = |tgt|::abi_is_arm64(abi);
+    let shadow: u64 = match is_a64 { true -> 0, _ -> abi_shadow_bytes(abi) };
+    transition {
+        !has_call -> 0,
+        max_outgoing_slots <= (FRAME_MAX_BYTES / 8) -> (shadow + max_outgoing_slots * 8),
+        _ -> (FRAME_MAX_BYTES + 1)
+    }
+}
+
+public machine compute_frame_reg(arch: u8, is_leaf_frameless: u8) -> u8 terminates? {
+    transition is_leaf_frameless != 0 {
+        true -> |mp|::FRAME_REG_NONE,
+        _ -> match arch == |ra|::ARCH_A64 {
+            true -> |mp|::FRAME_REG_A64_FP,
+            _ -> |mp|::FRAME_REG_X64_RBP
+        }
+    }
+}
+
+public machine compute_prologue_size(
+    arch: u8,
+    abi: u8,
+    is_leaf_frameless: u8,
+    frame_bytes: u32,
+    cs_count: u8
+) -> u16 terminates? {
+    let cs_n: u16 = match cs_count <= 32 { true -> (cs_count as u16), _ -> 32 };
+    transition is_leaf_frameless != 0 {
+        true -> 0,
+        _ -> match arch == |ra|::ARCH_A64 {
+            true -> {
+                let sub_sz: u16 = match frame_bytes <= 4095 { true -> 4, _ -> 20 };
+                8 + sub_sz + cs_n * 4
+            },
+            _ -> match abi == |tgt|::ABI_WIN64 && frame_bytes >= 4096 {
+                true -> 42,
+                _ -> 11
+            }
+        }
+    }
+}
+
+public machine compute_epilogue_size(arch: u8, is_leaf_frameless: u8, cs_count: u8) -> u16 terminates? {
+    let cs_n: u16 = match cs_count <= 32 { true -> (cs_count as u16), _ -> 32 };
+    transition arch == |ra|::ARCH_A64 {
+        true -> match is_leaf_frameless != 0 {
+            true -> 4,
+            _ -> (12 + cs_n * 4)
+        },
+        _ -> match is_leaf_frameless != 0 {
+            true -> 1,
+            _ -> (5 + cs_n * 7)
+        }
+    }
+}
+
+// --- Core Frame Layout Planner (`02_allocate/00`) ---
+
+public machine frame_layout_zero() -> FrameLayoutPlan terminates? {
+    FrameLayoutPlan {
+        decl_id: 0,
+        arch: 0,
+        abi: 0,
+        is_leaf_frameless: 0,
+        self_sret: 0,
+        sret_reg: |mp|::REG_NONE,
+        frame_reg: |mp|::FRAME_REG_NONE,
+        has_call: 0,
+        has_stack_place: 0,
+        has_spilled_val: 0,
+        callee_saved_count: 0,
+        callee_saved_mask: 0,
+        callee_saved_bytes: 0,
+        val_base_off: 0,
+        sret_save_off: 0,
+        call_sret_off: 0,
+        call_ret_bytes: 0,
+        cs_base_off: 0,
+        outgoing_bytes: 0,
+        shadow_bytes: 0,
+        raw_frame_bytes: 0,
+        frame_bytes: 0,
+        prologue_size: 0,
+        epilogue_size: 0,
+        red_zone_bytes: 0,
+        ok: false
+    }
+}
+
+public machine plan_frame_layout(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    tops: @|tops|::TargetOperations,
+    plan: @mutable |mp|::RegAllocPlan,
+    abi: u8
+) -> FrameLayoutPlan terminates? {
+    let _p: u64 = prog.decl_count;
+    let valid_abi: bool = |tgt|::abi_is_x64(abi) || |tgt|::abi_is_arm64(abi);
+    let valid_ir: bool = ir.place_count <= |fir|::MAX_PLACES && ir.val_count <= |fir|::MAX_VALS;
+    transition valid_abi && valid_ir {
+        true -> build_plan(ir, tops, plan, abi),
+        _ -> frame_layout_zero()
+    }
+
+    machine build_plan(
+        ir: @|fir|::FlatIR,
+        tops: @|tops|::TargetOperations,
+        plan: @mutable |mp|::RegAllocPlan,
+        abi: u8
+    ) -> FrameLayoutPlan
+    requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS terminates? {
+        let is_a64: bool = |tgt|::abi_is_arm64(abi);
+        let arch: u8 = plan.arch;
+        let vb: u64 = match is_a64 { true -> 0, _ -> x64_val_base(ir) };
+        transition vb <= FRAME_MAX_VAL_BASE {
+            true -> build_bounded(ir, tops, plan, abi, arch, is_a64, vb),
+            _ -> frame_layout_zero()
+        }
+    }
+
+    machine build_bounded(
+        ir: @|fir|::FlatIR,
+        tops: @|tops|::TargetOperations,
+        plan: @mutable |mp|::RegAllocPlan,
+        abi: u8,
+        arch: u8,
+        is_a64: bool,
+        vb: u64
+    ) -> FrameLayoutPlan
+    requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS, vb <= FRAME_MAX_VAL_BASE terminates? {
+        let self_sret: bool = plan.self_sret != 0;
+        let cs_bytes_u32: u32 = callee_save_spill_bytes(plan);
+        let cs_bytes: u64 = cs_bytes_u32 as u64;
+        let vals_end: u64 = match is_a64 {
+            true -> ((ir.place_count + ir.val_count) * 8),
+            _ -> (vb + ir.val_count * 8)
+        };
+        let sret_save_off: u64 = match self_sret {
+            true -> match is_a64 { true -> vals_end, _ -> (vals_end + 8) },
+            _ -> 0
+        };
+        let after_self_sret: u64 = match self_sret { true -> (vals_end + 8), _ -> vals_end };
+        let raw_call_ret: u64 = tops.max_call_ret_bytes as u64;
+        let call_ret_al: u64 = match !is_a64 && raw_call_ret > 0 && raw_call_ret <= FRAME_MAX_VAL_BASE {
+            true -> (((raw_call_ret + 7) / 8) * 8),
+            _ -> 0
+        };
+        let call_sret_off: u64 = match call_ret_al > 0 { true -> after_self_sret, _ -> 0 };
+        let cs_base: u64 = after_self_sret + call_ret_al;
+        let has_call: bool = plan.has_call != 0 || tops.max_outgoing_args > 0;
+        let out_area: u64 = compute_outgoing_area(has_call, tops.max_outgoing_args as u64, abi);
+        let shadow: u64 = match has_call && !is_a64 { true -> abi_shadow_bytes(abi), _ -> 0 };
+        let raw: u64 = cs_base + cs_bytes + out_area + 16;
+        transition raw <= FRAME_MAX_BYTES {
+            true -> finish_layout(ir, plan, abi, arch, is_a64, vb, sret_save_off, call_sret_off, call_ret_al, cs_base, out_area, shadow, cs_bytes_u32, raw),
+            _ -> frame_layout_zero()
+        }
+    }
+
+    machine finish_layout(
+        ir: @|fir|::FlatIR,
+        plan: @mutable |mp|::RegAllocPlan,
+        abi: u8,
+        arch: u8,
+        is_a64: bool,
+        vb: u64,
+        sret_save_off: u64,
+        call_sret_off: u64,
+        call_ret_al: u64,
+        cs_base: u64,
+        out_area: u64,
+        shadow: u64,
+        cs_bytes_u32: u32,
+        raw: u64
+    ) -> FrameLayoutPlan
+    requires raw <= FRAME_MAX_BYTES terminates? {
+        let aligned: u64 = ((raw + 15) / 16) * 16;
+        let frame_u32: u32 = match plan.is_leaf_frameless != 0 {
+            true -> 0,
+            _ -> (aligned as u32)
+        };
+        plan.frame_bytes = frame_u32;
+        let freg: u8 = compute_frame_reg(arch, plan.is_leaf_frameless);
+        let prol_sz: u16 = compute_prologue_size(arch, abi, plan.is_leaf_frameless, frame_u32, plan.callee_saved_count);
+        let epil_sz: u16 = compute_epilogue_size(arch, plan.is_leaf_frameless, plan.callee_saved_count);
+        let rz: u32 = match !is_a64 && |tgt|::abi_uses_sysv64_conv(abi) && plan.has_call == 0 && plan.callee_saved_count == 0 {
+            true -> 128,
+            _ -> 0
+        };
+        FrameLayoutPlan {
+            decl_id: (ir.decl_id & 4294967295) as u32,
+            arch: arch,
+            abi: abi,
+            is_leaf_frameless: plan.is_leaf_frameless,
+            self_sret: plan.self_sret,
+            sret_reg: plan.sret_reg,
+            frame_reg: freg,
+            has_call: plan.has_call,
+            has_stack_place: plan.has_stack_place,
+            has_spilled_val: plan.has_spilled_val,
+            callee_saved_count: plan.callee_saved_count,
+            callee_saved_mask: plan.callee_saved_mask,
+            callee_saved_bytes: cs_bytes_u32,
+            val_base_off: vb,
+            sret_save_off: sret_save_off,
+            call_sret_off: call_sret_off,
+            call_ret_bytes: call_ret_al,
+            cs_base_off: cs_base,
+            outgoing_bytes: out_area,
+            shadow_bytes: shadow,
+            raw_frame_bytes: raw,
+            frame_bytes: frame_u32,
+            prologue_size: prol_sz,
+            epilogue_size: epil_sz,
+            red_zone_bytes: rz,
+            ok: true
+        }
+    }
+}
+
+// --- Deterministic Frame Layout Hash & `MachineProgram.frame` Population ---
+
+machine hash_mix_u64(h: u64, v: u64) -> u64 terminates? {
+    let prime: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
+    let cur: u64 in |numeric_policy|::Wrapping = h as + |numeric_policy|::Wrapping;
+    let x: u64 in |numeric_policy|::Wrapping = (v ^ 11400714819323198485u64) as + |numeric_policy|::Wrapping;
+    ((cur ^ x) * prime) as - |numeric_policy|::Wrapping
+}
+
+public machine compute_frame_layout_hash(rec: @|mp|::FrameReplayRecord) -> u64 terminates? {
+    let h0: u64 = 14695981039346656037u64;
+    let h1: u64 = hash_mix_u64(h0, rec.decl_id as u64);
+    let h2: u64 = hash_mix_u64(h1, ((rec.arch as u64) << 24) | ((rec.abi as u64) << 16) | ((rec.is_leaf_frameless as u64) << 8) | (rec.self_sret as u64));
+    let h3: u64 = hash_mix_u64(h2, ((rec.sret_reg as u64) << 24) | ((rec.frame_reg as u64) << 16) | ((rec.has_call as u64) << 8) | (rec.callee_saved_count as u64));
+    let h4: u64 = hash_mix_u64(h3, rec.callee_saved_mask as u64);
+    let h5: u64 = hash_mix_u64(h4, ((rec.prologue_size as u64) << 32) | (rec.frame_bytes as u64));
+    hash_mix_u64(h5, rec.param_count as u64)
+}
+
+public machine populate_machine_frame(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    tops: @|tops|::TargetOperations,
+    prog_mp: @mutable |mp|::MachineProgram
+) -> FrameLayoutPlan terminates? {
+    let fl: FrameLayoutPlan = plan_frame_layout(prog, ir, tops, @mutable prog_mp.plan, prog_mp.abi);
+    transition fl.ok && (fl.frame_bytes & 15u32) == 0 {
+        true -> apply_rec(prog_mp, fl),
+        _ -> fail_rec(prog_mp)
+    }
+    machine apply_rec(prog_mp: @mutable |mp|::MachineProgram, fl: FrameLayoutPlan) -> FrameLayoutPlan terminates? {
+        mutable rec: |mp|::FrameReplayRecord = |mp|::FrameReplayRecord {
+            decl_id: prog_mp.decl_id,
+            arch: fl.arch,
+            abi: fl.abi,
+            is_leaf_frameless: fl.is_leaf_frameless,
+            self_sret: fl.self_sret,
+            sret_reg: fl.sret_reg,
+            frame_reg: fl.frame_reg,
+            has_call: fl.has_call,
+            has_stack_place: fl.has_stack_place,
+            has_spilled_val: fl.has_spilled_val,
+            callee_saved_count: fl.callee_saved_count,
+            callee_saved_mask: fl.callee_saved_mask,
+            prologue_size: fl.prologue_size,
+            param_count: prog_mp.plan.param_count as u16,
+            frame_bytes: fl.frame_bytes,
+            code_start: 0,
+            code_len: 0,
+            layout_hash: 0
+        };
+        rec.layout_hash = compute_frame_layout_hash(@rec);
+        prog_mp.frame = rec;
+        prog_mp.ok = true;
+        prog_mp.err_code = |chk|::CHK_OK;
+        fl
+    }
+    machine fail_rec(prog_mp: @mutable |mp|::MachineProgram) -> FrameLayoutPlan terminates? {
+        prog_mp.ok = false;
+        prog_mp.err_code = |chk|::CHK_LAYOUT_PLAN_INVALID;
+        frame_layout_zero()
+    }
+}
+
+// --- Bare-Metal / Interrupt Static Stack Depth Calculation (x86-64 & ARM64) ---
+
+public machine bare_metal_hw_irq_frame_bytes(arch: u8, has_error_code: bool) -> u64
+ensures result <= 64 terminates? {
+    transition arch == |ra|::ARCH_A64 {
+        true -> FRAME_A64_IRQ_HW_BYTES,
+        _ -> match has_error_code { true -> FRAME_X64_IRQ_ERR_BYTES, _ -> FRAME_X64_IRQ_HW_BYTES }
+    }
+}
+
+public machine call_linkage_bytes(arch: u8) -> u64
+ensures result <= 64 terminates? {
+    match arch == |ra|::ARCH_A64 { true -> 0, _ -> 8 }
+}
+
+// Compute worst-case static call-closure stack depth from `entry_fn` across `0..n_fns` (<= 512).
+// Fails closed by returning `FRAME_CALL_DEPTH_CAP` if a cycle or invalid index is encountered.
+public machine compute_call_closure_stack_depth(
+    fn_frames: @[u32],
+    edge_start: @[u32],
+    edge_count: @[u16],
+    edge_targets: @[u32],
+    entry_fn: u64,
+    n_fns: u64,
+    arch: u8
+) -> u64 terminates? {
+    let lim_ok: bool = n_fns > 0 && n_fns <= 512 && entry_fn < n_fns
+        && n_fns <= fn_frames.length && n_fns <= edge_start.length && n_fns <= edge_count.length;
+    transition lim_ok {
+        true -> run_dfs(fn_frames, edge_start, edge_count, edge_targets, entry_fn, n_fns, arch),
+        _ -> FRAME_CALL_DEPTH_CAP
+    }
+
+    machine run_dfs(
+        fn_frames: @[u32],
+        edge_start: @[u32],
+        edge_count: @[u16],
+        edge_targets: @[u32],
+        entry_fn: u64,
+        n_fns: u64,
+        arch: u8
+    ) -> u64
+    requires n_fns <= 512, n_fns <= fn_frames.length, n_fns <= edge_start.length, n_fns <= edge_count.length, entry_fn < n_fns terminates? {
+        mutable active: [u8; 512];
+        let link: u64 = call_linkage_bytes(arch);
+        dfs_node(fn_frames, edge_start, edge_count, edge_targets, entry_fn, n_fns, link, 0, @mutable active)
+    }
+
+    machine dfs_node(
+        fn_frames: @[u32],
+        edge_start: @[u32],
+        edge_count: @[u16],
+        edge_targets: @[u32],
+        node: u64,
+        n_fns: u64,
+        link: u64,
+        depth: u64,
+        active: @mutable [u8; 512]
+    ) -> u64
+    requires n_fns <= 512, n_fns <= fn_frames.length, n_fns <= edge_start.length, n_fns <= edge_count.length, link <= 64 terminates? {
+        transition node < n_fns && node < 512 && depth < n_fns {
+            true -> check_cyc(fn_frames, edge_start, edge_count, edge_targets, node, n_fns, link, depth, active),
+            _ -> FRAME_CALL_DEPTH_CAP
+        }
+    }
+
+    machine check_cyc(
+        fn_frames: @[u32],
+        edge_start: @[u32],
+        edge_count: @[u16],
+        edge_targets: @[u32],
+        node: u64,
+        n_fns: u64,
+        link: u64,
+        depth: u64,
+        active: @mutable [u8; 512]
+    ) -> u64
+    requires n_fns <= 512, n_fns <= fn_frames.length, n_fns <= edge_start.length, n_fns <= edge_count.length, link <= 64, node < n_fns, node < 512, depth < n_fns terminates? {
+        transition active[node] != 0 {
+            true -> FRAME_CALL_DEPTH_CAP,
+            _ -> enter_node(fn_frames, edge_start, edge_count, edge_targets, node, n_fns, link, depth, active)
+        }
+    }
+
+    machine enter_node(
+        fn_frames: @[u32],
+        edge_start: @[u32],
+        edge_count: @[u16],
+        edge_targets: @[u32],
+        node: u64,
+        n_fns: u64,
+        link: u64,
+        depth: u64,
+        active: @mutable [u8; 512]
+    ) -> u64
+    requires n_fns <= 512, n_fns <= fn_frames.length, n_fns <= edge_start.length, n_fns <= edge_count.length, link <= 64, node < n_fns, node < 512, depth < n_fns terminates? {
+        active[node] = 1;
+        let self_bytes: u64 = fn_frames[node] as u64;
+        let es: u64 = edge_start[node] as u64;
+        let ec: u64 = edge_count[node] as u64;
+        let child_max: u64 = walk_edges(fn_frames, edge_start, edge_count, edge_targets, es, 0, ec, n_fns, link, depth + 1, 0, active);
+        active[node] = 0;
+        let edge_cost: u64 = match ec > 0 { true -> link, _ -> 0 };
+        transition edge_cost <= 64 && self_bytes <= FRAME_CALL_DEPTH_CAP && child_max <= FRAME_CALL_DEPTH_CAP && self_bytes + edge_cost <= FRAME_CALL_DEPTH_CAP && self_bytes + edge_cost + child_max <= FRAME_CALL_DEPTH_CAP {
+            true -> (self_bytes + edge_cost + child_max),
+            _ -> FRAME_CALL_DEPTH_CAP
+        }
+    }
+
+    machine walk_edges(
+        fn_frames: @[u32],
+        edge_start: @[u32],
+        edge_count: @[u16],
+        edge_targets: @[u32],
+        es: u64,
+        k: u64,
+        ec: u64,
+        n_fns: u64,
+        link: u64,
+        next_depth: u64,
+        best: u64,
+        active: @mutable [u8; 512]
+    ) -> u64
+    requires n_fns <= 512, n_fns <= fn_frames.length, n_fns <= edge_start.length, n_fns <= edge_count.length, link <= 64 terminates? {
+        transition es <= 4294967295 && ec <= 65535 && k < ec && es <= edge_targets.length && k < edge_targets.length - es {
+            true -> step_edge(fn_frames, edge_start, edge_count, edge_targets, es, k, ec, n_fns, link, next_depth, best, active),
+            _ -> match k < ec { true -> FRAME_CALL_DEPTH_CAP, _ -> best }
+        }
+    }
+
+    machine step_edge(
+        fn_frames: @[u32],
+        edge_start: @[u32],
+        edge_count: @[u16],
+        edge_targets: @[u32],
+        es: u64,
+        k: u64,
+        ec: u64,
+        n_fns: u64,
+        link: u64,
+        next_depth: u64,
+        best: u64,
+        active: @mutable [u8; 512]
+    ) -> u64
+    requires n_fns <= 512, n_fns <= fn_frames.length, n_fns <= edge_start.length, n_fns <= edge_count.length, link <= 64, es <= 4294967295, ec <= 65535, k < ec, es <= edge_targets.length, k < edge_targets.length - es terminates? {
+        let tgt_fn: u64 = edge_targets[es + k] as u64;
+        let sub: u64 = dfs_node(fn_frames, edge_start, edge_count, edge_targets, tgt_fn, n_fns, link, next_depth, active);
+        let nb: u64 = match sub > best { true -> sub, _ -> best };
+        transition nb >= FRAME_CALL_DEPTH_CAP {
+            true -> FRAME_CALL_DEPTH_CAP,
+            _ -> walk_edges(fn_frames, edge_start, edge_count, edge_targets, es, k + 1, ec, n_fns, link, next_depth, nb, active)
+        }
+    }
+}
+
+public machine compute_interrupt_handler_stack_depth(
+    arch: u8,
+    handler_frame_bytes: u32,
+    max_callee_closure_bytes: u64,
+    has_error_code: bool,
+    budget_bytes: u32
+) -> InterruptStackResult terminates? {
+    let hw: u64 = bare_metal_hw_irq_frame_bytes(arch, has_error_code);
+    let hf: u64 = handler_frame_bytes as u64;
+    let sum_ok: bool = hw <= 64 && hf <= FRAME_MAX_VAL_BASE && max_callee_closure_bytes <= FRAME_MAX_VAL_BASE;
+    transition sum_ok {
+        true -> calc(hw, hf, max_callee_closure_bytes, budget_bytes),
+        _ -> InterruptStackResult {
+            ok: false,
+            err_code: |chk|::CHK_INSTALL_ADMISSION,
+            total_stack_bytes: 0,
+            hw_frame_bytes: hw,
+            max_call_depth_bytes: max_callee_closure_bytes,
+            exceeds_budget: true
+        }
+    }
+    machine calc(hw: u64, hf: u64, cdepth: u64, budget: u32) -> InterruptStackResult
+    requires hw <= 64, hf <= FRAME_MAX_VAL_BASE, cdepth <= FRAME_MAX_VAL_BASE terminates? {
+        let raw: u64 = hw + hf + cdepth;
+        let total: u64 = ((raw + 15) / 16) * 16;
+        let over: bool = budget > 0 && total > (budget as u64);
+        InterruptStackResult {
+            ok: !over,
+            err_code: match over { true -> |chk|::CHK_INSTALL_ADMISSION, _ -> |chk|::CHK_OK },
+            total_stack_bytes: total,
+            hw_frame_bytes: hw,
+            max_call_depth_bytes: cdepth,
+            exceeds_budget: over
+        }
+    }
+}
+
+// Compute worst-case simultaneous interrupt stack depth across an `InstallHandlerTable`.
+public machine measure_install_table_stack_closure(
+    arch: u8,
+    tbl: @|tgt|::InstallHandlerTable,
+    callee_closure_depths: @[u64],
+    has_err_codes: @[u8]
+) -> InterruptStackResult terminates? {
+    let n: u64 = tbl.handler_count as u64;
+    transition n <= 16 && n <= callee_closure_depths.length && n <= has_err_codes.length {
+        true -> walk_i(arch, tbl, callee_closure_depths, has_err_codes, 0, n, 0, 0),
+        _ -> InterruptStackResult {
+            ok: false,
+            err_code: |chk|::CHK_INSTALL_ADMISSION,
+            total_stack_bytes: 0,
+            hw_frame_bytes: 0,
+            max_call_depth_bytes: 0,
+            exceeds_budget: true
+        }
+    }
+    machine walk_i(
+        arch: u8,
+        tbl: @|tgt|::InstallHandlerTable,
+        cdepths: @[u64],
+        errs: @[u8],
+        i: u64,
+        n: u64,
+        worst_total: u64,
+        worst_hw: u64
+    ) -> InterruptStackResult
+    requires n <= 16, n <= cdepths.length, n <= errs.length, i <= n terminates? {
+        transition i < n {
+            true -> step_i(arch, tbl, cdepths, errs, i, n, worst_total, worst_hw),
+            _ -> InterruptStackResult {
+                ok: true,
+                err_code: |chk|::CHK_OK,
+                total_stack_bytes: worst_total,
+                hw_frame_bytes: worst_hw,
+                max_call_depth_bytes: worst_total,
+                exceeds_budget: false
+            }
+        }
+    }
+    machine step_i(
+        arch: u8,
+        tbl: @|tgt|::InstallHandlerTable,
+        cdepths: @[u64],
+        errs: @[u8],
+        i: u64,
+        n: u64,
+        worst_total: u64,
+        worst_hw: u64
+    ) -> InterruptStackResult
+    requires n <= 16, n <= cdepths.length, n <= errs.length, i < n terminates? {
+        let r_i: InterruptStackResult = compute_interrupt_handler_stack_depth(
+            arch,
+            tbl.measured_stack[i],
+            cdepths[i],
+            errs[i] != 0,
+            tbl.admitted_stack[i]
+        );
+        transition r_i.ok {
+            true -> check_sim(arch, tbl, cdepths, errs, i, 0, n, r_i, worst_total, worst_hw),
+            _ -> r_i
+        }
+    }
+    machine check_sim(
+        arch: u8,
+        tbl: @|tgt|::InstallHandlerTable,
+        cdepths: @[u64],
+        errs: @[u8],
+        i: u64,
+        j: u64,
+        n: u64,
+        r_i: InterruptStackResult,
+        worst_total: u64,
+        worst_hw: u64
+    ) -> InterruptStackResult
+    requires n <= 16, n <= cdepths.length, n <= errs.length, i < n, j <= n terminates? {
+        transition j < n {
+            true -> step_sim(arch, tbl, cdepths, errs, i, j, n, r_i, worst_total, worst_hw),
+            _ -> {
+                let nt: u64 = match r_i.total_stack_bytes > worst_total { true -> r_i.total_stack_bytes, _ -> worst_total };
+                let nh: u64 = match r_i.hw_frame_bytes > worst_hw { true -> r_i.hw_frame_bytes, _ -> worst_hw };
+                walk_i(arch, tbl, cdepths, errs, i + 1, n, nt, nh)
+            }
+        }
+    }
+    machine step_sim(
+        arch: u8,
+        tbl: @|tgt|::InstallHandlerTable,
+        cdepths: @[u64],
+        errs: @[u8],
+        i: u64,
+        j: u64,
+        n: u64,
+        r_i: InterruptStackResult,
+        worst_total: u64,
+        worst_hw: u64
+    ) -> InterruptStackResult
+    requires n <= 16, n <= cdepths.length, n <= errs.length, i < n, j < n terminates? {
+        let sim_ij: bool = i != j && (((tbl.sim_mask[i] >> (j as u8)) & 1u16) != 0);
+        let r_j: InterruptStackResult = compute_interrupt_handler_stack_depth(
+            arch,
+            tbl.measured_stack[j],
+            cdepths[j],
+            errs[j] != 0,
+            tbl.admitted_stack[j]
+        );
+        let combined: u64 = match sim_ij && r_j.ok && r_i.total_stack_bytes <= FRAME_MAX_BYTES && r_j.total_stack_bytes <= FRAME_MAX_BYTES {
+            true -> (r_i.total_stack_bytes + r_j.total_stack_bytes),
+            _ -> r_i.total_stack_bytes
+        };
+        let min_ceil: u64 = match (tbl.admitted_stack[i] as u64) < (tbl.admitted_stack[j] as u64) {
+            true -> (tbl.admitted_stack[i] as u64),
+            _ -> (tbl.admitted_stack[j] as u64)
+        };
+        let over: bool = sim_ij && (!r_j.ok || (min_ceil > 0 && combined > min_ceil));
+        transition over {
+            true -> InterruptStackResult {
+                ok: false,
+                err_code: |chk|::CHK_INSTALL_ADMISSION,
+                total_stack_bytes: combined,
+                hw_frame_bytes: r_i.hw_frame_bytes,
+                max_call_depth_bytes: combined,
+                exceeds_budget: true
+            },
+            _ -> {
+                let nt: u64 = match combined > worst_total { true -> combined, _ -> worst_total };
+                let nh: u64 = match r_i.hw_frame_bytes > worst_hw { true -> r_i.hw_frame_bytes, _ -> worst_hw };
+                check_sim(arch, tbl, cdepths, errs, i, j + 1, n, r_i, nt, nh)
+            }
+        }
+    }
+}

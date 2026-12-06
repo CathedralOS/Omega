@@ -1,0 +1,293 @@
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Canonical legalized target-operation IR and instruction-selection / rewrite-replay
+contracts for `01_select` (`source/subsystems/compiler/psi-to-native/representations/`).
+
+Owns `TargetOperations`, target-op instruction and block records (`TargetOp`,
+`TargetBlock`), ABI argument/return lowering shapes (`AbiParamShape`,
+`AbiReturnShape`), `SelectedReplayRecord` / `SelectedReplayLog`,
+`TargetOperationCorrespondence` (validator seam `VAL_TARGET_OP_CORRESPONDENCE`),
+and `SelectedInstructionRewriteReplay` (validator seam
+`VAL_SELECTED_INST_REWRITE_REPLAY`).
+
+Slot 0 of `ops[]` and `blocks[]` is permanently reserved as a ZII sentinel.
+Large containers (`TargetOperations`, `SelectedReplayLog`) are passed strictly
+by `@` or `@mutable` reference to honor the 1 MiB Windows stack budget.
+*/
+
+/*
+Scope Boundary
+
+Owns ONLY target-operation / ABI-shape POD records, replay/correspondence
+descriptors, and fail-closed reset/push helpers. Performs no instruction
+selection, rewrite passes, register allocation, or machine byte emission.
+*/
+
+use representations/target_program.omg as tgt;
+use {compiler_foundation}/check_state.omg as chk;
+
+public const TOPS_MAX_OPS: u64            = 1024;
+public const TOPS_MAX_BLOCKS: u64         = 512;
+public const TOPS_MAX_PARAMS: u64         = 16;
+public const TOPS_MAX_REPLAY_RECORDS: u64 = 256;
+
+// --- ABI Argument & Return Lowering Shapes ---
+
+public const ABI_CLASS_NONE: u8   = 0;
+public const ABI_CLASS_GPR: u8    = 1;
+public const ABI_CLASS_FP: u8     = 2;
+public const ABI_CLASS_SRET: u8   = 3;
+public const ABI_CLASS_STACK: u8  = 4;
+public const ABI_CLASS_ERASED: u8 = 5;
+
+public const ABI_REG_NONE: u8 = 255;
+
+public data AbiParamShape [copy] {
+    place_id: u32;
+    type_id: u16;
+    class: u8;
+    phys_reg: u8;
+    stack_off: u32;
+    byte_size: u32;
+}
+
+public data AbiReturnShape [copy] {
+    type_id: u16;
+    class: u8;
+    phys_reg: u8;
+    uses_sret: bool;
+    sret_reg: u8;
+    pad: u16;
+    byte_size: u64;
+}
+
+// --- Target-Op Flags (`TargetOp.flags`) ---
+
+public const TOPF_NONE: u16      = 0;
+public const TOPF_ERASED: u16    = 1;
+public const TOPF_SIGNED: u16    = 2;
+public const TOPF_WRAP: u16      = 4;
+public const TOPF_TRAP: u16      = 8;
+public const TOPF_FUSED_CMP: u16 = 16;
+public const TOPF_CONST_IMM: u16 = 32;
+public const TOPF_SRET_CALL: u16 = 64;
+public const TOPF_TAIL_CALL: u16 = 128;
+
+// --- Legalized Target-Op & Block Records ---
+
+public data TargetOp [copy] {
+    opcode: u16;
+    flags: u16;
+    type_id: u16;
+    src_ir_inst: u16; // 1-based FlatIR.insts[] origin for TargetOperationCorrespondence
+    dst: u32;
+    arg0: u32;
+    arg1: u32;
+    imm: u64;
+}
+
+public data TargetBlock [copy] {
+    first_op: u32;
+    op_count: u32;
+    term_op: u32;
+    src_ir_block: u32;
+}
+
+// Per-machine legalized target operations (~33 KiB). Pass strictly by @/@mutable.
+public data TargetOperations {
+    decl_id: u32;
+    target: u8;
+    abi: u8;
+    arch: u8;
+    ok: bool;
+    err_code: u8;
+    op_count: u32;      // Live ops occupy 1..=op_count
+    block_count: u32;   // Live blocks occupy 1..=block_count
+    param_count: u32;   // Live params occupy 0..param_count (<= 16)
+    val_count: u32;
+    place_count: u32;
+    max_call_ret_bytes: u32;
+    max_outgoing_args: u32;
+    ret_shape: AbiReturnShape;
+    param_shapes: [AbiParamShape; 16];
+    ops: [TargetOp; 1024];
+    blocks: [TargetBlock; 512];
+    selected_hash: u64;
+    rewritten_hash: u64;
+    rewrite_count: u32;
+    opt_bypassed: bool;
+}
+
+// --- Instruction-Selection & Rewrite Replay / Correspondence Contracts ---
+
+public data SelectedReplayRecord [copy] {
+    op_index: u32;
+    src_ir_inst: u32;
+    before_opcode: u16;
+    after_opcode: u16;
+    rule_id: u16;
+    flags: u16;
+    before_imm: u64;
+    after_imm: u64;
+}
+
+public data SelectedReplayLog {
+    decl_id: u32;
+    count: u32;
+    records: [SelectedReplayRecord; 256];
+    ok: bool;
+}
+
+public data TargetOperationCorrespondence [copy] {
+    decl_id: u32;
+    target: u8;
+    abi: u8;
+    ok: bool;
+    err_code: u8;
+    ir_inst_count: u32;
+    selected_op_count: u32;
+    ir_block_count: u32;
+    selected_block_count: u32;
+    unmapped_ir_inst: u32;
+    ret_abi_matched: bool;
+    params_matched: bool;
+}
+
+public data SelectedInstructionRewriteReplay [copy] {
+    decl_id: u32;
+    target: u8;
+    applied: bool;
+    ok: bool;
+    err_code: u8;
+    pre_opt_op_count: u32;
+    post_opt_op_count: u32;
+    rewrite_count: u32;
+    pre_opt_hash: u64;
+    post_opt_hash: u64;
+    replayed_hash: u64;
+    failing_record: u32;
+}
+
+// --- Reset & Append Helpers ---
+
+public machine target_operations_reset(
+    tops: @mutable TargetOperations,
+    decl_id: u32,
+    target: u8,
+    abi: u8
+) terminates? {
+    tops.decl_id = decl_id;
+    tops.target = target;
+    tops.abi = abi;
+    tops.arch = |tgt|::target_arch(target);
+    tops.ok = |tgt|::target_is_valid(target);
+    tops.err_code = match tops.ok { true -> |chk|::CHK_OK, _ -> |chk|::CHK_BAD_IR };
+    tops.op_count = 0;
+    tops.block_count = 0;
+    tops.param_count = 0;
+    tops.val_count = 0;
+    tops.place_count = 0;
+    tops.max_call_ret_bytes = 0;
+    tops.max_outgoing_args = 0;
+    tops.ret_shape = AbiReturnShape {
+        type_id: 0,
+        class: ABI_CLASS_NONE,
+        phys_reg: ABI_REG_NONE,
+        uses_sret: false,
+        sret_reg: ABI_REG_NONE,
+        pad: 0,
+        byte_size: 0
+    };
+    tops.selected_hash = 0;
+    tops.rewritten_hash = 0;
+    tops.rewrite_count = 0;
+    tops.opt_bypassed = false;
+}
+
+public machine target_operations_push_op(
+    tops: @mutable TargetOperations,
+    op: TargetOp
+) -> u32 terminates? {
+    transition tops.ok && tops.op_count < 1023 {
+        true -> do_push(tops, op),
+        _ -> fail_push(tops)
+    }
+    machine do_push(tops: @mutable TargetOperations, op: TargetOp) -> u32
+    requires tops.op_count < 1023 terminates? {
+        let next: u32 = tops.op_count + 1;
+        tops.ops[next as u64] = op;
+        tops.op_count = next;
+        next
+    }
+    machine fail_push(tops: @mutable TargetOperations) -> u32 terminates? {
+        tops.ok = false;
+        tops.err_code = |chk|::CHK_BAD_IR;
+        0
+    }
+}
+
+public machine target_operations_push_block(
+    tops: @mutable TargetOperations,
+    blk: TargetBlock
+) -> u32 terminates? {
+    transition tops.ok && tops.block_count < 511 {
+        true -> do_push(tops, blk),
+        _ -> fail_push(tops)
+    }
+    machine do_push(tops: @mutable TargetOperations, blk: TargetBlock) -> u32
+    requires tops.block_count < 511 terminates? {
+        let next: u32 = tops.block_count + 1;
+        tops.blocks[next as u64] = blk;
+        tops.block_count = next;
+        next
+    }
+    machine fail_push(tops: @mutable TargetOperations) -> u32 terminates? {
+        tops.ok = false;
+        tops.err_code = |chk|::CHK_BAD_IR;
+        0
+    }
+}
+
+public machine target_operations_set_param_shape(
+    tops: @mutable TargetOperations,
+    idx: u32,
+    shape: AbiParamShape
+) -> bool terminates? {
+    transition tops.ok && idx < 16 {
+        true -> do_set(tops, idx, shape),
+        _ -> { tops.ok = false; false }
+    }
+    machine do_set(tops: @mutable TargetOperations, idx: u32, shape: AbiParamShape) -> bool
+    requires idx < 16 terminates? {
+        tops.param_shapes[idx as u64] = shape;
+        match idx + 1 > tops.param_count {
+            true -> { tops.param_count = idx + 1; },
+            _ -> {}
+        };
+        true
+    }
+}
+
+public machine selected_replay_log_reset(log: @mutable SelectedReplayLog, decl_id: u32) terminates? {
+    log.decl_id = decl_id;
+    log.count = 0;
+    log.ok = true;
+}
+
+public machine selected_replay_log_push(
+    log: @mutable SelectedReplayLog,
+    rec: SelectedReplayRecord
+) -> bool terminates? {
+    transition log.ok && log.count < 256 {
+        true -> do_push(log, rec),
+        _ -> { log.ok = false; false }
+    }
+    machine do_push(log: @mutable SelectedReplayLog, rec: SelectedReplayRecord) -> bool
+    requires log.count < 256 terminates? {
+        let idx: u64 = log.count as u64;
+        log.records[idx] = rec;
+        log.count = log.count + 1;
+        true
+    }
+}

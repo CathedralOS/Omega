@@ -41,33 +41,11 @@ const PSI_TO_NATIVE_STAGES: &[(&str, &str)] = &[
 /// Shrinking allowlist of pre-migration root `.omg` files under
 /// `source/subsystems/compiler/source-to-psi/`. Delete entries as files move
 /// into `pipeline/`; never add new root monoliths.
-const SOURCE_TO_PSI_LEGACY_ROOT_FILES: &[&str] = &[
-    "bounded_proof.omg",
-    "check.omg",
-    "index.omg",
-    "lower.omg",
-    "mono.omg",
-    "private_progress.omg",
-    "psi_opt.omg",
-];
+const SOURCE_TO_PSI_LEGACY_ROOT_FILES: &[&str] = &[];
 
 /// Shrinking allowlist of pre-migration root `.omg` files under
 /// `source/subsystems/compiler/psi-to-native/`.
-const PSI_TO_NATIVE_LEGACY_ROOT_FILES: &[&str] = &[
-    "elf64.omg",
-    "elf64_arm64.omg",
-    "emit.omg",
-    "emit_arm64.omg",
-    "macho64_arm64.omg",
-    "obj_verify.omg",
-    "pe64.omg",
-    "pe64_arm64.omg",
-    "regalloc.omg",
-    "unwind_debug.omg",
-    "verify_corresp.omg",
-    "verify_install.omg",
-    "verify_provider.omg",
-];
+const PSI_TO_NATIVE_LEGACY_ROOT_FILES: &[&str] = &[];
 
 /// Legacy monolith entry files that new stage packages under `pipeline/` must
 /// never reach back into.
@@ -379,7 +357,7 @@ mod tests {
         fs::create_dir_all(&ingest).unwrap();
         fs::create_dir_all(&check).unwrap();
         fs::write(
-            root.join("source/subsystems/compiler/source-to-psi/index.omg"),
+            root.join("source/subsystems/compiler/source-to-psi/build.omg"),
             "",
         )
         .unwrap();
@@ -466,6 +444,79 @@ mod tests {
             errs.iter()
                 .any(|e| e.contains("source-free phase `03_check`")),
             "expected source-free 03_check rejection: {errs:?}"
+        );
+    }
+
+    #[test]
+    fn psi_to_native_enforces_layout_cross_stage_and_legacy_back_edge_rules() {
+        let valid_root = temp_root("psi-to-native-valid");
+        let valid_half = valid_root.join("source/subsystems/compiler/psi-to-native");
+        let admit = valid_half.join("pipeline/00_admit/00_published-psi-to-target-program");
+        let emit = valid_half.join("pipeline/03_emit/00_machine-program-to-verified-image");
+        fs::create_dir_all(valid_half.join("driver")).unwrap();
+        fs::create_dir_all(valid_half.join("representations")).unwrap();
+        fs::create_dir_all(&admit).unwrap();
+        fs::create_dir_all(&emit).unwrap();
+        fs::write(valid_half.join("build.omg"), "").unwrap();
+        fs::write(valid_half.join("driver/driver.omg"), "").unwrap();
+        fs::write(valid_half.join("representations/target_program.omg"), "").unwrap();
+        fs::write(valid_half.join("pipeline/README.md"), "").unwrap();
+        fs::write(
+            admit.join("admit.omg"),
+            "use {compiler_foundation}/flat_ir.omg as fir;\n\
+             use {compiler_psi_to_native}/representations/target_program.omg as target;\n",
+        )
+        .unwrap();
+        fs::write(
+            emit.join("emit.omg"),
+            "use {compiler_psi_to_native}/representations/target_program.omg as target;\n",
+        )
+        .unwrap();
+
+        let valid_errs = violations(&valid_root);
+        let _ = fs::remove_dir_all(&valid_root);
+        assert!(
+            valid_errs.is_empty(),
+            "unexpected psi-to-native violations: {valid_errs:?}"
+        );
+
+        let bad_root = temp_root("psi-to-native-bad");
+        let bad_half = bad_root.join("source/subsystems/compiler/psi-to-native");
+        let select = bad_half.join("pipeline/01_select/00_target-program-to-target-operations");
+        fs::create_dir_all(bad_half.join("pipeline/99_rogue")).unwrap();
+        fs::create_dir_all(bad_half.join("pipeline/00_admit/99_extra-stage")).unwrap();
+        fs::create_dir_all(&select).unwrap();
+        fs::write(bad_half.join("emit.omg"), "").unwrap();
+        fs::write(
+            select.join("select.omg"),
+            "use {compiler_psi_to_native}/pipeline/02_allocate/00_target-operations-to-machine-program/alloc.omg as alloc;\n\
+             use {compiler_psi_to_native}/emit.omg as old_emit;\n",
+        )
+        .unwrap();
+
+        let errs = violations(&bad_root);
+        let _ = fs::remove_dir_all(&bad_root);
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("emit.omg") && e.contains("forbidden")),
+            "expected root monolith rejection for emit.omg: {errs:?}"
+        );
+        assert!(
+            errs.iter().any(|e| e.contains("99_rogue")),
+            "expected undeclared phase rejection: {errs:?}"
+        );
+        assert!(
+            errs.iter().any(|e| e.contains("99_extra-stage")),
+            "expected undeclared stage rejection: {errs:?}"
+        );
+        assert!(
+            errs.iter().any(|e| e.contains("must not depend on stage")),
+            "expected cross-stage rejection: {errs:?}"
+        );
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("legacy monolith `emit.omg`")),
+            "expected legacy monolith back-edge rejection: {errs:?}"
         );
     }
 }

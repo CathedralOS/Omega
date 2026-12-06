@@ -1,0 +1,626 @@
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use representations/parsed_program.omg as parsed;
+use representations/resolved_program.omg as resolved;
+use representations/typed_program.omg as typed;
+use pipeline/01_analyze/00_resolved-program-to-typed-program/type_decls.omg as tdecls;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Stage `01_analyze/00_resolved-program-to-typed-program` body type, domain,
+effect, and service checker. Walks a frozen per-machine `BodyAst` paired with
+its `BodySymbols` side-table and populates `BodyTypes` (dense `ExprId`-indexed
+`TypeId`s + sparse coercions) without copying `BodyAst`.
+*/
+
+/*
+Scope Boundary
+
+Owns ONLY per-machine body type inference, integer literal typing/widening,
+borrow/field/call typing, call-site effect acknowledgement checks, and building
+`TypedProgram` from `BodyTypes`. Does not monomorphize (`01_analyze/01`) or
+lower to `FlatIR` (`02_lower`).
+*/
+
+const STMT_BLOCK: u16 = 1;
+const STMT_LET: u16 = 2;
+const STMT_EXPR: u16 = 3;
+const STMT_ASSIGN: u16 = 4;
+const STMT_RETURN: u16 = 5;
+const STMT_TRANSITION: u16 = 6;
+const STMT_MATCH: u16 = 7;
+
+const EXPR_INT: u16 = 1;
+const EXPR_BOOL: u16 = 2;
+const EXPR_IDENT: u16 = 3;
+const EXPR_QUAL_IDENT: u16 = 4;
+const EXPR_CALL: u16 = 5;
+const EXPR_UNARY: u16 = 6;
+const EXPR_BINARY: u16 = 7;
+const EXPR_FIELD: u16 = 8;
+const EXPR_INDEX: u16 = 9;
+const EXPR_BORROW: u16 = 10;
+const EXPR_CAST: u16 = 11;
+const EXPR_STRUCT: u16 = 12;
+const EXPR_ARRAY: u16 = 13;
+const EXPR_MATCH: u16 = 14;
+const EXPR_TRANSITION: u16 = 15;
+const EXPR_BLOCK: u16 = 16;
+const EXPR_STRING: u16 = 17;
+const EXPR_SLICE: u16 = 18;
+const EXPR_RANGE: u16 = 19;
+
+const TY_SYN_UNIT: u16 = 1;
+const TY_SYN_PRIM: u16 = 2;
+const TY_SYN_NAMED: u16 = 3;
+const TY_SYN_QUAL: u16 = 4;
+const TY_SYN_BORROW: u16 = 5;
+const TY_SYN_SLICE: u16 = 6;
+const TY_SYN_ARRAY: u16 = 7;
+const TY_SYN_APP: u16 = 8;
+
+public const COERCION_WIDEN_INT: u16 = 1;
+public const COERCION_CAST: u16 = 2;
+public const COERCION_BORROW_DOWNGRADE: u16 = 3;
+public const COERCION_DOMAIN_STRIP: u16 = 4;
+
+data LocalTypeTable {
+    stmt_types: [u16; 512];
+}
+
+machine sym_kind(sym: |pir|::SymbolId) -> u8 terminates? {
+    let k: u8 = ((sym.raw >> 28) & 15u32) as u8;
+    match k == 0 && sym.raw > 0 {
+        true -> |resolved|::SYM_KIND_DECL,
+        _ -> k
+    }
+}
+
+machine sym_target(sym: |pir|::SymbolId) -> u32 terminates? {
+    sym.raw & 268435455u32
+}
+
+machine is_int_tid(ty: u16) -> bool terminates? {
+    ty == |fir|::TY_U8 || ty == |fir|::TY_U16 || ty == |fir|::TY_U32 || ty == |fir|::TY_U64
+        || ty == |fir|::TY_I8 || ty == |fir|::TY_I16 || ty == |fir|::TY_I32 || ty == |fir|::TY_I64
+        || ty == |fir|::TY_INT || ty == |fir|::TY_NAT
+}
+
+machine is_cmp_or_logic_op(k: u16) -> bool terminates? {
+    k == |lex|::TOK_EQ2 || k == |lex|::TOK_NEQ
+        || k == |lex|::TOK_LT || k == |lex|::TOK_LE
+        || k == |lex|::TOK_GT || k == |lex|::TOK_GE
+        || k == |lex|::TOK_AMP2 || k == |lex|::TOK_PIPE2
+}
+
+machine resolve_prim_span_ty(src: @[u8], s: u64, l: u64) -> u16 terminates? {
+    let k_u8: [u8; 2] = "u8";
+    let k_u16: [u8; 3] = "u16";
+    let k_u32: [u8; 3] = "u32";
+    let k_u64: [u8; 3] = "u64";
+    let k_i8: [u8; 2] = "i8";
+    let k_i16: [u8; 3] = "i16";
+    let k_i32: [u8; 3] = "i32";
+    let k_i64: [u8; 3] = "i64";
+    let k_bool: [u8; 4] = "bool";
+    let k_never: [u8; 5] = "Never";
+    let k_int: [u8; 3] = "Int";
+    let k_nat: [u8; 3] = "Nat";
+    let k_rat: [u8; 3] = "Rat";
+    let k_f32: [u8; 3] = "f32";
+    let k_f64: [u8; 3] = "f64";
+    transition {
+        |parsed|::span_eq_lit(src, s, l, @k_u8[..]) -> |fir|::TY_U8,
+        |parsed|::span_eq_lit(src, s, l, @k_u16[..]) -> |fir|::TY_U16,
+        |parsed|::span_eq_lit(src, s, l, @k_u32[..]) -> |fir|::TY_U32,
+        |parsed|::span_eq_lit(src, s, l, @k_u64[..]) -> |fir|::TY_U64,
+        |parsed|::span_eq_lit(src, s, l, @k_i8[..]) -> |fir|::TY_I8,
+        |parsed|::span_eq_lit(src, s, l, @k_i16[..]) -> |fir|::TY_I16,
+        |parsed|::span_eq_lit(src, s, l, @k_i32[..]) -> |fir|::TY_I32,
+        |parsed|::span_eq_lit(src, s, l, @k_i64[..]) -> |fir|::TY_I64,
+        |parsed|::span_eq_lit(src, s, l, @k_bool[..]) -> |fir|::TY_BOOL,
+        |parsed|::span_eq_lit(src, s, l, @k_never[..]) -> |fir|::TY_NEVER,
+        |parsed|::span_eq_lit(src, s, l, @k_int[..]) -> |fir|::TY_INT,
+        |parsed|::span_eq_lit(src, s, l, @k_nat[..]) -> |fir|::TY_NAT,
+        |parsed|::span_eq_lit(src, s, l, @k_rat[..]) -> |fir|::TY_RAT,
+        |parsed|::span_eq_lit(src, s, l, @k_f32[..]) -> |fir|::TY_F32,
+        |parsed|::span_eq_lit(src, s, l, @k_f64[..]) -> |fir|::TY_F64,
+        _ -> |fir|::TY_NONE
+    }
+}
+
+machine resolve_ty_syntax_id(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    ast: @|pir|::BodyAst,
+    syms: @|pir|::BodySymbols,
+    tid_raw: u32
+) -> u16 terminates? {
+    transition tid_raw > 0 && tid_raw <= ast.ty_count && (tid_raw as u64) < 256 {
+        true -> rd(src, prog, ast, syms, tid_raw as u64),
+        _ -> |fir|::TY_NONE
+    }
+
+    machine rd(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        idx: u64
+    ) -> u16
+    requires idx < 256 terminates? {
+        let tn: |pir|::AstTypeSyntaxNode = ast.ty_nodes[idx];
+        let sp: |pir|::ByteSpan = ast.ty_spans[idx];
+        transition {
+            tn.kind == TY_SYN_UNIT -> |fir|::TY_UNIT,
+            tn.kind == TY_SYN_PRIM -> resolve_prim_span_ty(src, sp.start_byte as u64, sp.len as u64),
+            tn.kind == TY_SYN_BORROW -> match tn.flags {
+                1 -> |fir|::TY_BORROW_MUT,
+                2 -> |fir|::TY_BORROW_WRITE,
+                _ -> |fir|::TY_BORROW
+            },
+            tn.kind == TY_SYN_SLICE -> |fir|::TY_SLICE,
+            tn.kind == TY_SYN_ARRAY -> |fir|::TY_ARRAY,
+            _ -> {
+                let sym: |pir|::SymbolId = syms.ty_syms[idx];
+                let target: u64 = sym_target(sym) as u64;
+                match target > 0 && target < |arena|::MAX_DECLS {
+                    true -> (|fir|::TY_DATA_BASE + (target as u16)),
+                    _ -> resolve_prim_span_ty(src, sp.start_byte as u64, sp.len as u64)
+                }
+            }
+        }
+    }
+}
+
+machine infer_int_literal_ty(src: @[u8], sp: |pir|::ByteSpan, expected: u16) -> u16 terminates? {
+    let s: u64 = sp.start_byte as u64;
+    let l: u64 = sp.len as u64;
+    let pi: |lex|::ParsedInt = match s <= src.length && l <= src.length - s {
+        true -> |lex|::parse_int_span(src, s, l),
+        _ -> |lex|::ParsedInt { ok: false, val: 0, suf: 0 }
+    };
+    transition pi.suf {
+        |lex|::INT_SUF_U8  -> |fir|::TY_U8,
+        |lex|::INT_SUF_U16 -> |fir|::TY_U16,
+        |lex|::INT_SUF_U32 -> |fir|::TY_U32,
+        |lex|::INT_SUF_U64 -> |fir|::TY_U64,
+        |lex|::INT_SUF_I8  -> |fir|::TY_I8,
+        |lex|::INT_SUF_I16 -> |fir|::TY_I16,
+        |lex|::INT_SUF_I32 -> |fir|::TY_I32,
+        |lex|::INT_SUF_I64 -> |fir|::TY_I64,
+        _ -> match is_int_tid(expected) { true -> expected, _ -> |fir|::TY_U64 }
+    }
+}
+
+// Validate call-site effect acknowledgements (`suspend` / `block`) against callee effect metadata.
+public machine validate_call_site_effects(
+    prog: @|arena|::ProgramArena,
+    caller_did: u64,
+    callee_did: u64,
+    call_flags: u16
+) -> bool terminates? {
+    transition callee_did > 0 && callee_did <= prog.decl_count && callee_did < |arena|::MAX_DECLS {
+        true -> chk(prog, caller_did, callee_did, call_flags),
+        _ -> true
+    }
+    machine chk(prog: @|arena|::ProgramArena, caller_did: u64, callee_did: u64, call_flags: u16) -> bool
+    requires callee_did < |arena|::MAX_DECLS terminates? {
+        let meta: |typed|::DeclEffectMeta = |typed|::typed_decl_effect_meta(prog, |pir|::decl_id_of(callee_did as u32));
+        let must_susp: bool = (meta.must_flags & 1) != 0;
+        let must_blk: bool = (meta.must_flags & 2) != 0;
+        let ack_susp: bool = (call_flags & 1) != 0;
+        let ack_blk: bool = (call_flags & 2) != 0;
+        let _caller_reaches: u64 = match caller_did > 0 && caller_did < |arena|::MAX_DECLS {
+            true -> |typed|::typed_decl_effect_meta(prog, |pir|::decl_id_of(caller_did as u32)).reaches_mask,
+            _ -> 0
+        };
+        (!must_susp || ack_susp) && (!must_blk || ack_blk)
+    }
+}
+
+// Type-check a single frozen `BodyAst` + `BodySymbols` into `BodyTypes`.
+public machine typecheck_body(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    ast: @|pir|::BodyAst,
+    syms: @|pir|::BodySymbols,
+    tys: @mutable |pir|::BodyTypes
+) -> bool terminates? {
+    |pir|::body_types_reset(tys, ast.expr_count);
+    let did: u64 = ast.decl_id.raw as u64;
+    let ret_ty: u16 = decl_ret_tid(prog, did);
+    mutable ltbl: LocalTypeTable;
+    let ok_s: bool = match ast.root_stmt.raw > 0 {
+        true -> check_stmt(src, prog, did, ast, syms, ast.root_stmt.raw, ret_ty, @mutable ltbl, tys, 128),
+        _ -> true
+    };
+    tys.ok && ok_s
+
+    machine decl_ret_tid(prog: @|arena|::ProgramArena, did: u64) -> u16 terminates? {
+        transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> rd(prog, did),
+            _ -> |fir|::TY_UNIT
+        }
+        machine rd(prog: @|arena|::ProgramArena, did: u64) -> u16
+        requires did < |arena|::MAX_DECLS terminates? {
+            prog.decls[did].ret_type_id
+        }
+    }
+
+    machine lookup_field_tid(src: @[u8], prog: @|arena|::ProgramArena, data_ty: u16, fs: u64, fl: u64) -> u16 terminates? {
+        let did: u64 = match |fir|::is_data_type(data_ty) {
+            true -> |fir|::data_decl_id(data_ty),
+            _ -> 0
+        };
+        transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> scan_fields(src, prog, did, fs, fl),
+            _ -> |fir|::TY_NONE
+        }
+        machine scan_fields(src: @[u8], prog: @|arena|::ProgramArena, did: u64, fs: u64, fl: u64) -> u16
+        requires did < |arena|::MAX_DECLS terminates? {
+            let d: |arena|::Decl = prog.decls[did];
+            walk_f(src, prog, d.first_member as u64, d.member_count, fs, fl, 0)
+        }
+        machine walk_f(src: @[u8], prog: @|arena|::ProgramArena, fm: u64, mc: u64, fs: u64, fl: u64, k: u64) -> u16 terminates? {
+            transition k < mc && fm < 512 && k < 512 && fm + k < 512 {
+                true -> chk_f(src, prog, fm, mc, fs, fl, k, fm + k),
+                _ -> |fir|::TY_NONE
+            }
+        }
+        machine chk_f(src: @[u8], prog: @|arena|::ProgramArena, fm: u64, mc: u64, fs: u64, fl: u64, k: u64, slot: u64) -> u16
+        requires k < 512, slot < 512 terminates? {
+            let m: |arena|::Member = prog.members[slot];
+            transition |parsed|::spans_eq(src, m.name_start, m.name_len, fs, fl) {
+                true -> m.type_id,
+                _ -> walk_f(src, prog, fm, mc, fs, fl, k + 1)
+            }
+        }
+    }
+
+    machine resolve_sym_ty(
+        prog: @|arena|::ProgramArena,
+        sym: |pir|::SymbolId,
+        ltbl: @LocalTypeTable
+    ) -> u16 terminates? {
+        let sk: u8 = sym_kind(sym);
+        let tgt: u64 = sym_target(sym) as u64;
+        transition {
+            sk == |resolved|::SYM_KIND_PARAM && tgt < 512 -> rd_param(prog, tgt),
+            sk == |resolved|::SYM_KIND_LOCAL && tgt < 512 -> rd_local(ltbl, tgt),
+            (sk == |resolved|::SYM_KIND_DECL || sk == |resolved|::SYM_KIND_IMPORT) && tgt > 0 && tgt < |arena|::MAX_DECLS -> rd_decl(prog, tgt),
+            _ -> |fir|::TY_NONE
+        }
+        machine rd_param(prog: @|arena|::ProgramArena, slot: u64) -> u16 requires slot < 512 terminates? {
+            prog.params[slot].type_id
+        }
+        machine rd_local(ltbl: @LocalTypeTable, slot: u64) -> u16 requires slot < 512 terminates? {
+            ltbl.stmt_types[slot]
+        }
+        machine rd_decl(prog: @|arena|::ProgramArena, did: u64) -> u16 requires did < |arena|::MAX_DECLS terminates? {
+            let d: |arena|::Decl = prog.decls[did];
+            match d.kind == |arena|::DECL_CONST {
+                true -> d.type_id,
+                _ -> d.ret_type_id
+            }
+        }
+    }
+
+    machine check_expr(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        caller_did: u64,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        eid_raw: u32,
+        expected: u16,
+        ltbl: @mutable LocalTypeTable,
+        tys: @mutable |pir|::BodyTypes,
+        fuel: u64
+    ) -> u16 terminates? {
+        transition eid_raw > 0 && eid_raw <= ast.expr_count && (eid_raw as u64) < 1024 && fuel > 0 {
+            true -> do_e(src, prog, caller_did, ast, syms, eid_raw, expected, ltbl, tys, fuel),
+            _ -> |fir|::TY_NONE
+        }
+    }
+
+    machine do_e(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        caller_did: u64,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        eid_raw: u32,
+        expected: u16,
+        ltbl: @mutable LocalTypeTable,
+        tys: @mutable |pir|::BodyTypes,
+        fuel: u64
+    ) -> u16
+    requires (eid_raw as u64) < 1024, fuel > 0 terminates? {
+        let eidx: u64 = eid_raw as u64;
+        let node: |pir|::AstExprNode = ast.exprs[eidx];
+        let sp: |pir|::ByteSpan = ast.expr_spans[eidx];
+        let eid: |pir|::ExprId = |pir|::expr_id_of(eid_raw);
+        let inferred: u16 = infer_node(src, prog, caller_did, ast, syms, node, sp, eid, expected, ltbl, tys, fuel);
+        let _s: bool = |pir|::body_types_set_expr(tys, eid, |pir|::type_id_of(inferred as u32));
+        inferred
+    }
+
+    machine infer_node(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        caller_did: u64,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        node: |pir|::AstExprNode,
+        sp: |pir|::ByteSpan,
+        eid: |pir|::ExprId,
+        expected: u16,
+        ltbl: @mutable LocalTypeTable,
+        tys: @mutable |pir|::BodyTypes,
+        fuel: u64
+    ) -> u16
+    requires fuel > 0 terminates? {
+        transition {
+            node.kind == EXPR_INT -> {
+                let it: u16 = infer_int_literal_ty(src, sp, expected);
+                match expected != |fir|::TY_NONE && is_int_tid(expected) && it != expected {
+                    true -> { _ = |pir|::body_types_push_coercion(tys, eid, COERCION_WIDEN_INT, |pir|::type_id_of(expected as u32)); expected },
+                    _ -> it
+                }
+            },
+            node.kind == EXPR_BOOL -> |fir|::TY_BOOL,
+            node.kind == EXPR_STRING -> |fir|::TY_SLICE,
+            node.kind == EXPR_IDENT || node.kind == EXPR_QUAL_IDENT -> {
+                let sym: |pir|::SymbolId = |resolved|::resolved_expr_symbol(syms, eid);
+                resolve_sym_ty(prog, sym, ltbl)
+            },
+            node.kind == EXPR_UNARY -> {
+                let op_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, expected, ltbl, tys, fuel - 1);
+                match node.flags == |lex|::TOK_BANG { true -> |fir|::TY_BOOL, _ -> op_t }
+            },
+            node.kind == EXPR_BINARY -> {
+                let is_cmp: bool = is_cmp_or_logic_op(node.flags);
+                let op_exp: u16 = match is_cmp { true -> |fir|::TY_NONE, _ -> expected };
+                let lt: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, op_exp, ltbl, tys, fuel - 1);
+                let rt: u16 = check_expr(src, prog, caller_did, ast, syms, node.b, lt, ltbl, tys, fuel - 1);
+                match is_cmp {
+                    true -> |fir|::TY_BOOL,
+                    _ -> match lt != |fir|::TY_NONE { true -> lt, _ -> rt }
+                }
+            },
+            node.kind == EXPR_CAST -> {
+                let _arg_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_NONE, ltbl, tys, fuel - 1);
+                let tgt_t: u16 = resolve_ty_syntax_id(src, prog, ast, syms, node.b);
+                let _pc: bool = |pir|::body_types_push_coercion(tys, eid, COERCION_CAST, |pir|::type_id_of(tgt_t as u32));
+                tgt_t
+            },
+            node.kind == EXPR_BORROW -> {
+                let _inner_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_NONE, ltbl, tys, fuel - 1);
+                match node.flags {
+                    1 -> |fir|::TY_BORROW_MUT,
+                    2 -> |fir|::TY_BORROW_WRITE,
+                    _ -> |fir|::TY_BORROW
+                }
+            },
+            node.kind == EXPR_CALL -> check_call_expr(src, prog, caller_did, ast, syms, node, expected, ltbl, tys, fuel),
+            node.kind == EXPR_FIELD -> {
+                let base_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_NONE, ltbl, tys, fuel - 1);
+                match (node.extra_start as u64) + 2 < 2048 {
+                    true -> {
+                        let fs: u64 = ast.extra[(node.extra_start as u64) + 1] as u64;
+                        let fl: u64 = ast.extra[(node.extra_start as u64) + 2] as u64;
+                        lookup_field_tid(src, prog, base_t, fs, fl)
+                    },
+                    _ -> |fir|::TY_NONE
+                }
+            },
+            node.kind == EXPR_BLOCK -> {
+                let _ok: bool = check_stmt(src, prog, caller_did, ast, syms, node.a, expected, ltbl, tys, fuel - 1);
+                expected
+            },
+            _ -> expected
+        }
+    }
+
+    machine check_call_expr(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        caller_did: u64,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        node: |pir|::AstExprNode,
+        expected: u16,
+        ltbl: @mutable LocalTypeTable,
+        tys: @mutable |pir|::BodyTypes,
+        fuel: u64
+    ) -> u16
+    requires fuel > 0 terminates? {
+        let _ce_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_NONE, ltbl, tys, fuel - 1);
+        let csym: |pir|::SymbolId = match node.a > 0 {
+            true -> |resolved|::resolved_expr_symbol(syms, |pir|::expr_id_of(node.a)),
+            _ -> |pir|::symbol_id_none()
+        };
+        let cdid: u64 = sym_target(csym) as u64;
+        let eff_ok: bool = validate_call_site_effects(prog, caller_did, cdid, node.flags);
+        match !eff_ok { true -> { tys.ok = false; }, _ -> {} };
+        check_call_args(src, prog, caller_did, cdid, ast, syms, node.extra_start, node.extra_len, ltbl, tys, fuel - 1, 0);
+        match cdid > 0 && cdid <= prog.decl_count && cdid < |arena|::MAX_DECLS {
+            true -> decl_ret_tid(prog, cdid),
+            _ -> expected
+        }
+    }
+
+    machine check_call_args(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        caller_did: u64,
+        callee_did: u64,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        ex_s: u32,
+        ex_l: u32,
+        ltbl: @mutable LocalTypeTable,
+        tys: @mutable |pir|::BodyTypes,
+        fuel: u64,
+        k: u32
+    ) terminates? {
+        let slot: u64 = (ex_s as u64) + 1 + (k as u64);
+        transition fuel > 0 && k < ex_l && (k as u64) < 2048 && slot <= (ast.extra_count as u64) && slot < 2048 {
+            true -> {
+                let arg_eid: u32 = ast.extra[slot];
+                let param_ty: u16 = callee_param_tid(prog, callee_did, k as u64);
+                let _at: u16 = check_expr(src, prog, caller_did, ast, syms, arg_eid, param_ty, ltbl, tys, fuel);
+                check_call_args(src, prog, caller_did, callee_did, ast, syms, ex_s, ex_l, ltbl, tys, fuel, k + 1);
+            },
+            _ -> {}
+        }
+    }
+
+    machine callee_param_tid(prog: @|arena|::ProgramArena, cdid: u64, k: u64) -> u16 terminates? {
+        transition cdid > 0 && cdid <= prog.decl_count && cdid < |arena|::MAX_DECLS {
+            true -> rd(prog, cdid, k),
+            _ -> |fir|::TY_NONE
+        }
+        machine rd(prog: @|arena|::ProgramArena, cdid: u64, k: u64) -> u16
+        requires cdid < |arena|::MAX_DECLS terminates? {
+            let d: |arena|::Decl = prog.decls[cdid];
+            let fp: u64 = d.first_param as u64;
+            match k < d.param_count && fp < 512 && k < 512 && fp + k < 512 {
+                true -> rd_p(prog, fp + k),
+                _ -> |fir|::TY_NONE
+            }
+        }
+        machine rd_p(prog: @|arena|::ProgramArena, pslot: u64) -> u16 requires pslot < 512 terminates? {
+            prog.params[pslot].type_id
+        }
+    }
+
+    machine check_stmt(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        caller_did: u64,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        sid_raw: u32,
+        ret_ty: u16,
+        ltbl: @mutable LocalTypeTable,
+        tys: @mutable |pir|::BodyTypes,
+        fuel: u64
+    ) -> bool terminates? {
+        transition sid_raw > 0 && sid_raw <= ast.stmt_count && (sid_raw as u64) < 512 && fuel > 0 {
+            true -> do_s(src, prog, caller_did, ast, syms, sid_raw, ret_ty, ltbl, tys, fuel),
+            _ -> true
+        }
+    }
+
+    machine do_s(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        caller_did: u64,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        sid_raw: u32,
+        ret_ty: u16,
+        ltbl: @mutable LocalTypeTable,
+        tys: @mutable |pir|::BodyTypes,
+        fuel: u64
+    ) -> bool
+    requires (sid_raw as u64) < 512, fuel > 0 terminates? {
+        let sidx: u64 = sid_raw as u64;
+        let node: |pir|::AstStmtNode = ast.stmts[sidx];
+        transition {
+            node.kind == STMT_BLOCK ->
+                check_block_stmts(src, prog, caller_did, ast, syms, node.extra_start, node.extra_len, ret_ty, ltbl, tys, fuel - 1, 0),
+            node.kind == STMT_LET -> {
+                let ann_t: u16 = resolve_ty_syntax_id(src, prog, ast, syms, node.a);
+                let init_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.b, ann_t, ltbl, tys, fuel - 1);
+                let final_t: u16 = match ann_t != |fir|::TY_NONE { true -> ann_t, _ -> init_t };
+                ltbl.stmt_types[sidx] = final_t;
+                true
+            },
+            node.kind == STMT_EXPR -> {
+                let exp: u16 = match (node.flags & 1) == 0 { true -> ret_ty, _ -> |fir|::TY_NONE };
+                let _t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, exp, ltbl, tys, fuel - 1);
+                true
+            },
+            node.kind == STMT_RETURN -> {
+                let _t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, ret_ty, ltbl, tys, fuel - 1);
+                true
+            },
+            node.kind == STMT_ASSIGN -> {
+                let lhs_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_NONE, ltbl, tys, fuel - 1);
+                let _rhs_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.b, lhs_t, ltbl, tys, fuel - 1);
+                true
+            },
+            node.kind == STMT_MATCH || node.kind == STMT_TRANSITION -> {
+                let _sc_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_NONE, ltbl, tys, fuel - 1);
+                true
+            },
+            _ -> true
+        }
+    }
+
+    machine check_block_stmts(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        caller_did: u64,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        ex_s: u32,
+        ex_l: u32,
+        ret_ty: u16,
+        ltbl: @mutable LocalTypeTable,
+        tys: @mutable |pir|::BodyTypes,
+        fuel: u64,
+        k: u32
+    ) -> bool terminates? {
+        let slot: u64 = (ex_s as u64) + 1 + (k as u64);
+        transition fuel > 0 && k < ex_l && (k as u64) < 2048 && slot <= (ast.extra_count as u64) && slot < 2048 {
+            true -> {
+                let ok1: bool = check_stmt(src, prog, caller_did, ast, syms, ast.extra[slot], ret_ty, ltbl, tys, fuel);
+                let ok2: bool = check_block_stmts(src, prog, caller_did, ast, syms, ex_s, ex_l, ret_ty, ltbl, tys, fuel, k + 1);
+                ok1 && ok2
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine typecheck_program_body(
+    src: @[u8],
+    rp: @|resolved|::ResolvedProgram,
+    prog: @|arena|::ProgramArena,
+    ast: @|pir|::BodyAst,
+    syms: @|pir|::BodySymbols,
+    tys: @mutable |pir|::BodyTypes
+) -> |typed|::TypedProgram terminates? {
+    let ok: bool = typecheck_body(src, prog, ast, syms, tys);
+    mutable tp: |typed|::TypedProgram = |typed|::typed_program_from_arena(rp, prog, tys);
+    |typed|::typed_attach_body_types(@mutable tp, tys);
+    tp.ok = ok && tp.ok;
+    tp
+}
+
+public machine validate_body_and_decls(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    rp: @|resolved|::ResolvedProgram,
+    prog: @mutable |arena|::ProgramArena,
+    ast: @|pir|::BodyAst,
+    syms: @|pir|::BodySymbols,
+    tys: @mutable |pir|::BodyTypes,
+    has_whole_ts: bool
+) -> |typed|::TypedProgram terminates? {
+    mutable tp: |typed|::TypedProgram = |tdecls|::check_types(src, ts, rp, prog, tys, has_whole_ts);
+    let bok: bool = match tp.ok && ast.root_stmt.raw > 0 {
+        true -> typecheck_body(src, prog, ast, syms, tys),
+        _ -> tp.ok
+    };
+    |typed|::typed_attach_body_types(@mutable tp, tys);
+    tp.ok = tp.ok && bok;
+    tp
+}

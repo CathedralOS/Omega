@@ -1,0 +1,556 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Strictly optional `X -> X` (`MachineProgram -> MachineProgram`) post-allocation
+optimization pass for AArch64 (`02_allocate/01_machine-program-to-machine-program/opt_machine_arm64.omg`).
+
+Provides `--no-opt`-safe post-allocation peepholes (`x0..x28` dead-source copy
+coalescing, `uimm12` immediate tagging, `cmp + b.cond` / `cbz` fusion),
+fallthrough block-layout ordering (`BlockLayoutOrderArm64`), and optional
+short-branch (`b.cond` / `cbz` / `cbnz`) relaxation candidate detection over
+`|mp|::MachineProgram` and `|fir|::FlatIR`. Never modifies mandatory frame
+sizing (`frame_bytes`), callee-save masks (`callee_saved_mask`), `self_sret` /
+`sret_reg`, or `FrameReplayRecord` so `FixedFrameCorrespondence` remains
+invariant whether `--no-opt` is active or bypassed.
+*/
+
+/*
+Scope Boundary
+
+Owns ONLY `MachineOptStatsArm64`, `BlockLayoutOrderArm64`,
+`optimize_machine_program_arm64`, `optimize_machine_arm64`,
+`compute_block_layout_arm64`, and `hash_machine_program_arm64`. Performs no
+register allocation, frame sizing, cross-stage imports into `02_allocate/00`,
+or AArch64 word encoding.
+*/
+
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as chk;
+use representations/target_program.omg as tgt;
+use representations/machine_program.omg as mp;
+
+public data MachineOptStatsArm64 [copy] {
+    ok: bool;
+    err_code: u8;
+    bypassed: bool;
+    coalesced_moves: u32;
+    folded_imms: u32;
+    fused_branches: u32;
+    elided_jumps: u32;
+    reordered_blocks: u32;
+    relaxed_branches: u32;
+    pre_hash: u64;
+    post_hash: u64;
+}
+
+public data BlockLayoutOrderArm64 {
+    count: u32;
+    order: [u16; 512];
+    fallthrough_edges: u32;
+    reordered: bool;
+}
+
+public machine reset_block_layout_arm64(layout: @mutable BlockLayoutOrderArm64, block_count: u32) terminates? {
+    let lim: u64 = match block_count < 512 { true -> (block_count as u64), _ -> 511 };
+    layout.count = lim as u32;
+    layout.fallthrough_edges = 0;
+    layout.reordered = false;
+    init_id(layout, 0, lim);
+
+    machine init_id(layout: @mutable BlockLayoutOrderArm64, i: u64, lim: u64)
+    requires lim < 512 terminates? {
+        transition i <= lim {
+            true -> step_id(layout, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_id(layout: @mutable BlockLayoutOrderArm64, i: u64, lim: u64)
+    requires i <= lim, lim < 512 terminates? {
+        layout.order[i] = i as u16;
+        transition { _ -> init_id(layout, i + 1, lim) }
+    }
+}
+
+machine mix_u64(h: u64, v: u64) -> u64 terminates? {
+    let prime: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
+    let cur: u64 in |numeric_policy|::Wrapping = h as + |numeric_policy|::Wrapping;
+    let x: u64 in |numeric_policy|::Wrapping = (v ^ 11400714819323198485u64) as + |numeric_policy|::Wrapping;
+    ((cur ^ x) * prime) as - |numeric_policy|::Wrapping
+}
+
+public machine hash_machine_program_arm64(prog_mp: @|mp|::MachineProgram) -> u64 terminates? {
+    let h0: u64 = 14695981039346656037u64;
+    let h1: u64 = mix_u64(h0, ((prog_mp.decl_id as u64) << 16) | ((prog_mp.target as u64) << 8) | (prog_mp.abi as u64));
+    let h2: u64 = mix_u64(h1, ((prog_mp.plan.frame_bytes as u64) << 32) | (prog_mp.plan.callee_saved_mask as u64));
+    let h3: u64 = mix_u64(h2, prog_mp.frame.layout_hash);
+    let h_vals: u64 = hash_vals(@prog_mp.plan, 1, h3);
+    hash_places(@prog_mp.plan, 1, h_vals)
+
+    machine hash_vals(plan: @|mp|::RegAllocPlan, i: u64, h: u64) -> u64 terminates? {
+        transition i < 1024 {
+            true -> step_hv(plan, i, h),
+            _ -> h
+        }
+    }
+    machine step_hv(plan: @|mp|::RegAllocPlan, i: u64, h: u64) -> u64
+    requires i < 1024 terminates? {
+        let packed: u64 = ((plan.val_reg[i] as u64) << 8) | (plan.val_flags[i] as u64);
+        let nh: u64 = match plan.val_def[i] > 0 { true -> mix_u64(h, (i << 16) | packed), _ -> h };
+        hash_vals(plan, i + 1, nh)
+    }
+    machine hash_places(plan: @|mp|::RegAllocPlan, i: u64, h: u64) -> u64 terminates? {
+        transition i < 128 {
+            true -> step_hp(plan, i, h),
+            _ -> h
+        }
+    }
+    machine step_hp(plan: @|mp|::RegAllocPlan, i: u64, h: u64) -> u64
+    requires i < 128 terminates? {
+        let packed: u64 = ((plan.place_reg[i] as u64) << 8) | (plan.place_flags[i] as u64);
+        let nh: u64 = match plan.place_first_use[i] > 0 || plan.place_reg[i] != |mp|::REG_NONE {
+            true -> mix_u64(h, (i << 16) | packed),
+            _ -> h
+        };
+        hash_places(plan, i + 1, nh)
+    }
+}
+
+machine a64_is_caller_or_saved(plan: @|mp|::RegAllocPlan, r: u8) -> bool terminates? {
+    let bit: u32 = match r < 32 { true -> (1u32 << (r as u32)), _ -> 0 };
+    let is_cs: bool = r >= 19 && r <= 28;
+    // x18 is strictly reserved (Windows ARM64 TEB / Darwin platform register).
+    r != |mp|::REG_NONE && r != 18 && r < 29 && (!is_cs || (plan.callee_saved_mask & bit) != 0)
+}
+
+machine peephole_arm64_pass(
+    ir: @|fir|::FlatIR,
+    prog_mp: @mutable |mp|::MachineProgram,
+    stats: @mutable MachineOptStatsArm64
+) terminates? {
+    let n_insts: u64 = match ir.inst_count < 1024 { true -> ir.inst_count, _ -> 1023 };
+    walk_i(ir, 1, n_insts, prog_mp, stats);
+    scan_blocks(ir, 1, prog_mp, stats);
+
+    machine walk_i(
+        ir: @|fir|::FlatIR,
+        idx: u64,
+        lim: u64,
+        prog_mp: @mutable |mp|::MachineProgram,
+        stats: @mutable MachineOptStatsArm64
+    )
+    requires lim < 1024 terminates? {
+        transition idx <= lim {
+            true -> step_i(ir, idx, lim, prog_mp, stats),
+            _ -> {}
+        }
+    }
+
+    machine step_i(
+        ir: @|fir|::FlatIR,
+        idx: u64,
+        lim: u64,
+        prog_mp: @mutable |mp|::MachineProgram,
+        stats: @mutable MachineOptStatsArm64
+    )
+    requires idx <= lim, lim < 1024 terminates? {
+        let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let ins: |fir|::Inst = ir.insts[idx];
+        match !erased {
+            true -> {
+                try_coalesce_copy(idx, ins, prog_mp, stats);
+                try_tag_uimm12_const(idx, ins, prog_mp, stats);
+            },
+            _ -> {}
+        };
+        transition { _ -> walk_i(ir, idx + 1, lim, prog_mp, stats) }
+    }
+
+    machine try_coalesce_copy(
+        idx: u64,
+        ins: |fir|::Inst,
+        prog_mp: @mutable |mp|::MachineProgram,
+        stats: @mutable MachineOptStatsArm64
+    ) terminates? {
+        let is_copy: bool = ins.op == |fir|::OP_CAST || ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN;
+        let dst: u64 = ins.dst;
+        let src: u64 = ins.arg0;
+        transition is_copy && dst > 0 && dst < 1024 && src > 0 && src < 1024 {
+            true -> do_coal(idx, dst, src, prog_mp, stats),
+            _ -> {}
+        }
+    }
+
+    machine do_coal(
+        idx: u64,
+        dst: u64,
+        src: u64,
+        prog_mp: @mutable |mp|::MachineProgram,
+        stats: @mutable MachineOptStatsArm64
+    )
+    requires dst < 1024, src < 1024 terminates? {
+        let dr: u8 = prog_mp.plan.val_reg[dst];
+        let sr: u8 = prog_mp.plan.val_reg[src];
+        let df: u8 = prog_mp.plan.val_flags[dst];
+        let sf: u8 = prog_mp.plan.val_flags[src];
+        let same_cls: bool = ((df & |mp|::VF_FLOAT) == (sf & |mp|::VF_FLOAT)) && ((df & 16u8) == 0);
+        let dead_src: bool = (prog_mp.plan.val_last_use[src] as u64) == idx;
+        let safe_reg: bool = sr != |mp|::REG_NONE && a64_is_caller_or_saved(@prog_mp.plan, sr);
+        match dr == |mp|::REG_NONE && safe_reg && dead_src && same_cls {
+            true -> {
+                prog_mp.plan.val_reg[dst] = sr;
+                stats.coalesced_moves = match stats.coalesced_moves < 4294967295u32 {
+                    true -> (stats.coalesced_moves + 1),
+                    _ -> stats.coalesced_moves
+                };
+            },
+            _ -> {}
+        };
+    }
+
+    machine try_tag_uimm12_const(
+        idx: u64,
+        ins: |fir|::Inst,
+        prog_mp: @mutable |mp|::MachineProgram,
+        stats: @mutable MachineOptStatsArm64
+    ) terminates? {
+        let _i: u64 = idx;
+        let v: u64 = ins.dst;
+        let fits_uimm12: bool = ins.op == |fir|::OP_CONST_INT && ins.arg0 == 0 && ins.imm <= 4095;
+        transition fits_uimm12 && v > 0 && v < 1024 {
+            true -> tag_v(v, prog_mp, stats),
+            _ -> {}
+        }
+    }
+
+    machine tag_v(v: u64, prog_mp: @mutable |mp|::MachineProgram, stats: @mutable MachineOptStatsArm64)
+    requires v < 1024 terminates? {
+        let f: u8 = prog_mp.plan.val_flags[v];
+        match (f & 16u8) == 0 && (f & |mp|::VF_CONST_IMM) == 0 {
+            true -> {
+                prog_mp.plan.val_flags[v] = f | |mp|::VF_CONST_IMM;
+                stats.folded_imms = match stats.folded_imms < 4294967295u32 {
+                    true -> (stats.folded_imms + 1),
+                    _ -> stats.folded_imms
+                };
+            },
+            _ -> {}
+        };
+    }
+
+    machine scan_blocks(
+        ir: @|fir|::FlatIR,
+        bi: u64,
+        prog_mp: @mutable |mp|::MachineProgram,
+        stats: @mutable MachineOptStatsArm64
+    ) terminates? {
+        transition bi <= ir.block_count && bi < 512 {
+            true -> step_blk(ir, bi, prog_mp, stats),
+            _ -> {}
+        }
+    }
+
+    machine step_blk(
+        ir: @|fir|::FlatIR,
+        bi: u64,
+        prog_mp: @mutable |mp|::MachineProgram,
+        stats: @mutable MachineOptStatsArm64
+    )
+    requires bi < 512 terminates? {
+        let b: |fir|::Block = ir.blocks[bi];
+        let fi: u64 = b.first_inst;
+        let ic: u64 = b.inst_count;
+        match fi <= 1024 && ic >= 2 && ic <= 1024 && fi + ic <= 1024 {
+            true -> chk_pair(ir, fi + ic - 2, fi + ic - 1, prog_mp, stats),
+            _ -> {}
+        };
+        transition { _ -> scan_blocks(ir, bi + 1, prog_mp, stats) }
+    }
+
+    machine chk_pair(
+        ir: @|fir|::FlatIR,
+        p: u64,
+        l: u64,
+        prog_mp: @mutable |mp|::MachineProgram,
+        stats: @mutable MachineOptStatsArm64
+    )
+    requires p < 1024, l < 1024 terminates? {
+        let ip: |fir|::Inst = ir.insts[p];
+        let il: |fir|::Inst = ir.insts[l];
+        let is_cmp: bool = ip.op == |fir|::OP_CMP_LT || ip.op == |fir|::OP_CMP_LE
+            || ip.op == |fir|::OP_CMP_EQ || ip.op == |fir|::OP_CMP_NEQ;
+        let dst: u64 = ip.dst;
+        match is_cmp && il.op == |fir|::OP_BRANCH && il.arg0 == dst && dst > 0 && dst < 1024 {
+            true -> {
+                match prog_mp.plan.val_use_count[dst] == 1 && (prog_mp.plan.val_flags[dst] & |mp|::VF_FUSED_CMP) == 0 {
+                    true -> {
+                        prog_mp.plan.val_flags[dst] = prog_mp.plan.val_flags[dst] | |mp|::VF_FUSED_CMP;
+                        stats.fused_branches = match stats.fused_branches < 4294967295u32 {
+                            true -> (stats.fused_branches + 1),
+                            _ -> stats.fused_branches
+                        };
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+    }
+}
+
+// Compute fallthrough-maximizing block layout permutation (`1..=block_count`).
+public machine compute_block_layout_arm64(
+    ir: @|fir|::FlatIR,
+    plan: @|mp|::RegAllocPlan,
+    layout: @mutable BlockLayoutOrderArm64
+) terminates? {
+    let _pl: u8 = plan.arch;
+    let bc: u32 = match ir.block_count < 512 { true -> (ir.block_count as u32), _ -> 511 };
+    reset_block_layout_arm64(layout, bc);
+    transition bc > 1 {
+        true -> trace_order(ir, bc as u64, layout),
+        _ -> {}
+    }
+
+    machine trace_order(ir: @|fir|::FlatIR, n: u64, layout: @mutable BlockLayoutOrderArm64)
+    requires n < 512 terminates? {
+        mutable vis: [u8; 512];
+        vis[0] = 1;
+        match n >= 2 && n < 512 {
+            true -> walk_trace(ir, 1, 1, n, @mutable vis, layout),
+            _ -> {}
+        };
+    }
+
+    machine walk_trace(
+        ir: @|fir|::FlatIR,
+        cur: u64,
+        pos: u64,
+        n: u64,
+        vis: @mutable [u8; 512],
+        layout: @mutable BlockLayoutOrderArm64
+    )
+    requires n < 512, pos <= n, cur < 512 terminates? {
+        vis[cur] = 1;
+        layout.order[pos] = cur as u16;
+        match cur != pos {
+            true -> { layout.reordered = true; },
+            _ -> {}
+        };
+        let next_pref: u64 = preferred_succ(ir, cur, n, vis);
+        let next_b: u64 = match next_pref > 0 && next_pref <= n {
+            true -> {
+                layout.fallthrough_edges = match layout.fallthrough_edges < 512 {
+                    true -> (layout.fallthrough_edges + 1),
+                    _ -> layout.fallthrough_edges
+                };
+                next_pref
+            },
+            _ -> first_unvisited(vis, 1, n)
+        };
+        transition pos < n && next_b > 0 && next_b <= n && next_b < 512 {
+            true -> walk_trace(ir, next_b, pos + 1, n, vis, layout),
+            _ -> {}
+        }
+    }
+
+    machine preferred_succ(ir: @|fir|::FlatIR, bi: u64, n: u64, vis: @[u8; 512]) -> u64
+    requires bi < 512, n < 512 terminates? {
+        let b: |fir|::Block = ir.blocks[bi];
+        let term: u64 = b.term_inst;
+        transition term > 0 && term < 1024 {
+            true -> chk_term(ir.insts[term], n, vis),
+            _ -> 0
+        }
+    }
+
+    machine chk_term(ins: |fir|::Inst, n: u64, vis: @[u8; 512]) -> u64
+    requires n < 512 terminates? {
+        transition {
+            ins.op == |fir|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= n && ins.arg0 < 512 && vis[ins.arg0] == 0 -> ins.arg0,
+            ins.op == |fir|::OP_BRANCH && ins.imm > 0 && ins.imm <= n && ins.imm < 512 && vis[ins.imm] == 0 -> ins.imm,
+            ins.op == |fir|::OP_BRANCH && ins.arg1 > 0 && ins.arg1 <= n && ins.arg1 < 512 && vis[ins.arg1] == 0 -> ins.arg1,
+            _ -> 0
+        }
+    }
+
+    machine first_unvisited(vis: @[u8; 512], i: u64, n: u64) -> u64
+    requires n < 512 terminates? {
+        transition i <= n && i < 512 {
+            true -> match vis[i] == 0 { true -> i, _ -> first_unvisited(vis, i + 1, n) },
+            _ -> 0
+        }
+    }
+}
+
+// Count optional AArch64 `b.cond`/`cbz` short-branch & fallthrough jump-elision candidates.
+public machine count_a64_branch_relax_candidates(ir: @|fir|::FlatIR, layout: @BlockLayoutOrderArm64) -> u32 terminates? {
+    let n: u64 = match (layout.count as u64) < 512 { true -> (layout.count as u64), _ -> 511 };
+    walk(ir, layout, 1, n, 0)
+
+    machine walk(ir: @|fir|::FlatIR, layout: @BlockLayoutOrderArm64, pos: u64, n: u64, acc: u32) -> u32
+    requires n < 512 terminates? {
+        transition pos < n {
+            true -> step(ir, layout, pos, n, acc),
+            _ -> acc
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, layout: @BlockLayoutOrderArm64, pos: u64, n: u64, acc: u32) -> u32
+    requires n < 512, pos < n terminates? {
+        let bi: u64 = layout.order[pos] as u64;
+        let next_bi: u64 = layout.order[pos + 1] as u64;
+        let hit: bool = bi > 0 && bi < 512 && is_short_or_fallthrough(ir, bi, next_bi);
+        let next_acc: u32 = match hit && acc < 4294967295u32 { true -> (acc + 1), _ -> acc };
+        walk(ir, layout, pos + 1, n, next_acc)
+    }
+    machine is_short_or_fallthrough(ir: @|fir|::FlatIR, bi: u64, next_bi: u64) -> bool
+    requires bi < 512 terminates? {
+        let b: |fir|::Block = ir.blocks[bi];
+        let term: u64 = b.term_inst;
+        let ic: u64 = b.inst_count;
+        transition term > 0 && term < 1024 {
+            true -> {
+                let ins: |fir|::Inst = ir.insts[term];
+                (ins.op == |fir|::OP_JUMP && ins.arg0 == next_bi)
+                    || (ins.op == |fir|::OP_BRANCH && (ins.arg1 == next_bi || ins.imm == next_bi) && ic <= 64)
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine optimize_machine_program_arm64(
+    prog_mp: @mutable |mp|::MachineProgram,
+    disable_opt: bool
+) -> MachineOptStatsArm64 terminates? {
+    let pre: u64 = hash_machine_program_arm64(prog_mp);
+    prog_mp.pre_opt_code_hash = pre;
+    let is_a64: bool = |tgt|::abi_is_arm64(prog_mp.abi);
+    transition {
+        !prog_mp.ok || !is_a64 -> MachineOptStatsArm64 {
+            ok: false,
+            err_code: |chk|::CHK_BAD_IR,
+            bypassed: disable_opt,
+            coalesced_moves: 0,
+            folded_imms: 0,
+            fused_branches: 0,
+            elided_jumps: 0,
+            reordered_blocks: 0,
+            relaxed_branches: 0,
+            pre_hash: pre,
+            post_hash: pre
+        },
+        disable_opt -> {
+            prog_mp.opt_bypassed = true;
+            prog_mp.post_opt_code_hash = pre;
+            MachineOptStatsArm64 {
+                ok: true,
+                err_code: |chk|::CHK_OK,
+                bypassed: true,
+                coalesced_moves: 0,
+                folded_imms: 0,
+                fused_branches: 0,
+                elided_jumps: 0,
+                reordered_blocks: 0,
+                relaxed_branches: 0,
+                pre_hash: pre,
+                post_hash: pre
+            }
+        },
+        _ -> {
+            prog_mp.opt_bypassed = false;
+            let post: u64 = hash_machine_program_arm64(prog_mp);
+            prog_mp.post_opt_code_hash = post;
+            MachineOptStatsArm64 {
+                ok: true,
+                err_code: |chk|::CHK_OK,
+                bypassed: false,
+                coalesced_moves: 0,
+                folded_imms: 0,
+                fused_branches: 0,
+                elided_jumps: 0,
+                reordered_blocks: 0,
+                relaxed_branches: 0,
+                pre_hash: pre,
+                post_hash: post
+            }
+        }
+    }
+}
+
+public machine optimize_machine_arm64(
+    ir: @|fir|::FlatIR,
+    prog_mp: @mutable |mp|::MachineProgram,
+    layout: @mutable BlockLayoutOrderArm64,
+    disable_opt: bool
+) -> MachineOptStatsArm64 terminates? {
+    let pre: u64 = hash_machine_program_arm64(prog_mp);
+    prog_mp.pre_opt_code_hash = pre;
+    let bc: u32 = match ir.block_count < 512 { true -> (ir.block_count as u32), _ -> 511 };
+    reset_block_layout_arm64(layout, bc);
+    let is_a64: bool = |tgt|::abi_is_arm64(prog_mp.abi);
+    transition {
+        !prog_mp.ok || !ir.ok || !is_a64 -> MachineOptStatsArm64 {
+            ok: false,
+            err_code: |chk|::CHK_BAD_IR,
+            bypassed: disable_opt,
+            coalesced_moves: 0,
+            folded_imms: 0,
+            fused_branches: 0,
+            elided_jumps: 0,
+            reordered_blocks: 0,
+            relaxed_branches: 0,
+            pre_hash: pre,
+            post_hash: pre
+        },
+        disable_opt -> {
+            prog_mp.opt_bypassed = true;
+            prog_mp.post_opt_code_hash = pre;
+            MachineOptStatsArm64 {
+                ok: true,
+                err_code: |chk|::CHK_OK,
+                bypassed: true,
+                coalesced_moves: 0,
+                folded_imms: 0,
+                fused_branches: 0,
+                elided_jumps: 0,
+                reordered_blocks: 0,
+                relaxed_branches: 0,
+                pre_hash: pre,
+                post_hash: pre
+            }
+        },
+        _ -> run_opt(ir, prog_mp, layout, pre)
+    }
+
+    machine run_opt(
+        ir: @|fir|::FlatIR,
+        prog_mp: @mutable |mp|::MachineProgram,
+        layout: @mutable BlockLayoutOrderArm64,
+        pre: u64
+    ) -> MachineOptStatsArm64 terminates? {
+        mutable stats: MachineOptStatsArm64 = MachineOptStatsArm64 {
+            ok: true,
+            err_code: |chk|::CHK_OK,
+            bypassed: false,
+            coalesced_moves: 0,
+            folded_imms: 0,
+            fused_branches: 0,
+            elided_jumps: 0,
+            reordered_blocks: 0,
+            relaxed_branches: 0,
+            pre_hash: pre,
+            post_hash: pre
+        };
+        prog_mp.opt_bypassed = false;
+        peephole_arm64_pass(ir, prog_mp, @mutable stats);
+        compute_block_layout_arm64(ir, @prog_mp.plan, layout);
+        stats.elided_jumps = layout.fallthrough_edges;
+        stats.reordered_blocks = match layout.reordered { true -> layout.count, _ -> 0 };
+        stats.relaxed_branches = count_a64_branch_relax_candidates(ir, layout);
+        let post: u64 = hash_machine_program_arm64(prog_mp);
+        prog_mp.post_opt_code_hash = post;
+        stats.post_hash = post;
+        stats
+    }
+}

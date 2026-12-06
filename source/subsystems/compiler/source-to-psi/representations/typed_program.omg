@@ -1,0 +1,214 @@
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use representations/resolved_program.omg as resolved;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Frontend stage handoff descriptor for `01_analyze/00_resolved-program-to-typed-program`
+-> `01_analyze/01_typed-program-to-prepared-program`.
+
+Carries type/domain/effect/service inference summaries alongside `BodyTypes`
+(dense `ExprId`-indexed `TypeId` table and sparse coercions) without copying
+`ProgramArena`, `BodyAst`, or `BodySymbols`.
+*/
+
+public data TypeInferenceSummary [copy] {
+    type_count: u64;
+    domain_count: u64;
+    qual_type_count: u64;
+    term_dirty: u8;
+    effect_dirty: u8;
+    access_policy_dirty: u8;
+    has_atomic_types: bool;
+    has_data_cleanup: bool;
+    has_named_rank: bool;
+}
+
+public data CoercionRecord [copy] {
+    expr_id: |pir|::ExprId;
+    kind: u16;
+    target: |pir|::TypeId;
+}
+
+public data DeclEffectMeta [copy] {
+    reaches_mask: u64;
+    invokes_mask: u64;
+    crashes_mask: u8;
+    op_flags: u8;
+    must_flags: u8;
+    term_flags: u8;
+}
+
+public data TypedProgram [copy] {
+    resolved: |resolved|::ResolvedProgram;
+    inference: TypeInferenceSummary;
+    expr_type_count: u32;
+    coercion_count: u32;
+    err_kind: u8;
+    err_pos: u64;
+    ok: bool;
+}
+
+public machine inference_summary_from_arena(prog: @|arena|::ProgramArena) -> TypeInferenceSummary terminates? {
+    TypeInferenceSummary {
+        type_count: prog.type_count,
+        domain_count: prog.domain_count,
+        qual_type_count: prog.qual_type_count,
+        term_dirty: prog.term.dirty,
+        effect_dirty: prog.effects.dirty,
+        access_policy_dirty: prog.access_policies.dirty,
+        has_atomic_types: prog.has_atomic_types,
+        has_data_cleanup: prog.has_data_cleanup != 0,
+        has_named_rank: prog.term.has_named_rank
+    }
+}
+
+public machine typed_program_init(rp: |resolved|::ResolvedProgram) -> TypedProgram terminates? {
+    TypedProgram {
+        resolved: rp,
+        inference: TypeInferenceSummary {
+            type_count: rp.parsed.type_count,
+            domain_count: 0,
+            qual_type_count: 0,
+            term_dirty: 0,
+            effect_dirty: 0,
+            access_policy_dirty: 0,
+            has_atomic_types: false,
+            has_data_cleanup: false,
+            has_named_rank: false
+        },
+        expr_type_count: 0,
+        coercion_count: 0,
+        err_kind: rp.err_kind,
+        err_pos: rp.err_pos,
+        ok: rp.ok
+    }
+}
+
+public machine typed_program_from_arena(
+    rp: |resolved|::ResolvedProgram,
+    prog: @|arena|::ProgramArena,
+    tys: @|pir|::BodyTypes
+) -> TypedProgram terminates? {
+    let ok: bool = rp.ok && prog.ok && tys.ok;
+    TypedProgram {
+        resolved: rp,
+        inference: inference_summary_from_arena(prog),
+        expr_type_count: tys.expr_count,
+        coercion_count: tys.coercion_count,
+        err_kind: prog.err_kind,
+        err_pos: prog.err_pos,
+        ok: ok
+    }
+}
+
+public machine typed_attach_body_types(
+    tp: @mutable TypedProgram,
+    tys: @|pir|::BodyTypes
+) terminates? {
+    tp.expr_type_count = tys.expr_count;
+    tp.coercion_count = tys.coercion_count;
+    match !tys.ok {
+        true -> { tp.ok = false; },
+        _ -> {}
+    };
+}
+
+public machine typed_expr_type(
+    tys: @|pir|::BodyTypes,
+    eid: |pir|::ExprId
+) -> |pir|::TypeId terminates? {
+    transition eid.raw > 0 && eid.raw <= tys.expr_count && (eid.raw as u64) < |pir|::BODY_AST_MAX_EXPRS {
+        true -> rd(tys, eid.raw as u64),
+        _ -> |pir|::type_id_none()
+    }
+    machine rd(tys: @|pir|::BodyTypes, idx: u64) -> |pir|::TypeId
+    requires idx < |pir|::BODY_AST_MAX_EXPRS terminates? {
+        tys.expr_types[idx]
+    }
+}
+
+public machine typed_coercion_at(tys: @|pir|::BodyTypes, idx: u32) -> CoercionRecord terminates? {
+    transition idx > 0 && idx <= tys.coercion_count && (idx as u64) < |pir|::BODY_SIDE_MAX_SPARSE {
+        true -> rd(tys, idx as u64),
+        _ -> CoercionRecord { expr_id: |pir|::expr_id_none(), kind: 0, target: |pir|::type_id_none() }
+    }
+    machine rd(tys: @|pir|::BodyTypes, i: u64) -> CoercionRecord
+    requires i < |pir|::BODY_SIDE_MAX_SPARSE terminates? {
+        CoercionRecord {
+            expr_id: tys.coercion_expr[i],
+            kind: tys.coercion_kind[i],
+            target: tys.coercion_target[i]
+        }
+    }
+}
+
+public machine typed_find_coercion(
+    tys: @|pir|::BodyTypes,
+    eid: |pir|::ExprId
+) -> CoercionRecord terminates? {
+    walk(tys, eid, 1)
+    machine walk(tys: @|pir|::BodyTypes, eid: |pir|::ExprId, i: u64) -> CoercionRecord terminates? {
+        transition eid.raw > 0 && i <= (tys.coercion_count as u64) && i < |pir|::BODY_SIDE_MAX_SPARSE {
+            true -> step(tys, eid, i),
+            _ -> CoercionRecord { expr_id: |pir|::expr_id_none(), kind: 0, target: |pir|::type_id_none() }
+        }
+    }
+    machine step(tys: @|pir|::BodyTypes, eid: |pir|::ExprId, i: u64) -> CoercionRecord
+    requires i < |pir|::BODY_SIDE_MAX_SPARSE terminates? {
+        transition tys.coercion_expr[i].raw == eid.raw {
+            true -> CoercionRecord {
+                expr_id: eid,
+                kind: tys.coercion_kind[i],
+                target: tys.coercion_target[i]
+            },
+            _ -> walk(tys, eid, i + 1)
+        }
+    }
+}
+
+public machine typed_decl_effect_meta(
+    prog: @|arena|::ProgramArena,
+    did: |pir|::DeclId
+) -> DeclEffectMeta terminates? {
+    let idx: u64 = did.raw as u64;
+    transition idx > 0 && idx <= prog.decl_count && idx < |arena|::MAX_DECLS {
+        true -> rd(prog, idx),
+        _ -> DeclEffectMeta { reaches_mask: 0, invokes_mask: 0, crashes_mask: 0, op_flags: 0, must_flags: 0, term_flags: 0 }
+    }
+    machine rd(prog: @|arena|::ProgramArena, idx: u64) -> DeclEffectMeta
+    requires idx < |arena|::MAX_DECLS terminates? {
+        DeclEffectMeta {
+            reaches_mask: prog.effects.decl_reaches[idx],
+            invokes_mask: prog.effects.decl_invokes[idx],
+            crashes_mask: prog.effects.decl_crashes[idx],
+            op_flags: prog.effects.decl_op_flags[idx],
+            must_flags: prog.effects.decl_must_flags[idx],
+            term_flags: prog.term.has_terminates[idx]
+        }
+    }
+}
+
+public machine typed_type_copy_kind(prog: @|arena|::ProgramArena, ty: u16) -> u8 terminates? {
+    transition {
+        |fir|::is_data_type(ty) -> data_ck(prog, |fir|::data_decl_id(ty)),
+        ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_BORROW_WRITE || ty == |fir|::TY_ARRAY -> |arena|::COPY_AFFINE,
+        _ -> |arena|::COPY_COPY
+    }
+    machine data_ck(prog: @|arena|::ProgramArena, did: u64) -> u8 terminates? {
+        transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> read_ck(prog, did),
+            _ -> |arena|::COPY_AFFINE
+        }
+    }
+    machine read_ck(prog: @|arena|::ProgramArena, did: u64) -> u8
+    requires did < |arena|::MAX_DECLS terminates? {
+        prog.decls[did].copy_kind
+    }
+}
+
+public machine typed_strip_domains(prog: @|arena|::ProgramArena, ty: u16) -> u16 terminates? {
+    |fir|::strip_domains(prog, ty)
+}

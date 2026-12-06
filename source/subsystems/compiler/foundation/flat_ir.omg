@@ -420,7 +420,7 @@ public machine type_cleanup_decl(prog: @|arena|::ProgramArena, ty: u16) -> u64 t
     }
     machine read_q_cl(prog: @|arena|::ProgramArena, slot: u64) -> u64
     requires slot < 128 terminates? {
-        prog.qual_types[slot].cleanup_decl
+        prog.qual_types[slot].cleanup_decl as u64
     }
     machine read_d_cl(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
         transition did > 0 && did < 512 {
@@ -464,7 +464,7 @@ public machine resolve_mask_cleanup(prog: @|arena|::ProgramArena, base_ty: u16, 
     machine step(prog: @|arena|::ProgramArena, mask: u64, bit: u64, cur: u64) -> u64
     requires bit >= 4, bit < 64 terminates? {
         let bmask: u64 = |arena|::bit_u64(bit as u8);
-        let dcl: u64 = match (mask & bmask) != 0 { true -> prog.domains[bit].cleanup_decl, _ -> 0 };
+        let dcl: u64 = match (mask & bmask) != 0 { true -> prog.domains[bit].cleanup_decl as u64, _ -> 0 };
         transition {
             dcl == 0 -> walk(prog, mask, bit + 1, cur),
             cur == 0 || cur == dcl -> walk(prog, mask, bit + 1, dcl),
@@ -549,7 +549,8 @@ public machine intern_qual_type(prog: @mutable |arena|::ProgramArena, base_ty: u
     machine write_q(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64) -> u16
     requires prog.qual_type_count < 127 terminates? {
         let next: u64 = prog.qual_type_count + 1;
-        prog.qual_types[next] = |arena|::QualTypeEntry { base_ty: base_ty, domain_mask: mask, cleanup_decl: cl };
+        let cl32: u32 = match cl <= 4294967295u64 { true -> (cl as u32), _ -> 0 };
+        prog.qual_types[next] = |arena|::QualTypeEntry { base_ty: base_ty, domain_mask: mask, cleanup_decl: cl32 };
         prog.qual_type_count = next;
         TY_QUAL_BASE + (next as u16)
     }
@@ -683,8 +684,8 @@ public machine resolve_domain_list_mask_in_file(src: @[u8], prog: @|arena|::Prog
     machine visible(prog: @|arena|::ProgramArena, carrier: u16, file: u64, target: u64, bit: u8) -> u8
     requires file < 64, target < 64, bit < 64 terminates? {
         let dom: |arena|::DomainEntry = prog.domains[bit as u64];
-        let did: u64 = dom.decl_id;
-        transition dom.carrier_ty == carrier && did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].file_id == target
+        let did: u64 = dom.decl_id as u64;
+        transition dom.carrier_ty == carrier && did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].file_id as u64) == target
             && (prog.mods.file_pkg_id[file] == prog.mods.file_pkg_id[target] || (prog.decls[did].flags & |arena|::FLAG_PUBLIC) != 0) {
             true -> bit, _ -> 0
         }
@@ -1567,11 +1568,11 @@ public machine lookup_domain_bit_in_file(src: @[u8], prog: @|arena|::ProgramAren
     machine step(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, other_file: u8, fallback: u8) -> u8
     requires bit >= 4, bit < 64 terminates? {
         let de: |arena|::DomainEntry = prog.domains[bit];
-        let did: u64 = de.decl_id;
+        let did: u64 = de.decl_id as u64;
         let matched: bool = did > 0 && did < 512 && dom_entry_matches(src, prog, did, de, ns, nl);
         let exact: bool = matched && (cty == 0 || domain_carrier_matches(prog, de.carrier_ty, cty));
         let next_fb: u8 = match matched && fallback == 0 { true -> (bit as u8), _ -> fallback };
-        let local: bool = file_id == 0 || (did > 0 && did < 512 && prog.decls[did].file_id == file_id);
+        let local: bool = file_id == 0 || (did > 0 && did < 512 && (prog.decls[did].file_id as u64) == file_id);
         let next_other: u8 = match exact && other_file == 0 { true -> bit as u8, _ -> other_file };
         transition exact && local {
             true -> (bit as u8),

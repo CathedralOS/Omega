@@ -1,0 +1,218 @@
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/arena_slab.omg as slab;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Frontend stage handoff wrapper for `00_ingest/00_source-bytes-to-token-stream`
+-> `00_ingest/01_token-stream-to-parsed-program`.
+
+Wraps `{omega_source}/lexer.omg::TokenStream` (stack fast path) and
+`{compiler_foundation}/arena_slab.omg::TokenStreamView` (extent-backed SoA
+slices) behind a compact `[copy]` `TokenStreamHandoff` / `TokenCursor`
+descriptor so `TokenStream` never gets copied across stage frames.
+*/
+
+public data TokenCursor [copy] {
+    pos: u64;
+    limit: u64;
+    count: u64;
+    file_id: |pir|::FileId;
+    err_pos: u64;
+    ok: bool;
+}
+
+public data TokenStreamHandoff [copy] {
+    file_id: |pir|::FileId;
+    view: |slab|::TokenStreamView;
+    src_len: u64;
+    token_count: u64;
+    err_pos: u64;
+    ok: bool;
+}
+
+public machine token_handoff_init(fid: |pir|::FileId, src_len: u64) -> TokenStreamHandoff terminates? {
+    TokenStreamHandoff {
+        file_id: fid,
+        view: |slab|::ts_view_init(|slab|::SLAB_MODE_STACK, |lex|::TOK_CAP, 0),
+        src_len: src_len,
+        token_count: 0,
+        err_pos: 0,
+        ok: true
+    }
+}
+
+public machine token_handoff_from_stream(
+    fid: |pir|::FileId,
+    src_len: u64,
+    ts: @|lex|::TokenStream
+) -> TokenStreamHandoff terminates? {
+    mutable view: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_STACK, |lex|::TOK_CAP, 0);
+    view.count = ts.count;
+    view.ok = ts.ok;
+    TokenStreamHandoff {
+        file_id: fid,
+        view: view,
+        src_len: src_len,
+        token_count: ts.count,
+        err_pos: ts.err_pos,
+        ok: ts.ok
+    }
+}
+
+public machine token_handoff_from_view(
+    fid: |pir|::FileId,
+    src_len: u64,
+    view: |slab|::TokenStreamView
+) -> TokenStreamHandoff terminates? {
+    TokenStreamHandoff {
+        file_id: fid,
+        view: view,
+        src_len: src_len,
+        token_count: view.count,
+        err_pos: 0,
+        ok: view.ok
+    }
+}
+
+public machine token_cursor_from_stream(
+    fid: |pir|::FileId,
+    ts: @|lex|::TokenStream
+) -> TokenCursor terminates? {
+    let start_pos: u64 = match ts.count > 0 { true -> 1, _ -> 0 };
+    TokenCursor {
+        pos: start_pos,
+        limit: ts.count,
+        count: ts.count,
+        file_id: fid,
+        err_pos: ts.err_pos,
+        ok: ts.ok
+    }
+}
+
+public machine token_cursor_range(
+    fid: |pir|::FileId,
+    start_idx: u64,
+    end_idx: u64,
+    ok: bool
+) -> TokenCursor terminates? {
+    TokenCursor {
+        pos: start_idx,
+        limit: end_idx,
+        count: end_idx,
+        file_id: fid,
+        err_pos: 0,
+        ok: ok
+    }
+}
+
+public machine ts_reset(ts: @mutable |lex|::TokenStream) terminates? {
+    |lex|::reset_tokens(ts);
+}
+
+public machine ts_kind_at(ts: @|lex|::TokenStream, i: u64) -> u16 terminates? {
+    transition i <= ts.count && i < |lex|::TOK_CAP {
+        true -> rd(ts, i),
+        _ -> |lex|::TOK_EOF
+    }
+    machine rd(ts: @|lex|::TokenStream, i: u64) -> u16
+    requires i < |lex|::TOK_CAP terminates? {
+        ts.tokens[i].kind
+    }
+}
+
+public machine ts_start_at(ts: @|lex|::TokenStream, i: u64) -> u64 terminates? {
+    transition i <= ts.count && i < |lex|::TOK_CAP {
+        true -> rd(ts, i),
+        _ -> 0
+    }
+    machine rd(ts: @|lex|::TokenStream, i: u64) -> u64
+    requires i < |lex|::TOK_CAP terminates? {
+        ts.tokens[i].start
+    }
+}
+
+public machine ts_len_at(ts: @|lex|::TokenStream, i: u64) -> u64 terminates? {
+    transition i <= ts.count && i < |lex|::TOK_CAP {
+        true -> rd(ts, i),
+        _ -> 0
+    }
+    machine rd(ts: @|lex|::TokenStream, i: u64) -> u64
+    requires i < |lex|::TOK_CAP terminates? {
+        ts.tokens[i].len
+    }
+}
+
+public machine ts_end_at(ts: @|lex|::TokenStream, i: u64) -> u64 terminates? {
+    transition i <= ts.count && i < |lex|::TOK_CAP {
+        true -> rd(ts, i),
+        _ -> 0
+    }
+    machine rd(ts: @|lex|::TokenStream, i: u64) -> u64
+    requires i < |lex|::TOK_CAP terminates? {
+        let s: u64 = ts.tokens[i].start;
+        let l: u64 = ts.tokens[i].len;
+        match l <= 1000000000 && s <= 1000000000 {
+            true -> (s + l),
+            _ -> s
+        }
+    }
+}
+
+public machine ts_span_at(ts: @|lex|::TokenStream, i: u64) -> |pir|::ByteSpan terminates? {
+    transition i <= ts.count && i < |lex|::TOK_CAP {
+        true -> rd(ts, i),
+        _ -> |pir|::ByteSpan { start_byte: 0, len: 0 }
+    }
+    machine rd(ts: @|lex|::TokenStream, i: u64) -> |pir|::ByteSpan
+    requires i < |lex|::TOK_CAP terminates? {
+        let s: u64 = ts.tokens[i].start;
+        let l: u64 = ts.tokens[i].len;
+        |pir|::ByteSpan {
+            start_byte: match s <= 4294967295u64 { true -> s as u32, _ -> 4294967295u32 },
+            len: match l <= 4294967295u64 { true -> l as u32, _ -> 4294967295u32 }
+        }
+    }
+}
+
+public machine ts_view_kind_at(
+    view: @|slab|::TokenStreamView,
+    kinds: @[u16],
+    i: u64
+) -> u16 terminates? {
+    transition view.ok && i > 0 && i <= view.count && i < kinds.length {
+        true -> rd(kinds, i),
+        _ -> |lex|::TOK_EOF
+    }
+    machine rd(kinds: @[u16], i: u64) -> u16
+    requires i < kinds.length terminates? {
+        kinds[i]
+    }
+}
+
+public machine ts_view_span_at(
+    view: @|slab|::TokenStreamView,
+    starts: @[u64],
+    lens: @[u64],
+    i: u64
+) -> |pir|::ByteSpan terminates? {
+    transition view.ok && i > 0 && i <= view.count && i < starts.length && i < lens.length {
+        true -> rd(starts, lens, i),
+        _ -> |pir|::ByteSpan { start_byte: 0, len: 0 }
+    }
+    machine rd(starts: @[u64], lens: @[u64], i: u64) -> |pir|::ByteSpan
+    requires i < starts.length, i < lens.length terminates? {
+        let s: u64 = starts[i];
+        let l: u64 = lens[i];
+        |pir|::ByteSpan {
+            start_byte: match s <= 4294967295u64 { true -> s as u32, _ -> 4294967295u32 },
+            len: match l <= 4294967295u64 { true -> l as u32, _ -> 4294967295u32 }
+        }
+    }
+}
+
+// Identifiers and contextual keywords that are valid field/parameter names.
+public machine ts_is_name_tok(k: u16) -> bool terminates? {
+    k == |lex|::TOK_IDENT || (k >= 10 && k <= 39) || (k >= 103 && k <= 106)
+}
