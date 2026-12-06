@@ -2696,6 +2696,173 @@ fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
     ));
 }
 
+#[test]
+fn scalar_process_exit_external_completion_keeps_access_frame_resolved() {
+    use crate::descriptors::replay::DescriptorAnalysis;
+    let boundary_id = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
+    let i32_type = ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 32)
+            .unwrap(),
+    );
+    let addr_type =
+        ScalarType::Integer(semantic_vocabulary::IntegerType::supported_address_representation());
+    let build_module = |scalar_type: ScalarType, with_structural_arg: bool| {
+        let mut module = TerminalModule::declarations();
+        let unit_type = StructuralTypeId::new(1).unwrap();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                quotient_carrier: None,
+                id: unit_type,
+                identity: TerminalIdentityIndex::ABSENT,
+                owns_linear_claim: false,
+                no_code_affine_cleanup: true,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+            });
+        module
+            .interfaces
+            .boundary_machines
+            .push(terminal_psi::BoundaryMachineDeclaration {
+                id: boundary_id,
+                declaration: None,
+                numeric_intrinsic: None,
+                role: terminal_psi::BoundaryDeclarationRole::Callable,
+                kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
+                completion: semantic_vocabulary::BoundaryCompletion::External(
+                    semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                ),
+                unconditional_termination: false,
+                service_reach_is_installation_bound: false,
+                identity: TerminalIdentityIndex(1),
+                owner: terminal_psi::NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
+                attachment: None,
+                parameter_order: vec![terminal_psi::BoundaryParameterKind::Scalar],
+                scalar_parameters: vec![scalar_type],
+                crash_routes: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: terminal_psi::BoundaryMachineResult::Unit,
+                result_reference_regions: Vec::new(),
+                result_lifetimes: Some(Vec::new()),
+                requires: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                normal_qualifications: Vec::new(),
+                scalar_domain_requirements: Vec::new(),
+                scalar_requires: Vec::new(),
+                scalar_ensures: Vec::new(),
+                reference_outputs: Vec::new(),
+                program_local_root_introductions: Vec::new(),
+                content_guarantees: Vec::new(),
+                fixed_service_reach: Vec::new(),
+                owning_service: None,
+                published_service_ceiling: Vec::new(),
+                published_synchronous_entries: Vec::new(),
+            });
+        let mut done = machine(1);
+        let code = ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type,
+            qualifications: ScalarQualificationSetId::ZERO,
+        };
+        done.parameters.push(code);
+        done.parameter_order
+            .push(terminal_psi::BoundaryParameterKind::Scalar);
+        done.contract.parameters.push(code);
+        done.contract
+            .parameter_order
+            .push(terminal_psi::BoundaryParameterKind::Scalar);
+        let structural_arguments = if with_structural_arg {
+            let place = PlaceId::new(1).unwrap();
+            done.parameter_order
+                .push(terminal_psi::BoundaryParameterKind::Structural);
+            done.structural_places
+                .push(terminal_psi::StructuralPlaceDeclaration {
+                    id: place,
+                    kind: StructuralPlaceKind::Parameter { position: 0 },
+                });
+            done.structural_parameters
+                .push(StructuralParameterDeclaration {
+                    place,
+                    position: 0,
+                    structural_type: unit_type,
+                    access: StructuralAccess::SharedBorrow,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                });
+            vec![terminal_psi::StructuralArgument::whole(
+                place,
+                StructuralAccess::SharedBorrow,
+            )]
+        } else {
+            Vec::new()
+        };
+        done.blocks[0].terminator = Terminator::ExternalCompletion {
+            edge: EdgeId::new(1).unwrap(),
+            boundary: boundary_id,
+            kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+            arguments: vec![code.id],
+            structural_arguments,
+            requirement_obligations: Vec::new(),
+            frontier_lower_bound: Vec::new(),
+        };
+        let done_id = done.id;
+        module.machines.push(done);
+        (module, done_id)
+    };
+
+    // Positive: canonical scalar i32 ProcessExit leaves no opaque call or
+    // unresolved write, so its helper access frame stays resolved.
+    let (positive, done_id) = build_module(i32_type, false);
+    let graph = terminal_borrowed_storage_graph(&positive);
+    let cut = (BlockId::new(1).unwrap(), 0);
+    let body = graph.iter().find(|row| row.id == done_id).unwrap();
+    assert!(!body.calls.contains_key(&cut));
+    assert!(!body.unresolved_contents_writes.contains(&cut));
+    let mut analysis =
+        DescriptorAnalysis::with_borrowed_storage_slots(&positive.types.structural_types, &graph);
+    assert_eq!(
+        analysis.storage_access_frame(done_id).unwrap(),
+        Some([].as_slice())
+    );
+
+    // Negative twin 1: an address-sized integer parameter stays conservative.
+    let (address_arg, done_id) = build_module(addr_type, false);
+    let graph = terminal_borrowed_storage_graph(&address_arg);
+    let body = graph.iter().find(|row| row.id == done_id).unwrap();
+    assert!(matches!(body.calls.get(&cut), Some(None)));
+    assert!(body.unresolved_contents_writes.contains(&cut));
+    let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(
+        &address_arg.types.structural_types,
+        &graph,
+    );
+    assert_eq!(analysis.storage_access_frame(done_id).unwrap(), None);
+
+    // Negative twin 2: a structural argument stays conservative.
+    let (structural_arg, done_id) = build_module(i32_type, true);
+    let graph = terminal_borrowed_storage_graph(&structural_arg);
+    let body = graph.iter().find(|row| row.id == done_id).unwrap();
+    assert!(matches!(body.calls.get(&cut), Some(None)));
+    assert!(body.unresolved_contents_writes.contains(&cut));
+    let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(
+        &structural_arg.types.structural_types,
+        &graph,
+    );
+    assert_eq!(analysis.storage_access_frame(done_id).unwrap(), None);
+}
+
 /// Every machine's borrowed-storage rows, or none when the module has no
 /// complete set.
 fn terminal_borrowed_storage_graph(
