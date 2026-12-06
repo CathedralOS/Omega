@@ -9,6 +9,4 @@
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/integer_bound_rules.rs
 4 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/proof.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/traversal.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/scalars/leaf_operations/semantics.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/storage/storage_dependencies.rs
-11 source-rust/subsystems/compiler/psi/semantics/src/structural/owned_structure/owned_structure.rs

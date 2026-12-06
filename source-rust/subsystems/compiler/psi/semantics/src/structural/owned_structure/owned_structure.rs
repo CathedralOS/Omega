@@ -1,6 +1,6 @@
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use terminal_psi::{StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape};
 
 /// A call transfers every currently held claim beneath an owned argument,
@@ -315,67 +315,82 @@ fn child_types(declaration: &StructuralTypeDeclaration) -> Vec<StructuralTypeId>
     children
 }
 
+fn type_row<'a>(
+    types: &[(StructuralTypeId, &'a StructuralTypeDeclaration)],
+    structural_type: StructuralTypeId,
+) -> Option<&'a StructuralTypeDeclaration> {
+    types
+        .binary_search_by_key(&structural_type, |(id, _)| *id)
+        .ok()
+        .map(|index| types[index].1)
+}
+
 pub(crate) fn contains_owned_boundary(
-    types: &BTreeMap<StructuralTypeId, &StructuralTypeDeclaration>,
-    boundaries: &BTreeSet<StructuralTypeId>,
-    cache: &mut BTreeMap<StructuralTypeId, bool>,
-    active: &mut BTreeSet<StructuralTypeId>,
+    types: &[(StructuralTypeId, &StructuralTypeDeclaration)],
+    boundaries: &[StructuralTypeId],
+    cache: &mut Vec<(StructuralTypeId, bool)>,
+    active: &mut Vec<StructuralTypeId>,
     structural_type: StructuralTypeId,
 ) -> Option<bool> {
-    if boundaries.contains(&structural_type) {
+    if boundaries.binary_search(&structural_type).is_ok() {
         return Some(true);
     }
-    if let Some(result) = cache.get(&structural_type) {
-        return Some(*result);
+    if let Ok(index) = cache.binary_search_by_key(&structural_type, |(id, _)| *id) {
+        return Some(cache[index].1);
     }
-    if !active.insert(structural_type) {
+    if active.contains(&structural_type) {
         return None;
     }
+    let declaration = type_row(types, structural_type)?;
+    active.push(structural_type);
     let mut result = false;
-    for child in child_types(types.get(&structural_type)?) {
+    for child in child_types(declaration) {
         result |= contains_owned_boundary(types, boundaries, cache, active, child)?;
     }
-    active.remove(&structural_type);
-    cache.insert(structural_type, result);
+    active.pop();
+    if let Err(index) = cache.binary_search_by_key(&structural_type, |(id, _)| *id) {
+        cache.insert(index, (structural_type, result));
+    }
     Some(result)
 }
 
 pub fn validate_accounted_descendants(
-    types: &BTreeMap<StructuralTypeId, &StructuralTypeDeclaration>,
-    boundaries: &BTreeSet<StructuralTypeId>,
+    types: &[(StructuralTypeId, &StructuralTypeDeclaration)],
+    boundaries: &[StructuralTypeId],
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     accounted: &[Vec<StructuralPathSegment>],
     selected: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Result<(), &'static str> {
     fn visit(
-        types: &BTreeMap<StructuralTypeId, &StructuralTypeDeclaration>,
-        boundaries: &BTreeSet<StructuralTypeId>,
+        types: &[(StructuralTypeId, &StructuralTypeDeclaration)],
+        boundaries: &[StructuralTypeId],
         current: StructuralTypeId,
         path: &[StructuralPathSegment],
         accounted: &[Vec<StructuralPathSegment>],
         selected: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
-        cache: &mut BTreeMap<StructuralTypeId, bool>,
-        active: &mut BTreeSet<StructuralTypeId>,
+        cache: &mut Vec<(StructuralTypeId, bool)>,
+        active: &mut Vec<StructuralTypeId>,
     ) -> Result<(), &'static str> {
-        let declaration = types
-            .get(&current)
-            .ok_or("owned descendant declaration is absent")?;
-        if boundaries.contains(&current) && !accounted.iter().any(|claim| claim == path) {
+        let declaration =
+            type_row(types, current).ok_or("owned descendant declaration is absent")?;
+        if boundaries.binary_search(&current).is_ok()
+            && !accounted.iter().any(|claim| claim == path)
+        {
             return Err("consumed parent has an unaccounted descendant obligation");
         }
-        if !active.insert(current) {
+        if active.contains(&current) {
             return Err("owned descendant graph is cyclic");
         }
+        active.push(current);
         let mut relevant = false;
         for child in child_types(declaration) {
-            relevant |=
-                contains_owned_boundary(types, boundaries, cache, &mut BTreeSet::new(), child)
-                    .ok_or("owned descendant graph is unresolved")?;
+            relevant |= contains_owned_boundary(types, boundaries, cache, &mut Vec::new(), child)
+                .ok_or("owned descendant graph is unresolved")?;
         }
         if relevant {
             let mut visit_child = |child_path: &[StructuralPathSegment], child| {
-                if !contains_owned_boundary(types, boundaries, cache, &mut BTreeSet::new(), child)
+                if !contains_owned_boundary(types, boundaries, cache, &mut Vec::new(), child)
                     .ok_or("owned descendant graph is unresolved")?
                 {
                     return Ok(());
@@ -408,8 +423,8 @@ pub fn validate_accounted_descendants(
                         case_payload_required |= contains_owned_boundary(
                             types,
                             boundaries,
-                            &mut BTreeMap::new(),
-                            &mut BTreeSet::new(),
+                            &mut Vec::new(),
+                            &mut Vec::new(),
                             child,
                         )
                         .ok_or("owned descendant graph is unresolved")?;
@@ -429,7 +444,7 @@ pub fn validate_accounted_descendants(
                 }
             }
         }
-        active.remove(&current);
+        active.pop();
         Ok(())
     }
     visit(
@@ -439,8 +454,8 @@ pub fn validate_accounted_descendants(
         path,
         accounted,
         selected,
-        &mut BTreeMap::new(),
-        &mut BTreeSet::new(),
+        &mut Vec::new(),
+        &mut Vec::new(),
     )
 }
 
@@ -573,7 +588,7 @@ pub fn validate_owned_claim_frontier(
 }
 
 fn selected_children(
-    types: &BTreeMap<StructuralTypeId, &StructuralTypeDeclaration>,
+    types: &[(StructuralTypeId, &StructuralTypeDeclaration)],
     structural_type: StructuralTypeId,
     path: &[StructuralPathSegment],
     limit: usize,
@@ -595,7 +610,8 @@ fn selected_children(
             }
         }
     };
-    match &types.get(&structural_type)?.shape {
+    let declaration = type_row(types, structural_type)?;
+    match &declaration.shape {
         StructuralTypeShape::Record { fields: common, .. } => fields(common, path),
         terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
             if case_payload_required {
@@ -604,7 +620,7 @@ fn selected_children(
                 payload_path.push(StructuralPathSegment::Case(case.id));
                 fields(&case.fields, &payload_path);
             }
-            if let Some(common) = types.get(&structural_type)?.shape.direct_fields() {
+            if let Some(common) = declaration.shape.direct_fields() {
                 fields(common, path);
             }
         }
