@@ -166,7 +166,7 @@ pub(super) fn selected_sampler(
     let entry = typed
         .machine_states(machine)
         .first()
-        .ok_or(Unserved("record machine argument without its entry"))?;
+        .ok_or(Malformed("record machine argument without its entry"))?;
     if symbol != owner && symbol != entry.symbol {
         return Err(Unserved(
             "record machine argument selects a state other than the machine entry",
@@ -218,14 +218,18 @@ pub(super) fn check_record_operations(
     receiving_scope: &crate::source_state::SourceTypeScope,
     argument: &crate::source_state::SourceTypeApplication,
 ) -> crate::source_state::static_operand_binding::Served<()> {
-    use crate::source_state::static_operand_binding::{require_static_record_schema, unserved};
+    use crate::source_state::static_operand_binding::{
+        Stop, require_static_record_schema, unserved,
+    };
     let mut outer = Some(receiving_scope);
     while let Some(frame) = outer {
         if let Some((binder, _)) = frame.substitutions.first() {
             let owner = typed.symbols.get(*binder).parent;
             required = required
                 .under_invocation(typed, owner, owner, &frame.substitutions, &[])
-                .ok_or_else(|| unserved("record operation parameter lost its applied schema"))?;
+                .ok_or(Stop::Defect(
+                    "record operation parameter lost its applied schema",
+                ))?;
         }
         outer = frame.parent.as_deref();
     }
@@ -262,8 +266,8 @@ pub(super) fn check_record_operations(
             if lifetime_arguments.len() != selected.lifetime_parameters.len()
                 || supplied_args.len() != parameters.len()
             {
-                return Err(unserved(
-                    "record operation argument has wrong number of static arguments",
+                return Err(Stop::Rejected(
+                    "record operation argument has wrong number of static arguments".into(),
                 ));
             }
             let Some(mut actual) =
@@ -271,7 +275,7 @@ pub(super) fn check_record_operations(
                     typed, selected,
                 )
             else {
-                return Err(unserved(
+                return Err(Stop::Defect(
                     "record operation argument lost its complete schema application",
                 ));
             };
@@ -309,10 +313,12 @@ pub(super) fn check_record_operations(
                         &substitutions,
                         &lifetime_bindings,
                     )
-                    .ok_or_else(|| unserved("record operation argument lost its applied schema"))?;
+                    .ok_or(Stop::Defect(
+                        "record operation argument lost its applied schema",
+                    ))?;
             }
             if !required.same_application(typed, &actual) {
-                return Err(crate::source_state::static_operand_binding::Stop::Rejected(
+                return Err(Stop::Rejected(
                     "a static record operand has another declared schema".into(),
                 ));
             }
