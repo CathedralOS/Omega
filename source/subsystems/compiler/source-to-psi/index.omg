@@ -8126,8 +8126,12 @@ requires caller > 0, caller < 512 terminates? {
 machine scan_machine_body_calls(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, caller: u64) -> bool
 requires caller > 0, caller < 512 terminates? {
     let d: |arena|::Decl = prog.decls[caller];
+    let fcs: u64 = prog.first_child_start[caller];
     transition d.kind == |arena|::DECL_MACHINE && d.body_len > 0 && d.body_start <= src.length && d.body_len <= src.length - d.body_start {
-        true -> run_lex(src, ts, prog, caller, d.body_start, d.body_start + d.body_len, true),
+        true -> match fcs > d.body_start && fcs <= src.length && fcs < d.body_start + d.body_len {
+            true -> run_lex(src, ts, prog, caller, d.body_start, fcs, true),
+            _ -> run_lex(src, ts, prog, caller, d.body_start, d.body_start + d.body_len, true)
+        },
         _ -> true
     }
     machine run_lex(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, caller: u64, cur: u64, end_b: u64, is_first: bool) -> bool
@@ -10214,13 +10218,23 @@ public machine finish_stream_file_batch(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
 ) -> bool terminates? {
+    finish_stream_file_batch_ex(src, fid, ts, prog, true)
+}
+
+public machine finish_stream_file_batch_ex(
+    src: @[u8],
+    fid: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    do_term: bool
+) -> bool terminates? {
     tag_file_entries(prog, fid, 0, 0);
     transition check_dup_file_imports(src, prog, 0)
         && index_batch_decls(src, prog, 1)
         && resolve_effects(src, prog)
         && resolve_proof_decls(src, prog)
         && resolve_named_ranks(src, prog, 1)
-        && resolve_termination(src, ts, prog, false)
+        && (!do_term || resolve_termination(src, ts, prog, false))
         && resolve_m16_decls(src, prog)
     {
         true -> { prog.ok = true; true },
