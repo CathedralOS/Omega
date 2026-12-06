@@ -22,6 +22,81 @@ type LoweredAffineLocal = (
     terminal_psi::StructuralTypeDeclaration,
 );
 
+/// Flat sorted lookup table for a machine's scalar value types.
+pub(crate) struct ValueTypeTable {
+    rows: Vec<(
+        semantic_vocabulary::ValueId,
+        semantic_vocabulary::ScalarType,
+    )>,
+}
+
+impl ValueTypeTable {
+    pub(crate) fn from_rows(
+        mut rows: Vec<(
+            semantic_vocabulary::ValueId,
+            semantic_vocabulary::ScalarType,
+        )>,
+    ) -> Self {
+        rows.sort_by_key(|(id, _)| *id);
+        let mut write = 0;
+        for read in 0..rows.len() {
+            if write > 0 && rows[write - 1].0 == rows[read].0 {
+                rows[write - 1] = rows[read];
+            } else {
+                rows[write] = rows[read];
+                write += 1;
+            }
+        }
+        rows.truncate(write);
+        Self { rows }
+    }
+
+    #[inline]
+    pub(crate) fn get(
+        &self,
+        id: &semantic_vocabulary::ValueId,
+    ) -> Option<&semantic_vocabulary::ScalarType> {
+        self.rows
+            .binary_search_by_key(id, |(candidate, _)| *candidate)
+            .ok()
+            .map(|position| &self.rows[position].1)
+    }
+}
+
+/// Flat sorted lookup table for a machine's blocks by `BlockId`.
+pub(crate) struct BlockTable<'a> {
+    rows: Vec<(semantic_vocabulary::BlockId, &'a terminal_psi::Block)>,
+}
+
+impl<'a> BlockTable<'a> {
+    pub(crate) fn from_blocks(blocks: &'a [terminal_psi::Block]) -> Self {
+        let mut rows: Vec<_> = blocks.iter().map(|block| (block.id, block)).collect();
+        rows.sort_by_key(|(id, _)| *id);
+        let mut write = 0;
+        for read in 0..rows.len() {
+            if write > 0 && rows[write - 1].0 == rows[read].0 {
+                rows[write - 1] = rows[read];
+            } else {
+                rows[write] = rows[read];
+                write += 1;
+            }
+        }
+        rows.truncate(write);
+        Self { rows }
+    }
+
+    #[inline]
+    pub(crate) fn get(
+        &self,
+        id: &semantic_vocabulary::BlockId,
+    ) -> Option<&&'a terminal_psi::Block> {
+        self.rows
+            .binary_search_by_key(id, |(candidate, _)| *candidate)
+            .ok()
+            .map(|position| &self.rows[position].1)
+    }
+}
+
 fn structural_result(
     operation: &terminal_psi::Operation,
     invalid: fn(semantic_vocabulary::OperationId) -> LoweringError,

@@ -1,7 +1,7 @@
 use super::LoweringError;
+use crate::operations::BlockTable;
 use abstract_operations::{AbstractOperation, AbstractSuccessor, ValueBinding};
-use semantic_vocabulary::{BlockId, ValueId};
-use std::collections::BTreeMap;
+use semantic_vocabulary::ValueId;
 use terminal_psi::{TerminalAffineCleanupAction, TerminalMachine, Terminator, ValueDeclaration};
 
 fn structural_bindings(
@@ -37,7 +37,7 @@ pub(super) fn lower_terminator(
     module: &terminal_psi::TerminalModule,
     block: &terminal_psi::Block,
     machine: &TerminalMachine,
-    blocks: &BTreeMap<BlockId, &terminal_psi::Block>,
+    blocks: &BlockTable<'_>,
     result: Option<ValueDeclaration>,
     operations: &mut Vec<AbstractOperation>,
 ) -> Result<(), LoweringError> {
