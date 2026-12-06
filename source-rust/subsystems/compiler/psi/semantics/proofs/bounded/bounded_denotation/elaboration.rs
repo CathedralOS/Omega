@@ -33,7 +33,6 @@ macro_rules! cert_err {
 
 pub(super) struct ChildEvidence<'p> {
     pub(super) values: std::vec::IntoIter<(&'p ProofNode, TermHandle)>,
-    pub(super) premises: Option<Vec<Proposition>>,
 }
 
 impl ChildEvidence<'_> {
@@ -45,12 +44,8 @@ impl ChildEvidence<'_> {
         );
         term
     }
-    fn take_prepared_premises(&mut self) -> Vec<Proposition> {
-        self.premises.take().expect("transport premises prepared")
-    }
     fn finish(mut self) {
         assert!(self.values.next().is_none(), "all child evidence consumed");
-        assert!(self.premises.is_none(), "all transport premises consumed");
     }
 }
 
@@ -117,7 +112,6 @@ pub(super) struct PartialNode<'p> {
     pub(super) children: Children<'p>,
     pub(super) awaiting: Option<&'p ProofNode>,
     pub(super) evidence: Vec<(&'p ProofNode, TermHandle)>,
-    pub(super) premises: Option<Vec<Proposition>>,
     pub(super) uses_local: bool,
 }
 
@@ -228,23 +222,17 @@ impl<'p> PartialNode<'p> {
             ImplicationIntroduction { .. } | DisjunctionElimination { .. } => unreachable!(),
         };
         let count = children.len();
-        let premises =
-            matches!(&proof.rule, ValueEqualityTransport { .. }).then(|| Vec::with_capacity(count));
         Ok(Self {
             proof,
             children,
             awaiting: None,
             evidence: Vec::with_capacity(count),
-            premises,
             uses_local: false,
         })
     }
 
     fn next_child(&mut self) -> Option<&'p ProofNode> {
         let c = self.children.next()?;
-        if let Some(p) = &mut self.premises {
-            p.push(c.conclusion.clone());
-        }
         self.awaiting = Some(c);
         Some(c)
     }
@@ -257,7 +245,6 @@ impl<'p> PartialNode<'p> {
     ) -> Result<TermHandle, BoundedDenotationError> {
         let mut ops = ChildEvidence {
             values: self.evidence.into_iter(),
-            premises: self.premises,
         };
         let term = e.finish_regular(self.proof, &mut ops, subjects, budget)?;
         ops.finish();
@@ -699,21 +686,6 @@ impl<'a> Elaboration<'a> {
         }
     }
 
-    pub(super) fn finish_or_instance(
-        &mut self,
-        rule: AcceptedProofRule,
-        derived: Option<TermHandle>,
-        prems: Vec<Proposition>,
-        evs: Vec<TermHandle>,
-        concl: &Proposition,
-    ) -> Result<TermHandle, BoundedDenotationError> {
-        if let Some(t) = derived {
-            self.rules.insert(rule);
-            return Ok(t);
-        }
-        self.rule_instance(rule, prems, evs, concl)
-    }
-
     pub(super) fn finish_regular(
         &mut self,
         proof: &ProofNode,
@@ -1014,27 +986,24 @@ impl<'a> Elaboration<'a> {
                     self.denotation.denote(&premise.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,
                 );
-                let d = match self.denotation.numeric_comparison_evidence(
+                let evidence = match self.denotation.numeric_comparison_evidence(
                     &premise.conclusion,
                     &proof.conclusion,
                     ev,
                 )? {
-                    Some(evidence) => Some(evidence),
-                    None => self.denotation.oriented_evidence(pt, gt, ev)?,
+                    Some(evidence) => evidence,
+                    None => self
+                        .denotation
+                        .oriented_evidence(pt, gt, ev)?
+                        .ok_or(BoundedDenotationError::Unsupported("predicate denotation"))?,
                 };
-                self.finish_or_instance(
-                    AcceptedProofRule::PredicateDenotation,
-                    d,
-                    vec![premise.conclusion.clone()],
-                    vec![ev],
-                    &proof.conclusion,
-                )
+                self.rules.insert(AcceptedProofRule::PredicateDenotation);
+                Ok(evidence)
             }
             ProofRule::ValueEqualityTransport {
                 premise,
                 equalities,
             } => {
-                let prems = ops.take_prepared_premises();
                 let mut evs = Vec::with_capacity(equalities.len() + 1);
                 evs.push(ops.take(premise));
                 for eq in equalities {
@@ -1047,29 +1016,27 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                 )
                 .map_err(BoundedDenotationError::Certificate)?;
-                let d = self.denotation.compositional_transport(
-                    &premise.conclusion,
-                    evs[0],
-                    equalities,
-                    &evs[1..],
-                    &proof.conclusion,
-                )?;
-                if equalities
-                    .iter()
-                    .any(|eq| matches!(eq.conclusion, Proposition::DeclarationIdentity(_)))
-                    && d.is_none()
-                {
-                    return Err(BoundedDenotationError::Unsupported(
-                        "float meaning equality transport",
-                    ));
-                }
-                self.finish_or_instance(
-                    AcceptedProofRule::ValueEqualityTransport,
-                    d,
-                    prems,
-                    evs,
-                    &proof.conclusion,
-                )
+                let evidence = self
+                    .denotation
+                    .compositional_transport(
+                        &premise.conclusion,
+                        evs[0],
+                        equalities,
+                        &evs[1..],
+                        &proof.conclusion,
+                    )?
+                    .ok_or_else(|| {
+                        if equalities
+                            .iter()
+                            .any(|eq| matches!(eq.conclusion, Proposition::DeclarationIdentity(_)))
+                        {
+                            BoundedDenotationError::Unsupported("float meaning equality transport")
+                        } else {
+                            BoundedDenotationError::Unsupported("value equality transport")
+                        }
+                    })?;
+                self.rules.insert(AcceptedProofRule::ValueEqualityTransport);
+                Ok(evidence)
             }
             ProofRule::IntegerSubtractOrder {
                 difference,

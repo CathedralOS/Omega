@@ -32,6 +32,7 @@ pub(super) struct DenotationTables {
     projections: HandleKeyMap<IeeeFloatFormat, u32>,
     projected_terms: HandleKeyMap<ScalarTerm, TermHandle>,
     comparisons: HandleKeyMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>,
+    integer_float_exact: HandleKeyMap<IeeeFloatFormat, u32>,
     pub(super) atoms: HandleKeyMap<Proposition, u32>,
     pub(super) carriers: HandleKeyMap<ScalarType, u32>,
     pub(super) terms: HandleKeyMap<ScalarTerm, u32>,
@@ -1669,25 +1670,53 @@ impl Denotation {
                 let right = self.projected_float(right)?;
                 self.id(ty, left, right)
             }
+            // IEEE-754 comparisons are decidable Booleans (`Two`), and each
+            // negated comparison kind is the exact logical complement of its
+            // positive partner (even for NaN). Denoting both through one
+            // `Two`-valued predicate lets `PredicateDenotation` derive both
+            // directions of `not P <-> complement(P)` constructively via
+            // `case_two` without a `rule_instance` fallback.
             Proposition::ScalarIeeeFloatComparison {
                 kind,
                 format,
                 left,
                 right,
             } => {
+                let (canonical_kind, expected_bit) = match kind {
+                    IeeeFloatComparisonKind::Equal
+                    | IeeeFloatComparisonKind::LessThan
+                    | IeeeFloatComparisonKind::LessOrEqual => (*kind, self.two_one),
+                    IeeeFloatComparisonKind::NotEqual
+                    | IeeeFloatComparisonKind::NotLessThan
+                    | IeeeFloatComparisonKind::NotLessOrEqual => (kind.negated(), self.two_zero),
+                };
                 let pos = self.interned_keyed(
                     |s| &mut s.tables.comparisons,
-                    (*format, *kind),
+                    (*format, canonical_kind),
                     |s| {
                         let ty = s.meaning_carrier(*format)?;
-                        let tail = s.pi(ty, s.type_zero);
+                        let tail = s.pi(ty, s.two);
                         Ok(s.pi(ty, tail))
                     },
                 )?;
                 let compare = self.constant(pos);
                 let left = self.projected_float(left)?;
                 let right = self.projected_float(right)?;
-                self.arena.apply_arguments(compare, &[left, right])
+                let result = self.arena.apply_arguments(compare, &[left, right]);
+                self.id(self.two, result, expected_bit)
+            }
+            Proposition::IntegerIeeeFloatExact { source, target } => {
+                let pos = self.interned_keyed(
+                    |s| &mut s.tables.integer_float_exact,
+                    *target,
+                    |s| {
+                        let int = s.integer_constant()?;
+                        Ok(s.pi(int, s.type_zero))
+                    },
+                )?;
+                let exact = self.constant(pos);
+                let source = self.fixed_scalar_term(source)?;
+                self.app(exact, source)
             }
             Proposition::ContentConservation(c) => {
                 let (ty, l, r) = (

@@ -543,9 +543,19 @@ impl Denotation {
                         None
                     }
                     Term::Pi { domain, codomain } if !self.occurs_free(codomain, 0) => {
-                        pending.push(P::Body(domain));
-                        cur = codomain;
-                        continue 'descend;
+                        let shifted_domain = shift(&mut self.arena, domain, 0, 1);
+                        let bound = self.var(0);
+                        if self.arena.structurally_equal(shifted_domain, codomain) {
+                            Some(self.lam(domain, bound))
+                        } else if let Some(refuted) =
+                            self.closed_relation_refutation(shifted_domain, bound, codomain)?
+                        {
+                            Some(self.lam(domain, refuted))
+                        } else {
+                            pending.push(P::Body(domain));
+                            cur = codomain;
+                            continue 'descend;
+                        }
                     }
                     _ => None,
                 }
@@ -807,6 +817,11 @@ impl Denotation {
                         pending.push(P::ProdFirst(x, domain, codomain, gd, gc));
                         work = W::Coerce(r(domain, gd, f));
                         continue 'drive;
+                    }
+                    (Term::Pi { .. }, Term::Id { ty, .. })
+                        if self.arena.structurally_equal(ty, self.two) =>
+                    {
+                        self.boolean_negation_to_complement(x.p, x.g, x.e)
                     }
                     _ => None,
                 },
