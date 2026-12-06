@@ -1,9 +1,6 @@
 //! An indexed domain must form for arbitrary const inputs, even when every
 //! use supplies the same literal. Only concrete applications publish domain
 //! predicates, whose sole value parameter in Psi is `self`.
-use crate::read::refuse_at;
-
-use crate::Unserved;
 use crate::read::contracts::{ClauseScope, ResultTerm};
 use crate::read::{PredicateDefinition, Program};
 use crate::source_state::data::TypeParameterKind;
@@ -136,12 +133,12 @@ impl Program<'_> {
         use crate::source_state::expression::{BinaryOperator, ExpressionNode};
 
         let first = MachineId::new(1).expect("one is nonzero");
-        let foreign = |what| crate::publication::identity(first, what);
         let typed = self.typed;
         self.served(first, domain.symbol)?;
         let binders = typed.domain_type_parameters(domain);
         if binders.len() != 1 {
-            return Err(foreign(
+            return Err(crate::publication::identity(
+                first,
                 "carrier-generic domain predicate without its carrier parameter",
             ));
         }
@@ -155,8 +152,7 @@ impl Program<'_> {
             let mut value_parameters = 0usize;
             let carrier = match family {
                 crate::read::carriers::CarrierFamily::Fixed(sign) => {
-                    let width_value = ValueId::new(2)
-                        .ok_or_else(|| foreign("carrier-generic domain width identity"))?;
+                    let width_value = ValueId::new(2).expect("two is nonzero");
                     let width_integer = semantic_vocabulary::IntegerType::width_binder();
                     let width_scalar = semantic_vocabulary::ScalarType::Integer(width_integer);
                     let scalar = semantic_vocabulary::ScalarType::Integer(
@@ -308,7 +304,7 @@ impl Program<'_> {
                     termination: terminal_psi::TerminalCallableTermination::NotGuaranteed,
                 },
             )
-            .map_err(foreign)?;
+            .map_err(|detail| crate::publication::identity(id, detail))?;
         self.admitted_declarations.include(domain.symbol);
         let carrier = slots[0].value_type;
         if matches!(family, crate::read::carriers::CarrierFamily::Other) {
@@ -394,15 +390,12 @@ impl Program<'_> {
 
     pub(crate) fn form_domain_predicate(&mut self, domain: &DomainDefinition) -> Checked<()> {
         let id = MachineId::new(1).expect("one is nonzero");
-        let foreign = |what| crate::publication::identity(id, what);
         let typed = self.typed;
         self.served(id, domain.symbol)?;
         if !self.has_bound_scalar_predicate(id, domain) {
-            return Err(refuse_at(
+            return Err(crate::publication::identity(
                 id,
-                Unserved::Declaration(
-                    "domain predicate without a supported scalar parameter telescope",
-                ),
+                "domain predicate without a supported scalar parameter telescope",
             ));
         }
         let binders = typed.domain_type_parameters(domain);
@@ -413,12 +406,13 @@ impl Program<'_> {
                 || typed.symbols.get(symbol).parent != domain.symbol
                 || bound.iter().any(|(existing, _)| *existing == symbol)
             {
-                return Err(foreign(
+                return Err(crate::publication::identity(
+                    id,
                     "domain predicate input without a unique declaration-owned symbol",
                 ));
             }
             let value = ValueId::new(parameters.len() as u64 + 1)
-                .ok_or_else(|| foreign("too many domain predicate parameters"))?;
+                .expect("domain predicate parameter id is nonzero");
             bound.push((symbol, ScalarTerm::value(value, scalar_type)));
             parameters.push(ValueDeclaration {
                 id: value,
@@ -429,8 +423,7 @@ impl Program<'_> {
         };
         let width_carrier = match crate::source_state::domain::carrier_binding(typed, domain) {
             Some(crate::source_state::domain::DomainCarrierBinding::IntegerWidth(sign)) => {
-                let width_value = ValueId::new(2)
-                    .ok_or_else(|| foreign("width-indexed domain predicate parameter identity"))?;
+                let width_value = ValueId::new(2).expect("two is nonzero");
                 let sign = match sign {
                     numerics::integer_carrier::IntegerSign::Signed => {
                         semantic_vocabulary::IntegerSign::Signed
@@ -462,7 +455,7 @@ impl Program<'_> {
         input(domain.subject_symbol, subject_type)?;
         for binder in binders {
             let TypeParameterKind::Const { type_reference } = binder.kind else {
-                return Err(foreign("domain predicate index without a const carrier"));
+                unreachable!("has_bound_scalar_predicate requires every binder to be Const");
             };
             input(binder.symbol, self.scalar_type(id, type_reference)?)?;
             self.generic_binders.push(binder.symbol);
@@ -526,5 +519,171 @@ impl Program<'_> {
             body: MathematicalPredicateBody::Proposition(predicate),
         }));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::TypeParameter;
+    use crate::source_state::expression::{
+        BinaryOperator, ExpressionNode, TableBinaryExpression, TableNamePath,
+    };
+    use crate::source_state::name::Identifier;
+    use crate::source_state::types::TypeReferenceNode;
+    use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+    use numerics::arithmetic::ArithmeticDomain;
+    use numerics::integer_carrier::FixedInteger;
+    use symbols::{BuiltinTypeAtom, SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason::ForeignIdentity;
+
+    #[test]
+    fn domain_predicate_form_classifies_broken_telescopes_and_symbols_as_foreign_identity() {
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let top = symbols.insert_children(
+            root,
+            builtin_type_symbols()
+                .into_iter()
+                .chain([(SymbolKind::Domain, SymbolNameRef::Static("Below"))]),
+        );
+        let domain_sym = top.handles().last().unwrap();
+        let mut domain_children = symbols
+            .insert_children(
+                domain_sym,
+                [
+                    (SymbolKind::Parameter, SymbolNameRef::Static("self")),
+                    (SymbolKind::TypeParameter, SymbolNameRef::Static("Limit")),
+                ],
+            )
+            .handles();
+        let self_sym = domain_children.next().unwrap();
+        let limit_sym = domain_children.next().unwrap();
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let u64_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(64)))
+            .unwrap();
+        let u64_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u64_sym,
+            name: Identifier::generated("u64"),
+        });
+
+        // Empty domain (no binders) fails both entry points with ForeignIdentity.
+        let empty_domain = DomainDefinition {
+            symbol: domain_sym,
+            name: Identifier::generated("Below"),
+            subject_name: Identifier::generated("self"),
+            subject_symbol: self_sym,
+            target_type: u64_ref,
+            ..DomainDefinition::default()
+        };
+        let mut program = Program::new(&typed, false);
+        assert_eq!(
+            program
+                .form_domain_predicate_for_carrier(
+                    &empty_domain,
+                    crate::read::carriers::CarrierFamily::Other,
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .form_domain_predicate(&empty_domain)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Positive twin: const-indexed scalar domain `Below<Limit: u64>` over `u64`
+        // with `requires self < Limit` forms its two-parameter predicate definition.
+        let mut self_members = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member(&mut self_members, Identifier::generated("self"));
+        let mut limit_members = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member(&mut limit_members, Identifier::generated("Limit"));
+        let self_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                symbol: self_sym,
+                members: self_members,
+                ..TableNamePath::default()
+            }));
+        let limit_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                symbol: limit_sym,
+                members: limit_members,
+                ..TableNamePath::default()
+            }));
+        let lt_expr =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    left: self_expr,
+                    operator: BinaryOperator::Less,
+                    right: limit_expr,
+                    policy: ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+        let limit_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: limit_sym,
+            name: Identifier::generated("Limit"),
+        });
+        let type_parameters = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: limit_sym,
+            name: Identifier::generated("Limit"),
+            kind: TypeParameterKind::Const {
+                type_reference: u64_ref,
+            },
+            bounds: Default::default(),
+        }]);
+        let facts = typed
+            .proof_facts
+            .insert_many([ProofFact::Expression(lt_expr)]);
+        let valid_domain = DomainDefinition {
+            symbol: domain_sym,
+            name: Identifier::generated("Below"),
+            subject_name: Identifier::generated("self"),
+            subject_symbol: self_sym,
+            type_parameters,
+            target_type: u64_ref,
+            index_arguments: vec![limit_ref],
+            facts,
+            ..DomainDefinition::default()
+        };
+        let mut program = Program::new(&typed, true);
+        program.form_domain_predicate(&valid_domain).unwrap();
+        let formed = program
+            .predicate_definitions
+            .last()
+            .and_then(Option::as_ref)
+            .expect("formed domain predicate");
+        assert_eq!(formed.parameters.len(), 2);
+
+        // Corrupt subject symbol (parent mismatch) is rejected as ForeignIdentity.
+        let corrupt_subject = DomainDefinition {
+            subject_symbol: root,
+            ..valid_domain
+        };
+        let mut program = Program::new(&typed, true);
+        assert_eq!(
+            program
+                .form_domain_predicate(&corrupt_subject)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
     }
 }
