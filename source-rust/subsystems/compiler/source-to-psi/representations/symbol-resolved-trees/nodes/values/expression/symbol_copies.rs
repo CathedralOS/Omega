@@ -1007,16 +1007,14 @@ mod tests {
     use source_text::{SourceId, SourceSpan, Span};
 
     fn generic(base: SymbolHandle, arguments: HandleSpan<TypeReference>) -> TypeReference {
-        TypeReference::Generic(GenericTypeReference {
-            storage: GenericTypeReferenceStorage {
-                supplied_operand_owner: Default::default(),
-                base_symbol: base,
-                base_name: DiagnosticName::generated("Carrier"),
-                lifetime_arguments: Vec::new(),
-                arguments,
-                ..Default::default()
-            },
-        })
+        TypeReference::Generic(GenericTypeReference::new(GenericTypeReferenceStorage {
+            supplied_operand_owner: Default::default(),
+            base_symbol: base,
+            base_name: DiagnosticName::generated("Carrier"),
+            lifetime_arguments: Vec::new(),
+            arguments,
+            ..Default::default()
+        }))
     }
 
     #[test]

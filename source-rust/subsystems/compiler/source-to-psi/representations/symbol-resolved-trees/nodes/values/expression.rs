@@ -1366,6 +1366,11 @@ mod layout_size_tests {
             size_of::<DiagnosticName>()
         );
         assert!(
+            size_of::<crate::source_resolved::types::TypeReference>() <= 72,
+            "TypeReference grew to {} bytes",
+            size_of::<crate::source_resolved::types::TypeReference>()
+        );
+        assert!(
             size_of::<ExpressionNode>() <= 96,
             "ExpressionNode grew to {} bytes",
             size_of::<ExpressionNode>()
@@ -1381,17 +1386,17 @@ mod layout_size_tests {
             size_of::<StaticMachineArgument>()
         );
         assert!(
-            size_of::<crate::source_resolved::data::DataDefinition>() <= 440,
+            size_of::<crate::source_resolved::data::DataDefinition>() <= 392,
             "DataDefinition grew to {} bytes",
             size_of::<crate::source_resolved::data::DataDefinition>()
         );
         assert!(
-            size_of::<crate::source_resolved::domain::DomainDefinition>() <= 352,
+            size_of::<crate::source_resolved::domain::DomainDefinition>() <= 304,
             "DomainDefinition grew to {} bytes",
             size_of::<crate::source_resolved::domain::DomainDefinition>()
         );
         assert!(
-            size_of::<crate::source_resolved::data::TypeParameter>() <= 248,
+            size_of::<crate::source_resolved::data::TypeParameter>() <= 200,
             "TypeParameter grew to {} bytes",
             size_of::<crate::source_resolved::data::TypeParameter>()
         );

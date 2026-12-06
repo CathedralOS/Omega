@@ -163,9 +163,9 @@ pub(in crate::names) fn assign_machine_symbols(
                     })
                     .collect::<Option<Vec<_>>>()?;
                 Some(crate::source_resolved::types::TypeReference::Generic(
-                    crate::source_resolved::types::GenericTypeReference {
-                        storage: crate::source_resolved::types::GenericTypeReferenceStorage {
- supplied_operand_owner: Default::default(),
+                    crate::source_resolved::types::GenericTypeReference::new(
+                        crate::source_resolved::types::GenericTypeReferenceStorage {
+                            supplied_operand_owner: Default::default(),
                             base_symbol: definition.symbol,
                             base_name: machine
                                 .attached_data
@@ -175,7 +175,7 @@ pub(in crate::names) fn assign_machine_symbols(
                             arguments: child_type_references.insert_many(arguments),
                             ..Default::default()
                         },
-                    },
+                    ),
                 ))
             });
         }

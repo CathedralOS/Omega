@@ -1035,7 +1035,7 @@ pub(in crate::names) fn assign_type_reference_with_definitions(
         crate::source_resolved::types::TypeReference::AliasUse {
             expansion,
             application,
-            definition_references: own_references,
+            provenance,
             ..
         } => {
             assign_type_reference_with_definitions(
@@ -1047,7 +1047,7 @@ pub(in crate::names) fn assign_type_reference_with_definitions(
                 definition_references,
             );
             let mut references = definition_references.to_vec();
-            references.extend_from_slice(own_references);
+            references.extend_from_slice(&provenance.definition_references);
             assign_type_reference_with_definitions(
                 symbols,
                 child_type_references,

@@ -330,7 +330,7 @@ pub(super) fn lower_operand_with_retention(
         resolved::types::TypeReference::AliasUse {
             expansion,
             application,
-            declaration_source,
+            provenance,
             ..
         } => {
             let expansion = lower_operand_with_retention(
@@ -368,7 +368,7 @@ pub(super) fn lower_operand_with_retention(
                 typed_trees,
                 expansion,
                 application,
-                *declaration_source,
+                provenance.declaration_source,
                 reference,
             )
         }

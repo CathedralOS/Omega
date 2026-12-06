@@ -512,15 +512,15 @@ mod tests {
             .tables
             .declarations
             .child_type_references
-            .insert_many([TypeReference::Generic(GenericTypeReference {
-                storage: GenericTypeReferenceStorage {
+            .insert_many([TypeReference::Generic(GenericTypeReference::new(
+                GenericTypeReferenceStorage {
                     base_symbol: selected,
                     base_name: DiagnosticName::generated("Indexed"),
                     arguments,
                     receiving_application: retained,
                     ..Default::default()
                 },
-            })]);
+            ))]);
         for substitutions in [
             Vec::new(),
             vec![(

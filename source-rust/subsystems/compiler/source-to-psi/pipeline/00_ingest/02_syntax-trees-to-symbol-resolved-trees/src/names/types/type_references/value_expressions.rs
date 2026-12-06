@@ -767,7 +767,7 @@ fn assign_type_value_expressions_with_declarations(
         TypeReference::AliasUse {
             expansion,
             application,
-            definition_references,
+            provenance,
             ..
         } => {
             assign_type_value_expressions_with_declarations(
@@ -781,7 +781,7 @@ fn assign_type_value_expressions_with_declarations(
                 declaration_references,
             );
             let mut references = declaration_references.to_vec();
-            references.extend_from_slice(definition_references);
+            references.extend_from_slice(&provenance.definition_references);
             assign_type_value_expressions_with_declarations(
                 symbols,
                 machine,

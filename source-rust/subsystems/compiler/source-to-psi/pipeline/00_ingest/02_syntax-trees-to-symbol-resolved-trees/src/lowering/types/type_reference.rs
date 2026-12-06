@@ -93,15 +93,13 @@ pub(crate) fn lower_type_reference_handle(
                     },
                 })
             }
-            TypeReferenceNode::FixedArray { length, .. } => {
-                TypeReference::FixedArray(FixedArrayTypeReference {
-                    storage: FixedArrayTypeReferenceStorage {
-                        supplied_operand_owner: Default::default(),
-                        element_type: child,
-                        length: lower_fixed_array_length(lowerer, syntax_trees, length)?,
-                    },
-                })
-            }
+            TypeReferenceNode::FixedArray { length, .. } => TypeReference::FixedArray(
+                FixedArrayTypeReference::new(FixedArrayTypeReferenceStorage {
+                    supplied_operand_owner: Default::default(),
+                    element_type: child,
+                    length: lower_fixed_array_length(lowerer, syntax_trees, length)?,
+                }),
+            ),
             TypeReferenceNode::Slice { .. } => TypeReference::Slice(SliceTypeReference {
                 storage: SliceTypeReferenceStorage {
                     supplied_operand_owner: Default::default(),
@@ -175,8 +173,10 @@ fn lower_type_reference_handle_single(
         lowered = TypeReference::AliasUse {
             expansion: Box::new(lowered),
             application: Box::new(application),
-            declaration_source: alias.declaration,
-            definition_references: alias.definition_references,
+            provenance: Box::new(crate::source_resolved::types::AliasUseProvenance {
+                declaration_source: alias.declaration,
+                definition_references: alias.definition_references,
+            }),
             supplied_operand_owner,
         };
     }
@@ -399,8 +399,8 @@ fn lower_alias_application(
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
         })?;
     let supplied_operand_owner = crate::lowering::operand_owners::retain(lowerer, owner);
-    Ok(TypeReference::Generic(GenericTypeReference {
-        storage: GenericTypeReferenceStorage {
+    Ok(TypeReference::Generic(GenericTypeReference::new(
+        GenericTypeReferenceStorage {
             supplied_operand_owner,
             openings: HandleSpan::empty(),
             receiving_application,
@@ -409,7 +409,7 @@ fn lower_alias_application(
             lifetime_arguments: lower_names(syntax, lifetime_arguments),
             arguments,
         },
-    }))
+    )))
 }
 
 /*
@@ -524,13 +524,13 @@ fn lower_type_reference_node(
         TypeReferenceNode::FixedArray {
             element_type,
             length,
-        } => Ok(TypeReference::FixedArray(FixedArrayTypeReference {
-            storage: FixedArrayTypeReferenceStorage {
+        } => Ok(TypeReference::FixedArray(FixedArrayTypeReference::new(
+            FixedArrayTypeReferenceStorage {
                 supplied_operand_owner: Default::default(),
                 element_type: lower_type_reference_child(lowerer, syntax_trees, *element_type)?,
                 length: lower_fixed_array_length(lowerer, syntax_trees, length)?,
             },
-        })),
+        ))),
         TypeReferenceNode::Slice { element_type } => Ok(TypeReference::Slice(SliceTypeReference {
             storage: SliceTypeReferenceStorage {
                 supplied_operand_owner: Default::default(),
@@ -556,8 +556,8 @@ fn lower_type_reference_node(
                 lower_name(syntax_trees, base_name),
                 &ordinary,
             )?;
-            Ok(TypeReference::Generic(GenericTypeReference {
-                storage: GenericTypeReferenceStorage {
+            Ok(TypeReference::Generic(GenericTypeReference::new(
+                GenericTypeReferenceStorage {
                     supplied_operand_owner: Default::default(),
                     receiving_application,
                     base_symbol: SymbolHandle::invalid(),
@@ -566,7 +566,7 @@ fn lower_type_reference_node(
                     arguments: lowered_arguments,
                     openings,
                 },
-            }))
+            )))
         }
         TypeReferenceNode::ConstructorCarrier(_) | TypeReferenceNode::StaticSelection(_) => Err(
             Diagnostic::error("scoped type selection must resolve to a declared type")
