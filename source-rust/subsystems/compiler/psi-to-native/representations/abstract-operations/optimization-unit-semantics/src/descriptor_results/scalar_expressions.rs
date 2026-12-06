@@ -1,7 +1,6 @@
 use super::{O, kernel};
 use optimization_unit::{OptimizationEdge, OptimizationNode, PsiOptimizationFunction};
 use semantic_vocabulary::{BlockId, IntegerValue, ScalarTerm as T, ScalarType, ValueId};
-use std::collections::BTreeMap;
 
 mod case_conditions;
 struct ScalarDefinition<'function> {
@@ -12,6 +11,33 @@ struct ScalarDefinition<'function> {
 struct IncomingEdge<'function> {
     source: (BlockId, usize),
     edge: &'function OptimizationEdge,
+}
+
+fn build_first_wins<K: Copy + Ord, V>(mut rows: Vec<(K, V)>) -> Vec<(K, V)> {
+    rows.sort_by_key(|row| row.0);
+    rows.dedup_by(|later, earlier| later.0 == earlier.0);
+    rows
+}
+
+fn build_last_wins<K: Copy + Ord, V>(mut rows: Vec<(K, V)>) -> Vec<(K, V)> {
+    rows.sort_by_key(|row| row.0);
+    let mut compacted: Vec<(K, V)> = Vec::with_capacity(rows.len());
+    for (key, value) in rows {
+        if let Some(last) = compacted.last_mut()
+            && last.0 == key
+        {
+            last.1 = value;
+        } else {
+            compacted.push((key, value));
+        }
+    }
+    compacted
+}
+
+fn lookup<K: Copy + Ord, V>(rows: &[(K, V)], key: K) -> Option<&V> {
+    rows.binary_search_by_key(&key, |(candidate, _)| *candidate)
+        .ok()
+        .map(|position| &rows[position].1)
 }
 
 fn storage_home(
@@ -68,65 +94,64 @@ fn storage_home(
 pub(crate) struct ScalarExpressions<'function> {
     entry: BlockId,
     formals: Vec<ValueId>,
-    types: BTreeMap<ValueId, ScalarType>,
+    types: Vec<(ValueId, ScalarType)>,
     constants: std::cell::RefCell<terminal_semantics::ScalarConstants>,
-    definitions: BTreeMap<ValueId, ScalarDefinition<'function>>,
-    booleans: BTreeMap<ValueId, bool>,
-    integers: BTreeMap<ValueId, (ScalarType, IntegerValue)>,
-    owners: BTreeMap<ValueId, BlockId>,
-    incoming: BTreeMap<BlockId, Vec<IncomingEdge<'function>>>,
-    blocks: BTreeMap<BlockId, &'function optimization_unit::OptimizationBlock>,
+    definitions: Vec<(ValueId, ScalarDefinition<'function>)>,
+    booleans: Vec<(ValueId, bool)>,
+    integers: Vec<(ValueId, (ScalarType, IntegerValue))>,
+    owners: Vec<(ValueId, BlockId)>,
+    incoming: Vec<(BlockId, IncomingEdge<'function>)>,
+    blocks: Vec<(BlockId, &'function optimization_unit::OptimizationBlock)>,
 }
 
 impl<'function> ScalarExpressions<'function> {
     pub(crate) fn new(function: &'function PsiOptimizationFunction) -> Self {
-        let types: BTreeMap<_, _> = function
-            .parameters
-            .iter()
-            .chain(function.blocks.iter().flat_map(|block| &block.parameters))
-            .chain(function.block_nodes().flat_map(|node| &node.definitions))
-            .map(|value| (value.value, value.scalar_type))
-            .collect();
-        let constants = terminal_semantics::ScalarConstants::for_values(types.keys().copied());
+        let types = build_last_wins(
+            function
+                .parameters
+                .iter()
+                .chain(function.blocks.iter().flat_map(|block| &block.parameters))
+                .chain(function.block_nodes().flat_map(|node| &node.definitions))
+                .map(|value| (value.value, value.scalar_type))
+                .collect(),
+        );
+        let constants =
+            terminal_semantics::ScalarConstants::for_values(types.iter().map(|(value, _)| *value));
         let mut formals: Vec<_> = function
             .parameters
             .iter()
             .map(|formal| formal.value)
             .collect();
         formals.sort_unstable();
-        let mut reader = Self {
-            entry: function.entry,
-            formals,
-            types,
-            constants: std::cell::RefCell::new(constants),
-            definitions: BTreeMap::new(),
-            booleans: BTreeMap::new(),
-            integers: BTreeMap::new(),
-            owners: BTreeMap::new(),
-            incoming: BTreeMap::new(),
-            blocks: function
+        let mut definitions = Vec::new();
+        let mut booleans = Vec::new();
+        let mut integers = Vec::new();
+        let mut owners = Vec::new();
+        let mut incoming = Vec::new();
+        let blocks = build_last_wins(
+            function
                 .blocks
                 .iter()
                 .map(|block| (block.id, block))
                 .collect(),
-        };
+        );
         for block in &function.blocks {
             for parameter in &block.parameters {
-                reader.owners.entry(parameter.value).or_insert(block.id);
+                owners.push((parameter.value, block.id));
             }
             for (index, node) in block.nodes.iter().enumerate() {
                 for definition in &node.definitions {
-                    reader
-                        .definitions
-                        .entry(definition.value)
-                        .or_insert(ScalarDefinition {
+                    definitions.push((
+                        definition.value,
+                        ScalarDefinition {
                             node,
                             position: (block.id, index),
-                        });
+                        },
+                    ));
                 }
                 match node.operation {
                     O::BooleanConstant { result, value, .. } => {
-                        reader.booleans.entry(result).or_insert(value);
+                        booleans.push((result, value));
                     }
                     O::IntegerConstant {
                         result,
@@ -134,26 +159,59 @@ impl<'function> ScalarExpressions<'function> {
                         value,
                         ..
                     } => {
-                        reader
-                            .integers
-                            .entry(result)
-                            .or_insert((scalar_type, value));
+                        integers.push((result, (scalar_type, value)));
                     }
                     _ => {}
                 }
                 for edge in &node.successors {
-                    reader
-                        .incoming
-                        .entry(edge.target)
-                        .or_default()
-                        .push(IncomingEdge {
+                    incoming.push((
+                        edge.target,
+                        IncomingEdge {
                             source: (block.id, index),
                             edge,
-                        });
+                        },
+                    ));
                 }
             }
         }
-        reader
+        incoming.sort_by_key(|row| row.0);
+        Self {
+            entry: function.entry,
+            formals,
+            types,
+            constants: std::cell::RefCell::new(constants),
+            definitions: build_first_wins(definitions),
+            booleans: build_first_wins(booleans),
+            integers: build_first_wins(integers),
+            owners: build_first_wins(owners),
+            incoming,
+            blocks,
+        }
+    }
+
+    fn scalar_type(&self, value: ValueId) -> Option<ScalarType> {
+        lookup(&self.types, value).copied()
+    }
+
+    fn definition(&self, value: ValueId) -> Option<&ScalarDefinition<'function>> {
+        lookup(&self.definitions, value)
+    }
+
+    fn owner(&self, value: ValueId) -> Option<BlockId> {
+        lookup(&self.owners, value).copied()
+    }
+
+    fn incoming_edges(&self, block: BlockId) -> &[(BlockId, IncomingEdge<'function>)] {
+        let start = self
+            .incoming
+            .partition_point(|(candidate, _)| *candidate < block);
+        let end =
+            start + self.incoming[start..].partition_point(|(candidate, _)| *candidate <= block);
+        &self.incoming[start..end]
+    }
+
+    fn block(&self, block: BlockId) -> Option<&'function optimization_unit::OptimizationBlock> {
+        lookup(&self.blocks, block).copied()
     }
 
     pub(super) fn is_formal(&self, value: ValueId) -> bool {
@@ -212,7 +270,7 @@ impl<'function> ScalarExpressions<'function> {
         terminal_psi::StructuralArgument,
     > {
         use terminal_semantics::storage::native_borrows::{AddressCall, AddressDefinition};
-        if let Some(definition) = self.definitions.get(&value) {
+        if let Some(definition) = self.definition(value) {
             if let Some(call) = definition.node.operation.module_invocation() {
                 let (block, index) = definition.position;
                 let Ok(index) = u32::try_from(index) else {
@@ -267,40 +325,36 @@ impl<'function> ScalarExpressions<'function> {
         if self.is_formal(value) {
             return AddressDefinition::Parameter;
         }
-        let Some(owner) = self.owners.get(&value) else {
+        let Some(owner) = self.owner(value) else {
             return AddressDefinition::Opaque;
         };
         AddressDefinition::Incoming(
-            self.incoming
-                .get(owner)
-                .into_iter()
-                .flatten()
-                .map(|incoming| incoming.edge.binding(value).map(|binding| binding.argument))
+            self.incoming_edges(owner)
+                .iter()
+                .map(|(_, incoming)| incoming.edge.binding(value).map(|binding| binding.argument))
                 .collect(),
         )
     }
 
     pub(crate) fn literal(&self, value: ValueId) -> Option<T> {
-        if let Some(&literal) = self.booleans.get(&value) {
+        if let Some(&literal) = lookup(&self.booleans, value) {
             return Some(T::Boolean(literal));
         }
         let (scalar_type, literal) = self.constants.borrow_mut().value(value, |value| {
-            if let Some(&(scalar_type, literal)) = self.integers.get(&value) {
+            if let Some(&(scalar_type, literal)) = lookup(&self.integers, value) {
                 return Some(terminal_semantics::ScalarConstantOrigin::Literal(
                     scalar_type,
                     literal,
                 ));
             }
-            let owner = *self.owners.get(&value)?;
+            let owner = self.owner(value)?;
             if owner == self.entry {
                 return None;
             }
             let incoming = self
-                .incoming
-                .get(&owner)
-                .into_iter()
-                .flatten()
-                .map(|incoming| incoming.edge.binding(value).map(|binding| binding.argument))
+                .incoming_edges(owner)
+                .iter()
+                .map(|(_, incoming)| incoming.edge.binding(value).map(|binding| binding.argument))
                 .collect::<Option<Vec<_>>>()?;
             Some(terminal_semantics::ScalarConstantOrigin::Incoming(incoming))
         })?;
@@ -314,15 +368,14 @@ impl<'function> ScalarExpressions<'function> {
     }
 
     pub(super) fn expression(&self, value: ValueId) -> Option<T> {
-        let types = &self.types;
         kernel::scalar_payload_expression(value, &|value| {
-            let scalar_type = *types.get(&value)?;
+            let scalar_type = self.scalar_type(value)?;
             if let Some(literal) = self.literal(value) {
                 return Some((scalar_type, Some(literal)));
             }
-            let term = |value| Some(Box::new(T::value(value, *types.get(&value)?)));
-            let integer = |value| types.get(&value)?.as_integer();
-            let denotation = self.definitions.get(&value).and_then(|definition| {
+            let term = |value| Some(Box::new(T::value(value, self.scalar_type(value)?)));
+            let integer = |value| self.scalar_type(value)?.as_integer();
+            let denotation = self.definition(value).and_then(|definition| {
                 let node = definition.node;
                 Some(match &node.operation {
                     O::IntegerArithmetic {
