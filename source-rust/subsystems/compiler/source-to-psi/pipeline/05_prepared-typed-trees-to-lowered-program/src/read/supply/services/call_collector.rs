@@ -5,7 +5,7 @@ use semantic_vocabulary::{ContractId, MachineId, ServiceReachId};
 use terminal_check_tables::Checked;
 
 use super::policies::union_services;
-use super::unavailable;
+use crate::publication::identity as foreign;
 
 use crate::body::{
     Body, CallTarget, Expression, ExpressionKind as E, RecordType, Signature, Statement,
@@ -165,7 +165,7 @@ impl<'a> CallCollector<'a> {
             {
                 binding.push(FormalSelection {
                     position: u32::try_from(position)
-                        .map_err(|_| unavailable(id, "invocation parameter coordinate overflow"))?,
+                        .map_err(|_| foreign(id, "invocation parameter coordinate overflow"))?,
                     path: Vec::new(),
                     borrows: 0,
                 });
@@ -190,7 +190,7 @@ impl<'a> CallCollector<'a> {
                     *collector
                         .parameters
                         .get_mut(*slot)
-                        .ok_or_else(|| unavailable(id, "binding names no body slot"))? = parameter;
+                        .ok_or_else(|| foreign(id, "binding names no body slot"))? = parameter;
                 }
                 _ => {}
             }
