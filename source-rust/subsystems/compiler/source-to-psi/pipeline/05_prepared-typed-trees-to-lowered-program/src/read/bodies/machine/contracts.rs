@@ -1,4 +1,5 @@
 use super::*;
+use crate::publication::identity as foreign;
 
 pub(in crate::read) type LoweredFormal = (ValueType, bool, Option<crate::body::Borrowed>);
 
@@ -191,7 +192,7 @@ impl<'t> Program<'t> {
             })
             .count();
         let result_value = ValueId::new(scalar_formals as u64 + 1)
-            .ok_or_else(|| refuse_at(id, Unserved::Contract("result identity")))?;
+            .ok_or_else(|| foreign(id, "result identity"))?;
         // `requires` and crash guards observe entry inputs; `ensures` observes
         // inputs and completion storage. Bodyless machines attach `result` to
         // their single entry state, matching machines with bodies.
@@ -358,10 +359,7 @@ impl<'t> Program<'t> {
                                     if self.denoting && !self.selected_header {
                                         let position = |index: usize| {
                                             u32::try_from(index).map_err(|_| {
-                                                refuse_at(
-                                                    id,
-                                                    Unserved::Contract("too many ensures clauses"),
-                                                )
+                                                foreign(id, "too many ensures clauses")
                                             })
                                         };
                                         self.restated_ensures.push((
@@ -853,10 +851,7 @@ impl<'t> Program<'t> {
         formal: &StateParameter,
     ) -> Checked<LoweredFormal> {
         if !formal.symbol.is_valid() {
-            return Err(refuse_at(
-                id,
-                Unserved::Spelling("parameter without a symbol"),
-            ));
+            return Err(foreign(id, "parameter without a symbol"));
         }
         if formal.is_const {
             return Err(refuse_at(id, Unserved::Parameter("const parameter")));
@@ -990,9 +985,7 @@ impl<'t> Program<'t> {
                     _ => self.plain_scalar_reference(id, scalar)?,
                 }))
                 .filter(|identity| !identity.is_empty())
-                .ok_or_else(|| {
-                    refuse_at(id, Unserved::Spelling("referent type without an identity"))
-                })?,
+                .ok_or_else(|| foreign(id, "referent type without an identity"))?,
             ),
         };
         let outer = match ordinary_region {
@@ -1000,12 +993,7 @@ impl<'t> Program<'t> {
             None => *self
                 .region_tuple(value_type.regions())
                 .first()
-                .ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Parameter("view without its outer loan region"),
-                    )
-                })?,
+                .ok_or_else(|| foreign(id, "view without its outer loan region"))?,
         };
         let regions = self.intern_regions(vec![outer]);
         Ok((
