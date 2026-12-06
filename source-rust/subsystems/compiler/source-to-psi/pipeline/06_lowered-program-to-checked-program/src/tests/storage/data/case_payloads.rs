@@ -1372,8 +1372,16 @@ ensures result == 42 {
         }
 
         // Passing a structural argument across `true_edge` makes that arrival owe
-        // the same `ArrivalInvariant` row that lowering emits for argument-bearing edges.
+        // the same `ArrivalInvariant` row that lowering emits for argument-bearing edges,
+        // and the new block parameter place must be registered in the machine's place table.
         let tables = closure.tables.machines.get_mut(machine_id).unwrap();
+        let exact = tables
+            .places
+            .push(terminal_check_tables::bindings::PlaceRow {
+                origin: terminal_check_tables::bindings::PlaceOrigin::Root(new_place_id),
+                children: Vec::new(),
+            });
+        assert_eq!(tables.roots.push(exact), new_place_id);
         let obligation =
             tables
                 .obligations
