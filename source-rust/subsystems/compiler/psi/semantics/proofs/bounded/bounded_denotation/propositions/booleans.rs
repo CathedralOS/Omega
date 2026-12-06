@@ -892,7 +892,12 @@ impl Denotation {
                     _ => term,
                 });
             }
-            Term::Constant { .. } | Term::Sort(_) | Term::Two | Term::TwoZero | Term::TwoOne => {
+            Term::Constant { .. }
+            | Term::Sort(_)
+            | Term::Empty
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne => {
                 return Some(term);
             }
             _ => {}

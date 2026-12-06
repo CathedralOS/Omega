@@ -836,7 +836,6 @@ impl Prover<'_> {
         for room in self.offset_rooms(sum) {
             if output != &room.end && matches!(room.end, ScalarTerm::Value { .. }) {
                 if self.interior_sum_search {
-                    self.subgoal_landing_truncated = true;
                     return edges;
                 }
                 let goal = Proposition::LessThan(output.clone(), room.end.clone());

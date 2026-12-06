@@ -223,7 +223,7 @@ impl Denotation {
 
     /// Prove `Id Int (int_clamp_nonneg x_t) clamped_t` for an arbitrary `BigInt` numeral
     /// without unfolding unary `Nat` recursion.
-    fn clamp_nonneg_numeral_eq(
+    pub(super) fn clamp_nonneg_numeral_eq(
         &mut self,
         x: &BigInt,
     ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
@@ -249,7 +249,7 @@ impl Denotation {
     }
 
     /// Prove `Id Int (int_clamp_range lo_t hi_t x_t) clamped_t` for arbitrary `BigInt` numerals.
-    fn clamp_range_numeral_eq(
+    pub(super) fn clamp_range_numeral_eq(
         &mut self,
         lo: &BigInt,
         hi: &BigInt,
@@ -527,6 +527,56 @@ impl Denotation {
             .arena
             .apply_arguments(id_head, &[lo_t, mod_t, raw, lo_le_raw, raw_lt_lom]);
         Ok(Some((wrapped, wrap_eq)))
+    }
+
+    /// Prove `Id Int (int_wrap_range lo modulus x) wrapped` for arbitrary `BigInt` numerals.
+    pub(super) fn wrap_range_numeral_eq(
+        &mut self,
+        lo: &BigInt,
+        modulus: &BigInt,
+        x: &BigInt,
+    ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
+        if modulus <= &BigInt::zero() {
+            return Ok(None);
+        }
+        let lo_t = self.math_literal(lo.clone())?;
+        let mod_t = self.math_literal(modulus.clone())?;
+        let x_t = self.math_literal(x.clone())?;
+        let hi_plus_1 = lo.add(modulus);
+        if x >= lo && x < &hi_plus_1 {
+            let (core, _, wrap_laws) = self.integer_wrap_laws()?;
+            let int = self.constant(core.int);
+            let Some(lo_le_x) = self.big_le_numeral(lo, x)? else {
+                return Ok(None);
+            };
+            let Some(x_lt_hi1) = self.big_lt_numeral(x, &hi_plus_1)? else {
+                return Ok(None);
+            };
+            let hi1_t = self.math_literal(hi_plus_1)?;
+            let lom_t = self.binary_terms(BinaryOp::Add, lo_t, mod_t)?;
+            let lom_eq = self.rem_eval_add_big(lo, modulus)?;
+            let sym_lom = self.symmetry(int, lom_t, hi1_t, lom_eq);
+            let x_lt_lom = self.ord_subst(true, false, hi1_t, lom_t, x_t, sym_lom, x_lt_hi1)?;
+            let id_head = self.constant(wrap_laws.int_wrap_range_id);
+            let eq = self
+                .arena
+                .apply_arguments(id_head, &[lo_t, mod_t, x_t, lo_le_x, x_lt_lom]);
+            return Ok(Some((x.clone(), x_t, eq)));
+        }
+        let Some((_, mut r)) = x.sub(lo).div_rem(modulus) else {
+            return Ok(None);
+        };
+        if r.is_negative() {
+            r = r.add(modulus);
+        }
+        let res = lo.add(&r);
+        let res_t = self.math_literal(res.clone())?;
+        let (core, _) = self.integer_div_ops()?;
+        let int = self.constant(core.int);
+        let term = self.wrap_range_term(lo_t, mod_t, x_t)?;
+        let eq = self.id(int, term, res_t);
+        let evidence = self.decision(eq)?;
+        Ok(Some((res, res_t, evidence)))
     }
 
     /// Derive `L <= wrap_op(a, b)` or `wrap_op(a, b) <= U` for
@@ -10985,5 +11035,86 @@ mod tests {
             .is_err()
         );
         let _ = uy;
+    }
+
+    #[test]
+    fn direct_wrapping_wide_carriers_stay_within_default_budget() {
+        use crate::{Budget, verify_bounded_certificate};
+        for ty in [
+            IntegerType::new(IntegerSign::Signed, 16).unwrap(),
+            IntegerType::new(IntegerSign::Signed, 32).unwrap(),
+            IntegerType::new(IntegerSign::Signed, 64).unwrap(),
+        ] {
+            let var = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(ty));
+            let lit = |n: i128| ScalarTerm::integer(ty, IntegerValue::Signed(n)).unwrap();
+            let ctx = PropositionContext::from_value_types([
+                (ValueId::new(1).unwrap(), ScalarType::Integer(ty)),
+                (ValueId::new(2).unwrap(), ScalarType::Integer(ty)),
+            ])
+            .unwrap();
+            let (x, y) = (var(1), var(2));
+            let add = ScalarTerm::WrappingIntegerAdd {
+                scalar_type: ty,
+                left: Box::new(x.clone()),
+                right: Box::new(y.clone()),
+            };
+            let prem = Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(x.clone(), lit(10)),
+                Proposition::LessOrEqual(lit(-10), x.clone()),
+                Proposition::LessOrEqual(y.clone(), lit(1)),
+                Proposition::LessOrEqual(lit(1), y.clone()),
+            ]);
+            let goal = Proposition::LessOrEqual(add.clone(), lit(11));
+            verify_bounded_certificate(
+                &ctx,
+                &goal,
+                std::slice::from_ref(&prem),
+                &[],
+                &ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::IntegerAffineBound {
+                        root_bound: Box::new(ProofNode {
+                            conclusion: prem.clone(),
+                            rule: ProofRule::Assumption { index: 0 },
+                        }),
+                        witness: IntegerAffineWitness {
+                            root: x.clone(),
+                            target: add.clone(),
+                            definition_axioms: Vec::new(),
+                            literal_axioms: Vec::new(),
+                        },
+                    },
+                },
+                &mut Budget::default(),
+            )
+            .expect("wide wrapping add bound verifies within default conversion budget");
+
+            let bad_goal = Proposition::LessOrEqual(add.clone(), lit(10));
+            assert!(
+                verify_bounded_certificate(
+                    &ctx,
+                    &bad_goal,
+                    std::slice::from_ref(&prem),
+                    &[],
+                    &ProofNode {
+                        conclusion: bad_goal.clone(),
+                        rule: ProofRule::IntegerAffineBound {
+                            root_bound: Box::new(ProofNode {
+                                conclusion: prem.clone(),
+                                rule: ProofRule::Assumption { index: 0 },
+                            }),
+                            witness: IntegerAffineWitness {
+                                root: x,
+                                target: add,
+                                definition_axioms: Vec::new(),
+                                literal_axioms: Vec::new(),
+                            },
+                        },
+                    },
+                    &mut Budget::default(),
+                )
+                .is_err()
+            );
+        }
     }
 }

@@ -4761,3 +4761,99 @@ fn unit_disjunctions_propagate_before_exponential_branching() {
     let mut prover = Prover::new(&context, &negative, &[], &values, &mut activity);
     assert!(prover.prove(&goal).is_err());
 }
+
+#[test]
+fn interior_sum_edges_memoize_without_exhausting_step_budget() {
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_scalar = ScalarType::Integer(u64_ty);
+    let mut values = IdTable::default();
+    let mut next_param = |position: u32| {
+        let id = values.push(ValueRow {
+            scalar_type: u64_scalar,
+            origin: ValueOrigin::MachineParameter { position },
+            rigid: None,
+        });
+        ScalarTerm::value(id, u64_scalar)
+    };
+    let src_len = next_param(0);
+    let block_start = next_param(1);
+    let block_end = next_param(2);
+    let cap_ok = next_param(3);
+    let cap_too_large = next_param(4);
+    let end_pos = next_param(5);
+    let raw_len = next_param(6);
+    let gap = next_param(7);
+    let bool_terms: Vec<_> = (0..8u32)
+        .map(|i| {
+            let id = values.push(ValueRow {
+                scalar_type: ScalarType::Boolean,
+                origin: ValueOrigin::MachineParameter { position: 8 + i },
+                rigid: None,
+            });
+            ScalarTerm::value(id, ScalarType::Boolean)
+        })
+        .collect();
+
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let lit = |value: u64| {
+        ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(u128::from(value))).unwrap()
+    };
+
+    let build_problem = |cap_term: &ScalarTerm, cap_val: u64| {
+        let sum = ScalarTerm::exact_integer_add(u64_ty, block_start.clone(), lit(cap_val)).unwrap();
+        let diff_gap =
+            ScalarTerm::exact_integer_subtract(u64_ty, block_end.clone(), block_start.clone())
+                .unwrap();
+        let diff_raw =
+            ScalarTerm::exact_integer_subtract(u64_ty, end_pos.clone(), block_start.clone())
+                .unwrap();
+        let axioms = vec![
+            Proposition::Equal(gap.clone(), diff_gap),
+            Proposition::Equal(cap_term.clone(), sum),
+            Proposition::Equal(raw_len.clone(), diff_raw),
+        ];
+        let mut assumptions = vec![
+            Proposition::LessOrEqual(block_start.clone(), block_end.clone()),
+            Proposition::LessOrEqual(block_end.clone(), src_len.clone()),
+            Proposition::LessOrEqual(src_len.clone(), lit(1_073_741_824)),
+            Proposition::Disjunction(vec![
+                Proposition::Conjunction(vec![
+                    Proposition::LessThan(lit(65_535), gap.clone()),
+                    Proposition::LessOrEqual(block_start.clone(), end_pos.clone()),
+                    Proposition::LessOrEqual(end_pos.clone(), cap_term.clone()),
+                ]),
+                Proposition::Conjunction(vec![
+                    Proposition::LessOrEqual(gap.clone(), lit(65_535)),
+                    Proposition::LessOrEqual(block_start.clone(), end_pos.clone()),
+                    Proposition::Equal(end_pos.clone(), block_end.clone()),
+                ]),
+            ]),
+        ];
+        // Include extra non-unit boolean disjunctions to mirror join facts in scope.
+        for b in &bool_terms {
+            assumptions.push(Proposition::Disjunction(vec![
+                Proposition::Equal(b.clone(), ScalarTerm::Boolean(true)),
+                Proposition::Equal(b.clone(), ScalarTerm::Boolean(false)),
+            ]));
+        }
+        (assumptions, axioms)
+    };
+
+    let goal = Proposition::LessOrEqual(raw_len.clone(), lit(65_535));
+    let (positive, pos_axioms) = build_problem(&cap_ok, 65_535);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &positive, &pos_axioms, &values, &mut activity);
+    let proof = prover.prove(&goal).unwrap();
+    assert!(!prover.steps_exhausted());
+    proof_admission::accept_certificate(&context, &goal, &positive, &pos_axioms, &proof).unwrap();
+
+    // Negative twin: clamping at 65_536 instead of 65_535 must be refused cleanly
+    // without exhausting the proof search step budget.
+    let (negative, neg_axioms) = build_problem(&cap_too_large, 65_536);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &negative, &neg_axioms, &values, &mut activity);
+    assert!(prover.prove(&goal).is_err());
+    assert!(!prover.steps_exhausted());
+}
