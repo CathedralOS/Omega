@@ -32,7 +32,7 @@ pub(crate) fn capture_source_questions(
     .map_err(|error| Refusal {
         source_span: error.source_span(),
         site: terminal_check_tables::RefusalSite::Machine(entry, Construct::Machine),
-        reason: RefusalReason::Unsupported,
+        reason: RefusalReason::ForeignIdentity,
         detail: error.to_string(),
         obligation: None,
     })

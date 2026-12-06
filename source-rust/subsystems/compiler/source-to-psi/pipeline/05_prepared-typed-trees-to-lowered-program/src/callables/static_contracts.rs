@@ -287,7 +287,7 @@ impl StaticContracts {
                                             )
                                         })?;
                                     let reader = source_reader.ok_or_else(|| {
-                                        crate::read::services::unavailable(
+                                        foreign(
                                             machine,
                                             "requirement instance lost its source identity owner",
                                         )
@@ -297,9 +297,7 @@ impl StaticContracts {
                                         requirement.declaration,
                                         &mut qualifications.identities,
                                     )
-                                    .map_err(|reason| {
-                                        crate::read::services::unavailable(machine, reason)
-                                    })?;
+                                    .map_err(|reason| foreign(machine, reason))?;
                                     crate::lower::static_signature_header(
                                         machine,
                                         contract,
@@ -404,13 +402,13 @@ impl StaticContracts {
                     .as_ref()
                     .map(|provider| -> Checked<StaticProviderCandidate> {
                         let reader = source_reader.ok_or_else(|| {
-                            crate::read::services::unavailable(
+                            foreign(
                                 context,
                                 "static provider lost its immutable source declaration table",
                             )
                         })?;
                         let sources = reader.exact_toolchain_sources().map_err(|_| {
-                            crate::read::services::unavailable(
+                            foreign(
                                 context,
                                 "static provider lost its exact toolchain source identities",
                             )
@@ -421,7 +419,7 @@ impl StaticContracts {
                             provider.declaration,
                             &mut qualifications.identities,
                         )
-                        .map_err(|reason| crate::read::services::unavailable(context, reason))?;
+                        .map_err(|reason| foreign(context, reason))?;
                         Ok(StaticProviderCandidate {
                             boundary: provider.boundary,
                             declaration: terminal_psi::NominalDeclarationIdentity::new(identity),
