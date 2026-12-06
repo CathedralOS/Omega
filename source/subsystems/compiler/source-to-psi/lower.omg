@@ -4108,7 +4108,8 @@ machine lower_borrow_arg(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::T
     let cast: bool = loan.next_tok < |lex|::TOK_LAST && tok_kind(ts, loan.next_tok) == |lex|::TOK_AS;
     transition {
         want_bty != |fir|::TY_NONE && field && !cast && borrowed != wanted -> {
-            _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, tok_abs_start(ts, i, base)); ExprResult { .. }
+            _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, tok_abs_start(ts, i, base));
+            ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
         },
         loan.val_id > 0 && wanted > 0 && !cast && di > 0 && di < |fir|::MAX_INSTS
             -> prove_array_argument(src, prog, loan, di, field, wanted, tok_abs_start(ts, i, base), ir),

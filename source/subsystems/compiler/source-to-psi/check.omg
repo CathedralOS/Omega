@@ -9636,8 +9636,8 @@ machine entry_field_intact(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs:
             _ -> false
         }
     }
-    machine forward(ir: @|fir|::FlatIR, block: u64, i: u64, at: u64) -> bool terminates? {
-        block > 0 && block < 512 && (ir.blocks[block].first_inst > i || ir.blocks[block].first_inst > at)
+    machine forward(ir: @|fir|::FlatIR, target: u64, i: u64, at: u64) -> bool terminates? {
+        target > 0 && target < 512 && (ir.blocks[target].first_inst > i || ir.blocks[target].first_inst > at)
     }
     machine scan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, field: FieldRange, i: u64, at: u64) -> bool terminates? {
         transition {
