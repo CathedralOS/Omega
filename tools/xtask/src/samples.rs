@@ -969,15 +969,23 @@ fn settle_review(
     source_inputs: &[String],
     cli_args: &[String],
 ) -> Result<(), String> {
-    let mut update = cli.command();
-    update
-        .args(["packages", "update", "--project"])
-        .arg(sample_dir)
-        .args(["--target", target]);
+    // Retain the last review stage in each command's stderr even if the gate
+    // stops the package manager before it can write its review.
+    let package_update = || {
+        let mut command = cli.command();
+        command
+            .env("OMEGA_REVIEW_TIMINGS", "1")
+            .args(["packages", "update", "--project"])
+            .arg(sample_dir)
+            .stdin(Stdio::null());
+        command
+    };
+    let mut update = package_update();
+    update.args(["--target", target]);
     with_cli_args(&mut update, cli_args, CliCommand::PackageUpdate);
     with_source_inputs(&mut update, source_inputs);
-    update.stdin(Stdio::null());
-    let out = execution::output(&mut update, evidence, "update")?;
+    let mut command_name = "update";
+    let mut status = execution::run(&mut update, evidence, command_name)?;
     let review_path = sample_dir
         .join("build/package-manager")
         .join(format!("review-{target}.txt"));
@@ -1004,36 +1012,28 @@ fn settle_review(
                 "sha256": execution::digest(&review_path)?, "modified_unix_nanos": fs::metadata(&review_path).and_then(|m| m.modified()).map_err(|e| e.to_string())?
                     .duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos()}),
             )?;
-            let mut resume_cmd = cli.command();
-            resume_cmd
-                .args(["packages", "update", "--project"])
-                .arg(sample_dir)
-                .arg("--resume");
+            let mut resume_cmd = package_update();
+            resume_cmd.arg("--resume");
             with_cli_args(&mut resume_cmd, cli_args, CliCommand::PackageUpdate);
-            resume_cmd.stdin(Stdio::null());
-            let resume = execution::output(&mut resume_cmd, evidence, "resume")?;
-            if !resume.status.success() {
-                return Err(format!(
-                    "resume-failed ({}): {}{}",
-                    resume.status,
-                    String::from_utf8_lossy(&resume.stdout),
-                    String::from_utf8_lossy(&resume.stderr)
-                ));
-            }
-        } else if !out.status.success() {
-            return Err(format!(
-                "update failed ({}): {}{}",
-                out.status,
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ));
+            command_name = "resume";
+            status = execution::run(&mut resume_cmd, evidence, command_name)?;
         }
-    } else if !out.status.success() {
+    }
+    if !status.success() {
+        let stdout = execution::read_bounded(&evidence.join(format!("{command_name}.stdout")))?;
+        let stderr = execution::read_bounded(&evidence.join(format!("{command_name}.stderr")))?;
+        let diagnostic: String = String::from_utf8_lossy(&stderr)
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("omega_review_timings "))
+            .collect();
+        let failure = if command_name == "resume" {
+            "resume-failed"
+        } else {
+            "update failed"
+        };
         return Err(format!(
-            "update failed ({}): {}{}",
-            out.status,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            "{failure} ({status}): {}{diagnostic}",
+            String::from_utf8_lossy(&stdout),
         ));
     }
     retain_accepted_inputs(sample_dir, evidence)
@@ -2156,6 +2156,14 @@ mod tests {
             );
             assert!(report.contains(evidence.to_str().unwrap()), "{report}");
             let command = if name == "resume" { "resume" } else { "update" };
+            let receipt: serde_json::Value = serde_json::from_slice(
+                &fs::read(evidence.join(format!("{command}.json"))).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                receipt["environment_overrides"]["OMEGA_REVIEW_TIMINGS"],
+                "1"
+            );
             let stderr = fs::read_to_string(evidence.join(format!("{command}.stderr"))).unwrap();
             assert!(
                 report.contains(&stderr),
