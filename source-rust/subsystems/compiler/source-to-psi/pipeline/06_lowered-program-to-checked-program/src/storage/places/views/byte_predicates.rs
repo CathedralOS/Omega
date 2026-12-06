@@ -30,7 +30,20 @@ impl<'a> Storage<'a> {
                 self.lowered,
                 references,
             )
-            .map_err(|error| self.unsupported(Construct::Machine, error.detail))?;
+            .map_err(|error| {
+                if error.detail
+                    == "a byte qualification change has no reconstructed source predicates"
+                {
+                    refusal(
+                        RefusalReason::Unestablished,
+                        self.machine,
+                        Construct::Machine,
+                        error.detail,
+                    )
+                } else {
+                    self.foreign(Construct::Machine, error.detail)
+                }
+            })?;
         for (edge, established) in changes {
             if !established {
                 let concerns = Construct::Edge(edge);
@@ -63,7 +76,13 @@ impl<'a> Storage<'a> {
                             "a byte transfer's source does not establish its primitive byte-domain \
                                  qualifications",
                         )),
-                        Err(reason) => Err(self.unsupported(concerns, reason)),
+                        Err("byte transfer source predicates are unavailable") => Err(refusal(
+                            RefusalReason::Unestablished,
+                            self.machine,
+                            concerns,
+                            "byte transfer source predicates are unavailable",
+                        )),
+                        Err(reason) => Err(self.foreign(concerns, reason)),
                     },
                 );
                 if let Err(refused) = establishment {
@@ -81,18 +100,12 @@ impl<'a> Storage<'a> {
                     );
                     let verdict = match supplied {
                         Some(supplied) if supplied.implies(predicates) => Ok(()),
-                        Some(_) => Err(refusal(
+                        Some(_) | None => Err(refusal(
                             RefusalReason::Unestablished,
                             self.machine,
                             concerns,
                             "a byte view is stored into a field of a byte domain, and the bytes \
                              it shows are not in that domain",
-                        )),
-                        None => Err(self.unsupported(
-                            concerns,
-                            &format!(
-                                "internal compiler error: byte view stored in a byte-domain field is missing source predicates: {source:?}",
-                            ),
                         )),
                     };
                     if let Err(refused) = verdict {
@@ -135,10 +148,10 @@ impl<'a> Storage<'a> {
         )
         .is_none()
         {
-            return Err(self.unsupported(
+            return Err(self.foreign(
                 concerns,
                 &format!(
-                    "internal compiler error: byte literal qualifications are not pure primitive byte domains: type {structural_type:?}, domains {qualifications:?}",
+                    "byte literal qualifications are not pure primitive byte domains: type {structural_type:?}, domains {qualifications:?}",
                 ),
             ));
         }
@@ -520,7 +533,14 @@ impl<'a> Storage<'a> {
                 let origins = match self.payload_backings(references, actual, evaluated_at, at) {
                     Ok(origins) if !origins.is_empty() => origins,
                     Ok(_) => continue,
-                    Err(refused) if refused.reason == RefusalReason::Unsupported => continue,
+                    Err(refused)
+                        if matches!(
+                            refused.reason,
+                            RefusalReason::Unsupported | RefusalReason::Unestablished
+                        ) =>
+                    {
+                        continue;
+                    }
                     Err(refused) => return Err(refused),
                 };
                 let mut watched = vec![Backing::direct(actual.clone())];

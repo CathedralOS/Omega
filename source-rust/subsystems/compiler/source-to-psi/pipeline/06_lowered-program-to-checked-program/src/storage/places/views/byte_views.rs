@@ -55,9 +55,11 @@ impl<'a> Storage<'a> {
                 operation.id,
             ))
             .map_err(crate::Unbound::Refused)?;
-        let before = after.checked_sub(1).ok_or(crate::Unbound::Unsupported(
-            "a byte observation has no instruction position",
-        ))?;
+        let before = after.checked_sub(1).ok_or_else(|| {
+            crate::Unbound::Refused(
+                self.foreign(concerns, "a byte observation has no instruction position"),
+            )
+        })?;
         self.byte_source_at(
             references,
             tables,
@@ -101,13 +103,12 @@ impl<'a> Storage<'a> {
         let result = std::mem::replace(result, ScalarTerm::Boolean(false));
         let predicate = *predicate;
         let actual = self.argument(&self.byte_operand_argument(operand, concerns)?, concerns)?;
-        let subject = match self
-            .byte_operand_predicate(references, tables, predicate, &actual, operation)
-        {
-            Ok(subject) => subject,
-            Err(crate::Unbound::Refused(refusal)) => return Err(refusal),
-            Err(crate::Unbound::Unsupported(_) | crate::Unbound::Unproved(_)) => return Ok(None),
-        };
+        let subject =
+            match self.byte_operand_predicate(references, tables, predicate, &actual, operation) {
+                Ok(subject) => subject,
+                Err(crate::Unbound::Refused(refusal)) => return Err(refusal),
+                Err(_) => return Ok(None),
+            };
         let stable = match &subject {
             ScalarTerm::Boolean(_) => true,
             ScalarTerm::ByteSequencePredicate { root, path, .. } if path.is_empty() => {
@@ -227,9 +228,7 @@ impl<'a> Storage<'a> {
                     .and_then(|field| field.field_type.byte_sequence_carrier())
                     .map(StructuralTypeShape::ByteSequence)
             })
-            .ok_or_else(|| {
-                self.unsupported(concerns, "a byte view without its exact descriptor type")
-            })
+            .ok_or_else(|| self.foreign(concerns, "a byte view without its exact descriptor type"))
     }
 
     /// Checks passing a fixed byte array as a borrowed byte slice; uses the same rule as
@@ -269,7 +268,7 @@ impl<'a> Storage<'a> {
         )
         .is_none()
         {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "an array loan without byte-view type, extent and qualification correspondence",
             ));
@@ -330,7 +329,7 @@ impl<'a> Storage<'a> {
                 .is_some_and(<[_]>::is_empty)
             || !element_admitted
         {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "an array view without plain element storage and unclaimed backing",
             ));
@@ -382,7 +381,7 @@ impl<'a> Storage<'a> {
         let whole_representation = matches!(region, ElementViewRegion::WholeRepresentation { .. });
         // `WholeRepresentation` supplies no mutable access (`byte_views.md`).
         if whole_representation && access != StructuralAccess::SharedBorrow {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "an exclusive whole-representation view without establishment and handback evidence",
             ));
@@ -466,7 +465,7 @@ impl<'a> Storage<'a> {
             &source.path,
         )
         .ok_or_else(|| {
-            self.unsupported(
+            self.violation(
                 concerns,
                 "a collection view cannot discard an enclosing qualification",
             )
@@ -492,7 +491,7 @@ impl<'a> Storage<'a> {
                 .any(|row| !typed || !row.is_element_membership())
             || !actual.additional_input_qualifications.is_empty()
         {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "collection view cannot preserve these backing qualifications",
             ));
@@ -507,7 +506,7 @@ impl<'a> Storage<'a> {
                     access,
                 )
             {
-                return Err(self.unsupported(
+                return Err(self.violation(
                     concerns,
                     "collection view needs its exact plain backing and access",
                 ));
@@ -534,7 +533,7 @@ impl<'a> Storage<'a> {
                     )
                 })
             {
-                return Err(self.unsupported(
+                return Err(self.foreign(
                     concerns,
                     "symbolic collection view needs its exact whole backing and element descriptor",
                 ));
@@ -565,16 +564,16 @@ impl<'a> Storage<'a> {
             })
         }
         .ok_or_else(|| {
-            self.unsupported(
+            self.foreign(
                 concerns,
-                "internal compiler error: array view is missing its whole-array storage scope",
+                "array view is missing its whole-array storage scope",
             )
         })?;
         if window.backing_path != source.path
             || window.offset != 0
             || window.length != window.backing_length
         {
-            return Err(self.unsupported(
+            return Err(self.foreign(
                 concerns,
                 "array view needs its whole plain backing without qualification loss",
             ));
@@ -623,7 +622,7 @@ impl<'a> Storage<'a> {
             source.access,
         )
         else {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "a whole-representation view whose target elements do not exactly tile its source elements",
             ));
@@ -633,7 +632,7 @@ impl<'a> Storage<'a> {
             ..
         } = selected.shape
         else {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "a whole-representation view needs a readable borrowed source view",
             ));
@@ -663,7 +662,7 @@ impl<'a> Storage<'a> {
                 .scalar_restriction
                 .is_some()
         {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "an array view without plain element storage and unclaimed backing",
             ));
@@ -674,7 +673,7 @@ impl<'a> Storage<'a> {
             &source.path,
         )
         .ok_or_else(|| {
-            self.unsupported(
+            self.violation(
                 concerns,
                 "a collection view cannot discard an enclosing qualification",
             )
@@ -683,7 +682,7 @@ impl<'a> Storage<'a> {
             || !projected.is_empty()
             || !actual.additional_input_qualifications.is_empty()
         {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "collection view needs its whole plain backing without qualification loss",
             ));
@@ -696,7 +695,7 @@ impl<'a> Storage<'a> {
                 StructuralAccess::SharedBorrow,
             )?
         {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "a whole-representation view needs a readable borrowed source view",
             ));
@@ -717,7 +716,7 @@ impl<'a> Storage<'a> {
                     })
             });
         if !measured {
-            return Err(self.unsupported(
+            return Err(self.foreign(
                 concerns,
                 "a whole-representation view whose source length is not its view's measurement directly before it",
             ));
@@ -786,9 +785,6 @@ impl<'a> Storage<'a> {
         let count = operands.iter().flatten().count();
         for (ordinal, operand) in operands.into_iter().flatten().enumerate() {
             let actual = self.byte_operand_argument(operand, concerns)?;
-            if actual.access != StructuralAccess::SharedBorrow {
-                return Err(self.unsupported(concerns, "a byte observation without shared access"));
-            }
             self.readable_byte_view(operation, actual.place, &actual.path)?;
             // `after` includes this op; one length op per operand must immediately precede it.
             let measured = after.checked_sub(count + 1 - ordinal)
@@ -806,7 +802,7 @@ impl<'a> Storage<'a> {
                     })
                 });
             if !measured {
-                return Err(self.unsupported(concerns, "a byte observation whose length is not its view's measurement directly before it"));
+                return Err(self.foreign(concerns, "a byte observation whose length is not its view's measurement directly before it"));
             }
         }
         Ok(())
@@ -895,7 +891,7 @@ impl<'a> Storage<'a> {
         use terminal_psi::control_flow::ByteSequenceOperand;
         let source = operand.argument();
         if source.access != StructuralAccess::SharedBorrow {
-            return Err(self.unsupported(concerns, "a byte comparison without shared read access"));
+            return Err(self.foreign(concerns, "a byte comparison without shared read access"));
         }
         match operand {
             ByteSequenceOperand::Whole { source, .. } => Ok(source.clone()),
@@ -959,7 +955,7 @@ impl<'a> Storage<'a> {
         if !readable
             || !self.storage_access(root, path, concerns, StructuralAccess::SharedBorrow)?
         {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "a byte read without a readable descriptor occurrence",
             ));
@@ -1002,7 +998,7 @@ impl<'a> Storage<'a> {
                 .declared_requires(source.structural_type)
                 .is_some_and(<[_]>::is_empty)
         {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "a byte store without an unqualified exclusive descriptor",
             ));
@@ -1091,7 +1087,7 @@ impl<'a> Storage<'a> {
                 access,
             )
         {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "a subslice without matching source and result access",
             ));
@@ -1116,7 +1112,8 @@ impl<'a> Storage<'a> {
     }
 
     /// Verifies every arrival of `source` comes from backing usable with `access`:
-    /// a view parameter, a measured fixed array or bounded view, or (for shared bytes) a literal.
+    /// a view parameter, a measured fixed array or bounded view, a checked
+    /// provider/access view, or (for shared bytes) a literal.
     #[allow(clippy::too_many_arguments)]
     fn authenticated_view_backing(
         &self,
@@ -1128,11 +1125,12 @@ impl<'a> Storage<'a> {
         access: StructuralAccess,
         is_descriptor: &dyn Fn(&StructuralTypeShape) -> bool,
     ) -> Checked<()> {
-        use terminal_semantics::descriptor_results::DescriptorCallOrigin;
+        use terminal_semantics::descriptor_results::{
+            DescriptorCallOrigin, DescriptorProviderOutput, DescriptorSourceOrigin,
+        };
         let concerns = Construct::Operation(operation.id);
-        let location = self
-            .argument(source, concerns)?
-            .descriptor_location()
+        let locations = self
+            .descriptor_locations(&self.argument(source, concerns)?, concerns)?
             .ok_or_else(|| {
                 self.unsupported(
                     concerns,
@@ -1145,101 +1143,287 @@ impl<'a> Storage<'a> {
         let position = u32::try_from(after - 1).map_err(|_| {
             self.foreign(concerns, "a subslice position exceeds its descriptor graph")
         })?;
-        let origins = references
-            .source_origins(self.machine, (block, position), &location)
-            .filter(|origins| !origins.is_empty())
-            .ok_or_else(|| {
-                self.unsupported(concerns, "a subslice without established shared backing")
-            })?;
-        for origin in origins {
-            let authenticated = match origin {
-                DescriptorCallOrigin::Argument {
-                    source: backing,
-                    projection,
-                } => {
-                    if matches!(
-                        self.root_kind(backing, concerns)?,
-                        StructuralPlaceKind::Parameter { .. }
-                    ) {
-                        let shape = self.byte_shape(backing, &projection.path, concerns)?;
-                        let valid = is_descriptor(&shape)
-                            || match shape {
-                                StructuralTypeShape::ElementView {
-                                    element,
-                                    access: declared,
-                                } if typed => {
-                                    declared
-                                        .is_none_or(|available| access.admits_referent(available))
-                                        && self
-                                            .view_arrives_with_element(source, element, concerns)?
-                                }
-                                _ => false,
-                            };
-                        if valid
-                            && self.storage_access(backing, &projection.path, concerns, access)?
-                        {
-                            continue;
-                        }
+        let descriptor_matches = |shape: &StructuralTypeShape| -> Checked<bool> {
+            Ok(is_descriptor(shape)
+                || match shape {
+                    StructuralTypeShape::ElementView {
+                        element,
+                        access: declared,
+                    } if typed => {
+                        declared.is_none_or(|available| access.admits_referent(available))
+                            && self.view_arrives_with_element(source, *element, concerns)?
                     }
-                    let enclosing = projection.enclosing_storage().ok_or_else(|| {
-                        self.unsupported(concerns, "a shared subslice has no captured backing path")
-                    })?;
-                    let root = self.root_type(backing, concerns)?;
-                    let declaration = terminal_semantics::runtime_structural_path_tip(
-                        self.type_index,
-                        root,
-                        &enclosing.path,
-                    );
-                    let matching_backing = match declaration.map(|declaration| &declaration.shape) {
-                        Some(StructuralTypeShape::FixedArray {
-                            element: backing_element,
-                            length,
-                        }) => {
-                            // The view measured this array; const extents must belong here.
-                            let local_extent = match length {
-                                ArrayExtent::Literal(length) => *length != 0,
-                                ArrayExtent::Parameter { owner, .. } => *owner == self.machine,
-                                ArrayExtent::Application(_) => true,
-                            };
-                            let matching_element = match element {
-                                Some(element) => {
-                                    *backing_element == element
-                                        || self.view_arrives_with_element(
-                                            source,
-                                            *backing_element,
-                                            concerns,
-                                        )?
-                                }
-                                None => is_plain_byte_element(
-                                    self.declaration(*backing_element, concerns)?,
-                                ),
-                            };
-                            local_extent && matching_element
-                        }
-                        Some(StructuralTypeShape::ByteSequence(
-                            ByteSequenceCarrier::BoundedView { .. },
-                        )) => !typed,
-                        _ => false,
-                    };
-                    matching_backing
-                        && self.storage_access(backing, &enclosing.path, concerns, access)?
-                }
-                DescriptorCallOrigin::Literal { machine, place }
-                    if !typed && access == StructuralAccess::SharedBorrow =>
+                    _ => false,
+                })
+        };
+        let authenticate_backing_path = |backing: PlaceId,
+                                         raw_path: &[StructuralPathSegment]|
+         -> Checked<bool> {
+            let mut path = raw_path.to_vec();
+            let root = self.root_type(backing, concerns)?;
+            // Follow a reference slot (e.g. an incoming struct's `@[u8; 4]`
+            // field) to its referent so both the reference's access and its
+            // target array/view backing are checked together.
+            for _ in 0..8 {
+                if matches!(
+                    self.root_kind(backing, concerns)?,
+                    StructuralPlaceKind::Parameter { .. }
+                ) && let Ok(shape) = self.byte_shape(backing, &path, concerns)
+                    && descriptor_matches(&shape)?
+                    && self.storage_access(backing, &path, concerns, access)?
                 {
-                    self.module
-                        .machine(machine)
-                        .and_then(|machine| machine.structural_place(place))
+                    return Ok(true);
+                }
+                let declaration =
+                    terminal_semantics::runtime_structural_path_tip(self.type_index, root, &path);
+                match declaration.map(|declaration| &declaration.shape) {
+                    Some(StructuralTypeShape::Reference { .. }) => {
+                        path.push(StructuralPathSegment::Referent);
+                        continue;
+                    }
+                    Some(StructuralTypeShape::FixedArray {
+                        element: backing_element,
+                        length,
+                    }) => {
+                        // The view measured this array; const extents must belong here.
+                        let local_extent = match length {
+                            ArrayExtent::Literal(length) => *length != 0,
+                            ArrayExtent::Parameter { owner, .. } => *owner == self.machine,
+                            ArrayExtent::Application(_) => true,
+                        };
+                        let matching_element = match element {
+                            Some(element) => {
+                                *backing_element == element
+                                    || self.view_arrives_with_element(
+                                        source,
+                                        *backing_element,
+                                        concerns,
+                                    )?
+                            }
+                            None => {
+                                is_plain_byte_element(self.declaration(*backing_element, concerns)?)
+                            }
+                        };
+                        return Ok(local_extent
+                            && matching_element
+                            && self.storage_access(backing, &path, concerns, access)?);
+                    }
+                    Some(StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+                        ..
+                    })) => {
+                        return Ok(!typed && self.storage_access(backing, &path, concerns, access)?);
+                    }
+                    _ => return Ok(false),
+                }
+            }
+            Ok(false)
+        };
+        for location in locations {
+            let origins = references
+                .symbolic_source_origins(self.machine, (block, position), &location)
+                .filter(|origins| !origins.is_empty())
+                .ok_or_else(|| {
+                    crate::refusal(
+                        terminal_check_tables::RefusalReason::Unestablished,
+                        self.machine,
+                        concerns,
+                        "a subslice without established shared backing",
+                    )
+                })?;
+            let mut saw_live = false;
+            for origin in origins {
+                if matches!(
+                    origin,
+                    DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty)
+                ) {
+                    continue;
+                }
+                saw_live = true;
+                let authenticated = match &origin {
+                    DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                        source: backing,
+                        projection,
+                    }) => {
+                        if matches!(
+                            self.root_kind(*backing, concerns)?,
+                            StructuralPlaceKind::Parameter { .. }
+                        ) {
+                            let shape = self.byte_shape(*backing, &projection.path, concerns)?;
+                            if descriptor_matches(&shape)?
+                                && self.storage_access(
+                                    *backing,
+                                    &projection.path,
+                                    concerns,
+                                    access,
+                                )?
+                            {
+                                continue;
+                            }
+                        }
+                        let enclosing_path = projection
+                            .enclosing_storage()
+                            .map(|enclosing| enclosing.path)
+                            .unwrap_or_else(|| super::static_storage_prefix(projection));
+                        authenticate_backing_path(*backing, &enclosing_path)?
+                    }
+                    DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
+                        machine,
+                        place,
+                    }) if !typed && access == StructuralAccess::SharedBorrow => self
+                        .module
+                        .machine(*machine)
+                        .and_then(|machine| machine.structural_place(*place))
                         .is_some_and(|place| {
                             matches!(place.kind, StructuralPlaceKind::ByteSequenceLiteral { .. })
-                        })
+                        }),
+                    DescriptorSourceOrigin::Backing(DescriptorCallOrigin::AccessFormation {
+                        machine,
+                        operation,
+                        ..
+                    }) => self
+                        .module
+                        .machine(*machine)
+                        .and_then(|machine| machine.operation(*operation))
+                        .and_then(|operation| operation.result.as_structural())
+                        .and_then(|result| self.declaration(result.structural_type, concerns).ok())
+                        .map(|declaration| descriptor_matches(&declaration.shape))
+                        .transpose()?
+                        .unwrap_or(false),
+                    DescriptorSourceOrigin::IncomingSlot(slot) => {
+                        if matches!(
+                            self.root_kind(slot.root, concerns)?,
+                            StructuralPlaceKind::Parameter { .. }
+                        ) && let Some(path) = self
+                            .type_index
+                            .descriptor_path(self.root_type(slot.root, concerns)?, &slot.path)
+                        {
+                            authenticate_backing_path(slot.root, &path)?
+                        } else {
+                            false
+                        }
+                    }
+                    DescriptorSourceOrigin::IncomingContents { query, projection } => {
+                        if !matches!(
+                            self.root_kind(query.root, concerns)?,
+                            StructuralPlaceKind::Parameter { .. }
+                        ) {
+                            false
+                        } else if let Some(slot) = query.exact_location()
+                            && let Some(mut path) = self
+                                .type_index
+                                .descriptor_path(self.root_type(slot.root, concerns)?, &slot.path)
+                        {
+                            path.extend(super::static_storage_prefix(projection));
+                            authenticate_backing_path(slot.root, &path)?
+                        } else if self.incoming_view_backing(&origin, concerns).is_ok() {
+                            self.storage_access(query.root, &[], concerns, access)?
+                        } else {
+                            false
+                        }
+                    }
+                    DescriptorSourceOrigin::OwnerBacking(_) => {
+                        if let Ok(owner) = self.incoming_view_backing(&origin, concerns) {
+                            self.storage_access(owner.root, &[], concerns, access)?
+                        } else {
+                            false
+                        }
+                    }
+                    DescriptorSourceOrigin::Provider(provider) => {
+                        if let Some(boundary) = self.module.boundary_machine(provider.boundary) {
+                            match &provider.output {
+                                DescriptorProviderOutput::Result(path) => {
+                                    if let terminal_psi::BoundaryMachineResult::Structural(result) =
+                                        &boundary.result
+                                    {
+                                        let shape =
+                                            terminal_semantics::runtime_structural_path_tip(
+                                                self.type_index,
+                                                result.structural_type,
+                                                path,
+                                            )
+                                            .map(|declaration| declaration.shape.clone())
+                                            .or_else(
+                                                || {
+                                                    terminal_semantics::runtime_structural_field(
+                                                        self.type_index,
+                                                        result.structural_type,
+                                                        path,
+                                                    )
+                                                    .and_then(|field| {
+                                                        field.field_type.byte_sequence_carrier()
+                                                    })
+                                                    .map(StructuralTypeShape::ByteSequence)
+                                                },
+                                            );
+                                        match shape {
+                                            Some(shape) => descriptor_matches(&shape)?,
+                                            None => false,
+                                        }
+                                    } else {
+                                        false
+                                    }
+                                }
+                                DescriptorProviderOutput::Stored(index) => {
+                                    if let Some(output) =
+                                        boundary.reference_outputs.get(*index as usize)
+                                        && access.admits_referent(output.access)
+                                    {
+                                        let terminal_psi::BoundaryReferenceDestination::Parameter(
+                                            parameter_position,
+                                        ) = output.destination;
+                                        let shape = boundary
+                                            .structural_parameters
+                                            .iter()
+                                            .find(|parameter| {
+                                                parameter.position == parameter_position
+                                            })
+                                            .and_then(|parameter| {
+                                                terminal_semantics::runtime_structural_path_tip(
+                                                    self.type_index,
+                                                    parameter.structural_type,
+                                                    &output.path,
+                                                )
+                                                .map(|declaration| declaration.shape.clone())
+                                                .or_else(|| {
+                                                    terminal_semantics::runtime_structural_field(
+                                                        self.type_index,
+                                                        parameter.structural_type,
+                                                        &output.path,
+                                                    )
+                                                    .and_then(|field| {
+                                                        field.field_type.byte_sequence_carrier()
+                                                    })
+                                                    .map(StructuralTypeShape::ByteSequence)
+                                                })
+                                            });
+                                        match shape {
+                                            Some(shape) => descriptor_matches(&shape)?,
+                                            None => false,
+                                        }
+                                    } else {
+                                        false
+                                    }
+                                }
+                            }
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                };
+                if !authenticated {
+                    return Err(self.violation(
+                        concerns,
+                        "a subslice without authenticated backing and access",
+                    ));
                 }
-                _ => false,
-            };
-            if !authenticated {
-                return Err(self.unsupported(
+            }
+            if !saw_live {
+                return Err(crate::refusal(
+                    terminal_check_tables::RefusalReason::Unestablished,
+                    self.machine,
                     concerns,
-                    "a subslice without authenticated backing and access",
+                    "a subslice without established shared backing",
                 ));
             }
         }
@@ -1260,15 +1444,22 @@ impl<'a> Storage<'a> {
         let result = operation.result.as_structural().ok_or_else(|| {
             self.foreign(concerns, "a fixed-array reference has no carrier result")
         })?;
-        let StructuralTypeShape::Reference {
-            referent,
-            access: access @ (StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow),
-        } = self.declaration(result.structural_type, concerns)?.shape
-        else {
-            return Err(self.unsupported(
-                concerns,
-                "a fixed-array reference that is neither shared nor mutable",
-            ));
+        let (referent, access) = match self.declaration(result.structural_type, concerns)?.shape {
+            StructuralTypeShape::Reference {
+                referent,
+                access: access @ (StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow),
+            } => (referent, access),
+            StructuralTypeShape::Reference { .. } => {
+                return Err(self.violation(
+                    concerns,
+                    "a fixed-array reference that is neither shared nor mutable",
+                ));
+            }
+            _ => {
+                return Err(
+                    self.foreign(concerns, "a fixed-array reference has no reference carrier")
+                );
+            }
         };
         let StructuralTypeShape::FixedArray {
             element: array_element,
@@ -1323,7 +1514,7 @@ impl<'a> Storage<'a> {
             || source.access != access
             || !self.storage_access(source.place, &source.path, concerns, access)?
         {
-            return Err(self.unsupported(
+            return Err(self.violation(
                 concerns,
                 "a fixed-array reference without a matching view of its access",
             ));
@@ -1377,7 +1568,7 @@ impl<'a> Storage<'a> {
                         .is_some_and(|result| result.id == *length)
             });
         if !measured || types.get(*length).copied() != Some(count_type()) {
-            return Err(self.unsupported(
+            return Err(self.foreign(
                 concerns,
                 "a fixed-array reference whose length is not its view's measurement directly before it",
             ));
@@ -1439,7 +1630,7 @@ impl<'a> Storage<'a> {
                         .is_some_and(|result| result.id == length)
             });
         if !measured {
-            return Err(self.unsupported(
+            return Err(self.foreign(
                 concerns,
                 "a subslice whose length is not its view's measurement directly before it",
             ));
@@ -1529,12 +1720,10 @@ impl<'a> Storage<'a> {
         let mut producer = producer;
         let mut history = self.snapshot_budget();
         loop {
-            history.remaining = history.remaining.checked_sub(1).ok_or_else(|| {
-                self.unsupported(
-                    concerns,
-                    "collection extent correspondence exceeds its traversal budget",
-                )
-            })?;
+            let Some(remaining) = history.remaining.checked_sub(1) else {
+                return Ok(None);
+            };
+            history.remaining = remaining;
             let term = match &self.operation(producer, concerns)?.kind {
                 OperationKind::EstablishByteSequenceLiteral { bytes, .. } => {
                     ScalarTerm::integer(integer, IntegerValue::Unsigned(bytes.len() as u128))
@@ -1631,8 +1820,9 @@ impl<'a> Storage<'a> {
                                 .map(Some);
                         }
                         terminal_semantics::CollectionExtent::LiveLength { .. } => {
-                            return Err(self
-                                .unsupported(concerns, "collection view has no captured length"));
+                            return Err(
+                                self.foreign(concerns, "collection view has no captured length")
+                            );
                         }
                     }
                 }
