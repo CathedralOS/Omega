@@ -640,6 +640,11 @@ pub(super) fn walk(
         // Element references through slices track both slice backing and reference residence.
         let graph = match walks.graph() {
             Ok(graph) => graph,
+            Err(crate::descriptor_results::DescriptorGraphError::MissingOrAmbiguousMachine(_)) => {
+                return Err(Error::malformed(
+                    "reference storage closure names an absent or duplicate machine",
+                ));
+            }
             Err(failure) => {
                 return Err(Error::Unsupported {
                     detail: failure

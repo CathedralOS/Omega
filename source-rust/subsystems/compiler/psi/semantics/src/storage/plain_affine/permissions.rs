@@ -154,7 +154,7 @@ pub(super) fn prepare_disposition(
             requirement_obligations: Vec::new(),
         };
         crate::nominal_cleanup::owned_target(types.iter(), module.machines.iter(), &cleanup)
-            .map_err(Error::unsupported)?;
+            .map_err(Error::malformed)?;
         true
     } else if !declaration.owns_linear_claim
         && let StructuralTypeShape::FixedArray { element, length } = declaration.shape

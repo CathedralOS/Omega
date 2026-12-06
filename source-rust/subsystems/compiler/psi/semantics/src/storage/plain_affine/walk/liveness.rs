@@ -113,6 +113,13 @@ pub(super) fn reference_backing_uses(
             );
         }
         for input in inputs {
+            if !graph.place_types.contains_key(&input.root)
+                || graph.place_definition(input.root).is_none()
+            {
+                return Err(Error::malformed(
+                    "reference observation lost its place declaration",
+                ));
+            }
             let inventory = DescriptorSlotKind::BorrowedStorage
                 .entry_inventory(types, graph, input.root)
                 .ok_or(Error::unsupported(

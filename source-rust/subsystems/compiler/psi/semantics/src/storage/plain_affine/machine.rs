@@ -353,7 +353,7 @@ pub(super) fn verify_schedule(machine: &TerminalMachine, plan: Plan) -> Result<P
                     && (!matches!(action, TerminalAffineCleanupAction::RetireHome(_))
                         || !plan.copyable_owned_roots.contains(action.place()))
                 {
-                    return Err(Error::unsupported(
+                    return Err(Error::malformed(
                         "disposal of storage the affine schedule does not own",
                     )
                     .at(Site::Edge(edge)));
