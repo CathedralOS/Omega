@@ -1463,7 +1463,7 @@ pub(crate) fn arrival_goal<'a>(
             })
             && bindings.preserves_entry_storage(edge)?
         {
-            let roots = join
+            let roots: Vec<_> = join
                 .structural_parameters
                 .iter()
                 .zip(structural)
@@ -1472,7 +1472,7 @@ pub(crate) fn arrival_goal<'a>(
             let incoming =
                 terminal_semantics::substitution::substitute_proposition_structural_places(
                     &rename(&original.predicate, &renaming),
-                    &roots,
+                    roots.as_slice(),
                 )
                 .map_err(|detail| refusal(RefusalReason::ForeignIdentity, id, concerns, detail))?;
             lowered
