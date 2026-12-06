@@ -106,12 +106,10 @@ impl<'t> Program<'t> {
             .domain_application(domain.declaration, domain.identity)
             && let Some(Err(reason)) = &application.theory
         {
-            let mut refusal = refuse_at(
+            return Err(foreign_at(
                 id,
-                Unserved::Type("domain application without its prepared theory"),
-            );
-            refusal.detail = format!("domain application preparation: {reason}");
-            return Err(refusal);
+                format!("domain application preparation: {reason}"),
+            ));
         }
         Err(foreign_at(
             id,
@@ -821,5 +819,116 @@ impl Program<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_state::domain::DomainDefinition;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn domain_theory_in_scope_classifies_prep_error_as_foreign_identity_and_open_as_unsupported() {
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Domain, SymbolNameRef::Static("Bounded")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+                (SymbolKind::Data, SymbolNameRef::Static("Item")),
+            ],
+        );
+        let domain_sym = children.handle_at(0);
+        let param_sym = children.handle_at(1);
+        let item_sym = children.handle_at(2);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let semantic_id = typed.semantic_domains.intern("Bounded");
+        let type_parameters = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: param_sym,
+            name: "T".into(),
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        }]);
+        let param_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: param_sym,
+            name: "T".into(),
+        });
+        let item_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: item_sym,
+            name: "Item".into(),
+        });
+        typed.push_domain_definition(DomainDefinition {
+            symbol: domain_sym,
+            name: "Bounded".into(),
+            semantic_id,
+            target_type: param_ref,
+            type_parameters,
+            ..Default::default()
+        });
+
+        let closed_id = typed
+            .retain_domain_application(domain_sym, item_ref, &[])
+            .expect("closed domain application");
+        let open_id = typed
+            .retain_domain_application(domain_sym, param_ref, &[])
+            .expect("open domain application");
+
+        let machine = MachineId::new(1).expect("1 is nonzero");
+        let closed_instance = crate::body::DomainInstance {
+            declaration: domain_sym,
+            identity: closed_id,
+        };
+        let open_instance = crate::body::DomainInstance {
+            declaration: domain_sym,
+            identity: open_id,
+        };
+
+        // Missing prepared theory -> ForeignIdentity.
+        {
+            let program = Program::new(&typed, false);
+            let err = program
+                .domain_theory_in_scope(machine, closed_instance, None)
+                .unwrap_err();
+            assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+            assert_eq!(
+                err.detail,
+                "domain application is missing its prepared theory"
+            );
+        }
+
+        // Open application outside schema scope -> Unsupported.
+        {
+            let program = Program::new(&typed, false);
+            let err = program
+                .domain_theory_in_scope(machine, open_instance, None)
+                .unwrap_err();
+            assert_eq!(err.reason, RefusalReason::Unsupported);
+        }
+
+        // Stage 04 preparation error recorded in application.theory -> ForeignIdentity.
+        typed
+            .applied_domain_applications
+            .set_theory(0, Err("applied domain lost its declaration".to_owned()));
+        {
+            let program = Program::new(&typed, false);
+            let err = program
+                .domain_theory_in_scope(machine, closed_instance, None)
+                .unwrap_err();
+            assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+            assert_eq!(
+                err.detail,
+                "domain application preparation: applied domain lost its declaration"
+            );
+        }
     }
 }
