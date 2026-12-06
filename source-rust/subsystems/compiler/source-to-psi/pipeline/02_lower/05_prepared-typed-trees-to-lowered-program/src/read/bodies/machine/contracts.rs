@@ -243,6 +243,20 @@ impl<'t> Program<'t> {
         let mut routes = Vec::new();
         let mut crash_clauses = false;
         let mut must_crash = false;
+        // Read parameter and result domain predicates first so clause calls
+        // inside authored `requires` and `ensures` see parameter domain
+        // predicates in their `enclosing_requires` premises.
+        let domains = self.signature_predicates(
+            id,
+            &required,
+            &exit,
+            result.map(|result| (result, result_value)),
+        )?;
+        let mut entry_premises: Vec<_> = domains
+            .requires
+            .iter()
+            .map(|(clause, _)| clause.clone())
+            .collect();
         for contract in contracts {
             if contract.binding.is_some() {
                 return Err(foreign(id, "contract has an unexpected result binding"));
@@ -265,7 +279,7 @@ impl<'t> Program<'t> {
                         // Later `requires` clauses may assume earlier ones so
                         // calls inside clauses see established preconditions.
                         let saved_requires =
-                            std::mem::replace(&mut self.enclosing_requires, requires.clone());
+                            std::mem::replace(&mut self.enclosing_requires, entry_premises.clone());
                         let read =
                             if let crate::source_state::domain::ProofFact::Membership(membership) =
                                 fact
@@ -288,6 +302,9 @@ impl<'t> Program<'t> {
                             };
                         self.enclosing_requires = saved_requires;
                         if let Some((clause, text)) = read? {
+                            if !entry_premises.contains(&clause) {
+                                entry_premises.push(clause.clone());
+                            }
                             requires.push(clause);
                             requires_text.push(text);
                         }
@@ -295,7 +312,7 @@ impl<'t> Program<'t> {
                 }
                 SignatureContractKind::Ensures => {
                     let saved_requires =
-                        std::mem::replace(&mut self.enclosing_requires, requires.clone());
+                        std::mem::replace(&mut self.enclosing_requires, entry_premises.clone());
                     let outer_phase = std::mem::replace(&mut self.clause_at_completion, true);
                     let read_ensures = (|| -> Checked<()> {
                         for fact in facts {
@@ -403,7 +420,7 @@ impl<'t> Program<'t> {
                         case: self.data_type(id, record.record())?.cases()[case].id,
                     };
                     let saved_requires =
-                        std::mem::replace(&mut self.enclosing_requires, requires.clone());
+                        std::mem::replace(&mut self.enclosing_requires, entry_premises.clone());
                     let outer_phase = std::mem::replace(&mut self.clause_at_completion, true);
                     let read_ensures = (|| -> Checked<()> {
                         for fact in facts {
@@ -443,14 +460,8 @@ impl<'t> Program<'t> {
                 }
             }
         }
-        // Add domain predicates from parameters and result (`predicates`),
+        // Append domain predicates from parameters and result (`predicates`),
         // deduplicating clauses already written on the callable.
-        let domains = self.signature_predicates(
-            id,
-            &required,
-            &exit,
-            result.map(|result| (result, result_value)),
-        )?;
         for (clause, text) in domains.requires {
             if !requires.contains(&clause) {
                 requires.push(clause);

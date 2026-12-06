@@ -651,3 +651,201 @@ machine build_entry() {{
         "wrong open `Bands::classify(x)` case claim must fail"
     );
 }
+
+#[test]
+fn clause_calls_accept_qualified_storage_parameters_and_non_expression_preconditions() {
+    let run_u32 = |source: &str| -> u128 {
+        let accepted = match judge_build(source) {
+            Ok(RouteVerdict::Accepted(accepted)) => accepted,
+            other => panic!("expected acceptance, got {other:?}"),
+        };
+        let publication = accepted.publish_invocation().unwrap();
+        let program =
+            terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+        let mut instance = program.instantiate(Default::default()).unwrap();
+        match instance
+            .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+            .unwrap()
+        {
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Scalar(
+                    terminal_interpreter::TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(v),
+                        ..
+                    },
+                ),
+            ) => v,
+            other => panic!("expected unsigned scalar completion, got {other:?}"),
+        }
+    };
+    let expect_violation = |source: &str, needle: &str| match judge_build(source) {
+        Ok(RouteVerdict::Rejected { violations, .. }) => {
+            assert!(
+                violations.iter().any(|v| v.statement.contains(needle)),
+                "expected violation containing {needle:?}, got {violations:?}"
+            );
+        }
+        other => panic!("expected Rejected violation containing {needle:?}, got {other:?}"),
+    };
+
+    // 1. Qualified record value parameter (`Pair in Ordered`), qualified
+    // shared-borrowed record (`@Pair in Ordered`), and qualified shared-borrowed
+    // scalar (`@u32 in Positive`), including redundant formal membership `requires`,
+    // record domain-stripping cast (`p as -Ordered`), and nested calls that rely
+    // on the qualified formal's domain predicate.
+    let qualified_params = |claim: &str| {
+        format!(
+            r#"
+domain u32::Positive requires self > 0u32;
+data Pair [copy] {{ lo: u32; hi: u32; }}
+domain Pair::Ordered requires self.lo < self.hi;
+
+machine gap_of(p: Pair) -> u32
+    requires p.lo < p.hi && p.hi <= 100u32
+    ensures result <= 100u32
+{{
+    p.hi - p.lo
+}}
+machine ratio_by_value(p: Pair in Ordered) -> u32
+    requires p in Ordered
+    requires p.hi <= 100u32
+    ensures result <= 100u32
+{{
+    gap_of(p as -Ordered)
+}}
+machine ratio_by_borrow(p: @Pair in Ordered) -> u32
+    requires p in Ordered
+    requires p.hi <= 50u32
+    ensures result <= 99u32
+{{
+    p.hi + p.lo
+}}
+machine inv_borrowed_pos(x: @u32 in Positive) -> u32
+    requires $x in Positive
+    requires (($x) as -Positive) <= 50u32
+    ensures result <= 49u32
+{{
+    (($x) as -Positive) - 1u32
+}}
+machine check_qualified(p: Pair in Ordered, x: @u32 in Positive) -> u32
+    requires p.hi <= 50u32 && (($x) as -Positive) <= 50u32
+    ensures {claim}
+{{
+    ratio_by_value(p) + ratio_by_borrow(@p) + inv_borrowed_pos(x)
+}}
+machine build_entry() -> u32 {{
+    let p: Pair in Ordered = Pair {{ lo: 2u32, hi: 5u32 }} as +Ordered;
+    let x: u32 in Positive = 4u32 as +Positive;
+    check_qualified(p, @x)
+}}
+"#
+        )
+    };
+    let positive_qualified = qualified_params(
+        "ratio_by_value(p) <= 50u32 && ratio_by_borrow(@p) <= 99u32 && inv_borrowed_pos(x) <= 49u32",
+    );
+    assert_eq!(
+        run_u32(&positive_qualified),
+        13,
+        "(5-2) + (5+2) + (4-1) must evaluate to 13 in Terminal Psi"
+    );
+    assert!(
+        !unproved(&qualified_params(
+            "ratio_by_value(p) <= 50u32 && ratio_by_borrow(@p) <= 98u32 && inv_borrowed_pos(x) <= 49u32"
+        ))
+        .is_empty(),
+        "unproved stricter upper bound on qualified-record borrow clause call must fail"
+    );
+    assert!(
+        !unproved(&qualified_params(
+            "ratio_by_value(p) <= 50u32 && ratio_by_borrow(@p) <= 99u32 && inv_borrowed_pos(x) <= 48u32"
+        ))
+        .is_empty(),
+        "unproved stricter upper bound on qualified-scalar borrow clause call must fail"
+    );
+
+    // Passing an unqualified record or scalar to a qualified clause parameter must reject.
+    let wrong_record_qual = r#"
+data Pair [copy] { lo: u32; hi: u32; }
+domain Pair::Ordered requires self.lo < self.hi;
+machine gap_ord(p: Pair in Ordered) -> u32 { p.hi - p.lo }
+machine bad_caller(p: Pair) requires p.lo < p.hi ensures gap_ord(p) >= 1u32 { }
+machine build_entry() { bad_caller(Pair { lo: 1u32, hi: 2u32 }); }
+"#;
+    expect_violation(wrong_record_qual, "declares `Pair::Ordered`");
+    let wrong_borrow_qual = r#"
+domain u32::Positive requires self > 0u32;
+machine dec_pos(x: @u32 in Positive) -> u32 { (($x) as -Positive) - 1u32 }
+machine bad_caller(x: @u32) requires $x > 0u32 ensures dec_pos(x) <= 10u32 { }
+machine build_entry() { let n: u32 = 2u32; bad_caller(@n); }
+"#;
+    expect_violation(wrong_borrow_qual, "declares `u32::Positive`");
+
+    // 2. Membership preconditions (`x in Positive`, `p in Ordered`, and indexed
+    // `b in AtMost::<100>`) on machines called in clauses.
+    let non_expr_requires = |caller_requires: &str| {
+        format!(
+            r#"
+domain u32::Positive requires self > 0u32;
+domain<const LIMIT: u32> u32::AtMost<LIMIT> requires self <= LIMIT;
+data Pair [copy] {{ lo: u32; hi: u32; }}
+domain Pair::Ordered requires self.lo < self.hi;
+
+machine dec_plain(x: u32) -> u32
+    requires x in Positive
+    requires x <= 100u32
+    ensures result <= 100u32
+{{
+    x
+}}
+machine span_plain(p: Pair) -> u32
+    requires p in Ordered
+    requires p.hi <= 100u32
+    ensures result <= 100u32
+{{
+    p.hi - p.lo
+}}
+machine diff_capped(a: u32, b: u32) -> u32
+    requires b in AtMost::<100>
+    requires a < b
+    ensures result <= 100u32
+{{
+    b - a
+}}
+machine use_all(x: u32, p: Pair, a: u32, b: u32) -> u32
+    requires {caller_requires}
+    ensures dec_plain(x) <= 100u32 && span_plain(p) <= 100u32 && diff_capped(a, b) <= 100u32
+{{
+    dec_plain(x) + span_plain(p) + diff_capped(a, b)
+}}
+machine build_entry() -> u32 {{
+    use_all(5u32, Pair {{ lo: 2u32, hi: 6u32 }}, 3u32, 10u32)
+}}
+"#
+        )
+    };
+    let positive_reqs = non_expr_requires(
+        "x > 0u32 && x <= 100u32 && p.lo < p.hi && p.hi <= 100u32 && a < b && b <= 100u32",
+    );
+    assert_eq!(
+        run_u32(&positive_reqs),
+        16,
+        "5 + (6-2) + (10-3) must evaluate to 16 in Terminal Psi"
+    );
+    expect_violation(
+        &non_expr_requires("x <= 100u32 && p.lo < p.hi && p.hi <= 100u32 && a < b && b <= 100u32"),
+        "called machine in a clause has an unproved precondition",
+    );
+    expect_violation(
+        &non_expr_requires(
+            "x > 0u32 && x <= 100u32 && p.lo <= p.hi && p.hi <= 100u32 && a < b && b <= 100u32",
+        ),
+        "called machine in a clause has an unproved precondition",
+    );
+    expect_violation(
+        &non_expr_requires(
+            "x > 0u32 && x <= 100u32 && p.lo < p.hi && p.hi <= 100u32 && a < b && b <= 101u32",
+        ),
+        "called machine in a clause has an unproved precondition",
+    );
+}

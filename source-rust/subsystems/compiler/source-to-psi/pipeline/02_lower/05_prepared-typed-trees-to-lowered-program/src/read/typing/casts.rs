@@ -747,10 +747,7 @@ impl Program<'_> {
         if !site.result_type.is_valid() {
             return Err(unavailable("domain cast typing did not account for"));
         }
-        let result = match context {
-            CastContext::Body(_) => self.value_type(id, site.result_type)?,
-            CastContext::Clause => self.qualified_scalar_type(id, site.result_type)?,
-        };
+        let result = self.value_type(id, site.result_type)?;
         let slice_element = entry.slice_element;
         let mut after = result;
         let mut removed = Vec::new();
