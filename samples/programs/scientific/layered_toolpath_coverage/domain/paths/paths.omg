@@ -20,7 +20,7 @@ machine occupied(job: @|model|::Job, layer: i32 in |numeric_policy|::Wrapping, l
             _ -> ((0 - 1) as + |numeric_policy|::Wrapping)
         }
     }
-    machine read(job: @|model|::Job, index: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+    machine read(job: @|model|::Job, index: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping requires index >= 0 && index < 256 {
         job.mask[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping
     }
 }
@@ -38,7 +38,7 @@ machine cover(job: @mutable |model|::Job, layer: i32 in |numeric_policy|::Wrappi
             _ -> false
         }
     }
-    machine write(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine write(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 256 {
         let previous: i32 in |numeric_policy|::Wrapping = job.covered[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         job.covered[index as - |numeric_policy|::Wrapping] = (previous + 1) as - |numeric_policy|::Wrapping;
         true
@@ -166,7 +166,7 @@ public machine paths(job: @mutable |model|::Job) -> bool reaches |process_author
             _ -> false
         }
     }
-    machine audit_read(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine audit_read(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 256 terminates? {
         let mask: i32 in |numeric_policy|::Wrapping = job.mask[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         let visits: i32 in |numeric_policy|::Wrapping = job.covered[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         transition mask == 1 {

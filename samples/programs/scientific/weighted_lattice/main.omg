@@ -31,20 +31,20 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
         true -> blocks? valid(sites, activity, bond, topology, ending),
         false -> invalid()
     }
-    machine valid(sites: i32, activity: i32, bond: i32, topology: i32, ending: i32) blocks? terminates? crashes? Trap {
+    machine valid(sites: i32, activity: i32, bond: i32, topology: i32, ending: i32) requires sites >= 49 && sites <= 56 && activity >= 49 && activity <= 51 && bond >= 49 && bond <= 51 blocks? terminates? crashes? Trap {
         transition ending == 10 {
             true -> blocks? trailing(sites, activity, bond, topology),
             false -> calculate(sites, activity, bond, topology)
         }
     }
-    machine trailing(sites: i32, activity: i32, bond: i32, topology: i32) blocks? terminates? crashes? Trap {
+    machine trailing(sites: i32, activity: i32, bond: i32, topology: i32) requires sites >= 49 && sites <= 56 && activity >= 49 && activity <= 51 && bond >= 49 && bond <= 51 blocks? terminates? crashes? Trap {
         let extra: i32 = blocks? input_byte();
         transition extra == -1 {
             true -> calculate(sites, activity, bond, topology),
             false -> invalid()
         }
     }
-    machine calculate(sites: i32, activity: i32, bond: i32, topology: i32) crashes? Trap {
+    machine calculate(sites: i32, activity: i32, bond: i32, topology: i32) requires sites >= 49 && sites <= 56 && activity >= 49 && activity <= 51 && bond >= 49 && bond <= 51 crashes? Trap {
         mutable lattice: |enumeration|::Lattice;
         lattice.sites = |numeric_conversion|::narrow_i32_to_u64_trapping(sites - 48);
         lattice.activity = |numeric_conversion|::narrow_i32_to_u64_trapping(activity - 48) as u64 + |numeric_policy|::Trapping;

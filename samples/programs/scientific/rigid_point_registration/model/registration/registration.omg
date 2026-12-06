@@ -132,7 +132,7 @@ machine initialize(problem: @mutable Problem) {
 }
 machine sweeps(problem: @mutable Problem, iteration: u64) terminates? {
     transition iteration < 24 { true -> sweep(problem, iteration), false -> done() }
-    machine sweep(problem: @mutable Problem, iteration: u64) terminates? {
+    machine sweep(problem: @mutable Problem, iteration: u64) requires iteration < 24 terminates? {
         pair01(problem);
         pair02(problem);
         pair03(problem);
