@@ -83,8 +83,9 @@ struct Leaf {
     path: SymbolPath,
     scalar: ScalarType,
     origin: usize,
-    /// First reference crossed along `path`, kept so contents are not treated as owned.
-    reference: Option<TypeReferenceHandle>,
+    /// True when any reference crossed along `path` is exclusive (`@mut`), so
+    /// post-state reads cannot reuse the entry snapshot.
+    mutable_reference: bool,
 }
 
 struct Theory {
@@ -117,7 +118,7 @@ struct Membership {
     key: NominalKey,
     domain: DomainConstraint,
     subject: SymbolPath,
-    reference: Option<TypeReferenceHandle>,
+    mutable_reference: bool,
 }
 
 #[derive(Default)]
@@ -128,6 +129,137 @@ struct Inputs {
     memberships: Vec<Membership>,
     membership_lookup: Vec<usize>,
     origins: Vec<CallableInputOrigin>,
+    /// Whether each parameter's top-level input type crosses an exclusive (`@mut`) reference.
+    parameter_mutable: Vec<bool>,
+}
+
+fn merge_reference_access(
+    outer: Option<language_core::ReferenceAccess>,
+    inner: language_core::ReferenceAccess,
+) -> Option<language_core::ReferenceAccess> {
+    use language_core::ReferenceAccess;
+    match (outer, inner) {
+        (Some(ReferenceAccess::Mutable), _) | (_, ReferenceAccess::Mutable) => {
+            Some(ReferenceAccess::Mutable)
+        }
+        (_, access) => Some(access),
+    }
+}
+
+fn is_mutable_reference(access: Option<language_core::ReferenceAccess>) -> bool {
+    access.is_some_and(language_core::ReferenceAccess::is_exclusive)
+}
+
+/// Validates arithmetic policy constraints (`exact`, `wrapping`, `saturating`,
+/// `trapping`) on a constrained logical type reference, matching ordinary
+/// `value_types::type_qualification`: at most one non-exact policy, allowed
+/// only on fixed-width integer carriers.
+fn validate_arithmetic_policies(
+    typed: &TypedTrees,
+    machine: MachineId,
+    base_type: TypeReferenceHandle,
+    constraints: HandleSpan<TypeConstraintNode>,
+) -> Checked<()> {
+    use numerics::arithmetic::ArithmeticDomain;
+    let no_span = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+    let mut non_exact = 0usize;
+    for constraint in typed.type_reference_table.constraints(constraints) {
+        match constraint {
+            TypeConstraintNode::ArithmeticDomain(ArithmeticDomain::Exact) => {}
+            TypeConstraintNode::ArithmeticDomain(_) => non_exact += 1,
+            _ => {}
+        }
+    }
+    if non_exact == 0 {
+        return Ok(());
+    }
+    let mut current = base_type;
+    let mut expanding = Vec::new();
+    let carrier_atom = loop {
+        if !typed.type_reference_table.contains_type_reference(current) {
+            return Err(identity(
+                machine,
+                "logical input has an invalid type reference handle",
+            ));
+        }
+        match typed.type_reference_table.type_reference(current) {
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                for constraint in typed.type_reference_table.constraints(*constraints) {
+                    if matches!(
+                        constraint,
+                        TypeConstraintNode::ArithmeticDomain(policy)
+                            if *policy != ArithmeticDomain::Exact
+                    ) {
+                        non_exact += 1;
+                    }
+                }
+                current = *base_type;
+            }
+            TypeReferenceNode::Generic { .. }
+                if typed.layout_storage_arguments(current).is_some() =>
+            {
+                current = typed
+                    .layout_storage_arguments(current)
+                    .expect("layout storage arguments checked above")
+                    .semantic_type;
+            }
+            TypeReferenceNode::Named { symbol, .. } => {
+                if !typed.symbols.symbols().nodes().is_valid(*symbol) {
+                    return Err(identity(
+                        machine,
+                        "logical input names an unresolved declaration",
+                    ));
+                }
+                if let Some(atom) = typed.symbols.builtin_type_atom(*symbol) {
+                    break Some(atom);
+                }
+                if let Some(alias) = typed
+                    .type_aliases()
+                    .iter()
+                    .find(|alias| alias.symbol == *symbol && alias.type_parameters.is_empty())
+                {
+                    if expanding.contains(symbol) {
+                        return Err(crate::reject(
+                            machine,
+                            no_span,
+                            format!("type alias cycle through `{}`", alias.name),
+                        ));
+                    }
+                    expanding.push(*symbol);
+                    current = alias.expansion;
+                } else {
+                    break None;
+                }
+            }
+            _ => break None,
+        }
+    };
+    if non_exact > 1 {
+        return Err(crate::reject(
+            machine,
+            no_span,
+            "this type names more than one arithmetic policy: a fixed-width \
+             integer carries at most one arithmetic policy",
+        ));
+    }
+    match carrier_atom {
+        Some(symbols::BuiltinTypeAtom::Integer(_)) => Ok(()),
+        Some(symbols::BuiltinTypeAtom::Int | symbols::BuiltinTypeAtom::UInt) => Err(crate::reject(
+            machine,
+            no_span,
+            "this type attaches an arithmetic policy to an unbounded integer: \
+             `i` and `u` are always exact and cannot carry a policy",
+        )),
+        _ => Err(crate::reject(
+            machine,
+            no_span,
+            "this type attaches an arithmetic policy to a non-integer carrier: \
+             arithmetic policies apply only to fixed-width integers",
+        )),
+    }
 }
 
 /// Address representation context: ordinary contracts use the program address
@@ -227,7 +359,7 @@ impl MathematicalInputs {
                         },
                         scalar,
                         origin: next_ordinal,
-                        reference: None,
+                        mutable_reference: false,
                     });
                     next_ordinal += 1;
                 }
@@ -306,7 +438,7 @@ impl MathematicalInputs {
                 },
                 scalar: scalar_type(typed, machine, *reference, address)?,
                 origin: ordinal,
-                reference: None,
+                mutable_reference: false,
             });
         }
         inputs.lookup = (0..inputs.leaves.len()).collect();
@@ -613,18 +745,18 @@ impl<'a> LogicalScope<'a> {
         let Some(position) = self.source_leaf(typed, expression)? else {
             return Ok(None);
         };
-        if self.inputs.leaves[position].reference.is_some() {
-            // Reference poststate and `old` reads require separate observation formation.
-            let reason = if explicit_old {
-                Some("logical old needs ordinary reference observation formation")
-            } else if self.observation == ContentPlaceVersion::Current {
-                Some("logical guarantee needs its normal-return reference observation")
-            } else {
-                None
-            };
-            if let Some(reason) = reason {
-                return Err(refuse_at(self.machine, Unserved::Contract(reason)));
-            }
+        if !explicit_old
+            && self.observation == ContentPlaceVersion::Current
+            && self.inputs.leaves[position].mutable_reference
+        {
+            // Post-state reads through an exclusive borrow need separate observation formation;
+            // `old(...)` and shared borrows always observe the entry snapshot.
+            return Err(refuse_at(
+                self.machine,
+                Unserved::Contract(
+                    "logical guarantee needs its normal-return reference observation",
+                ),
+            ));
         }
         let leaf = &self.inputs.leaves[position];
         let value = ValueId::new(position as u64 + 1).expect("allocated logical leaf count");
@@ -799,9 +931,9 @@ impl<'a> LogicalScope<'a> {
                 SignatureContractKind::Crashes { .. } => continue,
             };
             if contract.binding.is_some() {
-                return Err(refuse_at(
+                return Err(identity(
                     machine,
-                    Unserved::Contract("unsupplied logical evidence"),
+                    "logical contract has an unexpected result binding",
                 ));
             }
             for fact in span(
@@ -881,6 +1013,16 @@ pub(in crate::read) fn scalar_type(
     reference: TypeReferenceHandle,
     address: MathematicalAddressContext<'_>,
 ) -> Checked<ScalarType> {
+    scalar_type_inner(typed, machine, reference, address, &mut Vec::new())
+}
+
+fn scalar_type_inner(
+    typed: &TypedTrees,
+    machine: MachineId,
+    reference: TypeReferenceHandle,
+    address: MathematicalAddressContext<'_>,
+    expanding: &mut Vec<SymbolHandle>,
+) -> Checked<ScalarType> {
     if !typed
         .type_reference_table
         .contains_type_reference(reference)
@@ -890,42 +1032,91 @@ pub(in crate::read) fn scalar_type(
             "logical input has an invalid type reference handle",
         ));
     }
-    let TypeReferenceNode::Named { symbol, .. } =
-        typed.type_reference_table.type_reference(reference)
-    else {
-        return Err(refuse_at(
-            machine,
-            Unserved::Type("non-scalar mathematical formal"),
-        ));
-    };
-    if !typed.symbols.symbols().nodes().is_valid(*symbol) {
-        return Err(identity(
-            machine,
-            "mathematical input carrier has no exact declaration",
-        ));
-    }
-    let Some(atom) = typed.symbols.builtin_type_atom(*symbol) else {
-        return Err(
-            if matches!(
-                typed.symbols.get(*symbol).kind,
-                symbols::SymbolKind::Data
-                    | symbols::SymbolKind::TypeAlias
-                    | symbols::SymbolKind::TypeParameter
-                    | symbols::SymbolKind::Trait
-            ) {
-                refuse_at(machine, Unserved::Type("non-builtin mathematical formal"))
-            } else {
-                identity(
+    match typed.type_reference_table.type_reference(reference) {
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            let declared = typed.type_reference_table.constraints(*constraints);
+            if declared.len() != constraints.len() {
+                return Err(identity(
+                    machine,
+                    "logical constraint span is out of bounds",
+                ));
+            }
+            for constraint in declared {
+                match constraint {
+                    TypeConstraintNode::ArithmeticDomain(_) => {}
+                    TypeConstraintNode::Named(_) => {
+                        return Err(crate::reject(
+                            machine,
+                            SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                            "this type constraint names no visible domain declaration",
+                        ));
+                    }
+                    TypeConstraintNode::Domain(_) => {
+                        return Err(refuse_at(
+                            machine,
+                            Unserved::Type("non-scalar mathematical formal"),
+                        ));
+                    }
+                }
+            }
+            validate_arithmetic_policies(typed, machine, *base_type, *constraints)?;
+            scalar_type_inner(typed, machine, *base_type, address, expanding)
+        }
+        TypeReferenceNode::Named { symbol, .. } => {
+            if !typed.symbols.symbols().nodes().is_valid(*symbol) {
+                return Err(identity(
                     machine,
                     "mathematical input carrier has no exact declaration",
-                )
-            },
-        );
-    };
-    if atom == symbols::BuiltinTypeAtom::Address {
-        return Ok(ScalarType::Integer(address.carrier(machine)?.as_checking()));
+                ));
+            }
+            if let Some(atom) = typed.symbols.builtin_type_atom(*symbol) {
+                if atom == symbols::BuiltinTypeAtom::Address {
+                    return Ok(ScalarType::Integer(address.carrier(machine)?.as_checking()));
+                }
+                return crate::read::types::atom_type(atom, machine);
+            }
+            if let Some(alias) = typed
+                .type_aliases()
+                .iter()
+                .find(|alias| alias.symbol == *symbol && alias.type_parameters.is_empty())
+            {
+                if expanding.contains(symbol) {
+                    return Err(crate::reject(
+                        machine,
+                        SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                        format!("type alias cycle through `{}`", alias.name),
+                    ));
+                }
+                expanding.push(*symbol);
+                let result = scalar_type_inner(typed, machine, alias.expansion, address, expanding);
+                expanding.pop();
+                return result;
+            }
+            Err(
+                if matches!(
+                    typed.symbols.get(*symbol).kind,
+                    symbols::SymbolKind::Data
+                        | symbols::SymbolKind::TypeAlias
+                        | symbols::SymbolKind::TypeParameter
+                        | symbols::SymbolKind::Trait
+                ) {
+                    refuse_at(machine, Unserved::Type("non-builtin mathematical formal"))
+                } else {
+                    identity(
+                        machine,
+                        "mathematical input carrier has no exact declaration",
+                    )
+                },
+            )
+        }
+        _ => Err(refuse_at(
+            machine,
+            Unserved::Type("non-scalar mathematical formal"),
+        )),
     }
-    crate::read::types::atom_type(atom, machine)
 }
 
 impl Inputs {
@@ -964,7 +1155,7 @@ impl Inputs {
                 },
                 projected_from: *origin,
             });
-            let _ = result.input_type(
+            let observed = result.input_type(
                 typed,
                 machine,
                 parameter.type_reference,
@@ -978,6 +1169,9 @@ impl Inputs {
                 member_arena,
                 &mut Vec::new(),
             )?;
+            result
+                .parameter_mutable
+                .push(is_mutable_reference(observed));
         }
         result.membership_lookup = (0..result.memberships.len()).collect();
         result.membership_lookup.sort_unstable_by(|left, right| {
@@ -1016,11 +1210,11 @@ impl Inputs {
         reference: TypeReferenceHandle,
         subject: SymbolPath,
         origin: usize,
-        observed_through: Option<TypeReferenceHandle>,
+        observed_through: Option<language_core::ReferenceAccess>,
         model: Option<&CallableAddressModel>,
         member_arena: &mut Arena<SymbolHandle>,
         expanding: &mut Vec<SymbolHandle>,
-    ) -> Checked<Option<TypeReferenceHandle>> {
+    ) -> Checked<Option<language_core::ReferenceAccess>> {
         if !typed
             .type_reference_table
             .contains_type_reference(reference)
@@ -1044,6 +1238,14 @@ impl Inputs {
                 base_type,
                 constraints,
             } => {
+                let declared = typed.type_reference_table.constraints(*constraints);
+                if declared.len() != constraints.len() {
+                    return Err(identity(
+                        machine,
+                        "logical constraint span is out of bounds",
+                    ));
+                }
+                validate_arithmetic_policies(typed, machine, *base_type, *constraints)?;
                 let observed_through = self.input_type(
                     typed,
                     machine,
@@ -1055,13 +1257,6 @@ impl Inputs {
                     member_arena,
                     expanding,
                 )?;
-                let declared = typed.type_reference_table.constraints(*constraints);
-                if declared.len() != constraints.len() {
-                    return Err(identity(
-                        machine,
-                        "logical constraint span is out of bounds",
-                    ));
-                }
                 for constraint in declared {
                     let domain = match constraint {
                         TypeConstraintNode::Domain(domain) => domain,
@@ -1072,12 +1267,7 @@ impl Inputs {
                                 "this type constraint names no visible domain declaration",
                             ));
                         }
-                        TypeConstraintNode::ArithmeticDomain(_) => {
-                            return Err(refuse_at(
-                                machine,
-                                Unserved::Type("logical constraint theory"),
-                            ));
-                        }
+                        TypeConstraintNode::ArithmeticDomain(_) => continue,
                     };
                     self.add_domain_constraint(
                         typed,
@@ -1103,32 +1293,27 @@ impl Inputs {
                     "write-only input has no readable entry snapshot",
                 ));
             }
-            TypeReferenceNode::Reference { referee, .. } => self.input_type(
+            TypeReferenceNode::Reference {
+                referee, access, ..
+            } => self.input_type(
                 typed,
                 machine,
                 *referee,
                 subject,
                 origin,
-                observed_through.or(Some(reference)),
+                merge_reference_access(observed_through, *access),
                 model,
                 member_arena,
                 expanding,
             )?,
             TypeReferenceNode::Slice { .. }
-                if observed_through.is_some_and(|borrow| {
-                    matches!(
-                        typed.type_reference_table.type_reference(borrow),
-                        TypeReferenceNode::Reference {
-                            access: language_core::ReferenceAccess::Shared,
-                            ..
-                        }
-                    )
-                }) =>
+                if observed_through == Some(language_core::ReferenceAccess::Shared) =>
             {
                 // Formation checked the exact slice type. Keep its source occurrence;
                 // an opaque shared slice contributes no scalar premise to refinement.
                 observed_through
             }
+            TypeReferenceNode::Unit => observed_through,
             TypeReferenceNode::Named { symbol, .. }
                 if typed.symbols.builtin_type_atom(*symbol).is_some() =>
             {
@@ -1141,7 +1326,7 @@ impl Inputs {
                         MathematicalAddressContext::Binding(model),
                     )?,
                     origin,
-                    reference: observed_through,
+                    mutable_reference: is_mutable_reference(observed_through),
                 });
                 observed_through
             }
@@ -1166,9 +1351,10 @@ impl Inputs {
                     .find(|alias| alias.symbol == *symbol && alias.type_parameters.is_empty())
                 {
                     if expanding.contains(symbol) {
-                        return Err(refuse_at(
+                        return Err(crate::reject(
                             machine,
-                            Unserved::Type("recursive, open or quotient logical input"),
+                            SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                            format!("type alias cycle through `{}`", alias.name),
                         ));
                     }
                     expanding.push(*symbol);
@@ -1276,7 +1462,7 @@ impl Inputs {
         generic_instance: Option<(SymbolHandle, TypeReferenceHandle)>,
         subject: SymbolPath,
         origin: usize,
-        observed_through: Option<TypeReferenceHandle>,
+        observed_through: Option<language_core::ReferenceAccess>,
         model: Option<&CallableAddressModel>,
         member_arena: &mut Arena<SymbolHandle>,
         expanding: &mut Vec<SymbolHandle>,
@@ -1284,7 +1470,6 @@ impl Inputs {
         if expanding.contains(&declaration.symbol)
             || declaration.quotient.is_some()
             || !declaration.type_parameters.is_empty()
-            || !declaration.lifetime_parameters.is_empty()
             || !declaration.conformance_bounds.is_empty()
             || declaration.supply_mode != language_core::DataSupplyMode::CheckedShape
         {
@@ -1356,7 +1541,7 @@ impl Inputs {
         domain: &DomainConstraint,
         subject: SymbolPath,
         origin: usize,
-        observed_through: Option<TypeReferenceHandle>,
+        observed_through: Option<language_core::ReferenceAccess>,
         member_arena: &mut Arena<SymbolHandle>,
         expanding: &mut Vec<SymbolHandle>,
         expanding_domains: &mut Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
@@ -1606,7 +1791,7 @@ impl Inputs {
             },
             domain: domain.clone(),
             subject,
-            reference: observed_through,
+            mutable_reference: is_mutable_reference(observed_through),
         });
         self.theory.push(Theory {
             subject,
@@ -1625,7 +1810,7 @@ impl Inputs {
         carrier: TypeReferenceHandle,
         subject: SymbolPath,
         origin: usize,
-        observed_through: Option<TypeReferenceHandle>,
+        observed_through: Option<language_core::ReferenceAccess>,
         member_arena: &mut Arena<SymbolHandle>,
         expanding: &mut Vec<SymbolHandle>,
         expanding_domains: &mut Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
@@ -1641,6 +1826,14 @@ impl Inputs {
                 base_type,
                 constraints,
             } => {
+                let declared = typed.type_reference_table.constraints(*constraints);
+                if declared.len() != constraints.len() {
+                    return Err(identity(
+                        machine,
+                        "logical constraint span is out of bounds",
+                    ));
+                }
+                validate_arithmetic_policies(typed, machine, *base_type, *constraints)?;
                 self.add_domain_carrier(
                     typed,
                     machine,
@@ -1652,13 +1845,6 @@ impl Inputs {
                     expanding,
                     expanding_domains,
                 )?;
-                let declared = typed.type_reference_table.constraints(*constraints);
-                if declared.len() != constraints.len() {
-                    return Err(identity(
-                        machine,
-                        "logical constraint span is out of bounds",
-                    ));
-                }
                 for constraint in declared {
                     match constraint {
                         TypeConstraintNode::Domain(ancestor) => {
@@ -1681,12 +1867,7 @@ impl Inputs {
                                 "this type constraint names no visible domain declaration",
                             ));
                         }
-                        TypeConstraintNode::ArithmeticDomain(_) => {
-                            return Err(refuse_at(
-                                machine,
-                                Unserved::Type("logical constraint theory"),
-                            ));
-                        }
+                        TypeConstraintNode::ArithmeticDomain(_) => {}
                     }
                 }
                 Ok(())
@@ -1709,11 +1890,10 @@ impl Inputs {
                     .find(|alias| alias.symbol == *symbol && alias.type_parameters.is_empty())
                 {
                     if expanding.contains(symbol) {
-                        return Err(refuse_at(
+                        return Err(crate::reject(
                             machine,
-                            Unserved::Contract(
-                                "logical domain carrier needs its alias constraints",
-                            ),
+                            SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                            format!("type alias cycle through `{}`", alias.name),
                         ));
                     }
                     expanding.push(*symbol);
@@ -1744,6 +1924,7 @@ impl Inputs {
                     },
                 )
             }
+            TypeReferenceNode::Unit => Ok(()),
             TypeReferenceNode::Generic { .. }
                 if typed.data_application_is_closed(carrier)
                     && typed.data_application_definition(carrier).is_some() =>
@@ -1769,10 +1950,17 @@ impl Inputs {
                 )
             }
             TypeReferenceNode::Reference {
-                access: language_core::ReferenceAccess::Shared,
-                referee,
+                access: language_core::ReferenceAccess::WriteOnly,
                 ..
+            } => Err(crate::reject(
+                machine,
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "write-only input has no readable entry snapshot",
+            )),
+            TypeReferenceNode::Reference {
+                access, referee, ..
             } => {
+                let merged = merge_reference_access(observed_through, *access);
                 if matches!(
                     typed.type_reference_table.type_reference(*referee),
                     TypeReferenceNode::Slice { .. }
@@ -1785,7 +1973,7 @@ impl Inputs {
                         *referee,
                         subject,
                         origin,
-                        observed_through,
+                        merged,
                         member_arena,
                         expanding,
                         expanding_domains,
@@ -1799,8 +1987,87 @@ impl Inputs {
         }
     }
 
-    /// Resolves a parameter-qualification membership fact back to the matching
-    /// input domain instead of treating it as an independent premise.
+    /// Resolves `(root, fields)` to an already-expanded input path, its
+    /// projected formal ordinal, and whether it crosses an exclusive borrow.
+    fn resolve_subject_path(
+        &self,
+        members: &Arena<SymbolHandle>,
+        root: SymbolHandle,
+        fields: &[SymbolHandle],
+    ) -> Option<(SymbolPath, usize, bool)> {
+        let origin_index = self
+            .origins
+            .iter()
+            .position(|entry| entry.occurrence.symbol == root)?;
+        let formal = self.origins[origin_index].projected_from;
+        let param_mutable = self
+            .parameter_mutable
+            .get(origin_index)
+            .copied()
+            .unwrap_or(false);
+        if fields.is_empty() {
+            let leaf_mutable = self
+                .leaves
+                .iter()
+                .filter(|leaf| leaf.path.root == root)
+                .any(|leaf| leaf.mutable_reference);
+            return Some((
+                SymbolPath {
+                    root,
+                    members: HandleSpan::empty(),
+                },
+                formal,
+                param_mutable || leaf_mutable,
+            ));
+        }
+        let mut path = None;
+        let mut leaf_mutable = false;
+        let mut any_matching_leaf = false;
+        for leaf in &self.leaves {
+            if leaf.path.root != root {
+                continue;
+            }
+            let stored = symbol_members(members, leaf.path);
+            if stored == fields {
+                path = Some(leaf.path);
+                any_matching_leaf = true;
+                leaf_mutable |= leaf.mutable_reference;
+            } else if stored.starts_with(fields) {
+                any_matching_leaf = true;
+                leaf_mutable |= leaf.mutable_reference;
+            }
+        }
+        if path.is_none() {
+            path = self
+                .theory
+                .iter()
+                .find(|theory| {
+                    theory.subject.root == root && symbol_members(members, theory.subject) == fields
+                })
+                .map(|theory| theory.subject)
+                .or_else(|| {
+                    self.memberships
+                        .iter()
+                        .find(|membership| {
+                            membership.subject.root == root
+                                && symbol_members(members, membership.subject) == fields
+                        })
+                        .map(|membership| membership.subject)
+                });
+        }
+        let subject = path?;
+        let mutable_reference = if any_matching_leaf {
+            leaf_mutable
+        } else {
+            param_mutable
+        };
+        Some((subject, formal, mutable_reference))
+    }
+
+    /// Resolves a domain membership fact on an input path: parameter
+    /// qualifications use their stored membership row, while clause-level
+    /// `requires x in D` expands unrestricted predicates and matches nominal
+    /// atoms against `atoms`.
     fn membership_clause(
         &self,
         program: &mut Program<'_>,
@@ -1809,6 +2076,28 @@ impl Inputs {
         scope: &ClauseScope<'_>,
         fact: &ProofMembershipFact,
         atoms: &[NominalKey],
+    ) -> Checked<(Proposition, crate::ClauseText)> {
+        self.membership_clause_inner(
+            program,
+            machine,
+            logical,
+            scope,
+            fact,
+            atoms,
+            &mut Vec::new(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn membership_clause_inner(
+        &self,
+        program: &mut Program<'_>,
+        machine: MachineId,
+        logical: LogicalScope<'_>,
+        scope: &ClauseScope<'_>,
+        fact: &ProofMembershipFact,
+        atoms: &[NominalKey],
+        expanding_domains: &mut Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
     ) -> Checked<(Proposition, crate::ClauseText)> {
         let unserved = |what| refuse_at(machine, Unserved::Contract(what));
         if !program
@@ -1846,11 +2135,44 @@ impl Inputs {
                     )
                 })?
         };
-        if let Some(definition) = program
+        if let Some(application) = program
+            .typed
+            .domain_application(fact.domain_symbol, fact_identity)
+            && !application.is_closed
+        {
+            return Err(unserved("open applied logical domain theory"));
+        }
+        let definition = match program
             .typed
             .domain_definition_for_instance(fact.domain_symbol, fact_identity)
-            && let Some(alias) = &definition.alias
         {
+            Some(definition) => definition,
+            None => {
+                if let Some(application) = program
+                    .typed
+                    .domain_application(fact.domain_symbol, fact_identity)
+                    && let Some(Err(reason)) = &application.theory
+                {
+                    return Err(identity(
+                        machine,
+                        &format!("domain application preparation: {reason}"),
+                    ));
+                }
+                return Err(identity(
+                    machine,
+                    "logical membership lost its source domain",
+                ));
+            }
+        };
+        let key = (fact.domain_symbol, fact_identity);
+        if expanding_domains.contains(&key) {
+            return Err(crate::reject(
+                machine,
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                format!("domain cycle through `{}`", definition.name),
+            ));
+        }
+        if let Some(alias) = &definition.alias {
             if alias.constituents.is_empty() {
                 return Err(crate::reject(
                     machine,
@@ -1861,15 +2183,30 @@ impl Inputs {
                     ),
                 ));
             }
+            expanding_domains.push(key);
             let mut clauses = Vec::new();
             for constituent in &alias.constituents {
                 let mut member_fact = *fact;
                 member_fact.domain_symbol = constituent.domain_symbol;
                 member_fact.semantic_domain = constituent.semantic_domain;
-                let (clause, _) =
-                    self.membership_clause(program, machine, logical, scope, &member_fact, atoms)?;
+                let (clause, _) = match self.membership_clause_inner(
+                    program,
+                    machine,
+                    logical,
+                    scope,
+                    &member_fact,
+                    atoms,
+                    expanding_domains,
+                ) {
+                    Ok(result) => result,
+                    Err(err) => {
+                        expanding_domains.pop();
+                        return Err(err);
+                    }
+                };
                 clauses.push(clause);
             }
+            expanding_domains.pop();
             let proposition = match clauses.len() {
                 0 => Proposition::Truth,
                 1 => clauses.pop().expect("one clause"),
@@ -1884,46 +2221,92 @@ impl Inputs {
                 ))]),
             ));
         }
-        let position = self
-            .membership_lookup
-            .binary_search_by(|index| {
+        let fields: Vec<_> = prefix.iter().chain(&suffix).copied().collect();
+        let (path, mutable_reference, nominal, nominal_key, domain_name) = if let Ok(position) =
+            self.membership_lookup.binary_search_by(|index| {
                 let membership = &self.memberships[*index];
                 symbol_order(membership.subject.root, root.root)
                     .then_with(|| {
                         symbol_members(logical.members, membership.subject)
                             .iter()
                             .map(|s| (s.arena_index(), s.generation()))
-                            .cmp(
-                                prefix
-                                    .iter()
-                                    .chain(&suffix)
-                                    .map(|s| (s.arena_index(), s.generation())),
-                            )
+                            .cmp(fields.iter().map(|s| (s.arena_index(), s.generation())))
                     })
                     .then_with(|| symbol_order(membership.domain.symbol, fact.domain_symbol))
                     .then_with(|| membership.domain.semantic_id.0.cmp(&fact_identity.0))
-            })
-            .map_err(|_| {
-                unserved("logical membership not formed by an exact input qualification")
-            })?;
-        let membership = &self.memberships[self.membership_lookup[position]];
-        if logical.observation == ContentPlaceVersion::Current && membership.reference.is_some() {
+            }) {
+            let membership = &self.memberships[self.membership_lookup[position]];
+            // Indexed domain uses must match their exact semantic domain ID.
+            if membership.domain.semantic_id != fact_identity {
+                return Err(identity(
+                    machine,
+                    "logical membership differs from its exact input domain",
+                ));
+            }
+            (
+                membership.subject,
+                membership.mutable_reference,
+                membership.nominal,
+                membership.key.clone(),
+                membership.domain.name.as_str(),
+            )
+        } else {
+            if !definition.type_parameters.is_empty() || !definition.index_arguments.is_empty() {
+                return Err(unserved("applied or aliased logical domain theory"));
+            }
+            if definition.semantic_id == semantic_vocabulary::SemanticDomainId::NULL
+                || definition.semantic_id != fact_identity
+            {
+                return Err(identity(
+                    machine,
+                    "logical domain application differs from its exact declaration",
+                ));
+            }
+            let nominal = match definition.issuance() {
+                crate::source_state::domain::DomainIssuance::Unrestricted => false,
+                crate::source_state::domain::DomainIssuance::Only(_) => true,
+                crate::source_state::domain::DomainIssuance::Planned(policy) => {
+                    let refusal = unserved("logical premise needs its complete domain access plan");
+                    return Err(explain_policy_refusal(policy, refusal));
+                }
+            };
+            if !nominal
+                && (definition.classification.is_some()
+                    || !definition.semantic_roles.is_empty()
+                    || definition.cleanup_selection.is_some()
+                    || !definition.operators.is_empty())
+            {
+                return Err(unserved(
+                    "logical domain membership has unavailable non-predicate theory",
+                ));
+            }
+            let Some((subject, formal, mutable_reference)) =
+                self.resolve_subject_path(logical.members, root.root, &fields)
+            else {
+                return Err(unserved("logical membership without an exact input path"));
+            };
+            (
+                subject,
+                mutable_reference,
+                nominal,
+                NominalKey {
+                    formal,
+                    fields,
+                    domain: definition.symbol,
+                    application: fact_identity,
+                },
+                definition.name.as_str(),
+            )
+        };
+        if logical.observation == ContentPlaceVersion::Current && mutable_reference {
             return Err(unserved(
                 "logical guarantee needs its normal-return reference qualification",
             ));
         }
-        let path = membership.subject;
-        // Indexed domain uses must match their exact semantic domain ID.
-        if membership.domain.semantic_id != fact_identity {
-            return Err(identity(
-                machine,
-                "logical membership differs from its exact input domain",
-            ));
-        }
         let mut clauses = Vec::new();
-        if membership.nominal {
+        if nominal {
             let position = atoms
-                .binary_search_by(|key| key.cmp(&membership.key))
+                .binary_search_by(|key| key.cmp(&nominal_key))
                 .map_err(|_| {
                     identity(
                         machine,
@@ -1935,27 +2318,40 @@ impl Inputs {
                     .expect("bounded by allocated membership rows"),
             ));
         }
-        let definition = program
-            .typed
-            .domain_definition_for_instance(membership.domain.symbol, membership.domain.semantic_id)
-            .ok_or_else(|| identity(machine, "logical membership lost its source domain"))?;
-        let scope = ClauseScope {
-            logical: Some(LogicalScope {
-                subject: Some((definition.subject_symbol, &path)),
-                ..logical
-            }),
-            ..*scope
-        };
-        for fact in span(
-            |span| program.typed.proof_facts.span(span),
-            definition.facts,
-            machine,
-            "logical membership theory span",
-        )? {
-            if let Some((clause, _)) = program.contract_clause(machine, &scope, fact, true)? {
-                clauses.push(clause);
+        expanding_domains.push(key);
+        let expand_result = (|| -> Checked<()> {
+            self.expand_carrier_membership_clauses(
+                program,
+                machine,
+                logical,
+                scope,
+                fact,
+                definition.target_type,
+                atoms,
+                expanding_domains,
+                &mut clauses,
+            )?;
+            let scope = ClauseScope {
+                logical: Some(LogicalScope {
+                    subject: Some((definition.subject_symbol, &path)),
+                    ..logical
+                }),
+                ..*scope
+            };
+            for fact in span(
+                |span| program.typed.proof_facts.span(span),
+                definition.facts,
+                machine,
+                "logical membership theory span",
+            )? {
+                if let Some((clause, _)) = program.contract_clause(machine, &scope, fact, true)? {
+                    clauses.push(clause);
+                }
             }
-        }
+            Ok(())
+        })();
+        expanding_domains.pop();
+        expand_result?;
         let proposition = match clauses.len() {
             0 => Proposition::Truth,
             1 => clauses.pop().expect("one clause"),
@@ -1966,10 +2362,280 @@ impl Inputs {
             crate::ClauseText::from(vec![crate::Piece::Text(format!(
                 "{} in {}",
                 program.typed.symbols.name(path.root),
-                membership.domain.name.as_str()
+                domain_name
             ))]),
         ))
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn expand_carrier_membership_clauses(
+        &self,
+        program: &mut Program<'_>,
+        machine: MachineId,
+        logical: LogicalScope<'_>,
+        scope: &ClauseScope<'_>,
+        base_fact: &ProofMembershipFact,
+        carrier: TypeReferenceHandle,
+        atoms: &[NominalKey],
+        expanding_domains: &mut Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
+        clauses: &mut Vec<Proposition>,
+    ) -> Checked<()> {
+        if !program
+            .typed
+            .type_reference_table
+            .contains_type_reference(carrier)
+        {
+            return Err(identity(
+                machine,
+                "logical domain carrier has an invalid type reference handle",
+            ));
+        }
+        match program.typed.type_reference_table.type_reference(carrier) {
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                let declared = program.typed.type_reference_table.constraints(*constraints);
+                if declared.len() != constraints.len() {
+                    return Err(identity(
+                        machine,
+                        "logical constraint span is out of bounds",
+                    ));
+                }
+                validate_arithmetic_policies(program.typed, machine, *base_type, *constraints)?;
+                self.expand_carrier_membership_clauses(
+                    program,
+                    machine,
+                    logical,
+                    scope,
+                    base_fact,
+                    *base_type,
+                    atoms,
+                    expanding_domains,
+                    clauses,
+                )?;
+                for constraint in declared {
+                    if let TypeConstraintNode::Domain(ancestor) = constraint {
+                        let mut ancestor_fact = *base_fact;
+                        ancestor_fact.domain_symbol = ancestor.symbol;
+                        ancestor_fact.semantic_domain = ancestor.semantic_id;
+                        let (clause, _) = self.membership_clause_inner(
+                            program,
+                            machine,
+                            logical,
+                            scope,
+                            &ancestor_fact,
+                            atoms,
+                            expanding_domains,
+                        )?;
+                        clauses.push(clause);
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Collects nominal domain keys referenced by clause-level `x in D` facts in
+/// contracts and input theories so `projected_arrival` assigns each nominal
+/// premise a shared atom across `required` and `supplied` signatures.
+#[allow(clippy::too_many_arguments)]
+fn collect_nominal_contract_keys(
+    typed: &TypedTrees,
+    inputs: &Inputs,
+    members: &Arena<SymbolHandle>,
+    contracts: &[&crate::source_state::signature::SignatureContract],
+    out: &mut Vec<NominalKey>,
+) {
+    for contract in contracts {
+        let Some(facts) = typed.proof_facts.span(contract.facts) else {
+            continue;
+        };
+        for fact in facts {
+            if let ProofFact::Membership(member) = fact {
+                collect_nominal_fact_keys(typed, inputs, members, None, member, out);
+            }
+        }
+    }
+    for theory in &inputs.theory {
+        let Some(facts) = typed.proof_facts.span(theory.facts) else {
+            continue;
+        };
+        for fact in facts {
+            if let ProofFact::Membership(member) = fact {
+                collect_nominal_fact_keys(
+                    typed,
+                    inputs,
+                    members,
+                    Some((theory.symbol, theory.subject)),
+                    member,
+                    out,
+                );
+            }
+        }
+    }
+}
+
+fn collect_nominal_fact_keys(
+    typed: &TypedTrees,
+    inputs: &Inputs,
+    members: &Arena<SymbolHandle>,
+    subject: Option<(SymbolHandle, SymbolPath)>,
+    fact: &ProofMembershipFact,
+    out: &mut Vec<NominalKey>,
+) {
+    let mut suffix = Vec::new();
+    let Some(root_sym) = source_fields(typed, fact.value, &mut suffix) else {
+        return;
+    };
+    let root_path = subject.filter(|(sym, _)| *sym == root_sym).map_or(
+        SymbolPath {
+            root: root_sym,
+            members: HandleSpan::empty(),
+        },
+        |(_, actual)| actual,
+    );
+    let Some(prefix) = members.span(root_path.members) else {
+        return;
+    };
+    let fields: Vec<_> = prefix.iter().chain(&suffix).copied().collect();
+    let Some((_, formal, _)) = inputs.resolve_subject_path(members, root_path.root, &fields) else {
+        return;
+    };
+    let identity = if fact.semantic_domain.is_valid() {
+        fact.semantic_domain
+    } else if let Some(definition) = typed
+        .domain_definition(fact.domain_symbol)
+        .filter(|def| typed.domain_type_parameters(def).is_empty())
+    {
+        definition.semantic_id
+    } else {
+        return;
+    };
+    collect_nominal_domain_keys(
+        typed,
+        fact.domain_symbol,
+        identity,
+        formal,
+        &fields,
+        &mut Vec::new(),
+        out,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_nominal_domain_keys(
+    typed: &TypedTrees,
+    symbol: SymbolHandle,
+    identity: semantic_vocabulary::SemanticDomainId,
+    formal: usize,
+    fields: &[SymbolHandle],
+    seen: &mut Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
+    out: &mut Vec<NominalKey>,
+) {
+    let key = (symbol, identity);
+    if seen.contains(&key) {
+        return;
+    }
+    let Some(definition) = typed.domain_definition_for_instance(symbol, identity) else {
+        return;
+    };
+    seen.push(key);
+    if let Some(alias) = &definition.alias {
+        for constituent in &alias.constituents {
+            let member_id = if constituent.semantic_domain.is_valid() {
+                constituent.semantic_domain
+            } else if let Some(member_def) = typed.domain_definition(constituent.domain_symbol) {
+                member_def.semantic_id
+            } else {
+                continue;
+            };
+            collect_nominal_domain_keys(
+                typed,
+                constituent.domain_symbol,
+                member_id,
+                formal,
+                fields,
+                seen,
+                out,
+            );
+        }
+        seen.pop();
+        return;
+    }
+    if matches!(
+        definition.issuance(),
+        crate::source_state::domain::DomainIssuance::Only(_)
+    ) {
+        out.push(NominalKey {
+            formal,
+            fields: fields.to_vec(),
+            domain: definition.symbol,
+            application: identity,
+        });
+    }
+    // Walk constrained carrier ancestors and parent membership facts.
+    let mut carrier = definition.target_type;
+    while typed.type_reference_table.contains_type_reference(carrier) {
+        let TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } = typed.type_reference_table.type_reference(carrier)
+        else {
+            break;
+        };
+        for constraint in typed.type_reference_table.constraints(*constraints) {
+            if let TypeConstraintNode::Domain(ancestor) = constraint {
+                collect_nominal_domain_keys(
+                    typed,
+                    ancestor.symbol,
+                    ancestor.semantic_id,
+                    formal,
+                    fields,
+                    seen,
+                    out,
+                );
+            }
+        }
+        carrier = *base_type;
+    }
+    if let Some(facts) = typed.proof_facts.span(definition.facts) {
+        for fact in facts {
+            let ProofFact::Membership(member) = fact else {
+                continue;
+            };
+            let mut sub_suffix = Vec::new();
+            if source_fields(typed, member.value, &mut sub_suffix)
+                != Some(definition.subject_symbol)
+            {
+                continue;
+            }
+            let mut sub_fields = fields.to_vec();
+            sub_fields.extend(sub_suffix);
+            let member_id = if member.semantic_domain.is_valid() {
+                member.semantic_domain
+            } else if let Some(member_def) = typed
+                .domain_definition(member.domain_symbol)
+                .filter(|def| typed.domain_type_parameters(def).is_empty())
+            {
+                member_def.semantic_id
+            } else {
+                continue;
+            };
+            collect_nominal_domain_keys(
+                typed,
+                member.domain_symbol,
+                member_id,
+                formal,
+                &sub_fields,
+                seen,
+                out,
+            );
+        }
+    }
+    seen.pop();
 }
 
 pub(crate) fn projected_arrival(
@@ -2125,21 +2791,32 @@ pub(crate) fn projected_arrival(
         model,
         &mut member_arena,
     )?;
-    let mut memberships: Vec<_> = required_inputs
+    let required_contracts: Vec<_> = typed.state_signature_contracts(required).iter().collect();
+    let mut atoms: Vec<_> = required_inputs
         .memberships
         .iter()
         .chain(&supplied_inputs.memberships)
         .filter(|membership| membership.nominal)
-        .collect();
-    memberships.sort_unstable_by(|left, right| left.key.cmp(&right.key));
-    memberships.dedup_by(|left, right| left.key == right.key);
-    let atoms: Vec<_> = memberships
-        .iter()
         .map(|membership| membership.key.clone())
         .collect();
+    collect_nominal_contract_keys(
+        typed,
+        &required_inputs,
+        &member_arena,
+        &required_contracts,
+        &mut atoms,
+    );
+    collect_nominal_contract_keys(
+        typed,
+        &supplied_inputs,
+        &member_arena,
+        &supplied_contracts,
+        &mut atoms,
+    );
+    atoms.sort_unstable_by(NominalKey::cmp);
+    atoms.dedup();
     let mut nominal = Vec::with_capacity(atoms.len());
-    for (position, declaration) in memberships.iter().enumerate() {
-        let key = &declaration.key;
+    for (position, key) in atoms.iter().enumerate() {
         let occurrence = required_parameters
             .get(key.formal)
             .expect("membership formal validated against required_parameters above");
@@ -2163,7 +2840,6 @@ pub(crate) fn projected_arrival(
             domain,
         });
     }
-    let required_contracts: Vec<_> = typed.state_signature_contracts(required).iter().collect();
     let (entry_signature, mut entry_names) = LogicalScope {
         type_arguments: &[],
         carrier_arguments: &[],
@@ -2477,16 +3153,33 @@ mod tests {
             ForeignIdentity
         );
 
-        // Inputs::input_type: invalid handle (ForeignIdentity), unknown named constraint (Violation),
-        // arithmetic policy (Unsupported), missing prepared domain declaration (ForeignIdentity).
+        // Inputs::input_type: valid wrapping policy on fixed-width u32 succeeds, while
+        // invalid handle (ForeignIdentity), unknown named constraint (Violation), and
+        // missing prepared domain declaration (ForeignIdentity) fail with their exact reasons.
         let subject = SymbolPath {
             root: param_x,
             members: HandleSpan::empty(),
         };
+        let mut wrap_inputs = Inputs::default();
+        assert_eq!(
+            wrap_inputs.input_type(
+                &typed,
+                machine,
+                wrapping_ref,
+                subject,
+                0,
+                None,
+                None,
+                &mut member_arena,
+                &mut Vec::new(),
+            ),
+            Ok(None)
+        );
+        assert_eq!(wrap_inputs.leaves.len(), 1);
+        assert_eq!(wrap_inputs.leaves[0].scalar, u32_scalar);
         for (reference, expected) in [
             (TypeReferenceHandle::invalid(), ForeignIdentity),
             (unknown_named_ref, Violation),
-            (wrapping_ref, Unsupported),
             (missing_domain_ref, ForeignIdentity),
         ] {
             let mut inputs = Inputs::default();
@@ -2524,7 +3217,7 @@ mod tests {
                 ..Default::default()
             },
             subject,
-            reference: None,
+            mutable_reference: false,
         });
         let mut program = Program::new(&typed, false);
         let missing_atom = LogicalScope {
@@ -2724,6 +3417,718 @@ mod tests {
                 .unwrap_err()
                 .reason,
             terminal_check_tables::RefusalReason::Violation
+        );
+    }
+
+    #[test]
+    fn logical_arithmetic_policies_and_type_aliases_accept_valid_and_reject_invalid() {
+        let machine = MachineId::new(1).unwrap();
+        let mut builder = SymbolTableBuilder::default();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Parameter, SymbolNameRef::Static("x")),
+                (SymbolKind::TypeAlias, SymbolNameRef::Static("Count")),
+                (SymbolKind::TypeAlias, SymbolNameRef::Static("Loop")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let param_x = handles[symbols::BUILTIN_TYPE_COUNT];
+        let count_alias = handles[symbols::BUILTIN_TYPE_COUNT + 1];
+        let loop_alias = handles[symbols::BUILTIN_TYPE_COUNT + 2];
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .unwrap();
+        let bool_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Bool)
+            .unwrap();
+        let uint_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::UInt)
+            .unwrap();
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let bool_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: bool_symbol,
+            name: Identifier::generated("bool"),
+        });
+        let uint_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: uint_symbol,
+            name: Identifier::generated("u"),
+        });
+        let count_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: count_alias,
+            name: Identifier::generated("Count"),
+        });
+        let loop_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: loop_alias,
+            name: Identifier::generated("Loop"),
+        });
+        typed.push_type_alias_definition(crate::source_state::type_aliases::TypeAliasDefinition {
+            symbol: count_alias,
+            name: Identifier::generated("Count"),
+            expansion: u32_ref,
+            ..Default::default()
+        });
+        typed.push_type_alias_definition(crate::source_state::type_aliases::TypeAliasDefinition {
+            symbol: loop_alias,
+            name: Identifier::generated("Loop"),
+            expansion: loop_ref,
+            ..Default::default()
+        });
+
+        let constrain =
+            |typed: &mut TypedTrees, base: TypeReferenceHandle, policies: &[ArithmeticDomain]| {
+                let mut span = HandleSpan::empty();
+                for &policy in policies {
+                    typed
+                        .type_reference_table
+                        .push_constraint(&mut span, TypeConstraintNode::ArithmeticDomain(policy));
+                }
+                typed
+                    .type_reference_table
+                    .insert(TypeReferenceNode::Constrained {
+                        base_type: base,
+                        constraints: span,
+                    })
+            };
+        let wrap_u32 = constrain(&mut typed, u32_ref, &[ArithmeticDomain::Wrapping]);
+        let wrap_count = constrain(&mut typed, count_ref, &[ArithmeticDomain::Saturating]);
+        let exact_u32 = constrain(&mut typed, u32_ref, &[ArithmeticDomain::Exact]);
+        let dup_policy = constrain(
+            &mut typed,
+            u32_ref,
+            &[ArithmeticDomain::Wrapping, ArithmeticDomain::Saturating],
+        );
+        let wrap_bool = constrain(&mut typed, bool_ref, &[ArithmeticDomain::Wrapping]);
+        let wrap_uint = constrain(&mut typed, uint_ref, &[ArithmeticDomain::Trapping]);
+
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        // Positive twins: valid policies and non-parameterized alias expand cleanly in scalar_type,
+        // input_type, and add_domain_carrier.
+        for valid in [wrap_u32, wrap_count, exact_u32, count_ref] {
+            assert_eq!(
+                scalar_type(&typed, machine, valid, MathematicalAddressContext::Ordinary),
+                Ok(u32_scalar)
+            );
+            let mut inputs = Inputs::default();
+            let mut members = Arena::new();
+            let subject = SymbolPath {
+                root: param_x,
+                members: HandleSpan::empty(),
+            };
+            assert_eq!(
+                inputs.input_type(
+                    &typed,
+                    machine,
+                    valid,
+                    subject,
+                    0,
+                    None,
+                    None,
+                    &mut members,
+                    &mut Vec::new(),
+                ),
+                Ok(None)
+            );
+            assert_eq!(inputs.leaves.len(), 1);
+            assert_eq!(inputs.leaves[0].scalar, u32_scalar);
+            assert_eq!(
+                inputs.add_domain_carrier(
+                    &typed,
+                    machine,
+                    valid,
+                    subject,
+                    0,
+                    None,
+                    &mut members,
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                ),
+                Ok(())
+            );
+        }
+
+        // Negative twins: duplicate policy, non-integer policy, unbounded-integer policy, and
+        // cyclic type alias all reject with Violation (not Unsupported).
+        for invalid in [dup_policy, wrap_bool, wrap_uint, loop_ref] {
+            assert_eq!(
+                scalar_type(
+                    &typed,
+                    machine,
+                    invalid,
+                    MathematicalAddressContext::Ordinary
+                )
+                .unwrap_err()
+                .reason,
+                Violation
+            );
+            let mut inputs = Inputs::default();
+            let mut members = Arena::new();
+            let subject = SymbolPath {
+                root: param_x,
+                members: HandleSpan::empty(),
+            };
+            assert_eq!(
+                inputs
+                    .input_type(
+                        &typed,
+                        machine,
+                        invalid,
+                        subject,
+                        0,
+                        None,
+                        None,
+                        &mut members,
+                        &mut Vec::new(),
+                    )
+                    .unwrap_err()
+                    .reason,
+                Violation
+            );
+            assert_eq!(
+                inputs
+                    .add_domain_carrier(
+                        &typed,
+                        machine,
+                        invalid,
+                        subject,
+                        0,
+                        None,
+                        &mut members,
+                        &mut Vec::new(),
+                        &mut Vec::new(),
+                    )
+                    .unwrap_err()
+                    .reason,
+                Violation
+            );
+        }
+    }
+
+    #[test]
+    fn logical_reference_observations_unit_and_lifetime_records_follow_mutability() {
+        let machine = MachineId::new(1).unwrap();
+        let mut builder = SymbolTableBuilder::default();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Parameter, SymbolNameRef::Static("shared")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("mutable")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("unit_arg")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("view_arg")),
+                (SymbolKind::Data, SymbolNameRef::Static("BorrowedSlice")),
+                (SymbolKind::Field, SymbolNameRef::Static("len")),
+                (SymbolKind::Field, SymbolNameRef::Static("bytes")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let p_shared = handles[symbols::BUILTIN_TYPE_COUNT];
+        let p_mutable = handles[symbols::BUILTIN_TYPE_COUNT + 1];
+        let p_unit = handles[symbols::BUILTIN_TYPE_COUNT + 2];
+        let p_view = handles[symbols::BUILTIN_TYPE_COUNT + 3];
+        let data_sym = handles[symbols::BUILTIN_TYPE_COUNT + 4];
+        let field_len = handles[symbols::BUILTIN_TYPE_COUNT + 5];
+        let field_bytes = handles[symbols::BUILTIN_TYPE_COUNT + 6];
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .unwrap();
+        let u8_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(8)))
+            .unwrap();
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let u8_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u8_symbol,
+            name: Identifier::generated("u8"),
+        });
+        let shared_u32 = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: u32_ref,
+                access: language_core::ReferenceAccess::Shared,
+                lifetime: None,
+            });
+        let mut_u32 = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: u32_ref,
+                access: language_core::ReferenceAccess::Mutable,
+                lifetime: None,
+            });
+        let write_u32 = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: u32_ref,
+                access: language_core::ReferenceAccess::WriteOnly,
+                lifetime: None,
+            });
+        let unit_ref = typed.type_reference_table.insert(TypeReferenceNode::Unit);
+        let byte_slice = typed.type_reference_table.insert(TypeReferenceNode::Slice {
+            element_type: u8_ref,
+        });
+        let shared_slice = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: byte_slice,
+                access: language_core::ReferenceAccess::Shared,
+                lifetime: Some(Identifier::generated("a")),
+            });
+        let data_members = typed.data_members.insert_many([
+            DataMember::Field(crate::source_state::data::DataField {
+                symbol: field_len,
+                name: Identifier::generated("len"),
+                type_reference: u32_ref,
+                relevance: language_core::BindingRelevance::Relevant,
+                ..Default::default()
+            }),
+            DataMember::Field(crate::source_state::data::DataField {
+                symbol: field_bytes,
+                name: Identifier::generated("bytes"),
+                type_reference: shared_slice,
+                relevance: language_core::BindingRelevance::Relevant,
+                ..Default::default()
+            }),
+        ]);
+        typed.push_data_definition(crate::source_state::data::DataDefinition {
+            symbol: data_sym,
+            name: Identifier::generated("BorrowedSlice"),
+            lifetime_parameters: vec![Identifier::generated("a")],
+            members: data_members,
+            supply_mode: language_core::DataSupplyMode::CheckedShape,
+            ..Default::default()
+        });
+        let view_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: data_sym,
+            name: Identifier::generated("BorrowedSlice"),
+        });
+
+        let make_param = |symbol, name, type_reference| StateParameter {
+            symbol,
+            name: Identifier::generated(name),
+            type_reference,
+            is_const: false,
+            is_mutable: false,
+            relevance: language_core::BindingRelevance::Relevant,
+        };
+        let params = [
+            make_param(p_shared, "shared", shared_u32),
+            make_param(p_mutable, "mutable", mut_u32),
+            make_param(p_unit, "unit_arg", unit_ref),
+            make_param(p_view, "view_arg", view_ref),
+        ];
+        let mut member_arena = Arena::new();
+        let prepared = match Inputs::prepare(
+            &typed,
+            machine,
+            arena::RootRows::from_slice(&params),
+            &[0, 1, 2, 3],
+            None,
+            &mut member_arena,
+        ) {
+            Ok(prepared) => prepared,
+            Err(err) => panic!(
+                "shared, mutable, unit, and lifetime-parameterized record inputs prepare cleanly: {err:?}"
+            ),
+        };
+        assert_eq!(prepared.leaves.len(), 3);
+
+        let name_expr = |typed: &mut TypedTrees, symbol| {
+            typed.expression_table.insert(ExpressionNode::Name(
+                crate::source_state::expression::TableNamePath {
+                    symbol,
+                    ..Default::default()
+                },
+            ))
+        };
+        let shared_expr = name_expr(&mut typed, p_shared);
+        let mutable_expr = name_expr(&mut typed, p_mutable);
+
+        let entry_scope = LogicalScope {
+            type_arguments: &[],
+            carrier_arguments: &[],
+            abstract_values: &[],
+            inputs: &prepared,
+            members: &member_arena,
+            subject: None,
+            address: MathematicalAddressContext::Ordinary,
+            expanding: &[],
+            machine,
+            observation: ContentPlaceVersion::Entry,
+            atoms: &[],
+        };
+        let exit_scope = entry_scope.normal_return();
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+
+        // Shared borrow: readable at entry, under `old(...)`, and at normal return.
+        assert_eq!(
+            entry_scope.input(&typed, shared_expr, false),
+            Ok(Some((ValueId::new(1).unwrap(), u32_scalar)))
+        );
+        assert_eq!(
+            exit_scope.input(&typed, shared_expr, true),
+            Ok(Some((ValueId::new(1).unwrap(), u32_scalar)))
+        );
+        assert_eq!(
+            exit_scope.input(&typed, shared_expr, false),
+            Ok(Some((ValueId::new(1).unwrap(), u32_scalar)))
+        );
+
+        // Exclusive borrow: readable at entry and under `old(...)`, but normal-return post-state
+        // still refuses as Unsupported rather than equating post-state with entry.
+        assert_eq!(
+            entry_scope.input(&typed, mutable_expr, false),
+            Ok(Some((ValueId::new(2).unwrap(), u32_scalar)))
+        );
+        assert_eq!(
+            exit_scope.input(&typed, mutable_expr, true),
+            Ok(Some((ValueId::new(2).unwrap(), u32_scalar)))
+        );
+        assert_eq!(
+            exit_scope
+                .input(&typed, mutable_expr, false)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+
+        // Domain carriers accept Unit and Exclusive references, and reject WriteOnly with Violation.
+        let mut carrier_inputs = Inputs::default();
+        let subject = SymbolPath {
+            root: p_unit,
+            members: HandleSpan::empty(),
+        };
+        assert_eq!(
+            carrier_inputs.add_domain_carrier(
+                &typed,
+                machine,
+                unit_ref,
+                subject,
+                0,
+                None,
+                &mut member_arena,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            carrier_inputs.add_domain_carrier(
+                &typed,
+                machine,
+                mut_u32,
+                subject,
+                0,
+                None,
+                &mut member_arena,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            carrier_inputs
+                .add_domain_carrier(
+                    &typed,
+                    machine,
+                    write_u32,
+                    subject,
+                    0,
+                    None,
+                    &mut member_arena,
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                )
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+    }
+
+    #[test]
+    fn logical_contract_binding_and_clause_level_memberships_judge_unrestricted_and_nominal() {
+        let machine = MachineId::new(1).unwrap();
+        let mut builder = SymbolTableBuilder::default();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Parameter, SymbolNameRef::Static("x")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("m")),
+                (SymbolKind::Domain, SymbolNameRef::Static("NonEmpty")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("self")),
+                (SymbolKind::Domain, SymbolNameRef::Static("Secret")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("self")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let param_x = handles[symbols::BUILTIN_TYPE_COUNT];
+        let param_m = handles[symbols::BUILTIN_TYPE_COUNT + 1];
+        let non_empty_domain = handles[symbols::BUILTIN_TYPE_COUNT + 2];
+        let non_empty_self = handles[symbols::BUILTIN_TYPE_COUNT + 3];
+        let secret_domain = handles[symbols::BUILTIN_TYPE_COUNT + 4];
+        let secret_self = handles[symbols::BUILTIN_TYPE_COUNT + 5];
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .unwrap();
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let shared_u32 = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: u32_ref,
+                access: language_core::ReferenceAccess::Shared,
+                lifetime: None,
+            });
+        let mut_u32 = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: u32_ref,
+                access: language_core::ReferenceAccess::Mutable,
+                lifetime: None,
+            });
+
+        // Unrestricted domain `NonEmpty` (no predicate facts -> expands cleanly to Truth)
+        // and nominal domain `Secret` (`Issuance::Only` -> requires a matching nominal atom).
+        let non_empty_id = typed.semantic_domains.intern("NonEmpty");
+        typed.push_domain_definition(crate::source_state::domain::DomainDefinition {
+            symbol: non_empty_domain,
+            name: Identifier::generated("NonEmpty"),
+            subject_name: Identifier::generated("self"),
+            subject_symbol: non_empty_self,
+            target_type: u32_ref,
+            semantic_id: non_empty_id,
+            ..Default::default()
+        });
+        let secret_id = typed.semantic_domains.intern("Secret");
+        let secret_schema =
+            crate::source_state::reflection::construction::construct_semantic_schema_graph_for_type(
+                &typed,
+                u32_ref,
+                crate::source_state::reflection::construction::SchemaQuery::Closed(
+                    schema_reflection::SchemaQueryAuthority::OwningScope {
+                        requester_identity: "test".to_owned(),
+                    },
+                ),
+            )
+            .unwrap();
+        typed.push_domain_definition(crate::source_state::domain::DomainDefinition {
+            symbol: secret_domain,
+            name: Identifier::generated("Secret"),
+            subject_name: Identifier::generated("self"),
+            subject_symbol: secret_self,
+            target_type: u32_ref,
+            semantic_id: secret_id,
+            access_policy: Some(crate::source_state::domain::DomainAccessPolicy {
+                selection: Default::default(),
+                source_span: Default::default(),
+                plan: crate::source_state::domain::AccessPlanJudgment::Checked(
+                    crate::source_state::domain::CheckedDomainAccessPlan {
+                        plan_machine: root,
+                        normalized: access_admission::AccessPlan {
+                            schema: secret_schema,
+                            issuance: Some(Vec::new()),
+                            readers: Vec::new(),
+                            writers: Vec::new(),
+                            observations: Vec::new(),
+                            reach: Default::default(),
+                        },
+                        issuance: crate::source_state::domain::CheckedIssuance::Only(Vec::new()),
+                    },
+                ),
+            }),
+            ..Default::default()
+        });
+
+        let make_param = |symbol, name, type_reference| StateParameter {
+            symbol,
+            name: Identifier::generated(name),
+            type_reference,
+            is_const: false,
+            is_mutable: false,
+            relevance: language_core::BindingRelevance::Relevant,
+        };
+        let params = [
+            make_param(param_x, "x", shared_u32),
+            make_param(param_m, "m", mut_u32),
+        ];
+        let mut member_arena = Arena::new();
+        let prepared = Inputs::prepare(
+            &typed,
+            machine,
+            arena::RootRows::from_slice(&params),
+            &[0, 1],
+            None,
+            &mut member_arena,
+        )
+        .ok()
+        .unwrap();
+
+        let name_expr = |typed: &mut TypedTrees, symbol| {
+            typed.expression_table.insert(ExpressionNode::Name(
+                crate::source_state::expression::TableNamePath {
+                    symbol,
+                    ..Default::default()
+                },
+            ))
+        };
+        let x_expr = name_expr(&mut typed, param_x);
+        let m_expr = name_expr(&mut typed, param_m);
+        let x_non_empty = ProofMembershipFact {
+            value: x_expr,
+            domain_symbol: non_empty_domain,
+            semantic_domain: non_empty_id,
+            ..Default::default()
+        };
+        let m_non_empty = ProofMembershipFact {
+            value: m_expr,
+            domain_symbol: non_empty_domain,
+            semantic_domain: non_empty_id,
+            ..Default::default()
+        };
+        let x_secret = ProofMembershipFact {
+            value: x_expr,
+            domain_symbol: secret_domain,
+            semantic_domain: secret_id,
+            ..Default::default()
+        };
+        let mut secret_facts = HandleSpan::empty();
+        typed
+            .proof_facts
+            .append_to_span(&mut secret_facts, ProofFact::Membership(x_secret));
+        let secret_contract = crate::source_state::signature::SignatureContract {
+            kind: SignatureContractKind::Requires,
+            keyword_source_span: Default::default(),
+            binding: None,
+            facts: secret_facts,
+        };
+        let unexpected_binding_contract = crate::source_state::signature::SignatureContract {
+            kind: SignatureContractKind::Requires,
+            keyword_source_span: Default::default(),
+            binding: Some(Identifier::generated("r")),
+            facts: HandleSpan::empty(),
+        };
+
+        // Unexpected contract result binding reports ForeignIdentity, not Unsupported.
+        let mut program = Program::new(&typed, false);
+        let logical_no_atoms = LogicalScope {
+            type_arguments: &[],
+            carrier_arguments: &[],
+            abstract_values: &[],
+            inputs: &prepared,
+            members: &member_arena,
+            subject: None,
+            address: MathematicalAddressContext::Ordinary,
+            expanding: &[],
+            machine,
+            observation: ContentPlaceVersion::Entry,
+            atoms: &[],
+        };
+        assert_eq!(
+            logical_no_atoms
+                .signature(&mut program, root, &[&unexpected_binding_contract])
+                .err()
+                .unwrap()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Clause-level unrestricted membership expands cleanly on entry and on shared-borrow exit,
+        // while refusing on exclusive-borrow exit.
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: root,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: false,
+            logical: Some(logical_no_atoms),
+        };
+        assert_eq!(
+            logical_no_atoms
+                .membership_clause(&mut program, &scope, &x_non_empty)
+                .unwrap()
+                .0,
+            Proposition::Truth
+        );
+        let exit_logical = logical_no_atoms.normal_return();
+        let exit_scope = ClauseScope {
+            logical: Some(exit_logical),
+            ..scope
+        };
+        assert_eq!(
+            exit_logical
+                .membership_clause(&mut program, &exit_scope, &x_non_empty)
+                .unwrap()
+                .0,
+            Proposition::Truth
+        );
+        assert_eq!(
+            exit_logical
+                .membership_clause(&mut program, &exit_scope, &m_non_empty)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+
+        // Clause-level nominal membership collects its shared atom and resolves to Atom(1);
+        // omitting it from `atoms` reports ForeignIdentity.
+        let mut atoms = Vec::new();
+        collect_nominal_contract_keys(
+            &typed,
+            &prepared,
+            &member_arena,
+            &[&secret_contract],
+            &mut atoms,
+        );
+        assert_eq!(atoms.len(), 1);
+        let logical_with_atoms = LogicalScope {
+            atoms: &atoms,
+            ..logical_no_atoms
+        };
+        let scope_with_atoms = ClauseScope {
+            logical: Some(logical_with_atoms),
+            ..scope
+        };
+        assert_eq!(
+            logical_with_atoms
+                .membership_clause(&mut program, &scope_with_atoms, &x_secret)
+                .unwrap()
+                .0,
+            Proposition::Atom(PropositionId::new(1).unwrap())
+        );
+        assert_eq!(
+            logical_no_atoms
+                .membership_clause(&mut program, &scope, &x_secret)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
         );
     }
 }
