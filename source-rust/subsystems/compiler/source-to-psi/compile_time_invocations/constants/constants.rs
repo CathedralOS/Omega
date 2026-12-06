@@ -374,10 +374,13 @@ pub fn validate_constant_evaluations(
     Ok(())
 }
 
+pub(super) const LATE_NATIVE_CODE_LAYOUT_ERROR: &str = "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation";
+
 #[derive(Default)]
 struct References {
     symbols: Vec<SymbolHandle>,
     calls: Vec<SymbolHandle>,
+    visited_machines: Vec<SymbolHandle>,
     expressions: Vec<ExpressionHandle>,
 }
 impl Extend<SymbolHandle> for References {
@@ -406,8 +409,27 @@ fn request_references(program: &TypedTrees, expression: ExpressionHandle) -> Ref
 }
 
 impl References {
+    pub(super) fn for_constant_initializer(
+        program: &TypedTrees,
+        entry: SymbolHandle,
+        authored: ExpressionHandle,
+    ) -> Self {
+        let mut references = Self {
+            calls: vec![entry],
+            ..Default::default()
+        };
+        if program.expression_table.expression_is_valid(authored) {
+            crate::source_state::references::visit_expression(program, &mut references, authored);
+        }
+        references.follow_calls(program)
+    }
+
     fn follow_calls(mut self, program: &TypedTrees) -> Self {
-        let mut visited = Vec::new();
+        self.follow_calls_in_place(program);
+        self
+    }
+
+    fn follow_calls_in_place(&mut self, program: &TypedTrees) {
         while let Some(callee) = self.calls.pop() {
             let Some(machine) = program
                 .machine_by_symbol(callee)
@@ -415,11 +437,152 @@ impl References {
             else {
                 continue;
             };
-            if insert(&mut visited, machine.symbol) {
-                crate::source_state::references::visit_machine(program, &mut self, machine);
+            if insert(&mut self.visited_machines, machine.symbol) {
+                crate::source_state::references::visit_machine(program, self, machine);
             }
         }
-        self
+    }
+
+    /// True if any expression reached by this constant or its transitive helper
+    /// machines queries late native `code_layout::<...>()`.
+    pub(super) fn uses_native_code_layout(&self, program: &TypedTrees) -> bool {
+        self.expressions.iter().any(|&expr| {
+            program.expression_table.expression_is_valid(expr)
+                && matches!(
+                    program.expression_table.expression(expr),
+                    crate::source_state::expression::ExpressionNode::Call(call)
+                        if call.native_code_layout.is_some()
+                            || (program
+                                .symbols
+                                .builtin_function_for_symbol(call.target_symbol)
+                                == Some(symbols::BuiltinFunction::CodeLayout)
+                                && !call.receiver.is_valid())
+                )
+        })
+    }
+
+    /// Filter Build and default provider selections down to the boundary traits,
+    /// requirements, and operator families transitively reached by this
+    /// evaluation entry. Unrelated providers that reference the constant being
+    /// evaluated must not be lowered while evaluating it.
+    pub(super) fn reached_providers(
+        &mut self,
+        program: &TypedTrees,
+        overrides: &[provider_choice_inputs::ProviderSelection],
+        defaults: &[provider_choice_inputs::ProviderSelection],
+    ) -> (
+        Vec<provider_choice_inputs::ProviderSelection>,
+        Vec<provider_choice_inputs::ProviderSelection>,
+    ) {
+        use provider_choice_inputs::ProviderSelectionSubject;
+
+        let mut override_used = vec![false; overrides.len()];
+        let mut default_used = vec![false; defaults.len()];
+        let mut reached = Vec::new();
+        let mut expanded_count = 0usize;
+
+        let add_symbol_and_owners = |reached: &mut Vec<SymbolHandle>, symbol: SymbolHandle| {
+            if !symbol.is_valid() || !program.symbols.symbols().nodes().is_valid(symbol) {
+                return;
+            }
+            insert(reached, symbol);
+            let parent = program.symbols.get(symbol).parent;
+            if parent.is_valid() && program.symbols.symbols().nodes().is_valid(parent) {
+                insert(reached, parent);
+            }
+            if let Some(closed) = program.closed_requirement_application(symbol) {
+                insert(reached, closed.template);
+                insert(reached, closed.declaring_trait);
+            }
+        };
+
+        let enqueue_provider =
+            |calls: &mut Vec<SymbolHandle>,
+             selection: &provider_choice_inputs::ProviderSelection| {
+                let provider = selection.provider_type.symbol;
+                if !provider.is_valid() {
+                    return;
+                }
+                let head = program.implementation_value_head(provider);
+                calls.push(provider);
+                if head != provider && head.is_valid() {
+                    calls.push(head);
+                }
+                for conformance in program.conformances() {
+                    if conformance.symbol == provider || conformance.symbol == head {
+                        for row in &conformance.rows {
+                            if row.realization_machine.is_valid() {
+                                calls.push(row.realization_machine);
+                            }
+                        }
+                    }
+                }
+            };
+
+        let subject_reached =
+            |reached: &[SymbolHandle], subject: &ProviderSelectionSubject| -> bool {
+                let contains = |symbol: SymbolHandle| {
+                    symbol.is_valid() && family_position(reached, symbol).is_some()
+                };
+                match subject {
+                    ProviderSelectionSubject::BoundaryTrait(id) => contains(id.symbol),
+                    ProviderSelectionSubject::BoundaryRequirement(id) => {
+                        contains(id.symbol)
+                            || (id.symbol.is_valid()
+                                && program.symbols.symbols().nodes().is_valid(id.symbol)
+                                && contains(program.symbols.get(id.symbol).parent))
+                    }
+                    ProviderSelectionSubject::BoundaryOperatorFamily(family) => {
+                        family.coordinates().iter().any(|coord| {
+                            contains(coord.symbol)
+                                || (coord.symbol.is_valid()
+                                    && program.symbols.symbols().nodes().is_valid(coord.symbol)
+                                    && contains(program.symbols.get(coord.symbol).parent))
+                        })
+                    }
+                }
+            };
+
+        loop {
+            while expanded_count < self.symbols.len() {
+                let symbol = self.symbols[expanded_count];
+                expanded_count += 1;
+                add_symbol_and_owners(&mut reached, symbol);
+            }
+            let mut added = false;
+            for (index, selection) in overrides.iter().enumerate() {
+                if !override_used[index] && subject_reached(&reached, &selection.subject) {
+                    override_used[index] = true;
+                    enqueue_provider(&mut self.calls, selection);
+                    added = true;
+                }
+            }
+            for (index, selection) in defaults.iter().enumerate() {
+                if !default_used[index] && subject_reached(&reached, &selection.subject) {
+                    default_used[index] = true;
+                    enqueue_provider(&mut self.calls, selection);
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+            self.follow_calls_in_place(program);
+        }
+
+        let filtered_overrides = overrides
+            .iter()
+            .zip(override_used)
+            .filter(|&(_, used)| used)
+            .map(|(selection, _)| selection.clone())
+            .collect();
+        let filtered_defaults = defaults
+            .iter()
+            .zip(default_used)
+            .filter(|&(_, used)| used)
+            .map(|(selection, _)| selection.clone())
+            .collect();
+        (filtered_overrides, filtered_defaults)
     }
 }
 
