@@ -7,14 +7,26 @@ use crate::publication::reach::ServiceReach;
 use crate::publication::{PreparedProgram, SourceFormCorrespondence, SourceOrigin};
 use crate::source_state::TypedTrees;
 use crate::{
-    Elaboration, Unpositioned, Unserved, callables, components, declare, lower, publication,
-    qualifications, read, references, refuse,
+    Elaboration, Unpositioned, callables, components, declare, lower, publication, qualifications,
+    read, references,
 };
 use arena::IdTable;
 use semantic_vocabulary::{MachineId, StructuralTypeId};
 use terminal_check_tables::contracts::RequirementCeilings;
 use terminal_check_tables::{CheckTables, Checked, Construct};
 use terminal_psi::TerminalModule;
+
+/// Refuses a broken internal lowering/elaboration table invariant rather than
+/// reporting it as an unimplemented language feature.
+fn foreign(machine: MachineId, detail: impl Into<String>) -> terminal_check_tables::Refusal {
+    terminal_check_tables::Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
 
 /// Lowers closed bodies that were already read; `entry` is machine 1.
 /// `elaborate` reads typed trees and then calls this; a checker's tests call
@@ -305,10 +317,9 @@ pub(super) fn lower_program_with_parallel<'source>(
     let mut required_ids = requirements.to_vec();
     required_ids.sort_unstable();
     if required_ids.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(refuse(
+        return Err(foreign(
             diagnostic,
-            Construct::Machine,
-            Unserved::Machine("abstract requirements repeat a declaration identity"),
+            "abstract requirements repeat a declaration identity",
         ));
     }
     for requirement in requirements {
@@ -316,23 +327,16 @@ pub(super) fn lower_program_with_parallel<'source>(
         let body =
             terminal_check_tables::row(bodies, *requirement, diagnostic, Construct::Machine)?;
         if !body.statements.is_empty() {
-            return Err(refuse(
-                *requirement,
-                Construct::Machine,
-                Unserved::Machine("requirement with a body"),
-            ));
+            return Err(foreign(*requirement, "requirement with a body"));
         }
     }
     let requirement_ceilings = if requirements.is_empty() {
         IdTable::default()
     } else {
         if !signatures.machines.keys().eq(bodies.keys()) {
-            return Err(refuse(
+            return Err(foreign(
                 diagnostic,
-                Construct::Machine,
-                Unserved::Machine(
-                    "abstract signature clauses do not cover the exact body namespace",
-                ),
+                "abstract signature clauses do not cover the exact body namespace",
             ));
         }
         signatures.machines.map(|_, signature| RequirementCeilings {
@@ -625,26 +629,15 @@ pub(super) fn lower_program_with_parallel<'source>(
     let mut installed_interrupt_sites = Vec::new();
     let decl_contracts_len = module.execution.declaration_contracts.len();
     let lower_one = |position: usize| -> Checked<lower::Lowered> {
-        let id = MachineId::new(position as u64).ok_or_else(|| {
-            refuse(
-                diagnostic,
-                Construct::Machine,
-                Unserved::Machine("identity overflow"),
-            )
-        })?;
+        let id = MachineId::new(position as u64)
+            .ok_or_else(|| foreign(diagnostic, "identity overflow"))?;
         let component = components.invocation_members(id)?;
         let non_tail_component = components.non_tail_members(id)?;
         let contract = u64::try_from(decl_contracts_len)
             .ok()
             .and_then(|count| count.checked_add(id.get()))
             .and_then(semantic_vocabulary::ContractId::new)
-            .ok_or_else(|| {
-                refuse(
-                    id,
-                    Construct::Machine,
-                    Unserved::Machine("contract identity overflow"),
-                )
-            })?;
+            .ok_or_else(|| foreign(id, "contract identity overflow"))?;
         let mut realized_guarantees = Vec::new();
         if let (Some(source), Some(typed)) = (declarations, typed_source)
             && let Some(own) = source.symbols.get(id)
@@ -905,14 +898,10 @@ pub(super) fn lower_program_with_parallel<'source>(
     if let Some(source) = declarations {
         let proof_scope = std::mem::take(&mut module.scalars.scalar_applications.proof_scope);
         let conditions = std::mem::take(&mut module.scalars.scalar_applications.conditions);
-        module.scalars.scalar_applications =
-            source.scalar_applications.published().map_err(|reason| {
-                refuse(
-                    MachineId::new(1).expect("nonzero identity"),
-                    Construct::Machine,
-                    Unserved::Declaration(reason),
-                )
-            })?;
+        module.scalars.scalar_applications = source
+            .scalar_applications
+            .published()
+            .map_err(|reason| foreign(MachineId::new(1).expect("nonzero identity"), reason))?;
         module.scalars.scalar_applications.proof_scope = proof_scope;
         module.scalars.scalar_applications.conditions = conditions;
     }
@@ -978,32 +967,24 @@ pub(super) fn lower_program_with_parallel<'source>(
     // roster arrives with source preparation and the checker admits it before
     // deciding these ordinary entry goals.
     let widths = terminal_check_tables::obligations::integer_width_parameters(&module)
-        .map_err(|(machine, detail)| refuse(machine, Construct::Machine, Unserved::Type(detail)))?;
+        .map_err(|(machine, detail)| foreign(machine, detail))?;
     for (machine, (owner, parameters)) in module.machines.iter().zip(widths) {
         if parameters.is_empty() {
             continue;
         }
         if owner != machine.id || !machine.blocks.iter().any(|block| block.id == machine.entry) {
-            return Err(refuse(
+            return Err(foreign(
                 owner,
-                Construct::Machine,
-                Unserved::Type("integer width formation without an owning entry"),
+                "integer width formation without an owning entry",
             ));
         }
-        let minted = tables.machines.get_mut(owner).ok_or_else(|| {
-            refuse(
-                owner,
-                Construct::Machine,
-                Unserved::Type("integer width formation without machine tables"),
-            )
-        })?;
-        let source = sources.get_mut(owner).ok_or_else(|| {
-            refuse(
-                owner,
-                Construct::Machine,
-                Unserved::Type("integer width formation without source coordinates"),
-            )
-        })?;
+        let minted = tables
+            .machines
+            .get_mut(owner)
+            .ok_or_else(|| foreign(owner, "integer width formation without machine tables"))?;
+        let source = sources
+            .get_mut(owner)
+            .ok_or_else(|| foreign(owner, "integer width formation without source coordinates"))?;
         for parameter in parameters {
             let obligation =
                 minted
@@ -1020,10 +1001,9 @@ pub(super) fn lower_program_with_parallel<'source>(
                 .push(SourceOrigin::Unpositioned(Unpositioned::MachineEntry).into())
                 != obligation
             {
-                return Err(refuse(
+                return Err(foreign(
                     owner,
-                    Construct::Machine,
-                    Unserved::Type("integer width question/source identity mismatch"),
+                    "integer width question/source identity mismatch",
                 ));
             }
         }
@@ -1034,26 +1014,16 @@ pub(super) fn lower_program_with_parallel<'source>(
                 continue;
             };
             let minted = tables.machines.get_mut(*owner).ok_or_else(|| {
-                refuse(
-                    *owner,
-                    Construct::Machine,
-                    Unserved::Type("record index compatibility without machine tables"),
-                )
+                foreign(*owner, "record index compatibility without machine tables")
             })?;
             let source_table = sources.get_mut(*owner).ok_or_else(|| {
-                refuse(
+                foreign(
                     *owner,
-                    Construct::Machine,
-                    Unserved::Type("record index compatibility without source coordinates"),
+                    "record index compatibility without source coordinates",
                 )
             })?;
-            let index = u32::try_from(minted.record_index_equalities.len()).map_err(|_| {
-                refuse(
-                    *owner,
-                    Construct::Machine,
-                    Unserved::Type("too many record index compatibility obligations"),
-                )
-            })?;
+            let index = u32::try_from(minted.record_index_equalities.len())
+                .map_err(|_| foreign(*owner, "too many record index compatibility obligations"))?;
             if minted.index_arguments.is_none()
                 && matches!(
                     proposition,
@@ -1073,10 +1043,9 @@ pub(super) fn lower_program_with_parallel<'source>(
                 created_at: terminal_check_tables::ProgramPoint::BlockEntry(machine.entry),
             });
             if source_table.obligations.push((*origin).into()) != obligation {
-                return Err(refuse(
+                return Err(foreign(
                     *owner,
-                    Construct::Machine,
-                    Unserved::Type("record index compatibility question/source identity mismatch"),
+                    "record index compatibility question/source identity mismatch",
                 ));
             }
         }
@@ -1226,5 +1195,74 @@ mod publication_scope_tests {
             first_code.view().custody_identity(),
             second_code.view().custody_identity()
         );
+    }
+
+    #[test]
+    fn malformed_abstract_requirements_reject_as_foreign_identity() {
+        use terminal_check_tables::RefusalReason::ForeignIdentity;
+
+        let entry = MachineId::new(1).unwrap();
+        let mut bodies = IdTable::default();
+        bodies.push(Body {
+            assembly_target_requirement: Default::default(),
+            slots: Vec::new(),
+            statements: Vec::new(),
+        });
+        let mut signatures = IdTable::default();
+        signatures.push(Signature {
+            operational: Default::default(),
+            parameters: Vec::new(),
+            erased: Vec::new(),
+            borrowed: Vec::new(),
+            result: None,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
+            content_ensures: Vec::new(),
+            reaches: crate::Ceiling::Inferred,
+            invokes: crate::Ceiling::Inferred,
+            crashes: CrashCeiling::Authored(Vec::new()),
+            termination: Termination::Silent,
+            ranking: None,
+        });
+        // Duplicate requirement identity rejects as ForeignIdentity.
+        let dup = lower_generic(
+            entry,
+            &bodies,
+            &signatures,
+            &IdTable::default(),
+            &[entry, entry],
+        )
+        .err()
+        .unwrap();
+        assert_eq!(dup.reason, ForeignIdentity);
+
+        // Abstract requirement carrying executable statements rejects as ForeignIdentity.
+        let mut body_with_stmt = IdTable::default();
+        body_with_stmt.push(Body {
+            assembly_target_requirement: Default::default(),
+            slots: Vec::new(),
+            statements: vec![crate::Statement::Witness {
+                slot: 0,
+                term: crate::Expression {
+                    call_context: None,
+                    kind: crate::ExpressionKind::Boolean(true),
+                    result: Some(ValueType::plain(semantic_vocabulary::ScalarType::Boolean)),
+                    source: SourceOrigin::Unpositioned(Unpositioned::SpanAbsent),
+                },
+            }],
+        });
+        let with_body = lower_generic(
+            entry,
+            &body_with_stmt,
+            &signatures,
+            &IdTable::default(),
+            &[entry],
+        )
+        .err()
+        .unwrap();
+        assert_eq!(with_body.reason, ForeignIdentity);
     }
 }
