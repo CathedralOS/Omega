@@ -80,12 +80,13 @@ The regular sample gate uses the frozen `rational` case. It sends the nine input
 integers in `input.txt` to the native program and to Psi, then compares each
 run with `expected_stdout.txt` and `expected_native_exit.txt`. The expected
 `ROOT` row encloses Q=4 exactly, and the `SUMMARY` row counts one feasible root.
-Run it and the fixed-array rejection control from the repository root:
+Run it and both fixed-array controls from the repository root:
 
 ```sh
 mbx xtask sample-gate --filter samples/programs/scientific/pump_network_operating_point
 ```
 
 The invalid control calls `branch_total` with a one-element array where the
-machine requires two. Its `expected.txt` pins that diagnostic. The remaining
-75 runtime cases and their expected outputs are in `data/expected.json`.
+machine requires two. Its `expected.txt` pins that diagnostic. The positive control passes a two-element array to the
+same helper and must check successfully. A full solver verification compares
+stdout and exit status on both engines for all 76 cases in `data/expected.json`.
