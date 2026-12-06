@@ -66,10 +66,11 @@ class RejectionReasonTests(unittest.TestCase):
         project = replace(project, rel_path=f"samples/{pin}: directory/provider")
         product = f"{project.rel_path}/{project.product_entry_name}"
         checked = (0, b"", b"", False)
-        for rust_message, omega_message, rust_status, omega_status in [
-            (pin, "different error", "native-rejected", "native_reject_semantic"),
-            ("different error", pin, "fail", "native_reject_exact"),
-            (pin, f"internal compiler error: {pin}", "native-rejected", "unjudged_refusal"),
+        for rust_message, omega_message, rust_status, omega_status, parity_status in [
+            (pin, pin, "native-rejected", "native_reject_exact", "agree"),
+            (pin, "different error", "native-rejected", "native_reject_semantic", "reject_semantic"),
+            ("different error", pin, "fail", "native_reject_exact", "rust_fail"),
+            (pin, f"internal compiler error: {pin}", "native-rejected", "unjudged_refusal", "omega_fail"),
         ]:
             rust = f"error: {rust_message}".encode()
             omega = f"error: build {product} (err=11, stage=emit, pos=8): {omega_message}".encode()
@@ -82,6 +83,7 @@ class RejectionReasonTests(unittest.TestCase):
                 )
                 self.assertEqual(row["rust"]["status"], rust_status)
                 self.assertEqual(row["omega"]["status"], omega_status)
+                self.assertEqual(row["parity_status"], parity_status)
 
     def test_echoed_path_cannot_supply_a_stage_record(self):
         path = "samples/a.omg (err=99, stage=load, pos=1): old/main.omg"

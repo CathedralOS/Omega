@@ -1936,7 +1936,9 @@ def finalize_positive_verdict(base_res: dict, rust_only: bool = False) -> dict:
         "native_reject_semantic",
     }
     if r_ok and o_ok:
-        base_res["parity_status"] = "agree"
+        base_res["parity_status"] = (
+            "reject_semantic" if base_res["omega"]["status"] == "native_reject_semantic" else "agree"
+        )
     elif r_ok and not o_ok:
         base_res["parity_status"] = "omega_fail"
         st = base_res["omega"]["stage"] or "check"
