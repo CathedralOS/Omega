@@ -772,6 +772,13 @@ impl<'a> Elaboration<'a> {
                     self.rules
                         .insert(AcceptedProofRule::FloatMeaningNormalization);
                     Ok(term)
+                } else if let Some(term) = self
+                    .denotation
+                    .float_roundtrip_evidence(goal, &identities)?
+                {
+                    self.rules
+                        .insert(AcceptedProofRule::FloatMeaningNormalization);
+                    Ok(term)
                 } else {
                     self.rule_instance(
                         AcceptedProofRule::FloatMeaningNormalization,

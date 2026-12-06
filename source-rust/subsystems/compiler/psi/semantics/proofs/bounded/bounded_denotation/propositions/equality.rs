@@ -129,6 +129,107 @@ impl Denotation {
         }
     }
 
+    /// Substitute cited conversion results, then cancel checked narrowing after
+    /// widening anywhere in the identity. Narrowing a free binary64 value
+    /// supplies no inverse equation.
+    pub(super) fn float_roundtrip_evidence(
+        &mut self,
+        goal: TermHandle,
+        identities: &[(TermHandle, TermHandle)],
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Some(basic) = self.tables.integer_theory.ieee_basic_ops() else {
+            return Ok(None);
+        };
+        let widen = self.constant(basic.ieee_widen_32_to_64);
+        let narrow = self.constant(basic.ieee_narrow_64_to_32);
+        let conversion = |arena: &TermArena, term| matches!(arena.get(term), Term::Apply { function, .. } if function == widen || function == narrow);
+        let mut equations = Vec::new();
+        for &(statement, evidence) in identities {
+            if let Some((carrier, from, to)) = self.identity_parts(statement) {
+                let edge = Equation {
+                    carrier,
+                    from,
+                    to,
+                    evidence,
+                };
+                match (conversion(&self.arena, from), conversion(&self.arena, to)) {
+                    (false, true) => equations.push(edge),
+                    (true, false) => equations.push(self.equality_starting_at(edge, to).unwrap()),
+                    _ => {}
+                }
+            }
+        }
+        let mut remaining = MAX_ELABORATION_NODES;
+        let Some((normal, mut changes)) =
+            self.expand_equations(goal, &equations, &mut remaining)?
+        else {
+            return Ok(None);
+        };
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![normal];
+        let mut roundtrips = Vec::new();
+        while let Some(term) = pending.pop() {
+            if !seen.insert(term.arena_index()) {
+                continue;
+            }
+            let Some(rest) = remaining.checked_sub(1) else {
+                return Ok(None);
+            };
+            remaining = rest;
+            let node = self.arena.get(term);
+            if let Term::Apply { function, argument } = node
+                && function == narrow
+                && let Term::Apply {
+                    function,
+                    argument: source,
+                } = self.arena.get(argument)
+                && function == widen
+            {
+                roundtrips.push((term, source));
+            }
+            if let Some((children, len, _)) = Self::term_children(&node) {
+                pending.extend_from_slice(&children[..len]);
+            }
+        }
+        if roundtrips.is_empty() {
+            return Ok(None);
+        }
+        let (_, _, ieee, _, law) = self
+            .tables
+            .integer_theory
+            .ensure_ieee_narrow_widen_law(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)?;
+        let carrier = self.constant(ieee.ieee_meaning);
+        let theorem = self.constant(law.ieee_narrow_widen_32);
+        let cancellation: Vec<_> = roundtrips
+            .into_iter()
+            .rev()
+            .map(|(from, to)| Equation {
+                carrier,
+                from,
+                to,
+                evidence: self.app(theorem, to),
+            })
+            .collect();
+        let Some((rewritten, cancellations)) =
+            self.expand_equations(normal, &cancellation, &mut remaining)?
+        else {
+            return Ok(None);
+        };
+        let Some((ty, left, right)) = self.identity_parts(rewritten) else {
+            return Ok(None);
+        };
+        if left != right {
+            return Ok(None);
+        }
+        changes.extend(cancellations);
+        let mut proof = self.refl(ty, left);
+        for change in changes.into_iter().rev() {
+            proof = self.replace_evidence(change, proof, true);
+        }
+        Ok(Some(proof))
+    }
+
     pub(super) fn transitivity_evidence(
         &mut self,
         first_type: TermHandle,

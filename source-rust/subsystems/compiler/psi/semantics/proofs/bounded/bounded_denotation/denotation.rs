@@ -1485,6 +1485,41 @@ impl Denotation {
                             }
                         }
                     }
+                    // Convert uses the format-specific encoding of IeeeMeaning
+                    // stored by the projection. Select the checked cross-format operation.
+                    if let (
+                        [
+                            FloatMeaningOpArg::Format(target),
+                            FloatMeaningOpArg::Meaning(source),
+                        ],
+                        [arg],
+                    ) = (arg_kinds.as_slice(), arg_terms.as_slice())
+                        && target == format
+                        && source != target
+                        && numerics::float_semantics::FloatSemanticOperation::for_contract_identity(
+                            contract,
+                        )
+                        .is_some_and(|op| {
+                            matches!(
+                                op.name,
+                                numerics::float_semantics::FloatSemanticName::Fixed("convert")
+                            )
+                        })
+                    {
+                        let (_, _, _, basic) = self
+                            .tables
+                            .integer_theory
+                            .ensure_ieee_basic_ops(&mut self.arena, &mut self.declarations)
+                            .ok_or(BoundedDenotationError::DepthLimitExceeded)?;
+                        let operation = match target {
+                            IeeeFloatFormat::Binary32 => basic.ieee_narrow_64_to_32,
+                            IeeeFloatFormat::Binary64 => basic.ieee_widen_32_to_64,
+                        };
+                        let function = self.constant(operation);
+                        let result = self.app(function, *arg);
+                        rows.push((*format, result));
+                        continue;
+                    }
                     let op_kinds = arg_kinds.clone();
                     let result_format = *format;
                     let pos = self.interned_keyed(
