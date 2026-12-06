@@ -1,10 +1,15 @@
-// Expected rejection: normal return path leaks linear Ticket without calling release.
-data Ticket [linear] dropped by release { id: u32; }
-machine release(ticket: Ticket) { _ = ticket.id; }
-machine leak_ticket(ticket: Ticket) {
-    _ = ticket.id;
+// Expected rejection: the normal finish path still holds its Ticket.
+data Ticket [linear] { id: u32; }
+machine release(ticket: Ticket) { let Ticket { id as _ } = move ticket; }
+machine check_ticket(ticket: Ticket, ok: bool) crashes? Trap {
+    transition ok {
+        true -> finish(ticket),
+        false -> fail()
+    }
+    machine finish(t: Ticket) {}
+    machine fail() crashes Trap { crash Trap; }
 }
-machine main() {
+machine main() crashes? Trap {
     let t: Ticket = Ticket { id: 7 };
-    leak_ticket(t);
+    check_ticket(t, true);
 }
