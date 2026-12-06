@@ -142,7 +142,7 @@ pub fn reverify_at_call(
                 "callee has no such ensures clause",
             )
         })?;
-    let unsupported = |detail| refuse(RefusalReason::Unsupported, detail);
+    let foreign = |detail| refuse(RefusalReason::ForeignIdentity, detail);
     // Scalar formals only: a clause over a field of a record formal is
     // refused by these bindings, not partly stated.
     let instance = |clause: &Proposition| {
@@ -175,9 +175,8 @@ pub fn reverify_at_call(
     }
     .certificate(&saved.proof)
     .map_err(|refused| {
-        refused.unwrap_or_else(|| {
-            unsupported("the certificate names a callee value that is not a formal")
-        })
+        refused
+            .unwrap_or_else(|| foreign("the certificate names a callee value that is not a formal"))
     })?;
     let context = PropositionContext::from_value_types(
         tables
@@ -185,7 +184,7 @@ pub fn reverify_at_call(
             .iter()
             .map(|(value, row)| (value, row.scalar_type)),
     )
-    .map_err(|_| unsupported("value types do not form a proposition context"))?;
+    .map_err(|_| foreign("value types do not form a proposition context"))?;
     artifacts::compile_timings::counters::record_kernel_verification();
     verify_obligation(
         &context,
