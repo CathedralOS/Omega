@@ -825,6 +825,8 @@ impl Prover<'_> {
     }
 
     /// Proves `output < end` for exact sums so later bounds can chain through `end`.
+    /// Searched at most once along an active subgoal chain so offset rooms do not
+    /// multiply work recursively across nested ordering queries.
     pub(in crate::proofs::prove) fn interior_sum_edges(
         &mut self,
         output: &ScalarTerm,
@@ -833,8 +835,15 @@ impl Prover<'_> {
         let mut edges = Vec::new();
         for room in self.offset_rooms(sum) {
             if output != &room.end && matches!(room.end, ScalarTerm::Value { .. }) {
+                if self.interior_sum_search {
+                    self.subgoal_landing_truncated = true;
+                    return edges;
+                }
                 let goal = Proposition::LessThan(output.clone(), room.end.clone());
-                if let Ok(proof) = self.prove_direct_subgoal(&goal) {
+                self.interior_sum_search = true;
+                let proved = self.prove_direct_subgoal(&goal);
+                self.interior_sum_search = false;
+                if let Ok(proof) = proved {
                     edges.push((room.end, proof, true));
                 }
             }
