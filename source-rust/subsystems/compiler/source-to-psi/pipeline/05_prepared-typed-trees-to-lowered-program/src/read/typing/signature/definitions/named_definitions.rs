@@ -43,11 +43,16 @@ impl Converter<'_, '_> {
         let (position, declaration) = self
             .program
             .mathematical_definition(symbol)
-            .ok_or_else(|| unserved(id, "mathematical value without a definition"))?;
+            .ok_or_else(|| reject_signature(id, "mathematical value without a definition"))?;
         match self.named_definitions[position] {
             Read::Unread => {}
             Read::Function(entry) => return Ok(entry),
-            _ => return Err(unserved(id, "recursive or refused mathematical definition")),
+            _ => {
+                return Err(reject_signature(
+                    id,
+                    "recursive or refused mathematical definition",
+                ));
+            }
         }
         self.named_definitions[position] = Read::Reading;
         let result = self.lower_named_definition(id, declaration);
@@ -112,7 +117,10 @@ impl Converter<'_, '_> {
                 conclusion
             }
             MathematicalBody::Assumption => {
-                return Err(unserved(id, "mathematical value without a term body"));
+                return Err(reject_signature(
+                    id,
+                    "mathematical value without a term body",
+                ));
             }
         };
         for binding in scope.into_iter().rev() {
@@ -148,7 +156,7 @@ impl Converter<'_, '_> {
             // Multiplicity governs stored values. In the kernel a type parameter
             // stays arbitrary, including when its source arguments must be copyable.
             if binder.kind != TypeParameterKind::Type && binder.bounds != Default::default() {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "mathematical type binder with ownership bounds",
                 ));
@@ -169,7 +177,7 @@ impl Converter<'_, '_> {
                     self.named_reference(id, &scope, &levels, type_reference)?
                 }
                 _ => {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "mathematical definition with operational binders",
                     ));
@@ -236,7 +244,7 @@ impl Converter<'_, '_> {
         let typed = self.program.typed;
         if let Some((sort, argument)) = typed.mathematical_sort_argument(reference) {
             let level = sort_level(typed, argument, levels)
-                .ok_or_else(|| unserved(id, "unbound mathematical universe level"))?;
+                .ok_or_else(|| reject_signature(id, "unbound mathematical universe level"))?;
             return Ok(self.signature.arena.insert(Term::Sort(
                 if sort == FixedCoreDeclaration::Type {
                     Sort::Type(level)
@@ -249,7 +257,7 @@ impl Converter<'_, '_> {
             .type_reference_table
             .contains_type_reference(reference)
         {
-            return Err(unserved(id, "missing mathematical type reference"));
+            return Err(foreign_signature(id, "missing mathematical type reference"));
         }
         if let TypeReferenceNode::Generic {
             base_symbol,
@@ -272,7 +280,7 @@ impl Converter<'_, '_> {
         let TypeReferenceNode::Named { symbol, .. } =
             typed.type_reference_table.type_reference(reference)
         else {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "unsupported type in mathematical value definition",
             ));
@@ -348,7 +356,9 @@ impl Converter<'_, '_> {
                     && symbol.is_valid()
             })
             .map(|index| self.variable(index as u32))
-            .ok_or_else(|| unserved(id, "unbound variable in mathematical value definition"))
+            .ok_or_else(|| {
+                reject_signature(id, "unbound variable in mathematical value definition")
+            })
     }
 
     pub(super) fn named_term(
@@ -381,7 +391,7 @@ impl Converter<'_, '_> {
                                 && binder.symbol == field
                         })
                         .ok_or_else(|| {
-                            unserved(
+                            reject_signature(
                                 id,
                                 "field is not bound by the current mathematical match arm",
                             )
@@ -399,7 +409,7 @@ impl Converter<'_, '_> {
                     receiver,
                     &mut Default::default(),
                 )
-                .map_err(|_| unserved(id, "mathematical field needs its receiver type"))?;
+                .map_err(|_| reject_signature(id, "mathematical field needs its receiver type"))?;
                 let mut head = ty;
                 while let Term::Apply { function, .. } = self.signature.arena.get(head) {
                     head = function;
@@ -409,13 +419,13 @@ impl Converter<'_, '_> {
                     levels,
                 } = self.signature.arena.get(head)
                 else {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "mathematical field needs its nominal record type",
                     ));
                 };
                 if !levels.is_empty() {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "mathematical record has unspent universe arguments",
                     ));
@@ -429,12 +439,15 @@ impl Converter<'_, '_> {
                         typed
                             .unique_data_definition_by_symbol(*symbol)
                             .ok_or_else(|| {
-                                unserved(id, "mathematical field has no record declaration")
+                                foreign_signature(
+                                    id,
+                                    "mathematical field has no record declaration",
+                                )
                             })?;
                     let fields = typed.data_members(data);
                     let position = fields.iter().position(|field| matches!(field,
                         crate::source_state::data::DataMember::Field(field) if field.symbol == member.selection.field_symbol()))
-                        .ok_or_else(|| unserved(id, "mathematical field belongs to another record"))?;
+                        .ok_or_else(|| reject_signature(id, "mathematical field belongs to another record"))?;
                     return Ok(self.signature.arena.tuple_component(
                         receiver,
                         position,
@@ -445,13 +458,17 @@ impl Converter<'_, '_> {
                     .data
                     .iter()
                     .find_map(|(record, entry)| (*entry == declaration).then_some(*record))
-                    .ok_or_else(|| unserved(id, "mathematical field has no record declaration"))?;
+                    .ok_or_else(|| {
+                        foreign_signature(id, "mathematical field has no record declaration")
+                    })?;
                 let source = self.program.record_source(id, record)?;
                 let position = source
                     .fields
                     .iter()
                     .position(|field| *field == member.selection.field_symbol())
-                    .ok_or_else(|| unserved(id, "mathematical field belongs to another record"))?;
+                    .ok_or_else(|| {
+                        reject_signature(id, "mathematical field belongs to another record")
+                    })?;
                 return self.component(id, declaration, receiver, position);
             }
             ExpressionNode::Name(name) if name.static_application.is_valid() => {
@@ -459,7 +476,7 @@ impl Converter<'_, '_> {
                     .expression_table
                     .static_member(name.static_application)
                     .ok_or_else(|| {
-                        unserved(id, "mathematical type without its static application")
+                        foreign_signature(id, "mathematical type without its static application")
                     })?;
                 return self.named_static_type(id, scope, levels, argument);
             }
@@ -483,7 +500,7 @@ impl Converter<'_, '_> {
                 (call.target_symbol, Some(call))
             }
             _ => {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "unsupported expression in mathematical value definition",
                 ));
@@ -492,13 +509,13 @@ impl Converter<'_, '_> {
         if typed.symbols.fixed_core_declaration_for_symbol(symbol)
             == Some(FixedCoreDeclaration::Identity)
         {
-            let call =
-                call.ok_or_else(|| unserved(id, "identity needs a type and both endpoints"))?;
+            let call = call
+                .ok_or_else(|| reject_signature(id, "identity needs a type and both endpoints"))?;
             let [argument] = call.machine_arguments.as_ref() else {
-                return Err(unserved(id, "identity needs its carrier type"));
+                return Err(reject_signature(id, "identity needs its carrier type"));
             };
             let [left, right] = typed.expression_table.expression_handles(call.arguments) else {
-                return Err(unserved(id, "identity needs both endpoints"));
+                return Err(reject_signature(id, "identity needs both endpoints"));
             };
             let carrier = self.named_type_argument(id, scope, levels, argument)?;
             let left = self.named_term(id, scope, levels, *left, Some(carrier))?;
@@ -516,7 +533,7 @@ impl Converter<'_, '_> {
         }
         let mut term = if scope.iter().any(|binder| binder.symbol == symbol) {
             if call.is_some_and(|call| !call.machine_arguments.is_empty()) {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "static argument on a bound mathematical function",
                 ));
@@ -555,7 +572,10 @@ impl Converter<'_, '_> {
                 .as_ref()
                 .map(|applied| applied.arguments.as_ref())
             else {
-                return Err(unserved(id, "foundation type needs exactly one argument"));
+                return Err(reject_signature(
+                    id,
+                    "foundation type needs exactly one argument",
+                ));
             };
             let ty = self.named_static_type(id, scope, levels, inner)?;
             return Ok(self.signature.arena.insert(match fixed {
@@ -587,7 +607,7 @@ impl Converter<'_, '_> {
             return Ok(());
         }
         if !typed.contains_type_reference(reference) {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "bounded mathematical parameter needs its source type argument",
             ));
@@ -596,8 +616,10 @@ impl Converter<'_, '_> {
             Stop::Rejected(detail) => {
                 crate::reject(id, self.program.declared_at(binder.symbol), detail)
             }
-            Stop::Unserved(detail) => crate::read::unavailable(id, detail),
-            Stop::Defect(detail) => crate::read::unavailable(id, detail),
+            Stop::Unserved(detail) => {
+                crate::reject(id, self.program.declared_at(binder.symbol), detail)
+            }
+            Stop::Defect(detail) => foreign_signature(id, detail),
         })
     }
 
@@ -664,7 +686,7 @@ impl Converter<'_, '_> {
         let symbol = self.program.machine_symbol(machine)?;
         let declared = typed
             .machine_by_symbol(symbol)
-            .ok_or_else(|| unserved(id, "mathematical machine lost its declaration"))?;
+            .ok_or_else(|| foreign_signature(id, "mathematical machine lost its declaration"))?;
         let parameters = typed.machine_type_parameters(declared);
         if parameters.len() != arity
             || parameters.is_empty()
@@ -672,7 +694,7 @@ impl Converter<'_, '_> {
                 .iter()
                 .any(|parameter| parameter.kind != TypeParameterKind::Type)
         {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical machine has another static telescope",
             ));
@@ -692,7 +714,9 @@ impl Converter<'_, '_> {
                 .mathematical_type_binders
                 .iter()
                 .position(|symbol| *symbol == parameter.symbol)
-                .ok_or_else(|| unserved(id, "mathematical machine lost its rigid type binder"))?;
+                .ok_or_else(|| {
+                    foreign_signature(id, "mathematical machine lost its rigid type binder")
+                })?;
             let (_, ty) = self.ty(
                 id,
                 ValueType::Rigid(terminal_check_tables::values::RigidType(index(
@@ -709,7 +733,7 @@ impl Converter<'_, '_> {
             &mut Default::default(),
         )
         .map_err(|why| {
-            let mut refusal = unserved(
+            let mut refusal = reject_signature(
                 id,
                 "mathematical machine cannot abstract its type parameters",
             );
@@ -740,7 +764,7 @@ impl Converter<'_, '_> {
         let (_, definition) = self
             .program
             .mathematical_definition(symbol)
-            .ok_or_else(|| unserved(id, "unbound mathematical definition"))?;
+            .ok_or_else(|| reject_signature(id, "unbound mathematical definition"))?;
         let binders = typed.data_type_parameters.span_or_empty(definition.binders);
         let level_binders: Vec<_> = binders
             .iter()
@@ -761,7 +785,9 @@ impl Converter<'_, '_> {
             .len()
             .checked_sub(arguments.len())
             .filter(|n| *n <= leading_levels)
-            .ok_or_else(|| unserved(id, "mathematical definition needs its static arguments"))?;
+            .ok_or_else(|| {
+                reject_signature(id, "mathematical definition needs its static arguments")
+            })?;
         let mut applied_levels = vec![None; level_binders.len()];
         let mut values = Vec::new();
         for (binder, argument) in binders.iter().skip(omitted).zip(arguments) {
@@ -778,7 +804,7 @@ impl Converter<'_, '_> {
                             .map(|i| Level::Parameter(i as u32))
                     })
                     .ok_or_else(|| {
-                        unserved(id, "unbound level argument to mathematical definition")
+                        reject_signature(id, "unbound level argument to mathematical definition")
                     })?;
                 applied_levels[position] = Some(level);
             } else {
@@ -790,7 +816,7 @@ impl Converter<'_, '_> {
                             .type_reference_table
                             .find_named_type_reference(argument.symbol)
                             .ok_or_else(|| {
-                                unserved(
+                                reject_signature(
                                     id,
                                     "bounded mathematical parameter needs its source type argument",
                                 )
@@ -818,7 +844,10 @@ impl Converter<'_, '_> {
                         &mut Default::default(),
                     )
                     .map_err(|_| {
-                        unserved(id, "cannot infer mathematical universe from type argument")
+                        reject_signature(
+                            id,
+                            "cannot infer mathematical universe from type argument",
+                        )
                     })?
                     .level();
                     // The first carrier fixes the substitution. The kernel checks every
@@ -830,7 +859,7 @@ impl Converter<'_, '_> {
         let applied_levels = applied_levels
             .into_iter()
             .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| unserved(id, "undetermined mathematical universe level"))?;
+            .ok_or_else(|| reject_signature(id, "undetermined mathematical universe level"))?;
         Ok((applied_levels, values))
     }
 
@@ -875,7 +904,7 @@ impl Converter<'_, '_> {
             .enumerate()
             .all(|(i, level)| *level == Level::Parameter(i as u32))
         {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "recursive mathematical call changes its universes",
             ));
@@ -907,7 +936,7 @@ impl Converter<'_, '_> {
                 if strict {
                     let boxed = shift(&mut self.signature.arena, binder.ty, 0, index as u32 + 1);
                     let Term::Box { ty } = self.signature.arena.get(boxed) else {
-                        return Err(unserved(
+                        return Err(foreign_signature(
                             id,
                             "strict recursive result needs a boxed hypothesis",
                         ));
@@ -917,7 +946,7 @@ impl Converter<'_, '_> {
                 return Ok(value);
             }
         }
-        Err(unserved(
+        Err(reject_signature(
             id,
             "recursive mathematical call must use a recursive field and its original parameters",
         ))
