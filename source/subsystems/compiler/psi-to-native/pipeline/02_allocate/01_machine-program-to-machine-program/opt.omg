@@ -1,0 +1,29 @@
+/*
+Stage 02_allocate/01_machine-program-to-machine-program:
+Optional X -> X post-allocation machine optimization stage. Bypassing with
+`disable_opt` preserves the input `MachineBodySummary` literally unchanged.
+*/
+
+use representations/target_program.omg as tp;
+
+public machine optimize_machine_body(
+    summary: |tp|::MachineBodySummary,
+    disable_opt: bool
+) -> |tp|::MachineBodySummary terminates? {
+    transition !summary.ok || disable_opt {
+        true -> summary,
+        _ -> |tp|::MachineBodySummary {
+            ok: summary.ok,
+            err_code: summary.err_code,
+            target_id: summary.target_id,
+            arch: summary.arch,
+            decl_id: summary.decl_id,
+            frame_bytes: summary.frame_bytes,
+            callee_saved_count: summary.callee_saved_count,
+            is_leaf_frameless: summary.is_leaf_frameless,
+            has_call: summary.has_call,
+            fixed_frame_ok: summary.fixed_frame_ok,
+            opt_applied: true
+        }
+    }
+}

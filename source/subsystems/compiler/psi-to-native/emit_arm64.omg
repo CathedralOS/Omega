@@ -32,8 +32,8 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
 use emit.omg as emit;
-use regalloc.omg as ra;
-use unwind_debug.omg as ud;
+use pipeline/02_allocate/00_target-operations-to-machine-program/regalloc.omg as ra;
+use pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;
 
 // --- ABI & Fixup Constants ---
 
@@ -2491,36 +2491,47 @@ public machine emit_arm64_append(
     abi: u8,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
+    mutable plan: |ra|::RegAllocPlan;
+    emit_arm64_append_plan(prog, ir, cs, abi, @mutable plan, out)
+}
+
+public machine emit_arm64_append_plan(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    abi: u8,
+    plan: @mutable |ra|::RegAllocPlan,
+    out: @mutable |emit|::OutputBuffer
+) -> bool terminates? {
     transition ir.ok && cs.ok && (abi == ABI_AAPCS64 || abi == ABI_WIN_ARM64 || abi == ABI_MACOS_ARM64) {
-        true -> begin_fn(prog, ir, abi, out),
+        true -> begin_fn(prog, ir, abi, plan, out),
         _ -> fail_e(out)
     }
-    machine begin_fn(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine begin_fn(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         transition ir.place_count < 128 && ir.val_count < 1024 {
-            true -> do_begin(prog, ir, abi, out),
+            true -> do_begin(prog, ir, abi, plan, out),
             _ -> fail_e(out)
         }
     }
-    machine do_begin(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, out: @mutable |emit|::OutputBuffer) -> bool
+    machine do_begin(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable |emit|::OutputBuffer) -> bool
     requires ir.place_count < 128, ir.val_count < 1024 terminates? {
         let start_off: u64 = out.len;
         let did: u64 = ir.decl_id;
         let _rec: bool = record_decl(out, did, start_off);
-        mutable plan: |ra|::RegAllocPlan;
-        |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan);
+        |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, plan);
         let cs_base: u64 = (ir.place_count + ir.val_count) * 8;
         let raw_frame: u64 = cs_base + (plan.callee_saved_count as u64) * 8 + 16;
         let frame_bytes: u64 = |fir|::align_up(raw_frame, 16);
         let ok_pro: bool = match plan.is_leaf_frameless != 0 {
-            true -> setup_params(ir, @plan, out),
+            true -> setup_params(ir, plan, out),
             _ -> (emit_word(out, enc_stp_fp_lr_pre())
                 && emit_word(out, enc_add_imm(REG_FP, REG_SP, 0))
                 && emit_sub_sp(out, frame_bytes)
-                && emit_callee_saved_a64(@plan, cs_base, false, out)
-                && setup_params(ir, @plan, out))
+                && emit_callee_saved_a64(plan, cs_base, false, out)
+                && setup_params(ir, plan, out))
         };
         transition ok_pro {
-            true -> walk_blocks(prog, ir, @plan, cs_base, abi, 1, out),
+            true -> walk_blocks(prog, ir, plan, cs_base, abi, 1, out),
             _ -> fail_e(out)
         }
     }

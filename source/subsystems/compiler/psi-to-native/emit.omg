@@ -42,8 +42,8 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/constant_bytes.omg;
 use {compiler_foundation}/check_state.omg as chk;
-use regalloc.omg as ra;
-use unwind_debug.omg as ud;
+use pipeline/02_allocate/00_target-operations-to-machine-program/regalloc.omg as ra;
+use pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;
 
 public const ABI_WIN64: u8 = 1;
 public const ABI_SYSV64: u8 = 2;
@@ -3351,7 +3351,10 @@ machine call_sret_off_at(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, targe
     requires i < |fir|::MAX_INSTS terminates? {
         let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
         let ssz: u64 = call_sret_slot_size(prog, ir.insts[i], erased);
-        let ncur: u64 = match cur <= 33554432 && ssz <= 33554432 - cur { true -> cur + ssz, _ -> cur };
+        let ncur: u64 = match cur <= 33554432 && ssz <= 33554432 {
+            true -> match cur + ssz <= 33554432 { true -> cur + ssz, _ -> cur },
+            _ -> cur
+        };
         walk(prog, ir, i + 1, target_idx, ncur)
     }
 }
@@ -3376,7 +3379,10 @@ machine scan_frame_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u
         let ssz: u64 = call_sret_slot_size(prog, ins, erased);
         let n_hc: bool = hc || is_c;
         let n_msk: u64 = match sk > msk { true -> sk, _ -> msk };
-        let n_mret: u64 = match mret <= 16777216 && ssz <= 16777216 - mret { true -> mret + ssz, _ -> 16777216 };
+        let n_mret: u64 = match mret <= 16777216 && ssz <= 16777216 {
+            true -> match mret + ssz <= 16777216 { true -> mret + ssz, _ -> 16777216 },
+            _ -> 16777216
+        };
         walk(prog, ir, abi, i + 1, n_hc, n_msk, n_mret)
     }
 }

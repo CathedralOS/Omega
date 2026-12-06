@@ -25,7 +25,7 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use emit.omg as emit;
 use emit_arm64.omg as a64;
 use pe64.omg as pe64;
-use unwind_debug.omg as ud;
+use pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;
 
 public const PE64_ARM64_IMAGE_SIZE: u64 = 66560;
 public const PE64_ARM64_MAX_CODE: u64   = 65512; // 65536 - 24

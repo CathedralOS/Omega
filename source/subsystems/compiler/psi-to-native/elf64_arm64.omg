@@ -24,7 +24,7 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use emit.omg as emit;
 use emit_arm64.omg as a64;
 use elf64.omg as elf64;
-use unwind_debug.omg as ud;
+use pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;
 
 public const ELF64_ARM64_MAX_IMAGE: u64 = 65792;
 public const EM_AARCH64: u16 = 183;

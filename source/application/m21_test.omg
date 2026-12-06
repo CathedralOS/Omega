@@ -9,7 +9,7 @@ use {compiler_source_to_psi}/mono.omg as mono;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_psi_to_native}/regalloc.omg as ra;
+use {compiler_psi_to_native}/pipeline/02_allocate/00_target-operations-to-machine-program/regalloc.omg as ra;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pe64.omg as pe64;
