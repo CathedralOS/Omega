@@ -51,12 +51,27 @@ impl Program<'_> {
         scope: &ClauseScope<'_>,
         argument: ExpressionHandle,
     ) -> Checked<(PlaceId, Vec<CanonicalStructuralPathSegment>, ValueType)> {
-        let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let source = crate::SourceOrigin::of(self.typed.expression_table.source_span(argument));
+        if let ExpressionNode::Borrow(borrow) = self.typed.expression_table.expression(argument)
+            && borrow.access != language_core::ReferenceAccess::Shared
+        {
+            return Err(crate::reject(
+                id,
+                source,
+                "logical byte observation requires a shared borrow",
+            ));
+        }
+        // Honest Unsupported: partial-range byte observations (`&buf[start..end]`) are not yet
+        // supported in logical clauses.
         let subject = crate::source_state::byte_predicates::whole_byte_observation_subject(
             self.typed, argument,
         )
-        .ok_or_else(|| unserved("logical byte observation requires a shared exact whole view"))?;
+        .ok_or_else(|| {
+            refuse_at(
+                id,
+                Unserved::Contract("logical byte observation requires a shared exact whole view"),
+            )
+        })?;
         let Some((root, path, value_type)) = self.projected(id, scope, subject)? else {
             return Err(crate::reject(
                 id,
@@ -436,15 +451,14 @@ impl Program<'_> {
             ValueType::Scalar(scalar, qualification) if qualification.domains.is_empty() => {
                 Ok(scalar)
             }
-            ValueType::Scalar(..) => Err(refuse_at(
+            ValueType::Scalar(..) => Err(crate::reject(
                 id,
-                Unserved::Contract(
-                    "builtin operator on a value with a declared domain in a clause",
-                ),
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "builtin operator on a value with a declared domain in a clause",
             )),
-            _ => Err(refuse_at(
+            _ => Err(crate::publication::identity(
                 id,
-                Unserved::Contract("non-scalar clause operand"),
+                "non-scalar clause operand",
             )),
         }
     }
@@ -1076,5 +1090,122 @@ pub(super) fn mathematical_relation(
             id,
         ),
         _ => Err(crate::publication::identity(id, "comparison")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::{DomainInstance, DomainSet, Qualification};
+    use crate::source_state::TypedTrees;
+    use crate::source_state::expression::{
+        TableBorrowExpression, TableIndexedExpression, TableRangeExpression,
+    };
+    use numeric_literals::IntegerLiteral;
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
+
+    #[test]
+    fn clause_operand_type_and_byte_predicate_subject_classify_refusals() {
+        let mut typed = TypedTrees::default();
+        let zero = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+        let one = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+        let partial_range =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Range(TableRangeExpression {
+                    start: zero,
+                    end: one,
+                    end_inclusive: false,
+                }));
+        let indexed =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Indexed(TableIndexedExpression {
+                    collection: zero,
+                    index: partial_range,
+                }));
+        let mutable_borrow =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                    access: language_core::ReferenceAccess::Mutable,
+                    target: zero,
+                }));
+        let partial_borrow =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                    access: language_core::ReferenceAccess::Shared,
+                    target: indexed,
+                }));
+
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).unwrap();
+        let plain_bool = ValueType::plain(ScalarType::Boolean);
+        assert_eq!(
+            program.clause_operand_type(id, plain_bool),
+            Ok(ScalarType::Boolean)
+        );
+
+        let mut domain_set = DomainSet::EMPTY;
+        domain_set = domain_set
+            .with(DomainInstance {
+                declaration: symbols::SymbolHandle::invalid(),
+                identity: Default::default(),
+            })
+            .unwrap();
+        let qualified_bool = ValueType::Scalar(
+            ScalarType::Boolean,
+            Qualification {
+                policy: None,
+                domains: domain_set,
+            },
+        );
+        assert_eq!(
+            program
+                .clause_operand_type(id, qualified_bool)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .clause_operand_type(
+                    id,
+                    ValueType::Rigid(terminal_check_tables::values::RigidType(0)),
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: symbols::SymbolHandle::invalid(),
+            result: ResultTerm::Absent("test"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+        assert_eq!(
+            program
+                .byte_predicate_subject(id, &scope, mutable_borrow)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .byte_predicate_subject(id, &scope, partial_borrow)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
     }
 }
