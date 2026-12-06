@@ -58,13 +58,37 @@ impl SymbolTable {
         source: SourceId,
         members: impl IntoIterator<Item = (&'name str, SourceSpan)>,
     ) -> Result<(), &'static str> {
+        self.register_source_module_raw(source, members)?;
+        self.rebuild_module_indexes();
+        Ok(())
+    }
+
+    pub fn register_source_modules<'name, M>(
+        &mut self,
+        modules: impl IntoIterator<Item = (SourceId, M)>,
+    ) -> Result<(), &'static str>
+    where
+        M: IntoIterator<Item = (&'name str, SourceSpan)>,
+    {
+        let mut changed = false;
+        for (source, members) in modules {
+            self.register_source_module_raw(source, members)?;
+            changed = true;
+        }
+        if changed {
+            self.rebuild_module_indexes();
+        }
+        Ok(())
+    }
+
+    fn register_source_module_raw<'name>(
+        &mut self,
+        source: SourceId,
+        members: impl IntoIterator<Item = (&'name str, SourceSpan)>,
+    ) -> Result<(), &'static str> {
         if self.source_module(source).is_valid() {
             return Err("a source file may declare only one module");
         }
-        self.root_names.clear();
-        self.binding_source_index.clear();
-        self.module_path_index.clear();
-        self.module_scope_index.clear();
         let mut parent = self.root;
         for (name, span) in members {
             let existing = self
@@ -132,6 +156,26 @@ impl SymbolTable {
         path: &str,
         alias: &str,
     ) {
+        if let Some(binding) =
+            self.register_source_file_import_raw(reference_source, root, path, alias)
+            && self.source_binding_is_selected(&binding)
+        {
+            Arc::make_mut(&mut self.binding_source_index)
+                .by_source
+                .entry(binding.reference_source)
+                .or_default()
+                .bindings
+                .push(binding);
+        }
+    }
+
+    pub(super) fn register_source_file_import_raw(
+        &mut self,
+        reference_source: SourceId,
+        root: Option<&str>,
+        path: &str,
+        alias: &str,
+    ) -> Option<SourceScopedTopLevelBinding> {
         enum Owner {
             Package,
             Core,
@@ -141,27 +185,19 @@ impl SymbolTable {
             binding.reference_source == reference_source
                 && matches!(&binding.target, super::BindingTarget::FileAlias(bound) if bound.as_ref() == alias)
         }) {
-            return;
+            return None;
         }
-        let Some(sources) = self.sources.as_deref() else {
-            return;
-        };
-        let Some(importer) = sources.get(reference_source) else {
-            return;
-        };
+        let sources = self.sources.as_deref()?;
+        let importer = sources.get(reference_source)?;
         let (owner, relative) = match root {
             None => (Owner::Package, path),
-            Some("omega") => match path.strip_prefix("language/core/") {
-                Some(relative) => (Owner::Core, relative),
-                None => return,
-            },
-            Some(dependency) => match importer
-                .package_identity
-                .and_then(|requester| sources.product_dependency_target(requester, dependency))
-            {
-                Some(target) => (Owner::Dependency(target), path),
-                None => return,
-            },
+            Some("omega") => (Owner::Core, path.strip_prefix("language/core/")?),
+            Some(dependency) => {
+                let target = importer.package_identity.and_then(|requester| {
+                    sources.product_dependency_target(requester, dependency)
+                })?;
+                (Owner::Dependency(target), path)
+            }
         };
         let candidates = sources
             .selected_files()
@@ -187,15 +223,15 @@ impl SymbolTable {
         let target = match (same_scope.as_slice(), candidates.as_slice()) {
             ([file], _) => file.source_id,
             ([], [file]) => file.source_id,
-            _ => return,
+            _ => return None,
         };
         let mut binding = SourceScopedTopLevelBinding::file_import(reference_source, target, alias);
         binding.producer = super::BindingProducer::AuthoredFile {
             root: root.map(Arc::from),
             path: Arc::from(path),
         };
-        Arc::make_mut(&mut self.source_scoped_top_level_bindings).push(binding);
-        self.binding_source_index.clear();
+        Arc::make_mut(&mut self.source_scoped_top_level_bindings).push(binding.clone());
+        Some(binding)
     }
 
     /// Find the declaration named by a supplied Build namespace.
@@ -548,36 +584,38 @@ impl SymbolTable {
         It owns no authority: all candidate-specific admission remains below.
     */
     pub(super) fn source_binding_index(&self) -> &BindingSourceIndex {
-        self.binding_source_index.0.get_or_init(|| {
-            let mut index = BindingSourceIndex {
-                has_selected_module: self
-                    .module_symbols
-                    .iter()
-                    .any(|(_, symbol)| self.symbol_source_is_selected(*symbol)),
-                ..Default::default()
-            };
-            for binding in self.source_scoped_top_level_bindings.iter() {
-                if !self.source_binding_is_selected(binding) {
-                    continue;
-                }
-                let scope = index.by_source.entry(binding.reference_source).or_default();
-                if let Some(import) = binding.prelude_namespace() {
-                    let logical = import.to_owned();
-                    let module = self.source_module(binding.declaration_source);
-                    let module_leaf = (module.is_valid()
-                        && self.indexed_display_path(module) == logical.as_str())
-                    .then(|| self.name(module).to_string());
-                    scope.has_exact_import = true;
-                    scope.imports.push(PreparedModuleImport {
-                        binding_position: scope.bindings.len(),
-                        logical,
-                        module_leaf,
-                    });
-                }
-                scope.bindings.push(binding.clone());
+        &self.binding_source_index
+    }
+
+    pub(super) fn rebuild_binding_source_index(&mut self) {
+        let mut index = BindingSourceIndex {
+            has_selected_module: self
+                .module_symbols
+                .iter()
+                .any(|(_, symbol)| self.symbol_source_is_selected(*symbol)),
+            ..Default::default()
+        };
+        for binding in self.source_scoped_top_level_bindings.iter() {
+            if !self.source_binding_is_selected(binding) {
+                continue;
             }
-            index
-        })
+            let scope = index.by_source.entry(binding.reference_source).or_default();
+            if let Some(import) = binding.prelude_namespace() {
+                let logical = import.to_owned();
+                let module = self.source_module(binding.declaration_source);
+                let module_leaf = (module.is_valid()
+                    && self.indexed_display_path(module) == logical.as_str())
+                .then(|| self.name(module).to_string());
+                scope.has_exact_import = true;
+                scope.imports.push(PreparedModuleImport {
+                    binding_position: scope.bindings.len(),
+                    logical,
+                    module_leaf,
+                });
+            }
+            scope.bindings.push(binding.clone());
+        }
+        self.binding_source_index = Arc::new(index);
     }
 
     fn source_lookup_scope(&self, reference_source: SourceId) -> &SourceLookupScope {

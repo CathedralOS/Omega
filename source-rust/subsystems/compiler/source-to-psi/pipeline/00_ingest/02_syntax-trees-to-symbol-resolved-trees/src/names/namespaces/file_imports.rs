@@ -73,6 +73,7 @@ impl NamespaceDeclarations {
     /// Register each selected file and its visible aliases before lowering headers.
     pub(crate) fn register(&self, symbols: &mut SymbolTable) -> Result<(), Vec<Diagnostic>> {
         if let Some(sources) = symbols.source_map() {
+            let mut registrations = Vec::new();
             for file in sources.selected_files() {
                 let path = file.directory_namespace().map_err(|reason| {
                     vec![
@@ -84,11 +85,21 @@ impl NamespaceDeclarations {
                     continue;
                 }
                 let anchor = file.source_span(source_text::Span::default());
+                registrations.push((
+                    file.source_id,
+                    path.into_iter()
+                        .map(|name| (name.to_owned(), anchor))
+                        .collect::<Vec<_>>(),
+                ));
+            }
+            if !registrations.is_empty() {
                 symbols
-                    .register_source_module(
-                        file.source_id,
-                        path.into_iter().map(|name| (name, anchor)),
-                    )
+                    .register_source_modules(registrations.iter().map(|(source, members)| {
+                        (
+                            *source,
+                            members.iter().map(|(name, span)| (name.as_str(), *span)),
+                        )
+                    }))
                     .map_err(|message| {
                         vec![
                             Diagnostic::error(message).with_refusal_kind(
