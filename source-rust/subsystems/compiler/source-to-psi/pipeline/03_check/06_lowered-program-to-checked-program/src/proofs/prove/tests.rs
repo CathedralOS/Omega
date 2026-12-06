@@ -4463,6 +4463,61 @@ fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
 }
 
 #[test]
+fn linear_equations_preserve_weighted_decimal_budget() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    let values = IdTable::from_rows((0..4u32).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let term = |id| {
+        IntegerMathTerm::embed(ScalarTerm::value(ValueId::new(id).unwrap(), scalar_type)).unwrap()
+    };
+    let lit = |n| {
+        IntegerMathTerm::IntegerLiteral(
+            semantic_vocabulary::IntegerMathLiteral::new(false, n).unwrap(),
+        )
+    };
+    let add = |left, right| IntegerMathTerm::Add(Box::new(left), Box::new(right));
+    let budget = |rest, count| {
+        add(
+            term(rest),
+            IntegerMathTerm::Multiply(Box::new(term(count)), Box::new(lit(100))),
+        )
+    };
+    let goal = Proposition::IntegerMathLessOrEqual(budget(3, 4), lit(999));
+    // Subtracting 100 pays for one more hundred. Subtracting 99 overshoots at (999, 0).
+    for (decrement, valid) in [(100, true), (99, false)] {
+        let assumptions = [
+            Proposition::IntegerMathEqual(
+                term(3),
+                IntegerMathTerm::Subtract(Box::new(term(1)), Box::new(lit(decrement))),
+            ),
+            Proposition::IntegerMathEqual(term(4), add(term(2), lit(1))),
+            Proposition::IntegerMathLessOrEqual(budget(1, 2), lit(999)),
+        ];
+        let mut activity = ProofSearchActivity::default();
+        let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+        let result = prover.prove(&goal);
+        assert_eq!(result.is_ok(), valid, "decrement {decrement}: {result:?}");
+        if let Ok(proof) = result {
+            proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof)
+                .unwrap();
+        }
+    }
+}
+
+#[test]
 fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);
