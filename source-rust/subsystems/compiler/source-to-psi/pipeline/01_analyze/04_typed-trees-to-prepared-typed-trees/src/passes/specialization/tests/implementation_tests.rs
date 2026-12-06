@@ -1042,10 +1042,11 @@ fn typed_const_records_forward_the_declared_value_and_reject_another_schema() {
     let parameters = program.machine_by_symbol(advance).unwrap().type_parameters;
     program
         .data_type_parameters
-        .get_mut(parameters.start())
-        .kind = crate::source_state::data::TypeParameterKind::Const {
-        type_reference: reference,
-    };
+        .mutate_handle(parameters.start(), |parameter| {
+            parameter.kind = crate::source_state::data::TypeParameterKind::Const {
+                type_reference: reference,
+            };
+        });
     let errors =
         prepare(&mut program).expect_err("another exact schema is not the declared record type");
     assert_eq!(errors.len(), 1);
@@ -1273,10 +1274,17 @@ fn nested_const_record_frames_refuse_foreign_owners_prefixes_and_suppliers() {
     // untouched outer declaration. Restore the source row before the next check.
     let prefix = original.template_parameters.start();
     let original_parameter = program.data_type_parameters.get(prefix).clone();
-    program.data_type_parameters.get_mut(prefix).kind =
-        crate::source_state::data::TypeParameterKind::Type;
+    program
+        .data_type_parameters
+        .mutate_handle(prefix, |parameter| {
+            parameter.kind = crate::source_state::data::TypeParameterKind::Type;
+        });
     refused(&program, "prefix");
-    *program.data_type_parameters.get_mut(prefix) = original_parameter;
+    program
+        .data_type_parameters
+        .mutate_handle(prefix, |parameter| {
+            *parameter = original_parameter;
+        });
 
     program
         .expression_table

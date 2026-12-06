@@ -312,9 +312,9 @@ fn collection_primitive_headers_reject_altered_bounds_binders_lifetimes_and_cont
     let element_param = missing_copy.machines()[read_idx].type_parameters.start();
     missing_copy
         .data_type_parameters
-        .get_mut(element_param)
-        .bounds
-        .multiplicity = language_core::Multiplicity::Affine;
+        .mutate_handle(element_param, |parameter| {
+            parameter.bounds.multiplicity = language_core::Multiplicity::Affine;
+        });
     assert!(
         missing_copy
             .compiler_primitive_schema(missing_copy.machines()[read_idx].symbol)
@@ -327,9 +327,9 @@ fn collection_primitive_headers_reject_altered_bounds_binders_lifetimes_and_cont
     let element_param = extra_copy.machines()[borrow_idx].type_parameters.start();
     extra_copy
         .data_type_parameters
-        .get_mut(element_param)
-        .bounds
-        .multiplicity = language_core::Multiplicity::Unrestricted;
+        .mutate_handle(element_param, |parameter| {
+            parameter.bounds.multiplicity = language_core::Multiplicity::Unrestricted;
+        });
     assert!(
         extra_copy
             .compiler_primitive_schema(extra_copy.machines()[borrow_idx].symbol)
@@ -340,7 +340,11 @@ fn collection_primitive_headers_reject_altered_bounds_binders_lifetimes_and_cont
     let mut wrong_kind = base();
     let view_idx = machine_index(&wrong_kind, "view");
     let extent_param = wrong_kind.machines()[view_idx].type_parameters.handle_at(1);
-    wrong_kind.data_type_parameters.get_mut(extent_param).kind = TypeParameterKind::Type;
+    wrong_kind
+        .data_type_parameters
+        .mutate_handle(extent_param, |parameter| {
+            parameter.kind = TypeParameterKind::Type;
+        });
     assert!(
         wrong_kind
             .compiler_primitive_schema(wrong_kind.machines()[view_idx].symbol)

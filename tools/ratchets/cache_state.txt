@@ -8,7 +8,6 @@
 3 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/declaration_tables_and_index/data_definitions.rs
 10 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/declaration_tables_and_index/declaration_index.rs
 5 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/declaration_tables_and_index/machine_declarations.rs
-3 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/declaration_tables_and_index/type_parameters.rs
 8 source-rust/subsystems/package-manager/source-acquisition/custody/lock.rs
 21 source-rust/subsystems/package-manager/source-acquisition/custody/platform.rs
 6 source-rust/subsystems/package-manager/source-acquisition/custody/publication.rs

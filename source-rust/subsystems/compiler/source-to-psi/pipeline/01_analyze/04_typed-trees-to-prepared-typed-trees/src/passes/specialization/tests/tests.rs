@@ -722,10 +722,11 @@ fn a_retained_type_parameter_stays_open_and_keeps_its_selected_declaration() {
     let carrier = named(&mut program, boolean, "bool");
     program
         .data_type_parameters
-        .get_mut(parameters.start())
-        .kind = TypeParameterKind::Const {
-        type_reference: carrier,
-    };
+        .mutate_handle(parameters.start(), |parameter| {
+            parameter.kind = TypeParameterKind::Const {
+                type_reference: carrier,
+            };
+        });
     assert!(
         typed_trees::static_operand_binding::named_type(&mut program, &selected, relay.machine)
             .is_err(),
@@ -1508,9 +1509,13 @@ fn an_unserved_child_telescope_leaves_the_whole_specialization_unwritten() {
     let child = program.machine_by_symbol(nested.machine).unwrap();
     let own = child.type_parameters.handles().last().unwrap();
     let child_state = child.states.start();
-    program.data_type_parameters.get_mut(own).kind = TypeParameterKind::Const {
-        type_reference: wide_type,
-    };
+    program
+        .data_type_parameters
+        .mutate_handle(own, |parameter| {
+            parameter.kind = TypeParameterKind::Const {
+                type_reference: wide_type,
+            };
+        });
     let enclosing = named(&mut program, relay.parameter, "T");
     let item = program.machine_states.get(child_state).parameters.start();
     program.state_parameters.get_mut(item).type_reference = enclosing;
@@ -2973,14 +2978,19 @@ fn nested_const_callback_applications_keep_their_values_in_the_selected_tuple() 
         .program
         .data_type_parameter_handle_by_symbol(consumer.callback)
         .unwrap();
-    let TypeParameterKind::Machine {
-        contract: MachineParameterContract::Structural(signature),
-    } = &mut source.program.data_type_parameters.get_mut(binder).kind
-    else {
-        panic!("binder")
-    };
-    signature.parameters = HandleSpan::empty();
-    signature.return_type = unit;
+    source
+        .program
+        .data_type_parameters
+        .mutate_handle(binder, |parameter| {
+            let TypeParameterKind::Machine {
+                contract: MachineParameterContract::Structural(signature),
+            } = &mut parameter.kind
+            else {
+                panic!("binder")
+            };
+            signature.parameters = HandleSpan::empty();
+            signature.return_type = unit;
+        });
     let state = source
         .program
         .machine_by_symbol(consumer.machine)

@@ -720,18 +720,16 @@ impl TypedTrees {
         &self,
         symbol: SymbolHandle,
     ) -> Option<data::MachineParameterContractView<'_>> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.with_type_parameter_declarations(symbol, |rows| {
-            rows.iter().find_map(|handle| {
+        self.data_type_parameters
+            .handles_for_symbol(symbol)
+            .iter()
+            .find_map(|handle| {
                 let parameter = self.data_type_parameters.get(*handle);
                 let data::TypeParameterKind::Machine { contract } = &parameter.kind else {
                     return None;
                 };
                 self.machine_parameter_contract_view(contract)
             })
-        })
     }
 
     pub fn machine_parameter_signature(
@@ -755,23 +753,21 @@ impl TypedTrees {
         if !symbol.is_valid() || !self.symbols.symbols().nodes().is_valid(symbol) {
             return None;
         }
-        self.with_type_parameter_declarations(symbol, |rows| {
-            let mut found = None;
-            for handle in rows {
-                if !self.data_type_parameters.is_valid(*handle) {
-                    return None;
-                }
-                let parameter = self.data_type_parameters.get(*handle);
-                let data::TypeParameterKind::Proof { contract } = &parameter.kind else {
-                    return None;
-                };
-                if found.is_some_and(|previous| previous != contract.as_ref()) {
-                    return None;
-                }
-                found = Some(contract.as_ref());
+        let mut found = None;
+        for handle in self.data_type_parameters.handles_for_symbol(symbol) {
+            if !self.data_type_parameters.is_valid(*handle) {
+                return None;
             }
-            found
-        })
+            let parameter = self.data_type_parameters.get(*handle);
+            let data::TypeParameterKind::Proof { contract } = &parameter.kind else {
+                return None;
+            };
+            if found.is_some_and(|previous| previous != contract.as_ref()) {
+                return None;
+            }
+            found = Some(contract.as_ref());
+        }
+        found
     }
 
     /*
@@ -1084,7 +1080,9 @@ mod tests {
             Some(contract_symbol)
         );
         assert!(program.machine_parameter_signature(replacement).is_none());
-        program.data_type_parameters.get_mut(parameter).symbol = replacement;
+        program
+            .data_type_parameters
+            .mutate_handle(parameter, |row| row.symbol = replacement);
         assert!(program.machine_parameter_signature(original).is_none());
         assert_eq!(
             program
