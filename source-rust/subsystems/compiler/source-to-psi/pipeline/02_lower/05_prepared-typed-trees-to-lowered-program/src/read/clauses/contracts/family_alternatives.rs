@@ -800,12 +800,14 @@ impl Program<'_> {
         let mut combinations: Vec<
             Vec<(usize, SymbolHandle, crate::read::carriers::CarrierFamily)>,
         > = vec![Vec::new()];
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         for (position, symbol) in classified {
             let admitted = self.admitted_carrier_families(symbol, &requires_exprs);
             if admitted.is_empty() {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Contract("integer carrier premises that contradict each other"),
+                    no_span,
+                    "integer carrier premises that contradict each other",
                 ));
             }
             let mut next = Vec::with_capacity(
@@ -845,9 +847,10 @@ impl Program<'_> {
                 })
             });
             if combinations.is_empty() {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Contract("integer carrier premises that contradict each other"),
+                    no_span,
+                    "integer carrier premises that contradict each other",
                 ));
             }
         }
