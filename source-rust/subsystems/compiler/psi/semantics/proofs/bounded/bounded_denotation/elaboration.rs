@@ -968,14 +968,12 @@ impl<'a> Elaboration<'a> {
                     self.denotation.denote(&equality.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,
                 );
-                let d = self.denotation.symmetry_evidence(pt, gt, ev);
-                self.finish_or_instance(
-                    AcceptedProofRule::EqualitySymmetry,
-                    d,
-                    vec![equality.conclusion.clone()],
-                    vec![ev],
-                    &proof.conclusion,
-                )
+                let evidence = self
+                    .denotation
+                    .symmetry_evidence(pt, gt, ev)
+                    .ok_or(BoundedDenotationError::Unsupported("equality symmetry"))?;
+                self.rules.insert(AcceptedProofRule::EqualitySymmetry);
+                Ok(evidence)
             }
             ProofRule::EqualityTransitivity {
                 left_equals_middle: a,
@@ -993,14 +991,12 @@ impl<'a> Elaboration<'a> {
                     self.denotation.denote(&b.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,
                 );
-                let d = self.denotation.transitivity_evidence(ft, f, st, s, gt);
-                self.finish_or_instance(
-                    AcceptedProofRule::EqualityTransitivity,
-                    d,
-                    vec![a.conclusion.clone(), b.conclusion.clone()],
-                    vec![f, s],
-                    &proof.conclusion,
-                )
+                let evidence = self
+                    .denotation
+                    .transitivity_evidence(ft, f, st, s, gt)
+                    .ok_or(BoundedDenotationError::Unsupported("equality transitivity"))?;
+                self.rules.insert(AcceptedProofRule::EqualityTransitivity);
+                Ok(evidence)
             }
             ProofRule::PredicateDenotation { premise } => {
                 let ev = ops.take(premise);
