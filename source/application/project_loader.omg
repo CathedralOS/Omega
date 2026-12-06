@@ -189,6 +189,7 @@ data BuildParseInfo [copy] {
 
 public machine project_pool_init(pool: @mutable ProjectPool) terminates? {
     pool.meta_len = 0;
+    pool.saved_import_count = 0;
     pool.len = META_CAP;
     pool.total_source_bytes = 0;
     pool.streaming_mode = false;

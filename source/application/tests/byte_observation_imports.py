@@ -1,13 +1,14 @@
 """Check that each file keeps its own import bindings after a source-window refill."""
 
 import argparse
+import subprocess
 from pathlib import Path
 
 from byte_observation import run_native, run_psi, scratch_dir, write_build
 from spec_parity import detect_host_target
 
 
-def check_imports(compilers):
+def check_imports(compiler):
     canonical = "{omega}/language/core/byte_observation/byte_observation.omg"
     with scratch_dir() as tmp:
         root = Path(tmp)
@@ -35,18 +36,27 @@ use local.omg;
 """
         (root / "main.omg").write_text(imports + body)
         write_build(root, "linux_x86_64")
-        for compiler in compilers:
-            run_psi(compiler, root, "build.omg")
+        run_psi(compiler, root, "build.omg")
         # The project's 224 KiB source window cannot retain the imports when
         # reading main. A second use of the same alias in local.omg must stay local.
-        (root / "main.omg").write_text(imports + "\n" * 245760 + body)
+        previous = imports + "\n" * 245760
+        (root / "main.omg").write_text(previous + body)
         native_target = detect_host_target()
         write_build(root, native_target)
-        for compiler in compilers:
-            run_native(compiler, root, native_target)
+        run_native(compiler, root, native_target)
+
+        (root / "main.omg").write_text(previous + "use shadow.omg as bytes;\n" + body)
+        rejected = subprocess.run(
+            [compiler, "--check", "--target", native_target, "build.omg"],
+            cwd=root, text=True, capture_output=True, timeout=120,
+        )
+        message = rejected.stdout + rejected.stderr
+        if rejected.returncode == 0 or "duplicate file import alias" not in message:
+            raise AssertionError(f"{compiler}: expected the duplicate-alias diagnostic\n{message}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compilers", nargs="+", type=Path)
-    check_imports([path.resolve(strict=True) for path in parser.parse_args().compilers])
+    for path in parser.parse_args().compilers:
+        check_imports(path.resolve(strict=True))
