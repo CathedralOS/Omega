@@ -41,7 +41,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine outer(main: @mutable Main) terminates? blocks? {
         transition main.k <= 9 { true -> blocks? compute_sq(main), _ -> blocks? finish(main) }
     }
-    machine compute_sq(main: @mutable Main) terminates? blocks? {
+    machine compute_sq(main: @mutable Main) requires main.k <= 9 terminates? blocks? {
         main.sq = main.k * main.k;
         main.place = 100;
         main.p = 0;
@@ -52,7 +52,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine itoa_loop(main: @mutable Main) terminates? blocks? {
         transition main.p < 3 && main.place != 0 { true -> blocks? digit_div(main), _ -> blocks? print_row(main) }
     }
-    machine digit_div(main: @mutable Main) terminates? blocks? {
+    machine digit_div(main: @mutable Main) requires main.place != 0 terminates? blocks? {
         main.d = main.sq / main.place;
         transition { _ -> blocks? digit_mod(main) }
     }
@@ -68,7 +68,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> blocks? bad(main)
         }
     }
-    machine digit_store(main: @mutable Main) terminates? blocks? {
+    machine digit_store(main: @mutable Main) requires main.byte < 0x80 && main.p < 3 terminates? blocks? {
         (@mutable main.out as -Ascii)[main.p] = main.byte;
         main.place = main.place / 10;
         main.p = main.p + 1;
@@ -78,7 +78,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         |console|::Console::write_line((@main.out as -Ascii)[..]);
         transition main.k <= 9 { true -> blocks? outer_advance(main), _ -> blocks? finish(main) }
     }
-    machine outer_advance(main: @mutable Main) terminates? blocks? {
+    machine outer_advance(main: @mutable Main) requires main.k <= 9 terminates? blocks? {
         main.k = main.k + 1;
         transition { _ -> blocks? outer(main) }
     }
