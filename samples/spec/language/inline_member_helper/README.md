@@ -1,7 +1,6 @@
 # Inline member helper
 
-Owning tasks: **STATIC-MACHINE-MIGRATION** and Build-owned target selection in
-[TASKS.md](../../../../../TASKS.md). The requirement exercised here is an inline
+Scope: static-machine conformances and Build-owned target selection. The requirement exercised here is an inline
 member that calls a shared helper. The member and helper retain separate
 callable identities; reuse is an ordinary checked call inside the member.
 
@@ -60,5 +59,4 @@ tag, and the selected probe checks the same tag before calling the shared
 `probe`. Selecting either mismatched implementation traps, independently of
 the two sum checks. No source machine has a target prefix.
 
-Open under STATIC-MACHINE-MIGRATION: reference-row retirement in the Omega-written producer,
-`dropped by`, and source-visible `Binding<R>`.
+Historical follow-up note: reference-row retirement in the Omega-written producer, `dropped by`, and source-visible `Binding<R>`.

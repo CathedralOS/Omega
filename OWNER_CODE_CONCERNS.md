@@ -75,3 +75,10 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Unreached "not supported" refusal sites across stage 05, stage 06, and psi/semantics
+- Category: 8. Zombie machinery
+- Where: `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/`, `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/`, and `source-rust/subsystems/compiler/psi/semantics/`
+- Saw: The 2026-12-04 scan (`270d993d`) counted 2,433 `"not supported"` refusal sites (2,008 in stage 05, 300 in stage 06, 120 in `psi/semantics`), 2,316 of which no sample reaches (mostly `Unserved::<Family>(...)` in stage 05 `read/` and 208 unreached sites in stage 06 `storage/`).
+- Cost: Keeps dead fallback branches alive across lowering and checking and hides whether a refusal site is genuinely needed or unreachable after upstream contracts tightened. For each module, either add a valid sample that reaches the construct and judge it, or delete the dead site.
+- Reported: 2026-12-06, Antigravity, while moving non-blocking dead-code cleanup out of `TASKS.md`.
+

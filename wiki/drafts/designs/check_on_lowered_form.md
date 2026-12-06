@@ -6,7 +6,7 @@ There is one source-checking verdict and no fallback checker.
 
 This note records the architecture and repair constraints.
 [Pipeline ownership](../../../omega-rust/pipeline.md) defines stage boundaries;
-`LOWERED-FORM-CHECKER` in [TASKS.md](../../../TASKS.md) tracks implementation.
+concrete checker gaps live in [TASKS.md](../../../TASKS.md).
 
 ## Why the order matters
 

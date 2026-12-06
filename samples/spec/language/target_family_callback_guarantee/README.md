@@ -84,8 +84,7 @@ its producer and frozen source closure remain recorded separately from
 producer45fb. This is historical acceptance, not the settled grammar: the extra
 same-level terminator must reject under [machine header
 delimiters](../../../../../wiki/spec/language/state_contracts.md#machine-header-delimiters).
-Its source and expectation migration, along with full nested/interleaved
-requirement implementation, remains under REQUIRES-UNIFICATION.
+Its source and expectation migration, along with full nested/interleaved requirement implementation, follows the unified `requires` contract.
 
 Original producerad909308cdb32b3c95b5cbf8093262e4630e0c51 checked all25old Source
 controls and ran all11old executable programs with native0/Terminal0. The new
@@ -97,5 +96,4 @@ archive manifests preserve closed compiler images with exact restoration metadat
 The parent target/native retirement and remaining requirement forms remain open.
 Operational clause ownership is settled by the header-delimiter rule: one
 semicolon closes the nested callable, and subsequent clauses belong to its
-enclosing declaration. Parser and fixture migration is engineering work under
-REQUIRES-UNIFICATION, not an owner blocker.
+enclosing declaration. Parser and fixture migration is ordinary engineering work under the unified `requires` contract, not an owner blocker.

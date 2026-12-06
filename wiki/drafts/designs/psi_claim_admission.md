@@ -146,6 +146,7 @@ and `proofs/quotient_*`. This document does not mark those implementations done.
 ## Separate tooling work
 
 The [named stage-validator options](../../spec/build/command_line.md#independent-stage-validators)
-stay under **RC-RELEASE-RECORD-AND-CLOSURE**. They run compiler stages and
-report exact coverage, without granting producer trust or proving full
-source-to-executable equivalence. They introduce no assurance profile.
+are verified under [Rust compiler completion](../reference/rust_compiler_completion.md#release-matrix).
+They run compiler stages and report exact coverage, without granting producer
+trust or proving full source-to-executable equivalence. They introduce no
+assurance profile.

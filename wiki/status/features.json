@@ -68,8 +68,8 @@
     "rust_status": "in_progress",
     "omega_status": "in_progress",
     "spec": "wiki/spec/language/conformances.md",
-    "task": "STATIC-MACHINE-MIGRATION",
-    "summary": "Migrating remaining attached `machine Data::op` definitions to checked operation records, custom cleanup (`dropped by`), and callback reach."
+    "task": null,
+    "summary": "Checked operation records, custom cleanup (`dropped by`), and callback reach are implemented; remaining Windows ARM64 and macOS x86-64 host verification runs are tracked in `rust_compiler_completion.md`."
   },
   {
     "area": "Core Language",
@@ -203,8 +203,8 @@
     "rust_status": "in_progress",
     "omega_status": "in_progress",
     "spec": "wiki/spec/proofs/contracts.md",
-    "task": "NEGATIVE-TWIN-REASONS",
-    "summary": "Converting ad-hoc diagnostic wording checks to structured refusal kinds and closing remaining message mismatches."
+    "task": null,
+    "summary": "Structured refusal kinds and negative-twin obligation checks are enforced continuously by the sample loop and `RC-DIAGNOSTICS` release gate."
   },
   {
     "area": "Memory & Layouts",
@@ -302,8 +302,8 @@
     "rust_status": "in_progress",
     "omega_status": "planned",
     "spec": "wiki/spec/build/calling_plans.md",
-    "task": "WINDOWS-ARM64-TARGET",
-    "summary": "Added 2026-11-23; generalizing AArch64 + PE emission, with first physical Windows ARM64 host verification remaining."
+    "task": null,
+    "summary": "Added 2026-11-23; AArch64 + PE emission is wired, with first physical Windows ARM64 host qualification tracked in `rust_compiler_completion.md`."
   },
   {
     "area": "Targets & Self-Hosting",
