@@ -44,12 +44,12 @@ machine linux_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
         transition {
             signature.has_result -> physical(signature),
             signature.parameters[0] < signature.shape_count && signature.parameters[0] < 256
-                -> cli_shape(@signature.shapes[signature.parameters[0]]),
+                -> cli_shape(signature.shapes[signature.parameters[0]]),
             _ -> reject()
         }
     }
 
-    machine cli_shape(shape: @|abi|::ValueShape) -> |abi|::BoundaryPlanResult {
+    machine cli_shape(shape: |abi|::ValueShape) -> |abi|::BoundaryPlanResult {
         transition shape.class {
             |abi|::ValueClass::Reference -> {
                 transition shape.byte_size == 16 && shape.alignment == 8 {
@@ -248,7 +248,7 @@ machine linux_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
     machine reject() -> |abi|::BoundaryPlanResult {
         |abi|::BoundaryPlanResult::Rejected {
             reason: |abi|::CallingPolicyRejection {
-                reason: "LinuxArm64Application requires exact physical or program-storage entry shapes" as + |abi|::Utf8,
+                reason: "LinuxArm64Application requires exact physical, program-storage, or CLI entry shapes" as + |abi|::Utf8,
             },
         }
     }
