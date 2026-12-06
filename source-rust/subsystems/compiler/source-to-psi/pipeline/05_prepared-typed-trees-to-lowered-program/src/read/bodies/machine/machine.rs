@@ -6,6 +6,7 @@ the driver that reads one body statement by statement.
 */
 
 use crate::body::Qualification;
+use crate::publication::identity as foreign;
 use crate::publication::selection_questions::TransitionRead;
 use crate::source_state::machine::{Machine, MachineBodyStatus, MachinePurpose};
 use crate::source_state::signature::{SignatureContractKind, StateParameter, StateSignature};
@@ -44,12 +45,8 @@ impl<'t> Program<'t> {
         let slots = &prepared.values[prepared.values.len() - extents.len()..];
         let mut definitions = Vec::new();
         for (index, ((identity, argument), slot)) in extents.into_iter().zip(slots).enumerate() {
-            let value = slot.ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Parameter("open array length without an input identity"),
-                )
-            })?;
+            let value =
+                slot.ok_or_else(|| foreign(id, "open array length without an input identity"))?;
             self.open_extent_requirements(
                 id,
                 owner,
@@ -73,10 +70,7 @@ impl<'t> Program<'t> {
     /// must "use binders declared in the lexical owner").
     pub fn body(&mut self, id: MachineId) -> Checked<Body> {
         if self.type_purpose == crate::read::storage_metadata::TypePurpose::StorageDescription {
-            return Err(refuse_at(
-                id,
-                Unserved::Declaration("body admission after storage metadata"),
-            ));
+            return Err(foreign(id, "body admission after storage metadata"));
         }
         let symbol = *terminal_check_tables::row(&self.symbols, id, id, Construct::Machine)?;
         let owner = std::mem::replace(&mut self.lifetime_owner, symbol);
@@ -432,7 +426,7 @@ fn callback_result_relation_statement(
     if !signature.erased.is_empty() || signature.borrowed.iter().any(|b| b.access.is_exclusive()) {
         return Ok(None);
     }
-    let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+    let unavailable = |what| foreign(id, what);
     let mut values = Vec::new();
     let mut scalar_count = 0u64;
     let mut place_count = 0u64;

@@ -414,10 +414,9 @@ impl Lowering<'_> {
             return Err(self.internal("logical data subject is not a named record formal"));
         };
         let (Some(Bound::Record(root)) | Some(Bound::Home(root))) = *self.slot_mut(slot)? else {
-            return Err(refuse(
+            return Err(crate::publication::identity(
                 self.id,
-                self.current.map_or(Construct::Machine, Construct::Block),
-                Unserved::Expression("logical data subject that is not a record place"),
+                "logical data subject that is not a record place",
             ));
         };
         let path = path.to_vec();
@@ -447,10 +446,9 @@ impl Lowering<'_> {
             return Err(self.internal("logical sum subject is not a named sum formal"));
         };
         let (Some(Bound::Record(root)) | Some(Bound::Home(root))) = *self.slot_mut(slot)? else {
-            return Err(refuse(
+            return Err(crate::publication::identity(
                 self.id,
-                self.current.map_or(Construct::Machine, Construct::Block),
-                Unserved::Expression("logical sum subject that is not a sum place"),
+                "logical sum subject that is not a sum place",
             ));
         };
         Ok(root)
@@ -1293,10 +1291,10 @@ impl Lowering<'_> {
             .and_then(|scalar| scalar.as_integer())
             .is_some_and(|integer| integer.width().is_none())
         {
-            return Err(refuse(
+            return Err(crate::reject(
                 self.id,
-                self.current.map_or(Construct::Machine, Construct::Block),
-                Unserved::Expression("policy arithmetic requires a fixed-width integer"),
+                source,
+                "policy arithmetic requires a fixed-width integer",
             ));
         }
         if policy == Policy::Saturating && crate::policy::shifts(strict) {
@@ -1531,10 +1529,9 @@ impl Lowering<'_> {
                     return Err(self.internal("a float equality reached lowering"));
                 }
                 ScalarType::Callable(_) => {
-                    return Err(refuse(
+                    return Err(crate::publication::identity(
                         self.id,
-                        Construct::Operation(operation),
-                        Unserved::Expression("callable equality"),
+                        "callable equality reached lowering",
                     ));
                 }
             },
