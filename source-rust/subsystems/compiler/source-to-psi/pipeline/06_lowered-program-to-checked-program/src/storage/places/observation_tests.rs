@@ -1342,3 +1342,346 @@ fn fixed_array_callee_window_reborrow_and_duplicate_conjuncts_stay_canonical() {
         crate::RouteVerdict::Accepted(_)
     ));
 }
+
+fn judge_with_byte_observation(source: &str) -> crate::RouteVerdict {
+    use std::sync::Arc;
+    let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../source/library/core");
+    let full =
+        format!("use {{omega}}/language/core/byte_observation/byte_observation.omg;\n{source}");
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let user = sources
+        .add_checked_instance(
+            "observation/source.omg".into(),
+            full.as_str(),
+            "observation".into(),
+            Some(semantic_vocabulary::PackageKeyIdentity::from_digest([0x73; 32]).unwrap()),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let byte_obs_text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../source/library/core/byte_observation/byte_observation.omg"
+    ));
+    let byte_obs = sources
+        .add_checked_instance(
+            core_root.join("byte_observation/byte_observation.omg"),
+            byte_obs_text,
+            core_root.clone(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let indexing_text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../source/library/core/indexing/indexing.omg"
+    ));
+    let indexing = sources
+        .add_checked_instance(
+            core_root.join("indexing/indexing.omg"),
+            indexing_text,
+            core_root.clone(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let tokens = crate::frontend_fixture::Lexer::new(&full)
+        .tokenize()
+        .unwrap();
+    let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(user, &tokens).unwrap();
+    for (id, text) in [(byte_obs, byte_obs_text), (indexing, indexing_text)] {
+        let tokens = crate::frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .unwrap();
+        crate::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
+    }
+    let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
+        &syntax, &sources, &core_root,
+    );
+    let resolved =
+        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
+            syntax,
+            sources: Some(Arc::new(sources)),
+            top_level_bindings: bindings,
+            retained_base: None,
+        })
+        .expect("resolve byte observation fixture");
+    let typed = crate::typing::lower_symbol_resolved_trees(&resolved)
+        .expect("type byte observation fixture");
+    let typed = crate::prepare_fixture(typed);
+    let root = typed
+        .trees()
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str() == "entry")
+        .unwrap()
+        .symbol;
+    let prepared = crate::lowering::prepare_compilation(
+        &typed,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[root],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .expect("lower byte observation fixture")
+    .program;
+    let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+    else {
+        panic!("prepare byte observation fixture");
+    };
+    crate::judge(prepared.closure).expect("judge byte observation fixture")
+}
+
+#[test]
+fn borrowed_sum_cases_are_judged_at_completion_and_in_callers() {
+    let valid = "
+        data State [copy] {
+            case Pending;
+            case Ready(value: u64);
+        }
+        machine prepare(s: @mutable State)
+            ensures s in State::Ready
+        {
+            $s = State::Ready { value: 7 };
+        }
+        machine init(s: @write State)
+            ensures s in State::Ready
+        {
+            $s = State::Ready { value: 9 };
+        }
+        machine keep_ready(s: @State) -> u64
+            requires s in State::Ready
+            ensures s in State::Ready
+        {
+            transition s {
+                State::Ready { value } -> value,
+                _ -> 0
+            }
+        }
+        machine entry() -> u64 {
+            mutable a: State = State::Pending;
+            prepare(@mutable a);
+            let x: u64 = keep_ready(@a);
+            mutable b: State = State::Pending;
+            init(@write b);
+            let _y: u64 = keep_ready(@b);
+            x
+        }
+    ";
+    let verdict = crate::judge(Ok(storage_fixture(valid))).unwrap();
+    assert!(
+        matches!(verdict, crate::RouteVerdict::Accepted(_)),
+        "borrowed sum completion cases should be accepted in both callee and caller: {verdict:?}"
+    );
+
+    let wrong_mutable = valid.replace("$s = State::Ready { value: 7 };", "$s = State::Pending;");
+    assert!(
+        matches!(
+            crate::judge(Ok(storage_fixture(&wrong_mutable))).unwrap(),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "mutable sum writing the wrong case must fail with an unproved guarantee"
+    );
+
+    let wrong_write_only = valid.replace("$s = State::Ready { value: 9 };", "$s = State::Pending;");
+    assert!(
+        matches!(
+            crate::judge(Ok(storage_fixture(&wrong_write_only))).unwrap(),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "write-only sum writing the wrong case must fail with an unproved guarantee"
+    );
+
+    let unproved_shared = "
+        data State [copy] {
+            case Pending;
+            case Ready(value: u64);
+        }
+        machine entry(s: @State) -> u64
+            ensures s in State::Ready
+        {
+            0
+        }
+    ";
+    assert!(
+        matches!(
+            crate::judge(Ok(storage_fixture(unproved_shared))).unwrap(),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "shared sum without a proving requires must fail with an unproved guarantee"
+    );
+}
+
+#[test]
+fn write_only_indexed_reads_are_judged_at_completion() {
+    let valid = "
+        machine fill(out: @write [u64; 2])
+            ensures out[0] == 42
+        {
+            out[0] = 42;
+            out[1] = 7;
+        }
+        machine need_42(x: u64) -> u64
+            requires x == 42
+        {
+            x
+        }
+        machine entry() -> u64 {
+            mutable arr: [u64; 2] = [0, 0];
+            fill(@write arr);
+            need_42(arr[0])
+        }
+    ";
+    assert!(
+        matches!(
+            crate::judge(Ok(storage_fixture(valid))).unwrap(),
+            crate::RouteVerdict::Accepted(_)
+        ),
+        "write-only array completion read should be proved and learned by caller"
+    );
+
+    let wrong = valid.replace("out[0] = 42;", "out[0] = 99;");
+    assert!(
+        matches!(
+            crate::judge(Ok(storage_fixture(&wrong))).unwrap(),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "write-only array writing the wrong element must fail with an unproved guarantee"
+    );
+}
+
+#[test]
+fn byte_predicates_on_non_shared_inputs_are_judged_at_completion() {
+    let valid = r#"
+        data Wrap<'a> {
+            text: @'a [u8];
+            count: u64;
+        }
+        machine set_literal(w: @mutable Wrap)
+            ensures |byte_observation|::ascii_only(w.text)
+        {
+            w.text = "hello";
+        }
+        machine set_from_input<'a>(w: @mutable Wrap<'a>, src: @'a [u8])
+            requires |byte_observation|::ascii_only(src)
+            ensures |byte_observation|::ascii_only(w.text)
+        {
+            w.text = src;
+        }
+        machine preserve_field(w: @mutable Wrap)
+            requires |byte_observation|::ascii_only(w.text)
+            ensures |byte_observation|::ascii_only(w.text)
+        {
+            w.count = 1;
+        }
+        machine init_wrap(w: @write Wrap)
+            ensures |byte_observation|::ascii_only(w.text)
+        {
+            $w = Wrap { text: "ok", count: 0 };
+        }
+        machine owned_wrap(w: Wrap) -> u64
+            requires |byte_observation|::ascii_only(w.text)
+            ensures |byte_observation|::ascii_only(w.text)
+        {
+            w.count
+        }
+        machine check_mutable_view(buf: @mutable [u8]) -> bool
+            ensures !result || |byte_observation|::ascii_only(@buf)
+        {
+            let saved: bool = |byte_observation|::ascii_only(buf);
+            transition saved {
+                true -> true,
+                false -> false
+            }
+        }
+        machine entry() -> u64 {
+            mutable w: Wrap = Wrap { text: "seed", count: 0 };
+            set_literal(@mutable w);
+            set_from_input(@mutable w, "abc");
+            mutable kept: Wrap = Wrap { text: "ascii", count: 0 };
+            preserve_field(@mutable kept);
+            mutable out: Wrap = Wrap { text: "seed", count: 0 };
+            init_wrap(@write out);
+            mutable raw: [u8; 2] = [65u8, 66u8];
+            let view: @mutable [u8] = @mutable raw[0..2];
+            let _checked: bool = check_mutable_view(view);
+            owned_wrap(Wrap { text: "hi", count: 3 })
+        }
+    "#;
+    assert!(
+        matches!(
+            judge_with_byte_observation(valid),
+            crate::RouteVerdict::Accepted(_)
+        ),
+        "valid completion byte predicates should be accepted: {:?}",
+        judge_with_byte_observation(valid)
+    );
+
+    let bad_literal = valid.replace(r#"w.text = "hello";"#, r#"w.text = "he\xffo";"#);
+    assert!(
+        matches!(
+            judge_with_byte_observation(&bad_literal),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "non-ASCII literal written to mutable record field must fail with an unproved guarantee"
+    );
+
+    let overwritten_field = valid.replace("w.count = 1;", r#"w.text = "he\xffo";"#);
+    assert!(
+        matches!(
+            judge_with_byte_observation(&overwritten_field),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "overwriting a byte view field with non-ASCII must fail with an unproved guarantee"
+    );
+
+    let mutated_after_check = r#"
+        machine entry(buf: @mutable [u8]) -> bool
+            requires buf.length > 0
+            ensures !result || |byte_observation|::ascii_only(@buf)
+        {
+            let saved: bool = |byte_observation|::ascii_only(buf);
+            buf[0] = 255u8;
+            transition saved {
+                true -> true,
+                false -> false
+            }
+        }
+    "#;
+    assert!(
+        matches!(
+            judge_with_byte_observation(mutated_after_check),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "mutating a byte view after checking its predicate must retire the saved predicate"
+    );
+
+    let unchecked_mutable = r#"
+        machine entry(buf: @mutable [u8]) -> bool
+            ensures !result || |byte_observation|::ascii_only(@buf)
+        {
+            true
+        }
+    "#;
+    assert!(
+        matches!(
+            judge_with_byte_observation(unchecked_mutable),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "unchecked mutable byte view completion predicate must reject as unproved, not unsupported"
+    );
+}
