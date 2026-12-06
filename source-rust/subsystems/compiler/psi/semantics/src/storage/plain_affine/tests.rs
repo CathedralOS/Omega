@@ -3763,3 +3763,146 @@ fn missing_module_handoffs_and_borrowed_window_join_violations_classify_precisel
         "{joined:?}"
     );
 }
+
+#[test]
+fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
+    use terminal_psi::{Operation, OperationKind, OperationResult, TerminalModule};
+
+    let make_op = |raw, kind| Operation {
+        id: id(raw),
+        kind,
+        result: OperationResult::Unit,
+        required_contract: None,
+        static_reach_binding: None,
+        suspension_crossing: None,
+    };
+
+    let types = reconvergence_types();
+    let mut module = TerminalModule::declarations();
+    module.types.structural_types = types.to_vec();
+    let machine = transferring(&[id(1)], &[], Vec::new());
+    module.machines.push(machine.clone());
+
+    // 1. Decomposing a borrowed (non-owned) subject rejects as Violation, not Unsupported.
+    let mut analysis = owned_analysis(&types);
+    analysis.module = Some(&module);
+    analysis.body = Some(&module.machines[0]);
+    let mut state = State::default();
+    state.regions.push(Some(Region::new(true)));
+    let borrowed_decompose = make_op(
+        10,
+        OperationKind::DecomposeStructuralValue {
+            subject: StructuralArgument {
+                place: id(1),
+                path: Vec::new(),
+                access: StructuralAccess::MutableBorrow,
+            },
+        },
+    );
+    assert!(matches!(
+        analysis.operation(&mut state, &borrowed_decompose, true),
+        Err(Error::Violation {
+            detail: "nominal decomposition requires owned storage without a borrow crossing",
+            ..
+        })
+    ));
+
+    // 2. Decomposing an already-moved (vacated) owned value rejects as Violation.
+    let mut moved_state = State::default();
+    moved_state.regions.push(Some(Region::new(false)));
+    let owned_decompose = make_op(
+        11,
+        OperationKind::DecomposeStructuralValue {
+            subject: StructuralArgument {
+                place: id(1),
+                path: Vec::new(),
+                access: StructuralAccess::Owned,
+            },
+        },
+    );
+    assert!(matches!(
+        analysis.operation(&mut moved_state, &owned_decompose, true),
+        Err(Error::Violation {
+            detail: "decomposition source is not a complete live value",
+            ..
+        })
+    ));
+
+    // 3. MoveStructuralField on a shared (non-owned, non-exclusive) tracked root rejects as Violation.
+    let mut shared_analysis = owned_analysis(&types);
+    shared_analysis.roots[0].as_mut().unwrap().owned = false;
+    shared_analysis.roots[0].as_mut().unwrap().exclusive = false;
+    let mut shared_state = State::default();
+    shared_state.regions.push(Some(Region::new(true)));
+    let move_field = make_op(
+        12,
+        OperationKind::MoveStructuralField {
+            source: id(1),
+            path: Vec::new(),
+            field: None,
+        },
+    );
+    assert!(matches!(
+        shared_analysis.operation(&mut shared_state, &move_field, true),
+        Err(Error::Violation {
+            detail: "a borrowed move requires its incoming mutable loan",
+            ..
+        })
+    ));
+
+    // 4. MoveStructuralField on an owned root without a Referent crossing is Malformed.
+    let mut owned_window_state = State::default();
+    owned_window_state.regions.push(Some(Region::new(true)));
+    assert!(matches!(
+        analysis.operation(&mut owned_window_state, &move_field, true),
+        Err(Error::Malformed {
+            detail: "an owned storage window requires an exclusive reference crossing",
+            ..
+        })
+    ));
+
+    // 5. MoveStructuralField with a Referent path on an undeclared place is Malformed.
+    let missing_carrier_move = make_op(
+        13,
+        OperationKind::MoveStructuralField {
+            source: id(99),
+            path: vec![StructuralPathSegment::Referent],
+            field: None,
+        },
+    );
+    assert!(matches!(
+        analysis.operation(&mut owned_window_state, &missing_carrier_move, true),
+        Err(Error::Malformed {
+            detail: "a borrowed extraction has no reference carrier type",
+            ..
+        })
+    ));
+
+    // 6. dispose_components with an absent nominal cleanup target is Malformed.
+    let mut cleanup_types = types.clone();
+    cleanup_types[0].no_code_affine_cleanup = false;
+    cleanup_types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
+        declaration: terminal_psi::NominalDeclarationIdentity::new(cleanup_types[0].identity),
+        cleanup_machine: id(99),
+    });
+    let mut cleanup_module = TerminalModule::declarations();
+    cleanup_module.types.structural_types = cleanup_types.to_vec();
+    cleanup_module.machines.push(machine);
+    let mut cleanup_analysis = owned_analysis(&cleanup_types);
+    cleanup_analysis.module = Some(&cleanup_module);
+    let mut actions = Vec::new();
+    assert!(matches!(
+        cleanup_analysis.dispose_components(
+            id(1),
+            id(1),
+            &Region::new(true),
+            Vec::new(),
+            4,
+            &mut actions
+        ),
+        Err(Error::Malformed {
+            detail: "owned cleanup target is absent",
+            ..
+        })
+    ));
+}
