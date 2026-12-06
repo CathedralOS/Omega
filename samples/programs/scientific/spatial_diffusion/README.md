@@ -67,3 +67,15 @@ The [scientific capture checker](../README.md) checks recorded exit codes and
 stderr for the 20 cases. For numerical validation, compare every cell with
 `data/oracle.json`, reconstruct the residual from the printed field and check
 the refinement ratios for the three quadratic grids.
+
+On Linux x86-64, compiler `9b6c68f88ddc` ran all 20 frozen inputs through the
+published native program and source Psi. Their exit codes and both output
+streams matched. All 384 reported cell values across the seven numerical cases
+were within `2.1e-10` of the frozen fields. Reconstructing the residual from
+each printed field agreed with the reported residual within the rounding bound
+for cells printed in picounits.
+The measured error ratios were 3.99999984 and 2.24999983.
+
+Five cases converged. The one-iteration and zero-iteration cases returned
+their partial fields and exited 2. The nine invalid configurations exited 65,
+and the four malformed inputs exited 64.
