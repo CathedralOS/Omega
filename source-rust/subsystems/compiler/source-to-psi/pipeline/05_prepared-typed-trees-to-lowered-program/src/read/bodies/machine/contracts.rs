@@ -245,7 +245,7 @@ impl<'t> Program<'t> {
         let mut must_crash = false;
         for contract in contracts {
             if contract.binding.is_some() {
-                return Err(refuse_at(id, Unserved::Contract("result binding")));
+                return Err(foreign(id, "contract has an unexpected result binding"));
             }
             let facts = span(
                 |span| typed.proof_facts.span(span),
@@ -850,7 +850,11 @@ impl<'t> Program<'t> {
             return Err(foreign(id, "parameter without a symbol"));
         }
         if formal.is_const {
-            return Err(refuse_at(id, Unserved::Parameter("const parameter")));
+            return Err(crate::reject(
+                id,
+                self.declared_at(formal.symbol),
+                "const parameter belongs in the generic header rather than the value parameter list",
+            ));
         }
         let reference = match formal.type_reference.is_valid().then(|| {
             self.typed
@@ -884,9 +888,10 @@ impl<'t> Program<'t> {
             }
             let value_type = self.value_type(id, formal.type_reference)?;
             if erased && value_type.policy().is_some() {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Parameter("erased parameter of a policy-qualified type"),
+                    self.declared_at(formal.symbol),
+                    "erased parameter cannot carry a runtime arithmetic policy",
                 ));
             }
             // Value-indexed data in mathematical signatures is proof evidence (`families`).

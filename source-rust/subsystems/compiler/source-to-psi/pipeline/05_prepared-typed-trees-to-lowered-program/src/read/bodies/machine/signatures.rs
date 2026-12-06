@@ -1,4 +1,5 @@
 use super::*;
+use crate::publication::identity as foreign;
 
 impl<'t> Program<'t> {
     pub(super) fn signature(
@@ -84,10 +85,7 @@ impl<'t> Program<'t> {
             self.retain_rigid_scope();
         }
         if self.scope.iter().any(|(binder, _)| !binder.is_valid()) {
-            return Err(refuse_at(
-                id,
-                Unserved::Spelling("type parameter without a symbol"),
-            ));
+            return Err(foreign(id, "type parameter without a symbol"));
         }
         self.read_theorem_parameters(id, machine)?;
         if matches!(
@@ -211,12 +209,8 @@ impl<'t> Program<'t> {
                 .zip(&prepared.values[start..])
                 .enumerate()
             {
-                let width_value = width_slot.ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Parameter("carrier family width without an input identity"),
-                    )
-                })?;
+                let width_value = width_slot
+                    .ok_or_else(|| foreign(id, "carrier family width without an input identity"))?;
                 if let Some((_, bound)) = self
                     .scope
                     .iter_mut()
@@ -276,7 +270,11 @@ impl<'t> Program<'t> {
             }
         }
         if !self.contracts_restate_formal_domains(state) {
-            return Err(refuse_at(id, Unserved::Contract("contracts on a state")));
+            return Err(crate::reject(
+                id,
+                self.declared_at(machine.symbol),
+                "contracts belong on the machine header rather than on a state",
+            ));
         }
         // Indexed-data theorems are read via `families`, not as ordinary bodies.
         self.reading_template = (self.mathematical_template(machine)
@@ -358,9 +356,9 @@ impl<'t> Program<'t> {
             .as_ref()
             .is_some_and(|prepared| !prepared.matches(&signature))
         {
-            return Err(refuse_at(
+            return Err(foreign(
                 id,
-                Unserved::Machine("dependent signature differs from its prepared input shapes"),
+                "dependent signature differs from its prepared input shapes",
             ));
         }
         // Omitting suspension/blocking means Never on both private and public
