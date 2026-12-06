@@ -15,6 +15,7 @@ ensures result <= 60
     machine step(c: u64) -> u64
     requires c <= 100 && c > 60
     terminates by c
+    ensures result <= 60
     {
         let next: u64 = c - 10;
         transition next <= 60 {
@@ -25,6 +26,7 @@ ensures result <= 60
 
     machine done(rem: u64) -> u64
     requires rem <= 60
+    ensures result <= 60
     {
         rem
     }
