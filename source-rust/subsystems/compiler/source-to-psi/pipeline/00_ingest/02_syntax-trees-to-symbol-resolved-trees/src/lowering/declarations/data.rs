@@ -160,7 +160,7 @@ fn lower_data_definition_with_argument_origins(
         .quotient
         .as_ref()
         .map(|quotient| {
-            Ok::<_, Diagnostic>(QuotientDefinition {
+            Ok::<_, Diagnostic>(Box::new(QuotientDefinition {
                 carrier: lower_type_reference_handle(lowerer, syntax_trees, quotient.carrier)?,
                 relation: lower_names(
                     syntax_trees,
@@ -205,7 +205,7 @@ fn lower_data_definition_with_argument_origins(
                         })
                     })
                     .transpose()?,
-            })
+            }))
         })
         .transpose()?;
     let type_equations = crate::declarations::generic_data::template_type_equation_offsets(
@@ -246,7 +246,9 @@ fn lower_data_definition_with_argument_origins(
             cleanup_selection: data_definition
                 .cleanup_selection
                 .as_ref()
-                .map(|selection| lower_static_machine_argument(lowerer, syntax_trees, selection))
+                .map(|selection| {
+                    lower_static_machine_argument(lowerer, syntax_trees, selection).map(Box::new)
+                })
                 .transpose()?,
             quotient,
             requires_facts,

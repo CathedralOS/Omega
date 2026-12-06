@@ -219,12 +219,12 @@ fn parse_data_definition<'tokens, 'source>(
                 generic_instance: None,
                 properties,
                 cleanup_selection,
-                quotient: Some(QuotientDefinition {
+                quotient: Some(Box::new(QuotientDefinition {
                     carrier,
                     relation,
                     relation_arguments,
                     equivalence,
-                }),
+                })),
                 requires_facts: HandleSpan::empty(),
                 members: HandleSpan::empty(),
             }),

@@ -13,11 +13,11 @@ pub struct DomainDefinition {
     pub target_type: TypeReference,
     pub index_arguments: HandleSpan<TypeReference>,
     pub is_public: bool,
-    pub cleanup_selection: Option<crate::source_resolved::expression::StaticMachineArgument>,
+    pub cleanup_selection: Option<Box<crate::source_resolved::expression::StaticMachineArgument>>,
     pub alias: Option<DomainAliasDefinition>,
     /// The policy named after `access`. Its `symbol` is the named
     /// implementation the path selects, once selection has run.
-    pub access_policy: Option<crate::source_resolved::expression::StaticMachineArgument>,
+    pub access_policy: Option<Box<crate::source_resolved::expression::StaticMachineArgument>>,
     pub classification: Option<language_core::DomainClassification>,
     pub predicate_presence: language_core::DomainPredicatePresence,
     pub facts: HandleSpan<ProofFact>,

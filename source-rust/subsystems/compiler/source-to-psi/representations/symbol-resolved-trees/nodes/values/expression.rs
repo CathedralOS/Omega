@@ -1374,5 +1374,15 @@ mod layout_size_tests {
             "StaticMachineArgument grew to {} bytes",
             size_of::<StaticMachineArgument>()
         );
+        assert!(
+            size_of::<crate::source_resolved::data::DataDefinition>() <= 464,
+            "DataDefinition grew to {} bytes",
+            size_of::<crate::source_resolved::data::DataDefinition>()
+        );
+        assert!(
+            size_of::<crate::source_resolved::domain::DomainDefinition>() <= 352,
+            "DomainDefinition grew to {} bytes",
+            size_of::<crate::source_resolved::domain::DomainDefinition>()
+        );
     }
 }

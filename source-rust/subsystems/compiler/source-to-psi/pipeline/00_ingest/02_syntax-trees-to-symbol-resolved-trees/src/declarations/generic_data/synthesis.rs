@@ -607,14 +607,14 @@ fn synthesize_instance(
     substitute_copied_type_names(syntax, copied_types, &substitution);
     replace_const_expression_names_from(syntax, fact_expression_watermark, &const_expressions);
     let cleanup_selection = base_info.cleanup_selection.clone().map(|cleanup| {
-        super::substitution::substitute_cleanup_selection(
+        Box::new(super::substitution::substitute_cleanup_selection(
             syntax,
             snapshot,
-            cleanup,
+            *cleanup,
             &substitution,
             selection,
             warnings,
-        )
+        ))
     });
     // A quotient application is the quotient of the carrier applied at the
     // same arguments, by the relation and conformance applied at them.

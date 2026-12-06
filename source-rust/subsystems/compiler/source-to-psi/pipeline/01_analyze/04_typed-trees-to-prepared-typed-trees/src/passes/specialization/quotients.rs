@@ -55,8 +55,8 @@ pub(super) fn close(program: &mut TypedTrees, generated: &mut GeneratedMachines)
             continue;
         }
         let symbol = definition.symbol;
-        if let Ok(quotient) = closed(program, symbol, quotient, generated) {
-            program.tables.data_definitions.get_mut(handle).quotient = Some(quotient);
+        if let Ok(quotient) = closed(program, symbol, *quotient, generated) {
+            program.tables.data_definitions.get_mut(handle).quotient = Some(Box::new(quotient));
         }
     }
 }

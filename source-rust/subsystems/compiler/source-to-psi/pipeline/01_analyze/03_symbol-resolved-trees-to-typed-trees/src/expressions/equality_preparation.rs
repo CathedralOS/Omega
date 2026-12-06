@@ -1305,13 +1305,13 @@ mod tests {
             .tables
             .data_definitions
             .get_mut(program.roots.data_definitions.start())
-            .quotient = Some(crate::source_state::data::QuotientDefinition {
+            .quotient = Some(Box::new(crate::source_state::data::QuotientDefinition {
             carrier,
             relation: Vec::new(),
             relation_symbol: Default::default(),
             relation_arguments: Default::default(),
             equivalence: None,
-        });
+        }));
         let (family, _) = super::prepare_selections(&program).unwrap();
         let mut preparation = super::Preparation {
             program: &mut program,
