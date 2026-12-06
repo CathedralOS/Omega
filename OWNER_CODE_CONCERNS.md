@@ -75,9 +75,3 @@ framework or a list of unimplemented features.
 
 ## Entries
 
-### The static ELF writer can publish an unresolved Windows import
-- Category: A verdict with nothing behind it.
-- Where: [x86-64 foreign calls](source/subsystems/compiler/psi-to-native/emit.omg#L3598) and [static ELF publication](source/subsystems/compiler/psi-to-native/elf64.omg#L182).
-- Saw: The foreign-call emitter records a DLL relocation. The static ELF writer accepts a successful code buffer without checking whether that relocation was handled.
-- Cost: A Linux executable from the earlier command-line reader returned success and produced no arguments. The writer itself still needs a regression that supplies an unresolved relocation and checks publication is refused. [Observed output](https://github.com/CathedralOS/Omega/issues/9341)
-- Reported: 2026-12-05, Codex, while qualifying the native argument reader.

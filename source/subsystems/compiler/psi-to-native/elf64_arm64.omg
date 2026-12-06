@@ -128,7 +128,7 @@ requires out.len <= |emit|::OUT_BUF_CAP terminates? {
 
 public machine emit_elf64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Elf64Arm64Image) -> bool terminates? {
     reset_elf64_arm64(img);
-    transition out.ok && out.len > 0 && out.len <= |emit|::OUT_BUF_CAP && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= |emit|::OUT_BUF_CAP && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
         true -> check_main(out, main_decl_id, img),
         _ -> false
     }
@@ -207,7 +207,7 @@ public machine emit_elf64_arm64_debug(
     img: @mutable Elf64Arm64Image
 ) -> bool terminates? {
     reset_elf64_arm64(img);
-    transition out.ok && out.len > 0 && out.len <= 57344 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= 57344 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
         true -> check_main(out, main_decl_id, ut, lm, src_name, img),
         _ -> false
     }
