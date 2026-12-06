@@ -306,7 +306,7 @@ machine main() {{ let c: Capped = Capped {{ value: 3, cap: 5 }}; _ = read_value(
 
     assert_eq!(
         verdict(&format!("{tagged}machine main() {{ let tagged: Tagged; }}")),
-        "statement zero value of data with an erased field while reading the local binding of \
+        "violation: zero supplies no erased witness while reading the local binding of \
          `build_entry::entry::tagged` while reading the body of `build_entry`"
     );
     assert_eq!(
@@ -387,7 +387,7 @@ machine read(sealed: Sealed) -> u64 { sealed.value }\n";
     // Zeroed storage is not a literal: it still supplies no erased term.
     assert_eq!(
         verdict(&format!("{sealed}machine main() {{ let sealed: Sealed; }}")),
-        "statement zero value of data with an erased field while reading the local binding of \
+        "violation: zero supplies no erased witness while reading the local binding of \
          `build_entry::entry::sealed` while reading the body of `build_entry`"
     );
 }

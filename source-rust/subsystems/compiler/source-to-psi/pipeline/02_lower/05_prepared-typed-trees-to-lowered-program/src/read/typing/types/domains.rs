@@ -454,12 +454,19 @@ impl Program<'_> {
         self.domain_type_bounds(id, domain, declaration, carrier, at)?;
         self.check_domain_carrier_eligibility(id, domain, definition, at)?;
         if definition.alias.is_some() {
-            return unserved("constrained by a domain alias");
+            return Err(foreign_at(
+                id,
+                "unexpanded domain alias in constrained type",
+            ));
         }
-        if !typed.domain_type_parameters(definition).is_empty()
-            || !definition.index_arguments.is_empty()
-        {
-            return unserved("constrained by a generic or indexed domain family");
+        if !typed.domain_type_parameters(definition).is_empty() {
+            return Err(foreign_at(
+                id,
+                "prepared domain theory retains unapplied type parameters",
+            ));
+        }
+        if !definition.index_arguments.is_empty() {
+            return unserved("constrained by an indexed domain family");
         }
         if definition.cleanup_selection.is_some() {
             return unserved("constrained by a domain that selects a cleanup machine");
@@ -1146,5 +1153,138 @@ mod tests {
                 .unwrap_err();
             assert!(err.detail.contains("only a `linear` carrier"), "{err:?}");
         }
+    }
+
+    #[test]
+    fn form_domain_classifies_unexpanded_alias_and_unapplied_theory_as_foreign_identity() {
+        use crate::body::{DomainInstance, ValueType};
+        use crate::source_state::domain::DomainAliasDefinition;
+        use crate::source_symbols::builtin_type_symbols;
+        use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+        use symbols::BuiltinTypeAtom;
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let builtins = builtin_type_symbols();
+        let base = builtins.len();
+        let children = symbols.insert_children(
+            root,
+            builtins.into_iter().chain([
+                (SymbolKind::Domain, SymbolNameRef::Static("Plain")),
+                (SymbolKind::Domain, SymbolNameRef::Static("Alias")),
+                (SymbolKind::Domain, SymbolNameRef::Static("Family")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+            ]),
+        );
+        let plain_sym = children.handle_at(base as u32);
+        let alias_sym = children.handle_at(base as u32 + 1);
+        let family_sym = children.handle_at(base as u32 + 2);
+        let param_sym = children.handle_at(base as u32 + 3);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let u32_atom =
+            BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::unsigned(32));
+        let u32_sym = typed.symbols.builtin_atom_symbol(u32_atom).unwrap();
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_sym,
+            name: "u32".into(),
+        });
+        let plain_id = typed.semantic_domains.intern("Plain");
+        let alias_id = typed.semantic_domains.intern("Alias");
+        let family_id = typed.semantic_domains.intern("Family");
+        let family_params = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: param_sym,
+            name: "T".into(),
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        }]);
+        typed.push_domain_definition(DomainDefinition {
+            symbol: plain_sym,
+            name: "Plain".into(),
+            semantic_id: plain_id,
+            target_type: u32_ref,
+            ..Default::default()
+        });
+        typed.push_domain_definition(DomainDefinition {
+            symbol: alias_sym,
+            name: "Alias".into(),
+            semantic_id: alias_id,
+            target_type: u32_ref,
+            alias: Some(DomainAliasDefinition {
+                constituents: Vec::new(),
+            }),
+            ..Default::default()
+        });
+        let param_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: param_sym,
+            name: "T".into(),
+        });
+        let family_def = DomainDefinition {
+            symbol: family_sym,
+            name: "Family".into(),
+            semantic_id: family_id,
+            target_type: param_ref,
+            type_parameters: family_params,
+            ..Default::default()
+        };
+        typed.push_domain_definition(family_def.clone());
+        let applied_id = typed
+            .retain_domain_application(family_sym, u32_ref, &[])
+            .expect("closed domain application");
+        // Broken Stage 04 handoff: prepared theory still carries unapplied type parameters.
+        typed
+            .applied_domain_applications
+            .set_theory(0, Ok(family_def));
+
+        let machine = MachineId::new(1).expect("1 is nonzero");
+        let at = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let u32_val = ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+        ));
+        let mut program = Program::new(&typed, false);
+
+        // Positive twin: plain non-alias domain forms cleanly.
+        program
+            .declared_domain(
+                machine,
+                DomainInstance {
+                    declaration: plain_sym,
+                    identity: plain_id,
+                },
+                u32_val,
+                at,
+            )
+            .expect("plain domain forms");
+
+        // Unexpanded alias -> ForeignIdentity.
+        let alias_err = program
+            .declared_domain(
+                machine,
+                DomainInstance {
+                    declaration: alias_sym,
+                    identity: alias_id,
+                },
+                u32_val,
+                at,
+            )
+            .unwrap_err();
+        assert_eq!(alias_err.reason, RefusalReason::ForeignIdentity);
+
+        // Prepared theory retaining type parameters -> ForeignIdentity.
+        let unapplied_err = program
+            .declared_domain(
+                machine,
+                DomainInstance {
+                    declaration: family_sym,
+                    identity: applied_id,
+                },
+                u32_val,
+                at,
+            )
+            .unwrap_err();
+        assert_eq!(unapplied_err.reason, RefusalReason::ForeignIdentity);
     }
 }
