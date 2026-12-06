@@ -14,6 +14,19 @@ use crate::Unserved;
 use crate::body::{Expression, ExpressionKind, ValueType};
 use crate::read::Program;
 
+fn identity(id: MachineId, detail: impl Into<String>) -> terminal_check_tables::Refusal {
+    terminal_check_tables::Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(
+            id,
+            terminal_check_tables::Construct::Machine,
+        ),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScalarApplicationSource {
     Layout(terminal_psi::ScalarApplication),
@@ -89,7 +102,6 @@ impl Program<'_> {
     /// Resolves deferred scalar evaluator bodies between full signature reads so
     /// they do not collide with a signature's reserved machine ID.
     pub(crate) fn resolve_scalar_applications(&mut self, id: MachineId) -> Checked<()> {
-        let unserved = |reason| refuse_at(id, Unserved::Declaration(reason));
         while let Some(source) = self
             .scalar_applications
             .sources
@@ -108,7 +120,7 @@ impl Program<'_> {
             self.scalar_applications
                 .declarations
                 .insert(declaration)
-                .map_err(unserved)?;
+                .map_err(|reason| identity(id, reason))?;
         }
         Ok(())
     }
@@ -120,12 +132,14 @@ impl Program<'_> {
         expression: crate::source_state::expression::ExpressionHandle,
         result_type: crate::source_state::types::TypeReferenceHandle,
     ) -> Checked<(semantic_vocabulary::ScalarApplicationId, ScalarType)> {
-        let unserved = |reason| refuse_at(id, Unserved::Declaration(reason));
         let (_, state) = self.declaration(id, entry)?;
         let [crate::source_state::statement::StatementNode::Transition(transition)] =
             self.typed.statement_table.statements(state.statement_nodes)
         else {
-            return Err(unserved("scalar evaluation has no exact value transition"));
+            return Err(identity(
+                id,
+                "scalar evaluation has no exact value transition",
+            ));
         };
         if state.return_type != result_type
             || !self.typed.state_parameters(state).is_empty()
@@ -135,22 +149,87 @@ impl Program<'_> {
                 .transition_target(transition.target)
                 != &crate::source_state::statement::TransitionTargetNode::Value(expression)
         {
-            return Err(unserved(
+            return Err(identity(
+                id,
                 "scalar evaluation differs from its retained computation",
             ));
         }
         let ValueType::Scalar(scalar_type, crate::body::Qualification::NONE) =
             self.value_type(id, result_type)?
         else {
-            return Err(unserved(
-                "scalar evaluation has no unqualified scalar carrier",
+            return Err(refuse_at(
+                id,
+                Unserved::Declaration("scalar evaluation has no unqualified scalar carrier"),
             ));
         };
         let application = self
             .scalar_applications
             .register(ScalarApplicationSource::Evaluation { entry, scalar_type })
-            .map_err(unserved)?;
+            .map_err(|reason| identity(id, reason))?;
         Ok((application, scalar_type))
+    }
+
+    /// Verifies that a constant's retained initializer entry still names the
+    /// exact zero-parameter value-transition machine stage 03 generated for it.
+    fn verified_constant_entry(
+        &self,
+        id: MachineId,
+        constant: &ConstDeclaration,
+    ) -> Checked<symbols::SymbolHandle> {
+        if !self
+            .typed
+            .tables
+            .machines
+            .is_valid(constant.evaluation_entry)
+        {
+            return Err(identity(id, "constant lost its retained initializer entry"));
+        }
+        let retained = self.typed.tables.machines.get(constant.evaluation_entry);
+        if !self
+            .typed
+            .symbols
+            .symbols()
+            .nodes()
+            .is_valid(retained.symbol)
+            || self.typed.symbols.get(retained.symbol).generated_from != constant.symbol
+        {
+            return Err(identity(
+                id,
+                "constant initializer belongs to another declaration",
+            ));
+        }
+        let actual = self
+            .typed
+            .machine_by_symbol(retained.symbol)
+            .filter(|actual| *actual == retained)
+            .ok_or_else(|| identity(id, "constant initializer is not its actual source machine"))?;
+        let Some([state]) = self.typed.machine_states(actual).as_array() else {
+            return Err(identity(id, "constant initializer has no unique entry"));
+        };
+        let [crate::source_state::statement::StatementNode::Transition(transition)] =
+            self.typed.statement_table.statements(state.statement_nodes)
+        else {
+            return Err(identity(
+                id,
+                "constant initializer has no exact value transition",
+            ));
+        };
+        if state.return_type != constant.declared_type
+            || !self.typed.state_parameters(state).is_empty()
+            || self
+                .typed
+                .statement_table
+                .transition_target(transition.target)
+                != &crate::source_state::statement::TransitionTargetNode::Value(
+                    constant.evaluation_expression,
+                )
+        {
+            return Err(identity(
+                id,
+                "constant initializer differs from its retained computation",
+            ));
+        }
+        Ok(actual.symbol)
     }
 
     pub(in crate::read) fn deferred_scalar_constant(
@@ -158,30 +237,7 @@ impl Program<'_> {
         id: MachineId,
         constant: &ConstDeclaration,
     ) -> Checked<(semantic_vocabulary::ScalarApplicationId, ScalarType)> {
-        let unserved = |reason| refuse_at(id, Unserved::Declaration(reason));
-        if !self
-            .typed
-            .tables
-            .machines
-            .is_valid(constant.evaluation_entry)
-        {
-            return Err(unserved(
-                "target constant has no exact retained initializer",
-            ));
-        }
-        let entry = self
-            .typed
-            .tables
-            .machines
-            .get(constant.evaluation_entry)
-            .symbol;
-        if !self.typed.symbols.symbols().nodes().is_valid(entry)
-            || self.typed.symbols.get(entry).generated_from != constant.symbol
-        {
-            return Err(unserved(
-                "target constant initializer belongs to another declaration",
-            ));
-        }
+        let entry = self.verified_constant_entry(id, constant)?;
         self.scalar_evaluation(
             id,
             entry,
@@ -195,14 +251,17 @@ impl Program<'_> {
         id: MachineId,
         constant: &ConstDeclaration,
     ) -> Checked<()> {
-        let unserved = |what| refuse_at(id, Unserved::Declaration(what));
+        let source = crate::SourceOrigin::of(constant.initializer_source_span);
         if let Some((selected, value)) = self
             .typed
             .named_record_constant_value(constant)
-            .map_err(|reason| crate::read::unavailable(id, reason))?
+            .map_err(|reason| crate::reject(id, source, reason))?
         {
-            if constant.evaluation_entry.is_valid()
-                || constant.evaluation_expression.is_valid()
+            debug_assert!(
+                !constant.evaluation_entry.is_valid(),
+                "named_record_constant_value excludes constants with an evaluation entry"
+            );
+            if constant.evaluation_expression.is_valid()
                 || constant.pending_target_observation
                 || constant.materialized_initializer != constant.authored_initializer
                 || constant
@@ -211,7 +270,8 @@ impl Program<'_> {
                     .and_then(numeric_literals::EvaluatedConstant::encoding)
                     != Some(value.encoding.as_str())
             {
-                return Err(unserved(
+                return Err(identity(
+                    id,
                     "constant operation record differs from its selected fields",
                 ));
             }
@@ -219,11 +279,11 @@ impl Program<'_> {
                 crate::source_state::trait_definition::StaticRecordTarget::Implementation(
                     implementation,
                 ) => {
-                    if !self.conformance_declaration(id, implementation)? {
-                        return Err(unserved(
-                            "constant operation record has no checked implementation",
-                        ));
-                    }
+                    let checked = self.conformance_declaration(id, implementation)?;
+                    debug_assert!(
+                        checked,
+                        "named_record_constant_value verified conformance declaration"
+                    );
                 }
                 crate::source_state::trait_definition::StaticRecordTarget::BoundarySlotView {
                     slot,
@@ -233,106 +293,62 @@ impl Program<'_> {
                         .typed
                         .trait_definition_by_symbol(slot)
                         .filter(|declaration| declaration.is_boundary)
-                        .ok_or_else(|| {
-                            unserved("constant boundary-slot view lost its boundary declaration")
-                        })?;
+                        .expect("named_record_constant_value verified boundary trait declaration");
                     self.claim_boundary_trait(id, declaration)?;
                 }
             }
             return Ok(());
         }
         let carrier = self.value_type(id, constant.declared_type)?;
+        if matches!(carrier, ValueType::Rigid(_)) {
+            return Err(crate::reject(
+                id,
+                source,
+                "a constant must have a closed copyable type, not an open type parameter",
+            ));
+        }
         if self.typed.stored_value_multiplicity(constant.declared_type)
             != language_core::Multiplicity::Unrestricted
         {
             return Err(crate::reject(
                 id,
-                crate::SourceOrigin::of(constant.initializer_source_span),
+                source,
                 "a constant's type must permit copying",
             ));
-        }
-        if matches!(carrier, ValueType::Rigid(_)) {
-            return Err(unserved("constant requires its pure snapshot materializer"));
         }
         if constant.pending_target_observation && constant.evaluated_value.is_none() {
             self.deferred_scalar_constant(id, constant)?;
             return Ok(());
         }
         if let Ok(Some(bound)) = self.typed.named_bound_callable_selection(constant.symbol) {
-            self.machine_value(
-                id,
-                &bound,
-                crate::SourceOrigin::of(constant.initializer_source_span),
-            )?;
+            self.machine_value(id, &bound, source)?;
             return Ok(());
         }
-        let value = constant
-            .evaluated_value
-            .as_ref()
-            .and_then(numeric_literals::EvaluatedConstant::encoding)
-            .and_then(decode_declaration_value)
-            .ok_or_else(|| unserved("constant has no evaluated canonical value"))?;
+        let value = match constant.evaluated_value.as_ref() {
+            Some(numeric_literals::EvaluatedConstant::UndeterminedNaN(_)) => {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Declaration("constant with undetermined NaN payload"),
+                ));
+            }
+            Some(numeric_literals::EvaluatedConstant::Encoded(encoding)) => {
+                decode_declaration_value(encoding)
+                    .ok_or_else(|| identity(id, "constant has no evaluated canonical value"))?
+            }
+            None => return Err(identity(id, "constant has no evaluated canonical value")),
+        };
         if !self
             .typed
             .expression_table
             .expression_is_valid(constant.materialized_initializer)
         {
-            return Err(unserved("constant has no materialized initializer"));
+            return Err(identity(id, "constant has no materialized initializer"));
         }
         let initializer = if constant.evaluation_entry.is_valid() {
-            if !self
-                .typed
-                .tables
-                .machines
-                .is_valid(constant.evaluation_entry)
-            {
-                return Err(unserved("constant lost its retained initializer entry"));
-            }
-            let retained = self.typed.tables.machines.get(constant.evaluation_entry);
-            if !self
-                .typed
-                .symbols
-                .symbols()
-                .nodes()
-                .is_valid(retained.symbol)
-                || self.typed.symbols.get(retained.symbol).generated_from != constant.symbol
-            {
-                return Err(unserved(
-                    "constant initializer belongs to another declaration",
-                ));
-            }
-            let actual = self
-                .typed
-                .machine_by_symbol(retained.symbol)
-                .filter(|actual| *actual == retained)
-                .ok_or_else(|| unserved("constant initializer is not its actual source machine"))?;
-            let Some([state]) = self.typed.machine_states(actual).as_array() else {
-                return Err(unserved("constant initializer has no unique entry"));
-            };
-            let [crate::source_state::statement::StatementNode::Transition(transition)] =
-                self.typed.statement_table.statements(state.statement_nodes)
-            else {
-                return Err(unserved(
-                    "constant initializer has no exact value transition",
-                ));
-            };
-            if state.return_type != constant.declared_type
-                || !self.typed.state_parameters(state).is_empty()
-                || self
-                    .typed
-                    .statement_table
-                    .transition_target(transition.target)
-                    != &crate::source_state::statement::TransitionTargetNode::Value(
-                        constant.evaluation_expression,
-                    )
-            {
-                return Err(unserved(
-                    "constant initializer differs from its retained computation",
-                ));
-            }
+            let entry = self.verified_constant_entry(id, constant)?;
             // Root the initializer machine even when reached from a dependency
             // so construction proof checks run inside a real machine body.
-            Some(self.machine(actual.symbol)?)
+            Some(self.machine(entry)?)
         } else {
             None
         };
@@ -349,7 +365,8 @@ impl Program<'_> {
                     &value,
                 ))
         {
-            return Err(unserved(
+            return Err(identity(
+                id,
                 "constant encoding and materialized carrier differ",
             ));
         }
@@ -552,11 +569,9 @@ impl Program<'_> {
             && !declaration.requires_facts.is_empty()
             && initializer.is_none()
         {
-            return Err(refuse_at(
+            return Err(identity(
                 id,
-                Unserved::Declaration(
-                    "constant of data with requires needs its default-domain proof",
-                ),
+                "constant of data with requires needs its default-domain proof",
             ));
         }
         let declared_fields = if let Some((position, name)) = case {
@@ -614,5 +629,358 @@ fn selects_callable(value: &DecodedCanonicalConstValue) -> bool {
         DecodedCanonicalConstValue::Integer { .. }
         | DecodedCanonicalConstValue::Boolean(_)
         | DecodedCanonicalConstValue::Float { .. } => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
+    use crate::source_state::machine::Machine;
+    use crate::source_state::name::Identifier;
+    use crate::source_state::state::State;
+    use crate::source_state::statement::{StatementNode, TableTransition, TransitionTargetNode};
+    use crate::source_state::types::{TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode};
+    use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+    use arena::Handle;
+    use numeric_literals::EvaluatedConstant;
+    use symbols::{BuiltinTypeAtom, SymbolHandle, SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    fn diag_id() -> MachineId {
+        MachineId::new(1).unwrap()
+    }
+
+    fn base_trees() -> (TypedTrees, SymbolHandle, TypeReferenceHandle) {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let decls = builder.insert_children(
+            root,
+            builtin_type_symbols()
+                .into_iter()
+                .chain([(SymbolKind::Const, SymbolNameRef::Static("ANSWER"))]),
+        );
+        let const_symbol = decls.handle_at(symbols::BUILTIN_TYPE_COUNT as u32);
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let bool_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Bool)
+            .expect("bool builtin");
+        let bool_type = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: bool_symbol,
+            name: Identifier::generated("bool"),
+        });
+        (typed, const_symbol, bool_type)
+    }
+
+    fn bool_encoding(value: bool) -> EvaluatedConstant {
+        let identity =
+            application_identity::const_value::CanonicalConstIdentity::from_declaration_value(
+                &DecodedCanonicalConstValue::Boolean(value),
+            )
+            .expect("canonical bool encoding");
+        EvaluatedConstant::Encoded(identity.encoding)
+    }
+
+    fn attach_entry(
+        typed: &mut TypedTrees,
+        owner: SymbolHandle,
+        return_type: TypeReferenceHandle,
+        value: ExpressionHandle,
+    ) -> Handle<Machine> {
+        let machine_symbol = typed.symbols.insert_generated_root_from(
+            owner,
+            SymbolKind::Machine,
+            "@constant-initializer<ANSWER>",
+        );
+        let state_symbol = typed
+            .symbols
+            .insert_generated_children(
+                machine_symbol,
+                [(SymbolKind::State, "@constant-initializer<ANSWER>")],
+            )
+            .start();
+        let mut machine = Machine {
+            symbol: machine_symbol,
+            name: Identifier::generated("@constant-initializer<ANSWER>"),
+            ..Default::default()
+        };
+        let mut state = State {
+            symbol: state_symbol,
+            name: machine.name.clone(),
+            return_type,
+            ..Default::default()
+        };
+        let target = typed
+            .statement_table
+            .insert_transition_target(TransitionTargetNode::Value(value));
+        typed.statement_table.push_statement(
+            &mut state.statement_nodes,
+            StatementNode::Transition(TableTransition {
+                target,
+                ..Default::default()
+            }),
+        );
+        typed.push_machine_state(&mut machine, state);
+        typed
+            .tables
+            .machines
+            .append_to_span(&mut typed.roots.machines, machine)
+    }
+
+    #[test]
+    fn subject_constant_accepts_consistent_boolean_and_reports_corrupt_handoff_as_foreign_identity()
+    {
+        let (mut typed, const_symbol, bool_type) = base_trees();
+        let true_expr = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let false_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Boolean(false));
+        let valid = ConstDeclaration {
+            symbol: const_symbol,
+            declared_type: bool_type,
+            evaluated_value: Some(bool_encoding(true)),
+            materialized_initializer: true_expr,
+            ..Default::default()
+        };
+
+        // Positive: matching encoding and materialized expression passes cleanly.
+        {
+            let mut program = Program::new(&typed, false);
+            assert!(program.subject_constant(diag_id(), &valid).is_ok());
+        }
+
+        // Negative twins: broken producer handoffs report ForeignIdentity, not Unsupported.
+        for (label, tampered, expected_detail) in [
+            (
+                "missing evaluated value",
+                ConstDeclaration {
+                    evaluated_value: None,
+                    ..valid.clone()
+                },
+                "constant has no evaluated canonical value",
+            ),
+            (
+                "malformed canonical encoding",
+                ConstDeclaration {
+                    evaluated_value: Some(EvaluatedConstant::Encoded("corrupt".to_owned())),
+                    ..valid.clone()
+                },
+                "constant has no evaluated canonical value",
+            ),
+            (
+                "missing materialized initializer",
+                ConstDeclaration {
+                    materialized_initializer: ExpressionHandle::invalid(),
+                    ..valid.clone()
+                },
+                "constant has no materialized initializer",
+            ),
+            (
+                "contradicting encoding and initializer",
+                ConstDeclaration {
+                    materialized_initializer: false_expr,
+                    ..valid.clone()
+                },
+                "constant encoding and materialized carrier differ",
+            ),
+            (
+                "stale evaluation entry handle",
+                ConstDeclaration {
+                    evaluation_entry: Handle::from_arena_index(99),
+                    ..valid.clone()
+                },
+                "constant lost its retained initializer entry",
+            ),
+        ] {
+            let mut program = Program::new(&typed, false);
+            let refusal = program.subject_constant(diag_id(), &tampered).unwrap_err();
+            assert_eq!(refusal.reason, RefusalReason::ForeignIdentity, "{label}");
+            assert_eq!(refusal.detail, expected_detail, "{label}");
+        }
+
+        // Tampered evaluation entry whose transition target diverges from evaluation_expression.
+        let entry = attach_entry(&mut typed, const_symbol, bool_type, true_expr);
+        let mismatched_entry = ConstDeclaration {
+            evaluation_entry: entry,
+            evaluation_expression: false_expr,
+            ..valid
+        };
+        let mut program = Program::new(&typed, false);
+        let refusal = program
+            .subject_constant(diag_id(), &mismatched_entry)
+            .unwrap_err();
+        assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            refusal.detail,
+            "constant initializer differs from its retained computation"
+        );
+    }
+
+    #[test]
+    fn subject_constant_rejects_rigid_type_parameter_and_keeps_undetermined_nan_unsupported() {
+        let (mut typed, const_symbol, bool_type) = base_trees();
+        let f64_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::F64)
+            .expect("f64 builtin");
+        let f64_type = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: f64_symbol,
+            name: Identifier::generated("f64"),
+        });
+        let nan_expr = typed
+            .expression_table
+            .insert(ExpressionNode::UndeterminedNaN(FloatFormat::F64));
+        let nan_const = ConstDeclaration {
+            symbol: const_symbol,
+            declared_type: f64_type,
+            evaluated_value: Some(EvaluatedConstant::UndeterminedNaN(FloatFormat::F64)),
+            materialized_initializer: nan_expr,
+            ..Default::default()
+        };
+        {
+            let mut program = Program::new(&typed, false);
+            let refusal = program.subject_constant(diag_id(), &nan_const).unwrap_err();
+            assert_eq!(refusal.reason, RefusalReason::Unsupported);
+            assert_eq!(
+                refusal.detail,
+                "declaration constant with undetermined NaN payload"
+            );
+        }
+
+        // Open type parameter as a constant carrier is a language Violation at the initializer span.
+        let type_param =
+            typed
+                .symbols
+                .insert_generated_root_from(const_symbol, SymbolKind::TypeParameter, "T");
+        let rigid_type = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: type_param,
+            name: Identifier::generated("T"),
+        });
+        let span =
+            source_text::SourceSpan::new(source_text::SourceId(0), source_text::Span::new(12, 24));
+        let rigid_const = ConstDeclaration {
+            symbol: const_symbol,
+            declared_type: rigid_type,
+            initializer_source_span: span,
+            ..Default::default()
+        };
+        let mut program = Program::new(&typed, false);
+        program.reading_schema = true;
+        program.scope.push((
+            type_param,
+            ValueType::Rigid(terminal_check_tables::values::RigidType(1)),
+        ));
+        let refusal = program
+            .subject_constant(diag_id(), &rigid_const)
+            .unwrap_err();
+        assert_eq!(refusal.reason, RefusalReason::Violation);
+        assert_eq!(refusal.source_span, Some(span));
+        assert_eq!(
+            refusal.detail,
+            "a constant must have a closed copyable type, not an open type parameter"
+        );
+        let _ = bool_type;
+    }
+
+    #[test]
+    fn deferred_scalar_constant_registers_plain_scalar_and_distinguishes_corrupt_vs_qualified() {
+        let (mut typed, const_symbol, bool_type) = base_trees();
+        let u64_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::U64)
+            .expect("u64 builtin");
+        let u64_type = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u64_symbol,
+            name: Identifier::generated("u64"),
+        });
+        let constraints =
+            typed
+                .type_reference_table
+                .insert_constraints([TypeConstraintNode::ArithmeticDomain(
+                    numerics::arithmetic::ArithmeticDomain::Wrapping,
+                )]);
+        let wrapping_u64 = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Constrained {
+                base_type: u64_type,
+                constraints,
+            });
+        let expr = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let plain_entry = attach_entry(&mut typed, const_symbol, bool_type, expr);
+        let valid_deferred = ConstDeclaration {
+            symbol: const_symbol,
+            declared_type: bool_type,
+            pending_target_observation: true,
+            evaluated_value: None,
+            evaluation_entry: plain_entry,
+            evaluation_expression: expr,
+            ..Default::default()
+        };
+
+        // Positive: plain deferred scalar constant registers and resolves cleanly.
+        {
+            let mut program = Program::new(&typed, false);
+            let (app_id, scalar_type) = program
+                .deferred_scalar_constant(diag_id(), &valid_deferred)
+                .unwrap();
+            assert_eq!(scalar_type, ScalarType::Boolean);
+            assert_eq!(
+                program.scalar_applications.scalar_type(app_id),
+                Some(ScalarType::Boolean)
+            );
+            program.resolve_scalar_applications(diag_id()).unwrap();
+            assert_eq!(
+                program
+                    .scalar_applications
+                    .published()
+                    .unwrap()
+                    .declarations()
+                    .len(),
+                1
+            );
+        }
+
+        // Negative: deferred constant with invalid evaluation entry is ForeignIdentity.
+        {
+            let broken = ConstDeclaration {
+                evaluation_entry: Handle::invalid(),
+                ..valid_deferred
+            };
+            let mut program = Program::new(&typed, false);
+            let refusal = program
+                .deferred_scalar_constant(diag_id(), &broken)
+                .unwrap_err();
+            assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
+            assert_eq!(
+                refusal.detail,
+                "constant lost its retained initializer entry"
+            );
+        }
+
+        // Honest Unsupported: qualified deferred scalar constant is not yet supported in Psi.
+        let qualified_entry = attach_entry(&mut typed, const_symbol, wrapping_u64, expr);
+        let qualified_deferred = ConstDeclaration {
+            symbol: const_symbol,
+            declared_type: wrapping_u64,
+            pending_target_observation: true,
+            evaluated_value: None,
+            evaluation_entry: qualified_entry,
+            evaluation_expression: expr,
+            ..Default::default()
+        };
+        let mut program = Program::new(&typed, false);
+        let refusal = program
+            .deferred_scalar_constant(diag_id(), &qualified_deferred)
+            .unwrap_err();
+        assert_eq!(refusal.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            refusal.detail,
+            "declaration scalar evaluation has no unqualified scalar carrier"
+        );
     }
 }
