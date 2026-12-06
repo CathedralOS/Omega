@@ -569,10 +569,9 @@ pub(crate) fn declare<'a, 'b>(
     } in homes
     {
         let Some(home) = identity else {
-            return Err(refuse(
+            return Err(foreign_identity(
                 entry,
-                Construct::Machine,
-                Unserved::Spelling("scalar home without a type identity"),
+                "scalar home without a type identity",
             ));
         };
         let scalar_type = value_type

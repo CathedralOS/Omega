@@ -74,11 +74,7 @@ pub(crate) fn publish_access_plans(
             Ok(sources) => sources,
             Err(_) if identities.is_invocation_scoped() => Vec::new(),
             Err(_) => {
-                return Err(refuse(
-                    diagnostic,
-                    Construct::Machine,
-                    Unserved::Declaration("access rules lost their source identity"),
-                ));
+                return Err(foreign("access rules lost their source identity"));
             }
         };
         let domains = source
@@ -538,16 +534,10 @@ impl Qualifications {
             // Invocation-local identities do not need portable source hashes.
             Err(_) if result.identities.is_invocation_scoped() => Vec::new(),
             Err(detail) => {
-                return Err(terminal_check_tables::Refusal {
-                    reason: terminal_check_tables::RefusalReason::Unsupported,
-                    site: terminal_check_tables::RefusalSite::Machine(
-                        diagnostic,
-                        Construct::Machine,
-                    ),
-                    source_span: None,
-                    detail: format!("scalar domain source identity: {detail}"),
-                    obligation: None,
-                });
+                return Err(identity(
+                    diagnostic,
+                    format!("scalar domain source identity: {detail}"),
+                ));
             }
         };
         let foreign = |detail| identity(diagnostic, detail);
@@ -1469,6 +1459,86 @@ mod tests {
         assert_eq!(
             policy_on_bool.detail,
             "arithmetic policy on a noninteger carrier"
+        );
+    }
+
+    #[test]
+    fn malformed_toolchain_source_identities_refuse_as_foreign_identity() {
+        use crate::source_inputs::SourceMap;
+        use crate::source_symbols::SymbolTableBuilder;
+        use source_admission::SourceOrigin;
+        use std::path::PathBuf;
+        use std::sync::Arc;
+        use symbols::{SymbolKind, SymbolNameRef};
+
+        let build_typed = |outside_root: bool| {
+            let root = PathBuf::from("toolchain/library");
+            let mut sources = SourceMap::default();
+            sources.add_with_metadata(
+                if outside_root {
+                    PathBuf::from("another-package/provider.omg")
+                } else {
+                    root.join("provider.omg")
+                },
+                "provider bytes".into(),
+                root,
+                None,
+                SourceOrigin::Toolchain,
+            );
+            let mut symbols = SymbolTableBuilder::with_sources(Some(Arc::new(sources)));
+            symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+            crate::source_state::TypedTrees {
+                symbols: symbols.finish(),
+                ..Default::default()
+            }
+        };
+
+        let machine = MachineId::new(1).unwrap();
+
+        // Positive control: valid toolchain source custody succeeds in both passes.
+        let valid_typed = build_typed(false);
+        let valid_program = crate::read::Program::new(&valid_typed, false);
+        assert!(
+            Qualifications::declare(
+                machine,
+                Some(&valid_program),
+                TerminalIdentityTable::default(),
+                StructuralDomains::default(),
+                &[],
+            )
+            .is_ok()
+        );
+        let mut valid_module = terminal_psi::TerminalModule::declarations();
+        assert!(publish_access_plans(machine, &valid_program, &mut valid_module).is_ok());
+
+        // Negative: malformed toolchain source custody refuses as ForeignIdentity in portable mode.
+        let bad_typed = build_typed(true);
+        let bad_program = crate::read::Program::new(&bad_typed, false);
+        let scalar_refusal = Qualifications::declare(
+            machine,
+            Some(&bad_program),
+            TerminalIdentityTable::default(),
+            StructuralDomains::default(),
+            &[],
+        )
+        .err()
+        .expect("malformed toolchain source must refuse in Qualifications::declare");
+        assert_eq!(scalar_refusal.reason, RefusalReason::ForeignIdentity);
+        assert!(
+            scalar_refusal
+                .detail
+                .starts_with("scalar domain source identity: "),
+            "{}",
+            scalar_refusal.detail
+        );
+
+        let mut bad_module = terminal_psi::TerminalModule::declarations();
+        let access_refusal = publish_access_plans(machine, &bad_program, &mut bad_module)
+            .expect_err("malformed toolchain source must refuse in publish_access_plans");
+        assert_eq!(access_refusal.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            access_refusal.detail,
+            "access rules lost their source identity"
         );
     }
 }
