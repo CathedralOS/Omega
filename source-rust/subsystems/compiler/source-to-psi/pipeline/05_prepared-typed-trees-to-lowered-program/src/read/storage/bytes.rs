@@ -340,16 +340,16 @@ impl Program<'_> {
         let count = ScalarType::Integer(count_int);
         let Some(ValueType::Scalar(ScalarType::Integer(integer), qualification)) = operand.result
         else {
-            return Err(refuse_at(machine, Unserved::Typing(detail)));
+            return Err(crate::reject(machine, operand.source, detail));
         };
         if !qualification.is_none() || integer.carrier() != IntegerCarrier::Fixed {
-            return Err(refuse_at(machine, Unserved::Typing(detail)));
+            return Err(crate::reject(machine, operand.source, detail));
         }
         if integer == count_int {
             return Ok(operand);
         }
         if !integer.can_widen_to(count_int) && !integer.can_exact_cast_to(count_int) {
-            return Err(refuse_at(machine, Unserved::Typing(detail)));
+            return Err(crate::reject(machine, operand.source, detail));
         }
         let source = operand.source;
         Ok(Expression {
@@ -1630,6 +1630,67 @@ mod tests {
                 .unwrap_err()
                 .reason,
             ForeignIdentity
+        );
+    }
+
+    #[test]
+    fn exact_collection_count_widens_fixed_integers_and_rejects_invalid_carriers() {
+        use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+        use terminal_check_tables::RefusalReason::Violation;
+
+        let typed = TypedTrees::default();
+        let program = Program::new(&typed, false);
+        let machine = MachineId::new(1).expect("1 is nonzero");
+        let origin = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+
+        let narrow = Expression {
+            call_context: None,
+            kind: ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(3)),
+            result: Some(ValueType::plain(ScalarType::Integer(u8_type))),
+            source: origin,
+        };
+        let widened = program
+            .exact_collection_count(machine, narrow, "noninteger index")
+            .expect("u8 must cast to u64");
+        assert_eq!(
+            widened.result,
+            Some(ValueType::plain(ScalarType::Integer(u64_type)))
+        );
+
+        let boolean = Expression {
+            call_context: None,
+            kind: ExpressionKind::Boolean(true),
+            result: Some(ValueType::plain(ScalarType::Boolean)),
+            source: origin,
+        };
+        assert_eq!(
+            program
+                .exact_collection_count(machine, boolean, "noninteger index")
+                .expect_err("bool count must reject")
+                .reason,
+            Violation
+        );
+
+        let wrapped = Expression {
+            call_context: None,
+            kind: ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(3)),
+            result: Some(ValueType::Scalar(
+                ScalarType::Integer(u64_type),
+                Qualification {
+                    policy: Some(crate::body::Policy::Wrapping),
+                    domains: crate::body::DomainSet::EMPTY,
+                },
+            )),
+            source: origin,
+        };
+        assert_eq!(
+            program
+                .exact_collection_count(machine, wrapped, "qualified index")
+                .expect_err("policy-qualified count must reject")
+                .reason,
+            Violation
         );
     }
 }
