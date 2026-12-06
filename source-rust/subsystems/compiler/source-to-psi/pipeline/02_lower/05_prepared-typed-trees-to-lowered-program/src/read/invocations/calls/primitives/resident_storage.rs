@@ -45,9 +45,16 @@ impl Program<'_> {
             invocation.selection,
             invocation.binding,
         )?;
-        if invocation.unsupported {
-            return Err(unavailable(
-                "resident placement requires a direct source call to its sealed declaration",
+        if invocation.has_evidence_arguments {
+            return Err(crate::reject(
+                id,
+                source,
+                "resident placement does not accept evidence arguments",
+            ));
+        }
+        if invocation.conflicting_metadata {
+            return Err(foreign(
+                "resident placement carries conflicting call metadata",
             ));
         }
         if invocation.runtime_receiver {

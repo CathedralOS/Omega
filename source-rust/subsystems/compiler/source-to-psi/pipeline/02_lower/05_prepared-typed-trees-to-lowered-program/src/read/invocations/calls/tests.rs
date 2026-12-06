@@ -547,3 +547,137 @@ fn loan_rule_violations_and_interrupt_handoff_faults_are_classified() {
         "{expr_err:?}"
     );
 }
+
+#[test]
+fn call_statements_and_expressions_classify_retired_fields_and_runtime_receivers() {
+    use crate::source_state::expression::{ExpressionNode, TableCallExpression};
+    use crate::source_state::machine::Machine;
+    use crate::source_state::state::State;
+    use crate::source_state::statement::{ReflectedFieldCallOrigin, TableCall};
+    use crate::source_state::types::TypeReferenceHandle;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::SymbolNameRef;
+    use terminal_check_tables::RefusalReason;
+
+    let mut builder = SymbolTableBuilder::default();
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let decls = builder.insert_children(
+        root,
+        [
+            (SymbolKind::Machine, SymbolNameRef::Static("callee")),
+            (SymbolKind::Local, SymbolNameRef::Static("receiver")),
+        ],
+    );
+    let callee = decls.handle_at(0);
+    let receiver_sym = decls.handle_at(1);
+    let callee_state = builder
+        .insert_children(
+            callee,
+            [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+        )
+        .handle_at(0);
+    let mut typed = crate::source_state::TypedTrees {
+        symbols: builder.finish(),
+        ..Default::default()
+    };
+    let callee_states = typed.machine_states.insert_many([State {
+        symbol: callee_state,
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: callee,
+        states: callee_states,
+        ..Default::default()
+    });
+    let receiver_expr = typed.expression_table.insert(ExpressionNode::Name(
+        crate::source_state::expression::TableNamePath {
+            symbol: receiver_sym,
+            ..Default::default()
+        },
+    ));
+
+    let id = MachineId::new(1).unwrap();
+    let source = SourceOrigin::Unpositioned(Unpositioned::SpanAbsent);
+
+    // Retired reflected_field_origin on a call statement -> ForeignIdentity.
+    let reflected_stmt = TableCall {
+        target_symbol: callee,
+        reflected_field_origin: Some(Box::new(ReflectedFieldCallOrigin {
+            query: Default::default(),
+            callback: StaticMachineArgument::default(),
+        })),
+        ..Default::default()
+    };
+    let mut program = Program::new(&typed, false);
+    program.symbols = arena::IdTable::from_rows([(id, callee)]).expect("dense symbols");
+    let reflected_err = program
+        .read_call_statement(id, &[], &reflected_stmt, source)
+        .unwrap_err();
+    assert_eq!(reflected_err.reason, RefusalReason::ForeignIdentity);
+    assert!(
+        reflected_err
+            .detail
+            .contains("retired reflected field origin"),
+        "{reflected_err:?}"
+    );
+
+    // Unqualified runtime receiver on a call statement -> Violation.
+    let receiver_stmt = TableCall {
+        target_symbol: callee,
+        receiver_root_symbol: receiver_sym,
+        receiver_symbol: receiver_sym,
+        ..Default::default()
+    };
+    let stmt_receiver_err = program
+        .read_call_statement(id, &[], &receiver_stmt, source)
+        .unwrap_err();
+    assert_eq!(stmt_receiver_err.reason, RefusalReason::Violation);
+    assert!(
+        stmt_receiver_err
+            .detail
+            .contains("receiver expressions are not supported"),
+        "{stmt_receiver_err:?}"
+    );
+
+    // Retired exact_coercion_target on a call expression -> ForeignIdentity.
+    let coercion_expr = TableCallExpression {
+        target_symbol: callee,
+        exact_coercion_target: TypeReferenceHandle::from_parts(1, 1),
+        ..Default::default()
+    };
+    let coercion_handle = typed
+        .expression_table
+        .insert(ExpressionNode::Call(Box::new(coercion_expr.clone())));
+    let receiver_call_expr = TableCallExpression {
+        target_symbol: callee,
+        receiver: receiver_expr,
+        ..Default::default()
+    };
+    let receiver_call_handle = typed
+        .expression_table
+        .insert(ExpressionNode::Call(Box::new(receiver_call_expr.clone())));
+    let mut program = Program::new(&typed, false);
+    program.symbols = arena::IdTable::from_rows([(id, callee)]).expect("dense symbols");
+    let coercion_err = program
+        .read_call_expression(id, &[], &coercion_expr, coercion_handle, source)
+        .unwrap_err();
+    assert_eq!(coercion_err.reason, RefusalReason::ForeignIdentity);
+    assert!(
+        coercion_err
+            .detail
+            .contains("retired exact coercion target"),
+        "{coercion_err:?}"
+    );
+
+    // Unqualified runtime receiver on a call expression -> Violation.
+    let expr_receiver_err = program
+        .read_call_expression(id, &[], &receiver_call_expr, receiver_call_handle, source)
+        .unwrap_err();
+    assert_eq!(expr_receiver_err.reason, RefusalReason::Violation);
+    assert!(
+        expr_receiver_err
+            .detail
+            .contains("receiver expressions are not supported"),
+        "{expr_receiver_err:?}"
+    );
+}

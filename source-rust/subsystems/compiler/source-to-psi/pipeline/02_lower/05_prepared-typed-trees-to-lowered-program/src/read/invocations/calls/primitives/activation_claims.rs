@@ -30,10 +30,16 @@ impl Program<'_> {
             return Ok(None);
         };
         let foreign = |reason| identity(id, reason);
-        if call.unsupported {
-            return Err(refuse_at(
+        if call.has_evidence_arguments {
+            return Err(crate::reject(
                 id,
-                Unserved::Call("activation claim operation has unsupported call operands"),
+                source,
+                "activation claim operation does not accept evidence arguments",
+            ));
+        }
+        if call.conflicting_metadata {
+            return Err(foreign(
+                "activation claim operation carries conflicting call metadata",
             ));
         }
         // `Activation::try_claim` and `ActivationClaim::bytes` name their
