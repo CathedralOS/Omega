@@ -302,31 +302,88 @@ fn forbidden_frontend(start: &str, dependency: &str) -> bool {
 
 /// A module included from the driver need not be a Cargo package. Check the
 /// physical directories as well as Cargo metadata to catch both kinds of additions.
+/// Supports both flat (`pipeline/<NN_stage>`) and two-level
+/// (`pipeline/<NN_phase>/<NN_stage>`) stage layouts, rejecting stray entries at
+/// either level.
+fn check_pipeline_layout(
+    root: &Path,
+    pipeline: &str,
+    stages: &[&str],
+) -> Result<Vec<String>, String> {
+    let mut errors = Vec::new();
+    let mut expected_children: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    expected_children.insert(pipeline.to_string(), BTreeSet::new());
+    let prefix = format!("{pipeline}/");
+    for &stage in stages {
+        let Some(rel) = stage.strip_prefix(&prefix) else {
+            errors.push(format!("{stage}: stage path does not sit under {pipeline}"));
+            continue;
+        };
+        let parts: Vec<&str> = rel.split('/').collect();
+        match parts.as_slice() {
+            [stage_dir] => {
+                expected_children
+                    .entry(pipeline.to_string())
+                    .or_default()
+                    .insert(format!("{pipeline}/{stage_dir}"));
+            }
+            [phase_dir, stage_dir] => {
+                let phase_path = format!("{pipeline}/{phase_dir}");
+                expected_children
+                    .entry(pipeline.to_string())
+                    .or_default()
+                    .insert(phase_path.clone());
+                expected_children
+                    .entry(phase_path)
+                    .or_default()
+                    .insert(format!("{pipeline}/{phase_dir}/{stage_dir}"));
+            }
+            _ => {
+                errors.push(format!(
+                    "{stage}: stage path exceeds the two-level pipeline/<NN_phase>/<NN_stage> layout"
+                ));
+            }
+        }
+    }
+
+    let mut missing_parents = BTreeSet::new();
+    for (dir, children) in expected_children {
+        if missing_parents.contains(&dir) {
+            continue;
+        }
+        let mut missing = children;
+        let entries = std::fs::read_dir(root.join(&dir)).map_err(|e| format!("{dir}: {e}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("{dir}: {e}"))?;
+            let kind = entry.file_type().map_err(|e| format!("{dir}: {e}"))?;
+            let relative = format!("{dir}/{}", entry.file_name().to_string_lossy());
+            if kind.is_dir() && missing.remove(relative.as_str()) {
+                continue;
+            }
+            if !(kind.is_file() && entry.file_name() == "README.md") {
+                errors.push(format!(
+                    "{relative}: only the numbered transformation directories and README.md belong in the pipeline"
+                ));
+            }
+        }
+        for path in missing {
+            missing_parents.insert(path.clone());
+            errors.push(format!(
+                "{path}: numbered transformation directory is missing"
+            ));
+        }
+    }
+    errors.sort();
+    Ok(errors)
+}
+
 pub(super) fn layout_violations(root: &Path) -> Result<Vec<String>, String> {
     let mut errors = Vec::new();
     for (pipeline, stages) in [
         (SOURCE_PIPELINE, &PSI_STAGES[..]),
         (NATIVE_PIPELINE, &NATIVE_STAGES[..]),
     ] {
-        let mut missing = stages.iter().copied().collect::<BTreeSet<_>>();
-        let entries =
-            std::fs::read_dir(root.join(pipeline)).map_err(|e| format!("{pipeline}: {e}"))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| format!("{pipeline}: {e}"))?;
-            let kind = entry.file_type().map_err(|e| format!("{pipeline}: {e}"))?;
-            let relative = format!("{pipeline}/{}", entry.file_name().to_string_lossy());
-            if kind.is_dir() && missing.remove(relative.as_str()) {
-                continue;
-            }
-            if !(kind.is_file() && entry.file_name() == "README.md") {
-                errors.push(format!("{relative}: only the numbered transformation directories and README.md belong in the pipeline"));
-            }
-        }
-        errors.extend(
-            missing
-                .into_iter()
-                .map(|path| format!("{path}: numbered transformation directory is missing")),
-        );
+        errors.extend(check_pipeline_layout(root, pipeline, stages)?);
     }
     errors.sort();
     Ok(errors)
@@ -1152,5 +1209,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn check_pipeline_layout_enforces_two_level_phase_and_stage_buckets() {
+        let root = std::env::temp_dir().join(format!(
+            "omega-xtask-two-level-layout-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let stages = [
+            "pipeline/00_admit/00_a-to-b",
+            "pipeline/01_select/00_b-to-c",
+            "pipeline/01_select/01_c-to-c",
+        ];
+        for stage in stages {
+            std::fs::create_dir_all(root.join(stage)).unwrap();
+        }
+        std::fs::write(root.join("pipeline/README.md"), "").unwrap();
+        std::fs::write(root.join("pipeline/01_select/README.md"), "").unwrap();
+
+        let ok = check_pipeline_layout(&root, "pipeline", &stages).unwrap();
+        assert!(ok.is_empty(), "expected clean two-level layout, got {ok:?}");
+
+        std::fs::create_dir_all(root.join("pipeline/01_select/99_rogue")).unwrap();
+        std::fs::write(root.join("pipeline/stray.rs"), "").unwrap();
+        let bad = check_pipeline_layout(&root, "pipeline", &stages).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(
+            bad.iter()
+                .any(|e| e.contains("pipeline/01_select/99_rogue")),
+            "expected stray stage dir rejection: {bad:?}"
+        );
+        assert!(
+            bad.iter().any(|e| e.contains("pipeline/stray.rs")),
+            "expected stray top-level file rejection: {bad:?}"
+        );
     }
 }
