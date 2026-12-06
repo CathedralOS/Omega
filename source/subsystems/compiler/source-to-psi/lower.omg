@@ -2476,24 +2476,31 @@ machine emit_one_contract(
                     !ok -> false,
                     n == 0 -> true,
                     n <= 128 -> {
-                        let next: ContractTermRange = pending.ranges[n - 1];
+                        let term: ContractTermRange = pending.ranges[n - 1];
                         pending.count = n - 1;
-                        transition next.start < next.end && next.end <= 128 {
-                            true -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, next.start, next.end, pending, ir),
-                            _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
-                        }
+                        emit_pending(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, term, pending, ir)
                     },
                     _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
                 }
             }
         }
     }
+    machine emit_pending(
+        src: @[u8], prog: @|arena|::ProgramArena, c: |arena|::ContractSpan, emit_op: u8,
+        subst_did: u64, subst_ca: u64, res_vid: u64, err_pos: u64, ts: @mutable |lex|::SmallTokenStream,
+        term: ContractTermRange, pending: @mutable PendingContractTerms, ir: @mutable |fir|::FlatIR
+    ) -> bool terminates? {
+        transition term.start < term.end && term.end <= 128 {
+            true -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, term.start, term.end, pending, ir),
+            _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
+        }
+    }
     // Return a conjunction to split, end for parentheses around the whole
     // expression, or zero for one obligation. A disjunction binds more loosely
     // than &&, so neither of its alternatives is a required premise.
     machine conjunct(ts: @|lex|::SmallTokenStream, i: u64, end: u64, depth: u64, split: u64, wrapped: bool) -> u64 terminates? {
-        transition i < end && i < 128 && depth < 128 {
-            true -> token(ts, i, end, depth, split, wrapped, ctok_kind(ts, i)),
+        transition {
+            i < end && i < 128 && depth < 128 -> token(ts, i, end, depth, split, wrapped, ctok_kind(ts, i)),
             depth == 0 && wrapped -> end,
             _ -> split
         }
