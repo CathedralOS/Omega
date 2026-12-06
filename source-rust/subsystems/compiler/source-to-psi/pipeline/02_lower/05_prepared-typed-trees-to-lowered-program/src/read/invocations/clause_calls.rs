@@ -1400,19 +1400,31 @@ impl Program<'_> {
                 "call in a clause cannot acknowledge suspend or block",
             ));
         }
+        if call.exact_coercion_target.is_valid() {
+            return Err(identity(
+                id,
+                "clause call carries a retired exact coercion target",
+            ));
+        }
+        if call.build_selection.is_valid()
+            || call.private_layout_operation.is_some()
+            || call.installed_interrupt_operation.is_some()
+            || call.native_code_layout.is_some()
+        {
+            return Err(crate::reject(
+                id,
+                origin,
+                "this compiler or Build operation has no value denotation in a contract clause",
+            ));
+        }
         let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
         if call.receiver.is_valid()
             || call.runtime_call.is_some()
             || !call.evidence_arguments.is_empty()
             || call.requirement_application.is_valid()
-            || call.exact_coercion_target.is_valid()
-            || call.build_selection.is_valid()
             || call.static_requirement_dispatch.is_some()
             || call.quotient_operation.is_some()
-            || call.private_layout_operation.is_some()
-            || call.installed_interrupt_operation.is_some()
             || call.layout_query.is_some()
-            || call.native_code_layout.is_some()
         {
             return unserved("call in a clause with a receiver, evidence or another selection");
         }
@@ -1751,6 +1763,11 @@ impl Program<'_> {
                                     },
                                 )
                             }
+                            TransitionTargetNode::Terminal => Err(crate::reject(
+                                id,
+                                self.declared_at(machine),
+                                "predicate dispatch in a clause cannot terminate without returning a value",
+                            )),
                             _ => Err(unsupported(
                                 "predicate dispatch target has no value denotation",
                             )),
@@ -1916,7 +1933,7 @@ impl Program<'_> {
         let mut boolean_subjects = Vec::new();
         for statement in locals {
             let StatementNode::LocalData(local) = statement else {
-                return Err(unsupported("effect in predicate dispatch"));
+                unreachable!("classify_dispatch_tail returns only LocalData prefix statements");
             };
             if local.is_mutable {
                 return Err(crate::reject(
@@ -2461,5 +2478,103 @@ mod tests {
             .expect("bodyless machine in unfold_definition must reject as Violation");
         assert_eq!(def_err.reason, RefusalReason::Violation);
         assert!(def_err.detail.contains("no body to unfold"));
+    }
+
+    #[test]
+    fn clause_calls_classify_retired_coercion_compiler_ops_and_terminal_dispatch() {
+        use crate::source_state::statement::{
+            StatementNode, TableTransition, TransitionExit, TransitionGuardNode,
+            TransitionTargetNode,
+        };
+        use crate::source_state::types::TypeReferenceHandle;
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (
+                    SymbolKind::Machine,
+                    SymbolNameRef::Static("terminating_pred"),
+                ),
+                (SymbolKind::State, SymbolNameRef::Static("entry")),
+            ],
+        );
+        let pred_sym = children.handle_at(0);
+        let pred_state_sym = children.handle_at(1);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let terminal_target = typed
+            .statement_table
+            .insert_transition_target(TransitionTargetNode::Terminal);
+        let stmts = typed
+            .statement_table
+            .insert_statements([StatementNode::Transition(TableTransition {
+                exit: TransitionExit::Ordinary,
+                guard: TransitionGuardNode::Always,
+                target: terminal_target,
+                ..Default::default()
+            })]);
+        let states = typed.machine_states.insert_many([State {
+            symbol: pred_state_sym,
+            statement_nodes: stmts,
+            ..Default::default()
+        }]);
+        typed.push_machine(Machine {
+            symbol: pred_sym,
+            states,
+            body_is_present: true,
+            ..Default::default()
+        });
+
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("1 is nonzero");
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: SymbolHandle::invalid(),
+            result: ResultTerm::Absent("no result"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+
+        // Retired exact_coercion_target in a clause call -> ForeignIdentity.
+        let coercion_call = TableCallExpression {
+            exact_coercion_target: TypeReferenceHandle::from_parts(1, 1),
+            ..Default::default()
+        };
+        let coercion_err = program
+            .selected_clause_machine(id, None, &coercion_call)
+            .expect_err("retired exact_coercion_target must refuse as ForeignIdentity");
+        assert_eq!(coercion_err.reason, RefusalReason::ForeignIdentity);
+
+        // Build selection in a clause call -> Violation.
+        let build_call = TableCallExpression {
+            build_selection: arena::Handle::from_parts(1, 1),
+            ..Default::default()
+        };
+        let build_err = program
+            .selected_clause_machine(id, None, &build_call)
+            .expect_err("Build operation in a clause must reject as Violation");
+        assert_eq!(build_err.reason, RefusalReason::Violation);
+
+        // Terminal transition target in predicate dispatch -> Violation.
+        let term_err = program
+            .dispatch_proposition(id, &scope, pred_sym)
+            .expect_err(
+                "terminal transition target in predicate dispatch must reject as Violation",
+            );
+        assert_eq!(term_err.reason, RefusalReason::Violation);
+        assert!(
+            term_err
+                .detail
+                .contains("cannot terminate without returning a value"),
+            "{term_err:?}"
+        );
     }
 }

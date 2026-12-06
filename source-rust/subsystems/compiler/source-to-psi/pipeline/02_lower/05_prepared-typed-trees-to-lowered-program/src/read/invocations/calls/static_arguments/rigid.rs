@@ -19,7 +19,8 @@ impl<'t> Program<'t> {
             arguments,
             selection,
             binding,
-            unsupported,
+            conflicting_metadata,
+            has_evidence_arguments,
         ) = match call {
             StaticArgumentCall::Expression(_, call) => (
                 call.target_symbol,
@@ -42,8 +43,8 @@ impl<'t> Program<'t> {
                     || call.static_requirement_dispatch.is_some()
                     || call.requirement_application.is_valid()
                     || call.exact_coercion_target.is_valid()
-                    || call.static_machine_parameter.is_valid()
-                    || !call.evidence_arguments.is_empty(),
+                    || call.static_machine_parameter.is_valid(),
+                !call.evidence_arguments.is_empty(),
             ),
             StaticArgumentCall::Statement(call) => (
                 call.target_symbol,
@@ -60,10 +61,11 @@ impl<'t> Program<'t> {
                         && !self.is_static_interrupt_install(call.target_symbol))
                     || call.static_requirement_dispatch.is_some()
                     || call.reflected_field_origin.is_some()
-                    || call.static_machine_parameter.is_valid()
-                    || !call.evidence_arguments.is_empty(),
+                    || call.static_machine_parameter.is_valid(),
+                !call.evidence_arguments.is_empty(),
             ),
         };
+        let unsupported = conflicting_metadata || has_evidence_arguments;
         let runtime_receiver = match call {
             StaticArgumentCall::Expression(_, call) => call.receiver.is_valid(),
             StaticArgumentCall::Statement(call) => {
@@ -93,6 +95,8 @@ impl<'t> Program<'t> {
             selection,
             binding,
             unsupported,
+            conflicting_metadata,
+            has_evidence_arguments,
             runtime_receiver,
         }
     }
@@ -124,6 +128,8 @@ impl<'t> Program<'t> {
                 selection,
                 binding: None,
                 unsupported: false,
+                conflicting_metadata: false,
+                has_evidence_arguments: false,
                 runtime_receiver: false,
                 receiver: None,
             },
@@ -146,7 +152,9 @@ impl<'t> Program<'t> {
             arguments,
             selection,
             binding,
-            unsupported,
+            unsupported: _,
+            conflicting_metadata,
+            has_evidence_arguments,
             runtime_receiver: _,
             receiver,
         } = invocation;
@@ -205,11 +213,13 @@ impl<'t> Program<'t> {
                 }
             }
         };
-        if unsupported {
-            return Err(refuse_at(
-                id,
-                Unserved::Call("rigid parameter call with another call feature"),
+        if conflicting_metadata {
+            return Err(foreign(
+                "rigid parameter call carries conflicting call metadata",
             ));
+        }
+        if has_evidence_arguments {
+            return Err(refuse_at(id, Unserved::Call("evidence arguments")));
         }
         // Both source forms keep their real authored selection. A call with
         // no binding record cannot acquire one from its target's spelling.
@@ -409,6 +419,16 @@ impl<'t> Program<'t> {
                     let scalar_type = self.scalar_type(id, *type_reference)?;
                     let value = self.bound_scalar_value(id, scalar_type, *reference, true)?;
                     value_arguments.push(value);
+                }
+                (
+                    TypeParameterKind::Type
+                    | TypeParameterKind::Const { .. }
+                    | TypeParameterKind::Value { .. },
+                    _,
+                ) => {
+                    return foreign(
+                        "generic callable call binding disagrees with its parameter kind",
+                    );
                 }
                 _ => {
                     return unserved("generic callable call with unsupported static parameter");

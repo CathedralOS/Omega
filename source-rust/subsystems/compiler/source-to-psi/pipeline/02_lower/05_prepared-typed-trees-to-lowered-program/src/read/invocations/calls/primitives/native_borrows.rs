@@ -39,11 +39,15 @@ impl Program<'_> {
             return Ok(None);
         };
         let foreign = |reason| identity(id, reason);
-        if call.unsupported {
-            return Err(refuse_at(
+        if call.has_evidence_arguments {
+            return Err(crate::reject(
                 id,
-                Unserved::Call("native borrow has unsupported call operands"),
+                source,
+                "native borrow does not accept evidence arguments",
             ));
+        }
+        if call.conflicting_metadata {
+            return Err(foreign("native borrow carries conflicting call metadata"));
         }
         if call.runtime_receiver {
             return Err(crate::reject(

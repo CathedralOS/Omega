@@ -120,7 +120,10 @@ impl<'t> Program<'t> {
             );
         }
         if call.reflected_field_origin.is_some() {
-            return unserved("interrupt, requirement dispatch or reflected call");
+            return Err(identity(
+                id,
+                "call statement carries a retired reflected field origin",
+            ));
         }
         let installed_interrupt = if let Some(request) = &call.installed_interrupt_operation {
             if !self.is_static_interrupt_install(call.target_symbol) {
@@ -156,7 +159,11 @@ impl<'t> Program<'t> {
                 && call.receiver.len() == 1
                 && self.names_requirement(call.target_symbol, call.receiver_symbol));
         if receiver && !qualified {
-            return unserved("receiver call");
+            return Err(crate::reject(
+                id,
+                source,
+                "receiver expressions are not supported; pass values as explicit arguments",
+            ));
         }
         if !call.evidence_arguments.is_empty() {
             return unserved("evidence arguments");
@@ -442,8 +449,18 @@ impl<'t> Program<'t> {
                 ));
             }
         }
-        if (call.receiver.is_valid() && !qualified) || call.exact_coercion_target.is_valid() {
-            return unserved("receiver, requirement or coercion call");
+        if call.exact_coercion_target.is_valid() {
+            return Err(identity(
+                id,
+                "call expression carries a retired exact coercion target",
+            ));
+        }
+        if call.receiver.is_valid() && !qualified {
+            return Err(crate::reject(
+                id,
+                source,
+                "receiver expressions are not supported; pass values as explicit arguments",
+            ));
         }
         if !call.evidence_arguments.is_empty() {
             return unserved("evidence arguments");

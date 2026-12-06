@@ -387,24 +387,41 @@ impl<'t> Program<'t> {
             .expression_table
             .name_path_node(call.receiver)
             .map_or_else(SymbolHandle::invalid, |path| path.symbol);
-        if (call.receiver.is_valid() && !self.names_requirement(call.target_symbol, namespace))
-            || call.build_selection.is_valid()
+        if call.receiver.is_valid() && !self.names_requirement(call.target_symbol, namespace) {
+            return Err(crate::reject(
+                id,
+                source,
+                "sealed borrow does not take a runtime receiver",
+            ));
+        }
+        if !call.evidence_arguments.is_empty() {
+            return Err(crate::reject(
+                id,
+                source,
+                "sealed borrow does not accept evidence arguments",
+            ));
+        }
+        if call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(crate::reject(
+                id,
+                source,
+                "sealed borrow cannot acknowledge suspend or block",
+            ));
+        }
+        if call.build_selection.is_valid()
             || call.static_requirement_dispatch.is_some()
             || call.requirement_application.is_valid()
             || call.exact_coercion_target.is_valid()
             || call.static_machine_parameter.is_valid()
-            || !call.evidence_arguments.is_empty()
             || call.quotient_operation.is_some()
             || call.private_layout_operation.is_some()
             || call.installed_interrupt_operation.is_some()
             || call.layout_query.is_some()
             || call.native_code_layout.is_some()
-            || call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
         {
-            return Err(unavailable(
-                "sealed borrow has another call operation or value receiver",
-            ));
+            return Err(foreign("sealed borrow carries conflicting call metadata"));
         }
         let signature = typed
             .bodyless_callable_signature(call.authored_machine_application, call.target_symbol)
@@ -437,8 +454,8 @@ impl<'t> Program<'t> {
                 .services(signature.service_reach_row)
                 .is_empty()
         {
-            return Err(unavailable(
-                "sealed borrow needs its complete static or operational contract",
+            return Err(foreign(
+                "sealed borrow closed declaration changed its static or operational contract",
             ));
         }
         let bound_type =
