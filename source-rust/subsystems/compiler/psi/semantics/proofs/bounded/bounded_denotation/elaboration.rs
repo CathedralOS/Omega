@@ -968,14 +968,12 @@ impl<'a> Elaboration<'a> {
                     self.denotation.denote(&equality.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,
                 );
-                let d = self.denotation.symmetry_evidence(pt, gt, ev);
-                self.finish_or_instance(
-                    AcceptedProofRule::EqualitySymmetry,
-                    d,
-                    vec![equality.conclusion.clone()],
-                    vec![ev],
-                    &proof.conclusion,
-                )
+                let evidence = self
+                    .denotation
+                    .symmetry_evidence(pt, gt, ev)
+                    .ok_or(BoundedDenotationError::Unsupported("equality symmetry"))?;
+                self.rules.insert(AcceptedProofRule::EqualitySymmetry);
+                Ok(evidence)
             }
             ProofRule::EqualityTransitivity {
                 left_equals_middle: a,
@@ -993,14 +991,12 @@ impl<'a> Elaboration<'a> {
                     self.denotation.denote(&b.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,
                 );
-                let d = self.denotation.transitivity_evidence(ft, f, st, s, gt);
-                self.finish_or_instance(
-                    AcceptedProofRule::EqualityTransitivity,
-                    d,
-                    vec![a.conclusion.clone(), b.conclusion.clone()],
-                    vec![f, s],
-                    &proof.conclusion,
-                )
+                let evidence = self
+                    .denotation
+                    .transitivity_evidence(ft, f, st, s, gt)
+                    .ok_or(BoundedDenotationError::Unsupported("equality transitivity"))?;
+                self.rules.insert(AcceptedProofRule::EqualityTransitivity);
+                Ok(evidence)
             }
             ProofRule::PredicateDenotation { premise } => {
                 let ev = ops.take(premise);
@@ -1281,23 +1277,39 @@ impl<'a> Elaboration<'a> {
                     self.denotation.denote(&equality.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,
                 );
-                let d = self
+                self.rules
+                    .insert(AcceptedProofRule::IntegerOrderSubstitution);
+                if let Some(evidence) = self
                     .denotation
-                    .order_substitution_evidence(rt, re, et, ee, *endpoint, gt)?;
-                if matches!(
-                    substitution,
-                    integer_order_rules::Substitution::ProductFactor
-                ) && d.is_none()
+                    .order_substitution_evidence(rt, re, et, ee, *endpoint, gt)?
+                {
+                    return Ok(evidence);
+                }
+                // Only the existing whole-endpoint rule could restate its mathematical
+                // result across an exact source operation. Check the substitution first.
+                if !matches!(substitution, integer_order_rules::Substitution::Endpoint)
+                    || crate::proof::mathematical_order(&relation.conclusion).is_none()
                 {
                     return Err(BoundedDenotationError::Unsupported(
-                        "integer multiplication congruence",
+                        "integer order substitution",
                     ));
                 }
-                self.finish_or_instance(
+                let lifted = crate::proof::lift_exact_integer_order(&proof.conclusion).ok_or(
+                    BoundedDenotationError::Unsupported("integer order substitution"),
+                )?;
+                let mathematical = self.denotation.denote(&lifted)?;
+                let evidence = self
+                    .denotation
+                    .order_substitution_evidence(rt, re, et, ee, *endpoint, mathematical)?
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "integer order substitution",
+                    ))?;
+                // RETIRE-PROVISIONAL-ARITHMETIC-RULES: the remaining assumption only
+                // projects this proved order onto the source carrier's exact expressions.
+                self.rule_instance(
                     AcceptedProofRule::IntegerOrderSubstitution,
-                    d,
-                    vec![relation.conclusion.clone(), equality.conclusion.clone()],
-                    vec![re, ee],
+                    vec![lifted],
+                    vec![evidence],
                     &proof.conclusion,
                 )
             }

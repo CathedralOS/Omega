@@ -33,3 +33,18 @@ public EmptyCommandLine satisfies CommandLine {
         0
     }
 }
+
+// Slot zero is the program name. Empty arguments succeed with length zero.
+// Only Ok identifies a complete argument in the caller's buffer.
+public data ArgumentRead {
+    case End;
+    case Ok(length: u64);
+    case InsufficientStorage(required: u64);
+    case InvalidEncoding(index: u64);
+    case Error;
+}
+
+public boundary trait ProcessArgumentReader {
+    machine read_argument(index: u64, output: @mutable [u8]) -> ArgumentRead
+    reaches |process|::ProcessArguments;
+}

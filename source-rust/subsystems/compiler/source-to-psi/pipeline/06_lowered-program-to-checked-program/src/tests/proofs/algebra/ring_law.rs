@@ -243,10 +243,13 @@ fn a_law_cannot_cite_itself_outside_a_field_of_the_dispatched_case() {
     assert_ne!(source, proofs(CONFORMING));
     let verdicts = judged(&source);
     assert!(
-        verdicts.iter().any(|verdict| matches!(verdict,
-        RouteVerdict::FallBack(refused) if refused.detail.contains(
-            "law cites itself at an argument that is not a field of the dispatched case"
-        ))),
+        verdicts.iter().any(|verdict| matches!(
+            verdict,
+            RouteVerdict::Rejected { violations, .. }
+                if violations.iter().any(|violation| violation.statement.contains(
+                    "law cites itself at an argument that is not a field of the dispatched case"
+                ))
+        )),
         "{verdicts:?}"
     );
     assert!(

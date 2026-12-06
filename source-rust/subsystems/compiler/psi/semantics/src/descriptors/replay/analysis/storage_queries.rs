@@ -655,7 +655,17 @@ impl<'a> DescriptorAnalysis<'a> {
         identity: MachineId,
         sites: &[(DescriptorPosition, terminal_psi::InvocationOwner)],
     ) -> Result<Option<Vec<(DescriptorPosition, usize)>>, &'static str> {
-        self.replay.infer_access_frame(identity, sites)
+        self.replay.infer_access_frame(identity, sites, true)
+    }
+
+    /// The permission walk checks known callees at their actual incoming sites.
+    /// The caller has accounted for every write at the listed open invocations.
+    pub(crate) fn direct_accesses_outside_checked_calls(
+        &mut self,
+        identity: MachineId,
+        sites: &[(DescriptorPosition, terminal_psi::InvocationOwner)],
+    ) -> Result<Option<Vec<(DescriptorPosition, usize)>>, &'static str> {
+        self.replay.infer_access_frame(identity, sites, false)
     }
 
     pub fn storage_access(

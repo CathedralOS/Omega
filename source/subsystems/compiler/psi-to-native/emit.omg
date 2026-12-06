@@ -2855,6 +2855,8 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
     transition {
         vb > 16777216 || ins.arg0 > |fir|::MAX_VALS || ins.arg1 > |fir|::MAX_VALS || ins.dst > |fir|::MAX_VALS -> false,
         is_con && abi == ABI_SYSV64 -> do_con_io_sysv(out, vb, ins),
+        // The remaining operations call Windows imports or fixed PE runtime stubs.
+        abi != ABI_WIN64 -> false,
         is_con -> do_con_io_win64(out, vb, ins),
         io_kind == |fir|::IO_CMDLINE_READ -> do_cmdline_win64(out, vb, ins),
         (io_kind == |fir|::IO_FS_OPEN || io_kind == |fir|::IO_FS_CREATE || io_kind == |fir|::IO_FS_CREATE_NEW) && call_sret_off > 8 -> do_fs_open_win64(out, vb, ins, call_sret_off),

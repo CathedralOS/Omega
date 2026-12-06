@@ -2473,6 +2473,16 @@ machine build_prop_from_val(ir: @mutable |fir|::FlatIR, vid: u64, depth: u64) ->
     }
 }
 
+data ContractTermRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+data PendingContractTerms {
+    ranges: [ContractTermRange; 128];
+    count: u64;
+}
+
 // Lower one ContractSpan into erased instructions + emit `emit_op` (OP_ASSUME / OP_ASSERT_REQ / OP_ASSERT_ENS / OP_PROOF_ASSERT / OP_PROOF_ASSUME).
 machine emit_one_contract(
     src: @[u8], prog: @|arena|::ProgramArena, c: |arena|::ContractSpan, emit_op: u8, mode: u8,
@@ -2489,18 +2499,99 @@ machine emit_one_contract(
     requires c.start <= src.length, c.len <= src.length - c.start terminates? {
         mutable cts: |lex|::SmallTokenStream;
         let lex_ok: bool = |lex|::lex_slice_small(@src[c.start .. c.start + c.len], @mutable cts);
+        mutable pending: PendingContractTerms;
         let old_em: u8 = ir.erased_mode;
         ir.erased_mode = mode;
-        let res: ExprResult = match lex_ok {
-            true -> lower_contract_bool_expr(src, prog, @cts, 1, c.start, subst_did, subst_ca, res_vid, ir),
-            _ -> err_expr_d(ir, 118, err_pos)
+        let end: u64 = match cts.count < 128 { true -> cts.count + 1, _ -> 0 };
+        let ok: bool = match lex_ok && end > 1 && end <= 128 {
+            true -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, @mutable cts, 1, end, @mutable pending, ir),
+            _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
         };
+        ir.erased_mode = old_em;
+        ok
+    }
+
+    // Each top-level conjunct is required. Establish it before checking the
+    // next conjunct, so the latter can use its path facts for arithmetic.
+    machine emit_terms(
+        src: @[u8], prog: @|arena|::ProgramArena, c: |arena|::ContractSpan, emit_op: u8,
+        subst_did: u64, subst_ca: u64, res_vid: u64, err_pos: u64, ts: @mutable |lex|::SmallTokenStream,
+        start: u64, end: u64, pending: @mutable PendingContractTerms, ir: @mutable |fir|::FlatIR
+    ) -> bool requires start < end, end <= 128 terminates? {
+        let wrapped: bool = ctok_kind(ts, start) == |lex|::TOK_LPAREN && ctok_kind(ts, end - 1) == |lex|::TOK_RPAREN;
+        let split: u64 = conjunct(ts, start, end, 0, 0, wrapped);
+        transition {
+            split == end && start + 1 < end - 1 -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, start + 1, end - 1, pending, ir),
+            split > start && split < end - 1 -> {
+                let count: u64 = pending.count;
+                transition count < 128 {
+                    true -> {
+                        pending.ranges[count] = ContractTermRange { start: split + 1, end: end };
+                        pending.count = count + 1;
+                        emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, start, split, pending, ir)
+                    },
+                    _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
+                }
+            },
+            _ -> {
+                let count: u64 = ts.count;
+                ts.count = end - 1;
+                let res: ExprResult = lower_contract_bool_expr(src, prog, ts, start, c.start, subst_did, subst_ca, res_vid, ir);
+                ts.count = count;
+                let ok: bool = emit_result(res, end, c.kind, emit_op, err_pos, ir);
+                let n: u64 = pending.count;
+                transition {
+                    !ok -> false,
+                    n == 0 -> true,
+                    n <= 128 -> {
+                        let term: ContractTermRange = pending.ranges[n - 1];
+                        pending.count = n - 1;
+                        emit_pending(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, term, pending, ir)
+                    },
+                    _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
+                }
+            }
+        }
+    }
+    machine emit_pending(
+        src: @[u8], prog: @|arena|::ProgramArena, c: |arena|::ContractSpan, emit_op: u8,
+        subst_did: u64, subst_ca: u64, res_vid: u64, err_pos: u64, ts: @mutable |lex|::SmallTokenStream,
+        term: ContractTermRange, pending: @mutable PendingContractTerms, ir: @mutable |fir|::FlatIR
+    ) -> bool terminates? {
+        transition term.start < term.end && term.end <= 128 {
+            true -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, term.start, term.end, pending, ir),
+            _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
+        }
+    }
+    // Return a conjunction to split, end for parentheses around the whole
+    // expression, or zero for one obligation. A disjunction binds more loosely
+    // than &&, so neither of its alternatives is a required premise.
+    machine conjunct(ts: @|lex|::SmallTokenStream, i: u64, end: u64, depth: u64, split: u64, wrapped: bool) -> u64 terminates? {
+        transition {
+            i < end && i < 128 && depth < 128 -> token(ts, i, end, depth, split, wrapped, ctok_kind(ts, i)),
+            depth == 0 && wrapped -> end,
+            _ -> split
+        }
+    }
+    machine token(ts: @|lex|::SmallTokenStream, i: u64, end: u64, depth: u64, split: u64, wrapped: bool, k: u16) -> u64
+    requires i < 128, depth < 128 terminates? {
+        transition {
+            depth == 0 && k == |lex|::TOK_PIPE2 -> 0,
+            depth == 0 && k == |lex|::TOK_AMP2 -> conjunct(ts, i + 1, end, depth, i, false),
+            k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LBRACE ->
+                conjunct(ts, i + 1, end, depth + 1, split, wrapped),
+            depth > 0 && (k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RBRACE) ->
+                conjunct(ts, i + 1, end, depth - 1, split, wrapped && (depth > 1 || i + 1 == end)),
+            _ -> conjunct(ts, i + 1, end, depth, split, wrapped)
+        }
+    }
+    machine emit_result(res: ExprResult, end: u64, kind: u8, emit_op: u8, err_pos: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
         let is_proof_op: bool = emit_op == |fir|::OP_PROOF_ASSERT || emit_op == |fir|::OP_PROOF_ASSUME;
         let pid: u16 = match is_proof_op && res.val_id > 0 {
             true -> build_prop_from_val(ir, res.val_id, 0),
             _ -> 0
         };
-        let akind: u64 = match c.kind == |arena|::CONTRACT_REQUIRES {
+        let akind: u64 = match kind == |arena|::CONTRACT_REQUIRES {
             true -> |fir|::ASSERT_KIND_PRECOND,
             _ -> |fir|::ASSERT_KIND_ENSURES
         };
@@ -2511,11 +2602,10 @@ machine emit_one_contract(
             true -> match emit_op == |fir|::OP_PROOF_ASSUME { true -> |fir|::OP_ASSUME, _ -> |fir|::OP_ASSERT_ENS },
             _ -> emit_op
         };
-        let iid: u64 = match res.val_id > 0 && cts.count < |lex|::TOK_CAP && res.next_tok == cts.count + 1 {
+        let iid: u64 = match res.val_id > 0 && res.next_tok == end {
             true -> |fir|::push_inst(ir, |fir|::Inst { op: eff_op, type_id: |fir|::TY_BOOL, dst: 0, arg0: a0, arg1: a1, imm: imm, src_tok: err_pos }, err_pos),
             _ -> 0
         };
-        ir.erased_mode = old_em;
         iid > 0
     }
 }

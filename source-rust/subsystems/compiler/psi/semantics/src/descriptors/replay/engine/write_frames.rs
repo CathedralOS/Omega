@@ -757,7 +757,7 @@ impl<'a> Replay<'a> {
             return Ok(());
         }
         summary.storage_frame.accesses = Some(Arc::new(None));
-        let accesses = self.infer_access_frame(identity, &[])?;
+        let accesses = self.infer_access_frame(identity, &[], true)?;
         self.summaries
             .get_mut(&identity)
             .and_then(Option::as_mut)
@@ -772,6 +772,7 @@ impl<'a> Replay<'a> {
         &mut self,
         identity: MachineId,
         isolated: &[(DescriptorPosition, terminal_psi::InvocationOwner)],
+        include_callees: bool,
     ) -> Result<Option<Vec<(DescriptorPosition, usize)>>, &'static str> {
         if self.prepare_states(identity).is_none() {
             return Ok(None);
@@ -832,6 +833,11 @@ impl<'a> Replay<'a> {
                         None => return Ok(None),
                     },
                 };
+                // Direct access replay visits every known callee separately.
+                // Ordinary transitive frame queries still require its full summary.
+                if !include_callees {
+                    continue;
+                }
                 self.prepare_access_frame(callee)?;
                 let complete = self
                     .summaries

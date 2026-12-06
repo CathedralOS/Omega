@@ -5,7 +5,7 @@ impl<'p> Converter<'p, '_> {
     /// time. A machine that states none only cites; it is read at its call.
     pub(super) fn laws(&mut self, id: MachineId) -> Checked<Vec<u32>> {
         if self.lifted_operation(id).is_some() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "citation of an operation lifted to a quotient",
             ));
@@ -14,7 +14,7 @@ impl<'p> Converter<'p, '_> {
             None => {}
             Some(Read::Laws(laws)) => return Ok(laws),
             Some(Read::Cites { .. }) => return Ok(Vec::new()),
-            Some(_) => return Err(unserved(id, "citation of a machine with a result")),
+            Some(_) => return Err(reject_signature(id, "citation of a machine with a result")),
         }
         let outer = (
             std::mem::take(&mut self.callable_scope),
@@ -94,7 +94,7 @@ impl<'p> Converter<'p, '_> {
             (true, []) => None,
             (true, [declared]) if goals.len() == 1 => Some(*declared),
             (true, _) => {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "law with several equalities satisfying a requirement",
                 ));
@@ -118,10 +118,10 @@ impl<'p> Converter<'p, '_> {
                         .symbols
                         .iter()
                         .find(|(_, known)| **known == *cited)
-                        .ok_or_else(|| unserved(id, "citation lost its machine"))?;
+                        .ok_or_else(|| foreign_signature(id, "citation lost its machine"))?;
                     let laws = self.laws(machine)?;
                     if laws.is_empty() {
-                        return Err(unserved(
+                        return Err(reject_signature(
                             id,
                             "generic mathematical machine cites a machine that states no law",
                         ));
@@ -150,7 +150,7 @@ impl<'p> Converter<'p, '_> {
         let mut over_fuel = Vec::new();
         if matches!(proof, LawProof::Fuel { .. }) {
             if !own {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "law of a machine defined on fuel that only its requirement states",
                 ));
@@ -261,10 +261,13 @@ impl<'p> Converter<'p, '_> {
                     .any(|&premise| self.uses_witness(premise, ordinary, premises.len()));
             let (mut statement, goal, clause_proof) = if dependent {
                 let LawProof::Direct(script) = clause_proof else {
-                    return Err(unserved(id, "inductive law with proof-dependent operands"));
+                    return Err(reject_signature(
+                        id,
+                        "inductive law with proof-dependent operands",
+                    ));
                 };
                 if declared.is_some() {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "selected requirement with proof-dependent operands",
                     ));
@@ -443,14 +446,14 @@ impl<'p> Converter<'p, '_> {
             return Ok(self.signature.arena.insert(Term::Pi { domain, codomain }));
         }
         let Proposition::DeclarationIdentity(clause) = proposition else {
-            return Err(unserved(id, "law guarantee other than an Identity"));
+            return Err(reject_signature(id, "law guarantee other than an Identity"));
         };
         if clause.is_float_meaning() {
-            return Err(unserved(id, "law guarantee other than an Identity"));
+            return Err(reject_signature(id, "law guarantee other than an Identity"));
         }
         clause
             .validate()
-            .map_err(|_| unserved(id, "malformed declaration Identity"))?;
+            .map_err(|_| foreign_signature(id, "malformed declaration Identity"))?;
         let (terms, carriers) =
             self.operands_at(id, &clause.values, formals, satisfaction, inputs)?;
         let ty = self.constant(carriers[clause.left as usize]);
@@ -514,7 +517,9 @@ impl<'p> Converter<'p, '_> {
             .iter()
             .find(|(callable, _)| *callable == symbol)
             .map(|(_, term)| *term)
-            .ok_or_else(|| unserved(id, "machine parameter outside the machine that binds it"))?;
+            .ok_or_else(|| {
+                reject_signature(id, "machine parameter outside the machine that binds it")
+            })?;
         Ok(shift(&mut self.signature.arena, term, 0, outer))
     }
 
@@ -593,7 +598,10 @@ impl<'p> Converter<'p, '_> {
             .template(machine)
             .map_or(&[][..], |template| template.callables.as_slice());
         if operands.len() < passed.len() {
-            return Err(unserved(id, "generic machine applied to too few machines"));
+            return Err(reject_signature(
+                id,
+                "generic machine applied to too few machines",
+            ));
         }
         let (functions, values) = operands.split_at(passed.len());
         let outer = std::mem::replace(
@@ -622,7 +630,7 @@ impl<'p> Converter<'p, '_> {
                 .iter()
                 .any(|held| self.signature.arena.structurally_equal(held.ty, premise))
             {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "clause calls a machine whose premise is not a premise of the machine that states it",
                 ));
@@ -670,7 +678,7 @@ impl<'p> Converter<'p, '_> {
                 // A fixed-width value is the integer it holds.
                 ClauseCarrier::Scalar(ScalarType::Integer(_)) => self.declare_integers(id)?,
                 _ => {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "law over a carrier other than mathematical data, `bool` or an integer",
                     ));
@@ -742,7 +750,7 @@ impl<'p> Converter<'p, '_> {
                     .flatten()
                     .and_then(|formal| formals.get(formal))
                     .copied()
-                    .ok_or_else(|| unserved(id, "law names storage outside its formals"))?,
+                    .ok_or_else(|| reject_signature(id, "law names storage outside its formals"))?,
                 ClauseOperand::MathematicalApplication { machine, arguments } => {
                     let head = self.function(*machine)?;
                     let mut actuals: Vec<_> = arguments
@@ -802,10 +810,13 @@ impl<'p> Converter<'p, '_> {
                             carrier, relation, ..
                         } = self.signature.entries[entry as usize].kind
                         else {
-                            return Err(unserved(id, "quotient lost its declaration"));
+                            return Err(foreign_signature(id, "quotient lost its declaration"));
                         };
                         let &[representative] = operands.as_slice() else {
-                            return Err(unserved(id, "quotient applied to other than one value"));
+                            return Err(reject_signature(
+                                id,
+                                "quotient applied to other than one value",
+                            ));
                         };
                         let family = self.family(carrier, relation);
                         terms.push(family.project(&mut self.signature.arena, representative));
@@ -841,9 +852,9 @@ impl<'p> Converter<'p, '_> {
                         ClauseCarrier::Scalar(ScalarType::Callable(_))
                     ) =>
                 {
-                    *formals
-                        .get(*position as usize)
-                        .ok_or_else(|| unserved(id, "callable argument outside its formals"))?
+                    *formals.get(*position as usize).ok_or_else(|| {
+                        reject_signature(id, "callable argument outside its formals")
+                    })?
                 }
                 // An integer formal denotes the exact value it holds.
                 ClauseOperand::Scalar(ScalarTerm::Value { id: named, .. })
@@ -858,7 +869,9 @@ impl<'p> Converter<'p, '_> {
                     position
                         .and_then(|position| formals.get(position))
                         .copied()
-                        .ok_or_else(|| unserved(id, "law names an integer other than a formal"))?
+                        .ok_or_else(|| {
+                            reject_signature(id, "law names an integer other than a formal")
+                        })?
                 }
                 ClauseOperand::Scalar(ScalarTerm::WideInteger { value, .. }) => {
                     self.integer_literal(id, value.as_ref().clone())?
@@ -872,7 +885,7 @@ impl<'p> Converter<'p, '_> {
                         },
                     )?,
                 _ => {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "law operand other than a formal, a constructor or a mathematical call",
                     ));
@@ -940,7 +953,7 @@ impl<'p> Converter<'p, '_> {
                 let SignatureEntryKind::Data { shape, .. } =
                     &self.signature.entries[entry as usize].kind
                 else {
-                    return Err(unserved(id, "case of data without cases"));
+                    return Err(reject_signature(id, "case of data without cases"));
                 };
                 return Ok(shape.constructor_entry(entry, case));
             }
@@ -956,14 +969,14 @@ impl<'p> Converter<'p, '_> {
                         && other.requirement == member
                 })
                 .ok_or_else(|| {
-                    unserved(
+                    reject_signature(
                         id,
                         "declared law applies an operation that no machine satisfies at these type arguments",
                     )
                 })?;
             return self.function(operation.machine);
         }
-        Err(unserved(
+        Err(reject_signature(
             id,
             "clause applies a declaration outside the mathematical signature",
         ))
@@ -1015,10 +1028,9 @@ impl<'p> Converter<'p, '_> {
                 };
                 self.expression(id, value, &scope)?
             };
-            *slots
-                .get_mut(*slot)
-                .ok_or_else(|| unserved(id, "mathematical local outside its body's slots"))? =
-                Some(bound);
+            *slots.get_mut(*slot).ok_or_else(|| {
+                foreign_signature(id, "mathematical local outside its body's slots")
+            })? = Some(bound);
         }
         Ok(())
     }

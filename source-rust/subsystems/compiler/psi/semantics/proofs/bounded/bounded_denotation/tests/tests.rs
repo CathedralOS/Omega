@@ -223,6 +223,160 @@ fn assert_rechecks_and_rejects_forge(d: &BoundedDenotation) {
 // 1. Core closures, contracts, equality/order/disjunction/semantic axioms
 // ------------------------------------------------------------------------
 
+fn assert_order_theorem_application(checked: &BoundedDenotation, mut term: TermHandle) {
+    while let Term::Apply { function, .. } = checked.arena.get(term) {
+        term = function;
+    }
+    let Term::Constant { declaration, .. } = checked.arena.get(term) else {
+        panic!("expected a checked integer order theorem");
+    };
+    assert!(!checked.certificate.signature[declaration as usize].is_assumption());
+}
+
+#[test]
+fn order_substitution_applies_a_checked_theorem_on_the_selected_endpoint() {
+    for carrier in [
+        u8_ty(),
+        IntegerType::unbounded(IntegerSign::Signed),
+        IntegerType::address(64).unwrap(),
+    ] {
+        let context = ctx_int(&[0, 1, 2], carrier);
+        let (x, y, z) = (val(0, carrier), val(1, carrier), val(2, carrier));
+        // x <= x also checks that a repeated endpoint changes only on the selected side.
+        for (comparison, fixed) in [(lt as fn(_, _) -> _, &z), (le, &z), (le, &x)] {
+            for (endpoint, relation, goal) in [
+                (
+                    0,
+                    comparison(x.clone(), fixed.clone()),
+                    comparison(y.clone(), fixed.clone()),
+                ),
+                (
+                    1,
+                    comparison(fixed.clone(), x.clone()),
+                    comparison(fixed.clone(), y.clone()),
+                ),
+            ] {
+                let equality = eq(y.clone(), x.clone());
+                let assumptions = [relation.clone(), equality.clone()];
+                let proof = node(
+                    goal.clone(),
+                    ProofRule::IntegerOrderSubstitution {
+                        relation: Box::new(assume(0, relation.clone())),
+                        equality: Box::new(assume(1, equality.clone())),
+                        endpoint,
+                    },
+                );
+                let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
+                assert_order_theorem_application(&checked, checked.certificate.term);
+                let both_changed = comparison(y.clone(), y.clone());
+                let invalid = node(both_changed.clone(), proof.rule);
+                expect_err(&context, &both_changed, &assumptions, &[], &invalid);
+            }
+        }
+    }
+}
+
+#[test]
+fn address_order_substitution_restates_the_bound_on_its_numeric_embedding() {
+    let address = IntegerType::address(64).unwrap();
+    let context = ctx_int(&[1], address);
+    let zero = u(address, 0);
+    let relation = le(zero.clone(), val(1, address));
+    let equality = eq(zero.clone(), zero);
+    let assumptions = [relation.clone(), equality.clone()];
+    let goal = mle(mlit_u(0), mvar(1, address));
+    let proof = node(
+        goal.clone(),
+        ProofRule::IntegerOrderSubstitution {
+            relation: Box::new(assume(0, relation)),
+            equality: Box::new(assume(1, equality)),
+            endpoint: 0,
+        },
+    );
+    let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
+    assert_order_theorem_application(&checked, checked.certificate.term);
+    let wrong_bound = mle(mlit_u(1), mvar(1, address));
+    expect_err(
+        &context,
+        &wrong_bound,
+        &assumptions,
+        &[],
+        &node(wrong_bound.clone(), proof.rule),
+    );
+}
+
+#[test]
+fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only_premise() {
+    let small = u8_ty();
+    let context = ctx_int(&[1, 2], small);
+    let x = || Box::new(val(2, small));
+    let two = || Box::new(u(small, 2));
+    for expression in [
+        ScalarTerm::IntegerWiden {
+            source_type: small,
+            target_type: u16_ty(),
+            operand: x(),
+        },
+        ScalarTerm::IntegerExactCast {
+            source_type: small,
+            target_type: u16_ty(),
+            operand: x(),
+        },
+        ScalarTerm::ExactIntegerDivide {
+            scalar_type: small,
+            left: x(),
+            right: two(),
+        },
+        ScalarTerm::ExactIntegerRemainder {
+            scalar_type: small,
+            left: x(),
+            right: two(),
+        },
+        ScalarTerm::ExactIntegerShiftLeft {
+            value_type: small,
+            count_type: small,
+            value: x(),
+            count: two(),
+        },
+    ] {
+        let carrier = expression.scalar_type().as_integer().unwrap();
+        let goal = le(u(carrier, 0), expression.clone());
+        let Proposition::IntegerMathLessOrEqual(_, right) =
+            &crate::lift_exact_integer_order(&goal).unwrap()
+        else {
+            unreachable!()
+        };
+        let order = mle(mvar(1, small), right.clone());
+        let equality = meq(mlit_u(0), mvar(1, small));
+        let assumptions = [order.clone(), equality.clone()];
+        let proof = node(
+            goal.clone(),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(assume(0, order)),
+                equality: Box::new(assume(1, equality)),
+                endpoint: 0,
+            },
+        );
+        let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
+        let Term::Apply { function, argument } = checked.arena.get(checked.certificate.term) else {
+            panic!("expected the exact-source projection");
+        };
+        assert_order_theorem_application(&checked, argument);
+        let Term::Constant { declaration, .. } = checked.arena.get(function) else {
+            panic!("the projection takes only the proved mathematical order");
+        };
+        assert!(checked.certificate.signature[declaration as usize].is_assumption());
+        let wrong = le(u(carrier, 1), expression);
+        expect_err(
+            &context,
+            &wrong,
+            &assumptions,
+            &[],
+            &node(wrong.clone(), proof.rule),
+        );
+    }
+}
+
 #[test]
 fn product_substitution_changes_only_the_factor_with_evidence() {
     let ty = u64_ty();
@@ -541,6 +695,48 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
 // ------------------------------------------------------------------------
 // 2. Binary numerals & carry/signed-zero closures
 // ------------------------------------------------------------------------
+
+#[test]
+fn equality_composition_keeps_both_directions_free_of_rule_assumptions() {
+    let carrier = u8_ty();
+    let context = ctx_int(&[0, 1, 2], carrier);
+    let (x, y, z) = (val(0, carrier), val(1, carrier), val(2, carrier));
+    for (start, middle) in [(&x, &y), (&y, &x)] {
+        let first = eq(start.clone(), middle.clone());
+        let second = eq(middle.clone(), start.clone());
+        let assumptions = [first.clone(), second.clone()];
+        let rule = ProofRule::EqualityTransitivity {
+            left_equals_middle: Box::new(assume(0, first)),
+            middle_equals_right: Box::new(assume(1, second)),
+        };
+        let goal = eq(start.clone(), start.clone());
+        let checked = verify_and_forge(
+            &context,
+            &goal,
+            &assumptions,
+            &[],
+            &node(goal.clone(), rule.clone()),
+        );
+        assert!(matches!(
+            checked.arena.get(checked.certificate.term),
+            Term::IdElim { .. }
+        ));
+        assert_eq!(
+            certificate_assumption_closure(&checked.arena, &checked.certificate).len(),
+            2,
+            "only the two input values belong in the assumption closure"
+        );
+
+        let wrong = eq(start.clone(), z.clone());
+        expect_err(
+            &context,
+            &wrong,
+            &assumptions,
+            &[],
+            &node(wrong.clone(), rule),
+        );
+    }
+}
 
 #[test]
 fn binary_carry_signed_zero_closures_and_large_opaque_values() {
@@ -2367,10 +2563,12 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
     let cons = |l: &str, r: &str| {
         Proposition::ContentConservation(ContentConservation::new(alg.clone(), cterm(l), cterm(r)))
     };
-    for (a, b, c) in [
-        (("a", "b"), ("b", "c"), ("a", "c")),
-        (("a", "c"), ("b", "c"), ("a", "b")),
-        (("b", "c"), ("a", "b"), ("a", "c")),
+    for (a, b, c, signature_len) in [
+        (("a", "b"), ("b", "c"), ("a", "c"), 5),
+        (("a", "c"), ("b", "c"), ("a", "b"), 5),
+        (("b", "c"), ("a", "b"), ("a", "c"), 5),
+        (("a", "b"), ("a", "b"), ("a", "a"), 4),
+        (("a", "b"), ("a", "b"), ("b", "b"), 4),
     ] {
         let (p1, p2, g) = (cons(a.0, a.1), cons(b.0, b.1), cons(c.0, c.1));
         let pr = node(
@@ -2381,7 +2579,7 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
             },
         );
         let d = verify_and_forge(&c_ctx, &g, &[], &[p1, p2], &pr);
-        assert_eq!(d.certificate.signature.len(), 5);
+        assert_eq!(d.certificate.signature.len(), signature_len);
         assert!(matches!(
             d.arena.get(d.certificate.term),
             Term::IdElim { .. }
