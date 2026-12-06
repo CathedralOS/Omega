@@ -258,3 +258,112 @@ fn conversion_cannot_bypass_denotation_resource_limits() {
     );
     assert!(check_certificate(&context(), &deep, from_ref(&deep), &[], &proof).is_err());
 }
+
+#[test]
+fn ieee_float_comparison_negation_converts_both_directions_without_rule_assumptions() {
+    use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat};
+
+    let kinds = [
+        IeeeFloatComparisonKind::Equal,
+        IeeeFloatComparisonKind::NotEqual,
+        IeeeFloatComparisonKind::LessThan,
+        IeeeFloatComparisonKind::LessOrEqual,
+        IeeeFloatComparisonKind::NotLessThan,
+        IeeeFloatComparisonKind::NotLessOrEqual,
+    ];
+    for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
+        let scalar = ScalarType::IeeeFloat(format);
+        let id1 = ValueId::new(1).unwrap();
+        let id2 = ValueId::new(2).unwrap();
+        let subjects = [(id1, scalar), (id2, scalar)];
+        let left = ScalarTerm::value(id1, scalar);
+        let right = ScalarTerm::value(id2, scalar);
+        let replay = |goal: &Proposition, premise: &Proposition| {
+            let proof = converted(
+                goal.clone(),
+                ProofNode {
+                    conclusion: premise.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                },
+            );
+            proof_admission::verify_bounded_theorem(
+                &subjects,
+                &[],
+                &[],
+                goal,
+                from_ref(premise),
+                &[],
+                &proof,
+                &mut proof_admission::Budget::default(),
+            )
+        };
+        for kind in kinds {
+            let positive = Proposition::ScalarIeeeFloatComparison {
+                kind,
+                format,
+                left: left.clone(),
+                right: right.clone(),
+            };
+            let complement = Proposition::ScalarIeeeFloatComparison {
+                kind: kind.negated(),
+                format,
+                left: left.clone(),
+                right: right.clone(),
+            };
+            let negation = Proposition::Implication {
+                premise: Box::new(positive.clone()),
+                conclusion: Box::new(Proposition::Falsehood),
+            };
+            replay(&negation, &complement)
+                .expect("complement proves negated IEEE comparison without rule assumptions");
+            replay(&complement, &negation)
+                .expect("negated IEEE comparison proves complement without rule assumptions");
+            assert!(
+                replay(&complement, &positive).is_err(),
+                "positive comparison must not prove its complement"
+            );
+            assert!(
+                replay(&negation, &positive).is_err(),
+                "positive comparison must not prove its own negation"
+            );
+            let unrelated = Proposition::ScalarIeeeFloatComparison {
+                kind: match kind {
+                    IeeeFloatComparisonKind::Equal | IeeeFloatComparisonKind::NotEqual => {
+                        IeeeFloatComparisonKind::LessThan
+                    }
+                    _ => IeeeFloatComparisonKind::Equal,
+                },
+                format,
+                left: left.clone(),
+                right: right.clone(),
+            };
+            let unrelated_negation = Proposition::Implication {
+                premise: Box::new(unrelated),
+                conclusion: Box::new(Proposition::Falsehood),
+            };
+            assert!(
+                replay(&unrelated_negation, &complement).is_err(),
+                "complement must not prove negation of a different comparison kind"
+            );
+        }
+        let lt_swapped_neg = Proposition::Implication {
+            premise: Box::new(Proposition::ScalarIeeeFloatComparison {
+                kind: IeeeFloatComparisonKind::LessThan,
+                format,
+                left: right.clone(),
+                right: left.clone(),
+            }),
+            conclusion: Box::new(Proposition::Falsehood),
+        };
+        let not_lt = Proposition::ScalarIeeeFloatComparison {
+            kind: IeeeFloatComparisonKind::NotLessThan,
+            format,
+            left: left.clone(),
+            right: right.clone(),
+        };
+        assert!(
+            replay(&not_lt, &lt_swapped_neg).is_err(),
+            "swapped operands must not prove non-symmetric complement"
+        );
+    }
+}
