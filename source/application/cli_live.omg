@@ -1189,15 +1189,63 @@ machine os_verify_math_certs_leaf(src: @[u8], prog: @|arena|::ProgramArena) -> b
         _ -> 65
     };
     transition c2 <= 64 {
-        true -> run_kernel(src, @decls, c2),
+        true -> run_kernel(src, prog, @decls, c2),
         _ -> false
     }
 
-    machine run_kernel(src: @[u8], decls: @[|mcert|::MathDeclDesc; 64], count: u64) -> bool
+    machine run_kernel(src: @[u8], prog: @|arena|::ProgramArena, decls: @[|mcert|::MathDeclDesc; 64], count: u64) -> bool
     requires count <= 64 terminates? {
         transition count == 0 {
             true -> true,
-            _ -> |mcert|::verify_program_math_decls(src, @decls[0..count]) == |mlvl|::ERR_OK
+            _ -> {
+                mutable imports: [|mcert|::FoundationAlias; 128];
+                let used: u64 = collect_foundation_aliases(src, prog, @mutable imports, 1, 0);
+                mutable parameters: [|mcert|::MathParameter; 1024];
+                let bound: u64 = prog.param_count;
+                used <= 128 && bound < 1024 && collect_parameters(prog, @mutable parameters, 1, bound)
+                    && |mcert|::verify_program_math_decls(src, @decls[0..count], @imports[0..used], @parameters[0..bound + 1]) == |mlvl|::ERR_OK
+            }
+        }
+    }
+
+    machine collect_parameters(prog: @|arena|::ProgramArena, out: @mutable [|mcert|::MathParameter; 1024], i: u64, last: u64) -> bool terminates? {
+        transition {
+            i > last -> true,
+            i < 1024 -> {
+                let p: |arena|::Param = prog.params[i];
+                transition p.name_start <= 4294967295 && p.name_len <= 4294967295 && p.type_start <= 4294967295 && p.type_len <= 4294967295 {
+                    true -> {
+                        out[i] = |mcert|::MathParameter { name_start: p.name_start as u32, name_len: p.name_len as u32,
+                            type_start: p.type_start as u32, type_len: p.type_len as u32 };
+                        collect_parameters(prog, out, i + 1, last)
+                    },
+                    false -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine collect_foundation_aliases(src: @[u8], prog: @|arena|::ProgramArena, imports: @mutable [|mcert|::FoundationAlias; 128], i: u64, used: u64) -> u64 terminates? {
+        transition i <= prog.import_count && i < 128 && used < 128 {
+            true -> {
+                let root: u64 = prog.mods.imp_root_start[i];
+                let rel: u64 = prog.mods.imp_rel_start[i];
+                let len: u64 = prog.mods.imp_rel_len[i];
+                let start: u64 = prog.mods.imp_eff_alias_start[i];
+                let size: u64 = prog.mods.imp_eff_alias_len[i];
+                let exact: bool = prog.mods.imp_root_len[i] == 5 && root <= src.length && 5 <= src.length - root
+                    && slice_eq(@src[root..root + 5], "omega") && rel <= src.length && len <= src.length - rel
+                    && slice_eq(@src[rel..rel + len], "language/core/foundation.omg");
+                transition exact && size > 0 && start <= 4294967295 && size <= 4294967295 {
+                    true -> {
+                        imports[used] = |mcert|::FoundationAlias { file_id: prog.imports[i].file_id, name_start: start as u32, name_len: size as u32 };
+                        collect_foundation_aliases(src, prog, imports, i + 1, used + 1)
+                    },
+                    false -> collect_foundation_aliases(src, prog, imports, i + 1, used)
+                }
+            },
+            false -> used
         }
     }
 
@@ -1263,7 +1311,7 @@ machine os_verify_math_certs_leaf(src: @[u8], prog: @|arena|::ProgramArena) -> b
     ) -> u64
     requires did < 512, c < 64 terminates? {
         let is_axiom: bool = (prog.decl_proof_flags[did] & |arena|::FLAG_IS_AXIOM) != 0;
-        decls[c] = match is_axiom {
+        mutable definition: |mcert|::MathDeclDesc = match is_axiom {
             true -> |mcert|::math_decl_axiom(
                 narrow_u32(d.name_start), narrow_u32(d.name_len),
                 narrow_u32(d.ret_type_start), narrow_u32(d.ret_type_len)
@@ -1274,6 +1322,11 @@ machine os_verify_math_certs_leaf(src: @[u8], prog: @|arena|::ProgramArena) -> b
                 narrow_u32(d.body_start), narrow_u32(d.body_len)
             )
         };
+        definition.authored = true;
+        definition.file_id = d.file_id;
+        definition.first_parameter = d.first_param;
+        definition.parameter_count = d.param_count;
+        decls[c] = definition;
         collect_defs(prog, decls, c + 1, did + 1)
     }
 
