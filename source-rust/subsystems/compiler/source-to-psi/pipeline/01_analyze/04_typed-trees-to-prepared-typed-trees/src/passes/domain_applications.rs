@@ -31,6 +31,14 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Vec<prepared_source::DomainSc
             application,
         });
     }
+    prepare_pending(program);
+    schemas
+}
+
+/// Prepare any retained domain application whose theory has not yet been
+/// instantiated (for example, applications created when specialized const
+/// arguments settle after the initial pass).
+pub(crate) fn prepare_pending(program: &mut TypedTrees) {
     // Copying a fact may retain more applications. Visit those rows in the same pass.
     let mut position = 0;
     while let Some(row) = program.applied_domain_applications.get(position) {
@@ -45,7 +53,6 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Vec<prepared_source::DomainSc
         }
         position += 1;
     }
-    schemas
 }
 
 fn apply(
