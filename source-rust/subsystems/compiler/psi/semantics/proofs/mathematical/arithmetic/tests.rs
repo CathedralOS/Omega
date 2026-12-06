@@ -25,6 +25,9 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
     let (_, _, wrap_laws) = theory
         .ensure_wrap_laws(&mut arena, &mut declarations)
         .expect("emit wrapping integer theory");
+    let (_, _, _, floor_div) = theory
+        .ensure_floor_div_laws(&mut arena, &mut declarations)
+        .expect("emit floor division integer theory");
     let (_, _, binary_add) = theory
         .ensure_binary_add_laws(&mut arena, &mut declarations)
         .expect("emit binary addition integer theory");
@@ -160,6 +163,9 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         wrap_laws.int_rem_small,
         wrap_laws.int_euc_mod_adjust_of_nonneg,
         wrap_laws.int_wrap_range_id,
+        div_ops.int_floor_div,
+        floor_div.int_floor_div_lower,
+        floor_div.int_floor_div_upper,
         bw_ops.int_and,
         bw_ops.int_or,
         bw_laws.int_and_comm,
