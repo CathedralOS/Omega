@@ -435,9 +435,17 @@ impl Terminator {
             .map(|edge| edge.arguments)
     }
 
-    pub fn successor_block_arguments(&self) -> Vec<&[StructuralArgument]> {
+    /// Record operands are transferred on the selected edge, including a case arm.
+    pub fn successor_storage_transfers(
+        &self,
+    ) -> impl Iterator<Item = (EdgeId, &[StructuralArgument])> {
         self.successors()
-            .map(|successor| successor.structural_arguments)
+            .map(|successor| (successor.edge, successor.structural_arguments))
+    }
+
+    pub fn successor_block_arguments(&self) -> Vec<&[StructuralArgument]> {
+        self.successor_storage_transfers()
+            .map(|(_, arguments)| arguments)
             .collect()
     }
 

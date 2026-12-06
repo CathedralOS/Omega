@@ -193,7 +193,11 @@ impl<'t> Program<'t> {
             || !call.evidence_arguments.is_empty()
             || call.receiver.is_valid()
         {
-            return unserved("layout query without exactly one type operand");
+            return Err(crate::reject(
+                id,
+                source,
+                "layout query requires exactly one type operand and no value, receiver, or evidence arguments",
+            ));
         }
         let value = self.value_type(id, operand.type_reference)?;
         let subject = match value {
@@ -240,10 +244,18 @@ impl<'t> Program<'t> {
             || !call.evidence_arguments.is_empty()
             || call.receiver.is_valid()
         {
-            return unserved("code_layout requires no value, receiver, or evidence arguments");
+            return Err(crate::reject(
+                id,
+                source,
+                "`code_layout` requires no value, receiver, or evidence arguments",
+            ));
         }
         if request.operand.application.is_some() {
-            return unserved("code_layout requires a closed executable machine application");
+            return Err(crate::reject(
+                id,
+                source,
+                "`code_layout` requires a closed executable machine application",
+            ));
         }
         if !request.operand.symbol.is_valid()
             || self
@@ -306,9 +318,12 @@ impl<'t> Program<'t> {
         operand: &crate::source_state::expression::StaticMachineArgument,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
         if operand.application.is_some() {
-            return unserved("address_of requires a closed executable machine application");
+            return Err(crate::reject(
+                id,
+                source,
+                "`address_of` requires a closed executable machine application",
+            ));
         }
         if !operand.symbol.is_valid()
             || operand.const_literal.is_some()
@@ -475,8 +490,10 @@ impl<'t> Program<'t> {
             ));
         }
         let [argument] = typed.expression_table.expression_handles(call.arguments) else {
-            return Err(unavailable(
-                "sealed borrow needs exactly one actual source argument",
+            return Err(crate::reject(
+                id,
+                source,
+                "sealed borrow requires exactly one actual source argument",
             ));
         };
         if let AccessBorrowBacking::Resident {
@@ -582,7 +599,9 @@ impl<'t> Program<'t> {
                 return Err(unavailable("resident source schema is not a record"));
             };
             if access_view.schema != source_record {
-                return Err(unavailable(
+                return Err(crate::reject(
+                    id,
+                    source,
                     "resident view schema disagrees with the resident content schema",
                 ));
             }

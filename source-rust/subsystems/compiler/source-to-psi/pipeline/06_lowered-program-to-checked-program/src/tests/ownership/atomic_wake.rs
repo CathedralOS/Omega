@@ -347,11 +347,27 @@ fn computed_subject_is_retired_on_a_real_backedge() {
     );
 }
 
-// Borrowing a computed payload currently refuses in the reader before the
-// cleanup partition. This is fail-closed coverage, not a retirement-loan test.
 #[test]
-fn a_computed_payload_borrow_requires_a_rooted_source() {
-    refused(
+fn a_call_can_borrow_a_computed_payload_until_its_arm_finishes() {
+    execute(
+        r#"
+        data Owner { value: u64; }
+        data Reply { case Ready(owner: Owner); }
+        machine make() -> Reply { Reply::Ready { owner: Owner { value: 97 } } }
+        machine inspect(value: @Owner) -> u64 { value.value }
+        machine build_entry() crashes? Trap {
+            let result: u64 = match make() { Reply::Ready { owner } -> inspect(@owner) };
+            transition result == 97 { true -> done(), _ -> wrong() }
+            machine done() {}
+            machine wrong() crashes Trap { crash Trap; }
+        }
+        "#,
+    );
+}
+
+#[test]
+fn a_computed_payload_borrow_cannot_outlive_its_subject() {
+    let verdict = crate::tests::build_purpose::judge_build(
         r#"
         data Owner { value: u64; }
         data Reply { case Ready(owner: Owner); }
@@ -362,6 +378,12 @@ fn a_computed_payload_borrow_requires_a_rooted_source() {
             loan.owner.value
         }
     "#,
-        "call borrow of a value that is not a place",
+    )
+    .unwrap();
+    assert!(
+        matches!(&verdict, RouteVerdict::Rejected { violations, .. }
+            if violations.iter().any(|row| row.site.is_some()
+                && row.statement.contains("a reference outlives the storage it borrows"))),
+        "{verdict:?}"
     );
 }

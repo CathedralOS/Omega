@@ -5011,56 +5011,60 @@ machine emit_tail_call_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pl
 }
 
 public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, abi: u8, out: @mutable OutputBuffer) -> bool terminates? {
+    mutable plan: |ra|::RegAllocPlan;
+    emit_x64_append_plan(prog, ir, cs, abi, @mutable plan, out)
+}
+
+public machine emit_x64_append_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool terminates? {
     // Safety gate: never emit bytes unless Pass 3 returned CheckState.ok == true.
     transition ir.ok && cs.ok && ir.place_count <= |fir|::MAX_PLACES && ir.val_count <= |fir|::MAX_VALS && ir.block_count > 0 && ir.block_count < |fir|::MAX_BLOCKS && (abi == ABI_WIN64 || abi == ABI_SYSV64) {
-        true -> record_decl(prog, ir, abi, out),
+        true -> record_decl(prog, ir, abi, plan, out),
         _ -> false
     }
 
-    machine record_decl(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, out: @mutable OutputBuffer) -> bool
+    machine record_decl(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool
     requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS terminates? {
         let did: u64 = ir.decl_id;
         let start_fix: u64 = out.fixup_count;
         transition did > 0 && did < |arena|::MAX_DECLS {
-            true -> set_decl_off(prog, ir, did, start_fix, abi, out),
-            _ -> begin_emit(prog, ir, start_fix, abi, out)
+            true -> set_decl_off(prog, ir, did, start_fix, abi, plan, out),
+            _ -> begin_emit(prog, ir, start_fix, abi, plan, out)
         }
     }
 
-    machine set_decl_off(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, start_fix: u64, abi: u8, out: @mutable OutputBuffer) -> bool
+    machine set_decl_off(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, start_fix: u64, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool
     requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS, did < |arena|::MAX_DECLS terminates? {
         // M11 complete erasure: theorem machines & math decls emit 0 bytes and no symbol entry!
         transition (prog.decl_proof_flags[did] & |arena|::FLAG_IS_THEOREM) != 0 || prog.decls[did].kind != |arena|::DECL_MACHINE {
             true -> true,
-            _ -> record_and_emit(prog, ir, did, start_fix, abi, out)
+            _ -> record_and_emit(prog, ir, did, start_fix, abi, plan, out)
         }
     }
 
-    machine record_and_emit(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, start_fix: u64, abi: u8, out: @mutable OutputBuffer) -> bool
+    machine record_and_emit(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, start_fix: u64, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool
     requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS, did < |arena|::MAX_DECLS terminates? {
         out.decl_offsets[did] = out.len;
         out.decl_emitted[did] = 1;
         out.dirty_decl_max = match did > out.dirty_decl_max { true -> did, _ -> out.dirty_decl_max };
-        begin_emit(prog, ir, start_fix, abi, out)
+        begin_emit(prog, ir, start_fix, abi, plan, out)
     }
 
-    machine begin_emit(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, start_fix: u64, abi: u8, out: @mutable OutputBuffer) -> bool
+    machine begin_emit(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, start_fix: u64, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool
     requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS terminates? {
         let vb: u64 = val_base(ir);
         transition vb <= 16777216 {
-            true -> alloc_frame(prog, ir, vb, start_fix, abi, out),
+            true -> alloc_frame(prog, ir, vb, start_fix, abi, plan, out),
             _ -> false
         }
     }
 
-    machine alloc_frame(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, start_fix: u64, abi: u8, out: @mutable OutputBuffer) -> bool
+    machine alloc_frame(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, start_fix: u64, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool
     requires vb <= 16777216, ir.val_count <= |fir|::MAX_VALS terminates? {
         let fp: FramePlan = scan_frame_plan(prog, ir, abi);
         let ret_sz: u64 = ret_type_byte_size(prog, ir.decl_id, ir.ret_type);
         let self_sret: bool = needs_sret(abi, ir.ret_type, ret_sz);
         let arch: u8 = match abi == ABI_WIN64 { true -> |ra|::ARCH_X64_WIN, _ -> |ra|::ARCH_X64_SYSV };
-        mutable plan: |ra|::RegAllocPlan;
-        |ra|::plan_regalloc(prog, ir, arch, self_sret, @mutable plan);
+        |ra|::plan_regalloc(prog, ir, arch, self_sret, plan);
         let vals_end: u64 = vb + ir.val_count * 8;
         let sret_save_off: u64 = match self_sret { true -> (vals_end + 8), _ -> 0 };
         let after_self_sret: u64 = match self_sret { true -> (vals_end + 8), _ -> vals_end };
@@ -5078,7 +5082,7 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         };
         let raw_bytes: u64 = after_call_sret + cs_bytes + out_area + 16;
         transition raw_bytes <= 33554432 {
-            true -> do_prol(prog, ir, @plan, vb, raw_bytes, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
+            true -> do_prol(prog, ir, plan, vb, raw_bytes, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> false
         }
     }

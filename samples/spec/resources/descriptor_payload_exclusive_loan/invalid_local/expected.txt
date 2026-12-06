@@ -1,1 +1,1 @@
-storage is changed while a conflicting reference remains live (conflicting loans)
+mutates `chosen` while local borrow `selected` is still active (conflicting loans)

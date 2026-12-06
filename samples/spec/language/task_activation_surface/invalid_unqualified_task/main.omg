@@ -1,0 +1,9 @@
+use {omega}/language/core/task.omg;
+
+machine settle<T>(task: |task|::Task<T>) -> |task|::TaskOutcome<T>
+reaches |task|::TaskLifecycle invokes |task|::TaskLifecycle suspends? blocks? crashes? Trap crashes? Abort
+{
+    suspends? blocks? |task|::TaskLifecycle::finish::<T>(task)
+}
+
+machine entry_start() { }

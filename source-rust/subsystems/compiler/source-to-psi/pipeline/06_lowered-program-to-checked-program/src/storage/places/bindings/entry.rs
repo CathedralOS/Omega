@@ -21,9 +21,10 @@ impl AtEntry<'_, '_> {
             .root_kind(leaf.root, concerns)
             .map_err(crate::Unbound::Refused)?;
         if !matches!(kind, StructuralPlaceKind::Parameter { .. }) {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(storage.foreign(
+                concerns,
                 "an entry clause names storage that is no formal",
-            ));
+            )));
         }
         if !matches!(
             storage
@@ -31,9 +32,10 @@ impl AtEntry<'_, '_> {
                 .map_err(crate::Unbound::Refused)?,
             Shape::Scalar(_)
         ) {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(storage.foreign(
+                concerns,
                 "an entry clause names storage that is no scalar field",
-            ));
+            )));
         }
         let held = storage
             .interned(self.tables, &leaf, concerns)
@@ -50,9 +52,10 @@ impl AtEntry<'_, '_> {
             .map_err(crate::Unbound::Refused)?
             .scalar_type;
         if held_type != scalar_type {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(storage.foreign(
+                concerns,
                 "a formal's field holds a value of another type than its clause term",
-            ));
+            )));
         }
         Ok(ScalarTerm::value(held, scalar_type))
     }
@@ -239,9 +242,12 @@ impl<'a> InputPlaces<'a> for AtEntry<'_, 'a> {
             &self.storage.lowered.structural_parameters,
             root,
         )
-        .ok_or(crate::Unbound::Unsupported(
-            "a clause names storage that is no input",
-        ))?;
+        .ok_or_else(|| {
+            crate::Unbound::Refused(self.storage.foreign(
+                Construct::Machine,
+                "a clause names storage that is no input",
+            ))
+        })?;
         extended(
             Lineage {
                 root,

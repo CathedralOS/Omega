@@ -863,10 +863,10 @@ fn wholly_anonymous_arithmetic_lands_exactly_or_is_refused() {
             super::types::AnonymousLanding::ExplicitAs,
         )
     };
-    assert!(matches!(
+    assert_eq!(
         explicit(cancelled).unwrap().value,
-        IntegerValue::Signed(5)
-    ));
+        bignum::BigInt::from_i64(5)
+    );
     for handle in [half, outside] {
         assert!(matches!(
             explicit(handle),
@@ -2874,5 +2874,2143 @@ fn integer_literal_landing_rejects_missing_mismatched_and_out_of_range_destinati
             .err()
             .expect("out-of-range literal in clause must reject"),
         "this integer literal has value 300, which does not fit in `u8`",
+    );
+}
+
+#[test]
+fn cast_and_domain_removal_violations_reject_instead_of_refusing_unsupported() {
+    use crate::source_state::data::DataDefinition;
+    use crate::source_state::domain::{
+        AccessPlanJudgment, CleanupSelection, DomainAccessPolicy, DomainDefinition,
+    };
+    use crate::source_state::expression::{StaticMachineArgument, TableCastExpression};
+    use crate::source_state::static_applications::StaticMachineApplicationHandle;
+    use crate::source_state::types::{
+        DomainConstraint, DomainConstraintSubject, TypeConstraintNode,
+    };
+    use language_core::cast_form::{CastEntry, CastEntryKind};
+    use language_core::{CastForm, DomainPredicatePresence};
+    use numeric_literals::{IntegerLanding, LandedIntegerType};
+    use numerics::arithmetic::ArithmeticDomain;
+    use terminal_check_tables::RefusalReason;
+
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let src_id = sources
+        .add_checked_instance(
+            "casts.omg".into(),
+            "served",
+            "casts".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let mut builder = SymbolTableBuilder::with_sources(Some(std::sync::Arc::new(sources)));
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let children = builder.insert_children(
+        root,
+        builtin_type_symbols().into_iter().chain([
+            (
+                SymbolKind::Machine,
+                SymbolNameRef::Source(source_text::SourceSpan::new(
+                    src_id,
+                    source_text::Span::new(0, 6),
+                )),
+            ),
+            (SymbolKind::Data, SymbolNameRef::Static("Pair")),
+            (SymbolKind::Domain, SymbolNameRef::Static("Plain")),
+            (SymbolKind::Domain, SymbolNameRef::Static("Guarded")),
+            (SymbolKind::Domain, SymbolNameRef::Static("Cleaned")),
+            (SymbolKind::Data, SymbolNameRef::Static("QuotientCarrier")),
+            (SymbolKind::Data, SymbolNameRef::Static("Quotient")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("pair_arg")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("u_arg")),
+            (SymbolKind::BuiltinType, SymbolNameRef::Static("u")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("carrier_arg")),
+            (SymbolKind::Machine, SymbolNameRef::Static("unit_fn")),
+        ]),
+    );
+    let declared = u32::try_from(symbols::BUILTIN_TYPE_COUNT).unwrap();
+    let caller = children.handle_at(declared);
+    let pair = children.handle_at(declared + 1);
+    let plain_domain = children.handle_at(declared + 2);
+    let guarded_domain = children.handle_at(declared + 3);
+    let cleaned_domain = children.handle_at(declared + 4);
+    let quotient_carrier = children.handle_at(declared + 5);
+    let quotient = children.handle_at(declared + 6);
+    let pair_arg = children.handle_at(declared + 7);
+    let u_arg = children.handle_at(declared + 8);
+    let u_sym = children.handle_at(declared + 9);
+    let carrier_arg = children.handle_at(declared + 10);
+    let unit_fn = children.handle_at(declared + 11);
+    let _unit_state = builder
+        .insert_children(unit_fn, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+    let caller_state = builder
+        .insert_children(caller, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+
+    let symbols = builder.finish();
+    let builtin =
+        |atom: symbols::BuiltinTypeAtom| children.handle_at(u32::try_from(atom.ordinal()).unwrap());
+    let u8_sym = builtin(symbols::BuiltinTypeAtom::U8);
+    let u64_sym = builtin(symbols::BuiltinTypeAtom::U64);
+    let bool_sym = builtin(symbols::BuiltinTypeAtom::Bool);
+    let f64_sym = builtin(symbols::BuiltinTypeAtom::F64);
+
+    let mut typed = TypedTrees {
+        symbols,
+        ..Default::default()
+    };
+
+    let named = |typed: &mut TypedTrees, symbol, name: &str| {
+        typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol,
+            name: name.into(),
+        })
+    };
+    let u8_ref = named(&mut typed, u8_sym, "u8");
+    let u64_ref = named(&mut typed, u64_sym, "u64");
+    let bool_ref = named(&mut typed, bool_sym, "bool");
+    let f64_ref = named(&mut typed, f64_sym, "f64");
+    let u_ref = named(&mut typed, u_sym, "u");
+    let pair_ref = named(&mut typed, pair, "Pair");
+    let quotient_ref = named(&mut typed, quotient, "Quotient");
+
+    typed.push_data_definition(DataDefinition {
+        symbol: pair,
+        name: "Pair".into(),
+        ..Default::default()
+    });
+    typed.push_data_definition(DataDefinition {
+        symbol: quotient_carrier,
+        name: "QuotientCarrier".into(),
+        ..Default::default()
+    });
+    typed.push_data_definition(DataDefinition {
+        symbol: quotient,
+        name: "Quotient".into(),
+        ..Default::default()
+    });
+
+    let plain_id = typed.semantic_domains.intern("Plain");
+    let guarded_id = typed.semantic_domains.intern("Guarded");
+    let cleaned_id = typed.semantic_domains.intern("Cleaned");
+    typed.push_domain_definition(DomainDefinition {
+        symbol: plain_domain,
+        name: "Plain".into(),
+        semantic_id: plain_id,
+        target_type: u8_ref,
+        predicate_presence: DomainPredicatePresence::Absent,
+        ..Default::default()
+    });
+    typed.push_domain_definition(DomainDefinition {
+        symbol: guarded_domain,
+        name: "Guarded".into(),
+        semantic_id: guarded_id,
+        target_type: u8_ref,
+        predicate_presence: DomainPredicatePresence::Absent,
+        access_policy: Some(DomainAccessPolicy {
+            selection: StaticMachineArgument::default(),
+            source_span: Default::default(),
+            plan: AccessPlanJudgment::Unevaluated,
+        }),
+        ..Default::default()
+    });
+    typed.push_domain_definition(DomainDefinition {
+        symbol: cleaned_domain,
+        name: "Cleaned".into(),
+        semantic_id: cleaned_id,
+        target_type: u8_ref,
+        predicate_presence: DomainPredicatePresence::Absent,
+        cleanup_selection: Some(CleanupSelection {
+            application: StaticMachineApplicationHandle::invalid(),
+            authorization: None,
+            subject: u8_ref,
+        }),
+        ..Default::default()
+    });
+
+    let plain_constraint =
+        typed
+            .type_reference_table
+            .insert_constraints([TypeConstraintNode::Domain(DomainConstraint {
+                name: "Plain".into(),
+                symbol: plain_domain,
+                semantic_id: plain_id,
+                subject: DomainConstraintSubject::Declared,
+                ..Default::default()
+            })]);
+    let u8_in_plain_ref = typed
+        .type_reference_table
+        .insert(TypeReferenceNode::Constrained {
+            base_type: u8_ref,
+            constraints: plain_constraint,
+        });
+
+    let u8_lit = typed.expression_table.insert(ExpressionNode::Integer(
+        IntegerLiteral::from_value(5).with_landing(IntegerLanding {
+            landed_type: LandedIntegerType::U8,
+            domain: ArithmeticDomain::Exact,
+        }),
+    ));
+    let bool_lit = typed.expression_table.insert(ExpressionNode::Boolean(true));
+    let make_name = |typed: &mut TypedTrees, symbol, label: &'static str| {
+        let mut members = arena::HandleSpan::empty();
+        typed.expression_table.push_name_path_member(
+            &mut members,
+            crate::source_state::name::Identifier::generated(label),
+        );
+        typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                members,
+                head_symbol: symbol,
+                symbol,
+                ..Default::default()
+            }))
+    };
+    let u_name = make_name(&mut typed, u_arg, "u_arg");
+    let pair_name = make_name(&mut typed, pair_arg, "pair_arg");
+    let carrier_name = make_name(&mut typed, carrier_arg, "carrier_arg");
+    let caller_states = typed
+        .machine_states
+        .insert_many([crate::source_state::state::State {
+            symbol: caller_state,
+            ..Default::default()
+        }]);
+    typed.push_machine(crate::source_state::machine::Machine {
+        symbol: caller,
+        states: caller_states,
+        body_is_present: true,
+        body_status: crate::source_state::machine::MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+    let unit_call = typed.expression_table.insert(ExpressionNode::Call(
+        crate::source_state::expression::TableCallExpression {
+            target_symbol: caller,
+            target: "served".into(),
+            ..Default::default()
+        },
+    ));
+
+    let make_cast = |typed: &mut TypedTrees,
+                     value: ExpressionHandle,
+                     target_type: TypeReferenceHandle,
+                     domain: ArithmeticDomain,
+                     form: CastForm,
+                     result_type: TypeReferenceHandle| {
+        typed
+            .expression_table
+            .insert(ExpressionNode::Cast(TableCastExpression {
+                value,
+                target_type,
+                operand_type: Default::default(),
+                recast_storage_type: Default::default(),
+                result_type,
+                target_label: arena::HandleSpan::empty(),
+                domain,
+                semantic_domain: arena::HandleSpan::empty(),
+                semantic_domain_arguments: arena::HandleSpan::empty(),
+                semantic_domain_symbol: SymbolHandle::invalid(),
+                semantic_domain_id: semantic_vocabulary::SemanticDomainId::NULL,
+                form,
+            }))
+    };
+
+    let valid_widen = make_cast(
+        &mut typed,
+        u8_lit,
+        u64_ref,
+        ArithmeticDomain::Exact,
+        CastForm::Value,
+        TypeReferenceHandle::invalid(),
+    );
+    let valid_policy = make_cast(
+        &mut typed,
+        u8_lit,
+        u8_ref,
+        ArithmeticDomain::Wrapping,
+        CastForm::Value,
+        TypeReferenceHandle::invalid(),
+    );
+    let policy_on_bool = make_cast(
+        &mut typed,
+        bool_lit,
+        bool_ref,
+        ArithmeticDomain::Wrapping,
+        CastForm::Value,
+        TypeReferenceHandle::invalid(),
+    );
+    let policy_on_unbounded = make_cast(
+        &mut typed,
+        u_name,
+        u_ref,
+        ArithmeticDomain::Wrapping,
+        CastForm::Value,
+        TypeReferenceHandle::invalid(),
+    );
+    let cast_to_record = make_cast(
+        &mut typed,
+        u8_lit,
+        pair_ref,
+        ArithmeticDomain::Exact,
+        CastForm::Value,
+        TypeReferenceHandle::invalid(),
+    );
+    let cast_of_record = make_cast(
+        &mut typed,
+        pair_name,
+        u8_ref,
+        ArithmeticDomain::Exact,
+        CastForm::Value,
+        TypeReferenceHandle::invalid(),
+    );
+    let cast_into_domain_type = make_cast(
+        &mut typed,
+        u8_lit,
+        u8_in_plain_ref,
+        ArithmeticDomain::Exact,
+        CastForm::Value,
+        TypeReferenceHandle::invalid(),
+    );
+    let cast_u8_to_bool = make_cast(
+        &mut typed,
+        u8_lit,
+        bool_ref,
+        ArithmeticDomain::Exact,
+        CastForm::Value,
+        TypeReferenceHandle::invalid(),
+    );
+    let cast_bool_to_f64 = make_cast(
+        &mut typed,
+        bool_lit,
+        f64_ref,
+        ArithmeticDomain::Exact,
+        CastForm::Value,
+        TypeReferenceHandle::invalid(),
+    );
+    let valid_quotient = make_cast(
+        &mut typed,
+        carrier_name,
+        quotient_ref,
+        ArithmeticDomain::Exact,
+        CastForm::Value,
+        TypeReferenceHandle::invalid(),
+    );
+    let bad_quotient = make_cast(
+        &mut typed,
+        pair_name,
+        quotient_ref,
+        ArithmeticDomain::Exact,
+        CastForm::Value,
+        TypeReferenceHandle::invalid(),
+    );
+    let domain_cast_unit =
+        typed
+            .expression_table
+            .insert(ExpressionNode::Cast(TableCastExpression {
+                value: unit_call,
+                target_type: u8_ref,
+                operand_type: Default::default(),
+                recast_storage_type: Default::default(),
+                result_type: u8_in_plain_ref,
+                target_label: arena::HandleSpan::empty(),
+                domain: ArithmeticDomain::Exact,
+                semantic_domain: arena::HandleSpan::empty(),
+                semantic_domain_arguments: arena::HandleSpan::empty(),
+                semantic_domain_symbol: plain_domain,
+                semantic_domain_id: plain_id,
+                form: CastForm::Entry(CastEntry {
+                    kind: CastEntryKind::Add,
+                    first: true,
+                    after_carrier: false,
+                    slice_element: false,
+                }),
+            }));
+
+    let mut program = Program::new(&typed, false);
+    let id = program.reserve_row(caller).unwrap();
+    let u8_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u_type = ScalarType::Integer(IntegerType::unbounded(IntegerSign::Unsigned));
+    let u8_value = crate::body::ValueType::plain(u8_type);
+    let pair_record = program.record(id, pair).unwrap();
+    let carrier_record = program.record(id, quotient_carrier).unwrap();
+    let quotient_record = program.record(id, quotient).unwrap();
+    let (
+        crate::body::ValueType::Record(carrier_id, ..),
+        crate::body::ValueType::Record(quotient_id, ..),
+    ) = (carrier_record, quotient_record)
+    else {
+        unreachable!()
+    };
+    program
+        .quotients
+        .push(crate::read::quotients::QuotientRecord {
+            record: quotient_id,
+            declaration: quotient,
+            identity: "Quotient".to_owned(),
+            carrier: carrier_id,
+            relation: SymbolHandle::invalid(),
+            relation_name: "rel".to_owned(),
+            formula: semantic_vocabulary::Proposition::Conjunction(Vec::new()),
+            rows: Vec::new(),
+        });
+    let slots = [
+        Slot {
+            symbol: pair_arg,
+            value_type: pair_record,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        },
+        Slot {
+            symbol: u_arg,
+            value_type: crate::body::ValueType::plain(u_type),
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        },
+        Slot {
+            symbol: carrier_arg,
+            value_type: carrier_record,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        },
+    ];
+    let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+
+    // Positive twins: exact widening, fixed-width policy cast, and removing an unrestricted domain.
+    assert_eq!(
+        program
+            .expression(id, &slots, valid_widen, None)
+            .unwrap()
+            .result,
+        Some(crate::body::ValueType::plain(u64_type))
+    );
+    assert_eq!(
+        program
+            .expression(id, &slots, valid_policy, None)
+            .unwrap()
+            .result,
+        Some(crate::body::ValueType::Scalar(
+            u8_type,
+            crate::body::Qualification::of_policy(crate::body::Policy::Wrapping)
+        ))
+    );
+    program
+        .domain_removal(
+            id,
+            crate::body::DomainInstance {
+                declaration: plain_domain,
+                identity: plain_id,
+            },
+            u8_value,
+            no_span,
+        )
+        .unwrap();
+
+    // Negative twins: every spec-forbidden cast or domain removal rejects with `Violation`.
+    let expect_violation = |refusal: crate::Refusal, expected: &str| {
+        assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+        assert!(
+            refusal.detail.contains(expected),
+            "expected `{expected}` in `{}`",
+            refusal.detail
+        );
+    };
+
+    expect_violation(
+        program
+            .expression(id, &slots, policy_on_bool, None)
+            .unwrap_err(),
+        "names an arithmetic policy for a type that cannot carry one",
+    );
+    expect_violation(
+        program
+            .expression(id, &slots, policy_on_unbounded, None)
+            .unwrap_err(),
+        "names an arithmetic policy for a type that cannot carry one",
+    );
+    expect_violation(
+        program
+            .expression(id, &slots, cast_to_record, None)
+            .unwrap_err(),
+        "carrier cast targets a non-scalar type",
+    );
+    expect_violation(
+        program
+            .expression(id, &slots, cast_of_record, None)
+            .unwrap_err(),
+        "carrier cast's operand is not a scalar",
+    );
+    expect_violation(
+        program
+            .expression(id, &slots, cast_into_domain_type, None)
+            .unwrap_err(),
+        "carrier cast targets cannot spell a declared domain",
+    );
+    expect_violation(
+        program
+            .expression(id, &slots, cast_u8_to_bool, None)
+            .unwrap_err(),
+        "no exact conversion between its operand and target scalar types",
+    );
+    expect_violation(
+        program
+            .expression(id, &slots, cast_bool_to_f64, None)
+            .unwrap_err(),
+        "no exact conversion between its operand and target scalar types",
+    );
+    program.mathematical = true;
+    assert_eq!(
+        program
+            .expression(id, &slots, valid_quotient, None)
+            .unwrap()
+            .result,
+        Some(quotient_record)
+    );
+    expect_violation(
+        program
+            .expression(id, &slots, bad_quotient, None)
+            .unwrap_err(),
+        "quotient cast's operand does not match",
+    );
+    program.mathematical = false;
+    expect_violation(
+        program
+            .expression(id, &slots, domain_cast_unit, None)
+            .unwrap_err(),
+        "domain cast cannot qualify a Unit value",
+    );
+    expect_violation(
+        program
+            .domain_removal(
+                id,
+                crate::body::DomainInstance {
+                    declaration: guarded_domain,
+                    identity: guarded_id,
+                },
+                u8_value,
+                no_span,
+            )
+            .unwrap_err(),
+        "removal of a domain governed by an access policy",
+    );
+    expect_violation(
+        program
+            .domain_removal(
+                id,
+                crate::body::DomainInstance {
+                    declaration: cleaned_domain,
+                    identity: cleaned_id,
+                },
+                u8_value,
+                no_span,
+            )
+            .unwrap_err(),
+        "removal of a domain with cleanup obligations",
+    );
+}
+
+#[test]
+fn type_qualification_violations_reject_instead_of_refusing_unsupported() {
+    use crate::source_state::domain::DomainDefinition;
+    use crate::source_state::types::{
+        DomainConstraint, DomainConstraintSubject, TypeConstraintNode,
+    };
+    use language_core::DomainPredicatePresence;
+    use numerics::arithmetic::ArithmeticDomain;
+    use terminal_check_tables::RefusalReason;
+
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let src_id = sources
+        .add_checked_instance(
+            "casts.omg".into(),
+            "served",
+            "casts".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let mut builder = SymbolTableBuilder::with_sources(Some(std::sync::Arc::new(sources)));
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let children = builder.insert_children(
+        root,
+        builtin_type_symbols().into_iter().chain([
+            (
+                SymbolKind::Machine,
+                SymbolNameRef::Source(source_text::SourceSpan::new(
+                    src_id,
+                    source_text::Span::new(0, 6),
+                )),
+            ),
+            (SymbolKind::Domain, SymbolNameRef::Static("Tag")),
+            (SymbolKind::BuiltinType, SymbolNameRef::Static("u")),
+        ]),
+    );
+    let declared = u32::try_from(symbols::BUILTIN_TYPE_COUNT).unwrap();
+    let caller = children.handle_at(declared);
+    let tag_domain = children.handle_at(declared + 1);
+    let u_sym = children.handle_at(declared + 2);
+    let symbols = builder.finish();
+    let builtin =
+        |atom: symbols::BuiltinTypeAtom| children.handle_at(u32::try_from(atom.ordinal()).unwrap());
+    let u64_sym = builtin(symbols::BuiltinTypeAtom::U64);
+    let bool_sym = builtin(symbols::BuiltinTypeAtom::Bool);
+
+    let mut typed = TypedTrees {
+        symbols,
+        ..Default::default()
+    };
+    let named = |typed: &mut TypedTrees, symbol, name: &str| {
+        typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol,
+            name: name.into(),
+        })
+    };
+    let u64_ref = named(&mut typed, u64_sym, "u64");
+    let bool_ref = named(&mut typed, bool_sym, "bool");
+    let u_ref = named(&mut typed, u_sym, "u");
+
+    let tag_id = typed.semantic_domains.intern("Tag");
+    typed.push_domain_definition(DomainDefinition {
+        symbol: tag_domain,
+        name: "Tag".into(),
+        semantic_id: tag_id,
+        target_type: u64_ref,
+        predicate_presence: DomainPredicatePresence::Absent,
+        ..Default::default()
+    });
+
+    let tag_constraint = DomainConstraint {
+        name: "Tag".into(),
+        symbol: tag_domain,
+        semantic_id: tag_id,
+        subject: DomainConstraintSubject::Declared,
+        ..Default::default()
+    };
+
+    let constrained =
+        |typed: &mut TypedTrees, base_type: TypeReferenceHandle, items: Vec<TypeConstraintNode>| {
+            let constraints = typed.type_reference_table.insert_constraints(items);
+            typed
+                .type_reference_table
+                .insert(TypeReferenceNode::Constrained {
+                    base_type,
+                    constraints,
+                })
+        };
+
+    let valid_policy = constrained(
+        &mut typed,
+        u64_ref,
+        vec![TypeConstraintNode::ArithmeticDomain(
+            ArithmeticDomain::Wrapping,
+        )],
+    );
+    let valid_domain = constrained(
+        &mut typed,
+        u64_ref,
+        vec![TypeConstraintNode::Domain(tag_constraint.clone())],
+    );
+    let two_policies = constrained(
+        &mut typed,
+        u64_ref,
+        vec![
+            TypeConstraintNode::ArithmeticDomain(ArithmeticDomain::Wrapping),
+            TypeConstraintNode::ArithmeticDomain(ArithmeticDomain::Saturating),
+        ],
+    );
+    let policy_on_bool = constrained(
+        &mut typed,
+        bool_ref,
+        vec![TypeConstraintNode::ArithmeticDomain(
+            ArithmeticDomain::Wrapping,
+        )],
+    );
+    let policy_on_unbounded = constrained(
+        &mut typed,
+        u_ref,
+        vec![TypeConstraintNode::ArithmeticDomain(
+            ArithmeticDomain::Wrapping,
+        )],
+    );
+    let duplicate_domain = constrained(
+        &mut typed,
+        u64_ref,
+        vec![
+            TypeConstraintNode::Domain(tag_constraint.clone()),
+            TypeConstraintNode::Domain(tag_constraint),
+        ],
+    );
+    let unknown_named = constrained(
+        &mut typed,
+        u64_ref,
+        vec![TypeConstraintNode::Named("NoSuchDomain".into())],
+    );
+
+    let mut program = Program::new(&typed, false);
+    let id = program.reserve_row(caller).unwrap();
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    // Positive twins: a fixed-width integer accepts one policy or one declared domain.
+    assert_eq!(
+        program.value_type(id, valid_policy).unwrap(),
+        crate::body::ValueType::Scalar(
+            u64_scalar,
+            crate::body::Qualification::of_policy(crate::body::Policy::Wrapping)
+        )
+    );
+    assert!(program.value_type(id, valid_domain).is_ok());
+
+    let expect_violation = |refusal: crate::Refusal, expected: &str| {
+        assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+        assert!(
+            refusal.detail.contains(expected),
+            "expected `{expected}` in `{}`",
+            refusal.detail
+        );
+    };
+
+    expect_violation(
+        program.value_type(id, two_policies).unwrap_err(),
+        "more than one arithmetic policy",
+    );
+    expect_violation(
+        program.value_type(id, policy_on_bool).unwrap_err(),
+        "arithmetic policy to a non-integer carrier",
+    );
+    expect_violation(
+        program.value_type(id, policy_on_unbounded).unwrap_err(),
+        "arithmetic policy to an unbounded integer",
+    );
+    expect_violation(
+        program.value_type(id, duplicate_domain).unwrap_err(),
+        "more than once",
+    );
+    expect_violation(
+        program.value_type(id, unknown_named).unwrap_err(),
+        "names no visible domain declaration",
+    );
+}
+
+#[test]
+fn clause_call_and_packed_dispatch_violations_reject_instead_of_refusing_unsupported() {
+    use crate::source_state::data::DataDefinition;
+    use crate::source_state::expression::{TableBorrowExpression, TableCallExpression};
+    use crate::source_state::machine::{Machine, MachineBodyStatus};
+    use crate::source_state::signature::StateParameter;
+    use crate::source_state::state::State;
+    use crate::source_state::statement::StatementNode;
+    use numeric_literals::{IntegerLanding, LandedIntegerType};
+    use numerics::arithmetic::ArithmeticDomain;
+    use terminal_check_tables::RefusalReason;
+
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let src_id = sources
+        .add_checked_instance(
+            "clause_calls.omg".into(),
+            "caller helper unit_fn Pair Other",
+            "clause_calls".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let span =
+        |start, end| source_text::SourceSpan::new(src_id, source_text::Span::new(start, end));
+
+    let mut builder = SymbolTableBuilder::with_sources(Some(std::sync::Arc::new(sources)));
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let children = builder.insert_children(
+        root,
+        builtin_type_symbols().into_iter().chain([
+            (SymbolKind::Machine, SymbolNameRef::Source(span(0, 6))),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(7, 13))),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(14, 21))),
+            (SymbolKind::Data, SymbolNameRef::Source(span(22, 26))),
+            (SymbolKind::Data, SymbolNameRef::Source(span(27, 32))),
+            (SymbolKind::Parameter, SymbolNameRef::Static("p")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("other_arg")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("u8_arg")),
+            (SymbolKind::Machine, SymbolNameRef::Static("record_helper")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("rec_formal")),
+            (
+                SymbolKind::Parameter,
+                SymbolNameRef::Static("borrowed_formal"),
+            ),
+        ]),
+    );
+    let declared = u32::try_from(symbols::BUILTIN_TYPE_COUNT).unwrap();
+    let caller = children.handle_at(declared);
+    let helper = children.handle_at(declared + 1);
+    let unit_fn = children.handle_at(declared + 2);
+    let pair = children.handle_at(declared + 3);
+    let other = children.handle_at(declared + 4);
+    let helper_param = children.handle_at(declared + 5);
+    let other_arg = children.handle_at(declared + 6);
+    let u8_arg = children.handle_at(declared + 7);
+    let record_helper = children.handle_at(declared + 8);
+    let rec_formal = children.handle_at(declared + 9);
+    let borrowed_formal = children.handle_at(declared + 10);
+
+    let helper_state = builder
+        .insert_children(helper, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+    let unit_state = builder
+        .insert_children(unit_fn, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+    let rec_state = builder
+        .insert_children(
+            record_helper,
+            [(SymbolKind::State, SymbolNameRef::Static("run"))],
+        )
+        .handle_at(0);
+
+    let symbols = builder.finish();
+    let builtin =
+        |atom: symbols::BuiltinTypeAtom| children.handle_at(u32::try_from(atom.ordinal()).unwrap());
+    let u8_sym = builtin(symbols::BuiltinTypeAtom::U8);
+    let u64_sym = builtin(symbols::BuiltinTypeAtom::U64);
+
+    let mut typed = TypedTrees {
+        symbols,
+        ..Default::default()
+    };
+    let named = |typed: &mut TypedTrees, symbol, name: &str| {
+        typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol,
+            name: name.into(),
+        })
+    };
+    let u8_ref = named(&mut typed, u8_sym, "u8");
+    let _u64_ref = named(&mut typed, u64_sym, "u64");
+    let pair_ref = named(&mut typed, pair, "Pair");
+
+    typed.push_data_definition(DataDefinition {
+        symbol: pair,
+        name: "Pair".into(),
+        ..Default::default()
+    });
+    typed.push_data_definition(DataDefinition {
+        symbol: other,
+        name: "Other".into(),
+        ..Default::default()
+    });
+
+    let make_name = |typed: &mut TypedTrees, symbol, label: &'static str| {
+        let mut members = arena::HandleSpan::empty();
+        typed.expression_table.push_name_path_member(
+            &mut members,
+            crate::source_state::name::Identifier::generated(label),
+        );
+        typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                members,
+                head_symbol: symbol,
+                symbol,
+                ..Default::default()
+            }))
+    };
+
+    let helper_ret = make_name(&mut typed, helper_param, "p");
+    let helper_params = typed.state_parameters.insert_many([StateParameter {
+        symbol: helper_param,
+        name: "p".into(),
+        type_reference: u8_ref,
+        ..Default::default()
+    }]);
+    let helper_stmts = typed
+        .statement_table
+        .insert_statements([StatementNode::Expression(helper_ret)]);
+    let helper_states = typed.machine_states.insert_many([State {
+        symbol: helper_state,
+        parameters: helper_params,
+        return_type: u8_ref,
+        statement_nodes: helper_stmts,
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: helper,
+        states: helper_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+
+    let unit_states = typed.machine_states.insert_many([State {
+        symbol: unit_state,
+        return_type: TypeReferenceHandle::invalid(),
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: unit_fn,
+        states: unit_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+
+    let u8_lit = typed.expression_table.insert(ExpressionNode::Integer(
+        IntegerLiteral::from_value(7).with_landing(IntegerLanding {
+            landed_type: LandedIntegerType::U8,
+            domain: ArithmeticDomain::Exact,
+        }),
+    ));
+    let bool_lit = typed.expression_table.insert(ExpressionNode::Boolean(true));
+    let rec_params = typed.state_parameters.insert_many([StateParameter {
+        symbol: rec_formal,
+        name: "rec_formal".into(),
+        type_reference: pair_ref,
+        ..Default::default()
+    }]);
+    let rec_stmts = typed
+        .statement_table
+        .insert_statements([StatementNode::Expression(u8_lit)]);
+    let rec_states = typed.machine_states.insert_many([State {
+        symbol: rec_state,
+        parameters: rec_params,
+        return_type: u8_ref,
+        statement_nodes: rec_stmts,
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: record_helper,
+        states: rec_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+
+    let other_name = make_name(&mut typed, other_arg, "other_arg");
+    let shared_other_borrow =
+        typed
+            .expression_table
+            .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                target: other_name,
+                access: ReferenceAccess::Shared,
+            }));
+    let mutable_other_borrow =
+        typed
+            .expression_table
+            .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                target: other_name,
+                access: ReferenceAccess::Mutable,
+            }));
+
+    let one_u8_arg = typed.expression_table.insert_expression_handles([u8_lit]);
+    let one_bool_arg = typed.expression_table.insert_expression_handles([bool_lit]);
+    let one_other_arg = typed
+        .expression_table
+        .insert_expression_handles([other_name]);
+
+    let call_unresolved = TableCallExpression {
+        target_symbol: SymbolHandle::invalid(),
+        ..Default::default()
+    };
+    let call_non_machine = TableCallExpression {
+        target_symbol: pair,
+        ..Default::default()
+    };
+    let call_valid_helper = TableCallExpression {
+        target_symbol: helper,
+        arguments: one_u8_arg,
+        ..Default::default()
+    };
+    let call_wrong_arity = TableCallExpression {
+        target_symbol: helper,
+        arguments: arena::HandleSpan::empty(),
+        ..Default::default()
+    };
+    let call_wrong_scalar = TableCallExpression {
+        target_symbol: helper,
+        arguments: one_bool_arg,
+        ..Default::default()
+    };
+    let call_unit = TableCallExpression {
+        target_symbol: unit_fn,
+        ..Default::default()
+    };
+    let call_wrong_record = TableCallExpression {
+        target_symbol: record_helper,
+        arguments: one_other_arg,
+        ..Default::default()
+    };
+
+    let mut program = Program::new(&typed, false);
+    let id = program.reserve_row(caller).unwrap();
+    let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let u8_value = crate::body::ValueType::plain(u8_scalar);
+    let pair_record = program.record(id, pair).unwrap();
+    let other_record = program.record(id, other).unwrap();
+
+    let slots = [
+        Slot {
+            symbol: other_arg,
+            value_type: other_record,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        },
+        Slot {
+            symbol: u8_arg,
+            value_type: u8_value,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        },
+    ];
+    let scope = ClauseScope {
+        logical: None,
+        subject: None,
+        formal_fields: true,
+        slots: &slots,
+        values: &[],
+        bound: &[],
+        owner: caller,
+        result: ResultTerm::Absent("result in test"),
+    };
+    let call_span = span(0, 6);
+
+    // Positive twins: resolved helper call, shared borrow projection, and matching scalar binding.
+    assert_eq!(
+        program
+            .selected_clause_machine(id, Some(call_span), &call_valid_helper)
+            .unwrap(),
+        helper
+    );
+    assert!(
+        program
+            .unfold(id, &scope, call_span, &[u8_lit], &call_valid_helper)
+            .is_ok()
+    );
+    assert!(
+        program
+            .shared_borrowed_clause_projection(
+                id,
+                &scope,
+                borrowed_formal,
+                other_record,
+                shared_other_borrow,
+            )
+            .is_ok()
+    );
+    let mut good_bound = [(
+        helper_param,
+        ScalarTerm::value(ValueId::new(1).unwrap(), u8_scalar),
+    )];
+    assert!(
+        program
+            .bind_call_arguments(id, &scope, &call_valid_helper, &mut good_bound)
+            .is_ok()
+    );
+
+    let expect_violation = |refusal: crate::Refusal, expected: &str| {
+        assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+        assert!(
+            refusal.detail.contains(expected),
+            "expected `{expected}` in `{}`",
+            refusal.detail
+        );
+    };
+
+    // Negative twins in `clause_calls.rs`: all reject with `Violation`, never `Unsupported`.
+    expect_violation(
+        program
+            .selected_clause_machine(id, Some(call_span), &call_unresolved)
+            .unwrap_err(),
+        "names no resolved target declaration",
+    );
+    expect_violation(
+        program
+            .selected_clause_machine(id, Some(call_span), &call_non_machine)
+            .unwrap_err(),
+        "targets a declaration that is not a machine",
+    );
+    expect_violation(
+        program
+            .unfold(id, &scope, call_span, &[], &call_wrong_arity)
+            .err()
+            .expect("wrong arity in unfold must reject"),
+        "expects 1 argument(s), got 0",
+    );
+    expect_violation(
+        program
+            .unfold(id, &scope, call_span, &[], &call_unit)
+            .err()
+            .expect("Unit callee in clause must reject"),
+        "returns Unit and has no value",
+    );
+    expect_violation(
+        program
+            .unfold(id, &scope, call_span, &[other_name], &call_wrong_record)
+            .err()
+            .expect("record type mismatch in clause must reject"),
+        "expects the `Pair` data type but got `Other`",
+    );
+    expect_violation(
+        program
+            .shared_borrowed_clause_projection(
+                id,
+                &scope,
+                borrowed_formal,
+                other_record,
+                mutable_other_borrow,
+            )
+            .err()
+            .expect("mutable borrow in clause must reject"),
+        "must be a shared borrow",
+    );
+    expect_violation(
+        program
+            .shared_borrowed_clause_projection(
+                id,
+                &scope,
+                borrowed_formal,
+                pair_record,
+                shared_other_borrow,
+            )
+            .err()
+            .expect("borrowed type mismatch in clause must reject"),
+        "expects the `Pair` data type but got `Other`",
+    );
+    let mut bad_arity_bound = [(
+        helper_param,
+        ScalarTerm::value(ValueId::new(1).unwrap(), u8_scalar),
+    )];
+    expect_violation(
+        program
+            .bind_call_arguments(id, &scope, &call_wrong_arity, &mut bad_arity_bound)
+            .unwrap_err(),
+        "expects 1 argument(s), got 0",
+    );
+    let mut bad_type_bound = [(
+        helper_param,
+        ScalarTerm::value(ValueId::new(1).unwrap(), u8_scalar),
+    )];
+    expect_violation(
+        program
+            .bind_call_arguments(id, &scope, &call_wrong_scalar, &mut bad_type_bound)
+            .unwrap_err(),
+        "scalar carrier `bool` but the parameter it is passed for requires `u8`",
+    );
+}
+
+#[test]
+fn spec_ruled_query_template_and_domain_cast_refusals_reject_as_violations() {
+    use crate::source_state::data::{MachineParameterContract, TypeParameter, TypeParameterKind};
+    use crate::source_state::expression::{
+        DataLayoutQueryRequest, NativeCodeLayoutRequest, StaticMachineArgument,
+        StaticSymbolApplication, TableCallExpression,
+    };
+    use crate::source_state::machine::{Machine, MachineBodyStatus};
+    use crate::source_state::signature::{StateParameter, StateSignature};
+    use crate::source_state::state::State;
+    use crate::source_state::statement::StatementNode;
+    use language_core::data_layout_queries::DataLayoutQueryKind;
+    use numeric_literals::{IntegerLanding, LandedIntegerType};
+    use numerics::arithmetic::ArithmeticDomain;
+    use terminal_check_tables::RefusalReason;
+
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let src_id = sources
+        .add_checked_instance(
+            "queries_and_templates.omg".into(),
+            "owner_a owner_b F G concrete_u8 concrete_u64",
+            "queries_and_templates".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let span =
+        |start, end| source_text::SourceSpan::new(src_id, source_text::Span::new(start, end));
+
+    let mut builder = SymbolTableBuilder::with_sources(Some(std::sync::Arc::new(sources)));
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let children = builder.insert_children(
+        root,
+        builtin_type_symbols().into_iter().chain([
+            (SymbolKind::Machine, SymbolNameRef::Source(span(0, 7))),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(8, 15))),
+            (
+                SymbolKind::MachineParameter,
+                SymbolNameRef::Source(span(16, 17)),
+            ),
+            (
+                SymbolKind::MachineParameter,
+                SymbolNameRef::Source(span(18, 19)),
+            ),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(20, 31))),
+            (SymbolKind::MachineParameter, SymbolNameRef::Static("H")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("a")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("b")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("x")),
+        ]),
+    );
+    let declared = u32::try_from(symbols::BUILTIN_TYPE_COUNT).unwrap();
+    let owner_a = children.handle_at(declared);
+    let owner_b = children.handle_at(declared + 1);
+    let fn_param_a = children.handle_at(declared + 2);
+    let fn_param_b = children.handle_at(declared + 3);
+    let concrete_u8 = children.handle_at(declared + 4);
+    let fn_param_u64 = children.handle_at(declared + 5);
+    let owner_a_arg = children.handle_at(declared + 6);
+    let owner_b_arg = children.handle_at(declared + 7);
+    let concrete_u8_arg = children.handle_at(declared + 8);
+
+    let owner_a_state = builder
+        .insert_children(owner_a, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+    let owner_b_state = builder
+        .insert_children(owner_b, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+    let concrete_u8_state = builder
+        .insert_children(
+            concrete_u8,
+            [(SymbolKind::State, SymbolNameRef::Static("run"))],
+        )
+        .handle_at(0);
+
+    let symbols = builder.finish();
+    let builtin =
+        |atom: symbols::BuiltinTypeAtom| children.handle_at(u32::try_from(atom.ordinal()).unwrap());
+    let u8_sym = builtin(symbols::BuiltinTypeAtom::U8);
+    let u64_sym = builtin(symbols::BuiltinTypeAtom::U64);
+
+    let mut typed = TypedTrees {
+        symbols,
+        ..Default::default()
+    };
+    let named = |typed: &mut TypedTrees, symbol, name: &str| {
+        typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol,
+            name: name.into(),
+        })
+    };
+    let u8_ref = named(&mut typed, u8_sym, "u8");
+    let u64_ref = named(&mut typed, u64_sym, "u64");
+
+    let u8_formal_sig = typed.state_parameters.insert_many([StateParameter {
+        name: "p".into(),
+        symbol: SymbolHandle::invalid(),
+        type_reference: u8_ref,
+        ..Default::default()
+    }]);
+    let fn_sig_u8 = StateSignature {
+        parameters: u8_formal_sig,
+        return_type: u8_ref,
+        ..Default::default()
+    };
+    let u64_formal_sig = typed.state_parameters.insert_many([StateParameter {
+        name: "q".into(),
+        symbol: SymbolHandle::invalid(),
+        type_reference: u64_ref,
+        ..Default::default()
+    }]);
+    let fn_sig_u64 = StateSignature {
+        parameters: u64_formal_sig,
+        return_type: u64_ref,
+        ..Default::default()
+    };
+    let owner_a_tparams = typed.data_type_parameters.insert_many([
+        TypeParameter {
+            name: "F".into(),
+            symbol: fn_param_a,
+            kind: TypeParameterKind::Machine {
+                contract: MachineParameterContract::Structural(fn_sig_u8.clone()),
+            },
+            bounds: Default::default(),
+        },
+        TypeParameter {
+            name: "H".into(),
+            symbol: fn_param_u64,
+            kind: TypeParameterKind::Machine {
+                contract: MachineParameterContract::Structural(fn_sig_u64),
+            },
+            bounds: Default::default(),
+        },
+    ]);
+    let owner_b_tparams = typed.data_type_parameters.insert_many([TypeParameter {
+        name: "G".into(),
+        symbol: fn_param_b,
+        kind: TypeParameterKind::Machine {
+            contract: MachineParameterContract::Structural(fn_sig_u8),
+        },
+        bounds: Default::default(),
+    }]);
+
+    let lit_u8 = typed.expression_table.insert(ExpressionNode::Integer(
+        IntegerLiteral::from_value(1).with_landing(IntegerLanding {
+            landed_type: LandedIntegerType::U8,
+            domain: ArithmeticDomain::Exact,
+        }),
+    ));
+    let lit_bool = typed.expression_table.insert(ExpressionNode::Boolean(true));
+    let one_arg_u8 = typed.expression_table.insert_expression_handles([lit_u8]);
+
+    let owner_a_params = typed.state_parameters.insert_many([StateParameter {
+        name: "a".into(),
+        symbol: owner_a_arg,
+        type_reference: u8_ref,
+        ..Default::default()
+    }]);
+    let owner_a_stmts = typed
+        .statement_table
+        .insert_statements([StatementNode::Expression(lit_u8)]);
+    let owner_a_states = typed.machine_states.insert_many([State {
+        symbol: owner_a_state,
+        parameters: owner_a_params,
+        return_type: u8_ref,
+        statement_nodes: owner_a_stmts,
+        ..Default::default()
+    }]);
+    let owner_b_params = typed.state_parameters.insert_many([StateParameter {
+        name: "b".into(),
+        symbol: owner_b_arg,
+        type_reference: u8_ref,
+        ..Default::default()
+    }]);
+    let owner_b_stmts = typed
+        .statement_table
+        .insert_statements([StatementNode::Expression(lit_u8)]);
+    let owner_b_states = typed.machine_states.insert_many([State {
+        symbol: owner_b_state,
+        parameters: owner_b_params,
+        return_type: u8_ref,
+        statement_nodes: owner_b_stmts,
+        ..Default::default()
+    }]);
+    let concrete_u8_params = typed.state_parameters.insert_many([StateParameter {
+        name: "x".into(),
+        symbol: concrete_u8_arg,
+        type_reference: u8_ref,
+        ..Default::default()
+    }]);
+    let concrete_u8_stmts = typed
+        .statement_table
+        .insert_statements([StatementNode::Expression(lit_u8)]);
+    let concrete_u8_states = typed.machine_states.insert_many([State {
+        symbol: concrete_u8_state,
+        parameters: concrete_u8_params,
+        return_type: u8_ref,
+        statement_nodes: concrete_u8_stmts,
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: owner_a,
+        type_parameters: owner_a_tparams,
+        states: owner_a_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+    typed.push_machine(Machine {
+        symbol: owner_b,
+        type_parameters: owner_b_tparams,
+        states: owner_b_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+    typed.push_machine(Machine {
+        symbol: concrete_u8,
+        states: concrete_u8_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+
+    let mut program = Program::new(&typed, false);
+    let id = program.reserve_row(owner_a).unwrap();
+    let source = crate::SourceOrigin::of(span(0, 7));
+
+    let expect_violation = |refusal: crate::Refusal, expected: &str| {
+        assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+        assert!(
+            refusal.detail.contains(expected),
+            "expected `{expected}` in `{}`",
+            refusal.detail
+        );
+    };
+
+    // 1. `layout_query`: positive size_of::<u64>(), negative extra value argument.
+    let valid_layout_query = DataLayoutQueryRequest::Type {
+        kind: DataLayoutQueryKind::Size,
+        operand: StaticMachineArgument {
+            type_reference: u64_ref,
+            ..StaticMachineArgument::default()
+        },
+    };
+    let empty_call = TableCallExpression::default();
+    assert!(
+        program
+            .layout_query(id, &empty_call, &valid_layout_query, source)
+            .is_ok()
+    );
+    let extra_arg_call = TableCallExpression {
+        arguments: one_arg_u8,
+        ..TableCallExpression::default()
+    };
+    expect_violation(
+        program
+            .layout_query(id, &extra_arg_call, &valid_layout_query, source)
+            .unwrap_err(),
+        "layout query requires exactly one type operand and no value, receiver, or evidence arguments",
+    );
+
+    // 2. `machine_address_query` & `native_code_layout_query`: positive closed machine,
+    //    negative extra value argument and open application.
+    let closed_machine_arg = StaticMachineArgument {
+        symbol: concrete_u8,
+        ..StaticMachineArgument::default()
+    };
+    let open_machine_arg = StaticMachineArgument {
+        symbol: concrete_u8,
+        application: Some(Box::new(StaticSymbolApplication {
+            member: Default::default(),
+            lifetime_arguments: Default::default(),
+            arguments: Default::default(),
+        })),
+        ..StaticMachineArgument::default()
+    };
+    assert!(
+        program
+            .machine_address_query(id, &closed_machine_arg, source)
+            .is_ok()
+    );
+    expect_violation(
+        program
+            .machine_address_query(id, &open_machine_arg, source)
+            .unwrap_err(),
+        "`address_of` requires a closed executable machine application",
+    );
+    let code_layout_closed = NativeCodeLayoutRequest {
+        operand: closed_machine_arg.clone(),
+        discards_result: false,
+    };
+    let code_layout_open = NativeCodeLayoutRequest {
+        operand: open_machine_arg,
+        discards_result: false,
+    };
+    expect_violation(
+        program
+            .native_code_layout_query(
+                id,
+                ExpressionHandle::invalid(),
+                &extra_arg_call,
+                &code_layout_closed,
+                None,
+                source,
+            )
+            .unwrap_err(),
+        "`code_layout` requires no value, receiver, or evidence arguments",
+    );
+    expect_violation(
+        program
+            .native_code_layout_query(
+                id,
+                ExpressionHandle::invalid(),
+                &empty_call,
+                &code_layout_open,
+                None,
+                source,
+            )
+            .unwrap_err(),
+        "`code_layout` requires a closed executable machine application",
+    );
+
+    // 3. `scalar_domain_cast_type`: positive matching carrier, negative carrier change.
+    let u8_value = crate::body::ValueType::plain(ScalarType::Integer(
+        IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+    ));
+    assert!(
+        program
+            .scalar_domain_cast_type(id, u8_ref, u8_value, source)
+            .is_ok()
+    );
+    expect_violation(
+        program
+            .scalar_domain_cast_type(id, u64_ref, u8_value, source)
+            .unwrap_err(),
+        "domain cast cannot change the scalar carrier type",
+    );
+
+    // 4. `mathematical_application` & `passed_machine`: positive parameter and generic applications,
+    //    negative twins for out-of-scope parameter, extra machine args, wrong arity, mistyped arg,
+    //    const-literal machine arg, wrong machine arity, and signature mismatch.
+    program.mathematical = true;
+    let param_machine_arg = StaticMachineArgument {
+        symbol: fn_param_a,
+        ..StaticMachineArgument::default()
+    };
+    let valid_param_call = program
+        .mathematical_application(id, &[], fn_param_a, &[], &[lit_u8], source)
+        .unwrap();
+    assert!(valid_param_call.is_some());
+    let valid_generic_call = program
+        .mathematical_application(
+            id,
+            &[],
+            owner_b,
+            std::slice::from_ref(&param_machine_arg),
+            &[lit_u8],
+            source,
+        )
+        .unwrap();
+    assert!(valid_generic_call.is_some());
+
+    expect_violation(
+        program
+            .mathematical_application(id, &[], fn_param_b, &[], &[lit_u8], source)
+            .unwrap_err(),
+        "call names a machine parameter of another machine",
+    );
+    expect_violation(
+        program
+            .mathematical_application(
+                id,
+                &[],
+                fn_param_a,
+                std::slice::from_ref(&param_machine_arg),
+                &[lit_u8],
+                source,
+            )
+            .unwrap_err(),
+        "machine parameter does not accept machine arguments",
+    );
+    expect_violation(
+        program
+            .mathematical_application(id, &[], fn_param_a, &[], &[], source)
+            .unwrap_err(),
+        "machine parameter expects 1 value argument(s), got 0",
+    );
+    expect_violation(
+        program
+            .mathematical_application(id, &[], fn_param_a, &[], &[lit_bool], source)
+            .unwrap_err(),
+        "scalar carrier `bool` but the parameter it is passed for requires `u8`",
+    );
+    expect_violation(
+        program
+            .mathematical_application(
+                id,
+                &[],
+                owner_b,
+                &[param_machine_arg.clone(), param_machine_arg],
+                &[lit_u8],
+                source,
+            )
+            .unwrap_err(),
+        "generic mathematical machine expects 1 machine argument(s), got 2",
+    );
+    let wrong_sig_machine_arg = StaticMachineArgument {
+        symbol: fn_param_u64,
+        ..StaticMachineArgument::default()
+    };
+    expect_violation(
+        program
+            .mathematical_application(
+                id,
+                &[],
+                owner_b,
+                &[wrong_sig_machine_arg],
+                &[lit_u8],
+                source,
+            )
+            .unwrap_err(),
+        "machine argument signature differs from the declared machine parameter signature",
+    );
+    let const_literal_machine_arg = StaticMachineArgument {
+        const_literal: Some(IntegerLiteral::from_value(7)),
+        ..StaticMachineArgument::default()
+    };
+    expect_violation(
+        program
+            .mathematical_application(
+                id,
+                &[],
+                owner_b,
+                &[const_literal_machine_arg],
+                &[lit_u8],
+                source,
+            )
+            .unwrap_err(),
+        "machine argument cannot be a constant literal or evidence projection",
+    );
+}
+
+#[test]
+fn spec_ruled_quotient_refusals_reject_as_violations() {
+    use crate::body::{DomainInstance, DomainSet, Qualification};
+    use crate::source_state::data::{
+        DataDefinition, DataProperties, QuotientDefinition, QuotientEquivalenceSelection,
+    };
+    use crate::source_state::expression::{
+        BinaryOperator, QuotientOperationKind, QuotientOperationRequest, QuotientTheoremRole,
+        QuotientTheoremSelection, StaticMachineArgument, TableBinaryExpression,
+        TableCallExpression, TableNamePath,
+    };
+    use crate::source_state::machine::{Machine, MachineBodyStatus};
+    use crate::source_state::signature::{
+        SignatureContract, SignatureContractKind, StateParameter,
+    };
+    use crate::source_state::state::State;
+    use crate::source_state::statement::StatementNode;
+    use crate::source_state::trait_definition::{Conformance, TraitDefinition};
+    use language_core::Multiplicity;
+    use numeric_literals::{IntegerLanding, LandedIntegerType};
+    use numerics::arithmetic::ArithmeticDomain;
+    use semantic_vocabulary::SemanticDomainId;
+    use terminal_check_tables::RefusalReason;
+
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let src_id = sources
+        .add_checked_instance(
+            "quotients.omg".into(),
+            "caller rep cong bad_cong rel other_rel MereEquivalence OtherTrait GoodConf WrongCarrierConf AffineData",
+            "quotients".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let span =
+        |start, end| source_text::SourceSpan::new(src_id, source_text::Span::new(start, end));
+
+    let mut builder = SymbolTableBuilder::with_sources(Some(std::sync::Arc::new(sources)));
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let children = builder.insert_children(
+        root,
+        builtin_type_symbols().into_iter().chain([
+            (SymbolKind::Machine, SymbolNameRef::Source(span(0, 6))),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(7, 10))),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(11, 15))),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(16, 24))),
+            (SymbolKind::Function, SymbolNameRef::Source(span(25, 28))),
+            (SymbolKind::Function, SymbolNameRef::Source(span(29, 38))),
+            (SymbolKind::Trait, SymbolNameRef::Source(span(39, 54))),
+            (SymbolKind::Trait, SymbolNameRef::Source(span(55, 65))),
+            (SymbolKind::Conformance, SymbolNameRef::Source(span(66, 74))),
+            (SymbolKind::Conformance, SymbolNameRef::Source(span(75, 91))),
+            (SymbolKind::Data, SymbolNameRef::Source(span(92, 102))),
+            (SymbolKind::Parameter, SymbolNameRef::Static("x")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("left")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("right")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("extra")),
+        ]),
+    );
+    let declared = u32::try_from(symbols::BUILTIN_TYPE_COUNT).unwrap();
+    let caller = children.handle_at(declared);
+    let rep = children.handle_at(declared + 1);
+    let cong = children.handle_at(declared + 2);
+    let bad_cong = children.handle_at(declared + 3);
+    let rel = children.handle_at(declared + 4);
+    let other_rel = children.handle_at(declared + 5);
+    let mere_eq_trait = children.handle_at(declared + 6);
+    let other_trait = children.handle_at(declared + 7);
+    let good_conf = children.handle_at(declared + 8);
+    let wrong_carrier_conf = children.handle_at(declared + 9);
+    let affine_data = children.handle_at(declared + 10);
+    let rep_param = children.handle_at(declared + 11);
+    let cong_left = children.handle_at(declared + 12);
+    let cong_right = children.handle_at(declared + 13);
+    let cong_extra = children.handle_at(declared + 14);
+
+    let rep_state = builder
+        .insert_children(rep, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+    let cong_state = builder
+        .insert_children(cong, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+    let bad_cong_state = builder
+        .insert_children(
+            bad_cong,
+            [(SymbolKind::State, SymbolNameRef::Static("run"))],
+        )
+        .handle_at(0);
+
+    let symbols = builder.finish();
+    let builtin =
+        |atom: symbols::BuiltinTypeAtom| children.handle_at(u32::try_from(atom.ordinal()).unwrap());
+    let u8_sym = builtin(symbols::BuiltinTypeAtom::U8);
+
+    let mut typed = TypedTrees {
+        symbols,
+        ..Default::default()
+    };
+    let named = |typed: &mut TypedTrees, symbol, name: &str| {
+        typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol,
+            name: name.into(),
+        })
+    };
+    let u8_ref = named(&mut typed, u8_sym, "u8");
+    let rel_ref = named(&mut typed, rel, "rel");
+
+    typed.push_trait_definition(TraitDefinition {
+        symbol: mere_eq_trait,
+        name: "MereEquivalence".into(),
+        ..Default::default()
+    });
+    typed.push_trait_definition(TraitDefinition {
+        symbol: other_trait,
+        name: "OtherTrait".into(),
+        ..Default::default()
+    });
+    let good_conf_args = typed
+        .type_reference_table
+        .insert_type_reference_handles([u8_ref, rel_ref]);
+    let wrong_arity_args = typed
+        .type_reference_table
+        .insert_type_reference_handles([u8_ref]);
+    typed.push_conformance(Conformance {
+        symbol: good_conf,
+        trait_symbol: mere_eq_trait,
+        arguments: good_conf_args,
+        ..Default::default()
+    });
+    typed.push_conformance(Conformance {
+        symbol: wrong_carrier_conf,
+        trait_symbol: mere_eq_trait,
+        arguments: wrong_arity_args,
+        ..Default::default()
+    });
+    typed.push_data_definition(DataDefinition {
+        symbol: affine_data,
+        name: "AffineData".into(),
+        properties: DataProperties {
+            multiplicity: Multiplicity::Affine,
+        },
+        ..Default::default()
+    });
+
+    let make_name = |typed: &mut TypedTrees, symbol, label: &str| {
+        let mut members = arena::HandleSpan::empty();
+        typed.expression_table.push_name_path_member(
+            &mut members,
+            crate::source_state::name::Identifier::generated(label),
+        );
+        typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                members,
+                head_symbol: symbol,
+                symbol,
+                ..Default::default()
+            }))
+    };
+
+    let lit_u8 = typed.expression_table.insert(ExpressionNode::Integer(
+        IntegerLiteral::from_value(1).with_landing(IntegerLanding {
+            landed_type: LandedIntegerType::U8,
+            domain: ArithmeticDomain::Exact,
+        }),
+    ));
+    let lit_bool = typed.expression_table.insert(ExpressionNode::Boolean(true));
+    let rep_ret = make_name(&mut typed, rep_param, "x");
+    let rep_params = typed.state_parameters.insert_many([StateParameter {
+        symbol: rep_param,
+        name: "x".into(),
+        type_reference: u8_ref,
+        ..Default::default()
+    }]);
+    let rep_stmts = typed
+        .statement_table
+        .insert_statements([StatementNode::Expression(rep_ret)]);
+    let rep_states = typed.machine_states.insert_many([State {
+        symbol: rep_state,
+        parameters: rep_params,
+        return_type: u8_ref,
+        statement_nodes: rep_stmts,
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: rep,
+        states: rep_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+
+    // Valid congruence theorem for a pass-through u8 parameter: `ensures rep(left) == rep(left)`.
+    let left_name = make_name(&mut typed, cong_left, "left");
+    let left_args = typed
+        .expression_table
+        .insert_expression_handles([left_name]);
+    let call_rep_left = typed
+        .expression_table
+        .insert(ExpressionNode::Call(TableCallExpression {
+            target_symbol: rep,
+            arguments: left_args,
+            ..Default::default()
+        }));
+    let cong_eq = typed
+        .expression_table
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            policy: ArithmeticDomain::Exact,
+            policy_operands: None,
+            negation: false,
+            operator: BinaryOperator::Equal,
+            left: call_rep_left,
+            right: call_rep_left,
+        }));
+    let cong_facts = typed
+        .proof_facts
+        .insert_many([crate::source_state::domain::ProofFact::Expression(cong_eq)]);
+    let cong_contracts = typed.signature_contracts.insert_many([SignatureContract {
+        kind: SignatureContractKind::Ensures,
+        facts: cong_facts,
+        ..Default::default()
+    }]);
+    let cong_params = typed.state_parameters.insert_many([StateParameter {
+        symbol: cong_left,
+        name: "left".into(),
+        type_reference: u8_ref,
+        ..Default::default()
+    }]);
+    let cong_states = typed.machine_states.insert_many([State {
+        symbol: cong_state,
+        parameters: cong_params,
+        return_type: TypeReferenceHandle::invalid(),
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: cong,
+        states: cong_states,
+        contracts: cong_contracts,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+
+    // Invalid congruence theorem: unexpected extra parameter.
+    let bad_cong_params = typed.state_parameters.insert_many([
+        StateParameter {
+            symbol: cong_right,
+            name: "right".into(),
+            type_reference: u8_ref,
+            ..Default::default()
+        },
+        StateParameter {
+            symbol: cong_extra,
+            name: "extra".into(),
+            type_reference: u8_ref,
+            ..Default::default()
+        },
+    ]);
+    let bad_cong_states = typed.machine_states.insert_many([State {
+        symbol: bad_cong_state,
+        parameters: bad_cong_params,
+        return_type: TypeReferenceHandle::invalid(),
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: bad_cong,
+        states: bad_cong_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+
+    let one_u8_arg = typed.expression_table.insert_expression_handles([lit_u8]);
+    let one_bool_arg = typed.expression_table.insert_expression_handles([lit_bool]);
+
+    let mut program = Program::new(&typed, false);
+    let id = program.reserve_row(caller).unwrap();
+    let source = crate::SourceOrigin::of(span(0, 6));
+    let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let u8_value = crate::body::ValueType::plain(u8_scalar);
+
+    let expect_violation = |refusal: crate::Refusal, expected: &str| {
+        assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+        assert!(
+            refusal.detail.contains(expected),
+            "expected `{expected}` in `{}`",
+            refusal.detail
+        );
+    };
+
+    // 1. `quotient_equivalence`: positive closed MereEquivalence; negative missing / wrong relation / wrong trait / wrong carrier.
+    let good_selection = QuotientEquivalenceSelection {
+        relation: vec!["rel".into()],
+        relation_symbol: rel,
+        relation_arguments: Default::default(),
+        trait_name: "MereEquivalence".into(),
+        trait_symbol: mere_eq_trait,
+        trait_arguments: Default::default(),
+        conformance_name: "GoodConf".into(),
+        conformance_symbol: good_conf,
+        conformance_arguments: Default::default(),
+    };
+    let good_quotient = QuotientDefinition {
+        carrier: u8_ref,
+        relation: vec!["rel".into()],
+        relation_symbol: rel,
+        relation_arguments: Default::default(),
+        equivalence: Some(good_selection.clone()),
+    };
+    assert!(
+        program
+            .quotient_equivalence(id, &good_quotient, u8_value)
+            .is_ok()
+    );
+    expect_violation(
+        program
+            .quotient_equivalence(
+                id,
+                &QuotientDefinition {
+                    equivalence: None,
+                    ..good_quotient.clone()
+                },
+                u8_value,
+            )
+            .unwrap_err(),
+        "quotient that selects no equivalence of its relation",
+    );
+    expect_violation(
+        program
+            .quotient_equivalence(
+                id,
+                &QuotientDefinition {
+                    equivalence: Some(QuotientEquivalenceSelection {
+                        relation_symbol: other_rel,
+                        ..good_selection.clone()
+                    }),
+                    ..good_quotient.clone()
+                },
+                u8_value,
+            )
+            .unwrap_err(),
+        "quotient equivalence selection names a different relation",
+    );
+    expect_violation(
+        program
+            .quotient_equivalence(
+                id,
+                &QuotientDefinition {
+                    equivalence: Some(QuotientEquivalenceSelection {
+                        conformance_symbol: other_trait,
+                        ..good_selection.clone()
+                    }),
+                    ..good_quotient.clone()
+                },
+                u8_value,
+            )
+            .unwrap_err(),
+        "quotient's equivalence is no declared conformance",
+    );
+    expect_violation(
+        program
+            .quotient_equivalence(
+                id,
+                &QuotientDefinition {
+                    equivalence: Some(QuotientEquivalenceSelection {
+                        conformance_symbol: wrong_carrier_conf,
+                        ..good_selection
+                    }),
+                    ..good_quotient
+                },
+                u8_value,
+            )
+            .unwrap_err(),
+        "quotient MereEquivalence conformance must apply to carrier and relation",
+    );
+
+    // 2. `check_custody_free_copy_carrier`: positive plain u8; negative domain-qualified scalar and affine data.
+    assert!(
+        program
+            .check_custody_free_copy_carrier(id, u8_value, &mut Vec::new())
+            .is_ok()
+    );
+    let qualified_u8 = u8_value
+        .qualified(Qualification {
+            policy: None,
+            domains: DomainSet::EMPTY
+                .with(DomainInstance {
+                    declaration: rel,
+                    identity: SemanticDomainId::NULL,
+                })
+                .unwrap(),
+        })
+        .unwrap();
+    expect_violation(
+        program
+            .check_custody_free_copy_carrier(id, qualified_u8, &mut Vec::new())
+            .unwrap_err(),
+        "executable quotient carrier with domain-qualified custody",
+    );
+    let affine_record = program.record(id, affine_data).unwrap();
+    expect_violation(
+        program
+            .check_custody_free_copy_carrier(id, affine_record, &mut Vec::new())
+            .unwrap_err(),
+        "executable quotient carrier must be copyable without cleanup",
+    );
+
+    // 3. `quotient_operation_call` & `validate_executable_congruence`: positive call;
+    //    negative const-literal selector, non-machine selector, missing theorem, wrong arity, wrong type, extra congruence params.
+    let rep_arg = StaticMachineArgument {
+        symbol: rep,
+        ..Default::default()
+    };
+    let cong_sel = QuotientTheoremSelection {
+        role: QuotientTheoremRole::Congruence,
+        application: StaticMachineArgument {
+            symbol: cong,
+            ..Default::default()
+        },
+    };
+    let good_request = QuotientOperationRequest {
+        kind: QuotientOperationKind::Lift,
+        representative_operation: rep_arg.clone(),
+        theorem_evidence: vec![cong_sel.clone()].into_boxed_slice(),
+    };
+    let valid_call = TableCallExpression {
+        arguments: one_u8_arg,
+        ..Default::default()
+    };
+    program
+        .quotient_operation_call(
+            id,
+            &[],
+            ExpressionHandle::invalid(),
+            &valid_call,
+            &good_request,
+            source,
+            Some(u8_value),
+        )
+        .unwrap();
+    expect_violation(
+        program
+            .quotient_operation_call(
+                id,
+                &[],
+                ExpressionHandle::invalid(),
+                &valid_call,
+                &QuotientOperationRequest {
+                    representative_operation: StaticMachineArgument {
+                        const_literal: Some(IntegerLiteral::from_value(5)),
+                        ..Default::default()
+                    },
+                    ..good_request.clone()
+                },
+                source,
+                Some(u8_value),
+            )
+            .unwrap_err(),
+        "quotient operation cannot select a constant literal or evidence projection",
+    );
+    expect_violation(
+        program
+            .quotient_operation_call(
+                id,
+                &[],
+                ExpressionHandle::invalid(),
+                &valid_call,
+                &QuotientOperationRequest {
+                    representative_operation: StaticMachineArgument {
+                        symbol: affine_data,
+                        ..Default::default()
+                    },
+                    ..good_request.clone()
+                },
+                source,
+                Some(u8_value),
+            )
+            .unwrap_err(),
+        "quotient operation that selects something other than a machine",
+    );
+    expect_violation(
+        program
+            .quotient_operation_call(
+                id,
+                &[],
+                ExpressionHandle::invalid(),
+                &valid_call,
+                &QuotientOperationRequest {
+                    theorem_evidence: Vec::new().into_boxed_slice(),
+                    ..good_request.clone()
+                },
+                source,
+                Some(u8_value),
+            )
+            .unwrap_err(),
+        "quotient operation that selects other than a congruence and one transport",
+    );
+    expect_violation(
+        program
+            .quotient_operation_call(
+                id,
+                &[],
+                ExpressionHandle::invalid(),
+                &TableCallExpression::default(),
+                &good_request,
+                source,
+                Some(u8_value),
+            )
+            .unwrap_err(),
+        "quotient operation argument count does not match representative",
+    );
+    expect_violation(
+        program
+            .quotient_operation_call(
+                id,
+                &[],
+                ExpressionHandle::invalid(),
+                &TableCallExpression {
+                    arguments: one_bool_arg,
+                    ..Default::default()
+                },
+                &good_request,
+                source,
+                Some(u8_value),
+            )
+            .unwrap_err(),
+        "quotient operation argument type does not match representative parameter",
+    );
+    expect_violation(
+        program
+            .quotient_operation_call(
+                id,
+                &[],
+                ExpressionHandle::invalid(),
+                &valid_call,
+                &QuotientOperationRequest {
+                    theorem_evidence: vec![QuotientTheoremSelection {
+                        role: QuotientTheoremRole::Congruence,
+                        application: StaticMachineArgument {
+                            symbol: bad_cong,
+                            ..Default::default()
+                        },
+                    }]
+                    .into_boxed_slice(),
+                    ..good_request
+                },
+                source,
+                Some(u8_value),
+            )
+            .unwrap_err(),
+        "quotient congruence theorem has unexpected extra parameters",
     );
 }
