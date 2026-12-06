@@ -73,7 +73,11 @@ fn packed_membership_matches_full_sets_for_every_small_graph() {
                 let packed = dominators(
                     entry,
                     blocks.iter().copied().rev().chain(blocks.iter().copied()),
-                    &predecessors,
+                    |block| {
+                        predecessors
+                            .get(&block)
+                            .map(|set| set.iter().copied().collect())
+                    },
                 );
                 for target in &blocks {
                     let actual = packed.get(target).unwrap();
@@ -90,17 +94,19 @@ fn packed_membership_matches_full_sets_for_every_small_graph() {
             }
         }
     }
-    let empty = dominators(block(0), std::iter::empty(), &BTreeMap::new());
+    let empty = dominators(block(0), std::iter::empty(), |_| None);
     assert!(empty.get(&block(0)).is_none());
     let ignored = BTreeMap::from([
         (block(0), BTreeSet::from([block(9)])),
         (block(8), BTreeSet::from([block(9)])),
     ]);
     assert!(
-        dominators(block(0), [block(0), block(0)].into_iter(), &ignored)
-            .get(&block(0))
-            .unwrap()
-            .contains(&block(0))
+        dominators(block(0), [block(0), block(0)].into_iter(), |block| {
+            ignored.get(&block).map(|set| set.iter().copied().collect())
+        })
+        .get(&block(0))
+        .unwrap()
+        .contains(&block(0))
     );
 }
 
@@ -118,7 +124,11 @@ fn reversed_chains_keep_exact_membership_across_word_boundaries() {
                 )
             })
             .collect();
-        let packed = dominators(blocks[count - 1], blocks.iter().copied(), &predecessors);
+        let packed = dominators(blocks[count - 1], blocks.iter().copied(), |block| {
+            predecessors
+                .get(&block)
+                .map(|set: &BTreeSet<BlockId>| set.iter().copied().collect())
+        });
         assert_eq!(packed.rows.len(), count);
         assert_eq!(
             packed.rows.iter().map(Vec::len).sum::<usize>(),

@@ -942,9 +942,12 @@ fn an_implementation_keeps_its_own_bound_and_owes_the_requirement_bound() {
 
 #[test]
 fn a_call_with_no_normal_return_keeps_its_acknowledgement() {
-    let text = LOOP.replace("_ -> done()", "_ -> blocks? again(false)");
-    // This test uses a body-derived outcome, so declare the anonymous source
-    // unit explicitly. A closure-only request supplies no local summary unit.
+    let text = LOOP
+        .replace(
+            "public machine again(value: bool) blocks? terminates?",
+            "public machine again(value: bool) blocks? terminates? ensures false",
+        )
+        .replace("_ -> done()", "_ -> blocks? again(false)");
     let local = |text: &str| {
         judge(elaborate(
             boundary_calls::typed(text),

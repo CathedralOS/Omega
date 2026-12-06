@@ -207,9 +207,9 @@ fn a_dependency_body_does_not_silently_publish_nonreturn() {
     );
 }
 
-/// An ordinary private helper in the same subject still contributes its
-/// checked body outcome. This is the local-summary permission, not a fact
-/// exported through an abstract contract.
+/// A private helper with a guaranteed `crashes Trap` contract publishes no
+/// normal return to its caller; changing `crashes` to optional `crashes?`
+/// keeps the caller's continuation and rejects the unsafe addition.
 #[test]
 fn a_local_private_nonreturn_still_ends_the_callers_path() {
     let verdicts = judge_build_all(
@@ -219,8 +219,24 @@ fn a_local_private_nonreturn_still_ends_the_callers_path() {
          }",
     );
     let [Ok(RouteVerdict::Accepted(accepted))] = &verdicts[..] else {
-        panic!("the local checked body excludes the addition: {verdicts:?}");
+        panic!("the guaranteed-crash contract excludes the addition: {verdicts:?}");
     };
     assert_eq!(accepted.elaboration.unreachable_statements().count(), 1);
     accepted.publish_invocation().unwrap();
+
+    let optional = judge_build_all(
+        "machine stop() -> u32 crashes? Trap { crash Trap; }\n\
+         machine build_entry() crashes? Trap {\n\
+             let value: u32 = stop(); let next: u32 = value + 1;\n\
+         }",
+    );
+    let [Ok(RouteVerdict::Rejected { unproved, .. })] = &optional[..] else {
+        panic!("optional `crashes?` must keep checking the addition: {optional:?}");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. })),
+        "{unproved:?}"
+    );
 }
