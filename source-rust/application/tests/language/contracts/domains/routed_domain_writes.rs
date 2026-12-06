@@ -117,15 +117,17 @@ fn issuance_alone_allows_an_ordinary_field_write() {
     assert!(ok, "{report}");
 }
 
-#[test]
-fn a_selected_scalar_observation_preserves_a_write_sealed_ticket() {
-    let policy = DECLARATIONS.replace("WRITERS", "[]");
-    let build = r#"use main.omg as app;
+const SELECT_CLOCK: &str = r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "sealed_observation" };
+    builder.product = BuildProduct::Application { name: "clock_client" };
     Build::select_provider::<|app|::Clock, |app|::ClockProvider>(builder, linux_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }"#;
+
+#[test]
+fn a_selected_scalar_observation_preserves_a_write_sealed_ticket() {
+    let policy = DECLARATIONS.replace("WRITERS", "[]");
+
     for (loan, extra, allowed) in [
         ("@", "", true),
         ("@mutable ", "ticket.amount = 0u32;", false),
@@ -146,8 +148,104 @@ public machine main() {{
         );
         let (ok, report) = project::check(
             "sealed-observation",
-            &[("main.omg", main.as_str()), ("build.omg", build)],
+            &[("main.omg", main.as_str()), ("build.omg", SELECT_CLOCK)],
             &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{report}");
+        }
+    }
+}
+
+#[test]
+fn a_selected_numeric_write_checks_the_storage_at_its_actual_argument() {
+    for (restriction, denied) in [
+        ("allow_writers", "not allowed to write"),
+        ("allow_readers", "not allowed to read"),
+    ] {
+        let policy = DECLARATIONS
+            .replace("WRITERS", "[]")
+            .replace("allow_writers", restriction);
+        for (field, allowed) in [("count", true), ("ticket.amount", false)] {
+            let main = format!(
+                r#"{policy}
+public boundary trait Clock {{ machine tick(cell: @mutable u32) reaches none; }}
+public ClockProvider satisfies Clock {{
+    machine tick(cell: @mutable u32) {{ $cell = $cell +% 1u32; }}
+}}
+machine advance(row: @mutable Stub) {{ Clock::tick(@mutable row.{field}); }}
+public machine main() crashes? Trap {{
+    let ticket: Ticket in Stamped = stamp(Ticket {{ amount: 8u32 }});
+    mutable row: Stub = Stub {{ ticket: move ticket, count: 0u32 }};
+    advance(@mutable row);
+    transition row.count == 1u32 {{ true -> done(), false -> bad() }}
+    machine done() {{ }}
+    machine bad() crashes? Trap {{ crash Trap; }}
+}}"#
+            );
+            let (ok, report) = project::check(
+                "sealed-sibling",
+                &[("main.omg", main.as_str()), ("build.omg", SELECT_CLOCK)],
+                if allowed {
+                    &["run", "--target", "linux_x86_64", "build.omg"]
+                } else {
+                    &["--check", "--target", "linux_x86_64", "build.omg"]
+                },
+            );
+            assert_eq!(ok, allowed, "{report}");
+            if !allowed {
+                assert!(report.contains(denied), "{report}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_selected_byte_write_follows_the_slice_to_its_array() {
+    let source = r#"
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+
+data Page { bytes: [u8; 4]; }
+domain Page::Sealed access Seal;
+Seal satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable p: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only { routes: [|reflect|::callable(seal)] });
+        |access|::allow_writers(@mutable p, schema, []);
+        p
+    }
+}
+machine seal() -> Page in Page::Sealed { Page { bytes: [0, 0, 0, 0] } as +Page::Sealed }
+
+data Pages { fixed: Page in Page::Sealed; scratch: [u8; 4]; }
+public boundary trait Clock { machine fill(bytes: @mutable [u8]) reaches none; }
+public ClockProvider satisfies Clock {
+    machine fill(bytes: @mutable [u8]) {
+        transition bytes.length > 0 { true -> first(bytes), false -> done() }
+        machine first(bytes: @mutable [u8]) requires bytes.length > 0 { bytes[0] = 7u8; }
+        machine done() {}
+    }
+}
+machine fill(pages: @mutable Pages) { Clock::fill(@mutable pages.ARRAY[1..3]); }
+public machine main() crashes? Trap {
+    mutable pages: Pages = Pages { fixed: seal(), scratch: [1, 2, 3, 4] };
+    fill(@mutable pages);
+    transition pages.scratch[0] == 1u8 && pages.scratch[1] == 7u8 && pages.scratch[2] == 3u8 {
+        true -> done(), false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}"#;
+    for (array, allowed) in [("scratch", true), ("fixed.bytes", false)] {
+        let main = source.replace("ARRAY", array);
+        let command = if allowed { "run" } else { "--check" };
+        let (ok, report) = project::check(
+            "selected-slice",
+            &[("main.omg", &main), ("build.omg", SELECT_CLOCK)],
+            &[command, "--target", "linux_x86_64", "build.omg"],
         );
         assert_eq!(ok, allowed, "{report}");
         if !allowed {

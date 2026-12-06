@@ -944,15 +944,14 @@ impl<'a> Permissions<'a> {
         }
         Ok(())
     }
-    /// A public operation whose published contract excludes writes cannot
-    /// violate a writer rule. Read and observation requirements need their
-    /// own evidence, even when no writes can occur.
-    fn accesses_through_read_only_calls(
+    fn accesses_through_public_calls(
         &mut self,
         machine: MachineId,
+        check_reads: bool,
     ) -> Judged<Option<Vec<(DescriptorPosition, usize)>>> {
         let descriptor = self.descriptor(machine)?;
         let mut sites = Vec::new();
+        let mut argument_accesses = Vec::new();
         for (position, call) in descriptor.known_invocations() {
             if call.callee().is_some()
                 || descriptor
@@ -961,36 +960,13 @@ impl<'a> Permissions<'a> {
             {
                 continue;
             }
-            // A shared argument can still carry writable referents or atomic
-            // storage. Only an observation with no arguments has no such route.
-            let operation = self
+            if let Some(accesses) = self
                 .block(machine, position.0)?
                 .operations
-                .get(position.1 as usize);
-            let observation = operation.is_some_and(|op| {
-                call.owner == terminal_psi::InvocationOwner::Operation(op.id)
-                    && matches!(
-                        &op.kind,
-                        OperationKind::BoundaryCall { arguments, structural_arguments, completion_receipts, .. }
-                        if arguments.is_empty() && structural_arguments.is_empty() && completion_receipts.is_empty()
-                    )
-            });
-            if observation
-                && matches!(
-                    &call.target,
-                    crate::descriptor_results::DescriptorInvocationTarget::Provider {
-                        write_effect: crate::descriptor_results::ProviderWriteEffect::None,
-                        invalidates_contents: false,
-                        effects,
-                        ..
-                    } if effects.is_empty()
-                )
-                && descriptor
-                    .private_storage
-                    .read_only_boundary_calls
-                    .binary_search(position)
-                    .is_ok()
+                .get(position.1 as usize)
+                .and_then(|op| self.closed_argument_accesses(op, call))
             {
+                argument_accesses.extend(accesses.into_iter().map(|actual| (*position, actual)));
                 sites.push((*position, call.owner));
                 continue;
             }
@@ -1001,13 +977,26 @@ impl<'a> Permissions<'a> {
                 .and_then(|id| self.module.declaration_contract(id));
             // The public write ceiling belongs to the requirement. A selected
             // implementation's private frame cannot close an unpublished ceiling.
-            if !public.is_some_and(|header| header.published_writes.as_deref() == Some(&[])) {
+            if check_reads
+                || !public.is_some_and(|header| header.published_writes.as_deref() == Some(&[]))
+            {
                 return Ok(None);
             }
             sites.push((*position, call.owner));
         }
         sites.sort_unstable();
         sites.dedup();
+        for (position, actual) in argument_accesses {
+            if check_reads || actual.operation != AccessOperation::Read {
+                self.memory_query(
+                    machine,
+                    position,
+                    actual.operation,
+                    actual.query,
+                    actual.bytes,
+                )?;
+            }
+        }
         self.analysis
             .direct_accesses_outside_checked_calls(machine, &sites)
             .map_err(|detail| failure(machine, detail))
@@ -1035,6 +1024,22 @@ impl<'a> Permissions<'a> {
                 ));
             }
         };
+        let bytes = self
+            .block(machine, position.0)?
+            .operations
+            .get(position.1 as usize)
+            .and_then(|op| ByteSequenceAccess::for_operation(&op.kind));
+        self.memory_query(machine, position, operation, query, bytes)
+    }
+
+    fn memory_query(
+        &mut self,
+        machine: MachineId,
+        position: DescriptorPosition,
+        operation: AccessOperation,
+        query: DescriptorContentsQuery,
+        bytes: Option<ByteSequenceAccess>,
+    ) -> Judged<()> {
         let block = self.block(machine, position.0)?;
         let instruction = block.operations.get(position.1 as usize);
         let case_match = instruction.is_none()
@@ -1080,13 +1085,7 @@ impl<'a> Permissions<'a> {
                 requirements.clone(),
             )
         };
-        let instruction = self
-            .block(machine, position.0)?
-            .operations
-            .get(position.1 as usize);
-        let bytes = if instruction.and_then(|op| ByteSequenceAccess::for_operation(&op.kind))
-            == Some(ByteSequenceAccess::Bytes)
-        {
+        let bytes = if bytes == Some(ByteSequenceAccess::Bytes) {
             let root = self
                 .descriptor(machine)?
                 .place_types
@@ -1219,6 +1218,7 @@ impl<'a> Permissions<'a> {
         Ok(())
     }
 }
+mod boundary_accesses;
 mod isolated_requirement;
 
 fn has_operation_rules(module: &TerminalModule, id: StructuralDomainId) -> bool {
@@ -1524,7 +1524,7 @@ pub(super) fn validate(
         .sort_by_key(|row| (row.0, row.1, row.2, row.3));
     // A dependency used only to recover the worker's eventual result is not
     // an executing helper. Charge the worker's own accesses only when stepped.
-    let only_writer_rules = module
+    let mut policies = module
         .types
         .structural_domains
         .iter()
@@ -1536,12 +1536,11 @@ pub(super) fn validate(
                 .domains
                 .iter()
                 .filter_map(|domain| domain.access_policy.as_ref()),
-        )
-        .all(|policy| {
-            policy.readers.is_empty()
-                && policy.observations.is_empty()
-                && policy.reach.services().len() == 0
-        });
+        );
+    let check_reads = policies.clone().any(|policy| !policy.readers.is_empty());
+    let only_memory_rules =
+        policies.all(|policy| policy.observations.is_empty() && policy.reach.services().len() == 0);
+
     let mut checked = std::collections::BTreeSet::new();
     while let Some(identity) = roots.pop() {
         if !checked.insert(identity) {
@@ -1555,12 +1554,12 @@ pub(super) fn validate(
         {
             Some(frame) => frame.to_vec(),
             None => {
-                let read_only = if only_writer_rules {
-                    permissions.accesses_through_read_only_calls(identity)?
+                let bounded = if only_memory_rules {
+                    permissions.accesses_through_public_calls(identity, check_reads)?
                 } else {
                     None
                 };
-                if let Some(frame) = read_only {
+                if let Some(frame) = bounded {
                     frame
                 } else {
                     // A helper inherits its callers' access rules. Its local proof
