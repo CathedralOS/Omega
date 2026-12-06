@@ -3000,8 +3000,7 @@ reaches |fsauth|::FilesystemContentRead
         let ok: bool = |index|::finish_stream_file_batch_ex(@pool.buf[0 .. META_CAP + win_len], fid, ts, prog, false);
         transition {
             !ok -> { pool.err_file_idx = scan.file_index; pool_fail(pool, LOAD_ERR_INDEX) },
-            scan.file_index >= MAX_LOADED_FILES || !|proofs|::collect(@mutable pool.declaration_proofs,
-                @pool.buf[0..META_CAP + win_len], prog, scan.file_index + 1) -> {
+            scan.file_index >= MAX_LOADED_FILES || !collect_stream_proofs(pool, prog, scan.file_index, win_len) -> {
                 pool.err_file_idx = scan.file_index;
                 pool_fail(pool, LOAD_ERR_MATHEMATICAL_DECLARATION)
             },
@@ -4290,9 +4289,47 @@ machine declared_build_entry(src: @[u8], prog: @|arena|::ProgramArena) -> u8 ter
 // from the indexing pass. Contiguous projects still have their entire index.
 public machine admit_declarations(pool: @mutable ProjectPool, program: @|arena|::ProgramArena) -> bool terminates? {
     let size: u64 = pool.len;
-    let collected: bool = pool.streaming_mode || (size <= POOL_CAP
-        && |proofs|::collect(@mutable pool.declaration_proofs, @pool.buf[0..size], program, 0));
+    let collected: bool = pool.streaming_mode || (size <= POOL_CAP && collect_index(pool, program, size));
     collected && |proofs|::verify(@pool.declaration_proofs)
+    machine collect_index(pool: @mutable ProjectPool, program: @|arena|::ProgramArena, size: u64) -> bool
+    requires size <= POOL_CAP terminates? {
+        mutable targets: |proofs|::ResolvedImports;
+        |proofs|::resolve_indexed_imports(@pool.buf[0..size], program, @mutable targets);
+        |proofs|::collect(@mutable pool.declaration_proofs, @pool.buf[0..size], program, 0, @targets)
+    }
+}
+
+// The per-window index reuses its file ids. Resolve each loaded dependency to
+// the same persistent project file number used by its retained declarations.
+machine collect_stream_proofs(pool: @mutable ProjectPool, program: @|arena|::ProgramArena, owner: u64, size: u64) -> bool
+requires owner < MAX_LOADED_FILES, size <= STREAM_WIN_CAP terminates? {
+    mutable targets: |proofs|::ResolvedImports;
+    resolve(pool, program, owner, @mutable targets, 1);
+    |proofs|::collect(@mutable pool.declaration_proofs, @pool.buf[0..META_CAP + size], program, owner + 1, @targets)
+
+    machine resolve(pool: @ProjectPool, program: @|arena|::ProgramArena, owner: u64, targets: @mutable |proofs|::ResolvedImports, i: u64)
+    requires owner < MAX_LOADED_FILES terminates? {
+        transition i <= program.import_count && i < 128 {
+            true -> {
+                let pkg: u16 = pool.file_pkg[owner];
+                let root: u64 = program.mods.imp_root_len[i];
+                let child: u16 = match root > 0 {
+                    true -> |arena|::resolve_pkg_dep(@pool.buf[..], program, pkg, program.mods.imp_root_start[i], root),
+                    false -> pkg
+                };
+                let rel: u64 = program.mods.imp_rel_start[i];
+                let len: u64 = program.mods.imp_rel_len[i];
+                mutable path: [u8; 512];
+                let n: u64 = resolve_child_rel_path(pool, owner, pkg, child, root == 0, rel, len, @mutable path);
+                targets.files[i] = match child != |arena|::PKG_INVALID && n > 0 && n <= 512 {
+                    true -> find_loaded_file_slice(pool, child, @path[0..n]), false -> 0
+                };
+                targets.public_only[i] = child != pkg;
+                resolve(pool, program, owner, targets, i + 1)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine project_pool_has_target_entry(pool: @ProjectPool, target: u8) -> bool terminates? {
