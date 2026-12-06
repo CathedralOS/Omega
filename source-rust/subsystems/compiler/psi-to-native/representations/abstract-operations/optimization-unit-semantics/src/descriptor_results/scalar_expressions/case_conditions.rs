@@ -21,7 +21,7 @@ impl ScalarExpressions<'_> {
         graph: &mut DescriptorMachine,
     ) {
         let mut conditions = Vec::new();
-        for block in self.blocks.values() {
+        for &(_, block) in &self.blocks {
             for (index, node) in block.nodes.iter().enumerate() {
                 let O::Conditional {
                     condition,
@@ -80,7 +80,7 @@ impl ScalarExpressions<'_> {
             return None;
         }
         let result = (|| {
-            if let Some(definition) = self.definitions.get(&value) {
+            if let Some(definition) = self.definition(value) {
                 let node = definition.node;
                 let (block, index) = definition.position;
                 if block != position.0
@@ -119,14 +119,17 @@ impl ScalarExpressions<'_> {
                     _ => None,
                 };
             }
-            if self.owners.get(&value) != Some(&position.0)
+            if self.owner(value) != Some(position.0)
                 || !self.unchanged(graph, position.0, 0, position.1)
             {
                 return None;
             }
-            let incoming = self.incoming.get(&position.0)?;
+            let incoming = self.incoming_edges(position.0);
+            if incoming.is_empty() {
+                return None;
+            }
             let mut selected = None;
-            for incoming in incoming {
+            for (_, incoming) in incoming {
                 if !incoming.edge.structural_bindings.is_empty() {
                     return None;
                 }
@@ -151,8 +154,7 @@ impl ScalarExpressions<'_> {
         end: usize,
     ) -> bool {
         let Some(nodes) = self
-            .blocks
-            .get(&block)
+            .block(block)
             .and_then(|block| block.nodes.get(start..end))
         else {
             return false;

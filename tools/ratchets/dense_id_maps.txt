@@ -21,14 +21,9 @@
 1 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions/src/instruction_selection/selection/scalar_graph/scalar_graph.rs
 2 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions/src/instruction_selection/selection/transport/foreign_scalar_backings.rs
 1 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions/src/instruction_selection/selection/transport/value_transport.rs
-2 source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit-semantics/src/current_ownership/call_accesses.rs
-4 source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit-semantics/src/current_ownership/storage_regions.rs
-7 source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit-semantics/src/descriptor_results/scalar_expressions.rs
-1 source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit-semantics/src/unit_validation/structural_catalog/paths.rs
 1 source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit/src/construction.rs
 2 source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit/src/graph.rs
 2 source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit/src/structural_places.rs
-8 source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/src/atomic.rs
 3 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/stack-demand/demand.rs
 1 source-rust/subsystems/compiler/psi-to-native/targets/calling-conventions/src/terminal_layout.rs
 3 source-rust/subsystems/compiler/psi-to-native/verification/component-description/inventory.rs
