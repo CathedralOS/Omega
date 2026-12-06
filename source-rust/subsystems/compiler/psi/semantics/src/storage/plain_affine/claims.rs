@@ -193,9 +193,10 @@ impl ClaimsState {
             ));
         }
         if self.live_count != 0 {
-            return Err(Error::unsupported(
-                "a normal return leaves an untransferred logical claim",
-            ));
+            return Err(Error::Violation {
+                detail: "a normal return leaves an untransferred logical claim",
+                site: None,
+            });
         }
         Ok(())
     }
@@ -1650,9 +1651,10 @@ impl<'types> Flow<'types> {
                         if state.at(subject.place).any(|claim| {
                             subject.path.starts_with(&claim.path) && claim.path != subject.path
                         }) {
-                            return Err(Error::unsupported(
-                                "decomposition crosses an intact logical claim",
-                            ));
+                            return Err(Error::Violation {
+                                detail: "decomposition crosses an intact logical claim",
+                                site: None,
+                            });
                         }
                         let retired =
                             state.take_at(subject.place, |claim| claim.path == subject.path);
@@ -1831,9 +1833,10 @@ impl<'types> Flow<'types> {
                         )
                         .map_err(Error::malformed)?
                     {
-                        return Err(Error::unsupported(
-                            "implicit zero-filled storage establishes no linear claim",
-                        ));
+                        return Err(Error::Violation {
+                            detail: "implicit zero-filled storage establishes no linear claim",
+                            site: None,
+                        });
                     }
                 }
                 Op::StructuralLeafCopy { source, path } => {

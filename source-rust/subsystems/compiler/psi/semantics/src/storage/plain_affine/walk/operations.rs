@@ -28,7 +28,7 @@ impl<'a> Analysis<'a> {
                     "nominal decomposition has a non-Unit result",
                 ));
             }
-            let module = self.module.ok_or(Error::unsupported(
+            let module = self.module.ok_or(Error::malformed(
                 "nominal decomposition requires its exact module",
             ))?;
             let current = self
@@ -37,13 +37,15 @@ impl<'a> Analysis<'a> {
                 .id;
             crate::nominal_cleanup::decomposition(module, current, subject)
                 .map_err(Error::unsupported)?;
-            let root = self.root(subject.place)?.ok_or(Error::unsupported(
-                "decomposition requires tracked owned storage",
-            ))?;
+            let root = self.root(subject.place)?.ok_or(Error::Violation {
+                detail: "decomposition requires tracked owned storage",
+                site: None,
+            })?;
             if !root.owned || !root.affine {
-                return Err(Error::unsupported(
-                    "decomposition requires owned affine custody",
-                ));
+                return Err(Error::Violation {
+                    detail: "decomposition requires owned affine custody",
+                    site: None,
+                });
             }
             let path = self.canonical(subject.place, &subject.path)?;
             let affine = static_path(&path);
@@ -71,7 +73,7 @@ impl<'a> Analysis<'a> {
                     && self.claim_flow.is_some()
                     && !state.claims.original_content_at(machine, subject)
                 {
-                    return Err(Error::unsupported(
+                    return Err(Error::malformed(
                         "qualified decomposition lost its original content claim",
                     ));
                 }
@@ -79,9 +81,10 @@ impl<'a> Analysis<'a> {
             // Independent claims and qualifications are not a wrapper's disposition.
             // The bounded record operation serves no implicit claim settlement.
             if !self.nominal_ancestors_partitioned(state, subject.place, &affine)? {
-                return Err(Error::unsupported(
-                    "decomposition crosses an intact nominal wrapper",
-                ));
+                return Err(Error::Violation {
+                    detail: "decomposition crosses an intact nominal wrapper",
+                    site: None,
+                });
             }
             let region = state.regions[index(subject.place.get())?]
                 .as_mut()
@@ -286,9 +289,10 @@ impl<'a> Analysis<'a> {
                     ));
                 }
                 if !self.nominal_ancestors_partitioned(state, source, &selected)? {
-                    return Err(Error::unsupported(
-                        "projected owned transfer crosses an intact nominal wrapper",
-                    ));
+                    return Err(Error::Violation {
+                        detail: "projected owned transfer crosses an intact nominal wrapper",
+                        site: None,
+                    });
                 }
                 self.read(state, source, &selected, site)?;
                 // The value leaves, but the authenticated reference still
@@ -409,29 +413,37 @@ impl<'a> Analysis<'a> {
             }
             Op::MoveStructuralValue { source } => {
                 if self.root(source.place)?.is_some_and(|root| !root.owned) {
-                    return Err(Error::unsupported("owned extraction from borrowed storage"));
+                    return Err(Error::Violation {
+                        detail: "owned extraction from borrowed storage",
+                        site: None,
+                    });
                 }
                 self.argument(state, source, site, true)?;
             }
             // An activation release consumes the claim's owned descriptor.
             Op::ReleaseActivationClaim { source, .. } => {
                 if self.root(source.place)?.is_some_and(|root| !root.owned) {
-                    return Err(Error::unsupported(
-                        "activation release from borrowed storage",
-                    ));
+                    return Err(Error::Violation {
+                        detail: "activation release from borrowed storage",
+                        site: None,
+                    });
                 }
                 self.argument(state, source, site, true)?;
             }
             Op::ReleaseReference { source, path } => {
                 if !self.root(*source)?.is_some_and(|root| root.owned) {
-                    return Err(Error::unsupported("owned extraction from borrowed storage"));
+                    return Err(Error::Violation {
+                        detail: "owned extraction from borrowed storage",
+                        site: None,
+                    });
                 }
                 let region = static_path(&self.canonical(*source, path)?);
                 self.read(state, *source, &region, site)?;
                 if !self.nominal_ancestors_partitioned(state, *source, &region)? {
-                    return Err(Error::unsupported(
-                        "reference release crosses an intact nominal wrapper",
-                    ));
+                    return Err(Error::Violation {
+                        detail: "reference release crosses an intact nominal wrapper",
+                        site: None,
+                    });
                 }
                 self.restore_reference_leaves(state, *source, path, site, ReferenceExit::Ended)?;
                 self.vacate(state, *source, &region)?;
