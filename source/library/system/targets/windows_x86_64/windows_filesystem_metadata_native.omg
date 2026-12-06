@@ -1,3 +1,5 @@
+use windows_filesystem_host.omg as win_fs;
+use targets/windows_x86_64/windows_filesystem_directory_entry.omg as directory;
 use targets/windows_x86_64/windows_filesystem_metadata.omg as classifier;
 use targets/windows_x86_64/windows_filesystem_native.omg as win_io;
 use {omega}/language/core/access/access.omg as access;
@@ -31,6 +33,15 @@ WindowsDiskFileIssuance satisfies |layout|::AccessPolicy {
     }
 }
 
+// FileModeInformation can toggle alertability, but a file object's synchronous
+// I/O mode is fixed at open. The directory query pins and checks that object.
+// MS-FSA FileModeInformation rejects switching between asynchronous
+// and synchronous opens.
+// https://learn.microsoft.com/openspecs/windows_protocols/ms-fsa/9bfb8ab2-9e37-4d03-9e4e-8bd166a26d31
+domain i64::WindowsSyncDiskOrAbsent
+requires self != -1
+access |layout|::IssuedBy<|reflect|::callable(|directory|::windows_directory_sync_disk)>;
+
 data WindowsNativeFileBasicInfo {
     creation_ticks: u64;
     access_ticks: u64;
@@ -55,6 +66,11 @@ boundary trait WindowsFilesystemMetadataIo {
     requires desired_access == 128 && sharing == 7 && security == 0 && disposition == 3
         && (flags == 34603008 || flags == 36700160) && template == 0
     reaches |authority|::FilesystemMetadataQuery blocks?
+;
+    // FileFullDirectoryInfo advances this synchronous file object's position.
+    machine directory_page(handle: i64 in WindowsSyncDiskOrAbsent, information_class: u32, output: @mutable |win_fs|::WindowsDirectoryPage, size: u32) -> i32
+    requires (handle as -WindowsSyncDiskOrAbsent) != 0 && information_class == 14 && size == 1024
+    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks?
 ;
     machine basic(handle: i64 in WindowsDiskFileOrAbsent, information_class: u32, output: @mutable WindowsNativeFileBasicInfo, size: u32) -> i32
     requires (handle as -WindowsDiskFileOrAbsent) != 0 && information_class == 0 && size == 40

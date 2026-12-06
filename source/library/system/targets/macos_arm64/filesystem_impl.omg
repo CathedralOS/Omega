@@ -95,15 +95,18 @@ machine macos_arm64_posix_directory_name_offset() -> u64
 { 21 }
 machine macos_arm64_posix_remove_directory_flag() -> i32
     satisfies |raw_fs|::PosixFilesystemTarget::remove_directory_flag { 128 }
+machine macos_arm64_posix_directory_open_flags() -> i32
+    satisfies |raw_fs|::PosixFilesystemTarget::directory_open_flags { 1048576 }
+
 machine macos_arm64_posix_directory_descent_flags() -> i32
     satisfies |raw_fs|::PosixFilesystemTarget::directory_descent_flags { 1048832 }
 
 // The PosixCanonicalLibc requirements are bound in system's Build machine.
 
 // Error numbers belong to this OS, not to a synthetic shared POSIX catalog.
-machine macos_arm64_posix_kind_of_stored_error_code(filesystem: @mutable |adapter|::PosixFilesystem) -> |filesystem|::ErrorKind
-    satisfies |raw_fs|::PosixFilesystemTarget::kind_of_stored_error_code {
-    filesystem.err_kind = match filesystem.err_code {
+machine macos_arm64_posix_error_kind(code: i32) -> |filesystem|::ErrorKind
+    satisfies |raw_fs|::PosixFilesystemTarget::error_kind {
+    transition code {
         2 -> |filesystem|::ErrorKind::NotFound,
         4 -> |filesystem|::ErrorKind::Interrupted,
         13 -> |filesystem|::ErrorKind::PermissionDenied,
@@ -121,8 +124,7 @@ machine macos_arm64_posix_kind_of_stored_error_code(filesystem: @mutable |adapte
         78 -> |filesystem|::ErrorKind::Unsupported,
         102 -> |filesystem|::ErrorKind::Unsupported,
         _ -> |filesystem|::ErrorKind::Other
-    };
-    |filesystem|::error_kind_reconstruct(@filesystem.err_kind)
+    }
 }
 
 machine macos_arm64_posix_would_block_error() -> i32
@@ -138,7 +140,8 @@ MacosArm64PosixFilesystemTarget satisfies |raw_fs|::PosixFilesystemTarget {
     |raw_fs|::PosixFilesystemTarget::directory_type_offset = macos_arm64_posix_directory_type_offset;
     |raw_fs|::PosixFilesystemTarget::directory_name_offset = macos_arm64_posix_directory_name_offset;
     |raw_fs|::PosixFilesystemTarget::remove_directory_flag = macos_arm64_posix_remove_directory_flag;
+    |raw_fs|::PosixFilesystemTarget::directory_open_flags = macos_arm64_posix_directory_open_flags;
     |raw_fs|::PosixFilesystemTarget::directory_descent_flags = macos_arm64_posix_directory_descent_flags;
-    |raw_fs|::PosixFilesystemTarget::kind_of_stored_error_code = macos_arm64_posix_kind_of_stored_error_code;
+    |raw_fs|::PosixFilesystemTarget::error_kind = macos_arm64_posix_error_kind;
     |raw_fs|::PosixFilesystemTarget::would_block_error = macos_arm64_posix_would_block_error;
 }

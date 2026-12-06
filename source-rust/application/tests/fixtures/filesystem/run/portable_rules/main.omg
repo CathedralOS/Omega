@@ -14,6 +14,7 @@
 // 11     create_dir_all stops at a parent that is a file.
 // 12     remove_dir_all removes a tree 21 directories deep.
 // 13     remove_dir_all removes a directory of more than 4096 entries.
+// 14     A single open cursor returns all 4200 files over multiple native pages.
 use {omega}/language/core/filesystem_authority.omg as authority;
 use {omega}/language/core/process_exit.omg;
 use {system}/filesystem.omg;
@@ -144,6 +145,33 @@ blocks? terminates?
         transition made { |filesystem|::UnitResult::Ok -> blocks? wide(context), _ -> done(12) }
     }
     machine wide(context: @mutable Main) blocks? terminates? {
+        let opened: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("omega_fs_rules_wide" as + |paths|::Path);
+        transition opened { |filesystem|::OpenDirResult::Ok { directory } -> blocks? count_stream(context, move directory), _ -> done(14) }
+    }
+    machine count_stream(context: @mutable Main, opened: |filesystem|::ReadDir) blocks? terminates? {
+        mutable directory: |filesystem|::ReadDir = move opened;
+        let complete: bool = blocks? scan(@mutable directory, 4200);
+        let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close_dir(move directory);
+        transition closed { |filesystem|::UnitResult::Ok -> blocks? counted(context, complete), _ -> done(14) }
+    }
+    machine scan(directory: @mutable |filesystem|::ReadDir, remaining: u64) -> bool blocks? terminates? {
+        let result: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_next(directory);
+        transition result {
+            |filesystem|::DirEntryResult::Ok { entry } -> blocks? file(directory, remaining, entry),
+            |filesystem|::DirEntryResult::End -> (remaining == 0),
+            _ -> false
+        }
+    }
+    machine file(directory: @mutable |filesystem|::ReadDir, remaining: u64, entry: |filesystem|::DirEntry) -> bool blocks? terminates? {
+        transition remaining > 0 && entry.is_file {
+            true -> blocks? scan(directory, remaining - 1),
+            false -> false
+        }
+    }
+    machine counted(context: @mutable Main, complete: bool) blocks? terminates? {
+        transition complete { true -> blocks? remove_wide(context), false -> done(14) }
+    }
+    machine remove_wide(context: @mutable Main) blocks? terminates? {
         let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove_dir_all("omega_fs_rules_wide" as + |paths|::Path);
         let present: bool = blocks? |filesystem|::Filesystem::exists("omega_fs_rules_wide" as + |paths|::Path);
         transition removed {
