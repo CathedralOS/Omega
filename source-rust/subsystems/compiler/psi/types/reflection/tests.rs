@@ -110,7 +110,7 @@ fn qualified_primitives_preserve_their_application_and_validate_its_carrier() {
     let restored = SemanticSchemaGraph::from_runtime_image(&described.runtime_image()).unwrap();
     assert_eq!(restored.declaration().application_identity, Some(qualified));
 
-    let other = declaration(BuiltinTypeAtom::I8)
+    let other = declaration(BuiltinTypeAtom::Integer(FixedInteger::signed(8)))
         .application_identity
         .unwrap();
     for invalid in [
