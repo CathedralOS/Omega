@@ -327,6 +327,7 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         235 -> "termination measure not proved within its declared upper bound",
         236 -> "natural descending ranking requires an unsigned integer subject",
         237 -> "selected termination ranking view does not resolve to a measure",
+        238 -> "cannot prove that this write preserves invariant",
         233 -> "cannot prove progress for the private atomic retry",
         234 -> "synchronization deadlock: the private atomic flag cannot change while this worker retries",
         191 -> "lock acquired while already held (self-loop)",

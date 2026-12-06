@@ -218,6 +218,7 @@ public const CHK_PROVIDER_CORRESP: u8          = 229;
 public const CHK_BUILD_EDIT_UNSUPPORTED: u8    = 230;
 public const CHK_TXN_JOURNAL_INVALID: u8       = 231;
 public const CHK_SNAPSHOT_DRIFT: u8            = 232;
+public const CHK_DATA_INVARIANT_UNPROVED: u8   = 238;
 
 // M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
 public const FLT_KNOWN_FINITE: u8  = 1;
@@ -318,6 +319,7 @@ public data CfgStates {
     cg_lo: [u64; 512];              // slot * 32 + k
     cg_hi: [u64; 512];              // slot * 32 + k
     cg_cnt: [u8; 16];               // slot
+    param_field_written: [u64; 512]; // slot * 32 + pid (written leaf-field mask on borrowed data param pid)
 }
 
 public data CheckState {
@@ -445,6 +447,9 @@ public data CheckState {
     opening_count: u8;             // <= 31
     witness_loan_count: u8;        // <= 31
     param_write_mask: u64;         // Published per-param field write bitmask for this machine
+    param_field_written: [u64; 32]; // Written leaf-field mask on borrowed data param pid (1..=31)
+    param_write_pos: [u64; 32];     // Source byte offset of write leaving param pid's standing invariant unproved
+    has_param_data_write: u8;       // 1 if any borrowed data param had a field write (O(1) clean skip)
 
     // M17 per-machine tracking (< 2.5 KiB, O(1) dirty-gated reset; 0 bytes added to CfgStates!):
     act_claim_place: [u16; 16];    // LIFO stack of active activation claim PlaceIds
