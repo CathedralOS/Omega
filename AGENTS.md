@@ -93,9 +93,11 @@ For the Omega-written product compiler in `source/subsystems/compiler/`, follow
 keep numbered `NN_x-to-y` / `NN_x-to-x` stages (including sub-stages), use
 disjoint additive zero-copy side-tables over frozen `Ast` and `TerminalPsi`
 instead of cloning full ASTs, keep `source-rust/` as the 1:1 differential
-oracle with self-hosting green, and backport proven improvements (such as flat
-arenas, ZII handles, pull-stream lexing, and cutting `Box`/`Rc`/`BTreeMap`/`Vec`
-churn) to `source-rust/` with measured evidence. Ideas in
+oracle with self-hosting green, and backport measured wins (such as bug fixes,
+`X -> X` opt passes, flat arenas, ZII handles, and targeted
+`Box`/`Rc`/`BTreeMap`/`Vec` cleanups) to `source-rust/` when they pay back
+during active maintenance (with large Rust-side structural rewrites gated by
+owner approval). Ideas in
 [wiki/drafts/designs/mark3/](wiki/drafts/designs/mark3/README.md) remain a
 design reference, and anything adopted from them must fit inside that shared
 pipeline and backport policy.

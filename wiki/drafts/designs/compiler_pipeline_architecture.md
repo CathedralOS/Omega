@@ -6,7 +6,9 @@ compiler in [source/](../../../source/README.md). Both compilers keep one
 architecture with numbered `NN_x-to-y` and `NN_x-to-x` stages, allocate only
 two full-program frontend representations (`Ast` and `TerminalPsi`), pass prior
 tables forward by zero-copy ownership move with additive side-tables, and
-backport every proven improvement from `source/` into `source-rust/`.
+backport measured improvements from `source/` into `source-rust/` when they pay
+back during active maintenance (with large Rust-side structural rewrites gated
+by explicit owner approval).
 
 Separating the frontend into three cloned AST crates (`syntax-trees`,
 `symbol-resolved-trees`, and `typed-trees`, totaling ~133k lines of Rust)
@@ -174,7 +176,7 @@ correctness stages without introducing new IR types or DTO marshalling.
 
 ---
 
-## 5. 1:1 Porting and Mandatory Measured Backport Policy
+## 5. 1:1 Porting and Measured Backport Policy
 
 Both compilers (`source-rust/` and `source/`) converge onto this single
 architecture rather than evolving as separate designs:
@@ -195,13 +197,16 @@ architecture rather than evolving as separate designs:
    per-node heap churn). Any idea adopted from `mark3/` must fit inside the
    `NN_x-to-y` / `NN_x-to-x` stage boundaries above rather than collapsing
    stages into a monolith.
-4. **Mandatory measured backport to `source-rust/`:** Whenever an Omega-side
-   structural or data-layout improvement proves itself by measurement — such as
-   replacing `Box`/`Rc`/`BTreeMap`/`Vec` churn with flat arenas, replacing
-   cloned AST crates with additive side-tables, streaming lexing/parsing, or
-   collapsing redundant backend DTO hops — **backport that improvement to
-   `source-rust/`** with the benchmark/memory evidence so both compilers stay
-   aligned and fast.
+4. **Measured backport to `source-rust/` when it pays back (owner-gated for
+   large Rust rewrites):** Backport proven wins from `source/` into
+   `source-rust/` with benchmark or memory evidence whenever they pay back
+   while `source-rust/` is the active host compiler and differential oracle —
+   including soundness/bug fixes, `X -> X` optimization passes, targeted
+   arena/allocation cleanups (`Box`/`Rc`/`BTreeMap`/`Vec` churn), and
+   localized backend simplifications. Large Rust-side structural rewrites (such
+   as replacing all ~133k lines of `source-rust/`'s cloned AST crates with
+   additive side-tables) require explicit owner approval rather than running
+   automatically.
 
 ---
 
@@ -222,5 +227,5 @@ architecture rather than evolving as separate designs:
 4. **Migrate backend stages (`00`..`05`) and backport winners:** Bring
    `source/subsystems/compiler/psi-to-native/` to full six-target parity under
    the six numbered backend stages, benchmark against `source-rust/`, and
-   backport every measured win (additive frontend side-tables, flat arenas,
-   collapsed backend hops) into `source-rust/`.
+   backport measured wins that pay back into `source-rust/` (escalating any
+   large Rust-side structural rewrite for owner sign-off first).

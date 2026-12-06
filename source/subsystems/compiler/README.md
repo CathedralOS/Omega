@@ -23,9 +23,10 @@ for the full stage contracts, invariants, and execution plan.
    the differential oracle (`LoweredPsi`, `PublishedPsi`, native/Psi agreement)
    and keep self-hosting green on every PR. Any design or data-layout
    improvement proven by measurement here — including flat arenas, ZII handles,
-   eliminating `Box`/`Rc`/`BTreeMap`/`Vec` churn, or ideas drawn from
+   cutting `Box`/`Rc`/`BTreeMap`/`Vec` churn, or ideas drawn from
    [wiki/drafts/designs/mark3/](../../../wiki/drafts/designs/mark3/README.md) —
-   must fit inside this pipeline and be backported to `source-rust/`.
+   must fit inside this pipeline and be backported to `source-rust/` when it
+   pays back (with large Rust-side structural rewrites gated by owner approval).
 
 ## Current Layout
 

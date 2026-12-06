@@ -55,8 +55,9 @@ boundaries, representations and core mechanisms, as defined in
 This is a structural reference, not a requirement for line-by-line translation.
 Simplifications and data-layout improvements (such as additive zero-copy
 side-tables, flat arenas, pull-stream lexing, or removing `Box`/`Rc`/`BTreeMap`/`Vec`
-churn) belong inside the shared pipeline stages and must be backported to
-`source-rust/` with measured proof when they win. Keep the implementation
+churn) belong inside the shared pipeline stages and should be backported to
+`source-rust/` with measured proof when they pay back during active maintenance
+(with large Rust-side structural rewrites gated by explicit owner approval). Keep the implementation
 within the [documented self-host subset](omega/SUBSET.md) of the language it implements so that this structural
 correspondence does not force every product-language facility into the bootstrap
 compiler. Required source semantics and safety checks remain binding.
