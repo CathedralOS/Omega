@@ -8499,13 +8499,19 @@ machine resolve_named_ranks(src: @[u8], prog: @mutable |arena|::ProgramArena, di
             && span_eq_lit(src, prog.files[d.file_id].path_start, prog.files[d.file_id].path_len, @module_path[..]);
         let s: u64 = d.name_start;
         let n: u64 = d.name_len;
-        transition !canonical && n >= 15 && s <= src.length && n <= src.length - s
-            && is_natural_descending_name(src, s, 3, s + (n - 10), 10) {
-            true -> {
-                mutable name: |lex|::SmallTokenStream;
-                |lex|::lex_slice_small(@src[s .. s + n], @mutable name) && name.count == 3
-                    && name.tokens[1].len == 3 && name.tokens[2].kind == |lex|::TOK_COLON2 && name.tokens[3].len == 10
-            }, false -> false
+        transition !canonical && n >= 15 && s <= src.length && n <= src.length - s {
+            true -> check_desc_name(src, s, s + n),
+            false -> false
+        }
+        machine check_desc_name(src: @[u8], s: u64, end_pos: u64) -> bool
+        requires end_pos <= src.length, end_pos >= 15, s <= end_pos terminates? {
+            transition is_natural_descending_name(src, s, 3, end_pos - 10, 10) {
+                true -> {
+                    mutable name: |lex|::SmallTokenStream;
+                    |lex|::lex_slice_small(@src[s .. end_pos], @mutable name) && name.count == 3
+                        && name.tokens[1].len == 3 && name.tokens[2].kind == |lex|::TOK_COLON2 && name.tokens[3].len == 10
+                }, false -> false
+            }
         }
     }
     machine resolve_scalar(prog: @mutable |arena|::ProgramArena, did: u64, measure: u64) -> bool
