@@ -60,8 +60,7 @@ pub(crate) fn validate(
     function: usize,
     legality: &VirtualRegisterAllocationLegality,
     range: &VirtualLiveRange,
-    ranges: &FunctionLiveRanges,
-    referenced_cache: &mut Option<ReferencedRegisters>,
+    referenced: Option<&ReferencedRegisters>,
 ) -> Result<(), RegisterHomeError> {
     let register = legality.virtual_register;
     if register != range.virtual_register || legality.class != range.class {
@@ -85,9 +84,7 @@ pub(crate) fn validate(
         || !range.fragments.is_empty()
         || !range.edge_connectors.is_empty()
         || !range.fixed_constraints.is_empty()
-        || referenced_cache
-            .get_or_insert_with(|| referenced_in_relations(ranges))
-            .contains(register)
+        || referenced.is_some_and(|table| table.contains(register))
     {
         return Err(RegisterHomeError::NoLivePoints {
             function,
