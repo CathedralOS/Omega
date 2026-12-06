@@ -58,9 +58,9 @@ fn a_disjunction_sharing_no_subject_with_the_goal_is_not_split() {
         body(SHARED).replace("x - 10u64", "y - 10u64"),
         body(UNRELATED)
     );
-    let rejection = Program::of(UNRELATED).judged(|_| {}).rejected();
-    // The subtraction's safety is what fails; the contradictory requirement
-    // is not split to discharge it.
+    let rejection = Program::of(UNRELATED).judged_floor_only().rejected();
+    // The subtraction's safety is what fails; under `--floor-only`, the
+    // contradictory requirement over `x` is not split to discharge `y - 10`.
     assert_eq!(
         rejection.unproved,
         ["OperationSafety { site: Operation(OperationId(2)) }"],
@@ -262,7 +262,8 @@ machine main() {}";
     }
 }
 
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/foundation.omg");
+const FOUNDATION: &str =
+    include_str!("../../../../../../../../../source/library/core/foundation.omg");
 
 #[test]
 fn record_identity_and_mixed_signed_unsigned_order_pass_under_floor_only() {
