@@ -6,13 +6,11 @@ use legalized_operations::{
     LegalizedScalarInstructionKind as I, LegalizedScalarTerminator as T,
 };
 use semantic_vocabulary::{MachineId, StructuralPlaceKind};
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{StructuralArgument, StructuralTypeShape};
 
 pub(crate) struct ForeignScalarBackingsIndex<'program> {
     program: &'program LegalizedOperationPlan,
-    incoming: BTreeMap<MachineId, Vec<(usize, &'program LegalizedScalarCall)>>,
-    opaque_ingress: BTreeSet<MachineId>,
+    incoming: Vec<(MachineId, usize, &'program LegalizedScalarCall)>,
     unresolved_callable_ingress: bool,
     callable_invocations:
         &'program terminal_semantics::callable_values::ReachableCallableInvocations,
@@ -43,8 +41,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
     ) -> Result<std::sync::Arc<Self>, SelectedInstructionError> {
         let mut context = Self {
             program,
-            incoming: BTreeMap::new(),
-            opaque_ingress: BTreeSet::from([program.entry]),
+            incoming: Vec::new(),
             unresolved_callable_ingress: false,
             callable_invocations,
         };
@@ -71,6 +68,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
                 }
             }
         }
+        context.incoming.sort_by_key(|(callee, _, _)| *callee);
         Ok(std::sync::Arc::new(context))
     }
 
@@ -82,10 +80,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
     ) -> Result<(), SelectedInstructionError> {
         match call.target {
             target_vocabulary::NativeCallTarget::Machine(callee) => {
-                self.incoming
-                    .entry(callee)
-                    .or_default()
-                    .push((caller, call));
+                self.incoming.push((callee, caller, call));
             }
             target_vocabulary::NativeCallTarget::Callable { callee, contract } => {
                 use terminal_semantics::callable_values::{
@@ -144,10 +139,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
                     self.unresolved_callable_ingress = true;
                 }
                 for machine in &invocation.selected_machines {
-                    self.incoming
-                        .entry(*machine)
-                        .or_default()
-                        .push((caller, call));
+                    self.incoming.push((*machine, caller, call));
                 }
             }
         }
@@ -256,19 +248,20 @@ impl<'program> ForeignScalarBackings<'program> {
                     }
                 }
                 if let StructuralPlaceKind::Parameter { position } = declaration.kind {
-                    if self.unresolved_callable_ingress
-                        || self.opaque_ingress.contains(&function.machine)
-                    {
+                    if self.unresolved_callable_ingress || function.machine == self.program.entry {
                         return Ok(false);
                     }
-                    let Some(calls) = self
+                    let start = self
                         .incoming
-                        .get(&function.machine)
-                        .filter(|calls| !calls.is_empty())
-                    else {
+                        .partition_point(|(callee, _, _)| *callee < function.machine);
+                    let end = start
+                        + self.incoming[start..]
+                            .partition_point(|(callee, _, _)| *callee == function.machine);
+                    let calls = &self.incoming[start..end];
+                    if calls.is_empty() {
                         return Ok(false);
-                    };
-                    for (caller, call) in calls {
+                    }
+                    for (_, caller, call) in calls {
                         let actual = call
                             .arguments
                             .iter()
