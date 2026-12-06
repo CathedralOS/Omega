@@ -352,12 +352,11 @@ impl Denotation {
         &mut self,
     ) -> Result<
         (
-            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::BinaryOps,
             mathematical_kernel::arithmetic::IeeeOps,
         ),
         BoundedDenotationError,
     > {
-        self.integer()?;
         self.tables
             .integer_theory
             .ensure_ieee_ops(&mut self.arena, &mut self.declarations)
@@ -367,12 +366,12 @@ impl Denotation {
         &mut self,
     ) -> Result<
         (
-            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::BinaryOps,
+            mathematical_kernel::arithmetic::BinaryOrderLaws,
             mathematical_kernel::arithmetic::IeeeOrderLaws,
         ),
         BoundedDenotationError,
     > {
-        self.integer()?;
         self.tables
             .integer_theory
             .ensure_ieee_order_laws(&mut self.arena, &mut self.declarations)
@@ -1528,7 +1527,7 @@ impl Denotation {
         right: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let _ = self.ieee_comparison_decl(format, IeeeFloatComparisonKind::Equal)?;
-        let (_, ieee) = self.ensure_ieee_order_laws()?;
+        let (_, _, ieee) = self.ensure_ieee_order_laws()?;
         let sym = self.constant(ieee.ieee_eq_sym_eq);
         Ok(self.arena.apply_arguments(sym, &[left, right]))
     }
@@ -1570,7 +1569,7 @@ impl Denotation {
             parse_edge(conclusion).ok_or(BoundedDenotationError::Unsupported(
                 "IEEE float order chain requires a positive IEEE comparison conclusion",
             ))?;
-        let (_, ieee) = self.ensure_ieee_order_laws()?;
+        let (_, _, ieee) = self.ensure_ieee_order_laws()?;
         let eq_sym = self.constant(ieee.ieee_eq_sym);
         let eq_trans = self.constant(ieee.ieee_eq_trans);
         let eq_to_le = self.constant(ieee.ieee_eq_to_le);
@@ -1750,8 +1749,7 @@ impl Denotation {
             if let Some(&p) = self.tables.carriers.get(&ty) {
                 return Ok(self.constant(p));
             }
-            let (core, _) = self.ensure_ieee_ops()?;
-            let int = self.constant(core.int);
+            let int = self.integer_constant()?;
             let meaning = self.meaning_carrier(format)?;
             let body = self.sigma(int, meaning);
             let p = self.position()?;
@@ -1816,7 +1814,7 @@ impl Denotation {
         }
         let format = value.format();
         let raw_ty = self.carrier(ScalarType::IeeeFloat(format))?;
-        let (_, ops) = self.ensure_ieee_ops()?;
+        let (bin, ops) = self.ensure_ieee_ops()?;
         let (raw_bits, meaning_tag) = Self::ieee_float_literal_parts(value);
         let bits_t = self.binary_term(false, raw_bits)?;
         let meaning_t = match meaning_tag {
@@ -1825,7 +1823,12 @@ impl Denotation {
             Some(Err(2)) => self.constant(ops.ieee_pos_inf),
             Some(Err(3)) => self.constant(ops.ieee_neg_zero),
             Some(Ok(q)) => {
-                let q_t = self.integer_numeral(q)?;
+                let q_t = mathematical_kernel::arithmetic::bin_int_literal(
+                    &mut self.arena,
+                    bin,
+                    q < 0,
+                    q.unsigned_abs(),
+                );
                 let fin = self.constant(ops.ieee_finite);
                 self.app(fin, q_t)
             }
@@ -2009,11 +2012,18 @@ impl Denotation {
             ));
         }
 
-        let (core, ieee) = self.ensure_ieee_order_laws()?;
-        let (_, order) = self.ensure_integer_order_laws()?;
-        let int = self.constant(core.int);
-        let zero = self.binary_term(false, 0)?;
-        let q_t = self.integer_numeral(q)?;
+        let (bin, bl, ieee) = self.ensure_ieee_order_laws()?;
+        let q_pos = mathematical_kernel::arithmetic::bin_pos_literal(
+            &mut self.arena,
+            bin,
+            q.unsigned_abs(),
+        );
+        let q_t = mathematical_kernel::arithmetic::bin_int_literal(
+            &mut self.arena,
+            bin,
+            q < 0,
+            q.unsigned_abs(),
+        );
         let lit_term = ScalarTerm::IeeeFloatLiteral(lit);
         let subj_m = self.projected_float(subject)?;
         let lit_m = self.projected_float(&lit_term)?;
@@ -2024,30 +2034,13 @@ impl Denotation {
             prem_ev
         };
 
-        // Prove `nz : Id Int q_t zero -> Empty`.
-        let nz = if q > 0 {
-            let z_lt_q = self.zero_less_than_positive(q as u128)?;
-            let eq_ty = self.id(int, q_t, zero);
-            let h = self.var(0);
-            let subst_r = self.constant(order.int_lt_subst_right);
-            let z_lt_z = self
-                .arena
-                .apply_arguments(subst_r, &[zero, q_t, zero, h, z_lt_q]);
-            let irrefl = self.constant(order.int_lt_irrefl);
-            let bot = self.arena.apply_arguments(irrefl, &[zero, z_lt_z]);
-            self.lam(eq_ty, bot)
+        // Prove `nz : Id BinInt q_t BZero -> Empty` directly from constructor discrimination.
+        let nz_fn = self.constant(if q > 0 {
+            bl.bin_pos_ne_zero
         } else {
-            let q_lt_z = self.literal_order(IntegerValue::Signed(q), IntegerValue::Signed(0))?;
-            let eq_ty = self.id(int, q_t, zero);
-            let h = self.var(0);
-            let subst_l = self.constant(order.int_lt_subst_left);
-            let z_lt_z = self
-                .arena
-                .apply_arguments(subst_l, &[q_t, zero, zero, h, q_lt_z]);
-            let irrefl = self.constant(order.int_lt_irrefl);
-            let bot = self.arena.apply_arguments(irrefl, &[zero, z_lt_z]);
-            self.lam(eq_ty, bot)
-        };
+            bl.bin_neg_ne_zero
+        });
+        let nz = self.app(nz_fn, q_pos);
 
         let to_id = self.constant(ieee.ieee_eq_nonzero_finite_to_id);
         let subj_eq_lit = self

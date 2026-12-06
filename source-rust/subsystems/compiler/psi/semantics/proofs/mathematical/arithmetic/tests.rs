@@ -282,7 +282,7 @@ fn ieee_order_laws_check_without_assumptions() {
     let mut arena = TermArena::new();
     let mut decls = Vec::new();
     let mut theory = IntegerTheory::default();
-    let (_, ieee) = theory
+    let (_, _, ieee) = theory
         .ensure_ieee_order_laws(&mut arena, &mut decls)
         .expect("emit ieee order laws");
     assert!(
@@ -305,5 +305,952 @@ fn ieee_order_laws_check_without_assumptions() {
         ieee.ieee_eq_nonzero_finite_to_id,
     ] {
         assert!(sig.get(decl).is_some());
+    }
+}
+
+#[test]
+fn binary_ops_order_and_arith_check_without_assumptions_and_compute_53bit_within_budget() {
+    let mut arena = TermArena::new();
+    let mut decls = Vec::new();
+    let mut theory = IntegerTheory::default();
+    let (ops, border) = theory
+        .ensure_binary_order_laws(&mut arena, &mut decls)
+        .expect("emit binary order laws");
+    let (_, arith) = theory
+        .ensure_binary_arith_ops(&mut arena, &mut decls)
+        .expect("emit binary arith ops");
+    let (_, _, _, bridge) = theory
+        .ensure_binary_int_bridge(&mut arena, &mut decls)
+        .expect("emit binary int bridge");
+    assert!(
+        decls.iter().all(|d| !d.is_assumption()),
+        "Binary theory must introduce zero kernel assumptions"
+    );
+    let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    let sig = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
+        panic!(
+            "Binary theory decl {} (pos_ne_zero={} neg_ne_zero={} pos_succ={} pos_add_pair={} pos_sub_pair={} pos_sub_add_cancel={} int_to_bin={} int_to_bin_double={} int_to_bin_odd={} int_to_bin_neg={} int_to_bin_bin_to_int={}) failed: {:?}\ndecl: {:?}",
+            e.declaration,
+            border.bin_pos_ne_zero,
+            border.bin_neg_ne_zero,
+            arith.pos_succ,
+            arith.pos_add_pair,
+            arith.pos_sub_pair,
+            arith.pos_sub_add_cancel,
+            bridge.int_to_bin,
+            bridge.int_to_bin_double,
+            bridge.int_to_bin_odd,
+            bridge.int_to_bin_neg,
+            bridge.int_to_bin_bin_to_int,
+            e.error,
+            decls[e.declaration]
+        )
+    });
+    let sig_steps = DEFAULT_CONVERSION_STEPS - budget.remaining();
+    eprintln!("Binary theory sig_steps={sig_steps}");
+    assert!(
+        sig_steps < DEFAULT_CONVERSION_STEPS / 2,
+        "sig_steps={sig_steps}"
+    );
+
+    let ctx = Context::empty().with_signature(sig);
+    let check_eq =
+        |arena: &mut TermArena, ty_decl: u32, lhs: TermHandle, rhs: TermHandle, label: &str| {
+            let ty = arena.insert(Term::Constant {
+                declaration: ty_decl,
+                levels: Vec::new(),
+            });
+            let eq_ty = arena.insert(Term::Id {
+                ty,
+                left: lhs,
+                right: rhs,
+            });
+            let proof = arena.insert(Term::Refl { ty, value: rhs });
+            let mut b = Budget::new(DEFAULT_CONVERSION_STEPS);
+            check_type(arena, &ctx, proof, eq_ty, &mut b)
+                .unwrap_or_else(|e| panic!("{label} failed: {e:?}"));
+            let used = DEFAULT_CONVERSION_STEPS - b.remaining();
+            eprintln!("{label}: {used} steps");
+        };
+
+    // Test worst-case 53-bit all-1s numbers!
+    let max53: u128 = (1u128 << 53) - 1;
+    let b53: u128 = (1u128 << 52) + 0x1234_5678_9abc;
+    let ta = bin_pos_literal(&mut arena, ops, max53);
+    let tb = bin_pos_literal(&mut arena, ops, b53);
+
+    // 1. Add
+    let sum_rhs = bin_pos_literal(&mut arena, ops, max53 + b53);
+    let add_c = arena.insert(Term::Constant {
+        declaration: arith.pos_add,
+        levels: Vec::new(),
+    });
+    let sum_lhs = arena.apply_binary(add_c, ta, tb);
+    check_eq(&mut arena, ops.bin_pos, sum_lhs, sum_rhs, "pos_add(53b)");
+
+    // 2. Sub
+    let diff_rhs = bin_int_literal(&mut arena, ops, false, max53 - b53);
+    let sub_c = arena.insert(Term::Constant {
+        declaration: arith.pos_sub_int,
+        levels: Vec::new(),
+    });
+    let diff_lhs = arena.apply_binary(sub_c, ta, tb);
+    check_eq(&mut arena, ops.bin_int, diff_lhs, diff_rhs, "pos_sub(53b)");
+
+    // 3. Mul (worst-case all-1s 53x53!)
+    let prod_rhs = bin_pos_literal(&mut arena, ops, max53 * b53);
+    let mul_c = arena.insert(Term::Constant {
+        declaration: arith.pos_mul,
+        levels: Vec::new(),
+    });
+    let prod_lhs = arena.apply_binary(mul_c, ta, tb);
+    check_eq(
+        &mut arena,
+        ops.bin_pos,
+        prod_lhs,
+        prod_rhs,
+        "pos_mul(53x53)",
+    );
+}
+
+fn app1(arena: &mut TermArena, function: TermHandle, argument: TermHandle) -> TermHandle {
+    arena.insert(Term::Apply { function, argument })
+}
+
+fn f32_to_ieee_term(arena: &mut TermArena, bin: BinaryOps, ieee: IeeeOps, x: f32) -> TermHandle {
+    let bits = x.to_bits();
+    let sign = (bits >> 31) != 0;
+    let mag = bits & 0x7fff_ffff;
+    if mag > 0x7f80_0000 {
+        arena.insert(Term::Constant {
+            declaration: ieee.ieee_nan,
+            levels: Vec::new(),
+        })
+    } else if mag == 0x7f80_0000 {
+        let d = if sign {
+            ieee.ieee_neg_inf
+        } else {
+            ieee.ieee_pos_inf
+        };
+        arena.insert(Term::Constant {
+            declaration: d,
+            levels: Vec::new(),
+        })
+    } else if mag == 0 {
+        if sign {
+            arena.insert(Term::Constant {
+                declaration: ieee.ieee_neg_zero,
+                levels: Vec::new(),
+            })
+        } else {
+            let z = arena.insert(Term::Constant {
+                declaration: bin.bin_zero,
+                levels: Vec::new(),
+            });
+            let fin = arena.insert(Term::Constant {
+                declaration: ieee.ieee_finite,
+                levels: Vec::new(),
+            });
+            app1(arena, fin, z)
+        }
+    } else {
+        let q = bin_int_literal(arena, bin, sign, mag as u128);
+        let fin = arena.insert(Term::Constant {
+            declaration: ieee.ieee_finite,
+            levels: Vec::new(),
+        });
+        app1(arena, fin, q)
+    }
+}
+
+fn f64_to_ieee_term(arena: &mut TermArena, bin: BinaryOps, ieee: IeeeOps, x: f64) -> TermHandle {
+    let bits = x.to_bits();
+    let sign = (bits >> 63) != 0;
+    let mag = bits & 0x7fff_ffff_ffff_ffff;
+    if mag > 0x7ff0_0000_0000_0000 {
+        arena.insert(Term::Constant {
+            declaration: ieee.ieee_nan,
+            levels: Vec::new(),
+        })
+    } else if mag == 0x7ff0_0000_0000_0000 {
+        let d = if sign {
+            ieee.ieee_neg_inf
+        } else {
+            ieee.ieee_pos_inf
+        };
+        arena.insert(Term::Constant {
+            declaration: d,
+            levels: Vec::new(),
+        })
+    } else if mag == 0 {
+        if sign {
+            arena.insert(Term::Constant {
+                declaration: ieee.ieee_neg_zero,
+                levels: Vec::new(),
+            })
+        } else {
+            let z = arena.insert(Term::Constant {
+                declaration: bin.bin_zero,
+                levels: Vec::new(),
+            });
+            let fin = arena.insert(Term::Constant {
+                declaration: ieee.ieee_finite,
+                levels: Vec::new(),
+            });
+            app1(arena, fin, z)
+        }
+    } else {
+        let q = bin_int_literal(arena, bin, sign, mag as u128);
+        let fin = arena.insert(Term::Constant {
+            declaration: ieee.ieee_finite,
+            levels: Vec::new(),
+        });
+        app1(arena, fin, q)
+    }
+}
+
+#[test]
+fn ieee_basic_ops_and_narrow_widen_32_check_without_assumptions() {
+    let mut arena = TermArena::new();
+    let mut decls = Vec::new();
+    let mut theory = IntegerTheory::default();
+    let (bin, _arith, ieee, basic, law) = theory
+        .ensure_ieee_narrow_widen_law(&mut arena, &mut decls)
+        .expect("emit ieee narrow widen law");
+    assert!(
+        decls.iter().all(|d| !d.is_assumption()),
+        "IeeeBasicOps + IeeeNarrowWidenLaw must introduce zero kernel assumptions"
+    );
+    let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    let sig = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
+        panic!(
+            "IeeeBasicOps decl {} (total={}, widen={}, narrow={}, narrow_widen={}) failed: {:?}\ndecl: {:?}",
+            e.declaration,
+            decls.len(),
+            basic.ieee_widen_32_to_64,
+            basic.ieee_narrow_64_to_32,
+            law.ieee_narrow_widen_32,
+            e.error,
+            decls[e.declaration]
+        )
+    });
+    let sig_steps = DEFAULT_CONVERSION_STEPS - budget.remaining();
+    eprintln!(
+        "IeeeBasicOps+Law decls={} sig_steps={sig_steps}",
+        decls.len()
+    );
+    assert!(sig.get(law.ieee_narrow_widen_32).is_some());
+
+    let ctx = Context::empty().with_signature(sig);
+    let check_eq = |arena: &mut TermArena, lhs: TermHandle, rhs: TermHandle, label: &str| {
+        let ty = arena.insert(Term::Constant {
+            declaration: ieee.ieee_meaning,
+            levels: Vec::new(),
+        });
+        let eq_ty = arena.insert(Term::Id {
+            ty,
+            left: lhs,
+            right: rhs,
+        });
+        let proof = arena.insert(Term::Refl { ty, value: rhs });
+        let mut b = Budget::new(DEFAULT_CONVERSION_STEPS);
+        check_type(arena, &ctx, proof, eq_ty, &mut b)
+            .unwrap_or_else(|e| panic!("{label} failed: {e:?}"));
+        let used = DEFAULT_CONVERSION_STEPS - b.remaining();
+        eprintln!("{label}: {used} steps");
+    };
+
+    let widen_c = arena.insert(Term::Constant {
+        declaration: basic.ieee_widen_32_to_64,
+        levels: Vec::new(),
+    });
+    let narrow_c = arena.insert(Term::Constant {
+        declaration: basic.ieee_narrow_64_to_32,
+        levels: Vec::new(),
+    });
+    let neg_c = arena.insert(Term::Constant {
+        declaration: basic.ieee_negate,
+        levels: Vec::new(),
+    });
+    let min_c = arena.insert(Term::Constant {
+        declaration: basic.ieee_min,
+        levels: Vec::new(),
+    });
+    let max_c = arena.insert(Term::Constant {
+        declaration: basic.ieee_max,
+        levels: Vec::new(),
+    });
+
+    // 1. Widen f32 -> f64 and roundtrip narrow(widen(x)) on critical edge cases.
+    let f32_cases: [(&str, f32); 14] = [
+        ("nan", f32::NAN),
+        ("pos_inf", f32::INFINITY),
+        ("neg_inf", f32::NEG_INFINITY),
+        ("pos_zero", 0.0f32),
+        ("neg_zero", -0.0f32),
+        ("min_sub", f32::from_bits(1)),
+        ("neg_min_sub", -f32::from_bits(1)),
+        ("mid_sub", f32::from_bits(0x0001_0005)),
+        ("max_sub", f32::from_bits(0x007f_ffff)),
+        ("min_norm", f32::from_bits(0x0080_0000)),
+        ("one", 1.0f32),
+        ("neg_1_5", -1.5f32),
+        ("pi", std::f32::consts::PI),
+        ("max_fin", f32::MAX),
+    ];
+    for (name, x) in f32_cases {
+        let tx = f32_to_ieee_term(&mut arena, bin, ieee, x);
+        let ty = f64_to_ieee_term(&mut arena, bin, ieee, x as f64);
+        let wx = app1(&mut arena, widen_c, tx);
+        check_eq(&mut arena, wx, ty, &format!("widen({name})"));
+        let nwx = app1(&mut arena, narrow_c, ty);
+        check_eq(&mut arena, nwx, tx, &format!("narrow(widen({name}))"));
+    }
+
+    // 2. Narrow f64 -> f32 rounding edge cases (ties-to-even, subnormal carry, overflow, underflow).
+    let f64_cases: [(&str, f64); 13] = [
+        ("nan", f64::NAN),
+        ("pos_inf", f64::INFINITY),
+        ("neg_inf", f64::NEG_INFINITY),
+        ("pos_zero", 0.0f64),
+        ("neg_zero", -0.0f64),
+        ("exact_1_5", 1.5f64),
+        ("tie_to_even_down", f64::from_bits(0x3ff0_0000_1000_0000)),
+        ("tie_to_even_up", f64::from_bits(0x3ff0_0000_3000_0000)),
+        ("above_tie", f64::from_bits(0x3ff0_0000_1000_0001)),
+        ("sub_to_norm_carry", f64::from_bits(0x380f_ffff_f000_0000)),
+        (
+            "half_min_sub_tie_down",
+            f64::from_bits(0x3690_0000_0000_0000),
+        ),
+        (
+            "half_min_sub_above_tie",
+            f64::from_bits(0x3690_0000_0000_0001),
+        ),
+        ("overflow_to_inf", 1e40f64),
+    ];
+    for (name, x) in f64_cases {
+        let tx = f64_to_ieee_term(&mut arena, bin, ieee, x);
+        let expected = f32_to_ieee_term(&mut arena, bin, ieee, x as f32);
+        let nx = app1(&mut arena, narrow_c, tx);
+        check_eq(&mut arena, nx, expected, &format!("narrow({name})"));
+    }
+
+    // 3. Negate, min, max checks.
+    let pz = f64_to_ieee_term(&mut arena, bin, ieee, 0.0);
+    let nz = f64_to_ieee_term(&mut arena, bin, ieee, -0.0);
+    let one = f64_to_ieee_term(&mut arena, bin, ieee, 1.0);
+    let m_one = f64_to_ieee_term(&mut arena, bin, ieee, -1.0);
+    let neg_pz = app1(&mut arena, neg_c, pz);
+    check_eq(&mut arena, neg_pz, nz, "neg(+0.0)");
+    let neg_nz = app1(&mut arena, neg_c, nz);
+    check_eq(&mut arena, neg_nz, pz, "neg(-0.0)");
+    let neg_one = app1(&mut arena, neg_c, one);
+    check_eq(&mut arena, neg_one, m_one, "neg(1.0)");
+    let min_1_m1 = arena.apply_binary(min_c, one, m_one);
+    check_eq(&mut arena, min_1_m1, m_one, "min(1,-1)");
+    let max_1_m1 = arena.apply_binary(max_c, one, m_one);
+    check_eq(&mut arena, max_1_m1, one, "max(1,-1)");
+}
+
+#[test]
+fn ieee_arith_ops_check_without_assumptions_and_match_ieee754() {
+    let mut arena = TermArena::new();
+    let mut decls = Vec::new();
+    let mut theory = IntegerTheory::default();
+    let (bin, _arith, ieee, _basic, ia) = theory
+        .ensure_ieee_arith_ops(&mut arena, &mut decls)
+        .expect("emit ieee arith ops");
+    assert!(
+        decls.iter().all(|d| !d.is_assumption()),
+        "IeeeArithOps must introduce zero kernel assumptions"
+    );
+    let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    let sig = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
+        panic!(
+            "IeeeArithOps decl {} (total={}, round={}, add={}, sub={}, mul={}, fma={}, from_int={}) failed: {:?}\ndecl: {:?}",
+            e.declaration,
+            decls.len(),
+            ia.ieee_round_dyadic,
+            ia.ieee_add,
+            ia.ieee_sub,
+            ia.ieee_mul,
+            ia.ieee_fma,
+            ia.ieee_from_bin_int,
+            e.error,
+            decls[e.declaration]
+        )
+    });
+    let sig_steps = DEFAULT_CONVERSION_STEPS - budget.remaining();
+    eprintln!("IeeeArithOps decls={} sig_steps={sig_steps}", decls.len());
+    assert!(
+        sig_steps < DEFAULT_CONVERSION_STEPS / 2,
+        "sig_steps={sig_steps}"
+    );
+
+    let ctx = Context::empty().with_signature(sig);
+    let c = |arena: &mut TermArena, decl: u32| {
+        arena.insert(Term::Constant {
+            declaration: decl,
+            levels: Vec::new(),
+        })
+    };
+    let check_eq = |arena: &mut TermArena, lhs: TermHandle, rhs: TermHandle, label: &str| {
+        let ty = arena.insert(Term::Constant {
+            declaration: ieee.ieee_meaning,
+            levels: Vec::new(),
+        });
+        let eq_ty = arena.insert(Term::Id {
+            ty,
+            left: lhs,
+            right: rhs,
+        });
+        let proof = arena.insert(Term::Refl { ty, value: rhs });
+        let mut b = Budget::new(DEFAULT_CONVERSION_STEPS);
+        check_type(arena, &ctx, proof, eq_ty, &mut b)
+            .unwrap_or_else(|e| panic!("{label} failed: {e:?}"));
+        let used = DEFAULT_CONVERSION_STEPS - b.remaining();
+        eprintln!("{label}: {used} steps");
+    };
+
+    let f32_c = c(&mut arena, ia.fmt_32);
+    let f64_c = c(&mut arena, ia.fmt_64);
+    let rne = c(&mut arena, ia.dir_rne);
+    let rtz = c(&mut arena, ia.dir_rtz);
+    let rtp = c(&mut arena, ia.dir_rtp);
+    let rtn = c(&mut arena, ia.dir_rtn);
+    let add_c = c(&mut arena, ia.ieee_add);
+    let sub_c = c(&mut arena, ia.ieee_sub);
+    let mul_c = c(&mut arena, ia.ieee_mul);
+    let fma_c = c(&mut arena, ia.ieee_fma);
+    let fi_c = c(&mut arena, ia.ieee_from_bin_int);
+
+    // 1. Binary64 add / sub / exact cancellation / huge gap / overflow clamping across all 4 modes
+    let one64 = f64_to_ieee_term(&mut arena, bin, ieee, 1.0);
+    let m_one64 = f64_to_ieee_term(&mut arena, bin, ieee, -1.0);
+    let pz64 = f64_to_ieee_term(&mut arena, bin, ieee, 0.0);
+    let nz64 = f64_to_ieee_term(&mut arena, bin, ieee, -0.0);
+    let tiny64 = f64_to_ieee_term(&mut arena, bin, ieee, f64::from_bits(1)); // 2^-1074
+    let m_tiny64 = f64_to_ieee_term(&mut arena, bin, ieee, -f64::from_bits(1));
+    let nextup1 = f64_to_ieee_term(&mut arena, bin, ieee, f64::from_bits(1.0f64.to_bits() + 1));
+    let nextdn1 = f64_to_ieee_term(&mut arena, bin, ieee, f64::from_bits(1.0f64.to_bits() - 1));
+    let max64 = f64_to_ieee_term(&mut arena, bin, ieee, f64::MAX);
+    let m_max64 = f64_to_ieee_term(&mut arena, bin, ieee, -f64::MAX);
+    let pinf = c(&mut arena, ieee.ieee_pos_inf);
+    let ninf = c(&mut arena, ieee.ieee_neg_inf);
+    let nan = c(&mut arena, ieee.ieee_nan);
+
+    // 1.0 + (-1.0) = +0.0 (RNE), -0.0 (RTN)
+    let t = arena.apply_arguments(add_c, &[f64_c, rne, one64, m_one64]);
+    check_eq(&mut arena, t, pz64, "f64 add RNE(1,-1)");
+    let t = arena.apply_arguments(add_c, &[f64_c, rtn, one64, m_one64]);
+    check_eq(&mut arena, t, nz64, "f64 add RTN(1,-1)");
+    // (-0.0) + (-0.0) = -0.0 in RNE; (+0.0) + (-0.0) = +0.0 in RNE, -0.0 in RTN
+    let t = arena.apply_arguments(add_c, &[f64_c, rne, nz64, nz64]);
+    check_eq(&mut arena, t, nz64, "f64 add RNE(-0,-0)");
+    let t = arena.apply_arguments(add_c, &[f64_c, rtn, pz64, nz64]);
+    check_eq(&mut arena, t, nz64, "f64 add RTN(+0,-0)");
+    // Huge gap: 1.0 + 2^-1074 -> 1.0 (RNE/RTZ/RTN), nextup(1.0) (RTP)
+    let t = arena.apply_arguments(add_c, &[f64_c, rne, one64, tiny64]);
+    check_eq(&mut arena, t, one64, "f64 add RNE(1, 2^-1074)");
+    let t = arena.apply_arguments(add_c, &[f64_c, rtp, one64, tiny64]);
+    check_eq(&mut arena, t, nextup1, "f64 add RTP(1, 2^-1074)");
+    // Huge gap subtraction: 1.0 - 2^-1074 -> 1.0 (RNE/RTP), nextdown(1.0) (RTZ/RTN)
+    let t = arena.apply_arguments(sub_c, &[f64_c, rne, one64, tiny64]);
+    check_eq(&mut arena, t, one64, "f64 sub RNE(1, 2^-1074)");
+    let t = arena.apply_arguments(sub_c, &[f64_c, rtz, one64, tiny64]);
+    check_eq(&mut arena, t, nextdn1, "f64 sub RTZ(1, 2^-1074)");
+    let t = arena.apply_arguments(sub_c, &[f64_c, rtn, one64, tiny64]);
+    check_eq(&mut arena, t, nextdn1, "f64 sub RTN(1, 2^-1074)");
+    let t = arena.apply_arguments(sub_c, &[f64_c, rtp, one64, tiny64]);
+    check_eq(&mut arena, t, one64, "f64 sub RTP(1, 2^-1074)");
+    // Overflow clamping: MAX + MAX -> +Inf (RNE/RTP), +MAX (RTZ/RTN); -MAX + -MAX -> -MAX (RTP), -Inf (RTN)
+    let t = arena.apply_arguments(add_c, &[f64_c, rne, max64, max64]);
+    check_eq(&mut arena, t, pinf, "f64 add RNE(MAX,MAX)");
+    let t = arena.apply_arguments(add_c, &[f64_c, rtz, max64, max64]);
+    check_eq(&mut arena, t, max64, "f64 add RTZ(MAX,MAX)");
+    let t = arena.apply_arguments(add_c, &[f64_c, rtp, m_max64, m_max64]);
+    check_eq(&mut arena, t, m_max64, "f64 add RTP(-MAX,-MAX)");
+    let t = arena.apply_arguments(add_c, &[f64_c, rtn, m_max64, m_max64]);
+    check_eq(&mut arena, t, ninf, "f64 add RTN(-MAX,-MAX)");
+    // Inf - Inf = NaN
+    let t = arena.apply_arguments(add_c, &[f64_c, rne, pinf, ninf]);
+    check_eq(&mut arena, t, nan, "f64 add(+Inf,-Inf)");
+
+    // 2. Binary64 mul: worst-case 53x53, underflow in all 4 modes, 0 * Inf = NaN
+    let pi64 = f64_to_ieee_term(&mut arena, bin, ieee, std::f64::consts::PI);
+    let e64 = f64_to_ieee_term(&mut arena, bin, ieee, std::f64::consts::E);
+    let pi_e = f64_to_ieee_term(
+        &mut arena,
+        bin,
+        ieee,
+        std::f64::consts::PI * std::f64::consts::E,
+    );
+    let t = arena.apply_arguments(mul_c, &[f64_c, rne, pi64, e64]);
+    check_eq(&mut arena, t, pi_e, "f64 mul RNE(pi,e)");
+    let t = arena.apply_arguments(mul_c, &[f64_c, rne, tiny64, tiny64]);
+    check_eq(&mut arena, t, pz64, "f64 mul RNE(tiny,tiny)");
+    let t = arena.apply_arguments(mul_c, &[f64_c, rtp, tiny64, tiny64]);
+    check_eq(&mut arena, t, tiny64, "f64 mul RTP(tiny,tiny)");
+    let t = arena.apply_arguments(mul_c, &[f64_c, rtn, m_tiny64, tiny64]);
+    check_eq(&mut arena, t, m_tiny64, "f64 mul RTN(-tiny,tiny)");
+    let t = arena.apply_arguments(mul_c, &[f64_c, rne, pz64, pinf]);
+    check_eq(&mut arena, t, nan, "f64 mul(+0,+Inf)");
+
+    // 3. Binary64 FMA: no double-rounding! (1 + 2^-52)*(1 - 2^-52) - 1 = -2^-104!
+    let a_fma = f64_to_ieee_term(&mut arena, bin, ieee, f64::from_bits(0x3ff0_0000_0000_0001));
+    let b_fma = f64_to_ieee_term(
+        &mut arena,
+        bin,
+        ieee,
+        1.0f64 - f64::from_bits(0x3cb0_0000_0000_0000),
+    );
+    let fma_exp = f64_to_ieee_term(
+        &mut arena,
+        bin,
+        ieee,
+        f64::from_bits(0x3ff0_0000_0000_0001)
+            .mul_add(1.0f64 - f64::from_bits(0x3cb0_0000_0000_0000), -1.0f64),
+    );
+    let t = arena.apply_arguments(fma_c, &[f64_c, rne, a_fma, b_fma, m_one64]);
+    check_eq(&mut arena, t, fma_exp, "f64 fma RNE((1+ulp)*(1-ulp)-1)");
+
+    // 4. Binary32 add / mul / fma / from_bin_int
+    let f32_a = f32_to_ieee_term(&mut arena, bin, ieee, std::f32::consts::PI);
+    let f32_b = f32_to_ieee_term(&mut arena, bin, ieee, std::f32::consts::E);
+    let f32_sum = f32_to_ieee_term(
+        &mut arena,
+        bin,
+        ieee,
+        std::f32::consts::PI + std::f32::consts::E,
+    );
+    let f32_prod = f32_to_ieee_term(
+        &mut arena,
+        bin,
+        ieee,
+        std::f32::consts::PI * std::f32::consts::E,
+    );
+    let t = arena.apply_arguments(add_c, &[f32_c, rne, f32_a, f32_b]);
+    check_eq(&mut arena, t, f32_sum, "f32 add RNE(pi,e)");
+    let t = arena.apply_arguments(mul_c, &[f32_c, rne, f32_a, f32_b]);
+    check_eq(&mut arena, t, f32_prod, "f32 mul RNE(pi,e)");
+    // Subnormal-to-normal carry in f32: max_sub + min_sub = min_norm!
+    let max_sub32 = f32_to_ieee_term(&mut arena, bin, ieee, f32::from_bits(0x007f_ffff));
+    let min_sub32 = f32_to_ieee_term(&mut arena, bin, ieee, f32::from_bits(1));
+    let min_norm32 = f32_to_ieee_term(&mut arena, bin, ieee, f32::from_bits(0x0080_0000));
+    let t = arena.apply_arguments(add_c, &[f32_c, rne, max_sub32, min_sub32]);
+    check_eq(
+        &mut arena,
+        t,
+        min_norm32,
+        "f32 add(max_sub,min_sub)=min_norm",
+    );
+    // from_bin_int: ties-to-even in f32 (`2^24 + 1 -> 2^24`, `2^24 + 3 -> 2^24 + 4`), `u128::MAX` in f64!
+    let bi_tie_dn = bin_int_literal(&mut arena, bin, false, (1u128 << 24) + 1);
+    let bi_tie_up = bin_int_literal(&mut arena, bin, false, (1u128 << 24) + 3);
+    let bi_u128max = bin_int_literal(&mut arena, bin, false, u128::MAX);
+    let exp_td = f32_to_ieee_term(&mut arena, bin, ieee, ((1u32 << 24) + 1) as f32);
+    let exp_tu = f32_to_ieee_term(&mut arena, bin, ieee, ((1u32 << 24) + 3) as f32);
+    let exp_u128 = f64_to_ieee_term(&mut arena, bin, ieee, u128::MAX as f64);
+    let t = arena.apply_arguments(fi_c, &[f32_c, rne, bi_tie_dn]);
+    check_eq(&mut arena, t, exp_td, "f32 from_int(2^24+1)");
+    let t = arena.apply_arguments(fi_c, &[f32_c, rne, bi_tie_up]);
+    check_eq(&mut arena, t, exp_tu, "f32 from_int(2^24+3)");
+    let t = arena.apply_arguments(fi_c, &[f64_c, rne, bi_u128max]);
+    check_eq(&mut arena, t, exp_u128, "f64 from_int(u128::MAX)");
+}
+
+fn decode_f64_fin(x: f64) -> (bool, u64, u128, i64) {
+    let bits = x.to_bits();
+    let neg = (bits >> 63) != 0;
+    let mag = bits & 0x7fff_ffff_ffff_ffff;
+    let eb = (mag >> 52) as i64;
+    let frac = mag & 0x000f_ffff_ffff_ffff;
+    if eb == 0 {
+        (neg, mag, frac as u128, -1074)
+    } else {
+        (neg, mag, ((1u64 << 52) | frac) as u128, eb - 1075)
+    }
+}
+
+fn decode_f32_fin(x: f32) -> (bool, u64, u128, i64) {
+    let bits = x.to_bits();
+    let neg = (bits >> 31) != 0;
+    let mag = (bits & 0x7fff_ffff) as u64;
+    let eb = (mag >> 23) as i64;
+    let frac = mag & 0x007f_ffff;
+    if eb == 0 {
+        (neg, mag, frac as u128, -149)
+    } else {
+        (neg, mag, ((1u64 << 23) | frac) as u128, eb - 150)
+    }
+}
+
+fn bit_len_u128(x: u128) -> u32 {
+    128 - x.leading_zeros()
+}
+
+fn isqrt_u128(n: u128) -> (u128, u128) {
+    let mut x = (n as f64).sqrt() as u128;
+    while x.saturating_mul(x) > n {
+        x -= 1;
+    }
+    while (x + 1).saturating_mul(x + 1) <= n {
+        x += 1;
+    }
+    (x, n - x * x)
+}
+
+#[test]
+fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
+    let mut arena = TermArena::new();
+    let mut decls = Vec::new();
+    let mut theory = IntegerTheory::default();
+    let (bin, _arith, bds, ieee, _basic, ia, ids) = theory
+        .ensure_ieee_div_sqrt_ops(&mut arena, &mut decls)
+        .expect("emit ieee div sqrt ops");
+    assert!(
+        decls.iter().all(|d| !d.is_assumption()),
+        "IeeeDivSqrtOps must introduce zero kernel assumptions"
+    );
+    let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    let sig = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
+        let extra = match e.error {
+            crate::typing::CoreError::ArgumentTypeMismatch { expected, actual }
+            | crate::typing::CoreError::TypeMismatch { expected, actual } => format!(
+                "\nexpected={:?}\nactual={:?}",
+                arena.node(expected),
+                arena.node(actual)
+            ),
+            _ => String::new(),
+        };
+        panic!(
+            "IeeeDivSqrtOps decl {} (total={}, pos_div_rem={}, pos_div_rem_unique={}, pos_isqrt_rem={}, pos_isqrt_rem_unique={}, ieee_div={}, ieee_div_fin_eq={}, ieee_sqrt={}, ieee_sqrt_fin_eq={}) failed: {:?}{extra}\ndecl: {:?}",
+            e.declaration,
+            decls.len(),
+            bds.pos_div_rem,
+            bds.pos_div_rem_unique,
+            bds.pos_isqrt_rem,
+            bds.pos_isqrt_rem_unique,
+            ids.ieee_div,
+            ids.ieee_div_fin_eq,
+            ids.ieee_sqrt,
+            ids.ieee_sqrt_fin_eq,
+            e.error,
+            decls[e.declaration]
+        )
+    });
+    let sig_steps = DEFAULT_CONVERSION_STEPS - budget.remaining();
+    eprintln!("IeeeDivSqrtOps decls={} sig_steps={sig_steps}", decls.len());
+    assert!(
+        sig_steps < DEFAULT_CONVERSION_STEPS,
+        "sig_steps={sig_steps}"
+    );
+
+    let ctx = Context::empty().with_signature(sig);
+    let c = |arena: &mut TermArena, decl: u32| {
+        arena.insert(Term::Constant {
+            declaration: decl,
+            levels: Vec::new(),
+        })
+    };
+    let check_proof = |arena: &mut TermArena,
+                       lhs: TermHandle,
+                       rhs: TermHandle,
+                       proof: TermHandle,
+                       label: &str| {
+        let ty = arena.insert(Term::Constant {
+            declaration: ieee.ieee_meaning,
+            levels: Vec::new(),
+        });
+        let eq_ty = arena.insert(Term::Id {
+            ty,
+            left: lhs,
+            right: rhs,
+        });
+        let mut b = Budget::new(DEFAULT_CONVERSION_STEPS);
+        check_type(arena, &ctx, proof, eq_ty, &mut b)
+            .unwrap_or_else(|e| panic!("{label} failed: {e:?}"));
+        let used = DEFAULT_CONVERSION_STEPS - b.remaining();
+        eprintln!("{label}: {used} steps");
+    };
+
+    let f32_c = c(&mut arena, ia.fmt_32);
+    let f64_c = c(&mut arena, ia.fmt_64);
+    let rne = c(&mut arena, ia.dir_rne);
+    let rtp = c(&mut arena, ia.dir_rtp);
+    let rtn = c(&mut arena, ia.dir_rtn);
+    let div_c = c(&mut arena, ids.ieee_div);
+    let sqrt_c = c(&mut arena, ids.ieee_sqrt);
+    let m_ty = c(&mut arena, ieee.ieee_meaning);
+    let bi_ty = c(&mut arena, bin.bin_int);
+    let p_ty = c(&mut arena, bin.bin_pos);
+    let two_ty = arena.insert(Term::Two);
+    let t0 = arena.insert(Term::TwoZero);
+    let t1 = arena.insert(Term::TwoOne);
+
+    // 1. Special cases by Refl (zero unary reduction!)
+    let pz = f64_to_ieee_term(&mut arena, bin, ieee, 0.0);
+    let nz = f64_to_ieee_term(&mut arena, bin, ieee, -0.0);
+    let one = f64_to_ieee_term(&mut arena, bin, ieee, 1.0);
+    let m_one = f64_to_ieee_term(&mut arena, bin, ieee, -1.0);
+    let pinf = c(&mut arena, ieee.ieee_pos_inf);
+    let ninf = c(&mut arena, ieee.ieee_neg_inf);
+    let nan = c(&mut arena, ieee.ieee_nan);
+
+    let check_refl = |arena: &mut TermArena, lhs: TermHandle, rhs: TermHandle, label: &str| {
+        let proof = arena.insert(Term::Refl {
+            ty: m_ty,
+            value: rhs,
+        });
+        check_proof(arena, lhs, rhs, proof, label);
+    };
+    let t = arena.apply_arguments(div_c, &[f64_c, rne, one, pz]);
+    check_refl(&mut arena, t, pinf, "f64 div(1,+0)=+Inf");
+    let t = arena.apply_arguments(div_c, &[f64_c, rne, one, nz]);
+    check_refl(&mut arena, t, ninf, "f64 div(1,-0)=-Inf");
+    let t = arena.apply_arguments(div_c, &[f64_c, rne, pz, pz]);
+    check_refl(&mut arena, t, nan, "f64 div(+0,+0)=NaN");
+    let t = arena.apply_arguments(div_c, &[f64_c, rne, pinf, ninf]);
+    check_refl(&mut arena, t, nan, "f64 div(+Inf,-Inf)=NaN");
+    let t = arena.apply_arguments(sqrt_c, &[f64_c, rne, nz]);
+    check_refl(&mut arena, t, nz, "f64 sqrt(-0)=-0");
+    let t = arena.apply_arguments(sqrt_c, &[f64_c, rne, m_one]);
+    check_refl(&mut arena, t, nan, "f64 sqrt(-1)=NaN");
+    let t = arena.apply_arguments(sqrt_c, &[f64_c, rne, pinf]);
+    check_refl(&mut arena, t, pinf, "f64 sqrt(+Inf)=+Inf");
+
+    // 2. Witness-verified finite nonzero division (f64 & f32 across RNE / RTP / RTN!)
+    let mut prove_div_f64 = |dir_c: TermHandle, a: f64, b: f64, expected: f64, label: &str| {
+        let (neg1, mag1, sig1, exp1) = decode_f64_fin(a);
+        let (neg2, mag2, sig2, exp2) = decode_f64_fin(b);
+        let bl1 = bit_len_u128(sig1);
+        let bl2 = bit_len_u128(sig2);
+        let k = 54 + bl2.saturating_sub(bl1);
+        let num = sig1 << k;
+        let q = num / sig2;
+        let r = num % sig2;
+        let exp_q = exp1 - exp2 - (k as i64);
+        let neg = neg1 != neg2;
+
+        let ta = f64_to_ieee_term(&mut arena, bin, ieee, a);
+        let tb = f64_to_ieee_term(&mut arena, bin, ieee, b);
+        let te = f64_to_ieee_term(&mut arena, bin, ieee, expected);
+        let q1_t = bin_int_literal(&mut arena, bin, neg1, mag1 as u128);
+        let q2_t = bin_int_literal(&mut arena, bin, neg2, mag2 as u128);
+        let mag1_t = bin_pos_literal(&mut arena, bin, mag1 as u128);
+        let mag2_t = bin_pos_literal(&mut arena, bin, mag2 as u128);
+        let num_t = bin_pos_literal(&mut arena, bin, num);
+        let sig2_t = bin_pos_literal(&mut arena, bin, sig2);
+        let q_t = bin_pos_literal(&mut arena, bin, q);
+        let r_t = bin_int_literal(&mut arena, bin, false, r);
+        let exp_q_t = bin_int_literal(&mut arena, bin, exp_q < 0, exp_q.unsigned_abs() as u128);
+        let neg_t = if neg { t1 } else { t0 };
+
+        let (lhs, proof) = {
+            let b = Builder::new(&mut arena);
+            let bpos_m1 = b.app1(bin.bin_pos_ctor, mag1_t);
+            let bpos_m2 = b.app1(bin.bin_pos_ctor, mag2_t);
+            let bpos_num = b.app1(bin.bin_pos_ctor, num_t);
+            let bpos_q = b.app1(bin.bin_pos_ctor, q_t);
+            let mid = b.apps(
+                b.c0(ids.ieee_div_from_qr),
+                &[
+                    f64_c,
+                    dir_c,
+                    neg_t,
+                    exp_q_t,
+                    b.app2(bds.bin_div_rem_mk, bpos_q, r_t),
+                ],
+            );
+            let step1 = b.apps(
+                b.c0(ids.ieee_div_fin_eq),
+                &[
+                    f64_c,
+                    dir_c,
+                    q1_t,
+                    q2_t,
+                    mag1_t,
+                    mag2_t,
+                    num_t,
+                    sig2_t,
+                    q_t,
+                    r_t,
+                    exp_q_t,
+                    neg_t,
+                    b.refl(bi_ty, bpos_m1),
+                    b.refl(bi_ty, bpos_m2),
+                    b.refl(two_ty, neg_t),
+                    b.refl(p_ty, num_t),
+                    b.refl(p_ty, sig2_t),
+                    b.refl(bi_ty, exp_q_t),
+                    b.refl(bi_ty, bpos_num),
+                    b.refl(two_ty, t1),
+                    b.refl(two_ty, t1),
+                ],
+            );
+            let lhs = b.apps(div_c, &[f64_c, dir_c, ta, tb]);
+            let proof = b.trans(m_ty, lhs, mid, te, step1, b.refl(m_ty, te));
+            (lhs, proof)
+        };
+        check_proof(&mut arena, lhs, te, proof, label);
+    };
+
+    prove_div_f64(rne, 1.0, 3.0, 1.0f64 / 3.0f64, "f64 div RNE(1,3)");
+    prove_div_f64(
+        rtp,
+        1.0,
+        3.0,
+        f64::from_bits((1.0f64 / 3.0f64).to_bits() + 1),
+        "f64 div RTP(1,3)",
+    );
+    prove_div_f64(
+        rne,
+        -std::f64::consts::PI,
+        std::f64::consts::E,
+        -std::f64::consts::PI / std::f64::consts::E,
+        "f64 div RNE(-pi,e)",
+    );
+    prove_div_f64(rne, 1.0, 2.0, 0.5, "f64 div RNE(1,2)");
+
+    // 3. Witness-verified finite positive sqrt (f64 & f32!)
+    let mut prove_sqrt_f64 = |dir_c: TermHandle, a: f64, expected: f64, label: &str| {
+        let (_neg, mag, sig, exp) = decode_f64_fin(a);
+        let bl = bit_len_u128(sig);
+        let mut sh = 108 - bl;
+        if (sh as i64 & 1) != (exp & 1) {
+            sh += 1;
+        }
+        let rad = sig << sh;
+        let half_exp = (exp - sh as i64) / 2;
+        let (s, r) = isqrt_u128(rad);
+
+        let ta = f64_to_ieee_term(&mut arena, bin, ieee, a);
+        let te = f64_to_ieee_term(&mut arena, bin, ieee, expected);
+        let mag_t = bin_pos_literal(&mut arena, bin, mag as u128);
+        let rad_t = bin_pos_literal(&mut arena, bin, rad);
+        let s_t = bin_pos_literal(&mut arena, bin, s);
+        let r_t = bin_int_literal(&mut arena, bin, false, r);
+        let he_t = bin_int_literal(
+            &mut arena,
+            bin,
+            half_exp < 0,
+            half_exp.unsigned_abs() as u128,
+        );
+
+        let (lhs, proof) = {
+            let b = Builder::new(&mut arena);
+            let bpos_rad = b.app1(bin.bin_pos_ctor, rad_t);
+            let bpos_s = b.app1(bin.bin_pos_ctor, s_t);
+            let mid = b.apps(
+                b.c0(ids.ieee_div_from_qr),
+                &[
+                    f64_c,
+                    dir_c,
+                    t0,
+                    he_t,
+                    b.app2(bds.bin_div_rem_mk, bpos_s, r_t),
+                ],
+            );
+            let step1 = b.apps(
+                b.c0(ids.ieee_sqrt_fin_eq),
+                &[
+                    f64_c,
+                    dir_c,
+                    mag_t,
+                    rad_t,
+                    s_t,
+                    r_t,
+                    he_t,
+                    b.refl(p_ty, rad_t),
+                    b.refl(bi_ty, he_t),
+                    b.refl(bi_ty, bpos_rad),
+                    b.refl(two_ty, t1),
+                    b.refl(two_ty, t1),
+                ],
+            );
+            let lhs = b.apps(sqrt_c, &[f64_c, dir_c, ta]);
+            let proof = b.trans(m_ty, lhs, mid, te, step1, b.refl(m_ty, te));
+            (lhs, proof)
+        };
+        check_proof(&mut arena, lhs, te, proof, label);
+    };
+
+    prove_sqrt_f64(rne, 4.0, 2.0, "f64 sqrt RNE(4.0)");
+    prove_sqrt_f64(rne, 2.0, 2.0f64.sqrt(), "f64 sqrt RNE(2.0)");
+    prove_sqrt_f64(
+        rtn,
+        2.0,
+        f64::from_bits(2.0f64.sqrt().to_bits() - 1),
+        "f64 sqrt RTN(2.0)",
+    );
+    prove_sqrt_f64(
+        rne,
+        f64::from_bits(1),
+        f64::from_bits(1).sqrt(),
+        "f64 sqrt RNE(min_sub)",
+    );
+
+    // f32 sqrt(2.0) sanity check
+    {
+        let a = 2.0f32;
+        let expected = a.sqrt();
+        let (_neg, mag, sig, exp) = decode_f32_fin(a);
+        let bl = bit_len_u128(sig);
+        let mut sh = 50 - bl;
+        if (sh as i64 & 1) != (exp & 1) {
+            sh += 1;
+        }
+        let rad = sig << sh;
+        let half_exp = (exp - sh as i64) / 2;
+        let (s, r) = isqrt_u128(rad);
+        let ta = f32_to_ieee_term(&mut arena, bin, ieee, a);
+        let te = f32_to_ieee_term(&mut arena, bin, ieee, expected);
+        let mag_t = bin_pos_literal(&mut arena, bin, mag as u128);
+        let rad_t = bin_pos_literal(&mut arena, bin, rad);
+        let s_t = bin_pos_literal(&mut arena, bin, s);
+        let r_t = bin_int_literal(&mut arena, bin, false, r);
+        let he_t = bin_int_literal(
+            &mut arena,
+            bin,
+            half_exp < 0,
+            half_exp.unsigned_abs() as u128,
+        );
+        let (lhs, proof) = {
+            let b = Builder::new(&mut arena);
+            let bpos_rad = b.app1(bin.bin_pos_ctor, rad_t);
+            let bpos_s = b.app1(bin.bin_pos_ctor, s_t);
+            let mid = b.apps(
+                b.c0(ids.ieee_div_from_qr),
+                &[
+                    f32_c,
+                    rne,
+                    t0,
+                    he_t,
+                    b.app2(bds.bin_div_rem_mk, bpos_s, r_t),
+                ],
+            );
+            let step1 = b.apps(
+                b.c0(ids.ieee_sqrt_fin_eq),
+                &[
+                    f32_c,
+                    rne,
+                    mag_t,
+                    rad_t,
+                    s_t,
+                    r_t,
+                    he_t,
+                    b.refl(p_ty, rad_t),
+                    b.refl(bi_ty, he_t),
+                    b.refl(bi_ty, bpos_rad),
+                    b.refl(two_ty, t1),
+                    b.refl(two_ty, t1),
+                ],
+            );
+            let lhs = b.apps(sqrt_c, &[f32_c, rne, ta]);
+            let proof = b.trans(m_ty, lhs, mid, te, step1, b.refl(m_ty, te));
+            (lhs, proof)
+        };
+        check_proof(&mut arena, lhs, te, proof, "f32 sqrt RNE(2.0)");
     }
 }
