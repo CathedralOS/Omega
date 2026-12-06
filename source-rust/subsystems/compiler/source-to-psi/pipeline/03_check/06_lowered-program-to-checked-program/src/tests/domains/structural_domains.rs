@@ -2528,3 +2528,151 @@ machine entry() -> u64 { 0u64 }
         "this function is not allowed to read this value"
     );
 }
+
+#[test]
+fn domain_type_parameter_bounds_check_non_carrier_and_rigid_arguments() {
+    let assert_rejected_bound = |name: &str, source: &str, expected: &str| {
+        let verdict = checked_invocation(source).unwrap_or_else(|refused| {
+            panic!("{name}: expected language rejection, got {refused:?}")
+        });
+        let RouteVerdict::Rejected { violations, .. } = verdict else {
+            panic!("{name}: expected rejected verdict, got {verdict:?}");
+        };
+        assert!(
+            violations.iter().any(|v| v.statement.contains(expected)),
+            "{name}: expected `{expected}` in {violations:?}"
+        );
+    };
+
+    let positive_copy = r#"
+data CopyTag [copy] { v: u32; }
+domain<Value [copy]> u32::CopyTagged<Value> requires self > 0u32;
+machine entry() -> u32 {
+    let a: u32 in CopyTagged<CopyTag> = 3u32 as +CopyTagged<CopyTag>;
+    let b: u32 in CopyTagged<u32> = 4u32 as +CopyTagged<u32>;
+    (a as -CopyTagged<CopyTag>) + (b as -CopyTagged<u32>)
+}
+"#;
+    assert_unsigned_invocation(positive_copy, 7);
+
+    for (name, decl, arg) in [
+        ("affine", "data AffineTag { v: u32; }", "AffineTag"),
+        ("linear", "data LinearTag [linear] { v: u32; }", "LinearTag"),
+    ] {
+        let negative = format!(
+            r#"
+{decl}
+domain<Value [copy]> u32::CopyTagged<Value> requires self > 0u32;
+machine entry() -> u32 {{
+    let a: u32 in CopyTagged<{arg}> = 3u32 as +CopyTagged<{arg}>;
+    a as -CopyTagged<{arg}>
+}}
+"#
+        );
+        assert_rejected_bound(
+            name,
+            &negative,
+            "requires a `copy` type argument for parameter `Value`",
+        );
+    }
+
+    let positive_linear = r#"
+data LinearTag [linear] { v: u32; }
+domain<Value [linear]> u32::LinearTagged<Value> requires self > 0u32;
+machine entry() -> u32 {
+    let a: u32 in LinearTagged<LinearTag> = 9u32 as +LinearTagged<LinearTag>;
+    a as -LinearTagged<LinearTag>
+}
+"#;
+    assert_unsigned_invocation(positive_linear, 9);
+
+    for (name, decl, arg) in [
+        ("scalar", "", "u32"),
+        ("copy", "data CopyTag [copy] { v: u32; }", "CopyTag"),
+        ("affine", "data AffineTag { v: u32; }", "AffineTag"),
+    ] {
+        let negative = format!(
+            r#"
+{decl}
+domain<Value [linear]> u32::LinearTagged<Value> requires self > 0u32;
+machine entry() -> u32 {{
+    let a: u32 in LinearTagged<{arg}> = 9u32 as +LinearTagged<{arg}>;
+    a as -LinearTagged<{arg}>
+}}
+"#
+        );
+        assert_rejected_bound(
+            name,
+            &negative,
+            "requires a `linear` type argument for parameter `Value`",
+        );
+    }
+
+    // Wrapped carrier: parameter `T` sits inside `Wrap<T>` rather than being the whole carrier.
+    let positive_wrapped = r#"
+data CopyTag [copy] { v: u32; }
+data Wrap<T> { item: T; }
+domain<T [copy]> Wrap<T>::CopyItem<T>;
+machine entry() -> u32 {
+    let w: Wrap<CopyTag> in CopyItem<CopyTag> =
+        Wrap::<CopyTag> { item: CopyTag { v: 11u32 } } as +CopyItem<CopyTag>;
+    let plain: Wrap<CopyTag> = w as -CopyItem<CopyTag>;
+    plain.item.v
+}
+"#;
+    assert_unsigned_invocation(positive_wrapped, 11);
+
+    let negative_wrapped = positive_wrapped.replace("data CopyTag [copy]", "data CopyTag");
+    assert_rejected_bound(
+        "wrapped affine",
+        &negative_wrapped,
+        "requires a `copy` type argument for parameter `T`",
+    );
+
+    // Multi-parameter family checking both a bounded carrier and a bounded index parameter.
+    let positive_paired = r#"
+data CopyBox [copy] { v: u32; }
+data LinearTag [linear] { id: u32; }
+domain<T [copy], U [linear]> T::Paired<U>;
+machine entry() -> u32 {
+    let b: CopyBox in Paired<LinearTag> = CopyBox { v: 13u32 } as +Paired<LinearTag>;
+    let plain: CopyBox = b as -Paired<LinearTag>;
+    plain.v
+}
+"#;
+    assert_unsigned_invocation(positive_paired, 13);
+
+    let negative_paired_index =
+        positive_paired.replace("data LinearTag [linear]", "data LinearTag");
+    assert_rejected_bound(
+        "paired non-linear index",
+        &negative_paired_index,
+        "requires a `linear` type argument for parameter `U`",
+    );
+
+    let negative_paired_carrier = positive_paired.replace("data CopyBox [copy]", "data CopyBox");
+    assert_rejected_bound(
+        "paired affine carrier",
+        &negative_paired_carrier,
+        "admits only a `copy` carrier",
+    );
+
+    // Generic machine forwarding a rigid type parameter into a bounded domain parameter.
+    let positive_rigid = r#"
+data CopyTag [copy] { v: u32; }
+domain<Value [copy]> u32::CopyTagged<Value>;
+machine unwrap<U [copy]>(x: u32 in CopyTagged<U>) -> u32 { x as -CopyTagged<U> }
+machine entry() -> u32 {
+    let x: u32 in CopyTagged<CopyTag> = 5u32 as +CopyTagged<CopyTag>;
+    unwrap::<CopyTag>(x)
+}
+"#;
+    assert_unsigned_invocation(positive_rigid, 5);
+
+    let negative_rigid = positive_rigid.replace("unwrap<U [copy]>", "unwrap<U>");
+    assert_rejected_bound(
+        "unbounded rigid",
+        &negative_rigid,
+        "requires a `copy` type argument for parameter `Value`",
+    );
+}
