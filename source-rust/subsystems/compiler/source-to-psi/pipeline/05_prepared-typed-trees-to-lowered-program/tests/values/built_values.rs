@@ -457,6 +457,16 @@ fn an_integer_literal_lands_in_its_receiving_type_or_reports_the_exact_operand()
             "is outside `u8`",
         ),
         ("machine pick() -> bool { 7 }", "7", "cannot land in `bool`"),
+        (
+            "machine pick(x: u8) requires x < 256 {}",
+            "256",
+            "is outside `u8`",
+        ),
+        (
+            "machine pick() { let n [erased]: u8 = 256; }",
+            "256",
+            "is outside `u8`",
+        ),
     ] {
         let refusal = refused(program);
         assert_eq!(
@@ -469,8 +479,16 @@ fn an_integer_literal_lands_in_its_receiving_type_or_reports_the_exact_operand()
             "{refusal:?}"
         );
     }
-    Program::of("machine byte() -> u8 { 255 } machine signed() -> i8 { 127 } machine flag() -> bool { true }")
-        .judged(|_| {}).accepted();
+    for source in [
+        "machine byte() -> u8 { 255 }",
+        "machine signed() -> i8 { 127 }",
+        "machine flag() -> bool { true }",
+        "machine call(x: u8) {} machine pick() { call(255); }",
+        "machine bounded(x: u8) requires x <= 255 {}",
+        "machine pick() { let n [erased]: u8 = 255; }",
+    ] {
+        Program::of(source).judged(|_| {}).accepted();
+    }
 }
 
 #[test]

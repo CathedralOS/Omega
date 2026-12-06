@@ -349,7 +349,15 @@ impl Program<'_> {
             .transpose()?;
         let scalar_type = match (landed, expected) {
             (Some(landed), Some(expected)) if landed != expected => {
-                return Err(refuse_at(id, Unserved::Typing("literal landed type")));
+                return Err(crate::reject(
+                    id,
+                    source,
+                    format!(
+                        "this literal has scalar carrier `{}` but its context requires `{}`: there is no implicit scalar conversion at a receiving type",
+                        crate::read::rejections::scalar_named(landed),
+                        crate::read::rejections::scalar_named(expected),
+                    ),
+                ));
             }
             (Some(scalar_type), _) | (None, Some(scalar_type)) => scalar_type,
             (None, None) => return unserved("anonymous integer literal without an expected type"),
