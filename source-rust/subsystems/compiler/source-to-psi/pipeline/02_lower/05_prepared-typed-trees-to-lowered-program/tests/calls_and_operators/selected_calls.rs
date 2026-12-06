@@ -206,7 +206,7 @@ fn a_call_names_the_selected_callee_and_evaluates_each_argument_once_in_order() 
     };
     assert_eq!(
         refusal.detail,
-        "call static application registers another declaration while reading the body of `use_it`"
+        "static application registers another declaration while reading the body of `use_it`"
     );
 }
 
