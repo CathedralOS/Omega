@@ -249,6 +249,8 @@ public data WorkScratch {
     has_nofinite: u8;
     max_ret_work: u64;
     max_callee_wcsu: u64;
+    leaf_cnt_cache: [u16; 512];   // Per-batch cached data_rec_leaf_count(decl_id) (0 = uncached)
+    dfr_seen_mask: [u64; 128];    // Per-machine monotone bitset of (f_idx & 63) ever field-read on pid
 }
 
 // Copies share an identity until a write supplies a new value. A zero

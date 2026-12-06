@@ -6142,28 +6142,26 @@ reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fs
     let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
     ok
 }
-machine do_open(
-    pool: @mutable |loader|::ProjectPool, saved: @mutable PolSavedImports, sidx: @mutable |arena|::StreamDeclIndex,
-    prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, dpath: @[u8], mode: u8, target: u8, disable_opt: bool,
-    ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
-    stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
-    ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
-) -> bool
-requires fidx < |loader|::MAX_LOADED_FILES, |bytes|::no_nul(dpath)
+machine open_disk_file_pol(dpath: @[u8]) -> |fs|::OpenResult
 blocks?
 reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
-    let ores: |fs|::OpenResult = blocks? |fs|::Filesystem::open(dpath as + |fshost|::Path);
-    transition ores {
-        |fs|::OpenResult::Ok { file } -> blocks? do_open_file(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, file, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
-        _ -> fail_p2(stats, fidx, |loader|::STREAM_FAIL_IO, 0, 0)
+    let invalid: |fs|::OpenResult = |fs|::OpenResult::Error { kind: |fs|::ErrorKind::InvalidInput };
+    transition |bytes|::no_nul(dpath) {
+        true -> blocks? do_open_pol(dpath),
+        _ -> invalid
+    }
+    machine do_open_pol(p: @[u8]) -> |fs|::OpenResult
+    requires |bytes|::no_nul(p)
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
+        blocks? |fs|::Filesystem::open(p as + |fshost|::Path)
     }
 }
 machine open_file_p2(
+    ores: |fs|::OpenResult,
     pool: @mutable |loader|::ProjectPool, saved: @mutable PolSavedImports, sidx: @mutable |arena|::StreamDeclIndex,
-    prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
-    fidx: u64, pkg_id: u16, fhash: u32, dpath: @[u8], mode: u8, target: u8, disable_opt: bool,
+    prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList,
+    fidx: u64, pkg_id: u16, fhash: u32, mode: u8, target: u8, flags: u8,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
     ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
@@ -6172,8 +6170,10 @@ machine open_file_p2(
 requires fidx < |loader|::MAX_LOADED_FILES
 blocks?
 reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
-    transition |bytes|::no_nul(dpath) {
-        true -> blocks? do_open(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, dpath, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+    let excl_active: bool = (flags & 1) != 0;
+    let disable_opt: bool = (flags & 2) != 0;
+    transition ores {
+        |fs|::OpenResult::Ok { file } -> blocks? do_open_file(pool, saved, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, file, mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
         _ -> fail_p2(stats, fidx, |loader|::STREAM_FAIL_IO, 0, 0)
     }
 }
@@ -6199,8 +6199,12 @@ reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fs
     |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
     mutable dpath: [u8; 512];
     let dlen: u64 = resolve_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
+    let oflags: u8 = (match excl_active { true -> 1, _ -> 0 }) | (match disable_opt { true -> 2, _ -> 0 });
     let ok: bool = match dlen > 0 && dlen <= 512 {
-        true -> blocks? open_file_p2(pool, @mutable saved_imps, sidx, prov, excl_std_mask, excl_targets, excl_active, fidx, pkg_id, fhash, @dpath[0..dlen], mode, target, disable_opt, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft),
+        true -> {
+            let ores: |fs|::OpenResult = blocks? open_disk_file_pol(@dpath[0..dlen]);
+            blocks? open_file_p2(ores, pool, @mutable saved_imps, sidx, prov, excl_std_mask, excl_targets, fidx, pkg_id, fhash, mode, target, oflags, ts, prog, ms, ir, cs, out, stats, link, ef, ledger, fk, fp, ft)
+        },
         _ -> fail_p2(stats, fidx, |loader|::STREAM_FAIL_IO, 0, 0)
     };
     pool.meta_len = meta_before_imports;

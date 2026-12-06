@@ -594,27 +594,26 @@ machine find_data_field(src: @[u8], prog: @|arena|::ProgramArena, data_decl_id: 
     machine start_scan(src: @[u8], prog: @|arena|::ProgramArena, did: u64, f_pos: u64, f_len: u64) -> FieldInfo
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
+        let f_hash: u64 = |arena|::fnv1a_span(src, f_pos, f_len);
         transition d.kind == |arena|::DECL_DATA && d.first_member < |arena|::MAX_MEMBERS && d.member_count < |arena|::MAX_MEMBERS {
-            true -> walk(src, prog, d.file_id, d.first_member, d.member_count, d.mono_origin_decl > 0, 0, 0, f_pos, f_len),
+            true -> walk(src, prog, d.file_id, d.first_member, d.member_count, d.mono_origin_decl > 0, 0, 0, f_pos, f_len, f_hash),
             _ -> FieldInfo { found: false, field_idx: 0, leaf_slot: 0, byte_off: 0, type_id: |fir|::TY_NONE, member_slot: 0 }
         }
     }
-    machine walk(src: @[u8], prog: @|arena|::ProgramArena, owner_fid: u64, fm: u64, mc: u64, is_mono: bool, k: u64, leaf_acc: u64, f_pos: u64, f_len: u64) -> FieldInfo
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, owner_fid: u64, fm: u64, mc: u64, is_mono: bool, k: u64, leaf_acc: u64, f_pos: u64, f_len: u64, f_hash: u64) -> FieldInfo
     requires fm < |arena|::MAX_MEMBERS, mc < 512 terminates? {
         transition k < mc && k < 512 && fm + k < 512 && leaf_acc < 512 {
-            true -> inspect(src, prog, owner_fid, fm, mc, is_mono, k, fm + k, leaf_acc, f_pos, f_len),
+            true -> inspect(src, prog, owner_fid, fm, mc, is_mono, k, fm + k, leaf_acc, f_pos, f_len, f_hash),
             _ -> FieldInfo { found: false, field_idx: 0, leaf_slot: 0, byte_off: 0, type_id: |fir|::TY_NONE, member_slot: 0 }
         }
     }
-    machine inspect(src: @[u8], prog: @|arena|::ProgramArena, owner_fid: u64, fm: u64, mc: u64, is_mono: bool, k: u64, slot: u64, leaf_acc: u64, f_pos: u64, f_len: u64) -> FieldInfo
-    requires fm < |arena|::MAX_MEMBERS, mc < 512, k < 512, slot < 512, leaf_acc < 512 terminates? {
-        let m: |arena|::Member = prog.members[slot];
+    machine resolve_member_fty(src: @[u8], prog: @|arena|::ProgramArena, owner_fid: u64, is_mono: bool, m: |arena|::Member) -> u16 terminates? {
         let rty: u16 = match (is_mono || (m.type_len == 0 && m.type_start == 0)) && m.type_id != |fir|::TY_NONE {
             true -> m.type_id,
             _ -> match m.type_len > 0 { true -> resolve_type_in_file(src, prog, owner_fid, m.type_start, m.type_len), _ -> |fir|::TY_NONE }
         };
         let tid: u64 = m.type_id as u64;
-        let fty: u16 = match rty != |fir|::TY_NONE {
+        match rty != |fir|::TY_NONE {
             true -> rty,
             _ -> match tid > 0 && tid < |arena|::MAX_TYPES {
                 true -> match prog.types[tid].kind == |arena|::TYK_ARRAY {
@@ -623,21 +622,36 @@ machine find_data_field(src: @[u8], prog: @|arena|::ProgramArena, data_decl_id: 
                 },
                 _ -> |fir|::TY_NONE
             }
-        };
-        let raw_sub: u64 = match |fir|::is_data_type(fty) {
-            true -> count_data_leaves(src, prog, |fir|::data_decl_id(fty)),
-            _ -> 1
-        };
-        let sub_leaves: u64 = match raw_sub <= 64 { true -> raw_sub, _ -> 1 };
+        }
+    }
+    machine inspect(src: @[u8], prog: @|arena|::ProgramArena, owner_fid: u64, fm: u64, mc: u64, is_mono: bool, k: u64, slot: u64, leaf_acc: u64, f_pos: u64, f_len: u64, f_hash: u64) -> FieldInfo
+    requires fm < |arena|::MAX_MEMBERS, mc < 512, k < 512, slot < 512, leaf_acc < 512 terminates? {
+        let m: |arena|::Member = prog.members[slot];
         let name_match: bool = match m.name_len == 0 && m.name_start != 0 {
-            true -> |arena|::fnv1a_span(src, f_pos, f_len) == m.name_start,
+            true -> f_hash == m.name_start,
             _ -> spans_equal(src, m.name_start, m.name_len, f_pos, f_len)
         };
-        let next_leaf: u64 = match leaf_acc <= 255 - sub_leaves { true -> leaf_acc + sub_leaves, _ -> 255 };
         transition name_match {
-            true -> FieldInfo { found: true, field_idx: k, leaf_slot: leaf_acc, byte_off: m.byte_offset, type_id: fty, member_slot: slot },
-            _ -> walk(src, prog, owner_fid, fm, mc, is_mono, k + 1, next_leaf, f_pos, f_len)
+            true -> FieldInfo { found: true, field_idx: k, leaf_slot: leaf_acc, byte_off: m.byte_offset, type_id: resolve_member_fty(src, prog, owner_fid, is_mono, m), member_slot: slot },
+            _ -> advance_nonmatch(src, prog, owner_fid, fm, mc, is_mono, k, m, leaf_acc, f_pos, f_len, f_hash)
         }
+    }
+    machine advance_nonmatch(src: @[u8], prog: @|arena|::ProgramArena, owner_fid: u64, fm: u64, mc: u64, is_mono: bool, k: u64, m: |arena|::Member, leaf_acc: u64, f_pos: u64, f_len: u64, f_hash: u64) -> FieldInfo
+    requires fm < |arena|::MAX_MEMBERS, mc < 512, k < 512, leaf_acc < 512 terminates? {
+        let fast_one: bool = mc > 16 || ((is_mono || (m.type_len == 0 && m.type_start == 0)) && m.type_id != |fir|::TY_NONE && !|fir|::is_data_type(m.type_id));
+        let sub_leaves: u64 = match fast_one {
+            true -> 1,
+            _ -> {
+                let fty: u16 = resolve_member_fty(src, prog, owner_fid, is_mono, m);
+                let raw_sub: u64 = match |fir|::is_data_type(fty) {
+                    true -> count_data_leaves(src, prog, |fir|::data_decl_id(fty)),
+                    _ -> 1
+                };
+                match raw_sub <= 64 { true -> raw_sub, _ -> 1 }
+            }
+        };
+        let next_leaf: u64 = match leaf_acc <= 255 - sub_leaves { true -> leaf_acc + sub_leaves, _ -> 255 };
+        walk(src, prog, owner_fid, fm, mc, is_mono, k + 1, next_leaf, f_pos, f_len, f_hash)
     }
 }
 
@@ -10592,7 +10606,7 @@ data ExprFrame [copy] {
 }
 
 data ExprStack {
-    frames: [ExprFrame; 64];
+    frames: [ExprFrame; 32];
     sp: u64;
 }
 
@@ -10709,12 +10723,12 @@ machine emit_val_inst(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, pos: u64, ir:
 
 machine push_frame(stk: @mutable ExprStack, f: ExprFrame) -> bool terminates? {
     let sp: u64 = stk.sp;
-    transition sp < 64 {
+    transition sp < 32 {
         true -> write_f(stk, sp, f),
         _ -> false
     }
     machine write_f(stk: @mutable ExprStack, sp: u64, f: ExprFrame) -> bool
-    requires sp < 64 terminates? {
+    requires sp < 32 terminates? {
         stk.frames[sp] = f;
         stk.sp = sp + 1;
         true
@@ -10723,12 +10737,12 @@ machine push_frame(stk: @mutable ExprStack, f: ExprFrame) -> bool terminates? {
 
 machine current_expected_ty(prog: @|arena|::ProgramArena, stk: @ExprStack, outer_exp: u16) -> u16 terminates? {
     let sp: u64 = stk.sp;
-    transition sp > 0 && sp <= 64 {
+    transition sp > 0 && sp <= 32 {
         true -> from_top(prog, stk, sp - 1),
         _ -> match outer_exp == |fir|::TY_BOOL { true -> |fir|::TY_NONE, _ -> outer_exp }
     }
     machine from_top(prog: @|arena|::ProgramArena, stk: @ExprStack, idx: u64) -> u16
-    requires idx < 64 terminates? {
+    requires idx < 32 terminates? {
         let f: ExprFrame = stk.frames[idx];
         let is_q: bool = f.ty > |fir|::TY_QUAL_BASE || f.ty == |fir|::TY_U32_WRAP || f.ty == |fir|::TY_U64_WRAP;
         let f_mask: u64 = match is_q { true -> |fir|::type_domain_mask(prog, f.ty), _ -> 0 };
@@ -12143,7 +12157,7 @@ machine pratt_after_atom(
     let sp: u64 = stk.sp;
     transition {
         k == |lex|::TOK_IN && st.tok < 4090 -> membership_operand(src, prog, ts, st, base, stk, ir),
-        sp > 0 && sp <= 64 -> with_top(src, prog, ts, st, k, bp, sp - 1, outer_exp, base, stk, ir),
+        sp > 0 && sp <= 32 -> with_top(src, prog, ts, st, k, bp, sp - 1, outer_exp, base, stk, ir),
         _ -> empty_stack(prog, ts, st, k, bp, base, stk, ir)
     }
 
@@ -12151,7 +12165,7 @@ machine pratt_after_atom(
     machine membership_operand(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, st: PrattState, base: u64, stk: @mutable ExprStack, ir: @mutable |fir|::FlatIR) -> PrattState
     requires st.tok < 4090 terminates? {
         let sp: u64 = stk.sp;
-        transition sp > 0 && sp <= 64 && stk.frames[sp - 1].kind != FRM_PAREN && stk.frames[sp - 1].bp > 3 {
+        transition sp > 0 && sp <= 32 && stk.frames[sp - 1].kind != FRM_PAREN && stk.frames[sp - 1].bp > 3 {
             true -> {
                 let frame: ExprFrame = stk.frames[sp - 1];
                 stk.sp = sp - 1;
@@ -12284,10 +12298,10 @@ machine pratt_after_atom(
         src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, st: PrattState, k: u16, bp: u8, top_i: u64,
         outer_exp: u16, base: u64, stk: @mutable ExprStack, ir: @mutable |fir|::FlatIR
     ) -> PrattState
-    requires top_i < 64 terminates? {
+    requires top_i < 32 terminates? {
         let top: ExprFrame = stk.frames[top_i];
         let is_sc_top: bool = top.kind == FRM_SC || top.kind == FRM_SC_CHAIN;
-        let same_sc: bool = is_sc_top && top.bp == bp && st.type_id == |fir|::TY_BOOL && stk.sp < 64
+        let same_sc: bool = is_sc_top && top.bp == bp && st.type_id == |fir|::TY_BOOL && stk.sp < 32
             && ((top.op == 1 && k == |lex|::TOK_AMP2) || (top.op == 0 && k == |lex|::TOK_PIPE2));
         transition {
             // Non-associative comparisons: reject `a < b < c` (wiki/spec/language/expressions.md).
@@ -12564,8 +12578,17 @@ machine lower_pratt_expr(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
     let is_var0: bool = is_end1 && k0 == |lex|::TOK_IDENT && prog.domain_count <= 3
         && expected_ty <= |fir|::TY_QUAL_BASE && expected_ty != |fir|::TY_U32_WRAP && expected_ty != |fir|::TY_U64_WRAP
         && lookup_place(src, ir, tok_abs_start(ts, i, base), tok_len(ts, i)) > 0;
-    transition (is_lit0 && is_end1) || is_var0 {
-        true -> lower_leaf(src, ts, i, base, expected_ty, ir),
+    let k5: u16 = match i < 4088 { true -> tok_kind(ts, i + 5), _ -> |lex|::TOK_EOF };
+    let is_end5: bool = k5 == |lex|::TOK_SEMI || k5 == |lex|::TOK_COMMA || k5 == |lex|::TOK_RPAREN || k5 == |lex|::TOK_RBRACE || k5 == |lex|::TOK_RBRACKET || k5 == |lex|::TOK_ARROW;
+    let is_qconst0: bool = k0 == |lex|::TOK_PIPE && i < 4088
+        && k1 == |lex|::TOK_IDENT
+        && tok_kind(ts, i + 2) == |lex|::TOK_PIPE
+        && tok_kind(ts, i + 3) == |lex|::TOK_COLON2
+        && tok_kind(ts, i + 4) == |lex|::TOK_IDENT
+        && is_end5;
+    transition {
+        (is_lit0 && is_end1) || is_var0 -> lower_leaf(src, ts, i, base, expected_ty, ir),
+        is_qconst0 -> lower_qualified_atom(src, prog, mono, prov, ts, i, base, expected_ty, ir),
         _ -> run_pratt(src, prog, mono, prov, ts, i, base, expected_ty, ir)
     }
 
