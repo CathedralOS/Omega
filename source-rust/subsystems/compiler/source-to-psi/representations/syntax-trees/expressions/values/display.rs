@@ -269,17 +269,20 @@ impl TableCastExpression {
 
 impl TableCallExpression {
     pub fn display_name(&self, table: &crate::SyntaxTrees) -> String {
-        let machine_arguments = if self.machine_arguments.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "::<{}>",
+        let static_arguments: Vec<_> = self
+            .lifetime_arguments
+            .iter()
+            .map(|lifetime| format!("'{}", lifetime.as_str(table)))
+            .chain(
                 self.machine_arguments
                     .iter()
-                    .map(|argument| argument.display_name(table))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .map(|argument| argument.display_name(table)),
             )
+            .collect();
+        let machine_arguments = if static_arguments.is_empty() {
+            String::new()
+        } else {
+            format!("::<{}>", static_arguments.join(", "))
         };
         let arguments = table
             .expressions

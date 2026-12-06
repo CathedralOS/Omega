@@ -574,6 +574,7 @@ pub struct TableCallExpression {
     pub receiver: ExpressionHandle,
     pub target: Identifier,
     pub target_is_static: bool,
+    pub lifetime_arguments: Box<[Identifier]>,
     pub machine_arguments: Box<[StaticMachineArgument]>,
     pub arguments: HandleSpan<ExpressionHandle>,
     pub evidence_arguments: Box<[Identifier]>,

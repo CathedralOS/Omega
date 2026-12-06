@@ -21,6 +21,7 @@ fn statement_table_stores_transition_payloads_as_handles() {
         target: Identifier::generated("next"),
         target_is_static: true,
         arguments,
+        lifetime_arguments: Box::default(),
         machine_arguments: Box::default(),
         evidence_arguments: Box::default(),
         operational_acknowledgement: language_core::CallOperationalAcknowledgement {

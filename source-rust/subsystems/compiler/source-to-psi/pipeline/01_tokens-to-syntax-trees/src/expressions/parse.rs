@@ -27,8 +27,8 @@ use crate::expressions::operators::{
     take_right_shift_policy, take_unary_prefix,
 };
 use crate::expressions::postfix::{
-    build_call_expression_handle, finish_argument_lanes, parse_cast_suffix, parse_member_suffix,
-    range_separator, take_range_separator, try_parse_static_machine_arguments,
+    StaticCallArguments, build_call_expression_handle, finish_argument_lanes, parse_cast_suffix,
+    parse_member_suffix, range_separator, take_range_separator, try_parse_static_machine_arguments,
 };
 use crate::expressions::primary::{
     spanned, starts_fixed_array_type, starts_lifetime_reference_type, try_applied_requirement_head,
@@ -46,9 +46,8 @@ use source_text::{SourceSpan, Span};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchSubjectCapture,
-    StaticMachineArgument, TableCallExpression, TableIndexedExpression, TableMatchArm,
-    TableMatchExpression, TableMatchField, TableRangeExpression, TableStructLiteral,
-    TableStructLiteralField,
+    TableCallExpression, TableIndexedExpression, TableMatchArm, TableMatchExpression,
+    TableMatchField, TableRangeExpression, TableStructLiteral, TableStructLiteralField,
 };
 use syntax_trees::identifier::{Identifier, JoinedSyntaxPath};
 use syntax_trees::statement::TableOutcomeProofSelector;
@@ -296,14 +295,14 @@ enum ArgumentsPurpose {
     /// A postfix call on the operand parsed so far.
     Call {
         callee: ExpressionHandle,
-        machine_arguments: Box<[StaticMachineArgument]>,
+        machine_arguments: StaticCallArguments,
         context: PostfixContext,
     },
     /// `Requirement::<...>::operation(...)` written as a primary operand.
     AppliedRequirement {
         receiver: ExpressionHandle,
         target: Identifier,
-        machine_arguments: Box<[StaticMachineArgument]>,
+        machine_arguments: StaticCallArguments,
     },
 }
 
@@ -789,7 +788,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     context.expression,
                     ArgumentsPurpose::Call {
                         callee: expression,
-                        machine_arguments: Box::default(),
+                        machine_arguments: StaticCallArguments::default(),
                         context,
                     },
                     after_open,
@@ -979,7 +978,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                             receiver,
                             target,
                             target_is_static: true,
-                            machine_arguments,
+                            lifetime_arguments: machine_arguments.lifetimes,
+                            machine_arguments: machine_arguments.arguments,
                             arguments,
                             evidence_arguments,
                             operational_acknowledgement: Default::default(),
@@ -1295,7 +1295,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 let (machine_arguments, rest) =
                     match try_parse_static_machine_arguments(syntax_trees, rest)? {
                         Some((machine_arguments, rest)) => (machine_arguments, rest),
-                        None => (Box::default(), rest),
+                        None => (StaticCallArguments::default(), rest),
                     };
                 let rest = rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
                 return self.begin_arguments(

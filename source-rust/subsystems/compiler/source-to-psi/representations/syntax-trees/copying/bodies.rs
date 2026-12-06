@@ -1056,6 +1056,7 @@ impl SyntaxCopy<'_> {
                 target_is_static: call.target_is_static,
                 receiver: self.copy_expression_handle(other, call.receiver),
                 target: call.target.clone(),
+                lifetime_arguments: call.lifetime_arguments.clone(),
                 machine_arguments: call
                     .machine_arguments
                     .iter()
