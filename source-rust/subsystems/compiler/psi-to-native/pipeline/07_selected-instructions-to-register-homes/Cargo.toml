@@ -27,3 +27,4 @@ selected-instruction-analyses = { path = "../../representations/selected-instruc
 
 [dev-dependencies]
 operation-operands = { path = "../../representations/operation-operands" }
+target-vocabulary = { path = "../../representations/target-operations/target-vocabulary" }

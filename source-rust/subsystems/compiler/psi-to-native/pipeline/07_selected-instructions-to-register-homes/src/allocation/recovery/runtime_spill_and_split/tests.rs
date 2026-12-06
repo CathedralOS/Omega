@@ -1696,3 +1696,632 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
         ))
     ));
 }
+
+/// Local structural-case edge transfers emit a target `FrameAddress` whose
+/// `implicit_uses` (stack pointer) and `clobbers` (x86-64 condition flags)
+/// come from the target register environment, followed by width-matched loads
+/// (`Load8` for `Boolean`, `Load8` + `SignExtendI8` for `i8`, `Load64` for `u64`).
+/// Spilling any resulting block parameter must accept those real target
+/// constraints (even after the incoming case-payload load was itself spilled),
+/// while refusing mismatched `FrameAddress` clobbers or load widths.
+#[test]
+fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_mismatched_producer() {
+    use operation_evidence::provenance::ValueDefinitionSite;
+    use selected_instructions::{
+        SelectedCaseDispatchSource, SelectedCasePayloadBinding, SelectedCasePayloadTransport,
+        SelectedInstructionProvenance, SelectedInstructionProvenanceData,
+        SelectedStructuralCaseEdge,
+    };
+    use semantic_vocabulary::{
+        ClosedIntegerType, ClosedScalarType, StructuralCaseId, StructuralFieldId, ValueId,
+    };
+    use target_vocabulary::{LegalizedStructuralCasePayload, LegalizedValueDefinition};
+
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let frame_address = keys.frame_address.unwrap();
+        let load8 = keys.load8.unwrap();
+        let load64 = keys.load64.unwrap();
+        let store = keys.store.unwrap();
+        let copy_i64 = keys.copy_i64;
+        let jump = keys.jump;
+        let return_unit = keys.return_unit;
+        let gpr_class = environment.constraint(frame_address).unwrap().operands[0].class;
+
+        let edge = EdgeId::new(2).unwrap();
+        let source_block_id = BlockId::new(1).unwrap();
+        let target_block_id = BlockId::new(2).unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let case_slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(3).unwrap(),
+            place,
+        };
+        let sink_slot = LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        };
+
+        let edge_prov = || {
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                edges: vec![edge],
+                ..Default::default()
+            })
+        };
+        let make_inst = |id: u32,
+                         kind: SelectedInstructionKind,
+                         key: RegisterConstraintKey,
+                         regs: &[u32],
+                         prov: SelectedInstructionProvenance| {
+            let row = environment.constraint(key).unwrap();
+            let regs: Vec<_> = regs.iter().copied().map(VirtualRegisterId).collect();
+            let mut inst = crate::allocation::rewrites::instruction(
+                SelectedInstructionId(id),
+                kind,
+                row,
+                &regs,
+            );
+            inst.provenance = prov;
+            inst
+        };
+
+        let signed8 = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 8).unwrap());
+        let closed_i8 =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 8).unwrap());
+        let closed_u64 =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let bool_param = VirtualRegisterId(0);
+        let i8_param = VirtualRegisterId(1);
+        let u64_param = VirtualRegisterId(2);
+        let bool_addr = VirtualRegisterId(3);
+        let bool_load = VirtualRegisterId(4);
+        let i8_addr = VirtualRegisterId(5);
+        let i8_raw = VirtualRegisterId(6);
+        let i8_ext = VirtualRegisterId(7);
+        let u64_addr = VirtualRegisterId(8);
+        let u64_load = VirtualRegisterId(9);
+        let sink_addr = VirtualRegisterId(10);
+
+        let build_program = |corrupt_frame_clobber: bool, corrupt_bool_load_width: bool| {
+            let mut fa_bool = make_inst(
+                1,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(case_slot),
+                    byte_offset: 0,
+                },
+                frame_address,
+                &[bool_addr.0],
+                edge_prov(),
+            );
+            if corrupt_frame_clobber {
+                let extra_unit = environment.physical().model().units[0].id;
+                if !fa_bool.clobbers.contains(&extra_unit) {
+                    fa_bool.clobbers.push(extra_unit);
+                }
+            }
+            let (bool_load_kind, bool_load_key) = if corrupt_bool_load_width {
+                (
+                    SelectedInstructionKind::Load32 { byte_offset: 8 },
+                    keys.load32.unwrap(),
+                )
+            } else {
+                (SelectedInstructionKind::Load8 { byte_offset: 8 }, load8)
+            };
+            let load_bool = make_inst(
+                2,
+                bool_load_kind,
+                bool_load_key,
+                &[bool_addr.0, bool_load.0],
+                edge_prov(),
+            );
+            let fa_i8 = make_inst(
+                3,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(case_slot),
+                    byte_offset: 0,
+                },
+                frame_address,
+                &[i8_addr.0],
+                edge_prov(),
+            );
+            let load_i8 = make_inst(
+                4,
+                SelectedInstructionKind::Load8 { byte_offset: 9 },
+                load8,
+                &[i8_addr.0, i8_raw.0],
+                edge_prov(),
+            );
+            let sext_i8 = make_inst(
+                5,
+                SelectedInstructionKind::SignExtendI8,
+                copy_i64,
+                &[i8_raw.0, i8_ext.0],
+                edge_prov(),
+            );
+            let fa_u64 = make_inst(
+                6,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(case_slot),
+                    byte_offset: 0,
+                },
+                frame_address,
+                &[u64_addr.0],
+                edge_prov(),
+            );
+            let load_u64 = make_inst(
+                7,
+                SelectedInstructionKind::Load64 { byte_offset: 16 },
+                load64,
+                &[u64_addr.0, u64_load.0],
+                edge_prov(),
+            );
+            let edge_jump = make_inst(
+                8,
+                SelectedInstructionKind::Jump,
+                jump,
+                &[],
+                Default::default(),
+            );
+
+            let sink_fa = make_inst(
+                9,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(sink_slot),
+                    byte_offset: 0,
+                },
+                frame_address,
+                &[sink_addr.0],
+                Default::default(),
+            );
+            let store_bool = make_inst(
+                10,
+                SelectedInstructionKind::Store {
+                    byte_size: 1,
+                    byte_offset: 0,
+                },
+                store,
+                &[sink_addr.0, bool_param.0],
+                Default::default(),
+            );
+            let store_i8 = make_inst(
+                11,
+                SelectedInstructionKind::Store {
+                    byte_size: 1,
+                    byte_offset: 1,
+                },
+                store,
+                &[sink_addr.0, i8_param.0],
+                Default::default(),
+            );
+            let store_u64 = make_inst(
+                12,
+                SelectedInstructionKind::Store {
+                    byte_size: 8,
+                    byte_offset: 8,
+                },
+                store,
+                &[sink_addr.0, u64_param.0],
+                Default::default(),
+            );
+            let ret = make_inst(
+                13,
+                SelectedInstructionKind::ReturnUnit,
+                return_unit,
+                &[],
+                Default::default(),
+            );
+
+            let entry_jump = make_inst(
+                0,
+                SelectedInstructionKind::Jump,
+                jump,
+                &[],
+                Default::default(),
+            );
+
+            let blocks = vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(source_block_id),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: entry_jump,
+                        successor: SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(edge),
+                            block: SelectedBlockId(1),
+                            source_target: target_block_id,
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            structural_case: None,
+                            work: Vec::new(),
+                        },
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::EdgeTransfer {
+                        edge,
+                        target: target_block_id,
+                    },
+                    instructions: vec![
+                        fa_bool, load_bool, fa_i8, load_i8, sext_i8, fa_u64, load_u64,
+                    ],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: edge_jump,
+                        successor: SelectedSuccessor {
+                            role: SelectedSuccessorRole::EdgeTransferContinuation,
+                            psi_edge: Some(edge),
+                            block: SelectedBlockId(2),
+                            source_target: target_block_id,
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            structural_case: Some(SelectedStructuralCaseEdge {
+                                source: SelectedCaseDispatchSource::Local { slot: case_slot },
+                                case: StructuralCaseId::new(1).unwrap(),
+                                case_tag: 0,
+                                payloads: vec![
+                                    SelectedCasePayloadBinding {
+                                        semantic: LegalizedStructuralCasePayload {
+                                            field: StructuralFieldId::new(1).unwrap(),
+                                            field_byte_offset: 8,
+                                            parameter: LegalizedValueDefinition {
+                                                value: ValueId::new(59).unwrap(),
+                                                scalar_type: ClosedScalarType::Boolean,
+                                                definition_site:
+                                                    ValueDefinitionSite::BlockParameter {
+                                                        block: target_block_id,
+                                                        position: 0,
+                                                    },
+                                            },
+                                        },
+                                        transport: SelectedCasePayloadTransport::Registers {
+                                            argument: bool_load,
+                                            parameter: bool_param,
+                                        },
+                                    },
+                                    SelectedCasePayloadBinding {
+                                        semantic: LegalizedStructuralCasePayload {
+                                            field: StructuralFieldId::new(2).unwrap(),
+                                            field_byte_offset: 9,
+                                            parameter: LegalizedValueDefinition {
+                                                value: ValueId::new(60).unwrap(),
+                                                scalar_type: closed_i8,
+                                                definition_site:
+                                                    ValueDefinitionSite::BlockParameter {
+                                                        block: target_block_id,
+                                                        position: 1,
+                                                    },
+                                            },
+                                        },
+                                        transport: SelectedCasePayloadTransport::Registers {
+                                            argument: i8_ext,
+                                            parameter: i8_param,
+                                        },
+                                    },
+                                    SelectedCasePayloadBinding {
+                                        semantic: LegalizedStructuralCasePayload {
+                                            field: StructuralFieldId::new(3).unwrap(),
+                                            field_byte_offset: 16,
+                                            parameter: LegalizedValueDefinition {
+                                                value: ValueId::new(61).unwrap(),
+                                                scalar_type: closed_u64,
+                                                definition_site:
+                                                    ValueDefinitionSite::BlockParameter {
+                                                        block: target_block_id,
+                                                        position: 2,
+                                                    },
+                                            },
+                                        },
+                                        transport: SelectedCasePayloadTransport::Registers {
+                                            argument: u64_load,
+                                            parameter: u64_param,
+                                        },
+                                    },
+                                ],
+                                cleanup_actions: Vec::new(),
+                            }),
+                            work: Vec::new(),
+                        },
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(target_block_id),
+                    instructions: vec![sink_fa, store_bool, store_i8, store_u64],
+                    terminator: SelectedTerminator::Return {
+                        instruction: ret,
+                        psi_return_edge: EdgeId::new(9).unwrap(),
+                    },
+                },
+            ];
+
+            let virtual_registers = vec![
+                VirtualRegister {
+                    id: bool_param,
+                    scalar_type: ScalarType::Boolean,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::BlockParameter {
+                        source_value: ValueId::new(59).unwrap(),
+                        block: SelectedBlockId(2),
+                        parameter_index: 0,
+                    },
+                    definition_site: Some(ValueDefinitionSite::BlockParameter {
+                        block: target_block_id,
+                        position: 0,
+                    }),
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: i8_param,
+                    scalar_type: signed8,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::BlockParameter {
+                        source_value: ValueId::new(60).unwrap(),
+                        block: SelectedBlockId(2),
+                        parameter_index: 1,
+                    },
+                    definition_site: Some(ValueDefinitionSite::BlockParameter {
+                        block: target_block_id,
+                        position: 1,
+                    }),
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: u64_param,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::BlockParameter {
+                        source_value: ValueId::new(61).unwrap(),
+                        block: SelectedBlockId(2),
+                        parameter_index: 2,
+                    },
+                    definition_site: Some(ValueDefinitionSite::BlockParameter {
+                        block: target_block_id,
+                        position: 2,
+                    }),
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: bool_addr,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::AbiTransport {
+                        instruction: SelectedInstructionId(1),
+                        place,
+                        byte_offset: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: bool_load,
+                    scalar_type: ScalarType::Boolean,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::StructuralObservation {
+                        instruction: SelectedInstructionId(2),
+                        place,
+                        byte_offset: 8,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: i8_addr,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::AbiTransport {
+                        instruction: SelectedInstructionId(3),
+                        place,
+                        byte_offset: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: i8_raw,
+                    scalar_type: signed8,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::StructuralObservation {
+                        instruction: SelectedInstructionId(4),
+                        place,
+                        byte_offset: 9,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: i8_ext,
+                    scalar_type: signed8,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::AbiTransport {
+                        instruction: SelectedInstructionId(5),
+                        place,
+                        byte_offset: 9,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: u64_addr,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::AbiTransport {
+                        instruction: SelectedInstructionId(6),
+                        place,
+                        byte_offset: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: u64_load,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::StructuralObservation {
+                        instruction: SelectedInstructionId(7),
+                        place,
+                        byte_offset: 16,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: sink_addr,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(9),
+                        operand: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ];
+
+            let memory_accesses = vec![
+                SelectedMemoryAccess {
+                    instruction: SelectedInstructionId(2),
+                    origin: SelectedMemoryAccessOrigin::Edge(edge),
+                    place,
+                    byte_offset: 8,
+                    byte_count: 1,
+                    role: SelectedMemoryAccessRole::ReadPlace,
+                },
+                SelectedMemoryAccess {
+                    instruction: SelectedInstructionId(4),
+                    origin: SelectedMemoryAccessOrigin::Edge(edge),
+                    place,
+                    byte_offset: 9,
+                    byte_count: 1,
+                    role: SelectedMemoryAccessRole::ReadPlace,
+                },
+                SelectedMemoryAccess {
+                    instruction: SelectedInstructionId(7),
+                    origin: SelectedMemoryAccessOrigin::Edge(edge),
+                    place,
+                    byte_offset: 16,
+                    byte_count: 8,
+                    role: SelectedMemoryAccessRole::ReadPlace,
+                },
+            ];
+
+            let function = SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    structural_block_parameters: Vec::new(),
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: vec![
+                        SelectedLocalStorageSlot {
+                            id: case_slot,
+                            byte_size: 32,
+                            alignment: 8,
+                        },
+                        SelectedLocalStorageSlot {
+                            id: sink_slot,
+                            byte_size: 16,
+                            alignment: 8,
+                        },
+                    ],
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses,
+                    boundary_settlements: Vec::new(),
+                    virtual_registers,
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: blocks.into(),
+            };
+            let plan = SelectedInstructionPlan {
+                contracts: Default::default(),
+                psi: TerminalPsiIdentity {
+                    vocabulary_marker: VocabularyMarker::CURRENT,
+                    program_fingerprint: SemanticFingerprint::from_bytes([7; 32]),
+                },
+                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+                target: environment.target(),
+                entry: MachineId::new(1).unwrap(),
+                functions: vec![function].into(),
+            };
+            SelectedProgram {
+                plan: Arc::new(plan),
+                optimization_unit: OptimizationUnitIdentity::from_bytes([3; 32]),
+                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+            }
+        };
+
+        // Positive: spilling Boolean (Load8), i8 (Load8 + SignExtendI8), and u64 (Load64)
+        // block parameters fed by a Local structural case succeeds on x86-64 and AArch64.
+        let base = build_program(false, false);
+        for victim in [bool_param, i8_param, u64_param] {
+            let spilled = spill_selected_runtime_value(
+                &base,
+                0,
+                victim,
+                &environment,
+                budget(),
+                &dominance(&base),
+            )
+            .unwrap();
+            assign(&environment, &spilled).unwrap();
+        }
+
+        // Positive: spilling the incoming payload load register first and then spilling
+        // the destination block parameter still succeeds by tracing the local spill reload.
+        let arg_spilled = spill_selected_runtime_value(
+            &base,
+            0,
+            bool_load,
+            &environment,
+            budget(),
+            &dominance(&base),
+        )
+        .unwrap();
+        let arg_spilled_dom =
+            BlockDominance::of_function(0, &arg_spilled.selected_plan().functions[0]).unwrap();
+        let param_after_arg = spill_selected_runtime_value(
+            &arg_spilled,
+            0,
+            bool_param,
+            &environment,
+            budget(),
+            &arg_spilled_dom,
+        )
+        .unwrap();
+        assign(&environment, &param_after_arg).unwrap();
+
+        // Negative twin 1: FrameAddress with an extra clobber outside the target constraint refuses.
+        let bad_clobber = build_program(true, false);
+        assert_eq!(
+            spill_selected_runtime_value(
+                &bad_clobber,
+                0,
+                bool_param,
+                &environment,
+                budget(),
+                &dominance(&bad_clobber),
+            )
+            .err(),
+            Some(RuntimeSpillError::UnsupportedUse)
+        );
+
+        // Negative twin 2: Boolean case payload loaded with a mismatched width (Load32) refuses.
+        let bad_width = build_program(false, true);
+        assert_eq!(
+            spill_selected_runtime_value(
+                &bad_width,
+                0,
+                bool_param,
+                &environment,
+                budget(),
+                &dominance(&bad_width),
+            )
+            .err(),
+            Some(RuntimeSpillError::UnsupportedValue)
+        );
+    }
+}
