@@ -476,6 +476,227 @@ impl Denotation {
         }
     }
 
+    /// Prove `Id Int (int_wrap_range lo modulus raw) raw` when `min_le_raw : min_t <= raw`
+    /// and `raw_le_max : raw <= max_t` keep `raw` strictly within `[lo, lo + modulus)`.
+    #[allow(clippy::too_many_arguments)]
+    fn wrap_range_identity(
+        &mut self,
+        ty: IntegerType,
+        raw: TermHandle,
+        min_val: &BigInt,
+        min_t: TermHandle,
+        min_le_raw: TermHandle,
+        max_val: &BigInt,
+        max_t: TermHandle,
+        raw_le_max: TermHandle,
+    ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
+        let (Some(lo), Some(hi)) = (ty.minimum_big(), ty.maximum_big()) else {
+            return Ok(None);
+        };
+        if min_val < &lo || max_val > &hi {
+            return Ok(None);
+        }
+        let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+        let hi_plus_1 = lo.add(&modulus);
+        let lo_t = self.math_literal(lo.clone())?;
+        let mod_t = self.math_literal(modulus.clone())?;
+        let hi1_t = self.math_literal(hi_plus_1.clone())?;
+        let lom_t = self.binary_terms(BinaryOp::Add, lo_t, mod_t)?;
+        let (core, order, wrap_laws) = self.integer_wrap_laws()?;
+        let int = self.constant(core.int);
+
+        let Some(lo_le_min) = self.big_le_numeral(&lo, min_val)? else {
+            return Ok(None);
+        };
+        let lo_le_raw = self.ord_trans(false, false, lo_t, min_t, raw, lo_le_min, min_le_raw)?;
+
+        let Some(max_lt_hi1) = self.big_lt_numeral(max_val, &hi_plus_1)? else {
+            return Ok(None);
+        };
+        let lom_eq = self.rem_eval_add_big(&lo, &modulus)?;
+        let sym_lom = self.symmetry(int, lom_t, hi1_t, lom_eq);
+        let max_lt_lom = self.ord_subst(true, false, hi1_t, lom_t, max_t, sym_lom, max_lt_hi1)?;
+        let le_lt_trans = self.constant(order.int_le_lt_trans);
+        let raw_lt_lom = self
+            .arena
+            .apply_arguments(le_lt_trans, &[raw, max_t, lom_t, raw_le_max, max_lt_lom]);
+
+        let wrapped = self.wrap_range_term(lo_t, mod_t, raw)?;
+        let id_head = self.constant(wrap_laws.int_wrap_range_id);
+        let wrap_eq = self
+            .arena
+            .apply_arguments(id_head, &[lo_t, mod_t, raw, lo_le_raw, raw_lt_lom]);
+        Ok(Some((wrapped, wrap_eq)))
+    }
+
+    /// Derive `L <= wrap_op(a, b)` or `wrap_op(a, b) <= U` for
+    /// `BoundRoute::DirectWrappingAdditive` (`WrappingIntegerAdd` and `WrappingIntegerSubtract`)
+    /// when all four corner bounds keep the exact result within the carrier without wrapping.
+    pub(super) fn direct_wrapping_additive_bound_evidence(
+        &mut self,
+        root_bound: &Proposition,
+        root_ev: TermHandle,
+        witness: &IntegerAffineWitness,
+        goal: &Proposition,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if !witness.definition_axioms.is_empty() || !witness.literal_axioms.is_empty() {
+            return Ok(None);
+        }
+        let (ty, left, right, subtract) = match &witness.target {
+            ScalarTerm::WrappingIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
+                (*scalar_type, left.as_ref(), right.as_ref(), false)
+            }
+            ScalarTerm::WrappingIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
+                (*scalar_type, left.as_ref(), right.as_ref(), true)
+            }
+            _ => return Ok(None),
+        };
+        let Proposition::Conjunction(parts) = root_bound else {
+            return Ok(None);
+        };
+        let [p0, p1, p2, p3] = parts.as_slice() else {
+            return Ok(None);
+        };
+        let (lower, g_val, g_t, goal_wrap_t) = match goal {
+            Proposition::LessOrEqual(lhs, rhs) if rhs == &witness.target => {
+                let Some((actual, val)) = lhs.integer_big() else {
+                    return Ok(None);
+                };
+                if actual != ty {
+                    return Ok(None);
+                }
+                (
+                    true,
+                    val,
+                    self.fixed_scalar_term(lhs)?,
+                    self.fixed_scalar_term(rhs)?,
+                )
+            }
+            Proposition::LessOrEqual(lhs, rhs) if lhs == &witness.target => {
+                let Some((actual, val)) = rhs.integer_big() else {
+                    return Ok(None);
+                };
+                if actual != ty {
+                    return Ok(None);
+                }
+                (
+                    false,
+                    val,
+                    self.fixed_scalar_term(rhs)?,
+                    self.fixed_scalar_term(lhs)?,
+                )
+            }
+            _ => return Ok(None),
+        };
+        let e0 = self.fst(root_ev);
+        let t1 = self.snd(root_ev);
+        let e1 = self.fst(t1);
+        let t2 = self.snd(t1);
+        let e2 = self.fst(t2);
+        let e3 = self.snd(t2);
+        let ((lp_lo, le_lo), (lp_hi, le_hi), (rp_lo, re_lo), (rp_hi, re_hi)) = if lower {
+            ((p0, e0), (p1, e1), (p2, e2), (p3, e3))
+        } else {
+            ((p1, e1), (p0, e0), (p3, e3), (p2, e2))
+        };
+        let (
+            Some((left_lo, left_lo_t, left_lo_ev)),
+            Some((left_hi, left_hi_t, left_hi_ev)),
+            Some((right_lo, right_lo_t, right_lo_ev)),
+            Some((right_hi, right_hi_t, right_hi_ev)),
+        ) = (
+            self.four_corner_endpoint(left, lp_lo, le_lo, true, &ty)?,
+            self.four_corner_endpoint(left, lp_hi, le_hi, false, &ty)?,
+            self.four_corner_endpoint(right, rp_lo, re_lo, true, &ty)?,
+            self.four_corner_endpoint(right, rp_hi, re_hi, false, &ty)?,
+        )
+        else {
+            return Ok(None);
+        };
+        let (core, order) = self.ensure_integer_order_laws()?;
+        let int = self.constant(core.int);
+        let a = self.fixed_scalar_term(left)?;
+        let b = self.fixed_scalar_term(right)?;
+        let (raw, min_val, min_t, min_le_raw, max_val, max_t, raw_le_max) = if subtract {
+            let raw = self.binary_terms(BinaryOp::Sub, a, b)?;
+            let mono = self.constant(order.int_sub_monotone_antitone);
+            let min_val = left_lo.sub(&right_hi);
+            let min_t = self.math_literal(min_val.clone())?;
+            let min_op = self.binary_terms(BinaryOp::Sub, left_lo_t, right_hi_t)?;
+            let min_ord = self.arena.apply_arguments(
+                mono,
+                &[left_lo_t, a, right_hi_t, b, left_lo_ev, right_hi_ev],
+            );
+            let min_eq = self.rem_eval_sub_big(&left_lo, &right_hi)?;
+            let min_le_raw = self.ord_subst(false, true, min_op, min_t, raw, min_eq, min_ord)?;
+
+            let max_val = left_hi.sub(&right_lo);
+            let max_t = self.math_literal(max_val.clone())?;
+            let max_op = self.binary_terms(BinaryOp::Sub, left_hi_t, right_lo_t)?;
+            let max_ord = self.arena.apply_arguments(
+                mono,
+                &[a, left_hi_t, b, right_lo_t, left_hi_ev, right_lo_ev],
+            );
+            let max_eq = self.rem_eval_sub_big(&left_hi, &right_lo)?;
+            let raw_le_max = self.ord_subst(false, false, max_op, max_t, raw, max_eq, max_ord)?;
+            (raw, min_val, min_t, min_le_raw, max_val, max_t, raw_le_max)
+        } else {
+            let raw = self.binary_terms(BinaryOp::Add, a, b)?;
+            let mono = self.constant(order.int_add_monotone_both);
+            let min_val = left_lo.add(&right_lo);
+            let min_t = self.math_literal(min_val.clone())?;
+            let min_op = self.binary_terms(BinaryOp::Add, left_lo_t, right_lo_t)?;
+            let min_ord = self.arena.apply_arguments(
+                mono,
+                &[left_lo_t, a, right_lo_t, b, left_lo_ev, right_lo_ev],
+            );
+            let min_eq = self.rem_eval_add_big(&left_lo, &right_lo)?;
+            let min_le_raw = self.ord_subst(false, true, min_op, min_t, raw, min_eq, min_ord)?;
+
+            let max_val = left_hi.add(&right_hi);
+            let max_t = self.math_literal(max_val.clone())?;
+            let max_op = self.binary_terms(BinaryOp::Add, left_hi_t, right_hi_t)?;
+            let max_ord = self.arena.apply_arguments(
+                mono,
+                &[a, left_hi_t, b, right_hi_t, left_hi_ev, right_hi_ev],
+            );
+            let max_eq = self.rem_eval_add_big(&left_hi, &right_hi)?;
+            let raw_le_max = self.ord_subst(false, false, max_op, max_t, raw, max_eq, max_ord)?;
+            (raw, min_val, min_t, min_le_raw, max_val, max_t, raw_le_max)
+        };
+        let Some((wrapped, wrap_eq)) = self.wrap_range_identity(
+            ty, raw, &min_val, min_t, min_le_raw, &max_val, max_t, raw_le_max,
+        )?
+        else {
+            return Ok(None);
+        };
+        if !self.arena.structurally_equal(goal_wrap_t, wrapped) {
+            return Ok(None);
+        }
+        let sym_wrap = self.symmetry(int, wrapped, raw, wrap_eq);
+        if lower {
+            if min_val != g_val || !self.arena.structurally_equal(min_t, g_t) {
+                return Ok(None);
+            }
+            self.ord_subst(false, false, raw, wrapped, g_t, sym_wrap, min_le_raw)
+                .map(Some)
+        } else {
+            if max_val != g_val || !self.arena.structurally_equal(max_t, g_t) {
+                return Ok(None);
+            }
+            self.ord_subst(false, true, raw, wrapped, g_t, sym_wrap, raw_le_max)
+                .map(Some)
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn exact_binary_definition_bound_evidence(
         &mut self,
@@ -2134,18 +2355,31 @@ impl Denotation {
         if !defs.is_empty() || !witness.literal_axioms.is_empty() {
             return Ok(None);
         }
-        let (scalar_type, left, right, saturating) = match &witness.target {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum MulPolicy {
+            Exact,
+            Saturating,
+            Wrapping,
+        }
+        let (scalar_type, left, right, policy) = match &witness.target {
             ScalarTerm::ExactIntegerMultiply {
                 scalar_type,
                 left,
                 right,
-            } => (scalar_type, left, right, false),
+            } => (scalar_type, left, right, MulPolicy::Exact),
             ScalarTerm::SaturatingIntegerMultiply {
                 scalar_type,
                 left,
                 right,
             } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
-                (scalar_type, left, right, true)
+                (scalar_type, left, right, MulPolicy::Saturating)
+            }
+            ScalarTerm::WrappingIntegerMultiply {
+                scalar_type,
+                left,
+                right,
+            } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
+                (scalar_type, left, right, MulPolicy::Wrapping)
             }
             _ => return Ok(None),
         };
@@ -2156,7 +2390,7 @@ impl Denotation {
             return Ok(None);
         };
         let (lower, g_val, g_t, goal_prod_t) = match goal {
-            Proposition::IntegerMathLessOrEqual(lhs, rhs) if !saturating => {
+            Proposition::IntegerMathLessOrEqual(lhs, rhs) if policy == MulPolicy::Exact => {
                 if matches!(rhs, IntegerMathTerm::Multiply(..))
                     && let Some(val) = eval_closed_math(lhs)?
                 {
@@ -2232,7 +2466,108 @@ impl Denotation {
             (&left_hi, left_hi_t, &right_lo, right_lo_t),
             (&left_hi, left_hi_t, &right_hi, right_hi_t),
         ];
-        let (raw_val, raw_t) = if saturating {
+        if policy == MulPolicy::Wrapping {
+            let pvs = [
+                left_lo.mul(&right_lo),
+                left_lo.mul(&right_hi),
+                left_hi.mul(&right_lo),
+                left_hi.mul(&right_hi),
+            ];
+            let min_val = pvs.iter().min().expect("four product corners").clone();
+            let max_val = pvs.iter().max().expect("four product corners").clone();
+            let min_t = self.math_literal(min_val.clone())?;
+            let max_t = self.math_literal(max_val.clone())?;
+            let mut lower_evs = Vec::with_capacity(4);
+            let mut upper_evs = Vec::with_capacity(4);
+            for (xv, xt, yv, yt) in corners {
+                let pv = xv.mul(yv);
+                let pt = self.math_literal(pv.clone())?;
+                let xyt = self.binary_terms(BinaryOp::Mul, xt, yt)?;
+                let mul_eq = self.rem_eval_mul_big(xv, yv)?;
+                let sym_eq = self.symmetry(int, xyt, pt, mul_eq);
+                let Some(min_le_p) = self.big_le_numeral(&min_val, &pv)? else {
+                    return Ok(None);
+                };
+                lower_evs.push(self.ord_subst(false, false, pt, xyt, min_t, sym_eq, min_le_p)?);
+                let Some(p_le_max) = self.big_le_numeral(&pv, &max_val)? else {
+                    return Ok(None);
+                };
+                upper_evs.push(self.ord_subst(false, true, pt, xyt, max_t, sym_eq, p_le_max)?);
+            }
+            let lo_head = self.constant(div_laws.int_mul_interval_lower);
+            let hi_head = self.constant(div_laws.int_mul_interval_upper);
+            let min_le_prod = self.arena.apply_arguments(
+                lo_head,
+                &[
+                    a,
+                    b,
+                    left_lo_t,
+                    left_hi_t,
+                    right_lo_t,
+                    right_hi_t,
+                    min_t,
+                    left_lo_ev,
+                    left_hi_ev,
+                    right_lo_ev,
+                    right_hi_ev,
+                    lower_evs[0],
+                    lower_evs[1],
+                    lower_evs[2],
+                    lower_evs[3],
+                ],
+            );
+            let prod_le_max = self.arena.apply_arguments(
+                hi_head,
+                &[
+                    a,
+                    b,
+                    left_lo_t,
+                    left_hi_t,
+                    right_lo_t,
+                    right_hi_t,
+                    max_t,
+                    left_lo_ev,
+                    left_hi_ev,
+                    right_lo_ev,
+                    right_hi_ev,
+                    upper_evs[0],
+                    upper_evs[1],
+                    upper_evs[2],
+                    upper_evs[3],
+                ],
+            );
+            let Some((wrapped, wrap_eq)) = self.wrap_range_identity(
+                *scalar_type,
+                prod,
+                &min_val,
+                min_t,
+                min_le_prod,
+                &max_val,
+                max_t,
+                prod_le_max,
+            )?
+            else {
+                return Ok(None);
+            };
+            if !self.arena.structurally_equal(goal_prod_t, wrapped) {
+                return Ok(None);
+            }
+            let sym_wrap = self.symmetry(int, wrapped, prod, wrap_eq);
+            return if lower {
+                if min_val != g_val || !self.arena.structurally_equal(min_t, g_t) {
+                    return Ok(None);
+                }
+                self.ord_subst(false, false, prod, wrapped, g_t, sym_wrap, min_le_prod)
+                    .map(Some)
+            } else {
+                if max_val != g_val || !self.arena.structurally_equal(max_t, g_t) {
+                    return Ok(None);
+                }
+                self.ord_subst(false, true, prod, wrapped, g_t, sym_wrap, prod_le_max)
+                    .map(Some)
+            };
+        }
+        let (raw_val, raw_t) = if policy == MulPolicy::Saturating {
             let pvs = [
                 left_lo.mul(&right_lo),
                 left_lo.mul(&right_hi),
@@ -2298,7 +2633,7 @@ impl Denotation {
                 corner_evs[3],
             ],
         );
-        if !saturating {
+        if policy == MulPolicy::Exact {
             return Ok(Some(raw_ev));
         }
         let (Some(lo), Some(hi)) = (scalar_type.minimum_big(), scalar_type.maximum_big()) else {
@@ -6623,6 +6958,191 @@ mod tests {
             Proposition::LessOrEqual(ix.clone(), ilit(10)),
             Proposition::LessOrEqual(ilit(-20), ix.clone()),
             Proposition::LessOrEqual(iy.clone(), ilit(20)),
+            Proposition::LessOrEqual(ilit(-10), iy),
+        ]);
+        assert!(
+            verify_bounded_certificate(
+                &ictx,
+                &bad_goal,
+                std::slice::from_ref(&bad_prem),
+                &[],
+                &ProofNode {
+                    conclusion: bad_goal.clone(),
+                    rule: ProofRule::IntegerAffineBound {
+                        root_bound: Box::new(ProofNode {
+                            conclusion: bad_prem.clone(),
+                            rule: ProofRule::Assumption { index: 0 },
+                        }),
+                        witness: IntegerAffineWitness {
+                            root: ix,
+                            target: i_mul,
+                            definition_axioms: Vec::new(),
+                            literal_axioms: Vec::new(),
+                        },
+                    },
+                },
+                &mut Budget::default(),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn direct_wrapping_add_sub_and_multiply_derive_without_rule_axioms() {
+        use crate::{Budget, verify_bounded_certificate};
+        let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+        let uvar = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(u8_ty));
+        let ivar = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(i8_ty));
+        let ulit = |n: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(n)).unwrap();
+        let ilit = |n: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(n)).unwrap();
+        let uctx = PropositionContext::from_value_types([
+            (ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty)),
+            (ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty)),
+        ])
+        .unwrap();
+        let ictx = PropositionContext::from_value_types([
+            (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
+            (ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty)),
+        ])
+        .unwrap();
+        let (ux, uy) = (uvar(1), uvar(2));
+        let (ix, iy) = (ivar(1), ivar(2));
+
+        let check_direct = |ctx: &PropositionContext,
+                            target: ScalarTerm,
+                            root: ScalarTerm,
+                            prem: Proposition,
+                            goal: Proposition| {
+            let d = verify_bounded_certificate(
+                ctx,
+                &goal,
+                std::slice::from_ref(&prem),
+                &[],
+                &ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::IntegerAffineBound {
+                        root_bound: Box::new(ProofNode {
+                            conclusion: prem.clone(),
+                            rule: ProofRule::Assumption { index: 0 },
+                        }),
+                        witness: IntegerAffineWitness {
+                            root,
+                            target,
+                            definition_axioms: Vec::new(),
+                            literal_axioms: Vec::new(),
+                        },
+                    },
+                },
+                &mut Budget::default(),
+            )
+            .expect("direct wrapping bound derives cleanly");
+            assert_eq!(
+                certificate_assumption_closure(&d.arena, &d.certificate).len(),
+                2,
+                "must depend only on the 2 integer variables (zero rule/numeral axioms)"
+            );
+        };
+
+        // 1. Unsigned wrapping add: 10 <= x <= 100 && 20 <= y <= 150 |- 30 <= wrap_add(x, y) <= 250.
+        let u_add = ScalarTerm::WrappingIntegerAdd {
+            scalar_type: u8_ty,
+            left: Box::new(ux.clone()),
+            right: Box::new(uy.clone()),
+        };
+        check_direct(
+            &uctx,
+            u_add.clone(),
+            ux.clone(),
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(ulit(10), ux.clone()),
+                Proposition::LessOrEqual(ux.clone(), ulit(100)),
+                Proposition::LessOrEqual(ulit(20), uy.clone()),
+                Proposition::LessOrEqual(uy.clone(), ulit(150)),
+            ]),
+            Proposition::LessOrEqual(ulit(30), u_add.clone()),
+        );
+        check_direct(
+            &uctx,
+            u_add.clone(),
+            ux.clone(),
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(ux.clone(), ulit(100)),
+                Proposition::LessOrEqual(ulit(10), ux.clone()),
+                Proposition::LessOrEqual(uy.clone(), ulit(150)),
+                Proposition::LessOrEqual(ulit(20), uy.clone()),
+            ]),
+            Proposition::LessOrEqual(u_add, ulit(250)),
+        );
+
+        // 2. Signed wrapping subtract: -50 <= x <= 50 && -40 <= y <= 60 |- -110 <= wrap_sub(x, y) <= 90.
+        let i_sub = ScalarTerm::WrappingIntegerSubtract {
+            scalar_type: i8_ty,
+            left: Box::new(ix.clone()),
+            right: Box::new(iy.clone()),
+        };
+        check_direct(
+            &ictx,
+            i_sub.clone(),
+            ix.clone(),
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(ilit(-50), ix.clone()),
+                Proposition::LessOrEqual(ix.clone(), ilit(50)),
+                Proposition::LessOrEqual(ilit(-40), iy.clone()),
+                Proposition::LessOrEqual(iy.clone(), ilit(60)),
+            ]),
+            Proposition::LessOrEqual(ilit(-110), i_sub.clone()),
+        );
+        check_direct(
+            &ictx,
+            i_sub.clone(),
+            ix.clone(),
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(ix.clone(), ilit(50)),
+                Proposition::LessOrEqual(ilit(-50), ix.clone()),
+                Proposition::LessOrEqual(iy.clone(), ilit(60)),
+                Proposition::LessOrEqual(ilit(-40), iy.clone()),
+            ]),
+            Proposition::LessOrEqual(i_sub, ilit(90)),
+        );
+
+        // 3. Signed wrapping multiply: -10 <= x <= 10 && -12 <= y <= 12 |- -120 <= wrap_mul(x, y) <= 120.
+        let i_mul = ScalarTerm::WrappingIntegerMultiply {
+            scalar_type: i8_ty,
+            left: Box::new(ix.clone()),
+            right: Box::new(iy.clone()),
+        };
+        check_direct(
+            &ictx,
+            i_mul.clone(),
+            ix.clone(),
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(ilit(-10), ix.clone()),
+                Proposition::LessOrEqual(ix.clone(), ilit(10)),
+                Proposition::LessOrEqual(ilit(-12), iy.clone()),
+                Proposition::LessOrEqual(iy.clone(), ilit(12)),
+            ]),
+            Proposition::LessOrEqual(ilit(-120), i_mul.clone()),
+        );
+        check_direct(
+            &ictx,
+            i_mul.clone(),
+            ix.clone(),
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(ix.clone(), ilit(10)),
+                Proposition::LessOrEqual(ilit(-10), ix.clone()),
+                Proposition::LessOrEqual(iy.clone(), ilit(12)),
+                Proposition::LessOrEqual(ilit(-12), iy.clone()),
+            ]),
+            Proposition::LessOrEqual(i_mul.clone(), ilit(120)),
+        );
+
+        // 4. Negative twin: interval that wraps (-20 * 10 = -200 < -128) is refused.
+        let bad_goal = Proposition::LessOrEqual(i_mul.clone(), ilit(120));
+        let bad_prem = Proposition::Conjunction(vec![
+            Proposition::LessOrEqual(ix.clone(), ilit(10)),
+            Proposition::LessOrEqual(ilit(-20), ix.clone()),
+            Proposition::LessOrEqual(iy.clone(), ilit(10)),
             Proposition::LessOrEqual(ilit(-10), iy),
         ]);
         assert!(
