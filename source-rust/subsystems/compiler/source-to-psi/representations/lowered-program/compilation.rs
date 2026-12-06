@@ -20,10 +20,6 @@ pub struct CallableFormationFailure {
 pub enum CallableFormationCause {
     NoEntry,
     Shape(CallableShapeMismatch),
-    UnsuppliedEvidence {
-        owner: SymbolHandle,
-        contract: usize,
-    },
 }
 
 impl CallableFormationFailure {
@@ -31,9 +27,6 @@ impl CallableFormationFailure {
         let refusal_kind = match self.cause {
             CallableFormationCause::NoEntry => CheckingRefusalKind::CallableFormationNoEntry,
             CallableFormationCause::Shape(_) => CheckingRefusalKind::CallableFormationShapeMismatch,
-            CallableFormationCause::UnsuppliedEvidence { .. } => {
-                CheckingRefusalKind::CallableFormationUnsuppliedEvidence
-            }
         };
         let diagnostic = Diagnostic::error(&self.detail).with_refusal_kind(refusal_kind);
         self.source_span
