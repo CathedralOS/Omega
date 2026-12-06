@@ -337,12 +337,14 @@ impl Program<'_> {
         id: MachineId,
         handle: TypeReferenceHandle,
         before: ValueType,
+        source: crate::SourceOrigin,
     ) -> Checked<ValueType> {
         let after = self.qualified_scalar_type(id, handle)?;
         if before.qualified(Qualification::NONE) != after.qualified(Qualification::NONE) {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("domain cast entry that changes the carrier"),
+                source,
+                "domain cast cannot change the scalar carrier type",
             ));
         }
         if after.qualification().domains.members().any(|domain| {

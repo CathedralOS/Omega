@@ -4013,3 +4013,448 @@ fn clause_call_and_packed_dispatch_violations_reject_instead_of_refusing_unsuppo
         "scalar carrier `bool` but the parameter it is passed for requires `u8`",
     );
 }
+
+#[test]
+fn spec_ruled_query_template_and_domain_cast_refusals_reject_as_violations() {
+    use crate::source_state::data::{MachineParameterContract, TypeParameter, TypeParameterKind};
+    use crate::source_state::expression::{
+        DataLayoutQueryRequest, NativeCodeLayoutRequest, StaticMachineArgument,
+        StaticSymbolApplication, TableCallExpression,
+    };
+    use crate::source_state::machine::{Machine, MachineBodyStatus};
+    use crate::source_state::signature::{StateParameter, StateSignature};
+    use crate::source_state::state::State;
+    use crate::source_state::statement::StatementNode;
+    use language_core::data_layout_queries::DataLayoutQueryKind;
+    use numeric_literals::{IntegerLanding, LandedIntegerType};
+    use numerics::arithmetic::ArithmeticDomain;
+    use terminal_check_tables::RefusalReason;
+
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let src_id = sources
+        .add_checked_instance(
+            "queries_and_templates.omg".into(),
+            "owner_a owner_b F G concrete_u8 concrete_u64",
+            "queries_and_templates".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let span =
+        |start, end| source_text::SourceSpan::new(src_id, source_text::Span::new(start, end));
+
+    let mut builder = SymbolTableBuilder::with_sources(Some(std::sync::Arc::new(sources)));
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let children = builder.insert_children(
+        root,
+        builtin_type_symbols().into_iter().chain([
+            (SymbolKind::Machine, SymbolNameRef::Source(span(0, 7))),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(8, 15))),
+            (
+                SymbolKind::MachineParameter,
+                SymbolNameRef::Source(span(16, 17)),
+            ),
+            (
+                SymbolKind::MachineParameter,
+                SymbolNameRef::Source(span(18, 19)),
+            ),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(20, 31))),
+            (SymbolKind::MachineParameter, SymbolNameRef::Static("H")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("a")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("b")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("x")),
+        ]),
+    );
+    let declared = u32::try_from(symbols::BUILTIN_TYPE_COUNT).unwrap();
+    let owner_a = children.handle_at(declared);
+    let owner_b = children.handle_at(declared + 1);
+    let fn_param_a = children.handle_at(declared + 2);
+    let fn_param_b = children.handle_at(declared + 3);
+    let concrete_u8 = children.handle_at(declared + 4);
+    let fn_param_u64 = children.handle_at(declared + 5);
+    let owner_a_arg = children.handle_at(declared + 6);
+    let owner_b_arg = children.handle_at(declared + 7);
+    let concrete_u8_arg = children.handle_at(declared + 8);
+
+    let owner_a_state = builder
+        .insert_children(owner_a, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+    let owner_b_state = builder
+        .insert_children(owner_b, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+    let concrete_u8_state = builder
+        .insert_children(
+            concrete_u8,
+            [(SymbolKind::State, SymbolNameRef::Static("run"))],
+        )
+        .handle_at(0);
+
+    let symbols = builder.finish();
+    let builtin =
+        |atom: symbols::BuiltinTypeAtom| children.handle_at(u32::try_from(atom.ordinal()).unwrap());
+    let u8_sym = builtin(symbols::BuiltinTypeAtom::U8);
+    let u64_sym = builtin(symbols::BuiltinTypeAtom::U64);
+
+    let mut typed = TypedTrees {
+        symbols,
+        ..Default::default()
+    };
+    let named = |typed: &mut TypedTrees, symbol, name: &str| {
+        typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol,
+            name: name.into(),
+        })
+    };
+    let u8_ref = named(&mut typed, u8_sym, "u8");
+    let u64_ref = named(&mut typed, u64_sym, "u64");
+
+    let u8_formal_sig = typed.state_parameters.insert_many([StateParameter {
+        name: "p".into(),
+        symbol: SymbolHandle::invalid(),
+        type_reference: u8_ref,
+        ..Default::default()
+    }]);
+    let fn_sig_u8 = StateSignature {
+        parameters: u8_formal_sig,
+        return_type: u8_ref,
+        ..Default::default()
+    };
+    let u64_formal_sig = typed.state_parameters.insert_many([StateParameter {
+        name: "q".into(),
+        symbol: SymbolHandle::invalid(),
+        type_reference: u64_ref,
+        ..Default::default()
+    }]);
+    let fn_sig_u64 = StateSignature {
+        parameters: u64_formal_sig,
+        return_type: u64_ref,
+        ..Default::default()
+    };
+    let owner_a_tparams = typed.data_type_parameters.insert_many([
+        TypeParameter {
+            name: "F".into(),
+            symbol: fn_param_a,
+            kind: TypeParameterKind::Machine {
+                contract: MachineParameterContract::Structural(fn_sig_u8.clone()),
+            },
+            bounds: Default::default(),
+        },
+        TypeParameter {
+            name: "H".into(),
+            symbol: fn_param_u64,
+            kind: TypeParameterKind::Machine {
+                contract: MachineParameterContract::Structural(fn_sig_u64),
+            },
+            bounds: Default::default(),
+        },
+    ]);
+    let owner_b_tparams = typed.data_type_parameters.insert_many([TypeParameter {
+        name: "G".into(),
+        symbol: fn_param_b,
+        kind: TypeParameterKind::Machine {
+            contract: MachineParameterContract::Structural(fn_sig_u8),
+        },
+        bounds: Default::default(),
+    }]);
+
+    let lit_u8 = typed.expression_table.insert(ExpressionNode::Integer(
+        IntegerLiteral::from_value(1).with_landing(IntegerLanding {
+            landed_type: LandedIntegerType::U8,
+            domain: ArithmeticDomain::Exact,
+        }),
+    ));
+    let lit_bool = typed.expression_table.insert(ExpressionNode::Boolean(true));
+    let one_arg_u8 = typed.expression_table.insert_expression_handles([lit_u8]);
+
+    let owner_a_params = typed.state_parameters.insert_many([StateParameter {
+        name: "a".into(),
+        symbol: owner_a_arg,
+        type_reference: u8_ref,
+        ..Default::default()
+    }]);
+    let owner_a_stmts = typed
+        .statement_table
+        .insert_statements([StatementNode::Expression(lit_u8)]);
+    let owner_a_states = typed.machine_states.insert_many([State {
+        symbol: owner_a_state,
+        parameters: owner_a_params,
+        return_type: u8_ref,
+        statement_nodes: owner_a_stmts,
+        ..Default::default()
+    }]);
+    let owner_b_params = typed.state_parameters.insert_many([StateParameter {
+        name: "b".into(),
+        symbol: owner_b_arg,
+        type_reference: u8_ref,
+        ..Default::default()
+    }]);
+    let owner_b_stmts = typed
+        .statement_table
+        .insert_statements([StatementNode::Expression(lit_u8)]);
+    let owner_b_states = typed.machine_states.insert_many([State {
+        symbol: owner_b_state,
+        parameters: owner_b_params,
+        return_type: u8_ref,
+        statement_nodes: owner_b_stmts,
+        ..Default::default()
+    }]);
+    let concrete_u8_params = typed.state_parameters.insert_many([StateParameter {
+        name: "x".into(),
+        symbol: concrete_u8_arg,
+        type_reference: u8_ref,
+        ..Default::default()
+    }]);
+    let concrete_u8_stmts = typed
+        .statement_table
+        .insert_statements([StatementNode::Expression(lit_u8)]);
+    let concrete_u8_states = typed.machine_states.insert_many([State {
+        symbol: concrete_u8_state,
+        parameters: concrete_u8_params,
+        return_type: u8_ref,
+        statement_nodes: concrete_u8_stmts,
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: owner_a,
+        type_parameters: owner_a_tparams,
+        states: owner_a_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+    typed.push_machine(Machine {
+        symbol: owner_b,
+        type_parameters: owner_b_tparams,
+        states: owner_b_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+    typed.push_machine(Machine {
+        symbol: concrete_u8,
+        states: concrete_u8_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+
+    let mut program = Program::new(&typed, false);
+    let id = program.reserve_row(owner_a).unwrap();
+    let source = crate::SourceOrigin::of(span(0, 7));
+
+    let expect_violation = |refusal: crate::Refusal, expected: &str| {
+        assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+        assert!(
+            refusal.detail.contains(expected),
+            "expected `{expected}` in `{}`",
+            refusal.detail
+        );
+    };
+
+    // 1. `layout_query`: positive size_of::<u64>(), negative extra value argument.
+    let valid_layout_query = DataLayoutQueryRequest::Type {
+        kind: DataLayoutQueryKind::Size,
+        operand: StaticMachineArgument {
+            type_reference: u64_ref,
+            ..StaticMachineArgument::default()
+        },
+    };
+    let empty_call = TableCallExpression::default();
+    assert!(
+        program
+            .layout_query(id, &empty_call, &valid_layout_query, source)
+            .is_ok()
+    );
+    let extra_arg_call = TableCallExpression {
+        arguments: one_arg_u8,
+        ..TableCallExpression::default()
+    };
+    expect_violation(
+        program
+            .layout_query(id, &extra_arg_call, &valid_layout_query, source)
+            .unwrap_err(),
+        "layout query requires exactly one type operand and no value, receiver, or evidence arguments",
+    );
+
+    // 2. `machine_address_query` & `native_code_layout_query`: positive closed machine,
+    //    negative extra value argument and open application.
+    let closed_machine_arg = StaticMachineArgument {
+        symbol: concrete_u8,
+        ..StaticMachineArgument::default()
+    };
+    let open_machine_arg = StaticMachineArgument {
+        symbol: concrete_u8,
+        application: Some(Box::new(StaticSymbolApplication {
+            member: Default::default(),
+            lifetime_arguments: Default::default(),
+            arguments: Default::default(),
+        })),
+        ..StaticMachineArgument::default()
+    };
+    assert!(
+        program
+            .machine_address_query(id, &closed_machine_arg, source)
+            .is_ok()
+    );
+    expect_violation(
+        program
+            .machine_address_query(id, &open_machine_arg, source)
+            .unwrap_err(),
+        "`address_of` requires a closed executable machine application",
+    );
+    let code_layout_closed = NativeCodeLayoutRequest {
+        operand: closed_machine_arg.clone(),
+        discards_result: false,
+    };
+    let code_layout_open = NativeCodeLayoutRequest {
+        operand: open_machine_arg,
+        discards_result: false,
+    };
+    expect_violation(
+        program
+            .native_code_layout_query(
+                id,
+                ExpressionHandle::invalid(),
+                &extra_arg_call,
+                &code_layout_closed,
+                None,
+                source,
+            )
+            .unwrap_err(),
+        "`code_layout` requires no value, receiver, or evidence arguments",
+    );
+    expect_violation(
+        program
+            .native_code_layout_query(
+                id,
+                ExpressionHandle::invalid(),
+                &empty_call,
+                &code_layout_open,
+                None,
+                source,
+            )
+            .unwrap_err(),
+        "`code_layout` requires a closed executable machine application",
+    );
+
+    // 3. `scalar_domain_cast_type`: positive matching carrier, negative carrier change.
+    let u8_value = crate::body::ValueType::plain(ScalarType::Integer(
+        IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+    ));
+    assert!(
+        program
+            .scalar_domain_cast_type(id, u8_ref, u8_value, source)
+            .is_ok()
+    );
+    expect_violation(
+        program
+            .scalar_domain_cast_type(id, u64_ref, u8_value, source)
+            .unwrap_err(),
+        "domain cast cannot change the scalar carrier type",
+    );
+
+    // 4. `mathematical_application` & `passed_machine`: positive parameter and generic applications,
+    //    negative twins for out-of-scope parameter, extra machine args, wrong arity, mistyped arg,
+    //    const-literal machine arg, wrong machine arity, and signature mismatch.
+    program.mathematical = true;
+    let param_machine_arg = StaticMachineArgument {
+        symbol: fn_param_a,
+        ..StaticMachineArgument::default()
+    };
+    let valid_param_call = program
+        .mathematical_application(id, &[], fn_param_a, &[], &[lit_u8], source)
+        .unwrap();
+    assert!(valid_param_call.is_some());
+    let valid_generic_call = program
+        .mathematical_application(
+            id,
+            &[],
+            owner_b,
+            std::slice::from_ref(&param_machine_arg),
+            &[lit_u8],
+            source,
+        )
+        .unwrap();
+    assert!(valid_generic_call.is_some());
+
+    expect_violation(
+        program
+            .mathematical_application(id, &[], fn_param_b, &[], &[lit_u8], source)
+            .unwrap_err(),
+        "call names a machine parameter of another machine",
+    );
+    expect_violation(
+        program
+            .mathematical_application(
+                id,
+                &[],
+                fn_param_a,
+                std::slice::from_ref(&param_machine_arg),
+                &[lit_u8],
+                source,
+            )
+            .unwrap_err(),
+        "machine parameter does not accept machine arguments",
+    );
+    expect_violation(
+        program
+            .mathematical_application(id, &[], fn_param_a, &[], &[], source)
+            .unwrap_err(),
+        "machine parameter expects 1 value argument(s), got 0",
+    );
+    expect_violation(
+        program
+            .mathematical_application(id, &[], fn_param_a, &[], &[lit_bool], source)
+            .unwrap_err(),
+        "scalar carrier `bool` but the parameter it is passed for requires `u8`",
+    );
+    expect_violation(
+        program
+            .mathematical_application(
+                id,
+                &[],
+                owner_b,
+                &[param_machine_arg.clone(), param_machine_arg],
+                &[lit_u8],
+                source,
+            )
+            .unwrap_err(),
+        "generic mathematical machine expects 1 machine argument(s), got 2",
+    );
+    let wrong_sig_machine_arg = StaticMachineArgument {
+        symbol: fn_param_u64,
+        ..StaticMachineArgument::default()
+    };
+    expect_violation(
+        program
+            .mathematical_application(
+                id,
+                &[],
+                owner_b,
+                &[wrong_sig_machine_arg],
+                &[lit_u8],
+                source,
+            )
+            .unwrap_err(),
+        "machine argument signature differs from the declared machine parameter signature",
+    );
+    let const_literal_machine_arg = StaticMachineArgument {
+        const_literal: Some(IntegerLiteral::from_value(7)),
+        ..StaticMachineArgument::default()
+    };
+    expect_violation(
+        program
+            .mathematical_application(
+                id,
+                &[],
+                owner_b,
+                &[const_literal_machine_arg],
+                &[lit_u8],
+                source,
+            )
+            .unwrap_err(),
+        "machine argument cannot be a constant literal or evidence projection",
+    );
+}
