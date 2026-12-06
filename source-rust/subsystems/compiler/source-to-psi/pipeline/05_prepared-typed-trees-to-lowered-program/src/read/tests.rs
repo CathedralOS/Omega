@@ -2579,7 +2579,15 @@ fn scalar_types_come_from_builtin_slots_not_spellings() {
     );
     let detail = |handle| program.scalar_type(machine(), handle).unwrap_err().detail;
     assert_eq!(detail(nominal), "type nominal type");
-    assert_eq!(detail(unresolved), "spelling type without a symbol");
+    let unresolved_refusal = program.scalar_type(machine(), unresolved).unwrap_err();
+    assert_eq!(
+        unresolved_refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(
+        unresolved_refusal.detail,
+        "scalar type reference without a symbol"
+    );
     assert_eq!(detail(atomic), "type atomic");
     assert_eq!(detail(reference), "type reference");
     assert_eq!(

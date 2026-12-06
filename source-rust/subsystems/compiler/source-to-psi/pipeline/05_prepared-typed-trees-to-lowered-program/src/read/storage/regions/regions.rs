@@ -47,6 +47,19 @@ use crate::read::Program;
 
 mod result_lifetimes;
 
+fn foreign(machine: MachineId, detail: impl Into<String>) -> terminal_check_tables::Refusal {
+    terminal_check_tables::Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(
+            machine,
+            terminal_check_tables::Construct::Machine,
+        ),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Region {
     /// A lifetime parameter of a data declaration or a machine.
@@ -430,12 +443,7 @@ impl Program<'_> {
                     &application.scope,
                     *argument,
                 )
-                .ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Typing("record application lost its argument regions"),
-                    )
-                })?;
+                .ok_or_else(|| foreign(id, "record application lost its argument regions"))?;
                 for parameter in parameters {
                     match parameter {
                         crate::read::source_records::RetainedRegion::Named(parameter) => {
@@ -482,9 +490,9 @@ impl Program<'_> {
                     })
                 })
             {
-                return Err(refuse_at(
+                return Err(foreign(
                     id,
-                    Unserved::Typing("record occurrence lost its borrowed argument regions"),
+                    "record occurrence lost its borrowed argument regions",
                 ));
             }
             return Ok(Vec::new());
@@ -492,7 +500,7 @@ impl Program<'_> {
         let own = self.record_region_parameters(id, record)?;
         let applied = self.region_tuple(regions);
         self.record_field_lifetime_bindings(record, &own, applied)
-            .map_err(|reason| refuse_at(id, Unserved::Typing(reason)))
+            .map_err(|reason| foreign(id, reason))
     }
 
     pub(super) fn record_field_lifetime_bindings(
@@ -1678,9 +1686,9 @@ impl Program<'_> {
                 )
             })
             .ok_or_else(|| {
-                refuse_at(
+                foreign(
                     machine,
-                    Unserved::Type("borrowed view has no complete owned region identity"),
+                    "borrowed view has no complete owned region identity",
                 )
             })?;
         Ok(Region::Parameter(parameter))
@@ -1769,12 +1777,10 @@ impl Program<'_> {
         if !borrowed {
             return Ok(regions);
         }
-        let (_, elements) = self.region_tuple(regions).split_first().ok_or_else(|| {
-            refuse_at(
-                id,
-                Unserved::Typing("borrowed sequence without its outer region"),
-            )
-        })?;
+        let (_, elements) = self
+            .region_tuple(regions)
+            .split_first()
+            .ok_or_else(|| foreign(id, "borrowed sequence without its outer region"))?;
         Ok(self.intern_regions(elements.to_vec()))
     }
 }
@@ -1809,5 +1815,50 @@ impl Program<'_> {
             contextual.push((parameter, variable));
         }
         self.substitute(value_type, &contextual)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::types::TypeReferenceNode;
+    use semantic_vocabulary::StructuralTypeId;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn missing_region_handoffs_report_foreign_identity() {
+        let machine = MachineId::new(1).unwrap();
+        let mut typed = TypedTrees::default();
+        let reference = typed.type_reference_table.insert(TypeReferenceNode::Unit);
+        let mut program = Program::new(&typed, false);
+
+        let missing_view_region = program
+            .named_reference_region(machine, reference, SymbolHandle::invalid(), "missing")
+            .unwrap_err();
+        assert_eq!(missing_view_region.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            missing_view_region.detail,
+            "borrowed view has no complete owned region identity"
+        );
+
+        let collection = StructuralTypeId::new(1).unwrap();
+        let missing_outer = program
+            .collection_element_regions(machine, collection, Regions::NONE, true)
+            .unwrap_err();
+        assert_eq!(missing_outer.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            missing_outer.detail,
+            "borrowed sequence without its outer region"
+        );
+
+        let outer = program.fixed_region("outer".to_owned());
+        let with_outer = program.intern_regions(vec![outer]);
+        assert_eq!(
+            program
+                .collection_element_regions(machine, collection, with_outer, true)
+                .unwrap(),
+            Regions::NONE
+        );
     }
 }

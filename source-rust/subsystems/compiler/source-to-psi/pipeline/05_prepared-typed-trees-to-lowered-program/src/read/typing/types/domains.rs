@@ -219,14 +219,14 @@ impl Program<'_> {
                 return Ok(domain);
             }
             if handle_label.is_err() {
-                return Err(refuse_at(
+                return Err(foreign_at(
                     id,
-                    Unserved::Type("forwarded domain without its complete coordinate"),
+                    "forwarded domain without its complete coordinate",
                 ));
             }
-            return Err(refuse_at(
+            return Err(foreign_at(
                 id,
-                Unserved::Type("forwarded domain without its prepared application"),
+                "forwarded domain without its prepared application",
             ));
         };
         Ok(crate::body::DomainInstance {
