@@ -32,7 +32,7 @@ fn statements_after_a_call_that_never_returns_warn_once_and_compile() {
     };
     assert!(
         lines[warning].starts_with(
-            "warning: unreachable statement in machine `main` state `entry`: the preceding expression cannot complete normally"
+            "warning: unreachable statement in machine `main` state `entry`: the preceding expression never completes normally"
         ),
         "{stderr}"
     );

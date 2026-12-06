@@ -1,6 +1,6 @@
-// The positive twin whose nested `ok()` returns 1. Its body-derived result
-// is `result == 1i32`, so the implementation's `ensures result == 0i32`
-// cannot be proved.
+// The negative twin whose nested `ok()` declares `ensures result == 1i32` and
+// returns 1, so `Evaluator::evaluate`'s `ensures result == 0i32` cannot be
+// proved.
 boundary trait SelectedEvaluate {
     machine evaluate(x: u64) -> i32
         reaches none crashes? Trap ensures result == 0i32;
@@ -14,7 +14,7 @@ Evaluator satisfies SelectedEvaluate {
             true -> ok(),
             _ -> bad()
         }
-        machine ok() -> i32 {
+        machine ok() -> i32 ensures result == 1i32 {
             1i32
         }
         machine bad() -> i32 crashes Trap {
