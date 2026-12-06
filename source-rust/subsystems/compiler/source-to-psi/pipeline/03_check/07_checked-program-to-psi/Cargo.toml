@@ -1,0 +1,56 @@
+[package]
+name = "checked-program-to-psi"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+autotests = false
+autoexamples = false
+autobenches = false
+
+[dependencies]
+provider-choice-inputs = { path = "../../../representations/provider-choice-inputs" }
+published-source-invocation = { path = "../../../representations/published-source-invocation" }
+source-invocation-issuer = { path = "../../../representations/published-source-invocation/issuer" }
+build-model = { path = "../../../../build/model" }
+application-identity = { path = "../../../../psi/identities/applications" }
+artifacts = { path = "../../../../foundation/measurements" }
+psi-publication-records = { path = "../../../../psi/artifact/publication" }
+source-provider-publication = { path = "../../../representations/published-target-providers" }
+psi-authorization = { path = "../../../../psi/artifact/authorization" }
+psi-provider-selections = { path = "../../../../psi/execution-inputs/providers" }
+service-surface = { path = "../../../../psi/interfaces/service-surface" }
+declaration-scope = { path = "../../../../foundation/declaration-scope" }
+lowered-source-publication = { path = "../../../representations/lowered-source-publication" }
+checked-program = { path = "../../../representations/checked-program" }
+source-declarations = { path = "../../../representations/symbol-resolved-trees/declarations" }
+source-symbol-table = { path = "../../../representations/symbol-resolved-trees/symbol-table" }
+prepared-source = { path = "../../../representations/prepared-source" }
+typed-trees = { path = "../../../representations/typed-trees" }
+source-provenance = { path = "../../../../foundation/source-provenance" }
+source-admission = { path = "../../../representations/source-files/custody" }
+source-text = { path = "../../../../../../foundation/source-text" }
+wire = { path = "../../../../../../foundation/wire" }
+arena = { path = "../../../../../../foundation/arena" }
+record-storage = { path = "../../../../../../foundation/record-storage" }
+diagnostics = { path = "../../../../../../foundation/diagnostics" }
+language-core = { path = "../../../../foundation/language-core" }
+numerics = { path = "../../../../foundation/numerics" }
+optimization = { path = "../../../../psi/artifact/optimization-selections" }
+semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
+symbols = { path = "../../../../foundation/declaration-identity" }
+terminal-check-tables = { path = "../../../representations/lowered-program" }
+terminal-codec = { path = "../../../../psi/artifact/codec" }
+terminal-psi = { path = "../../../../psi" }
+terminal-semantics = { path = "../../../../psi/semantics" }
+
+[dev-dependencies]
+bundled-declarations = { path = "../../../representations/source-files/bundled-declarations" }
+syntax-trees-to-symbol-resolved-trees = { path = "../../00_ingest/02_syntax-trees-to-symbol-resolved-trees", features = ["test-support"] }
+symbol-resolved-trees-to-typed-trees = { path = "../../01_analyze/03_symbol-resolved-trees-to-typed-trees", features = ["test-support"] }
+typed-trees-to-prepared-typed-trees = { path = "../../01_analyze/04_typed-trees-to-prepared-typed-trees" }
+source-parser = { path = "../../00_ingest/01_tokens-to-syntax-trees" }
+source-lexer = { path = "../../00_ingest/00_source-files-to-tokens" }
+syntax-trees = { path = "../../../representations/syntax-trees" }
+tokens = { path = "../../../representations/tokens" }
+prepared-typed-trees-to-lowered-program = { path = "../../02_lower/05_prepared-typed-trees-to-lowered-program", features = ["test-support"] }
+lowered-program-to-checked-program = { path = "../06_lowered-program-to-checked-program", features = ["test-support"] }

@@ -45,8 +45,8 @@ const RETIRED: [&str; 5] = [
 pub(super) const TEXT_READER: &str = "source-rust/subsystems/compiler/source-to-psi/source-syntax";
 
 pub(super) const FRONTEND: [&str; 4] = [
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/00_source-files-to-tokens",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/01_tokens-to-syntax-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees",
     "source-rust/subsystems/compiler/source-to-psi/representations/tokens",
     "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees",
 ];
@@ -54,12 +54,12 @@ pub(super) const FRONTEND: [&str; 4] = [
 pub(super) const PSI_STAGES: [&str; 8] = [
     FRONTEND[0],
     FRONTEND[1],
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/03_symbol-resolved-trees-to-typed-trees",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/04_typed-trees-to-prepared-typed-trees",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
 ];
 
 /// A representation is the record one stage hands the next, so it may not link
