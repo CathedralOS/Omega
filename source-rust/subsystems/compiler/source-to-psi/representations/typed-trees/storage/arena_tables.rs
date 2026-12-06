@@ -25,7 +25,7 @@ pub struct TypedTreeTables {
     pub declared_type_equations: arena::RootedArena<machine::DeclaredTypeEquation>,
     pub data_members: arena::RootedArena<data::DataMember>,
     pub data_payload_fields: arena::RootedArena<data::DataField>,
-    pub domain_definitions: SpelledDeclarationTable<domain::DomainDefinition>,
+    pub domain_definitions: DomainDeclarationTable,
     pub proof_facts: arena::RootedArena<domain::ProofFact>,
     pub(crate) proof_fact_source_spans: arena::RetainedRows<Option<source_text::SourceSpan>>,
     pub propositions: arena::RootedArena<proposition::PropositionDefinition>,
