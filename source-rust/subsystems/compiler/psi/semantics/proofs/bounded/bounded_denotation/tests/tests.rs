@@ -574,7 +574,13 @@ fn equality_composition_keeps_both_directions_free_of_rule_assumptions() {
         );
 
         let wrong = eq(start.clone(), z.clone());
-        expect_err(&context, &wrong, &assumptions, &[], &node(wrong.clone(), rule));
+        expect_err(
+            &context,
+            &wrong,
+            &assumptions,
+            &[],
+            &node(wrong.clone(), rule),
+        );
     }
 }
 
