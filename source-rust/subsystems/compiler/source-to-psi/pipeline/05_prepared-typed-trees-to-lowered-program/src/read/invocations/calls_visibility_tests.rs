@@ -437,14 +437,21 @@ fn a_callback_receipt_cannot_retarget_its_authored_selection() {
         let (instance, _) = fixture.static_callback(true, Some(occurrence));
         let mut program = Program::new(&fixture.typed, false);
         let refused = program.machine(instance).unwrap_err();
-        assert_eq!(
-            refused.detail,
-            if exposure == Exposure::PublicInterface {
+        if exposure == Exposure::PublicInterface {
+            assert_eq!(
+                refused.detail,
                 "a public interface cannot select a private machine"
-            } else {
-                "call static call argument changed its authored selection"
-            }
-        );
+            );
+        } else {
+            assert_eq!(
+                refused.reason,
+                terminal_check_tables::RefusalReason::ForeignIdentity
+            );
+            assert_eq!(
+                refused.detail,
+                "static call argument changed its authored selection"
+            );
+        }
     }
 }
 
