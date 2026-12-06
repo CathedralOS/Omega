@@ -164,6 +164,24 @@ impl BuildObserver for CliBuildObserver<'_> {
         }
     }
 
+    fn on_published_psi(
+        &mut self,
+        scope: &str,
+        artifact: &terminal_codec::CanonicalTerminalArtifact,
+    ) {
+        if self.arguments.dump_psi {
+            eprintln!("=== dump-psi ({scope}) ===");
+            eprint!(
+                "{}",
+                crate::inspection::terminal_summary(scope, artifact.semantic_module())
+            );
+        }
+        if self.arguments.dump_published {
+            eprintln!("=== dump-published ({scope}) ===");
+            eprintln!("{}", format_published_summary(artifact));
+        }
+    }
+
     fn on_target_advisories(&mut self, advisories: &[Diagnostic]) {
         if !advisories.is_empty() {
             let mut text = String::new();
@@ -625,6 +643,29 @@ fn print_process_stats(started: Instant, source_bytes: u64) {
     if !parts.is_empty() {
         eprintln!("Process stats: {}", parts.join(" "));
     }
+}
+
+fn format_published_summary(artifact: &terminal_codec::CanonicalTerminalArtifact) -> String {
+    let module = artifact.semantic_module();
+    let blocks: usize = module
+        .machines
+        .iter()
+        .map(|machine| machine.blocks.len())
+        .sum();
+    format!(
+        "published identity={} semantic_bytes={} optimization_bytes={} machines={} blocks={} ops={} types={} domains={} services={} boundaries={} entry={:?}",
+        artifact.manifest().identity(),
+        artifact.semantic_bytes().len(),
+        artifact.optimization_bytes().len(),
+        module.machines.len(),
+        blocks,
+        module.operation_count(),
+        module.types.structural_types.len(),
+        module.types.structural_domains.len(),
+        module.interfaces.services.len(),
+        module.interfaces.boundary_machines.len(),
+        module.entry,
+    )
 }
 
 fn assumption_text(row: &installation_conditions::InstallationEnvironmentAssumption) -> String {
