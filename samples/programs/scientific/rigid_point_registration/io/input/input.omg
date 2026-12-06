@@ -28,7 +28,7 @@ public machine read(raw: @mutable Raw) -> bool reaches |process_authority|::Stan
             _ -> bad()
         }
     }
-    machine digit(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, fraction: bool, digits: u64, decimals: u64, character: i32) -> bool blocks? terminates? {
+    machine digit(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, fraction: bool, digits: u64, decimals: u64, character: i32) -> bool requires digits < 12 && decimals < 8 blocks? terminates? {
         let next_accumulator: f64 = accumulator * 10.0 + |float_operations|::F64::from_i32(character) - 48.0;
         transition fraction {
             true -> blocks? next(raw, bytes, next_accumulator, scale * 10.0, negative, true, true, digits + 1, decimals + 1),

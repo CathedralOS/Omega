@@ -47,21 +47,21 @@ public machine integrate(problem: @|model|::Problem) -> Solution terminates? {
             false -> (solution)
         }
     }
-    machine choose_step(problem: @|model|::Problem, solution: Solution) -> Solution terminates? {
+    machine choose_step(problem: @|model|::Problem, solution: Solution) -> Solution requires solution.attempts < 1000000 terminates? {
         mutable next: Solution = solution;
         transition next.step > problem.end - next.time { true -> cap(problem, next), false -> usable(problem, next) }
     }
-    machine cap(problem: @|model|::Problem, solution: Solution) -> Solution terminates? {
+    machine cap(problem: @|model|::Problem, solution: Solution) -> Solution requires solution.attempts < 1000000 terminates? {
         mutable next: Solution = solution; next.step = problem.end - next.time;
         transition { _ -> usable(problem, next) }
     }
-    machine usable(problem: @|model|::Problem, solution: Solution) -> Solution terminates? {
+    machine usable(problem: @|model|::Problem, solution: Solution) -> Solution requires solution.attempts < 1000000 terminates? {
         transition solution.step > 1e-15 * (1.0 + solution.time) && solution.time + solution.step > solution.time {
             true -> trial(problem, solution),
             false -> (solution)
         }
     }
-    machine trial(problem: @|model|::Problem, solution: Solution) -> Solution terminates? {
+    machine trial(problem: @|model|::Problem, solution: Solution) -> Solution requires solution.attempts < 1000000 terminates? {
         mutable next: Solution = solution;
         next.attempts = next.attempts + 1;
         next.full = dirk(problem, @next.value, next.step);
@@ -78,7 +78,7 @@ public machine integrate(problem: @|model|::Problem) -> Solution terminates? {
     machine accept(problem: @|model|::Problem, solution: Solution) -> Solution terminates? {
         transition solution.accepted < 1000000 { true -> commit(problem, solution), false -> (solution) }
     }
-    machine commit(problem: @|model|::Problem, solution: Solution) -> Solution terminates? {
+    machine commit(problem: @|model|::Problem, solution: Solution) -> Solution requires solution.accepted < 1000000 terminates? {
         mutable next: Solution = solution;
         next.time = next.time + next.step; next.value = next.fine.value;
         next.accepted = next.accepted + 1;
@@ -91,6 +91,6 @@ public machine integrate(problem: @|model|::Problem) -> Solution terminates? {
     machine reject(problem: @|model|::Problem, solution: Solution) -> Solution terminates? {
         transition solution.rejected < 1000000 { true -> rollback(problem, solution), false -> (solution) }
     }
-    machine rollback(problem: @|model|::Problem, solution: Solution) -> Solution terminates? { mutable next: Solution = solution; next.rejected = next.rejected + 1; next.step = next.step * 0.5; transition { _ -> advance(problem, next) } }
+    machine rollback(problem: @|model|::Problem, solution: Solution) -> Solution requires solution.rejected < 1000000 terminates? { mutable next: Solution = solution; next.rejected = next.rejected + 1; next.step = next.step * 0.5; transition { _ -> advance(problem, next) } }
     machine complete(solution: Solution) -> Solution { mutable next: Solution = solution; next.success = true; next }
 }
