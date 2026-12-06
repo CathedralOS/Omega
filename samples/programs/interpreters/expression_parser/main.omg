@@ -122,7 +122,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine store_digit(main: @mutable Main) {
+    machine store_digit(main: @mutable Main) requires main.value_count < 16 {
         let digit: i32 in |numeric_policy|::Wrapping = main.byte as i32 + |numeric_policy|::Wrapping;
         main.values[main.value_count] = digit - 48;
         main.value_count = main.value_count + 1;
@@ -137,7 +137,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine pop_open(main: @mutable Main) {
+    machine pop_open(main: @mutable Main) requires main.operator_count >= 1 && main.operator_count <= 16 {
         main.operator_count = main.operator_count - 1;
     }
 
@@ -154,7 +154,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine store_operator(main: @mutable Main) {
+    machine store_operator(main: @mutable Main) requires main.operator_count < 16 {
         main.operators[main.operator_count] = main.byte;
         main.operator_count = main.operator_count + 1;
     }
@@ -198,7 +198,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine reduce(main: @mutable Main) {
+    machine reduce(main: @mutable Main)
+    requires main.value_count >= 2 && main.value_count <= 16
+        && main.operator_count >= 1 && main.operator_count <= 16
+    {
         let right: i32 in |numeric_policy|::Wrapping = main.values[main.value_count - 1];
         let left: i32 in |numeric_policy|::Wrapping = main.values[main.value_count - 2];
         let operator: u8 = main.operators[main.operator_count - 1];
@@ -224,7 +227,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine write_result(main: @mutable Main, result: i32 in |numeric_policy|::Wrapping) {
+    machine write_result(main: @mutable Main, result: i32 in |numeric_policy|::Wrapping)
+    requires main.value_count >= 1 && main.value_count <= 16
+    {
         main.values[main.value_count - 1] = result;
     }
 
