@@ -202,7 +202,9 @@ blocks? terminates? {
         // guard BEFORE the increment so its edge carries the bound (keystone).
         transition main.pumped >= 0 && main.pumped < 16 { true -> blocks? pump_next(main, window), _ -> blocks? liveness(main, window) }
     }
-    machine pump_next(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine pump_next(main: @mutable Main, window: |macos_gui|::Window)
+    requires main.pumped < 16
+    blocks? terminates? {
         main.pumped = main.pumped + 1;
         transition { _ -> blocks? pump_loop(main, window) }
     }
@@ -244,7 +246,9 @@ blocks? terminates? {
         main.px = main.px + 96;
         transition main.i >= 0 && main.i < 4096 { true -> blocks? fill_put(main, window), _ -> bad(main, window) }
     }
-    machine fill_put(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine fill_put(main: @mutable Main, window: |macos_gui|::Window)
+    requires main.i < 4096
+    blocks? terminates? {
         main.pixels[main.i] = main.px;
         main.i = main.i + 1;
         transition { _ -> blocks? fill_loop(main, window) }
@@ -264,7 +268,9 @@ blocks? terminates? {
         // re-guard so the increment's edge carries the frame bound (keystone).
         transition main.frame < 16384 { true -> blocks? advance(main, window), _ -> blocks? wrap_frame(main, window) }
     }
-    machine advance(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine advance(main: @mutable Main, window: |macos_gui|::Window)
+    requires main.frame < 16384
+    blocks? terminates? {
         main.frame = main.frame + 1;
         transition { _ -> blocks? frame_loop(main, window) }
     }

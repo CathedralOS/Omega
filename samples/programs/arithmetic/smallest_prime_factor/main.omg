@@ -70,7 +70,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine advance(main: @mutable Main) terminates? blocks? {
+    machine advance(main: @mutable Main)
+    requires main.trial.d < 200
+    terminates? blocks? {
         main.trial.d = main.trial.d + 1;
         transition {
             _ -> blocks? probe(main)
