@@ -849,17 +849,32 @@ impl<'t> Program<'t> {
                 Unserved::Contract("uninterpreted mathematical premise theory"),
             ));
         };
-        let declared = self.predicate_result(definition);
-        if let (Some(actual), Some(expected)) = (self.application_result_sort(expression), declared)
-            && actual != expected
-        {
-            return Err(crate::reject(
+        let sort = self.predicate_result(definition).ok_or_else(|| {
+            refuse_at(
                 id,
-                crate::SourceOrigin::of(self.typed.expression_table.source_span(expression)),
-                format!("mathematical definition body has sort {actual:?}, declared {expected:?}"),
-            ));
+                Unserved::Contract("mathematical body without a predicate result"),
+            )
+        })?;
+        self.predicate_expression(id, scope, expression, sort)
+    }
+
+    pub(in crate::read) fn predicate_expression(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
+        expected: FixedCoreDeclaration,
+    ) -> Checked<MathematicalPredicateBody> {
+        let table = &self.typed.expression_table;
+        let callee = match table.expression(expression) {
+            ExpressionNode::Call(call) => Some(call.target_symbol),
+            ExpressionNode::Name(name) if name.static_application.is_valid() => Some(name.symbol),
+            _ => None,
+        };
+        if let Some(actual) = callee.and_then(|symbol| self.application_result_sort(symbol)) {
+            self.check_predicate_sort(id, expression, actual, expected)?;
         }
-        if declared != Some(FixedCoreDeclaration::Type) {
+        if expected == FixedCoreDeclaration::Strict {
             return self
                 .clause(id, scope, expression)
                 .map(MathematicalPredicateBody::Proposition);
@@ -964,15 +979,7 @@ impl<'t> Program<'t> {
 
     /// Contracts may state either sort as a proposition. Read the result of
     /// an application from its declaration before expansion erases that sort.
-    fn application_result_sort(
-        &self,
-        expression: ExpressionHandle,
-    ) -> Option<FixedCoreDeclaration> {
-        let callee = match self.typed.expression_table.expression(expression) {
-            ExpressionNode::Call(call) => call.target_symbol,
-            ExpressionNode::Name(name) if name.static_application.is_valid() => name.symbol,
-            _ => return None,
-        };
+    fn application_result_sort(&self, callee: SymbolHandle) -> Option<FixedCoreDeclaration> {
         match self.typed.symbols.fixed_core_declaration_for_symbol(callee) {
             Some(FixedCoreDeclaration::Identity | FixedCoreDeclaration::Box) => {
                 Some(FixedCoreDeclaration::Type)
@@ -980,6 +987,23 @@ impl<'t> Program<'t> {
             Some(FixedCoreDeclaration::Squash) => Some(FixedCoreDeclaration::Strict),
             _ => self.mathematical_definition_sort(callee),
         }
+    }
+
+    pub(in crate::read) fn check_predicate_sort(
+        &self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        actual: FixedCoreDeclaration,
+        expected: FixedCoreDeclaration,
+    ) -> Checked<()> {
+        if actual == expected {
+            return Ok(());
+        }
+        Err(crate::reject(
+            id,
+            crate::SourceOrigin::of(self.typed.expression_table.source_span(expression)),
+            format!("mathematical expression has sort {actual:?}, expected {expected:?}"),
+        ))
     }
 
     pub(in crate::read) fn mathematical_definition_sort(

@@ -1479,6 +1479,9 @@ let squashed(a: bool, b: bool): |proof|::Strict<0> = |proof|::Squash::<equal(a, 
         ("Strict", "|proof|::Box::<squashed(a, b)>"),
         ("Type", "|proof|::Squash::<equal(a, b)>"),
         ("Type", "squashed(a, b)"),
+        ("Type", "|proof|::Box::<equal(a, b)>"),
+        ("Strict", "|proof|::Squash::<squashed(a, b)>"),
+        ("Type", "|proof|::Box::<|proof|::Box::<squashed(a, b)>>"),
     ] {
         refused_before_checking(
             &format!("{definitions}let wrong(a: bool, b: bool): |proof|::{sort}<0> = {body};"),
