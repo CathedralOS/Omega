@@ -1,7 +1,10 @@
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from byte_observation import SCALAR_ARGUMENT_LIMIT, byte_call_outcome
+from byte_observation import SCALAR_ARGUMENT_LIMIT, byte_call_outcome, check_flipped_witness
 
 
 class ByteCallRejectionTests(unittest.TestCase):
@@ -44,3 +47,35 @@ class ByteCallRejectionTests(unittest.TestCase):
             with self.subTest(stderr=stderr, stdout=stdout, reason=expected_reason):
                 result = subprocess.CompletedProcess([], 1, stdout=stdout, stderr=stderr)
                 self.assertEqual(byte_call_outcome(result, expected_reason, 165), expected)
+
+class ByteWitnessTrapTests(unittest.TestCase):
+    def test_requires_a_fresh_trap_record_and_an_omega_execution_fault(self):
+        trap = "psi\tcrash\tTrap\n"
+        fault = "error: run build.omg: psi interpreter faulted"
+        for rust_exit, record, omega_exit, diagnostic, passes in [
+            (0, trap, 1, fault, True),
+            (200, None, 1, fault, False),
+            (0, None, 1, fault, False),
+            (0, "psi\treturn\n", 1, fault, False),
+            (0, "psi\tcrash\tAbort\n", 1, fault, False),
+            (0, trap, 0, fault, False),
+            (0, trap, 1, "error: run build.omg: psi work budget exhausted", False),
+            (0, trap, 1, fault + "\nerror: compiler defect: invalid term", False),
+        ]:
+            with self.subTest(record=record, rust=rust_exit, omega=omega_exit, diagnostic=diagnostic):
+                def execute(args, **kwargs):
+                    if args[0] == "rust":
+                        outputs = Path(args[args.index("--outputs") + 1])
+                        self.assertFalse(outputs.exists())
+                        if record is not None:
+                            outputs.mkdir()
+                            (outputs / "termination.tsv").write_text(record)
+                        return subprocess.CompletedProcess(args, rust_exit, "", "")
+                    return subprocess.CompletedProcess(args, omega_exit, "", diagnostic)
+
+                with tempfile.TemporaryDirectory() as tmp, patch("byte_observation.subprocess.run", execute):
+                    if passes:
+                        check_flipped_witness("rust", "omega", Path(tmp))
+                    else:
+                        with self.assertRaises(AssertionError):
+                            check_flipped_witness("rust", "omega", Path(tmp))
