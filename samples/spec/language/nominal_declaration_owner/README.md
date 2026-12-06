@@ -13,6 +13,10 @@ Each reject twin changes only the Token import to the equal-shaped declaration
 in `copied`; `read` stays selected from `library`.
 
 The local pair is maintained here. The other eight rows link to archived sources.
+For a replay with current language syntax, change `let mutable shared_dependency:`
+to `mutable shared_dependency:` in the archived project's `build.omg`. All nine
+pairs use the old declaration on line 6. Their `main.omg` files exercise the
+nominal type check.
 
 | Place | Positive | Reject twin |
 | --- | --- | --- |
