@@ -384,7 +384,19 @@ impl Program<'_> {
             ));
         }
 
-        if applied {
+        // A declaration can write just its type parameter at this occurrence.
+        // Its supplied type may have nested arguments written elsewhere.
+        let supplied_for_binder = specialized_type.as_ref().is_some_and(|(authored, bindings)| {
+            matches!(typed.type_reference_table.type_reference(*authored),
+                TypeReferenceNode::Named { symbol, .. } if bindings.iter().any(|binding| binding.parameter == *symbol))
+        });
+        if applied && supplied_for_binder {
+            if written_type.is_some() || !nested_types.is_empty() {
+                return Err(unavailable(
+                    "Identity has an extra selection for a substituted type parameter",
+                ));
+            }
+        } else if applied {
             let head = written_type
                 .ok_or_else(|| unavailable("Identity lost its applied type selection"))?;
             let (written, bindings) = specialized_type
