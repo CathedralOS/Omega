@@ -59,7 +59,7 @@ machine retain_parameters(proofs: @mutable DeclarationProofs, source: @[u8], pro
             let p: |arena|::Param = program.params[i];
             let name: u32 = retain(proofs, source, p.name_start, p.name_len);
             let ty: u32 = retain(proofs, source, p.type_start, p.type_len);
-            transition name < INVALID && ty < INVALID && p.name_len <= 262144 && p.type_len <= 262144 {
+            match name < INVALID && ty < INVALID && p.name_len <= 262144 && p.type_len <= 262144 {
                 true -> {
                     proofs.parameters[out] = |kernel|::MathParameter { name_start: name, name_len: p.name_len as u32,
                         type_start: ty, type_len: p.type_len as u32 };
@@ -107,11 +107,11 @@ machine retain_quotients(proofs: @mutable DeclarationProofs, source: @[u8], prog
         i > program.quotients.count -> true,
         i < 16 && out < 64 -> {
             let did: u64 = program.quotients.decl_id[i] as u64;
-            transition did > 0 && did < 512 {
+            match did > 0 && did < 512 {
                 true -> {
                     let d: |arena|::Decl = program.decls[did];
                     let name: u32 = retain(proofs, source, d.name_start, d.name_len);
-                    transition name < INVALID && d.name_len <= 262144 {
+                    match name < INVALID && d.name_len <= 262144 {
                         true -> {
                             proofs.declarations[out] = |kernel|::math_decl_quotient(name, d.name_len as u32, program.quotients.flags[i], 0, 0);
                             proofs.count = out + 1;
@@ -132,11 +132,11 @@ machine remember_alias(proofs: @mutable DeclarationProofs, name: @[u8], file: u6
             let size: u64 = row.name_len as u64;
             let found: bool = row.file_id == file && start <= 262144 && size <= 262144 - start
                 && bytes_equal(@proofs.source[start..start + size], name);
-            transition found { true -> true, false -> remember_alias(proofs, name, file, i + 1) }
+            match found { true -> true, false -> remember_alias(proofs, name, file, i + 1) }
         },
         i == proofs.alias_count && i < 128 && name.length <= 262144 -> {
             let start: u32 = retain(proofs, name, 0, name.length);
-            transition start < INVALID {
+            match start < INVALID {
                 true -> {
                     proofs.aliases[i] = |kernel|::FoundationAlias { file_id: file, name_start: start, name_len: name.length as u32 };
                     proofs.alias_count = i + 1;
@@ -162,7 +162,7 @@ machine retain_imports(proofs: @mutable DeclarationProofs, source: @[u8], progra
             let file: u64 = match owner > 0 { true -> owner, false -> program.imports[i].file_id };
             let ok: bool = !foundation || (size > 0 && start <= source.length && size <= source.length - start
                 && remember_alias(proofs, @source[start..start + size], file, 0));
-            transition ok { true -> retain_imports(proofs, source, program, owner, i + 1), false -> false }
+            match ok { true -> retain_imports(proofs, source, program, owner, i + 1), false -> false }
         }, _ -> false
     }
 }
