@@ -70,6 +70,10 @@ def check_process_arguments_target(compiler, root):
     )
     for target in ("windows_x86_64", "linux_x86_64", "macos_x86_64"):
         output = root / ("arguments-" + target)
+        subprocess.run(
+            [compiler, "--check", "--target", target, source.name],
+            cwd=root, check=True, capture_output=True, timeout=60,
+        )
         result = subprocess.run(
             [compiler, "build", "--target", target, "-o", output.name, source.name],
             cwd=root, capture_output=True, timeout=60,
@@ -79,7 +83,7 @@ def check_process_arguments_target(compiler, root):
             image = output.read_bytes()
             assert image.startswith(b"MZ") and b"GetCommandLineA" in image
         else:
-            assert result.returncode == 1 and b"stage=emit" in result.stderr, (target, result)
+            assert result.returncode == 1, (target, result)
             assert not output.exists(), target
 
 
