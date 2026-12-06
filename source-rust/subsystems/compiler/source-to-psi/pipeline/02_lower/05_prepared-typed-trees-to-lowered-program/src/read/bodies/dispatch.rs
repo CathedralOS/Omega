@@ -1015,7 +1015,8 @@ mod tests {
             .expect_err("float match remains honestly Unsupported");
         assert_eq!(float_refusal.reason, RefusalReason::Unsupported);
 
-        // Unsupported: non-literal scalar pattern with matching carrier.
+        // Positive: non-literal scalar value pattern with matching unqualified carrier
+        // lowers cleanly (supports qualified constants and negated literals; #9729).
         let non_lit = program
             .match_expression(
                 id,
@@ -1025,8 +1026,49 @@ mod tests {
                 None,
                 source,
             )
-            .expect_err("non-literal scalar pattern remains honestly Unsupported");
-        assert_eq!(non_lit.reason, RefusalReason::Unsupported);
+            .expect("matching-carrier unqualified scalar value pattern must lower");
+        assert!(matches!(
+            non_lit.kind,
+            ExpressionKind::Match { ref arms, .. }
+                if matches!(arms.as_slice(), [(crate::body::Selector::Value(_), _)])
+        ));
+
+        // Violation: domain-qualified scalar value pattern rejects.
+        let qualified_domain = crate::body::DomainInstance {
+            declaration: subject_sym,
+            identity: semantic_vocabulary::SemanticDomainId(1),
+        };
+        let qualified_u32 = u32_ty
+            .qualified(crate::body::Qualification {
+                policy: None,
+                domains: crate::body::DomainSet::EMPTY
+                    .with(qualified_domain)
+                    .expect("single domain fits"),
+            })
+            .expect("scalar carries domains");
+        let qualified_pat_slots = [
+            u32_slots[0].clone(),
+            Slot {
+                symbol: other_sym,
+                value_type: qualified_u32,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+        ];
+        let bad_qualified_pat = program
+            .match_expression(
+                id,
+                &qualified_pat_slots,
+                non_literal_handle,
+                &non_literal_match,
+                None,
+                source,
+            )
+            .expect_err("domain-qualified scalar pattern must reject as Violation");
+        assert_eq!(bad_qualified_pat.reason, RefusalReason::Violation);
 
         // Unsupported: match returning a rigid type parameter.
         let rigid_result_slots = [
