@@ -61,43 +61,51 @@ ensures result >= 0 && result <= 4 {
         true -> (1),
         _ -> boundaries(room, column, row, key)
     }
-    machine boundaries(room: @Room<Rooms>, column: i32, row: i32, key: bool) -> i32 {
+    machine boundaries(room: @Room<Rooms>, column: i32, row: i32, key: bool) -> i32
+    ensures result >= 0 && result <= 4 {
         transition row == 0 && column >= |configuration|::DOOR_COLUMN_START && column <= |configuration|::DOOR_COLUMN_END {
             true -> doorway(room.exits[0], key),
             _ -> south(room, column, row, key)
         }
     }
-    machine south(room: @Room<Rooms>, column: i32, row: i32, key: bool) -> i32 {
+    machine south(room: @Room<Rooms>, column: i32, row: i32, key: bool) -> i32
+    ensures result >= 0 && result <= 4 {
         transition row == |configuration|::ROOM_LAST_ROW && column >= |configuration|::DOOR_COLUMN_START && column <= |configuration|::DOOR_COLUMN_END {
             true -> doorway(room.exits[2], key),
             _ -> sides(room, column, row, key)
         }
     }
-    machine sides(room: @Room<Rooms>, column: i32, row: i32, key: bool) -> i32 {
+    machine sides(room: @Room<Rooms>, column: i32, row: i32, key: bool) -> i32
+    ensures result >= 0 && result <= 4 {
         transition column == 0 && row >= |configuration|::DOOR_ROW_START && row <= |configuration|::DOOR_ROW_END {
             true -> doorway(room.exits[3], key),
             _ -> east(room, column, row, key)
         }
     }
-    machine east(room: @Room<Rooms>, column: i32, row: i32, key: bool) -> i32 {
+    machine east(room: @Room<Rooms>, column: i32, row: i32, key: bool) -> i32
+    ensures result >= 0 && result <= 4 {
         transition column == |configuration|::ROOM_LAST_COLUMN && row >= |configuration|::DOOR_ROW_START && row <= |configuration|::DOOR_ROW_END {
             true -> doorway(room.exits[1], key),
             _ -> interior(room, column, row)
         }
     }
-    machine doorway(exit: Exit<Rooms>, key: bool) -> i32 {
+    machine doorway(exit: Exit<Rooms>, key: bool) -> i32
+    ensures result >= 0 && result <= 4 {
         transition exit.open { true -> lock(exit.needs_key, key), _ -> (1) }
     }
-    machine lock(locked: bool, key: bool) -> i32 {
+    machine lock(locked: bool, key: bool) -> i32
+    ensures result >= 0 && result <= 4 {
         transition locked && !key { true -> (4), _ -> (3) }
     }
-    machine interior(room: @Room<Rooms>, column: i32, row: i32) -> i32 {
+    machine interior(room: @Room<Rooms>, column: i32, row: i32) -> i32
+    ensures result >= 0 && result <= 4 {
         transition column == 0 || column == |configuration|::ROOM_LAST_COLUMN || row == 0 || row == |configuration|::ROOM_LAST_ROW {
             true -> (1),
             _ -> layout(room.layout, column, row)
         }
     }
-    machine layout(layout: Layout, column: i32, row: i32) -> i32 {
+    machine layout(layout: Layout, column: i32, row: i32) -> i32
+    ensures result >= 0 && result <= 4 {
         transition layout {
             Layout::Pillars -> pillars(column, row),
             Layout::Channel -> channel(column, row),
@@ -106,19 +114,24 @@ ensures result >= 0 && result <= 4 {
             Layout::Forge -> forge(column, row)
         }
     }
-    machine pillars(column: i32, row: i32) -> i32 {
+    machine pillars(column: i32, row: i32) -> i32
+    ensures result >= 0 && result <= 4 {
         transition (column == 4 || column == 11) && (row == 3 || row == 6) { true -> (1), _ -> (0) }
     }
-    machine channel(column: i32, row: i32) -> i32 {
+    machine channel(column: i32, row: i32) -> i32
+    ensures result >= 0 && result <= 4 {
         transition (column == 7 || column == 8) && row >= 2 && row <= 7 && row != 4 && row != 5 { true -> (2), _ -> (0) }
     }
-    machine archive(column: i32, row: i32) -> i32 {
+    machine archive(column: i32, row: i32) -> i32
+    ensures result >= 0 && result <= 4 {
         transition (column == 4 || column == 11) && row >= 3 && row <= 6 { true -> (1), _ -> (0) }
     }
-    machine pools(column: i32, row: i32) -> i32 {
+    machine pools(column: i32, row: i32) -> i32
+    ensures result >= 0 && result <= 4 {
         transition ((column >= 3 && column <= 5) || (column >= 10 && column <= 12)) && row >= 3 && row <= 6 { true -> (2), _ -> (0) }
     }
-    machine forge(column: i32, row: i32) -> i32 {
+    machine forge(column: i32, row: i32) -> i32
+    ensures result >= 0 && result <= 4 {
         transition (column == 5 || column == 10) && (row == 3 || row == 6) { true -> (1), _ -> (0) }
     }
 }
