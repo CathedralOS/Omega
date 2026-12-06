@@ -766,8 +766,12 @@ impl Program<'_> {
         known: Region,
         actual: Region,
     ) -> Option<crate::Refusal> {
+        // A reborrow can be shortened, but cannot outlive the input that backs it.
+        // Keep the required side exact: two upper bounds alone can overlap.
+        let required = self.resolved(known);
+        let supplied = self.resolved(actual);
         let (Region::Parameter(known), Region::Parameter(actual)) =
-            (self.resolved(known), self.resolved(actual))
+            (required, self.named_ceiling(supplied))
         else {
             return None;
         };
@@ -780,9 +784,17 @@ impl Program<'_> {
         };
         let callee = self.typed.symbols.display_path(formal.declaration, "::");
         let detail = match (name(formal), name(known), name(actual)) {
-            (Some(formal), Some(known), Some(actual)) if known != actual => format!(
-                "this call needs `{callee}`'s lifetime `'{formal}` to be both `'{known}` and `'{actual}`, which are distinct lifetimes"
-            ),
+            (Some(formal), Some(known), Some(actual)) if known != actual => {
+                if matches!(supplied, Region::Variable(_)) {
+                    format!(
+                        "this call needs `{callee}`'s lifetime `'{formal}` to last for `'{known}`. The supplied borrow is bounded by `'{actual}`, and these are distinct lifetimes"
+                    )
+                } else {
+                    format!(
+                        "this call needs `{callee}`'s lifetime `'{formal}` to be both `'{known}` and `'{actual}`, which are distinct lifetimes"
+                    )
+                }
+            }
             _ => format!("this call to `{callee}` requires two distinct input lifetimes to agree"),
         };
         Some(crate::reject(id, at, detail))
