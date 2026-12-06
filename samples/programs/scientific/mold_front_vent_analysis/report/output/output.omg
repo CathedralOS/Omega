@@ -35,7 +35,9 @@ machine map(cavity: @|fill|::Cavity, phase: bool) reaches |process_authority|::S
             _ -> done()
         }
     }
-    machine symbol(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine symbol(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping)
+    requires (index as - |numeric_policy|::Wrapping) >= 0 && (index as - |numeric_policy|::Wrapping) < 16
+    terminates? {
         transition {
             ((cavity.walls & bit) != 0) -> character(cavity, phase, index, bit, 35),
             phase -> phase_cell(cavity, phase, index, bit),
@@ -60,7 +62,9 @@ machine map(cavity: @|fill|::Cavity, phase: bool) reaches |process_authority|::S
         |console|::Console::write_byte(value);
         transition { _ -> separator(cavity, phase, index, bit) }
     }
-    machine arrival(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine arrival(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping)
+    requires (index as - |numeric_policy|::Wrapping) >= 0 && (index as - |numeric_policy|::Wrapping) < 16
+    terminates? {
         decimal(cavity.arrival[index as - |numeric_policy|::Wrapping], 10 as + |numeric_policy|::Wrapping);
         transition { _ -> separator(cavity, phase, index, bit) }
     }
