@@ -543,6 +543,42 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
 // ------------------------------------------------------------------------
 
 #[test]
+fn equality_composition_keeps_both_directions_free_of_rule_assumptions() {
+    let carrier = u8_ty();
+    let context = ctx_int(&[0, 1, 2], carrier);
+    let (x, y, z) = (val(0, carrier), val(1, carrier), val(2, carrier));
+    for (start, middle) in [(&x, &y), (&y, &x)] {
+        let first = eq(start.clone(), middle.clone());
+        let second = eq(middle.clone(), start.clone());
+        let assumptions = [first.clone(), second.clone()];
+        let rule = ProofRule::EqualityTransitivity {
+            left_equals_middle: Box::new(assume(0, first)),
+            middle_equals_right: Box::new(assume(1, second)),
+        };
+        let goal = eq(start.clone(), start.clone());
+        let checked = verify_and_forge(
+            &context,
+            &goal,
+            &assumptions,
+            &[],
+            &node(goal.clone(), rule.clone()),
+        );
+        assert!(matches!(
+            checked.arena.get(checked.certificate.term),
+            Term::IdElim { .. }
+        ));
+        assert_eq!(
+            certificate_assumption_closure(&checked.arena, &checked.certificate).len(),
+            2,
+            "only the two input values belong in the assumption closure"
+        );
+
+        let wrong = eq(start.clone(), z.clone());
+        expect_err(&context, &wrong, &assumptions, &[], &node(wrong.clone(), rule));
+    }
+}
+
+#[test]
 fn binary_carry_signed_zero_closures_and_large_opaque_values() {
     let i8 = i8_ty();
     for (lo, hi) in [(0i128, 1i128), (2, 3), (7, 8), (-2, -1), (-1, 0)] {
@@ -2371,6 +2407,8 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
         (("a", "b"), ("b", "c"), ("a", "c")),
         (("a", "c"), ("b", "c"), ("a", "b")),
         (("b", "c"), ("a", "b"), ("a", "c")),
+        (("a", "b"), ("a", "b"), ("a", "a")),
+        (("a", "b"), ("a", "b"), ("b", "b")),
     ] {
         let (p1, p2, g) = (cons(a.0, a.1), cons(b.0, b.1), cons(c.0, c.1));
         let pr = node(
