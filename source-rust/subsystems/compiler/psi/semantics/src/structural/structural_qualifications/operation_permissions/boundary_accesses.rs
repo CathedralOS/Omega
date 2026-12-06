@@ -115,6 +115,17 @@ impl Permissions<'_> {
         }
         let header = self.module.boundary_machine(*boundary)?;
         let declaration = header.declaration.as_ref()?;
+        // A fixed filesystem service may change the host filesystem. The typed
+        // call-scoped operands still bound which caller storage crosses the
+        // interface. Keep arbitrary services and installation-dependent reach
+        // opaque, including raw memory and foreign execution authority.
+        let filesystem_reach = |services: &[semantic_vocabulary::ServiceId]| {
+            services.iter().all(|id| self.module.core_filesystem_service(*id).is_ok())
+        };
+        let filesystem = !header.published_service_ceiling.is_empty()
+            && filesystem_reach(&header.published_service_ceiling)
+            && filesystem_reach(&header.fixed_service_reach)
+            && !header.service_reach_is_installation_bound;
         let closed_envelope = |may_wait| {
             self.module
                 .execution
@@ -122,14 +133,14 @@ impl Permissions<'_> {
                 .boundary_envelope(header.id)
                 .is_some_and(|ceiling| {
                     ceiling.invocations.is_empty()
-                        && ceiling.service_reach.is_empty()
+                        && (ceiling.service_reach.is_empty() || (filesystem && filesystem_reach(&ceiling.service_reach)))
                         && !ceiling.suspends
                         && (may_wait || !ceiling.blocks)
                 })
         };
         if declaration.execution != terminal_psi::CheckedBoundaryExecution::Provider
             || (declaration.source.published_may_block
-                && (!structural_arguments.is_empty() || !closed_envelope(true)))
+                && !closed_envelope(true))
             || declaration.source.published_may_suspend
             || header.attachment.is_some()
             || arguments.len() != header.scalar_parameters.len()
@@ -139,12 +150,14 @@ impl Permissions<'_> {
                 matches!(declared, semantic_vocabulary::ScalarType::Integer(integer) if !integer.is_address())
                     && scalar_type(*actual) == Some(*declared)
             })
-            || !header.published_service_ceiling.is_empty()
-            || !header.fixed_service_reach.is_empty()
+            || (!filesystem && (!header.published_service_ceiling.is_empty() || !header.fixed_service_reach.is_empty()))
+            || (filesystem && (!closed_envelope(true) || matches!(&header.result,
+                terminal_psi::BoundaryMachineResult::Scalar(v) if !matches!(v.scalar_type,
+                    semantic_vocabulary::ScalarType::Integer(integer) if !integer.is_address()))))
             || header.service_reach_is_installation_bound
             || !header.published_synchronous_entries.is_empty()
             || !header.content_guarantees.is_empty()
-            || !header.requires.is_empty()
+            || header.requires.iter().any(|requirement| has_operation_rules(self.module, requirement.domain))
             || !header.membership_requires.is_empty()
             || !header.scalar_domain_requirements.is_empty()
             || !header.reference_outputs.is_empty()
@@ -152,7 +165,7 @@ impl Permissions<'_> {
             || !header.program_local_root_introductions.is_empty()
             || matches!(&header.result, terminal_psi::BoundaryMachineResult::Structural(result)
                 if !result.qualifications.is_empty() || !result.projected_qualifications.is_empty()
-                    || !closed_envelope(false) || type_has_governed_scalar(self.module, result.structural_type) || !inline_data(self.module, result.structural_type))
+                    || !closed_envelope(true) || type_has_governed_scalar(self.module, result.structural_type) || !inline_data(self.module, result.structural_type))
             || header.structural_parameters.len() != structural_arguments.len()
             || structural_arguments.len() != call.argument_contents.len()
         {
@@ -166,8 +179,10 @@ impl Permissions<'_> {
             .zip(&call.argument_contents)
         {
             if formal.access != actual.access
-                || !formal.is_unqualified_root()
-                || !formal.additional_input_qualifications.is_empty()
+                || !matches!(formal.multiplicity, terminal_psi::nonlinear_multiplicity_pair_pattern!())
+                || formal.qualifications.iter().copied()
+                    .chain(formal.projected_qualifications.iter().chain(&formal.additional_input_qualifications).map(|row| row.domain))
+                    .any(|domain| has_operation_rules(self.module, domain))
                 || type_has_governed_scalar(self.module, formal.structural_type)
             {
                 return None;
@@ -190,7 +205,7 @@ impl Permissions<'_> {
                     ) != crate::SharedMutation::None,
                     Some(ByteSequenceAccess::Bytes),
                 ),
-                _ if inline_data(self.module, formal.structural_type) && closed_envelope(false) => (
+                _ if inline_data(self.module, formal.structural_type) && closed_envelope(true) => (
                     crate::shared_mutation(
                         self.module.types.structural_types.iter(),
                         formal.structural_type,
@@ -234,8 +249,10 @@ pub(super) fn routed_provider_bodies(
                 .iter()
                 .filter_map(|domain| domain.access_policy.as_ref()),
         )
-        .flat_map(|policy| policy.readers.iter().chain(&policy.writers))
-        .flat_map(|(_, callers)| callers)
+        .filter(|policy| policy.has_operation_rules())
+        .flat_map(|policy| policy.readers.iter().chain(&policy.writers)
+            .flat_map(|(_, callers)| callers)
+            .chain(policy.issuance.iter().flatten()))
         .filter_map(|(_, route)| match route {
             StructuralEstablishmentRoute::BoundaryRequirement {
                 declaration,

@@ -174,6 +174,43 @@ pub(crate) fn prepare_witness<'source>(
         parallel_machines,
         scope,
     )?;
+    // A callee summary describes its operational envelope and write ceiling.
+    // Checking which caller may access a governed path also needs the actual
+    // reads and writes in its callees. Only rebuild witnesses that used a
+    // summary and discovered such a policy in their own lowered declarations.
+    if let Some(summaries) = summaries {
+        let form = &prepared.program;
+        let types = &form.module.types;
+        let has_access_rules = types
+            .structural_domains
+            .iter()
+            .filter_map(|domain| domain.access_policy.as_ref())
+            .chain(
+                types
+                    .scalar_qualifications
+                    .domains
+                    .iter()
+                    .filter_map(|domain| domain.access_policy.as_ref()),
+            )
+            .any(|policy| policy.has_operation_rules());
+        if has_access_rules
+            && form.requirements.iter().any(|id| {
+                form.machines
+                    .get(*id)
+                    .is_some_and(|symbol| summaries.get(*symbol).is_some())
+            })
+        {
+            return prepare_witness(
+                typed,
+                declaring_trait,
+                requirement,
+                arguments,
+                implementation,
+                expected,
+                WitnessInputs { callee_summaries: None, ..inputs },
+            );
+        }
+    }
     if let Some((req_template, callable_text)) =
         boundary_requirement_callable.filter(|(_, text)| !text.is_empty())
     {
