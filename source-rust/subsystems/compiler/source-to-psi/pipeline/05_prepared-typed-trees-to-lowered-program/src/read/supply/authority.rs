@@ -252,7 +252,7 @@ impl Program<'_> {
                     "`..` cannot supply the field `{field}`: its value holds {held}; write the field's value"
                 ),
             ),
-            None => refuse_at(id, Unserved::Statement(reason)),
+            None => crate::reject(id, source, reason),
         })
     }
 
@@ -280,9 +280,11 @@ impl Program<'_> {
                     // Field predicates belong to the enclosing data type's
                     // invariants; a standalone zeroed scalar has no such owner.
                     if !contained && has_predicates(self.domain_theory(id, domain)?) {
-                        return unserved(
+                        return Err(crate::reject(
+                            id,
+                            source,
                             "zero-established value in a domain that must be established",
-                        );
+                        ));
                     }
                     self.issue(id, domain, source)?;
                 } else {
@@ -464,4 +466,81 @@ impl Program<'_> {
 pub(crate) fn has_predicates(definition: &crate::source_state::domain::DomainDefinition) -> bool {
     definition.predicate_presence != language_core::DomainPredicatePresence::Absent
         || !definition.facts.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::RecordType;
+    use crate::read::places::RecordSource;
+    use crate::source_state::TypedTrees;
+    use terminal_check_tables::RefusalReason::Violation;
+
+    #[test]
+    fn zero_established_classifies_unzeroable_types_as_violation() {
+        let typed = TypedTrees::default();
+        let id = MachineId::new(1).expect("1 is nonzero");
+        let source = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let mut program = Program::new(&typed, false);
+
+        let empty = program.push_record_row(
+            RecordType {
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "Empty".into(),
+                shape: StorageShape::Record(Vec::new()),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            RecordSource::default(),
+        );
+        assert!(
+            program
+                .zero_established(id, ValueType::record(empty), None, source)
+                .is_ok()
+        );
+
+        for shape in [
+            StorageShape::Opaque,
+            StorageShape::Reference {
+                referent: empty,
+                access: terminal_psi::StructuralAccess::SharedBorrow,
+            },
+            StorageShape::ElementView {
+                element: empty,
+                qualification: Qualification::NONE,
+                access: Some(terminal_psi::StructuralAccess::MutableBorrow),
+            },
+        ] {
+            let row = program.push_record_row(
+                RecordType {
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    cleanup: None,
+                    identity: "Unzeroable".into(),
+                    shape,
+                    requires: Vec::new(),
+                    authored_layout: None,
+                    has_erased_lifetimes: false,
+                    erased: Vec::new(),
+                },
+                RecordSource::default(),
+            );
+            assert_eq!(
+                program
+                    .zero_established(id, ValueType::record(row), None, source)
+                    .unwrap_err()
+                    .reason,
+                Violation
+            );
+            assert_eq!(
+                program
+                    .zero_established(id, ValueType::record(row), Some("field"), source)
+                    .unwrap_err()
+                    .reason,
+                Violation
+            );
+        }
+    }
 }

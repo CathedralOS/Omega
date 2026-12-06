@@ -270,9 +270,9 @@ impl<'t> Program<'t> {
             },
         )
         .ok_or_else(|| {
-            refuse_at(
+            foreign(
                 caller,
-                Unserved::Declaration("boundary service needs its complete applied declaration"),
+                "boundary service needs its complete applied declaration",
             )
         })?;
         self.service(caller, scope)
@@ -537,11 +537,9 @@ impl<'t> Program<'t> {
             self.typed.symbols.source_files(),
         )
         .map_err(|_| {
-            refuse_at(
+            foreign(
                 caller,
-                Unserved::Declaration(
-                    "an awaited requirement has a toolchain source with no exact identity",
-                ),
+                "an awaited requirement has a toolchain source with no exact identity",
             )
         })?;
         let mut identities = std::mem::take(&mut module.identities).into_builder();
