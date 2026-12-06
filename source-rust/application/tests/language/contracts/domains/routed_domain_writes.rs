@@ -546,3 +546,108 @@ public WindowsProvider satisfies Fs {{
         }
     }
 }
+
+#[test]
+fn witness_without_closed_callers_prunes_unreachable_folded_private_helpers() {
+    let build = r#"use main.omg as app;
+use {omega}/language/core/external_binding.omg as native;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "cursor_lib" };
+    Build::select_provider::<|app|::Fs, |app|::PosixProvider>(builder, linux_x86_64);
+    Build::select_provider::<|app|::Fs, |app|::WindowsProvider>(builder, windows_x86_64);
+    Build::export_native::<|app|::ping>(builder, linux_x86_64, |native|::ForeignExport::ElfVersioned {
+        symbol: "ping", version: "", section: ""
+    });
+}"#;
+    for (label, helper_vis, extra_write, ordinary_caller, allowed) in [
+        ("private-helper", "", "", "", true),
+        ("public-helper", "public ", "", "", false),
+        (
+            "ordinary-caller",
+            "",
+            "",
+            "public machine ordinary(directory: @mutable ReadDir) -> u64 terminates? { helper_read(directory) }",
+            false,
+        ),
+        (
+            "forbidden-handle-write",
+            "",
+            "directory.cursor.handle = 0u64;",
+            "",
+            false,
+        ),
+    ] {
+        let source = format!(
+            r#"use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/reflect/reflect.omg as reflect;
+use {{omega}}/language/core/access/access.omg as access;
+
+public data Cursor {{
+    handle: u64;
+    offset: u64;
+}}
+
+public domain Cursor::Open access CursorAccess;
+CursorAccess satisfies |layout|::AccessPolicy {{
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {{
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only {{ routes: [] }}
+        );
+        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(Fs::read_dir_next)]);
+        |access|::allow_writers(@mutable plan, |reflect|::field(Cursor::handle), []);
+        |access|::allow_readers(@mutable plan, |reflect|::field(Cursor::handle),
+            [|reflect|::callable(Fs::read_dir_next)]);
+        plan
+    }}
+}}
+
+public data ReadDir [linear] {{
+    cursor: Cursor in Cursor::Open;
+}}
+
+public boundary trait Fs {{
+    machine read_dir_next(directory: @mutable ReadDir) -> u64 terminates? reaches none;
+}}
+
+{helper_vis}machine helper_read(directory: @mutable ReadDir) -> u64 terminates? reaches none {{
+    next(directory)
+    machine next(directory: @mutable ReadDir) -> u64 terminates? {{
+        child(directory)
+    }}
+    machine child(directory: @mutable ReadDir) -> u64 terminates? {{
+        directory.cursor.offset = directory.cursor.offset +% 1u64;
+        {extra_write}
+        transition directory.cursor.offset == 0u64 {{
+            true -> next(directory),
+            false -> directory.cursor.handle
+        }}
+    }}
+}}
+
+public PosixProvider satisfies Fs {{
+    machine read_dir_next(directory: @mutable ReadDir) -> u64 terminates? {{
+        helper_read(directory)
+    }}
+}}
+
+public WindowsProvider satisfies Fs {{
+    machine read_dir_next(directory: @mutable ReadDir) -> u64 terminates? {{
+        helper_read(directory)
+    }}
+}}
+
+public machine ping() -> u64 {{ 0u64 }}
+{ordinary_caller}
+"#
+        );
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &source), ("build.omg", build)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{label}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{label}: {report}");
+        }
+    }
+}

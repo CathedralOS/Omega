@@ -1961,11 +1961,12 @@ pub(super) fn validate(
         permissions.incoming.retain(|(callee, caller, ..)| {
             live.binary_search(callee).is_err() || live.binary_search(caller).is_ok()
         });
-    } else if module.entry.is_none() && !permissions.private_helpers.is_empty() {
+    } else if !permissions.private_helpers.is_empty() {
         // A private helper folded into an enclosing SCC can leave an uncalled
         // body whose stale calls would otherwise look like unauthorized callers
-        // of the SCC entry. Keep only private helpers reachable from a package
-        // entry, provider, callback, or separately callable root.
+        // of the SCC entry (both in package mode and in entry/witness closures
+        // when `closed_callers` returns `None`). Keep only private helpers
+        // reachable from an entry, provider, callback, or separately callable root.
         let mut worklist: Vec<MachineId> = module
             .machines
             .iter()
