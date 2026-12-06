@@ -922,9 +922,10 @@ impl Lowering<'_> {
                 match bound {
                     Some(Bound::Scalar(value)) => Ok(Reached::Value(Value::Scalar(value))),
                     Some(Bound::Home(home)) => self.read_home(home, expression).map(Reached::Value),
-                    Some(Bound::Record(_) | Bound::Observed(_)) => {
-                        Err(self.internal("a record slot has a scalar type"))
-                    }
+                    Some(Bound::Observed(index)) => self
+                        .read_observed_scalar(index, expression)
+                        .map(Reached::Value),
+                    Some(Bound::Record(_)) => Err(self.internal("a record slot has a scalar type")),
                     // The reader rejects runtime reads of erased bindings, so this indicates a malformed body.
                     Some(Bound::Erased(_) | Bound::ErasedFormal(_) | Bound::ErasedRecord(_)) => {
                         Err(self.internal("an erased binding is read as a runtime value"))

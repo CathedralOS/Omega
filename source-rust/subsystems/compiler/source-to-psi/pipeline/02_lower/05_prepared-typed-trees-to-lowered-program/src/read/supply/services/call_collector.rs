@@ -175,7 +175,7 @@ impl<'a> CallCollector<'a> {
             collect_statement(statement, &mut collector);
             // Evaluate the right-hand side against the old binding before replacing it.
             match statement {
-                Statement::Observe { slot, value }
+                Statement::Observe { slot, value, .. }
                 | Statement::Bind { slot, value }
                 | Statement::Store {
                     destination:

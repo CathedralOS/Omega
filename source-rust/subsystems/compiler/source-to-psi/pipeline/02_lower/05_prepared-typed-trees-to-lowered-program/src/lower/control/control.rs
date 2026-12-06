@@ -811,7 +811,7 @@ impl Lowering<'_> {
                 *self.slot_mut(*slot)? = Some(bound);
                 Ok(Reached::Value(()))
             }
-            Statement::Observe { slot, value } => self.observe(*slot, value),
+            Statement::Observe { slot, value, .. } => self.observe(*slot, value),
             Statement::CaptureReference { slot, original } => {
                 let bound = *self.slot_mut(*original)?;
                 if !matches!(

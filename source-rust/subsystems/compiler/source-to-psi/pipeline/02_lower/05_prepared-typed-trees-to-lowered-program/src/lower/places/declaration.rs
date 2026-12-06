@@ -923,8 +923,17 @@ fn statement_homes<'b>(
     homes: &mut impl FnMut(ValueType, Option<&'b String>, Option<usize>),
 ) {
     match statement {
-        Statement::Observe { value, .. }
-        | Statement::Bind { value, .. }
+        Statement::Observe { value, home, .. } => {
+            if let (Some(home), Some(value_type @ ValueType::Scalar(..))) = (home, value.result) {
+                let slot = match value.kind {
+                    ExpressionKind::Slot(slot) => Some(slot),
+                    _ => None,
+                };
+                homes(value_type, Some(home), slot);
+            }
+            expression_homes(value, slots, homes);
+        }
+        Statement::Bind { value, .. }
         | Statement::Decompose { subject: value }
         | Statement::ProveCase { subject: value, .. }
         | Statement::Evaluate {

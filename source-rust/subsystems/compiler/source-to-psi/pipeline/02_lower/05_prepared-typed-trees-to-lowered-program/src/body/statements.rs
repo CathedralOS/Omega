@@ -86,8 +86,14 @@ pub enum Statement {
     /// the statements of a body lie on one spine and a slot has one binding
     /// at each of them.
     Bind { slot: usize, value: Expression },
-    /// Save the address of a borrowed dispatch subject before later operands run.
-    Observe { slot: usize, value: Expression },
+    /// Save the address of a borrowed dispatch subject or captured borrow operand
+    /// before later operands run. When borrowing a plain scalar slot directly,
+    /// `home` carries the scalar's storage identity so lowering allocates a home.
+    Observe {
+        slot: usize,
+        value: Expression,
+        home: Option<String>,
+    },
     /// Capture an existing reference binding without reading or copying its
     /// referent. Both slots retain the same storage and access authority.
     CaptureReference { slot: usize, original: usize },

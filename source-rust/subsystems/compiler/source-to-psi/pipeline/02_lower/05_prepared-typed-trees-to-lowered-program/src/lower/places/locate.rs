@@ -160,11 +160,32 @@ impl<'a> Lowering<'a> {
         slot: usize,
         expression: &Expression,
     ) -> Evaluation<()> {
-        let at = continuing!(self.located(expression));
+        let observed = match expression.result {
+            Some(ValueType::Record(..)) => Observed::Record(continuing!(self.located(expression))),
+            Some(ValueType::Scalar(..)) => {
+                let (root, path, place, _) = continuing!(self.capture_place(expression));
+                Observed::Scalar { root, place, path }
+            }
+            _ => return Err(self.internal("an observed place has no storage carrier")),
+        };
         let index = self.observed.len();
-        self.observed.push(at);
+        self.observed.push(observed);
         *self.slot_mut(slot)? = Some(Bound::Observed(index));
         Ok(Reached::Value(()))
+    }
+
+    pub(in crate::lower) fn read_observed_scalar(
+        &mut self,
+        index: usize,
+        expression: &Expression,
+    ) -> Checked<Value> {
+        match &self.observed[index] {
+            Observed::Scalar { root, place, path } => {
+                let (root, place, path) = (*root, *place, path.clone());
+                self.read_projected_scalar(root, place, &path, expression)
+            }
+            Observed::Record(_) => Err(self.internal("a record slot has a scalar type")),
+        }
     }
 
     pub(super) fn located(&mut self, expression: &Expression) -> Evaluation<Located> {
@@ -303,9 +324,12 @@ impl<'a> Lowering<'a> {
             ExpressionKind::Slot(slot) => {
                 let bound = *self.slot_mut(*slot)?;
                 match bound {
-                    Some(Bound::Observed(index)) => {
-                        Ok(Reached::Value(self.observed[index].clone()))
-                    }
+                    Some(Bound::Observed(index)) => match &self.observed[index] {
+                        Observed::Record(at) => Ok(Reached::Value(at.clone())),
+                        Observed::Scalar { .. } => {
+                            Err(self.internal("a scalar observed slot is used as a record"))
+                        }
+                    },
                     Some(Bound::Record(root)) => Ok(Reached::Value(Located {
                         root,
                         place: self.exact_root(root)?,
