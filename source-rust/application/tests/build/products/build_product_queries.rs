@@ -163,8 +163,10 @@ fn run_with_kit(root: &Path, library: &str, target: target::TargetProfile) -> Re
     .unwrap();
     let (path, manifest) = supplied_product(root, "kit", library, target, output.path())?;
     let path = path.to_str().unwrap();
-    for command in ["run", "build"] {
-        let arguments = [command, "--trusted-artifact", &manifest, path];
+    for (label, arguments) in [
+        ("run", vec!["run", "--trusted-artifact", &manifest, path]),
+        ("compile", vec!["--trusted-artifact", &manifest, path]),
+    ] {
         let result = project::observe(root, &arguments);
         let report = format!(
             "{}{}",
@@ -172,7 +174,7 @@ fn run_with_kit(root: &Path, library: &str, target: target::TargetProfile) -> Re
             String::from_utf8_lossy(&result.stderr)
         );
         if !result.status.success() {
-            return Err(format!("{command}: {report}"));
+            return Err(format!("{label}: {report}"));
         }
     }
     Ok(())

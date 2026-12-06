@@ -76,7 +76,7 @@ fn review_retains_a_core_policy_comparison_in_a_public_contract() {
         assert_eq!(accepted, expected, "{diagnostic}");
         if !expected {
             assert!(
-                diagnostic.contains("the checked nominal target of a contract call"),
+                diagnostic.contains("the checked named target of a contract call"),
                 "{diagnostic}"
             );
         }

@@ -93,7 +93,7 @@ public LocalReader satisfies Reader {
     );
     assert_eq!(status, Some(1), "{report}");
     assert!(
-        report.contains("names the private data declaration `Status`")
+        report.contains("exposes private declaration `Status` in its interface")
             && report.contains("LocalReader::status"),
         "{report}"
     );
@@ -590,8 +590,89 @@ fn reviewed_service_rows_preserve_authored_provider_reach_and_checked_effects() 
         "{pure_value}"
     );
 
+    let staged = TemporaryDirectory::create("reviewed-service-rows", false).unwrap();
+    let staged_support = staged.path().join("reviewed_service_rows_support");
+    fs::create_dir(&staged_support).unwrap();
+    for file in ["build.omg", "main.omg", "operations.omg"] {
+        fs::copy(
+            probes.join("reviewed_service_rows_support").join(file),
+            staged_support.join(file),
+        )
+        .unwrap();
+    }
+    let staged_app = staged.path().join("reviewed_service_rows");
+    fs::create_dir(&staged_app).unwrap();
+    fs::write(
+        staged_app.join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    mutable reviewed_service_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../reviewed_service_rows_support" });
+    |dependency|::with_alias(@mutable reviewed_service_dependency, "reviewed_service");
+    _ = |dependency|::add(builder, reviewed_service_dependency);
+    builder.product = BuildProduct::InterpretedBuild { entry: "product.omg" };
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        staged_app.join("main.omg"),
+        r#"use {reviewed_service}/operations.omg;
+Reader satisfies |operations|::Operations {
+    machine read(value: i32) -> i32 reaches |operations|::ReadCapability { read_value_provider(value) }
+    machine identity(value: i32) -> i32 { identity_provider(value) }
+}
+machine read_value_provider(value: i32) -> i32 { value }
+machine identity_provider(value: i32) -> i32 { value }
+data Main { }
+machine check_reviewed_operations(main: @mutable Main) reaches |operations|::ReadCapability crashes? Trap {
+    let read: i32 = |operations|::read_value(17);
+    let pure: i32 = |operations|::pure_value(39);
+    transition read == 17 && pure == 39 { true -> good(), false -> bad() }
+    machine good() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+
+machine entry_start() reaches |operations|::ReadCapability crashes? Trap {
+    mutable entry_storage: Main;
+    check_reviewed_operations(@mutable entry_storage);
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        staged_app.join("product.omg"),
+        r#"use main.omg as product;
+use {reviewed_service}/operations.omg;
+use {omega}/build/dependency.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "reviewed_service_rows" };
+    mutable reviewed_service_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../reviewed_service_rows_support" });
+    |dependency|::with_alias(@mutable reviewed_service_dependency, "reviewed_service");
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|operations|::ReadCapability>(builder)];
+    let reviewed_service_registration: DependencyRegistration = |dependency|::add(builder, reviewed_service_dependency, @allowed[..]);
+    Build::select_provider::<|operations|::Operations, |product|::Reader>(builder, linux_arm64);
+    Build::select_provider::<|operations|::Operations, |product|::Reader>(builder, linux_x86_64);
+    Build::select_provider::<|operations|::Operations, |product|::Reader>(builder, macos_arm64);
+    Build::select_provider::<|operations|::Operations, |product|::Reader>(builder, macos_x86_64);
+    Build::select_provider::<|operations|::Operations, |product|::Reader>(builder, windows_x86_64);
+    Build::select_provider::<|operations|::Operations, |product|::Reader>(builder, uefi_x86_64);
+    Build::select_provider::<|operations|::Operations, |product|::Reader>(builder, cross_platform_cli);
+    Build::select_provider::<|operations|::Operations, |product|::Reader>(builder, local_unchecked);
+    Build::select_provider::<|operations|::Operations, |product|::Reader>(builder, alpha_bootstrap);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |product|::entry_start);
+    Build::bind(builder, linux_arm64::ProgramEntry, |product|::entry_start);
+    Build::bind(builder, macos_arm64::ProgramEntry, |product|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |product|::entry_start);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |product|::entry_start);
+}
+"#,
+    )
+    .unwrap();
+
     let app = project::omega(
-        &probes.join("reviewed_service_rows"),
+        &staged_app,
         &[
             "packages",
             "audit",
