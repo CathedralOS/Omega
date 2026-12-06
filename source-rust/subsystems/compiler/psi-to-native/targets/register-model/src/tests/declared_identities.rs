@@ -197,6 +197,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         packed_store_32: None,
         packed_materialize_zero: None,
         packed_from_gpr64_zero_extend: None,
+        packed_to_gpr64: None,
         packed_from_gpr64_pair: None,
         packed_add_i16x8_reg: None,
         packed_sub_i16x8_reg: None,

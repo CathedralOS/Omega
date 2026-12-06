@@ -1286,3 +1286,62 @@ fn packed_memory_offsets_match_aarch64_scaled_and_unscaled_boundaries() {
         );
     }
 }
+
+#[test]
+fn packed_to_gpr64_encodes_fmov_x_from_d_and_rejects_bad_operands() {
+    let p = phys();
+    for (names, word) in [
+        (&["q1", "x0"][..], 0x9e66_0020_u32),
+        (&["q3", "x5"], 0x9e66_0065),
+    ] {
+        let ops = vs(p, names);
+        let expected = word.to_le_bytes();
+        let encoded =
+            encode_aarch64_selected_form(p, Kind::PackedToGpr64, key(Fam::PackedToGpr64), &ops)
+                .unwrap();
+        assert_eq!(encoded.bytes(), expected.as_slice());
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(
+                p,
+                Kind::PackedToGpr64,
+                key(Fam::PackedToGpr64),
+                &ops,
+                &expected,
+            )
+            .unwrap(),
+            encoded
+        );
+        for bit in 0..32 {
+            let mut mutated = expected;
+            mutated[bit / 8] ^= 1 << (bit % 8);
+            assert!(
+                validate_aarch64_selected_form_encoding(
+                    p,
+                    Kind::PackedToGpr64,
+                    key(Fam::PackedToGpr64),
+                    &ops,
+                    &mutated,
+                )
+                .is_err()
+            );
+        }
+    }
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedToGpr64,
+            key(Fam::PackedToGpr64),
+            &vs(p, &["x0", "q1"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedToGpr64,
+            key(Fam::PackedToGpr64),
+            &vs(p, &["q0"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    );
+}
