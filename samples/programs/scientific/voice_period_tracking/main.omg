@@ -55,7 +55,9 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
             _ -> bad(main)
         }
     }
-    machine store(main: @mutable Main, value: i32) crashes? Trap terminates? blocks? {
+    machine store(main: @mutable Main, value: i32) crashes? Trap terminates? blocks?
+    requires main.length >= 0 && main.length < 32
+    {
         let sample: i32 in |numeric_policy|::Wrapping = (value as + |numeric_policy|::Wrapping) - 48;
         main.samples[main.length as - |numeric_policy|::Wrapping] = sample;
         main.minimum = match sample < main.minimum { true -> sample, _ -> main.minimum };
@@ -133,7 +135,9 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
         |console|::Console::write(" ");
         transition main.best_lag > 0 { true -> blocks? pitch(main), _ -> blocks? no_pitch(main) }
     }
-    machine pitch(main: @mutable Main) crashes? Trap blocks? terminates? {
+    machine pitch(main: @mutable Main) crashes? Trap blocks? terminates?
+    requires main.best_lag > 0
+    {
         |report|::number(8000 / main.best_lag);
         transition { _ -> blocks? status(main) }
     }
