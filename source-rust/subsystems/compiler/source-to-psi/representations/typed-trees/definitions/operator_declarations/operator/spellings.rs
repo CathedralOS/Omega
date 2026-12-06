@@ -227,7 +227,6 @@ impl VisibleOperatorIndex {
                 program
                     .operator_spelling_rows(spelling)
                     .into_iter()
-                    .flat_map(|rows| (0..rows.len()).map(move |position| rows[position]))
                     .filter_map(|row| {
                         let candidate = row_to_spelled(program, row);
                         if !spelled_candidate_visible(program, &candidate, use_site) {
@@ -442,9 +441,7 @@ fn spelled_candidates<'program>(
     program
         .operator_spelling_rows(spelling)
         .into_iter()
-        .flat_map(move |rows| {
-            (0..rows.len()).map(move |position| row_to_spelled(program, rows[position]))
-        })
+        .map(move |row| row_to_spelled(program, row))
         .filter(move |candidate| spelled_candidate_visible(program, candidate, use_site))
         .filter(move |candidate| match receiver_type {
             Some(receiver_type) => {

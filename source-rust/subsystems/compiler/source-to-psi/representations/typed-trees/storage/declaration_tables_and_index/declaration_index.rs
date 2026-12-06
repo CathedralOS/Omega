@@ -5,26 +5,15 @@ use std::sync::{Arc, OnceLock};
 use symbols::SymbolHandle;
 
 pub(crate) mod operator_spellings {
-    use super::HashMap;
     use crate::source_state::TypedTrees;
     use crate::source_state::domain::DomainDefinition;
     use crate::source_state::operator::OperatorDefinition;
-    use crate::source_state::spelled_declarations::DeclarationStorageIdentity;
+    use crate::source_state::spelled_declarations::{DeclarationStorageIdentity, roster_offset};
     use arena::{Handle, HandleSpan};
     use language_core::OperatorSpelling;
-    use std::sync::Arc;
 
     pub(crate) type DomainDeclarationScope =
         (DeclarationStorageIdentity, HandleSpan<DomainDefinition>);
-
-    #[derive(Clone, PartialEq, Eq)]
-    pub(crate) struct OperatorSpellingScope {
-        operators: DeclarationStorageIdentity,
-        domains: DeclarationStorageIdentity,
-        root_operators: HandleSpan<OperatorDefinition>,
-        machine_bindings: HandleSpan<OperatorDefinition>,
-        root_domains: HandleSpan<DomainDefinition>,
-    }
 
     #[derive(Clone, Copy)]
     pub(crate) enum OperatorSpellingRow {
@@ -35,11 +24,6 @@ pub(crate) mod operator_spellings {
         },
     }
 
-    #[derive(Clone, Default)]
-    pub(crate) struct OperatorSpellingIndex {
-        rows: HashMap<OperatorSpelling, Arc<[OperatorSpellingRow]>>,
-    }
-
     impl TypedTrees {
         pub(crate) fn domain_declaration_scope(&self) -> DomainDeclarationScope {
             (
@@ -48,71 +32,72 @@ pub(crate) mod operator_spellings {
             )
         }
 
-        pub(crate) fn with_operator_spelling_index<Result>(
-            &self,
-            read: impl FnOnce(&OperatorSpellingIndex) -> Result,
-        ) -> Result {
-            let scope = OperatorSpellingScope {
-                operators: self.tables.operators.storage_identity(),
-                domains: self.tables.domain_definitions.storage_identity(),
-                root_operators: self.roots.operators,
-                machine_bindings: self.roots.machine_token_bindings,
-                root_domains: self.roots.domain_definitions,
-            };
-            self.declaration_indexes.operator_spellings.with(
-                scope,
-                || {
-                    let mut rows: HashMap<OperatorSpelling, Vec<OperatorSpellingRow>> =
-                        HashMap::default();
-                    for span in [self.roots.operators, self.roots.machine_token_bindings] {
-                        for (position, operator) in
-                            self.tables.operators.span_or_empty(span).iter().enumerate()
-                        {
-                            if let Some(spelling) = operator.spelling {
-                                rows.entry(spelling)
-                                    .or_default()
-                                    .push(OperatorSpellingRow::Root(
-                                        span.handle_at(position as u32),
-                                    ));
-                            }
-                        }
-                    }
-                    for (position, domain) in self.domain_definitions().iter().enumerate() {
-                        let domain_handle =
-                            self.roots.domain_definitions.handle_at(position as u32);
-                        for (position, operator) in self.domain_operators(domain).iter().enumerate()
-                        {
-                            if let Some(spelling) = operator.spelling {
-                                rows.entry(spelling).or_default().push(
-                                    OperatorSpellingRow::Domain {
-                                        operator: domain.operators.handle_at(position as u32),
-                                        domain: domain_handle,
-                                    },
-                                );
-                            }
-                        }
-                    }
-                    OperatorSpellingIndex {
-                        rows: rows
-                            .into_iter()
-                            .map(|(spelling, rows)| (spelling, Arc::from(rows)))
-                            .collect(),
-                    }
-                },
-                read,
-            )
-        }
-
         pub(crate) fn operator_spelling_rows(
             &self,
             spelling: OperatorSpelling,
-        ) -> Option<Arc<[OperatorSpellingRow]>> {
-            self.with_operator_spelling_index(|index| index.rows.get(&spelling).cloned())
+        ) -> Vec<OperatorSpellingRow> {
+            let candidates = self.tables.operators.handles_for_spelling(spelling);
+            if candidates.is_empty() {
+                return Vec::new();
+            }
+            let mut rows = Vec::with_capacity(candidates.len());
+            for span in [self.roots.operators, self.roots.machine_token_bindings] {
+                let live_len = self.tables.operators.span_or_empty(span).len() as u32;
+                if live_len == 0 {
+                    continue;
+                }
+                for &handle in candidates {
+                    if roster_offset(span, live_len, handle).is_some() {
+                        rows.push(OperatorSpellingRow::Root(handle));
+                    }
+                }
+            }
+            let domain_roster = self.roots.domain_definitions;
+            let live_domains = self
+                .tables
+                .domain_definitions
+                .span_or_empty(domain_roster)
+                .len() as u32;
+            if live_domains > 0 {
+                let mut domain_rows: Vec<(
+                    u32,
+                    u32,
+                    Handle<OperatorDefinition>,
+                    Handle<DomainDefinition>,
+                )> = Vec::new();
+                for &operator in candidates {
+                    for &domain_handle in self
+                        .tables
+                        .domain_definitions
+                        .domains_owning_operator(operator)
+                    {
+                        let Some(domain_offset) =
+                            roster_offset(domain_roster, live_domains, domain_handle)
+                        else {
+                            continue;
+                        };
+                        let domain = self.tables.domain_definitions.get(domain_handle);
+                        let live_ops =
+                            self.tables.operators.span_or_empty(domain.operators).len() as u32;
+                        if let Some(op_offset) = roster_offset(domain.operators, live_ops, operator)
+                        {
+                            domain_rows.push((domain_offset, op_offset, operator, domain_handle));
+                        }
+                    }
+                }
+                domain_rows.sort_unstable_by_key(|&(domain_offset, op_offset, _, _)| {
+                    (domain_offset, op_offset)
+                });
+                rows.extend(domain_rows.into_iter().map(|(_, _, operator, domain)| {
+                    OperatorSpellingRow::Domain { operator, domain }
+                }));
+            }
+            rows
         }
     }
 }
+use operator_spellings::DomainDeclarationScope;
 pub(crate) use operator_spellings::OperatorSpellingRow;
-use operator_spellings::{DomainDeclarationScope, OperatorSpellingIndex, OperatorSpellingScope};
 pub(crate) mod relationships {
 
     use crate::source_state::data::DataMember;
@@ -1256,7 +1241,6 @@ pub struct DeclarationIndexes {
     data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
     call_targets: OwnedIndex<CallTargetIndex, CallTargetScope>,
     domain_candidates: OwnedIndex<DomainCandidateIndex, DomainDeclarationScope>,
-    operator_spellings: OwnedIndex<OperatorSpellingIndex, OperatorSpellingScope>,
 }
 
 impl PartialEq for DeclarationIndexes {
@@ -1283,7 +1267,6 @@ impl crate::source_state::TypedTrees {
         self.declaration_indexes.constants = (!self.roots.const_declarations.is_empty())
             .then(|| Arc::new(PublishedConstantRows::from_program(self)));
         self.with_call_target_index(|_| ());
-        self.with_operator_spelling_index(|_| ());
         let indexes = &mut self.declaration_indexes;
         indexes
             .state_declarations
@@ -1291,7 +1274,6 @@ impl crate::source_state::TypedTrees {
         indexes.states.seal_with(SymbolRows::densify);
         indexes.data_members.seal_with(DataMemberIndex::densify);
         indexes.call_targets.seal();
-        indexes.operator_spellings.seal();
     }
 
     pub(crate) fn unseal_declaration_indexes(&mut self) {
@@ -1301,7 +1283,6 @@ impl crate::source_state::TypedTrees {
         indexes.data_members.unseal();
         indexes.constants = None;
         indexes.call_targets.unseal();
-        indexes.operator_spellings.unseal();
     }
 
     pub fn machine_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
