@@ -214,7 +214,7 @@ impl Lowering<'_> {
         let (mut root, mut path) = match bound {
             Some(Bound::Home(root) | Bound::Record(root)) => (root, Vec::new()),
             Some(Bound::Observed(index)) => {
-                let (root, segments) = self.lineage(self.observed[index].place)?;
+                let (root, segments) = self.lineage(self.observed[index].place())?;
                 let mut path = Vec::with_capacity(segments.len());
                 for segment in segments {
                     path.push(match segment {

@@ -687,8 +687,8 @@ impl Program<'_> {
                     if !self.same_type(Some(value_type), declared) {
                         return fault("reference capture without matching storage and access");
                     }
-                    if !matches!(value_type, ValueType::Record(..)) {
-                        return unserved("reference capture of a non-record borrow");
+                    if matches!(value_type, ValueType::Rigid(_)) {
+                        return unserved("reference capture of a rigid borrow");
                     }
                     let Some(root) =
                         crate::read::storage_path::root_slot(id, &value, &self.captures)?
@@ -723,13 +723,42 @@ impl Program<'_> {
                             "cannot borrow immutable or shared storage mutably",
                         ));
                     }
+                    let home = match (&value.kind, slots.get(root)) {
+                        (ExpressionKind::Slot(_), Some(lender))
+                            if matches!(lender.value_type, ValueType::Scalar(..))
+                                && !lender.homed
+                                && lender.borrowed.is_none() =>
+                        {
+                            let scalar = lender
+                                .value_type
+                                .scalar()
+                                .ok_or_else(|| foreign(id, "scalar lender without its carrier"))?;
+                            let storage = if Self::has_builtin_scalar_storage(scalar) {
+                                self.plain_scalar_storage(id, scalar)?
+                            } else {
+                                let owner = *terminal_check_tables::row(
+                                    &self.symbols,
+                                    id,
+                                    id,
+                                    Construct::Machine,
+                                )?;
+                                let (_, state) = self.declaration(id, owner)?;
+                                let declared = self
+                                    .typed
+                                    .declared_binding_type_by_symbol(state, lender.symbol);
+                                self.scalar_storage_for_reference(id, scalar, declared)?
+                            };
+                            Some(self.data_type(id, storage)?.identity.clone())
+                        }
+                        _ => None,
+                    };
                     let borrowed_regions = self.formed_loan_regions(id, slots, &value)?;
                     return Ok((
                         Slot {
                             symbol: local.symbol,
                             value_type,
                             assignable: false,
-                            homed: false,
+                            homed: matches!(value_type, ValueType::Scalar(..)),
                             erased: false,
                             borrowed: Some(*access),
                             borrowed_regions,
@@ -737,6 +766,7 @@ impl Program<'_> {
                         Statement::Observe {
                             slot: self.next_slot(slots),
                             value,
+                            home,
                         },
                     ));
                 }
@@ -893,7 +923,11 @@ impl Program<'_> {
                     },
                 ));
             }
-            return unserved("mutable local bound to a reference without a declared type");
+            // Every user-written `mutable` local carries a declared type
+            // (`MissingLocalTypeAnnotation`); only synthetic immutable hoists
+            // omit one. A mutable unannotated reference binding is therefore a
+            // broken upstream handoff.
+            return fault("mutable local bound to a reference without a declared type");
         }
         // domains.md, "Literals and expected types": "An expected type
         // selects the carrier in which an anonymous literal lands. It never
@@ -982,6 +1016,7 @@ impl Program<'_> {
                 Statement::Observe {
                     slot: self.next_slot(slots),
                     value,
+                    home: None,
                 },
             ));
         }
@@ -1880,10 +1915,11 @@ mod tests {
             RefusalReason::Violation
         );
 
-        // Unsupported: non-record borrow capture (scalar borrow) remains honestly Unsupported.
-        assert_eq!(
-            local_err(
-                &mut program,
+        // Positive: scalar borrow capture now lowers to `Statement::Observe` with a homed scalar slot.
+        let (scalar_slot, scalar_stmt) = program
+            .local(
+                id,
+                &slots,
                 &TableLocalData {
                     role: LocalBindingRole::DispatchSubject,
                     symbol: fresh_sym,
@@ -1892,15 +1928,24 @@ mod tests {
                     is_mutable: false,
                     relevance: BindingRelevance::Relevant,
                     ..Default::default()
-                }
+                },
             )
-            .reason,
-            RefusalReason::Unsupported
-        );
+            .expect("scalar borrow capture must lower to Observe");
+        assert_eq!(scalar_slot.borrowed, Some(ReferenceAccess::Shared));
+        assert!(scalar_slot.homed);
+        assert!(matches!(
+            scalar_stmt,
+            Statement::Observe {
+                slot: 2,
+                home: Some(_),
+                ..
+            }
+        ));
 
         // Positive: immutable inferred local bound to an existing borrowed slot
-        // aliases via `CaptureReference`; mutable inferred reference alias
-        // remains refused as `Unsupported`.
+        // aliases via `CaptureReference`; mutable unannotated reference local
+        // cannot be authored (parser requires a type annotation on named locals)
+        // so it is refused as `ForeignIdentity`.
         let borrowed_slots = [Slot {
             symbol: val_sym,
             value_type: u32_ty,
@@ -1952,6 +1997,6 @@ mod tests {
             )
             .map(drop)
             .unwrap_err();
-        assert_eq!(mutable_alias.reason, RefusalReason::Unsupported);
+        assert_eq!(mutable_alias.reason, RefusalReason::ForeignIdentity);
     }
 }

@@ -2088,3 +2088,163 @@ machine build_entry(flag: bool) -> bool {
         "mutating backing while a match-joined child reference is still live must reject: {negative:?}"
     );
 }
+
+#[test]
+fn scalar_borrow_captures_check_and_run() {
+    use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram};
+
+    // Positive: borrowed scalar local, mutable scalar record field, and scalar
+    // fixed-array element as transition dispatch subjects, bound as references
+    // in the arms and executed under Psi.
+    let valid = r#"
+data Counter {
+    count: u64;
+}
+machine read_u64(p: @u64) -> u64
+ensures result == $p
+{ $p }
+machine bump_u64(p: @mutable u64) -> u64
+requires $p < 1000
+ensures result == old($p) + 11
+{
+    $p = $p + 11;
+    $p
+}
+machine inspect_local() -> u64
+ensures result == 10
+{
+    let local: u64 = 7;
+    transition @local {
+        p -> { read_u64(p) + 3 }
+    }
+}
+machine inspect_field() -> u64
+ensures result == 20
+{
+    mutable counter: Counter = Counter { count: 9 };
+    transition @mutable counter.count {
+        p -> bump_u64(p)
+    }
+}
+machine inspect_array(values: @[u64; 4], index: u64) -> u64
+requires index < 4 && values[index] < 1000
+ensures result < 2000
+{
+    transition @values[index] {
+        p -> { $p + 58 }
+    }
+}
+machine build_entry() -> u64 {
+    let values: [u64; 4] = [1, 2, 42, 4];
+    inspect_local() + inspect_field() + inspect_array(@values, 2)
+}
+"#;
+    let verdict = crate::tests::build_purpose::judge_build(valid).unwrap();
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("scalar borrow reference captures must pass: {verdict:?}");
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let terminal = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = terminal.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                terminal_interpreter::TerminalScalarValue::Integer {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(130),
+                    ..
+                }
+            ))
+        ),
+        "{status:?}"
+    );
+
+    // Negative twin 1: matching a borrowed scalar against a value pattern violates
+    // explicit dereference (`expressions.md#explicit-dereference`), not Unsupported.
+    let implicit_deref = r#"
+machine build_entry() -> u64 {
+    let local: u64 = 7;
+    transition @local {
+        7 -> 10,
+        _ -> 0
+    }
+}
+"#;
+    let deref_verdict = crate::tests::build_purpose::judge_build(implicit_deref).unwrap();
+    assert!(
+        matches!(&deref_verdict, RouteVerdict::Rejected { violations, .. }
+            if violations.iter().any(|row| row.statement.contains("Omega never inserts a dereference"))),
+        "value pattern on a borrowed scalar must reject as explicit-dereference violation: {deref_verdict:?}"
+    );
+
+    // Negative twin 2: mutable borrow capture of an immutable scalar local must reject.
+    let immutable_mut = r#"
+machine bump_u64(p: @mutable u64) -> u64 {
+    $p = $p + 1;
+    $p
+}
+machine build_entry() -> u64 {
+    let local: u64 = 7;
+    transition @mutable local {
+        p -> bump_u64(p)
+    }
+}
+"#;
+    let immut_verdict = crate::tests::build_purpose::judge_build(immutable_mut);
+    match immut_verdict {
+        Err(refused) => {
+            let text = format!("{refused:?}");
+            assert!(
+                text.contains("cannot borrow immutable") || text.contains("mutable"),
+                "expected immutable-borrow refusal, got: {text}"
+            );
+        }
+        Ok(RouteVerdict::Rejected { violations, .. }) if !violations.is_empty() => {}
+        other => panic!("mutable borrow capture of an immutable scalar must refuse: {other:?}"),
+    }
+
+    // Negative twin 3: out-of-bounds scalar array borrow capture must reject at bounds.
+    let oob = r#"
+machine inspect_array(values: @[u64; 4], index: u64) -> u64
+requires index < 4
+{
+    transition @values[index + 1] {
+        p -> { $p + 58 }
+    }
+}
+machine build_entry() -> u64 {
+    let values: [u64; 4] = [1, 2, 42, 4];
+    inspect_array(@values, 3)
+}
+"#;
+    let oob_verdict = crate::tests::build_purpose::judge_build(oob).unwrap();
+    assert!(
+        matches!(&oob_verdict, RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty()),
+        "out-of-bounds scalar array borrow capture must reject: {oob_verdict:?}"
+    );
+
+    // Negative twin 4: overlapping loan from a mutable scalar borrow capture must reject.
+    let overlap = r#"
+data Counter {
+    count: u64;
+}
+machine bump_both(p: @mutable u64, counter: @Counter) -> u64 {
+    $p = 9;
+    counter.count
+}
+machine build_entry() -> u64 {
+    mutable counter: Counter = Counter { count: 1 };
+    transition @mutable counter.count {
+        p -> bump_both(p, @counter)
+    }
+}
+"#;
+    let overlap_verdict = crate::tests::build_purpose::judge_build(overlap).unwrap();
+    assert!(
+        matches!(&overlap_verdict, RouteVerdict::Rejected { conflicts, .. } if !conflicts.is_empty()),
+        "overlapping loan from mutable scalar borrow capture must reject: {overlap_verdict:?}"
+    );
+}

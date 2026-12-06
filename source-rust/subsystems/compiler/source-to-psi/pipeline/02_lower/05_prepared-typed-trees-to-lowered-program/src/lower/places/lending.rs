@@ -640,9 +640,9 @@ impl<'a> Lowering<'a> {
                 if let Some(Bound::Observed(index)) = bound {
                     let at = &self.observed[index];
                     return Ok(Reached::Value((
-                        at.root,
-                        at.path.clone(),
-                        at.place,
+                        at.root(),
+                        at.path().to_vec(),
+                        at.place(),
                         value_type,
                     )));
                 }
