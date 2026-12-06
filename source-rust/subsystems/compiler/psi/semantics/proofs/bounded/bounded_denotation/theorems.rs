@@ -8,8 +8,8 @@ use super::{
 };
 use mathematical_kernel::{
     CertificateAbstractionError, Declaration, DeclarationKind, MathematicalJudgmentType,
-    StrictCertificateError, TermArena, TermHandle, abstract_certificate_assumptions,
-    abstract_judgment_type, strict_certificate_context,
+    StrictAndAbstractError, StrictCertificateError, TermArena, TermHandle, abstract_judgment_type,
+    strict_and_abstract_certificate,
 };
 
 pub struct BoundedImplicationType {
@@ -439,15 +439,19 @@ pub fn verify_bounded_theorem(
         denotation.declarations[decision as usize].body = Some(evidence);
     }
     let mut denotation = elaboration.finish(term);
-    let mut strict =
-        strict_certificate_context(&mut denotation.arena, &denotation.certificate, budget)
-            .map_err(BoundedTheoremError::Strict)?;
     // The hypotheses bind outside the premises, so the proof's own references
     // to its premises keep their indices.
-    strict.context.splice(0..0, hypotheses);
-    let abstracted =
-        abstract_certificate_assumptions(&mut denotation.arena, &strict, &selected, budget)
-            .map_err(BoundedTheoremError::Abstraction)?;
+    let abstracted = strict_and_abstract_certificate(
+        &mut denotation.arena,
+        &denotation.certificate,
+        &hypotheses,
+        &selected,
+        budget,
+    )
+    .map_err(|error| match error {
+        StrictAndAbstractError::Strict(error) => BoundedTheoremError::Strict(error),
+        StrictAndAbstractError::Abstraction(error) => BoundedTheoremError::Abstraction(error),
+    })?;
     denotation.certificate = abstracted.certificate;
     // The proof's premise/rule provenance remains the original bounded
     // derivation, including the difference between ambient and semantic facts.

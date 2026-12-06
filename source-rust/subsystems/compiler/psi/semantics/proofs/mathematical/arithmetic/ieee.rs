@@ -198,6 +198,9 @@ pub(super) fn emit_ieee_ops(
                         let x = b.var("x");
                         let mx = b.lam("_", ov, |_| b.arrow(ov, two));
                         ord_case(b, ind, c.int, "a", mx, x, |b, bx| {
+                            if bx == OrdBranch::NaN {
+                                return b.lam("_y", ov, |b| b.two_zero());
+                            }
                             b.lam("y", ov, |b| {
                                 let y = b.var("y");
                                 let my = b.lam("_", ov, |_| two);
@@ -300,6 +303,28 @@ pub(super) fn emit_ieee_order_laws(
         finite: ord_val + 4,
         rec: ord_val + 5,
     };
+
+    // Helper: two_zero_ne_one : Π(A : Type 0). Id Two Zero One -> A
+    // Shared across every absurd IEEE comparison branch instead of inlining
+    // `two_disc` per case.
+    let two_zero_ne_one = push_def(
+        arena,
+        declarations,
+        |b| {
+            let two = b.two();
+            b.pi("A", b.type_n(0), |b| {
+                b.arrow(b.id(two, b.two_zero(), b.two_one()), b.var("A"))
+            })
+        },
+        |b| {
+            let two = b.two();
+            b.lam("A", b.type_n(0), |b| {
+                b.lam("h", b.id(two, b.two_zero(), b.two_one()), |b| {
+                    two_disc(b, false, b.var("A"), b.var("h"))
+                })
+            })
+        },
+    )?;
 
     // 6. int_eq_bool_sym : Π(a y : Int). Id Two (int_eq_bool a y) (int_eq_bool y a)
     let int_eq_bool_sym = push_def(
@@ -554,6 +579,14 @@ pub(super) fn emit_ieee_order_laws(
                         })
                     });
                     ord_case(b, ind, c.int, "a", mx, x, |b, bx| {
+                        if bx == OrdBranch::NaN {
+                            return b.lam("_y", ov, |b| {
+                                b.lam("h", b.id(two, b.two_zero(), b.two_one()), |b| {
+                                    let goal = b.id(two, b.two_zero(), b.two_one());
+                                    b.apps(b.c0(two_zero_ne_one), &[goal, b.var("h")])
+                                })
+                            });
+                        }
                         b.lam("y", ov, |b| {
                             let y = b.var("y");
                             let my = b.lam("y_", ov, |b| {
@@ -573,7 +606,10 @@ pub(super) fn emit_ieee_order_laws(
                                             None => unreachable!(),
                                         };
                                         b.lam("h", b.id(two, b.two_zero(), b.two_one()), |b| {
-                                            two_disc(b, false, b.shift(goal, 0, 1), b.var("h"))
+                                            b.apps(
+                                                b.c0(two_zero_ne_one),
+                                                &[b.shift(goal, 0, 1), b.var("h")],
+                                            )
                                         })
                                     }
                                     Some(true) => {
@@ -713,6 +749,23 @@ pub(super) fn emit_ieee_order_laws(
                         })
                     });
                     ord_case(b, ind, c.int, "a", mx, x, |b, bx| {
+                        if bx == OrdBranch::NaN {
+                            return b.lam("y", ov, |b| {
+                                b.lam("z", ov, |b| {
+                                    b.lam("h1", b.id(two, b.two_zero(), b.two_one()), |b| {
+                                        let p2 = b.id(
+                                            two,
+                                            b.app2(d2, b.var("y"), b.var("z")),
+                                            b.two_one(),
+                                        );
+                                        b.lam("_h2", p2, |b| {
+                                            let p3 = b.id(two, b.two_zero(), b.two_one());
+                                            b.apps(b.c0(two_zero_ne_one), &[p3, b.var("h1")])
+                                        })
+                                    })
+                                })
+                            });
+                        }
                         b.lam("y", ov, |b| {
                             let y = b.var("y");
                             let my = b.lam("y_", ov, |b| {
@@ -727,6 +780,24 @@ pub(super) fn emit_ieee_order_laws(
                                 })
                             });
                             ord_case(b, ind, c.int, "b", my, y, |b, by| {
+                                if r1.eval_tag(bx, by) == Some(false) {
+                                    return b.lam("z", ov, |b| {
+                                        b.lam("h1", b.id(two, b.two_zero(), b.two_one()), |b| {
+                                            let y_v = by.term(b, ind, "b");
+                                            let p2 =
+                                                b.id(two, b.app2(d2, y_v, b.var("z")), b.two_one());
+                                            b.lam("_h2", p2, |b| {
+                                                let x_v = bx.term(b, ind, "a");
+                                                let p3 = b.id(
+                                                    two,
+                                                    b.app2(d3, x_v, b.var("z")),
+                                                    b.two_one(),
+                                                );
+                                                b.apps(b.c0(two_zero_ne_one), &[p3, b.var("h1")])
+                                            })
+                                        })
+                                    });
+                                }
                                 b.lam("z", ov, |b| {
                                     let z = b.var("z");
                                     let mz = b.lam("z_", ov, |b| {
@@ -740,20 +811,20 @@ pub(super) fn emit_ieee_order_laws(
                                     });
                                     ord_case(b, ind, c.int, "c", mz, z, |b, bz| {
                                         let rel_ty = |b: &Builder<'_>,
-                                                          r: Rel,
-                                                          b_l: OrdBranch,
-                                                          v_l: &'static str,
-                                                          b_r: OrdBranch,
-                                                          v_r: &'static str| {
-                                                let lhs = match r.eval_tag(b_l, b_r) {
-                                                    Some(true) => b.two_one(),
-                                                    Some(false) => b.two_zero(),
-                                                    None => {
-                                                        b.app2(int_d(r), b.var(v_l), b.var(v_r))
-                                                    }
-                                                };
-                                                b.id(two, lhs, b.two_one())
+                                                      r: Rel,
+                                                      b_l: OrdBranch,
+                                                      v_l: &'static str,
+                                                      b_r: OrdBranch,
+                                                      v_r: &'static str| {
+                                            let lhs = match r.eval_tag(b_l, b_r) {
+                                                Some(true) => b.two_one(),
+                                                Some(false) => b.two_zero(),
+                                                None => {
+                                                    b.app2(int_d(r), b.var(v_l), b.var(v_r))
+                                                }
                                             };
+                                            b.id(two, lhs, b.two_one())
+                                        };
                                         let p1 = rel_ty(b, r1, bx, "a", by, "b");
                                         b.lam("h1", p1, |b| {
                                             let p2 = rel_ty(b, r2, by, "b", bz, "c");
@@ -761,10 +832,8 @@ pub(super) fn emit_ieee_order_laws(
                                                 let p3 = rel_ty(b, r3, bx, "a", bz, "c");
                                                 let h1 = b.var("h1");
                                                 let h2 = b.var("h2");
-                                                if r1.eval_tag(bx, by) == Some(false) {
-                                                    two_disc(b, false, p3, h1)
-                                                } else if r2.eval_tag(by, bz) == Some(false) {
-                                                    two_disc(b, false, p3, h2)
+                                                if r2.eval_tag(by, bz) == Some(false) {
+                                                    b.apps(b.c0(two_zero_ne_one), &[p3, h2])
                                                 } else if r3.eval_tag(bx, bz) == Some(true) {
                                                     b.refl(two, b.two_one())
                                                 } else {
@@ -948,7 +1017,7 @@ pub(super) fn emit_ieee_order_laws(
                             b.lam("h", b.id(two, b.two_zero(), b.two_one()), |b| {
                                 let q = b.var("q");
                                 let goal = b.id(m, b.c0(ctor), b.app1(ieee_finite, q));
-                                two_disc(b, false, goal, b.var("h"))
+                                b.apps(b.c0(two_zero_ne_one), &[goal, b.var("h")])
                             })
                         })
                     })

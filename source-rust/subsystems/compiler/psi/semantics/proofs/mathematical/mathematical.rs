@@ -43,7 +43,10 @@ pub use certificate_abstraction::{
     abstract_certificate_assumptions, abstract_definition_parameters, abstract_judgment_type,
     quantify_declaration_parameters,
 };
-pub use certificate_strict::{StrictCertificateError, strict_certificate_context};
+pub use certificate_strict::{
+    StrictAndAbstractError, StrictCertificateError, strict_and_abstract_certificate,
+    strict_certificate_context,
+};
 pub use conversion::Budget;
 pub use conversion::{
     DEFAULT_CONVERSION_STEPS, convertible, convertible_retaining, weak_head_normalize,
