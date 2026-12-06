@@ -1013,3 +1013,274 @@ machine build_entry() -> u32 {{
         "all-false type-equation disjunction at `u32` must reject as Unproved, not Unsupported: {false_disj:?}"
     );
 }
+
+#[test]
+fn contract_matches_cover_sums_records_scalars_subjectless_and_tuples() {
+    let run_u32 = |source: &str| -> u128 {
+        let accepted = match judge_build(source) {
+            Ok(RouteVerdict::Accepted(accepted)) => accepted,
+            other => panic!("expected acceptance, got {other:?}"),
+        };
+        let publication = accepted.publish_invocation().unwrap();
+        let program =
+            terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+        let mut instance = program.instantiate(Default::default()).unwrap();
+        match instance
+            .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+            .unwrap()
+        {
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Scalar(
+                    terminal_interpreter::TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(v),
+                        ..
+                    },
+                ),
+            ) => v,
+            other => panic!("expected unsigned scalar completion, got {other:?}"),
+        }
+    };
+
+    // 1. Sum match with payload equality test (`value: 0u32`), guard (`value > 10u32`),
+    // and both standalone Boolean clause and typed scalar comparison forms.
+    let sum_match = |zero_return: u32| {
+        format!(
+            r#"
+data Reading [copy] {{
+    case Empty;
+    case Sample(value: u32);
+}}
+machine clamp_reading(r: Reading) -> u32
+    ensures match r {{
+        Reading::Sample {{ value: 0u32 }} -> result == 1u32,
+        Reading::Sample {{ value }} if value > 10u32 -> result == 10u32,
+        Reading::Sample {{ value }} -> result == value,
+        Reading::Empty -> result == 0u32,
+    }}
+    ensures result == match r {{
+        Reading::Sample {{ value: 0u32 }} -> 1u32,
+        Reading::Sample {{ value }} if value > 10u32 -> 10u32,
+        Reading::Sample {{ value }} -> value,
+        Reading::Empty -> 0u32,
+    }}
+{{
+    transition r {{
+        Reading::Sample {{ value: 0u32 }} -> {zero_return}u32,
+        Reading::Sample {{ value }} if value > 10u32 -> 10u32,
+        Reading::Sample {{ value }} -> value,
+        Reading::Empty -> 0u32,
+    }}
+}}
+machine build_entry() -> u32 {{
+    let a: u32 = clamp_reading(Reading::Sample {{ value: 0u32 }});
+    let b: u32 = clamp_reading(Reading::Sample {{ value: 25u32 }});
+    let c: u32 = clamp_reading(Reading::Sample {{ value: 7u32 }});
+    let d: u32 = clamp_reading(Reading::Empty);
+    a + b + c + d
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&sum_match(1)), 18);
+    assert!(
+        !unproved(&sum_match(0)).is_empty(),
+        "returning 0 instead of 1 on `Reading::Sample {{ value: 0u32 }}` must fail"
+    );
+
+    // Non-exhaustive sum match in a contract must be rejected, not marked Unsupported.
+    let non_exhaustive_sum = r#"
+data Reading [copy] {
+    case Empty;
+    case Sample(value: u32);
+}
+machine bad(r: Reading) -> u32
+    requires match r {
+        Reading::Sample { value } -> value > 0u32,
+    }
+{
+    0u32
+}
+machine build_entry() -> u32 { bad(Reading::Empty) }
+"#;
+    match judge_build(non_exhaustive_sum) {
+        Ok(RouteVerdict::Rejected { violations, .. }) => {
+            assert!(
+                violations
+                    .iter()
+                    .any(|violation| violation.statement.contains("exhaustive")),
+                "expected exhaustiveness violation, got {violations:?}"
+            );
+        }
+        other => panic!("expected exhaustiveness violation, got {other:?}"),
+    }
+
+    // 2. Mathematical comparison distributing over a sum-case destructuring match.
+    let math_sum_match = |bump: u32| {
+        format!(
+            r#"
+data Reading [copy] {{
+    case Empty;
+    case Sample(value: u32);
+}}
+machine next_reading(r: Reading) -> u32
+    requires match r {{
+        Reading::Sample {{ value }} -> value < 100u32,
+        Reading::Empty -> true,
+    }}
+    ensures embed(result) == match r {{
+        Reading::Sample {{ value }} -> embed(value) + 1,
+        Reading::Empty -> 0,
+    }}
+{{
+    match r {{
+        Reading::Sample {{ value }} -> value + {bump}u32,
+        Reading::Empty -> 0u32,
+    }}
+}}
+machine build_entry() -> u32 {{
+    let a: u32 = next_reading(Reading::Sample {{ value: 9u32 }});
+    let b: u32 = next_reading(Reading::Empty);
+    a + b
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&math_sum_match(1)), 10);
+    assert!(
+        !unproved(&math_sum_match(2)).is_empty(),
+        "returning `value + 2` when mathematical match ensures `embed(value) + 1` must fail"
+    );
+
+    // 3. Record destructuring match in a contract comparison (field equality + guard).
+    let record_match = |zero_lo_returns_hi: bool| {
+        let zero_arm = if zero_lo_returns_hi { "hi" } else { "0u32" };
+        format!(
+            r#"
+data Pair [copy] {{
+    lo: u32;
+    hi: u32;
+}}
+machine pick_pair(p: Pair) -> u32
+    ensures result == match p {{
+        Pair {{ lo: 0u32, hi }} -> hi,
+        Pair {{ lo, hi }} if lo > hi -> lo,
+        Pair {{ lo, hi }} -> hi,
+    }}
+{{
+    match p {{
+        Pair {{ lo: 0u32, hi }} -> {zero_arm},
+        Pair {{ lo, hi }} if lo > hi -> lo,
+        Pair {{ lo, hi }} -> hi,
+    }}
+}}
+machine build_entry() -> u32 {{
+    let a: u32 = pick_pair(Pair {{ lo: 0u32, hi: 8u32 }});
+    let b: u32 = pick_pair(Pair {{ lo: 9u32, hi: 3u32 }});
+    let c: u32 = pick_pair(Pair {{ lo: 2u32, hi: 5u32 }});
+    a + b + c
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&record_match(true)), 22);
+    assert!(
+        !unproved(&record_match(false)).is_empty(),
+        "returning 0 instead of `hi` on `Pair {{ lo: 0u32, hi }}` must fail"
+    );
+
+    // 4. Scalar match as standalone Boolean `requires` and typed scalar comparison
+    // `ensures`, using bare subject bindings (`n`) and prior-arm negation (`n != 0`)
+    // to prove exact division total inside the fallback arm.
+    let scalar_match = |arg: u32, zero_out: u32| {
+        format!(
+            r#"
+machine safe_step(x: u32) -> u32
+    requires match x {{
+        0u32 -> true,
+        n -> n <= 100u32,
+    }}
+    ensures result == match x {{
+        0u32 -> 0u32,
+        n -> 100u32 / n,
+    }}
+{{
+    match x {{
+        0u32 -> {zero_out}u32,
+        n -> 100u32 / n,
+    }}
+}}
+machine build_entry() -> u32 {{
+    let a: u32 = safe_step(0u32);
+    let b: u32 = safe_step({arg}u32);
+    a + b
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&scalar_match(4, 0)), 25);
+    assert!(
+        !unproved(&scalar_match(101, 0)).is_empty(),
+        "passing 101 to scalar match requires `n <= 100u32` must fail"
+    );
+    assert!(
+        !unproved(&scalar_match(4, 1)).is_empty(),
+        "returning 1 on `x == 0u32` when ensures says `0u32` must fail"
+    );
+
+    // 5. Subjectless match, tuple match, and Boolean match returning enum cases.
+    let multi_form_match = |bad_tuple: bool| {
+        let zero_zero = if bad_tuple { "1u32" } else { "0u32" };
+        format!(
+            r#"
+data Mode [copy] {{ case Idle; case Run; }}
+machine pick_mode(flag: bool) -> Mode
+    ensures result == match flag {{
+        true -> Mode::Run,
+        false -> Mode::Idle,
+    }}
+{{
+    transition flag {{
+        true -> Mode::Run,
+        false -> Mode::Idle,
+    }}
+}}
+machine max_u32(a: u32, b: u32) -> u32
+    ensures result == match {{
+        a > b -> a,
+        _ -> b,
+    }}
+{{
+    transition {{
+        a > b -> a,
+        _ -> b,
+    }}
+}}
+machine tuple_pick(a: u32, b: u32) -> u32
+    ensures result == match (a, b) {{
+        (0u32, 0u32) -> 0u32,
+        (0u32, _) -> b,
+        _ -> a,
+    }}
+{{
+    transition (a, b) {{
+        (0u32, 0u32) -> {zero_zero},
+        (0u32, _) -> b,
+        _ -> a,
+    }}
+}}
+machine build_entry() -> u32 {{
+    let m: Mode = pick_mode(true);
+    let bonus: u32 = match m {{ Mode::Run -> 3u32, Mode::Idle -> 0u32 }};
+    let hi: u32 = max_u32(4u32, 9u32);
+    let tp: u32 = tuple_pick(0u32, 5u32) + tuple_pick(0u32, 0u32);
+    bonus + hi + tp
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&multi_form_match(false)), 17);
+    assert!(
+        !unproved(&multi_form_match(true)).is_empty(),
+        "returning 1 instead of 0 on `(0u32, 0u32)` in tuple match must fail"
+    );
+}

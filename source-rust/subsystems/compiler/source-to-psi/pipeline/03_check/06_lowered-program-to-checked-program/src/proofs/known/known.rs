@@ -163,6 +163,8 @@ enum Origin {
     },
     /// Equalities of a term with itself, which hold by reflexivity alone.
     Reflexivity,
+    /// A closed constant premise proved directly by primitive kernel rules.
+    Closed(Arc<ProofNode>),
     Transport {
         premise: usize,
         equalities: Vec<usize>,
@@ -294,7 +296,10 @@ impl Fact<'_> {
                         parent.derives_from_assumption_at_or_after(facts, start)
                     });
                 }
-                Origin::SemanticAxiom(_) | Origin::PendingConjunct | Origin::Reflexivity => {
+                Origin::SemanticAxiom(_)
+                | Origin::PendingConjunct
+                | Origin::Reflexivity
+                | Origin::Closed(_) => {
                     return false;
                 }
             }
@@ -384,6 +389,10 @@ impl Fact<'_> {
                     ),
                     _ => reflexive,
                 }
+            }
+            Origin::Closed(proof) => {
+                work.record_node();
+                return proof.as_ref().clone();
             }
             Origin::ImplicationElimination {
                 implication,
@@ -531,6 +540,77 @@ fn holds_by_reflexivity(proposition: &Proposition) -> bool {
     match proposition {
         Proposition::Conjunction(parts) => !parts.is_empty() && parts.iter().all(reflexive),
         proposition => reflexive(proposition),
+    }
+}
+
+/// Proves a closed constant premise (such as `10u32 < 25u32` or `25u32 < 0u32 || 0u32 < 25u32`
+/// after `ValueEqualityTransport` substitutes a call argument) directly with kernel-checked
+/// primitive rules so guarded postconditions flatten into usable equations and bounds.
+fn prove_closed_premise(
+    context: &PropositionContext,
+    proposition: &Proposition,
+) -> Option<ProofNode> {
+    match proposition {
+        Proposition::Truth => Some(ProofNode {
+            conclusion: Proposition::Truth,
+            rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+        }),
+        Proposition::Conjunction(parts) => {
+            let mut proofs = Vec::with_capacity(parts.len());
+            for part in parts {
+                proofs.push(prove_closed_premise(context, part)?);
+            }
+            Some(ProofNode {
+                conclusion: proposition.clone(),
+                rule: ProofRule::ConjunctionIntroduction(proofs),
+            })
+        }
+        Proposition::Disjunction(parts) => {
+            for (index, part) in parts.iter().enumerate() {
+                if let Some(proof) = prove_closed_premise(context, part) {
+                    return Some(ProofNode {
+                        conclusion: proposition.clone(),
+                        rule: ProofRule::DisjunctionIntroduction {
+                            disjunct: Box::new(proof),
+                            index,
+                        },
+                    });
+                }
+            }
+            None
+        }
+        Proposition::Equal(left, right) if left == right => Some(ProofNode {
+            conclusion: proposition.clone(),
+            rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+        }),
+        Proposition::IntegerMathEqual(left, right) if left == right => Some(ProofNode {
+            conclusion: proposition.clone(),
+            rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+        }),
+        Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::Implication { .. } => {
+            let mut has_free_value = false;
+            proposition.visit_value_ids(|_| has_free_value = true);
+            if has_free_value {
+                return None;
+            }
+            proof_admission::decide_primitive(
+                context,
+                proposition,
+                PrimitiveJudgment::ClosedIntegerRelation,
+            )
+            .ok()
+            .map(|()| ProofNode {
+                conclusion: proposition.clone(),
+                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+            })
+        }
+        _ => None,
     }
 }
 
@@ -728,8 +808,21 @@ impl<'source> Known<'source> {
                             index
                         }
                         None => {
-                            next_pending.push(implication);
-                            continue;
+                            if let Some(proof) = prove_closed_premise(context, premise) {
+                                let index = facts.len();
+                                fact_hashes.entry(premise_hash).or_insert(index);
+                                let proposition = Cow::Owned(premise.as_ref().clone());
+                                facts.push(Fact {
+                                    proposition,
+                                    origin: Origin::Closed(Arc::new(proof)),
+                                    cached_proof: Arc::new(OnceLock::new()),
+                                    axiom: None,
+                                });
+                                index
+                            } else {
+                                next_pending.push(implication);
+                                continue;
+                            }
                         }
                     };
                     let before = facts.len();
@@ -1435,7 +1528,40 @@ impl<'source> Known<'source> {
                 scope.record(index, result, &self.equations, &transport.selected);
             }
             self.integer_equalities(first, defined);
-            for derived in first..self.facts.len() {
+            let mut cursor = first;
+            while cursor < self.facts.len() {
+                let derived = cursor;
+                cursor += 1;
+                if let Proposition::Implication {
+                    premise,
+                    conclusion,
+                } = self.facts[derived].proposition()
+                    && let Some(proof) = prove_closed_premise(context, premise)
+                {
+                    let premise_prop = premise.as_ref().clone();
+                    let conclusion = conclusion.as_ref().clone();
+                    let premise_index = self.facts.len();
+                    self.facts.push(Fact {
+                        proposition: Cow::Owned(premise_prop),
+                        origin: Origin::Closed(Arc::new(proof)),
+                        cached_proof: Arc::new(OnceLock::new()),
+                        axiom: None,
+                    });
+                    let emitted = self.facts.len();
+                    flatten(
+                        &conclusion,
+                        |part| Cow::Owned(part.clone()),
+                        Origin::ImplicationElimination {
+                            implication: derived,
+                            premise: premise_index,
+                        },
+                        None,
+                        &mut self.facts,
+                        conjuncts,
+                    );
+                    self.integer_equalities(emitted, defined);
+                    continue;
+                }
                 if let Some(value) = self
                     .add_literal(derived, defined)
                     .or_else(|| self.add_integer_alias(derived, defined, values))
