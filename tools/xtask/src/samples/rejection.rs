@@ -37,7 +37,24 @@ impl Site {
 
     pub(super) fn judge(&self, project: &SampleProject, diagnostics: &str) -> Result<(), String> {
         let full = project.directory.join(&self.file);
-        let absolute = format!("{}:{}:{}", full.display(), self.line, self.column);
+        // Windows strips the verbatim prefix when it renders a diagnostic.
+        #[cfg(windows)]
+        let full = {
+            let text = full.to_string_lossy();
+            if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+                PathBuf::from(format!(r"\\{share}"))
+            } else if let Some(path) = text.strip_prefix(r"\\?\") {
+                PathBuf::from(path)
+            } else {
+                full
+            }
+        };
+        let coordinates = format!(":{}:{}", self.line, self.column);
+        let at_site = |position: &str| {
+            position
+                .strip_suffix(&coordinates)
+                .is_some_and(|path| Path::new(path) == full)
+        };
         let relative = format!("{}:{}:{}", self.file.display(), self.line, self.column);
         let lines: Vec<_> = diagnostics.lines().map(str::trim).collect();
         let blocks = lines.chunk_by(|_, next| {
@@ -52,15 +69,15 @@ impl Site {
             // The gate passes the project path to the CLI. Its full path
             // distinguishes imported files with the same basename.
             let located = error
-                .strip_prefix(&absolute)
-                .is_some_and(|tail| tail.starts_with(": "))
+                .match_indices(": ")
+                .any(|(end, _)| at_site(&error[..end]))
                 || block[1..].iter().any(|line| {
                     let location = line.strip_prefix("at ").or_else(|| {
                         line.strip_prefix("in package `")?
                             .split_once("`, ")
                             .map(|(_, path)| path)
                     });
-                    location == Some(absolute.as_str())
+                    location.is_some_and(at_site)
                 });
             if located {
                 let reason = block
@@ -98,6 +115,10 @@ mod tests {
             format!("error: transferred\n    in package `probe`, {position}"),
             format!("error: transferred\n    at {position}"),
             format!("error: {position}: transferred"),
+            format!(
+                "error: transferred\n    at {}/./main.omg:34:28",
+                directory.display()
+            ),
         ] {
             judge_rejection(&project, Some(1), &message).unwrap();
         }
