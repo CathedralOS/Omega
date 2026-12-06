@@ -3605,3 +3605,411 @@ fn type_qualification_violations_reject_instead_of_refusing_unsupported() {
         "names no visible domain declaration",
     );
 }
+
+#[test]
+fn clause_call_and_packed_dispatch_violations_reject_instead_of_refusing_unsupported() {
+    use crate::source_state::data::DataDefinition;
+    use crate::source_state::expression::{TableBorrowExpression, TableCallExpression};
+    use crate::source_state::machine::{Machine, MachineBodyStatus};
+    use crate::source_state::signature::StateParameter;
+    use crate::source_state::state::State;
+    use crate::source_state::statement::StatementNode;
+    use numeric_literals::{IntegerLanding, LandedIntegerType};
+    use numerics::arithmetic::ArithmeticDomain;
+    use terminal_check_tables::RefusalReason;
+
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let src_id = sources
+        .add_checked_instance(
+            "clause_calls.omg".into(),
+            "caller helper unit_fn Pair Other",
+            "clause_calls".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let span =
+        |start, end| source_text::SourceSpan::new(src_id, source_text::Span::new(start, end));
+
+    let mut builder = SymbolTableBuilder::with_sources(Some(std::sync::Arc::new(sources)));
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let children = builder.insert_children(
+        root,
+        builtin_type_symbols().into_iter().chain([
+            (SymbolKind::Machine, SymbolNameRef::Source(span(0, 6))),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(7, 13))),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(14, 21))),
+            (SymbolKind::Data, SymbolNameRef::Source(span(22, 26))),
+            (SymbolKind::Data, SymbolNameRef::Source(span(27, 32))),
+            (SymbolKind::Parameter, SymbolNameRef::Static("p")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("other_arg")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("u8_arg")),
+            (SymbolKind::Machine, SymbolNameRef::Static("record_helper")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("rec_formal")),
+            (
+                SymbolKind::Parameter,
+                SymbolNameRef::Static("borrowed_formal"),
+            ),
+        ]),
+    );
+    let declared = u32::try_from(symbols::BUILTIN_TYPE_COUNT).unwrap();
+    let caller = children.handle_at(declared);
+    let helper = children.handle_at(declared + 1);
+    let unit_fn = children.handle_at(declared + 2);
+    let pair = children.handle_at(declared + 3);
+    let other = children.handle_at(declared + 4);
+    let helper_param = children.handle_at(declared + 5);
+    let other_arg = children.handle_at(declared + 6);
+    let u8_arg = children.handle_at(declared + 7);
+    let record_helper = children.handle_at(declared + 8);
+    let rec_formal = children.handle_at(declared + 9);
+    let borrowed_formal = children.handle_at(declared + 10);
+
+    let helper_state = builder
+        .insert_children(helper, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+    let unit_state = builder
+        .insert_children(unit_fn, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+    let rec_state = builder
+        .insert_children(
+            record_helper,
+            [(SymbolKind::State, SymbolNameRef::Static("run"))],
+        )
+        .handle_at(0);
+
+    let symbols = builder.finish();
+    let builtin =
+        |atom: symbols::BuiltinTypeAtom| children.handle_at(u32::try_from(atom.ordinal()).unwrap());
+    let u8_sym = builtin(symbols::BuiltinTypeAtom::U8);
+    let u64_sym = builtin(symbols::BuiltinTypeAtom::U64);
+
+    let mut typed = TypedTrees {
+        symbols,
+        ..Default::default()
+    };
+    let named = |typed: &mut TypedTrees, symbol, name: &str| {
+        typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol,
+            name: name.into(),
+        })
+    };
+    let u8_ref = named(&mut typed, u8_sym, "u8");
+    let _u64_ref = named(&mut typed, u64_sym, "u64");
+    let pair_ref = named(&mut typed, pair, "Pair");
+
+    typed.push_data_definition(DataDefinition {
+        symbol: pair,
+        name: "Pair".into(),
+        ..Default::default()
+    });
+    typed.push_data_definition(DataDefinition {
+        symbol: other,
+        name: "Other".into(),
+        ..Default::default()
+    });
+
+    let make_name = |typed: &mut TypedTrees, symbol, label: &'static str| {
+        let mut members = arena::HandleSpan::empty();
+        typed.expression_table.push_name_path_member(
+            &mut members,
+            crate::source_state::name::Identifier::generated(label),
+        );
+        typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                members,
+                head_symbol: symbol,
+                symbol,
+                ..Default::default()
+            }))
+    };
+
+    let helper_ret = make_name(&mut typed, helper_param, "p");
+    let helper_params = typed.state_parameters.insert_many([StateParameter {
+        symbol: helper_param,
+        name: "p".into(),
+        type_reference: u8_ref,
+        ..Default::default()
+    }]);
+    let helper_stmts = typed
+        .statement_table
+        .insert_statements([StatementNode::Expression(helper_ret)]);
+    let helper_states = typed.machine_states.insert_many([State {
+        symbol: helper_state,
+        parameters: helper_params,
+        return_type: u8_ref,
+        statement_nodes: helper_stmts,
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: helper,
+        states: helper_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+
+    let unit_states = typed.machine_states.insert_many([State {
+        symbol: unit_state,
+        return_type: TypeReferenceHandle::invalid(),
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: unit_fn,
+        states: unit_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+
+    let u8_lit = typed.expression_table.insert(ExpressionNode::Integer(
+        IntegerLiteral::from_value(7).with_landing(IntegerLanding {
+            landed_type: LandedIntegerType::U8,
+            domain: ArithmeticDomain::Exact,
+        }),
+    ));
+    let bool_lit = typed.expression_table.insert(ExpressionNode::Boolean(true));
+    let rec_params = typed.state_parameters.insert_many([StateParameter {
+        symbol: rec_formal,
+        name: "rec_formal".into(),
+        type_reference: pair_ref,
+        ..Default::default()
+    }]);
+    let rec_stmts = typed
+        .statement_table
+        .insert_statements([StatementNode::Expression(u8_lit)]);
+    let rec_states = typed.machine_states.insert_many([State {
+        symbol: rec_state,
+        parameters: rec_params,
+        return_type: u8_ref,
+        statement_nodes: rec_stmts,
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: record_helper,
+        states: rec_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+
+    let other_name = make_name(&mut typed, other_arg, "other_arg");
+    let shared_other_borrow =
+        typed
+            .expression_table
+            .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                target: other_name,
+                access: ReferenceAccess::Shared,
+            }));
+    let mutable_other_borrow =
+        typed
+            .expression_table
+            .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                target: other_name,
+                access: ReferenceAccess::Mutable,
+            }));
+
+    let one_u8_arg = typed.expression_table.insert_expression_handles([u8_lit]);
+    let one_bool_arg = typed.expression_table.insert_expression_handles([bool_lit]);
+    let one_other_arg = typed
+        .expression_table
+        .insert_expression_handles([other_name]);
+
+    let call_unresolved = TableCallExpression {
+        target_symbol: SymbolHandle::invalid(),
+        ..Default::default()
+    };
+    let call_non_machine = TableCallExpression {
+        target_symbol: pair,
+        ..Default::default()
+    };
+    let call_valid_helper = TableCallExpression {
+        target_symbol: helper,
+        arguments: one_u8_arg,
+        ..Default::default()
+    };
+    let call_wrong_arity = TableCallExpression {
+        target_symbol: helper,
+        arguments: arena::HandleSpan::empty(),
+        ..Default::default()
+    };
+    let call_wrong_scalar = TableCallExpression {
+        target_symbol: helper,
+        arguments: one_bool_arg,
+        ..Default::default()
+    };
+    let call_unit = TableCallExpression {
+        target_symbol: unit_fn,
+        ..Default::default()
+    };
+    let call_wrong_record = TableCallExpression {
+        target_symbol: record_helper,
+        arguments: one_other_arg,
+        ..Default::default()
+    };
+
+    let mut program = Program::new(&typed, false);
+    let id = program.reserve_row(caller).unwrap();
+    let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let u8_value = crate::body::ValueType::plain(u8_scalar);
+    let pair_record = program.record(id, pair).unwrap();
+    let other_record = program.record(id, other).unwrap();
+
+    let slots = [
+        Slot {
+            symbol: other_arg,
+            value_type: other_record,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        },
+        Slot {
+            symbol: u8_arg,
+            value_type: u8_value,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        },
+    ];
+    let scope = ClauseScope {
+        logical: None,
+        subject: None,
+        formal_fields: true,
+        slots: &slots,
+        values: &[],
+        bound: &[],
+        owner: caller,
+        result: ResultTerm::Absent("result in test"),
+    };
+    let call_span = span(0, 6);
+
+    // Positive twins: resolved helper call, shared borrow projection, and matching scalar binding.
+    assert_eq!(
+        program
+            .selected_clause_machine(id, Some(call_span), &call_valid_helper)
+            .unwrap(),
+        helper
+    );
+    assert!(
+        program
+            .unfold(id, &scope, call_span, &[u8_lit], &call_valid_helper)
+            .is_ok()
+    );
+    assert!(
+        program
+            .shared_borrowed_clause_projection(
+                id,
+                &scope,
+                borrowed_formal,
+                other_record,
+                shared_other_borrow,
+            )
+            .is_ok()
+    );
+    let mut good_bound = [(
+        helper_param,
+        ScalarTerm::value(ValueId::new(1).unwrap(), u8_scalar),
+    )];
+    assert!(
+        program
+            .bind_call_arguments(id, &scope, &call_valid_helper, &mut good_bound)
+            .is_ok()
+    );
+
+    let expect_violation = |refusal: crate::Refusal, expected: &str| {
+        assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+        assert!(
+            refusal.detail.contains(expected),
+            "expected `{expected}` in `{}`",
+            refusal.detail
+        );
+    };
+
+    // Negative twins in `clause_calls.rs`: all reject with `Violation`, never `Unsupported`.
+    expect_violation(
+        program
+            .selected_clause_machine(id, Some(call_span), &call_unresolved)
+            .unwrap_err(),
+        "names no resolved target declaration",
+    );
+    expect_violation(
+        program
+            .selected_clause_machine(id, Some(call_span), &call_non_machine)
+            .unwrap_err(),
+        "targets a declaration that is not a machine",
+    );
+    expect_violation(
+        program
+            .unfold(id, &scope, call_span, &[], &call_wrong_arity)
+            .err()
+            .expect("wrong arity in unfold must reject"),
+        "expects 1 argument(s), got 0",
+    );
+    expect_violation(
+        program
+            .unfold(id, &scope, call_span, &[], &call_unit)
+            .err()
+            .expect("Unit callee in clause must reject"),
+        "returns Unit and has no value",
+    );
+    expect_violation(
+        program
+            .unfold(id, &scope, call_span, &[other_name], &call_wrong_record)
+            .err()
+            .expect("record type mismatch in clause must reject"),
+        "expects the `Pair` data type but got `Other`",
+    );
+    expect_violation(
+        program
+            .shared_borrowed_clause_projection(
+                id,
+                &scope,
+                borrowed_formal,
+                other_record,
+                mutable_other_borrow,
+            )
+            .err()
+            .expect("mutable borrow in clause must reject"),
+        "must be a shared borrow",
+    );
+    expect_violation(
+        program
+            .shared_borrowed_clause_projection(
+                id,
+                &scope,
+                borrowed_formal,
+                pair_record,
+                shared_other_borrow,
+            )
+            .err()
+            .expect("borrowed type mismatch in clause must reject"),
+        "expects the `Pair` data type but got `Other`",
+    );
+    let mut bad_arity_bound = [(
+        helper_param,
+        ScalarTerm::value(ValueId::new(1).unwrap(), u8_scalar),
+    )];
+    expect_violation(
+        program
+            .bind_call_arguments(id, &scope, &call_wrong_arity, &mut bad_arity_bound)
+            .unwrap_err(),
+        "expects 1 argument(s), got 0",
+    );
+    let mut bad_type_bound = [(
+        helper_param,
+        ScalarTerm::value(ValueId::new(1).unwrap(), u8_scalar),
+    )];
+    expect_violation(
+        program
+            .bind_call_arguments(id, &scope, &call_wrong_scalar, &mut bad_type_bound)
+            .unwrap_err(),
+        "scalar carrier `bool` but the parameter it is passed for requires `u8`",
+    );
+}
