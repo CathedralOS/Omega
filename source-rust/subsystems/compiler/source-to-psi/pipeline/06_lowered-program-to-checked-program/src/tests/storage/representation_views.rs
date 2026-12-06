@@ -378,7 +378,7 @@ machine bytes_of(rows: @[Padded]) requires rows.length <= 8 {
         "machine scribble(bytes: @mutable [u8]) {
     let same: @mutable [u8] = bytes as @mutable [u8];
 }",
-        "expression exclusive storage view without establishment and handback evidence",
+        "exclusive storage view without establishment and handback evidence",
     );
 }
 

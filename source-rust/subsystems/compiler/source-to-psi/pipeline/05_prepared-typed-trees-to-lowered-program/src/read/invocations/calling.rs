@@ -16,6 +16,7 @@ use semantic_vocabulary::{CallingSignatureId, MachineId};
 use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
 
+use crate::publication::identity as foreign;
 use crate::read::Program;
 
 pub(crate) use lowered_source_publication::CallingPolicySelections;
@@ -53,7 +54,7 @@ impl SourceCallingPolicies {
                     typed,
                     source_provenance::DependencyScope::Product,
                 ))
-                .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?
+                .map_err(|diagnostic| foreign(context, diagnostic.message))?
                 .signatures()
                 .abi_signatures(),
             None => &[],
@@ -62,7 +63,7 @@ impl SourceCallingPolicies {
             rows.get(signature.row)
                 .filter(|row| row.id == signature.id)
                 .ok_or_else(|| {
-                    crate::read::unavailable(
+                    foreign(
                         context,
                         "selected calling ABI lost its exact prepared catalog row",
                     )
@@ -115,7 +116,7 @@ impl Program<'_> {
             .trait_machine_signature(requirement)
             .filter(|(owner, _)| owner.is_boundary && owner.symbol == scope.declaration.symbol)
             .ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "Calling requirement lost its exact declaring boundary header",
                 )
@@ -124,7 +125,7 @@ impl Program<'_> {
             .applied_callable_signature(scope, requirement)
             .or_else(|| scope.keeps_declared_signatures(typed).then_some(declared))
             .ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "Calling requirement lost its prepared source contract application",
                 )
@@ -176,7 +177,7 @@ impl Program<'_> {
             .trait_machine_signature(requirement)
             .filter(|(owner, _)| owner.is_boundary && owner.symbol == declaring.declaration.symbol)
             .ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "Calling requirement lost its exact declaring boundary header",
                 )
@@ -189,7 +190,7 @@ impl Program<'_> {
                     .then_some(declared)
             })
             .ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "Calling requirement lost its prepared source contract application",
                 )
@@ -222,14 +223,14 @@ impl Program<'_> {
         prepared: &SourceCallingPolicies,
     ) -> Checked<()> {
         if self.type_purpose != crate::read::storage_metadata::TypePurpose::StorageDescription {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "Calling headers before the complete body closure",
             ));
         }
         for header in &prepared.headers {
             let scope = header.declaring.scope(self.typed).ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "Calling header lost its exact declaring application",
                 )
@@ -246,13 +247,13 @@ impl Program<'_> {
     ) -> Checked<()> {
         for environment in &self.boundary_parent_contracts {
             let scope = environment.scope(self.typed).ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "boundary parent contract lost its exact application",
                 )
             })?;
             let identity = application_identity(self.typed, &scope).ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "boundary parent contract has no complete application identity",
                 )
@@ -262,7 +263,7 @@ impl Program<'_> {
                 scope.argument_owner,
                 identity,
             )) {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "boundary parent contract has no admitted contract owner",
                 ));
@@ -281,7 +282,7 @@ impl Program<'_> {
         let (applications, entries) = match selected {
             Some(selected) => {
                 if !std::ptr::eq(typed, selected.source) {
-                    return Err(crate::read::unavailable(
+                    return Err(foreign(
                         context,
                         "calling policy selections belong to another source owner",
                     ));
@@ -310,26 +311,26 @@ impl Program<'_> {
                     .calling_catalog(typed, source_provenance::DependencyScope::Product)
                     .as_ref()
                     .map(Arc::clone)
-                    .map_err(|reason| crate::read::unavailable(context, reason.clone()))?;
+                    .map_err(|reason| foreign(context, reason.clone()))?;
                 prepared.catalog = Some(Arc::clone(&catalog));
                 catalog
             }
         };
         let bound_catalog = prepared_catalog
             .bind(context_source)
-            .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?;
+            .map_err(|diagnostic| foreign(context, diagnostic.message))?;
         let catalog = bound_catalog.signatures();
         let calling = catalog.calling();
         let mut calling_vocabulary = None;
         for environment in &environments {
             let scope = environment.scope(typed).ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "selected calling schema has no current exact application",
                 )
             })?;
             let owner = application_identity(typed, &scope).ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "selected calling schema has no complete application identity",
                 )
@@ -343,7 +344,7 @@ impl Program<'_> {
                 continue;
             }
             if !scope.declaration.is_boundary {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "selected calling schema is not a boundary declaration",
                 ));
@@ -351,7 +352,7 @@ impl Program<'_> {
             self.served(context, scope.declaration.symbol)?;
             let declaration = typed
                 .normalized_hermetic_symbol_identity(scope.declaration.symbol)
-                .map_err(|reason| crate::read::unavailable(context, reason))?;
+                .map_err(|reason| foreign(context, reason))?;
             // Explicit nominations select Product calling contracts. A boundary
             // read only to complete its inherited contract belongs to this compilation.
             let nominated = applications.contains(environment)
@@ -369,9 +370,9 @@ impl Program<'_> {
                 .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?;
             schema
                 .validate_correspondence()
-                .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?;
+                .map_err(|diagnostic| foreign(context, diagnostic.message))?;
             if schema.declaration.root_application_identity() != Some(owner.as_str()) {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "selected schema projection changed its complete root application",
                 ));
@@ -434,26 +435,26 @@ impl Program<'_> {
                     },
                 )
                 .ok_or_else(|| {
-                    crate::read::unavailable(
+                    foreign(
                         context,
                         "prepared Calling instance lost its complete source application",
                     )
                 })?;
                 let candidate = application_identity(typed, &candidate).ok_or_else(|| {
-                    crate::read::unavailable(
+                    foreign(
                         context,
                         "prepared Calling instance has no portable application identity",
                     )
                 })?;
                 if candidate == owner && matched.replace(instance).is_some() {
-                    return Err(crate::read::unavailable(
+                    return Err(foreign(
                         context,
                         "selected Calling application has competing prepared instances",
                     ));
                 }
             }
             let instance = matched.ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "selected schema application has no exactly corresponding Calling instance",
                 )
@@ -475,7 +476,7 @@ impl Program<'_> {
                     .conformance_application;
                 let identity =
                     std::str::from_utf8(record.identity_encoding.as_ref()).map_err(|_| {
-                        crate::read::unavailable(
+                        foreign(
                             context,
                             "Calling policy capture has non-UTF-8 application identity",
                         )
@@ -489,7 +490,7 @@ impl Program<'_> {
                 self.conformance_declaration(context, policy.supply.provider)?
             };
             if !formed {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "Calling policy has no exact source implementation declaration",
                 ));
@@ -510,7 +511,7 @@ impl Program<'_> {
                     return Err(crate::read::unavailable(context, reason.clone()));
                 }
                 let source = catalog.applied_declaration(signature).ok_or_else(|| {
-                    crate::read::unavailable(
+                    foreign(
                         context,
                         "Calling instance lost an exact requirement declaration",
                     )
@@ -520,7 +521,7 @@ impl Program<'_> {
                     .as_ref()
                     .and_then(|scope| scope.scope(typed))
                     .ok_or_else(|| {
-                        crate::read::unavailable(
+                        foreign(
                             context,
                             "Calling signature lost its exact declaring application",
                         )
@@ -542,7 +543,7 @@ impl Program<'_> {
                     let (row_index, row) = match (rows.next(), rows.next()) {
                         (Some(row), None) => row,
                         _ => {
-                            return Err(crate::read::unavailable(
+                            return Err(foreign(
                                 context,
                                 "Calling signature has no unique complete ABI key",
                             ));
@@ -552,7 +553,7 @@ impl Program<'_> {
                         .projections_in_context(typed, self.purpose)
                         .any(|projection| projection.source == source.symbol)
                     {
-                        return Err(crate::read::unavailable(
+                        return Err(foreign(
                             context,
                             "Calling ABI key does not retain its exact requirement source",
                         ));
@@ -586,7 +587,7 @@ impl Program<'_> {
                             || existing.signatures != new_instance.signatures
                             || existing.schema != new_instance.schema
                         {
-                            return Err(crate::read::unavailable(
+                            return Err(foreign(
                                 context,
                                 "equal Calling applications select different policies or signatures",
                             ));
@@ -607,33 +608,33 @@ impl Program<'_> {
         let mut entry_targets = Vec::with_capacity(entries.len());
         for entry in entries {
             if entry_targets.contains(&entry.target) {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "selected entry target has competing source contract nominations",
                 ));
             }
             entry_targets.push(entry.target);
             if entry.target.is_empty() {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "selected entry contract has no exact target coordinate",
                 ));
             }
             let scope = entry.application.scope(typed).ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "selected entry contract lost its complete source application",
                 )
             })?;
             let application = application_identity(typed, &scope).ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "selected entry contract has no canonical full application identity",
                 )
             })?;
             let declaration = typed
                 .normalized_hermetic_symbol_identity(scope.declaration.symbol)
-                .map_err(|reason| crate::read::unavailable(context, reason))?;
+                .map_err(|reason| foreign(context, reason))?;
             if !prepared.requests.iter().any(|request| {
                 request.declaration == declaration
                     && request
@@ -641,7 +642,7 @@ impl Program<'_> {
                         .iter()
                         .any(|instance| instance.declaring_application == application)
             }) {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "selected entry contract has no admitted normalized schema application",
                 ));
@@ -657,7 +658,7 @@ impl Program<'_> {
                     || known.physical_source_digest != entry.physical_source_digest
                     || known.entry != implementation
                 {
-                    return Err(crate::read::unavailable(
+                    return Err(foreign(
                         context,
                         "selected entry target has competing source contract nominations",
                     ));
@@ -790,6 +791,10 @@ mod inherited_contract_owner_tests {
             let refused = program
                 .require_complete_boundary_parent_contracts(context, &policies)
                 .expect_err("another completed application cannot supply the inherited contract");
+            assert_eq!(
+                refused.reason,
+                terminal_check_tables::RefusalReason::ForeignIdentity
+            );
             assert_eq!(
                 refused.detail,
                 "boundary parent contract has no admitted contract owner"

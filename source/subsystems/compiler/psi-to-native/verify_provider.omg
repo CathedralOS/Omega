@@ -14,7 +14,7 @@ M28 `provider-admission` backend verifier
 Fails closed with `CHK_PROVIDER_ADMISSION` (203).
 */
 
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as chk;
 
 public const PROV_REASON_OK: u8           = 0;
 public const PROV_REASON_UNSEALED: u8     = 1;

@@ -1,0 +1,52 @@
+// Both Windows targets expose the same pointer/scalar Kernel32 signatures.
+// Only the acquisition touches the Win32 command line. Parsing owns its copy.
+use arguments.omg;
+use windows_arguments.omg as parser;
+use {omega}/language/core/process_authority.omg as process;
+
+boundary trait WindowsWideCommandLine {
+    machine get() -> u64 reaches |process|::ProcessArguments;
+    machine copy(destination: @mutable [u16; 32768], source: u64, capacity: i32) -> u64
+    requires source != 0 && capacity == 32768
+    reaches |process|::ProcessArguments;
+}
+
+public WindowsProcessArguments satisfies |arguments|::ProcessArgumentReader {
+    machine read_argument(index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead
+    reaches |process|::ProcessArguments {
+        let address: u64 = WindowsWideCommandLine::get();
+        transition address != 0 {
+            true -> read_copy(address, index, output),
+            false -> |arguments|::ArgumentRead::Error
+        }
+    }
+}
+
+machine read_copy(address: u64, index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead
+requires address != 0
+reaches |process|::ProcessArguments {
+    mutable raw: [u16; 32768];
+    let copied: u64 = WindowsWideCommandLine::copy(@mutable raw, address, 32768);
+    transition copied != 0 {
+        true -> {
+            let length: u64 = terminator(@raw[..], 0, 32768);
+            transition length < 32768 {
+                true -> (|parser|::read_argument(@mutable raw[0..length], index, output)),
+                false -> |arguments|::ArgumentRead::Error
+            }
+        },
+        false -> |arguments|::ArgumentRead::Error
+    }
+}
+
+machine terminator(line: @[u16], pos: u64, remaining: u64) -> u64
+terminates by remaining {
+    transition pos < line.length && remaining > 0 {
+        true -> {
+            transition line[pos] == 0 {
+                true -> pos, false -> terminator(line, pos + 1, remaining - 1)
+            }
+        },
+        false -> pos
+    }
+}

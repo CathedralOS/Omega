@@ -31,7 +31,7 @@ impl Converter<'_, '_> {
         let data = typed
             .unique_data_definition_by_symbol(symbol)
             .ok_or_else(|| {
-                unserved(
+                reject_signature(
                     id,
                     "mathematical type application needs its data declaration",
                 )
@@ -54,7 +54,7 @@ impl Converter<'_, '_> {
                 .iter()
                 .any(|param| param.kind != TypeParameterKind::Type)
         {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical type application needs the full unconstrained sum or record",
             ));
@@ -76,12 +76,15 @@ impl Converter<'_, '_> {
             || !typed.data_members(data).iter().all(|member|
                 matches!(member, DataMember::Variant(case) if case.requires_facts.is_empty()))
         {
-            return Err(unserved(id, "mathematical type application needs the full unconstrained sum"));
+            return Err(reject_signature(
+                id,
+                "mathematical type application needs the full unconstrained sum",
+            ));
         }
         let (parameters, fields) = self
             .program
             .generic_template_fields(symbol)
-            .map_err(|why| unserved(id, why))?;
+            .map_err(|why| reject_signature(id, why))?;
         let cases = fields
             .into_iter()
             .map(|fields| {
@@ -92,9 +95,10 @@ impl Converter<'_, '_> {
                         TemplateField::Parameter(position) => {
                             Ok(GenericPlainField::Parameter(position))
                         }
-                        TemplateField::Closed => {
-                            Err(unserved(id, "closed field needs its mathematical type"))
-                        }
+                        TemplateField::Closed => Err(reject_signature(
+                            id,
+                            "closed field needs its mathematical type",
+                        )),
                     })
                     .collect::<Checked<Vec<_>>>()
             })
@@ -126,7 +130,7 @@ impl Converter<'_, '_> {
             .find(|(symbol, _)| *symbol == data.symbol)
         {
             return entry.ok_or_else(|| {
-                unserved(id, "record depends on its own unfinished mathematical type")
+                reject_signature(id, "record depends on its own unfinished mathematical type")
             });
         }
         let position = self.named_records.len();
@@ -138,10 +142,13 @@ impl Converter<'_, '_> {
         let mut level = Level::Constant(0);
         for member in typed.data_members(data) {
             let DataMember::Field(field) = member else {
-                return Err(unserved(id, "mathematical record needs its exact fields"));
+                return Err(foreign_signature(
+                    id,
+                    "mathematical record needs its exact fields",
+                ));
             };
             if field.mathematical_type.is_some() || field.relevance.is_erased() {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "generic record needs its dependent mathematical field",
                 ));
@@ -150,11 +157,10 @@ impl Converter<'_, '_> {
             level = level.maximum(self.domain_level(id, 0, &domains, ty)?);
             fields.push(ty);
         }
-        let mut body = self
-            .signature
-            .arena
-            .product_type(&fields)
-            .ok_or_else(|| unserved(id, "mathematical record needs at least one field"))?;
+        let mut body =
+            self.signature.arena.product_type(&fields).ok_or_else(|| {
+                reject_signature(id, "mathematical record needs at least one field")
+            })?;
         let mut ty = self.signature.arena.insert(Term::Sort(Sort::Type(level)));
         for domain in domains.into_iter().rev() {
             ty = self.signature.arena.insert(Term::Pi {
@@ -188,7 +194,10 @@ impl Converter<'_, '_> {
             levels,
         } = self.signature.arena.get(ty)
         else {
-            return Err(unserved(id, "sum needs its expected inductive type"));
+            return Err(reject_signature(
+                id,
+                "sum needs its expected inductive type",
+            ));
         };
         let Some((shape, (source, _, generic))) = self
             .generic
@@ -196,13 +205,13 @@ impl Converter<'_, '_> {
             .enumerate()
             .find(|(_, (_, first, _))| *first == declaration)
         else {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "sum needs its declared generic inductive family",
             ));
         };
         if levels.len() != arguments.len() || arguments.len() != generic.parameters() as usize {
-            return Err(unserved(id, "sum has another parameter telescope"));
+            return Err(reject_signature(id, "sum has another parameter telescope"));
         }
         Ok(AppliedSum {
             shape,
@@ -224,7 +233,7 @@ impl Converter<'_, '_> {
         let typed = self.program.typed;
         let data = typed
             .unique_data_definition_by_symbol(sum.source)
-            .ok_or_else(|| unserved(id, "case has no declaring inductive family"))?;
+            .ok_or_else(|| foreign_signature(id, "case has no declaring inductive family"))?;
         typed
             .data_members(data)
             .iter()
@@ -235,7 +244,7 @@ impl Converter<'_, '_> {
                 };
                 (case.symbol == symbol).then_some((position, case))
             })
-            .ok_or_else(|| unserved(id, "case belongs to a different inductive family"))
+            .ok_or_else(|| reject_signature(id, "case belongs to a different inductive family"))
     }
 
     /// Instantiate each constructor argument at the actual element types.
@@ -250,7 +259,7 @@ impl Converter<'_, '_> {
         let fields = self.generic[sum.shape]
             .2
             .fields(case)
-            .ok_or_else(|| unserved(id, "sum has no such constructor"))?;
+            .ok_or_else(|| foreign_signature(id, "sum has no such constructor"))?;
         Ok(fields
             .iter()
             .map(|kind| match *kind {
@@ -269,19 +278,20 @@ impl Converter<'_, '_> {
         literal: &TableStructLiteral,
         expected: Option<TermHandle>,
     ) -> Checked<TermHandle> {
-        let ty = expected
-            .ok_or_else(|| unserved(id, "constructor needs its expected mathematical type"))?;
+        let ty = expected.ok_or_else(|| {
+            reject_signature(id, "constructor needs its expected mathematical type")
+        })?;
         let sum = self.applied_sum(id, ty)?;
         let symbol = literal
             .case_symbol
-            .ok_or_else(|| unserved(id, "a sum value needs a case"))?;
+            .ok_or_else(|| reject_signature(id, "a sum value needs a case"))?;
         let (at, declaration) = self.named_case_index(id, &sum, symbol)?;
         if literal.type_symbol != sum.source
             || literal.package.is_some()
             || literal.zero_omitted_fields
             || literal.application_type.is_valid()
         {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "case construction has explicit indices, hidden fields or defaults",
             ));
@@ -294,7 +304,7 @@ impl Converter<'_, '_> {
             .collect();
         let supplied = typed.expression_table.struct_fields(literal.fields);
         if supplied.len() != fields.len() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "case construction must supply each payload field",
             ));
@@ -305,7 +315,9 @@ impl Converter<'_, '_> {
             let source = supplied
                 .iter()
                 .find(|given| given.field_symbol == field)
-                .ok_or_else(|| unserved(id, "constructor needs its declared payload fields"))?;
+                .ok_or_else(|| {
+                    reject_signature(id, "constructor needs its declared payload fields")
+                })?;
             arguments.push(self.named_term(id, scope, levels, source.value, Some(domain))?);
         }
         let constructor = self.signature.arena.insert(Term::Constant {
@@ -352,12 +364,12 @@ impl Converter<'_, '_> {
         expected: Option<TermHandle>,
         definition: Option<SymbolHandle>,
     ) -> Checked<TermHandle> {
-        let result =
-            expected.ok_or_else(|| unserved(id, "mathematical match needs its result type"))?;
+        let result = expected
+            .ok_or_else(|| reject_signature(id, "mathematical match needs its result type"))?;
         let typed = self.program.typed;
         let table = &typed.expression_table;
         let &[capture] = table.match_captures(matched) else {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical match needs one inductive subject",
             ));
@@ -367,7 +379,7 @@ impl Converter<'_, '_> {
                 != crate::source_state::expression::ValueCaptureOwner::Match
             || table.value_capture(capture).definition != expression
         {
-            return Err(unserved(
+            return Err(foreign_signature(
                 id,
                 "match without its exact completed subject capture",
             ));
@@ -389,14 +401,14 @@ impl Converter<'_, '_> {
             subject,
             &mut Default::default(),
         )
-        .map_err(|_| unserved(id, "mathematical match needs the type of its subject"))?;
+        .map_err(|_| reject_signature(id, "mathematical match needs the type of its subject"))?;
         let result_sort = mathematical_kernel::infer_sort(
             &mut self.signature.arena,
             &context,
             result,
             &mut Default::default(),
         )
-        .map_err(|_| unserved(id, "mathematical match needs a well-formed result type"))?;
+        .map_err(|_| reject_signature(id, "mathematical match needs a well-formed result type"))?;
         // Data recursors return Type. Box a strict result at its own level
         // while computing the branches, then open the result for the caller.
         let strict = matches!(result_sort, Sort::Strict(_));
@@ -410,13 +422,13 @@ impl Converter<'_, '_> {
         let mut branches = vec![None; count];
         for arm in table.match_arms(matched.arms) {
             let &[pattern] = table.match_patterns(arm.patterns) else {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "mathematical match needs one constructor pattern per arm",
                 ));
             };
             if arm.guard.is_valid() {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "mathematical match needs unguarded constructor arms",
                 ));
@@ -439,7 +451,7 @@ impl Converter<'_, '_> {
                     )
                 }
                 _ => {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "mathematical match needs unguarded constructor arms",
                     ));
@@ -448,10 +460,13 @@ impl Converter<'_, '_> {
             let case_symbol = self
                 .program
                 .named_case(pattern_head)
-                .ok_or_else(|| unserved(id, "match pattern has no declared constructor"))?;
+                .ok_or_else(|| reject_signature(id, "match pattern has no declared constructor"))?;
             let (at, declaration) = self.named_case_index(id, &sum, case_symbol)?;
             if branches[at].is_some() {
-                return Err(unserved(id, "mathematical match repeats a constructor arm"));
+                return Err(reject_signature(
+                    id,
+                    "mathematical match repeats a constructor arm",
+                ));
             }
             let fields: Vec<_> = typed
                 .data_payload_fields(declaration)
@@ -462,7 +477,7 @@ impl Converter<'_, '_> {
                 given.component != language_core::PatternComponent::Fields
                     || !fields.contains(&given.field_symbol)
             }) {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "match binds a field outside the constructor payload",
                 ));
@@ -476,7 +491,7 @@ impl Converter<'_, '_> {
                     (Some(MatchFieldAction::Waive), None) => false,
                     (None, None) if has_rest => false,
                     _ => {
-                        return Err(unserved(
+                        return Err(reject_signature(
                             id,
                             "mathematical match needs each payload field once",
                         ));
@@ -561,9 +576,9 @@ impl Converter<'_, '_> {
         let mut arguments = sum.arguments;
         arguments.push(motive);
         for branch in branches {
-            arguments.push(
-                branch.ok_or_else(|| unserved(id, "mathematical match omits a constructor arm"))?,
-            );
+            arguments.push(branch.ok_or_else(|| {
+                reject_signature(id, "mathematical match omits a constructor arm")
+            })?);
         }
         arguments.push(subject);
         let mut eliminator_levels = sum.levels;

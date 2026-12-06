@@ -4531,3 +4531,77 @@ fn signed_multi_stride_requires_nonnegative_stride_proof() {
     let proof = prover.prove(&goal).unwrap();
     proof_admission::accept_certificate(&context, &goal, &positive, &[], &proof).unwrap();
 }
+
+// A fixed-array UTF-8 obligation expands to several implications per byte
+// whose antecedents (`0xC2 <= b && b <= 0xDF`, `b == 0xE0`, etc.) contradict
+// `b <= 0x7F` (`AsciiOnly`). Refuting those antecedents in place avoids
+// cloning every fact per implication in `prove_under`, while a byte whose
+// bound still admits the antecedent must remain refused.
+#[test]
+fn vacuous_implication_premises_refute_in_place_without_exhausting_steps() {
+    let byte = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let scalar_type = ScalarType::Integer(byte);
+    let count = 31u32;
+    let extra = 40u32;
+    let values = IdTable::from_rows((0..(count + extra)).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let term =
+        |index: u32| ScalarTerm::value(ValueId::new(u64::from(index) + 1).unwrap(), scalar_type);
+    let lit =
+        |value: u8| ScalarTerm::integer(byte, IntegerValue::Unsigned(u128::from(value))).unwrap();
+
+    let mut assumptions = Vec::new();
+    for i in 0..count {
+        assumptions.push(Proposition::LessOrEqual(term(i), lit(0x7F)));
+    }
+    for i in count..(count + extra) {
+        assumptions.push(Proposition::LessOrEqual(term(i), lit(200)));
+    }
+
+    let mut rules = Vec::new();
+    for i in 0..count {
+        let b = term(i);
+        for (low, high) in [(0xC2, 0xDF), (0xE0, 0xEF), (0xF0, 0xF4), (0x80, 0xBF)] {
+            rules.push(Proposition::Implication {
+                premise: Box::new(Proposition::Conjunction(vec![
+                    Proposition::LessOrEqual(lit(low), b.clone()),
+                    Proposition::LessOrEqual(b.clone(), lit(high)),
+                ])),
+                conclusion: Box::new(Proposition::Falsehood),
+            });
+        }
+        for exact in [0xE0, 0xED, 0xF0, 0xF4] {
+            rules.push(Proposition::Implication {
+                premise: Box::new(Proposition::Equal(b.clone(), lit(exact))),
+                conclusion: Box::new(Proposition::Falsehood),
+            });
+        }
+    }
+    let goal = Proposition::Conjunction(rules);
+
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover.prove(&goal).unwrap();
+    assert!(!prover.steps_exhausted());
+    assert_eq!(activity.started, 1);
+    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+
+    // Negative twin: relaxing byte 0 to `<= 0xE0` leaves `b0 == 0xE0` possible.
+    let mut negative = assumptions;
+    negative[0] = Proposition::LessOrEqual(term(0), lit(0xE0));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &negative, &[], &values, &mut activity);
+    assert!(prover.prove(&goal).is_err());
+}

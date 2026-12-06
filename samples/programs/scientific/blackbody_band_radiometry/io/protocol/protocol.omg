@@ -59,13 +59,17 @@ crashes? Trap
             false -> blocks? punctuation(protocol, value)
         }
     }
-    machine digit(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine digit(protocol: @mutable Protocol, value: i32) -> bool
+    requires value >= 48 && value <= 57
+    blocks? terminates? {
         transition protocol.position < 7 && protocol.accumulator <= 100000000.0 {
             true -> blocks? accumulate(protocol, value),
             false -> rejected()
         }
     }
-    machine accumulate(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine accumulate(protocol: @mutable Protocol, value: i32) -> bool
+    requires value >= 48 && value <= 57
+    blocks? terminates? {
         let digit: f64 = value as f64;
         transition protocol.decimal { true -> blocks? fractional(protocol, value - 48), false -> blocks? whole(protocol, digit - 48.0) }
     }

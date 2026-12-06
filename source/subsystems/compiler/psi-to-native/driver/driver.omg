@@ -2,7 +2,7 @@
 // have addresses, patch their calls in the completed output buffer.
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as chk;
 use emit.omg as x64;
 use emit_arm64.omg as arm64;
 use regalloc.omg as ra;

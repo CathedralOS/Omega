@@ -27,11 +27,10 @@ Owns ONLY AArch64 32-bit instruction encoders, `emit_arm64_append`,
 headers (ELF64, Mach-O, PE32+) live in sibling files under `pass4_emit/`.
 */
 
-use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as chk;
 use emit.omg as emit;
 use regalloc.omg as ra;
 use unwind_debug.omg as ud;
@@ -2670,7 +2669,6 @@ public machine emit_arm64(
 
 public machine emit_arm64_append_debug(
     src: @[u8],
-    ts: @|lex|::TokenStream,
     prog: @|arena|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
@@ -2683,13 +2681,12 @@ public machine emit_arm64_append_debug(
     let start_off: u64 = out.len;
     let ok_emit: bool = emit_arm64_append(prog, ir, cs, abi, out);
     transition ok_emit && out.len > start_off {
-        true -> record_meta(src, ts, prog, ir, file_id, start_off, out, ut, lm),
+        true -> record_meta(src, prog, ir, file_id, start_off, out, ut, lm),
         _ -> false
     }
 
     machine record_meta(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         file_id: u16,
@@ -2701,14 +2698,13 @@ public machine emit_arm64_append_debug(
     requires out.len > start_off terminates? {
         let code_len: u64 = out.len - start_off;
         transition ir.place_count <= 128 && ir.val_count <= 1024 && start_off <= 65536 && code_len <= 65536 {
-            true -> record_meta_bounded(src, ts, prog, ir, file_id, start_off, code_len, out, ut, lm),
+            true -> record_meta_bounded(src, prog, ir, file_id, start_off, code_len, out, ut, lm),
             _ -> false
         }
     }
 
     machine record_meta_bounded(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         file_id: u16,
@@ -2741,14 +2737,13 @@ public machine emit_arm64_append_debug(
             is_leaf
         );
         transition ok_u {
-            true -> record_blocks(src, ts, prog, ir, file_id, out, lm, 1, |ud|::line_cursor_init()),
+            true -> record_blocks(src, prog, ir, file_id, out, lm, 1, |ud|::line_cursor_init()),
             _ -> false
         }
     }
 
     machine record_blocks(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         file_id: u16,
@@ -2758,14 +2753,13 @@ public machine emit_arm64_append_debug(
         cur: |ud|::LineCursor
     ) -> bool terminates? {
         transition bi <= ir.block_count && bi < 256 {
-            true -> step_blk(src, ts, prog, ir, file_id, out, lm, bi, cur),
+            true -> step_blk(src, prog, ir, file_id, out, lm, bi, cur),
             _ -> true
         }
     }
 
     machine step_blk(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         file_id: u16,
@@ -2776,34 +2770,34 @@ public machine emit_arm64_append_debug(
     ) -> bool
     requires bi < 256 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
-        let byte_pos: u64 = find_bp(ts, prog, ir, b.first_inst, b.inst_count);
+        let byte_pos: u64 = find_bp(prog, ir, b.first_inst, b.inst_count);
         let next_cur: |ud|::LineCursor = |ud|::line_cursor_advance(src, cur, byte_pos);
         let ok_l: bool = |ud|::record_line_entry(lm, (out.block_offsets[bi] & 4294967295) as u32, next_cur.line, next_cur.col, file_id);
         transition ok_l {
-            true -> record_blocks(src, ts, prog, ir, file_id, out, lm, bi + 1, next_cur),
+            true -> record_blocks(src, prog, ir, file_id, out, lm, bi + 1, next_cur),
             _ -> false
         }
     }
 
-    machine find_bp(ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, fi: u64, ic: u64) -> u64 terminates? {
+    machine find_bp(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, fi: u64, ic: u64) -> u64 terminates? {
         let end_i: u64 = match fi <= 512 && ic <= 512 && fi + ic <= 512 { true -> (fi + ic), _ -> 512 };
-        let tp: u64 = scan_t(ts, ir, fi, end_i);
+        let tp: u64 = scan_t(ir, fi, end_i);
         match tp > 0 { true -> tp, _ -> decl_pos(prog, ir.decl_id) }
     }
 
-    machine scan_t(ts: @|lex|::TokenStream, ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64 terminates? {
+    machine scan_t(ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64 terminates? {
         transition i < end_i && i < 1024 {
-            true -> chk_t(ts, ir, i, end_i),
+            true -> chk_t(ir, i, end_i),
             _ -> 0
         }
     }
 
-    machine chk_t(ts: @|lex|::TokenStream, ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64
+    machine chk_t(ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64
     requires i < 1024 terminates? {
         let st: u64 = ir.insts[i].src_tok as u64;
         transition st > 0 {
             true -> st,
-            _ -> scan_t(ts, ir, i + 1, end_i)
+            _ -> scan_t(ir, i + 1, end_i)
         }
     }
 

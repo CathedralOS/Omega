@@ -126,12 +126,9 @@ impl<'t> Program<'t> {
             | PackedIntegerPrimitive::UnpackHighDoublewords
             | PackedIntegerPrimitive::UnpackLowQuadwords
             | PackedIntegerPrimitive::UnpackHighQuadwords => {
-                let lanes = primitive.interleaved_lanes().ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Call("packed interleave has no lane selection"),
-                    )
-                })?;
+                let lanes = primitive
+                    .interleaved_lanes()
+                    .ok_or_else(|| identity(id, "packed interleave has no lane selection"))?;
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::ShuffleI16x8 { lanes },
                 )
@@ -528,7 +525,13 @@ impl<'t> Program<'t> {
                 parent
             }
             other => {
-                return Err(refuse_at(id, Unserved::Call(symbol_kind(other))));
+                return Err(identity(
+                    id,
+                    format!(
+                        "call target has unexpected symbol kind `{}`",
+                        symbol_kind(other)
+                    ),
+                ));
             }
         })
     }

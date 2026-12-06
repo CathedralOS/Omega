@@ -227,3 +227,143 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
     elaboration.module.interfaces.external_providers = checked;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{ContractId, ExternalBindingIdentity, ScalarDomainId};
+    use terminal_check_tables::contracts::ExternalProviderCandidate;
+    use terminal_psi::{
+        ExternalProviderConformance, MachineContract, ScalarDomainRequirement,
+        TerminalCallableEnvelope, TerminalCallableTermination, TerminalMachineResult,
+    };
+
+    #[test]
+    fn publish_retains_unsupported_for_unimplemented_structural_boundary_contract() {
+        let source = r#"
+boundary trait Svc {
+    machine op() reaches none;
+}
+machine entry() reaches Svc {
+    Svc::op();
+}
+"#;
+        let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
+        let frozen = crate::prepare_fixture(typed);
+        let root = frozen
+            .trees()
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == "entry")
+            .unwrap()
+            .symbol;
+        let prepared = crate::lowering::prepare_compilation(
+            &frozen,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[root],
+                subjects: &[],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("lower boundary fixture")
+        .program;
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+        else {
+            panic!("prepare boundary fixture");
+        };
+        let mut elaboration = prepared
+            .closure
+            .unwrap_or_else(|refusal| panic!("{}", refusal.detail));
+
+        // Empty candidate set passes cleanly.
+        publish(&mut elaboration).unwrap();
+
+        let boundary = &mut elaboration.module.interfaces.boundary_machines[0];
+        let boundary_id = boundary.id;
+        let requirement_identity = boundary.identity;
+        let completion = boundary.completion;
+        let decl = boundary
+            .declaration
+            .as_ref()
+            .expect("boundary declaration expected")
+            .source
+            .clone();
+        boundary
+            .scalar_domain_requirements
+            .push(ScalarDomainRequirement {
+                argument_index: 0,
+                domain: ScalarDomainId::new(1).unwrap(),
+            });
+
+        let header = ProviderContractHeader {
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: TerminalMachineResult::Unit,
+            proof: MachineContract::empty(ContractId::new(1).unwrap()),
+            crash_policy:
+                terminal_semantics::calls::callable_refinement::CallableCrashPolicy::Closed,
+        };
+        let envelope = TerminalCallableEnvelope {
+            service_reach: Vec::new(),
+            invocations: Vec::new(),
+            suspends: decl.published_may_suspend,
+            blocks: decl.published_may_block,
+            termination: TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            },
+        };
+        let conformance = ExternalProviderConformance {
+            requirement: decl.machine.clone(),
+            requirement_identity,
+            requirement_package: None,
+            numeric_intrinsic: None,
+            sealed_intrinsic: None,
+            requirement_schema: None,
+            target: None,
+            realization: decl,
+            realization_package: None,
+            provider: None,
+            binding: ExternalBindingIdentity::CompilerIntrinsic,
+        };
+        elaboration
+            .external_provider_candidates
+            .push(ExternalProviderCandidate {
+                source: root,
+                state: root,
+                requirement: boundary_id,
+                required: header.clone(),
+                supplied: header,
+                required_envelope: envelope.clone(),
+                supplied_envelope: envelope,
+                conformance: conformance.clone(),
+                completion,
+                native_boundary: None,
+            });
+
+        // Retained Unsupported soundness boundary when the required boundary
+        // carries structural contract fields not yet verified by `publish`.
+        let refused = publish(&mut elaboration).unwrap_err();
+        assert_eq!(refused.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            refused.detail,
+            "native conformance needs the complete retained structural boundary contract"
+        );
+
+        // Pre-populated `external_providers` reports ForeignIdentity.
+        elaboration
+            .module
+            .interfaces
+            .external_providers
+            .push(conformance);
+        let duplicate = publish(&mut elaboration).unwrap_err();
+        assert_eq!(duplicate.reason, RefusalReason::ForeignIdentity);
+    }
+}

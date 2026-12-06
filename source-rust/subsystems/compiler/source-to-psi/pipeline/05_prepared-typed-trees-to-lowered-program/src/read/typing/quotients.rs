@@ -1,4 +1,3 @@
-use crate::read::refuse_at;
 /*
 Quotients of mathematical data.
 
@@ -37,6 +36,7 @@ use semantic_vocabulary::{MachineId, Proposition, StructuralFieldId, StructuralT
 use symbols::SymbolHandle;
 use terminal_check_tables::{Checked, Construct};
 
+use crate::SourceOrigin;
 use crate::body::{
     CallTarget, Ceiling, Expression, ExpressionKind, RecordField, RecordType, StorageShape,
     ValueType,
@@ -44,7 +44,24 @@ use crate::body::{
 use crate::read::contracts::{AppliedProposition, ClauseScope, ResultTerm};
 use crate::read::places::RecordSource;
 use crate::read::{Program, Slot};
-use crate::{SourceOrigin, Unserved};
+
+fn foreign(id: MachineId, what: impl Into<String>) -> crate::Refusal {
+    crate::Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(id, Construct::Machine),
+        source_span: None,
+        detail: what.into(),
+        obligation: None,
+    }
+}
+
+fn reject_unpositioned(id: MachineId, what: &str) -> crate::Refusal {
+    crate::reject(
+        id,
+        SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+        what,
+    )
+}
 
 /// A quotient of mathematical data, as the signature needs it.
 #[derive(Debug, Clone)]
@@ -112,7 +129,6 @@ impl<'t> Program<'t> {
         state: &State,
     ) -> Checked<Option<LiftedOperation>> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
         let [statement] = typed.statement_table.statements(state.statement_nodes) else {
             return Ok(None);
         };
@@ -150,7 +166,7 @@ impl<'t> Program<'t> {
                 ));
             }
             if argument.application.is_some() {
-                return Err(unserved(
+                return Err(reject(
                     "quotient operation that selects a machine with arguments of its own",
                 ));
             }
@@ -184,7 +200,7 @@ impl<'t> Program<'t> {
         let formals = typed
             .state_parameters
             .span(state.parameters)
-            .ok_or_else(|| unserved("quotient operation lost its machine's parameters"))?;
+            .ok_or_else(|| foreign(id, "quotient operation lost its machine's parameters"))?;
         let representative_id = self.machine(representative)?;
         let parameter_types = self
             .machine_signature(representative_id)?
@@ -196,7 +212,7 @@ impl<'t> Program<'t> {
         for formal in formals.iter() {
             let (value_type, erased, reference) = self.formal(id, formal)?;
             if erased || reference.is_some() {
-                return Err(unserved(
+                return Err(reject(
                     "quotient operation with an erased or borrowed formal",
                 ));
             }
@@ -259,19 +275,12 @@ impl<'t> Program<'t> {
         carrier_type: ValueType,
     ) -> Checked<(&'t MathematicalDefinition, Proposition)> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
-        let reject = |what| {
-            crate::reject(
-                id,
-                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
-                what,
-            )
-        };
+        let reject = |what| reject_unpositioned(id, what);
         let (index, relation) = self
             .mathematical_definition(symbol)
             .ok_or_else(|| reject("quotient relation that is no mathematical definition"))?;
         if !relation.binders.is_empty() {
-            return Err(unserved("quotient relation with a binder"));
+            return Err(reject("quotient relation with a binder"));
         }
         let body = self.mathematical_predicate_definition(
             id,
@@ -284,7 +293,7 @@ impl<'t> Program<'t> {
         for parameter in parameters.iter() {
             let MathematicalType::Ordinary(reference) = typed.mathematical_type(parameter.ty)
             else {
-                return Err(unserved("quotient relation over a higher-order carrier"));
+                return Err(reject("quotient relation over a higher-order carrier"));
             };
             let value_type = self.value_type(id, *reference)?;
             if value_type != carrier_type
@@ -334,7 +343,7 @@ impl<'t> Program<'t> {
         let read = self.definition_body(id, &scope, relation, body);
         self.applied_propositions.pop();
         let terminal_psi::MathematicalPredicateBody::Proposition(formula) = read? else {
-            return Err(unserved("quotient relation with an open type result"));
+            return Err(reject("quotient relation with an open type result"));
         };
         Ok((relation, formula))
     }
@@ -348,14 +357,7 @@ impl<'t> Program<'t> {
         carrier_type: ValueType,
     ) -> Checked<&'t crate::source_state::trait_definition::Conformance> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
-        let reject = |what| {
-            crate::reject(
-                id,
-                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
-                what,
-            )
-        };
+        let reject = |what| reject_unpositioned(id, what);
         let selection = quotient
             .equivalence
             .as_ref()
@@ -373,13 +375,13 @@ impl<'t> Program<'t> {
                 .trait_definition_by_symbol(selection.trait_symbol)
                 .is_none_or(|declaration| declaration.name.as_str() != "MereEquivalence")
         {
-            return Err(unserved(
+            return Err(reject(
                 "quotient must select a closed MereEquivalence conformance",
             ));
         }
         // A conformance generic over types is selected only at arguments.
         if !conformance.type_parameters.is_empty() {
-            return Err(unserved(
+            return Err(reject(
                 "application of a generic quotient whose relation or conformance does not close at its arguments",
             ));
         }
@@ -396,12 +398,12 @@ impl<'t> Program<'t> {
             _ => None,
         };
         if self.value_type(id, *arg_carrier)? != carrier_type {
-            return Err(unserved(
+            return Err(reject(
                 "quotient selects a MereEquivalence conformance proved for a different carrier",
             ));
         }
         if named_symbol(*arg_relation) != Some(quotient.relation_symbol) {
-            return Err(unserved(
+            return Err(reject(
                 "quotient selects a MereEquivalence conformance proved for a different relation",
             ));
         }
@@ -417,12 +419,7 @@ impl<'t> Program<'t> {
         identity
             .and_then(|identity| typed.type_identity_text(identity))
             .filter(|identity| !identity.is_empty())
-            .ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Type("data without a complete application identity"),
-                )
-            })
+            .ok_or_else(|| foreign(id, "data without a complete application identity"))
     }
 
     /// Reads the quotient and its selected laws into the mathematical signature.
@@ -441,26 +438,26 @@ impl<'t> Program<'t> {
             return Ok(ValueType::record(known.record));
         }
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
+        let reject = |what| reject_unpositioned(id, what);
         let quotient = data
             .quotient
             .as_ref()
-            .ok_or_else(|| unserved("quotient data lost its quotient"))?;
+            .ok_or_else(|| foreign(id, "quotient data lost its quotient"))?;
         if !data.type_parameters.is_empty()
             || !data.lifetime_parameters.is_empty()
             || !data.requires_facts.is_empty()
             || data.cleanup_selection.is_some()
         {
-            return Err(unserved("generic or constrained quotient data"));
+            return Err(reject("generic or constrained quotient data"));
         }
         if !closed_application(quotient) {
-            return Err(unserved(
+            return Err(reject(
                 "application of a generic quotient whose relation or conformance does not close at its arguments",
             ));
         }
         let carrier_type = self.value_type(id, quotient.carrier)?;
         let ValueType::Record(carrier, ..) = carrier_type else {
-            return Err(unserved("quotient of something that is not data"));
+            return Err(reject("quotient of something that is not data"));
         };
         let carrier_declared =
             terminal_check_tables::row(&self.record_sources, carrier, id, Construct::Machine)?
@@ -553,14 +550,7 @@ impl<'t> Program<'t> {
         value_type: ValueType,
         visiting: &mut Vec<StructuralTypeId>,
     ) -> Checked<()> {
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
-        let reject = |what| {
-            crate::reject(
-                id,
-                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
-                what,
-            )
-        };
+        let reject = |what| reject_unpositioned(id, what);
         match value_type {
             ValueType::Scalar(_, qualification) => {
                 if !qualification.domains.is_empty() {
@@ -634,17 +624,12 @@ impl<'t> Program<'t> {
                     StorageShape::BorrowingOpaque { .. }
                     | StorageShape::Reference { .. }
                     | StorageShape::ElementView { .. }
-                    | StorageShape::AtomicCell(..) => {
-                        visiting.pop();
-                        return Err(reject(
-                            "executable quotient carrier with unsupported or custody-bearing storage",
-                        ));
-                    }
-                    StorageShape::Opaque
+                    | StorageShape::AtomicCell(..)
+                    | StorageShape::Opaque
                     | StorageShape::TypeParameter(_)
                     | StorageShape::ByteSequence(_) => {
                         visiting.pop();
-                        return Err(unserved(
+                        return Err(reject(
                             "executable quotient carrier with unsupported or custody-bearing storage",
                         ));
                     }
@@ -652,7 +637,7 @@ impl<'t> Program<'t> {
                 visiting.pop();
                 Ok(())
             }
-            ValueType::Rigid(_) => Err(unserved(
+            ValueType::Rigid(_) => Err(reject(
                 "executable quotient carrier must be a concrete copyable type",
             )),
         }
@@ -675,31 +660,27 @@ impl<'t> Program<'t> {
         {
             return Ok(ValueType::record(known.record));
         }
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
+        let reject = |what| reject_unpositioned(id, what);
         let quotient = data
             .quotient
             .as_ref()
-            .ok_or_else(|| unserved("quotient data lost its quotient"))?;
+            .ok_or_else(|| foreign(id, "quotient data lost its quotient"))?;
         if !data.type_parameters.is_empty()
             || !data.lifetime_parameters.is_empty()
             || !data.requires_facts.is_empty()
             || data.cleanup_selection.is_some()
         {
-            return Err(unserved("generic or constrained quotient data"));
+            return Err(reject("generic or constrained quotient data"));
         }
         if !closed_application(quotient) {
-            return Err(unserved(
+            return Err(reject(
                 "application of a generic quotient whose relation or conformance does not close at its arguments",
             ));
         }
         if crate::body::source_multiplicity(data.properties.multiplicity)
             != terminal_psi::StructuralMultiplicity::Unrestricted
         {
-            return Err(crate::reject(
-                id,
-                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
-                "executable quotient must be copyable",
-            ));
+            return Err(reject("executable quotient must be copyable"));
         }
         let carrier_type = self.value_type(id, quotient.carrier)?;
         self.check_custody_free_copy_carrier(id, carrier_type, &mut Vec::new())?;
@@ -707,7 +688,7 @@ impl<'t> Program<'t> {
         let conformance = self.quotient_equivalence(id, quotient, carrier_type)?;
         self.fields_minted += 1;
         let field_id = StructuralFieldId::new(self.fields_minted)
-            .ok_or_else(|| unserved("field identity overflow"))?;
+            .ok_or_else(|| foreign(id, "field identity overflow"))?;
         let record_type = RecordType {
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             cleanup: None,
@@ -770,7 +751,6 @@ impl<'t> Program<'t> {
         expected: Option<ValueType>,
     ) -> Checked<Expression> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Call(what));
         let reject = |what| crate::reject(id, source, what);
         let select_machine = |program: &mut Self,
                               argument: &StaticMachineArgument|
@@ -781,7 +761,7 @@ impl<'t> Program<'t> {
                 ));
             }
             if argument.application.is_some() {
-                return Err(unserved(
+                return Err(reject(
                     "quotient operation that selects a machine with arguments of its own",
                 ));
             }
@@ -983,13 +963,12 @@ impl<'t> Program<'t> {
         result_quotient: Option<&ExecutableQuotient>,
     ) -> Checked<()> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Call(what));
         let reject = |what| crate::reject(id, source, what);
         let (cong_machine, cong_state) = self.declaration(id, cong_symbol)?;
         let cong_params = typed
             .state_parameters
             .span(cong_state.parameters)
-            .ok_or_else(|| unserved("quotient congruence theorem lost its parameters"))?;
+            .ok_or_else(|| foreign(id, "quotient congruence theorem lost its parameters"))?;
         let mut left_syms = Vec::with_capacity(arg_quotients.len());
         let mut right_syms = Vec::with_capacity(arg_quotients.len());
         let mut cursor = 0usize;

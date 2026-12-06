@@ -145,7 +145,7 @@ crashes? Trap terminates?
         }
     }
     machine a(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram,
-            position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool blocks? crashes? Trap terminates? {
+            position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool requires position >= 0 && position < 5 blocks? crashes? Trap terminates? {
         chromatogram.profile_a[position as - |numeric_policy|::Wrapping] = value;
         transition { _ -> blocks? scan(reader, chromatogram, position + 1) }
     }
@@ -157,7 +157,7 @@ crashes? Trap terminates?
         }
     }
     machine b(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram,
-            position: i32 in |numeric_policy|::Wrapping, value: f64, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? crashes? Trap terminates? {
+            position: i32 in |numeric_policy|::Wrapping, value: f64, index: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 5 blocks? crashes? Trap terminates? {
         chromatogram.profile_b[index as - |numeric_policy|::Wrapping] = value;
         transition { _ -> blocks? scan(reader, chromatogram, position + 1) }
     }
@@ -169,7 +169,7 @@ crashes? Trap terminates?
         }
     }
     machine y(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram,
-            position: i32 in |numeric_policy|::Wrapping, value: f64, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? crashes? Trap terminates? {
+            position: i32 in |numeric_policy|::Wrapping, value: f64, index: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 5 blocks? crashes? Trap terminates? {
         chromatogram.observed[index as - |numeric_policy|::Wrapping] = value;
         transition { _ -> blocks? scan(reader, chromatogram, position + 1) }
     }

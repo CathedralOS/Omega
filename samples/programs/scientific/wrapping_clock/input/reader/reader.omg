@@ -79,7 +79,9 @@ crashes? Trap
             false -> invalid(acquisition)
         }
     }
-    machine append(acquisition: @mutable |model|::Acquisition, value: i64 in |numeric_policy|::Wrapping) blocks? terminates? crashes? Trap {
+    machine append(acquisition: @mutable |model|::Acquisition, value: i64 in |numeric_policy|::Wrapping) blocks? terminates? crashes? Trap
+    requires acquisition.used >= 0 && acquisition.used < 53
+    {
         acquisition.tokens[acquisition.used as - |numeric_policy|::Wrapping] = value;
         acquisition.used = acquisition.used + 1;
         transition { _ -> blocks? read(acquisition) }

@@ -919,7 +919,7 @@ fn reopened_program_uses_the_host_pinned_package_lock() {
     let wrong = receive(&["--build-dir", "substituted"], Some(&"0".repeat(64)));
     assert!(!wrong.status.success(), "{wrong:?}");
     assert!(
-        String::from_utf8_lossy(&wrong.stderr).contains("approved SHA-256"),
+        String::from_utf8_lossy(&wrong.stderr).contains("approved BLAKE3 digest"),
         "{wrong:?}"
     );
     assert!(

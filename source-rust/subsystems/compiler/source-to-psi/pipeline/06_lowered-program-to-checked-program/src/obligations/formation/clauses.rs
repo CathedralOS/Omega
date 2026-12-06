@@ -28,11 +28,13 @@ impl ClauseBindings for Scope<'_, '_> {
             .copied()
             .chain(self.result.filter(|_| self.completion))
             .filter(|value| value.id == id);
-        let value = candidates
-            .next()
-            .ok_or("contract value has no declared input or available result")?;
+        let value = candidates.next().ok_or(BindingError::Malformed(
+            "contract value has no declared input or available result",
+        ))?;
         if candidates.next().is_some() || value.scalar_type != ty {
-            return Err("contract value has ambiguous or inconsistent declaration".into());
+            return Err(BindingError::Malformed(
+                "contract value has ambiguous or inconsistent declaration",
+            ));
         }
         let ty = self.remap_scalar_type(ty)?;
         self.observe(Observation::Input(id), ty)
@@ -57,7 +59,9 @@ impl ClauseBindings for Scope<'_, '_> {
                 root.ty,
                 &path,
             )
-            .ok_or("indexed contract borrow has no readable scalar endpoint")?;
+            .ok_or(BindingError::Malformed(
+                "indexed contract borrow has no readable scalar endpoint",
+            ))?;
             // A borrow must prove the same index bounds as a read. The relation
             // identifies the selected storage by its path.
             self.structural_read(subject.root, &subject.path, scalar)?;
@@ -66,13 +70,17 @@ impl ClauseBindings for Scope<'_, '_> {
                 .iter()
                 .map(ScalarReadProjection::static_segment)
                 .collect::<Option<Vec<_>>>()
-                .ok_or("contract input has no structural path")?;
+                .ok_or(BindingError::Malformed(
+                    "contract input has no structural path",
+                ))?;
             terminal_semantics::canonical_structural_path_tip(
                 self.module.types.structural_types.iter(),
                 root.ty,
                 &fixed,
             )
-            .ok_or("contract input projection has no declared type")?;
+            .ok_or(BindingError::Malformed(
+                "contract input projection has no declared type",
+            ))?;
         }
         Ok(semantic_vocabulary::ProjectedClauseInput {
             root: root.place,
@@ -90,7 +98,9 @@ impl ClauseBindings for Scope<'_, '_> {
         let (index, root) = self.root(place)?;
         let path = self.subject_path(path);
         if version == Version::Entry && root.parameter_position.is_none() {
-            return Err("contract result or data subject has no entry observation".into());
+            return Err(BindingError::Malformed(
+                "contract result or data subject has no entry observation",
+            ));
         }
         // A nominal view element does not prove that the element exists.
         // Fixed arrays carry their extent; open views need a separate bound.
@@ -101,14 +111,16 @@ impl ClauseBindings for Scope<'_, '_> {
                     root.ty,
                     &path[..depth],
                 )
-                .ok_or("contract index lost its exact declared collection")?;
+                .ok_or(BindingError::Malformed(
+                    "contract index lost its exact declared collection",
+                ))?;
                 if !matches!(
                     prefix.shape,
                     terminal_psi::StructuralTypeShape::FixedArray { .. }
                 ) {
-                    return Err(
-                        "contract view index needs an established extent observation".into(),
-                    );
+                    return Err(BindingError::Malformed(
+                        "contract view index needs an established extent observation",
+                    ));
                 }
             }
         }
@@ -117,9 +129,13 @@ impl ClauseBindings for Scope<'_, '_> {
             root.ty,
             &path,
         )
-        .ok_or("contract field is not an allowed scalar projection")?;
+        .ok_or(BindingError::Malformed(
+            "contract field is not an allowed scalar projection",
+        ))?;
         if found != ty {
-            return Err("contract field scalar type differs from its declaration".into());
+            return Err(BindingError::Malformed(
+                "contract field scalar type differs from its declaration",
+            ));
         }
         let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
         let version = if root.parameter_position.is_some()
@@ -150,7 +166,9 @@ impl ClauseBindings for Scope<'_, '_> {
             .collect::<Vec<_>>();
         if path.last() == Some(&ScalarReadProjection::Alignment) {
             if root.access == StructuralAccess::WriteOnlyBorrow {
-                return Err("location alignment requires a readable storage root".into());
+                return Err(BindingError::Violation(
+                    "location alignment requires a readable storage root",
+                ));
             }
             if path
                 .iter()
@@ -158,7 +176,9 @@ impl ClauseBindings for Scope<'_, '_> {
             {
                 // This scope does not bind an active case. The payload has
                 // storage only while its own case is selected.
-                return Err("location alignment of a payload needs its active case".into());
+                return Err(BindingError::Unsupported(
+                    "location alignment of a payload needs its active case",
+                ));
             }
         }
         let mut indices = Vec::new();
@@ -168,9 +188,13 @@ impl ClauseBindings for Scope<'_, '_> {
             &path,
             |position, extent| indices.push((position, extent)),
         )
-        .ok_or("contract observation has no readable scalar at its indexed path")?;
+        .ok_or(BindingError::Malformed(
+            "contract observation has no readable scalar at its indexed path",
+        ))?;
         if actual != ty {
-            return Err("indexed contract scalar differs from its declaration".into());
+            return Err(BindingError::Malformed(
+                "indexed contract scalar differs from its declaration",
+            ));
         }
         let count = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a carrier");
         for (position, extent) in indices {
@@ -180,7 +204,11 @@ impl ClauseBindings for Scope<'_, '_> {
                     scalar_type: count,
                     value: IntegerValue::Unsigned(u128::from(*index)),
                 },
-                _ => return Err("contract collection selector is absent".into()),
+                _ => {
+                    return Err(BindingError::Malformed(
+                        "contract collection selector is absent",
+                    ));
+                }
             };
             let length = match extent {
                 Some(ArrayExtent::Literal(length)) => ScalarTerm::Integer {
@@ -192,7 +220,9 @@ impl ClauseBindings for Scope<'_, '_> {
                         .inputs
                         .iter()
                         .find(|row| row.id == value)
-                        .ok_or("indexed contract extent has no declared input")?
+                        .ok_or(BindingError::Malformed(
+                            "indexed contract extent has no declared input",
+                        ))?
                         .scalar_type;
                     self.value(value, ty)?
                 }
@@ -203,14 +233,18 @@ impl ClauseBindings for Scope<'_, '_> {
                         .scalar_applications
                         .declaration(id)
                         .and_then(|application| application.scalar_type())
-                        .ok_or("indexed contract extent has no declared application")?;
+                        .ok_or(BindingError::Malformed(
+                            "indexed contract extent has no declared application",
+                        ))?;
                     ScalarTerm::Application {
                         application: id,
                         scalar_type,
                     }
                 }
                 Some(ArrayExtent::Parameter { .. }) => {
-                    return Err("indexed contract extent belongs to a different declaration".into());
+                    return Err(BindingError::Malformed(
+                        "indexed contract extent belongs to a different declaration",
+                    ));
                 }
                 None => {
                     // Its current count, observed on the same descriptor, bounds a view.
@@ -222,13 +256,16 @@ impl ClauseBindings for Scope<'_, '_> {
                             _ => None,
                         })
                         .collect::<Option<Vec<_>>>()
-                        .ok_or("indexed descriptor needs its own extent observation")?;
+                        .ok_or(BindingError::Unsupported(
+                            "indexed descriptor needs its own extent observation",
+                        ))?;
                     self.descriptor_extent(root_index, root, descriptor, count)?
                 }
             };
             self.prove_requirement(
-                &terminal_semantics::scalar_index_bound(index, length)
-                    .ok_or("contract index has no integer count bound")?,
+                &terminal_semantics::scalar_index_bound(index, length).ok_or(
+                    BindingError::Malformed("contract index has no integer count bound"),
+                )?,
                 "contract index is not proved within its collection extent",
             )?;
         }
@@ -266,7 +303,9 @@ impl ClauseBindings for Scope<'_, '_> {
         for (depth, segment) in path.iter().enumerate() {
             match segment {
                 Segment::Case(_) => {
-                    return Err("contract byte predicate needs an exact selected case".into());
+                    return Err(BindingError::Unsupported(
+                        "contract byte predicate needs an exact selected case",
+                    ));
                 }
                 Segment::FixedIndex(index) => {
                     let prefix = terminal_semantics::canonical_structural_path_tip(
@@ -274,14 +313,16 @@ impl ClauseBindings for Scope<'_, '_> {
                         root.ty,
                         &path[..depth],
                     )
-                    .ok_or("contract byte predicate index has no exact declared collection")?;
+                    .ok_or(BindingError::Malformed(
+                        "contract byte predicate index has no exact declared collection",
+                    ))?;
                     if !matches!(prefix.shape,
                         terminal_psi::StructuralTypeShape::FixedArray { ref length, .. }
                             if length.literal().is_some_and(|length| *index < length))
                     {
-                        return Err(
-                            "contract byte predicate index needs a closed in-bounds array".into(),
-                        );
+                        return Err(BindingError::Violation(
+                            "contract byte predicate index needs a closed in-bounds array",
+                        ));
                     }
                 }
                 Segment::Field(_) | Segment::Referent => {}
@@ -313,9 +354,9 @@ impl ClauseBindings for Scope<'_, '_> {
             )
         });
         if !inline && !declared {
-            return Err(
-                "contract byte predicate has no exact byte descriptor or u8 array carrier".into(),
-            );
+            return Err(BindingError::Malformed(
+                "contract byte predicate has no exact byte descriptor or u8 array carrier",
+            ));
         }
         // These are private logical observations, never a runtime read or a
         // grant of access. Actual storage availability remains independently
@@ -345,12 +386,18 @@ impl ClauseBindings for Scope<'_, '_> {
             root.ty,
             &path,
         )
-        .ok_or("contract case observation has no declared sum")?;
+        .ok_or(BindingError::Malformed(
+            "contract case observation has no declared sum",
+        ))?;
         let Some(cases) = selected.shape.sum_cases() else {
-            return Err("contract case observation targets a non-sum type".into());
+            return Err(BindingError::Malformed(
+                "contract case observation targets a non-sum type",
+            ));
         };
         if !cases.iter().any(|declared| declared.id == case) {
-            return Err("contract case observation names an undeclared sum case".into());
+            return Err(BindingError::Malformed(
+                "contract case observation names an undeclared sum case",
+            ));
         }
         let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
         let version = if root.parameter_position.is_some() && (!self.completion || !live) {
@@ -363,7 +410,9 @@ impl ClauseBindings for Scope<'_, '_> {
             ScalarType::Boolean,
         )?
         else {
-            return Err("contract case observation lost its logical boolean identity".into());
+            return Err(BindingError::Malformed(
+                "contract case observation lost its logical boolean identity",
+            ));
         };
         Ok(crate::CaseAnswer::Named(id))
     }
@@ -389,11 +438,21 @@ impl ClauseBindings for Scope<'_, '_> {
                 self.facts.equations.push(bound);
             }
         });
-        if let Some(goal) = CanonicalScalarGoal::for_term(&term).map_err(|_| {
-            BindingError::Unsupported("contract computation has inconsistent scalar semantics")
+        let classify = |error: terminal_semantics::OperationSemanticError, detail: &'static str| {
+            if crate::discharge::is_unsupported_operation_semantics(&error) {
+                BindingError::Unsupported(detail)
+            } else {
+                BindingError::Malformed(detail)
+            }
+        };
+        if let Some(goal) = CanonicalScalarGoal::for_term(&term).map_err(|error| {
+            classify(
+                error,
+                "contract computation has inconsistent scalar semantics",
+            )
         })? {
-            let goal = goal.kernel_proposition().map_err(|_| {
-                BindingError::Unsupported("contract arithmetic has no canonical scalar goal")
+            let goal = goal.kernel_proposition().map_err(|error| {
+                classify(error, "contract arithmetic has no canonical scalar goal")
             })?;
             self.prove(&goal)?;
         }

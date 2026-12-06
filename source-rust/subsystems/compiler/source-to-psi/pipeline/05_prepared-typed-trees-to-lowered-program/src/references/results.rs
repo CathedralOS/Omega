@@ -3,6 +3,7 @@
 //! descriptor analysis. It derives a contract, never its loan or authority;
 //! the checker reconstructs formation and completion itself.
 
+use super::identity;
 use crate::{Unserved, refuse};
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Checked, Construct, Refusal};
@@ -207,8 +208,6 @@ pub(crate) fn publish_requirements(
     program: &crate::read::Program<'_>,
     requirements: &[MachineId],
 ) -> Checked<()> {
-    let unavailable =
-        |machine: MachineId, reason| refuse(machine, Construct::Machine, Unserved::Call(reason));
     let mut targets: Vec<MachineId> = requirements.to_vec();
     for machine in &module.machines {
         if machine.blocks.is_empty()
@@ -228,7 +227,7 @@ pub(crate) fn publish_requirements(
     for requirement in targets {
         let machine = module
             .machine(requirement)
-            .ok_or_else(|| unavailable(requirement, "requirement result lost its declaration"))?;
+            .ok_or_else(|| identity(requirement, "requirement result lost its declaration"))?;
         if !machine.result.structural().is_some_and(|result| {
             terminal_semantics::borrowed_result_leaves(
                 module.types.structural_types.iter(),
@@ -241,7 +240,7 @@ pub(crate) fn publish_requirements(
             continue;
         }
         if !machine.blocks.is_empty() || machine.contract.result_lifetimes.is_some() {
-            return Err(unavailable(
+            return Err(identity(
                 requirement,
                 "requirement result already has a lifetime account",
             ));
@@ -254,7 +253,7 @@ pub(crate) fn publish_requirements(
         )?;
         let groups = program
             .requirement_result_lifetimes(requirement, signature, &module.types.structural_types)
-            .map_err(|reason| unavailable(requirement, reason))?;
+            .map_err(|reason| refuse(requirement, Construct::Machine, Unserved::Call(reason)))?;
         if let Some(groups) = groups
             && !groups.is_empty()
             && groups.iter().all(|group| !group.inputs.is_empty())
@@ -263,9 +262,7 @@ pub(crate) fn publish_requirements(
                 .machines
                 .iter_mut()
                 .find(|machine| machine.id == requirement)
-                .ok_or_else(|| {
-                    unavailable(requirement, "requirement result declaration disappeared")
-                })?
+                .ok_or_else(|| identity(requirement, "requirement result declaration disappeared"))?
                 .contract
                 .result_lifetimes = Some(groups);
         }
@@ -381,8 +378,6 @@ fn publish_retained_call_loans(
     let sources_ref = &*sources;
     let solve_caller =
         |machine: &terminal_psi::TerminalMachine| -> Checked<(MachineId, Vec<RetainedLoanInsert>)> {
-            let unavailable =
-                |reason| refuse(machine.id, Construct::Machine, Unserved::Call(reason));
             let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
             let flow = analysis
                 .flow_arc(machine.id)
@@ -395,13 +390,14 @@ fn publish_retained_call_loans(
                 &flow,
                 &predecessors,
             );
-            let tables = tables_ref
-                .get(machine.id)
-                .ok_or_else(|| unavailable("retained call loan lost its machine tables"))?;
-            let loan_index = MachineLoanIndex::build(tables).map_err(unavailable)?;
-            let sources = sources_ref
-                .get(machine.id)
-                .ok_or_else(|| unavailable("retained call loan lost its source coordinates"))?;
+            let tables = tables_ref.get(machine.id).ok_or_else(|| {
+                identity(machine.id, "retained call loan lost its machine tables")
+            })?;
+            let loan_index =
+                MachineLoanIndex::build(tables).map_err(|reason| identity(machine.id, reason))?;
+            let sources = sources_ref.get(machine.id).ok_or_else(|| {
+                identity(machine.id, "retained call loan lost its source coordinates")
+            })?;
             let mut inserts = Vec::new();
             for block in &machine.blocks {
                 let mut before = ProgramPoint::BlockEntry(block.id);
@@ -411,8 +407,9 @@ fn publish_retained_call_loans(
                     if !retains_borrowed(operation) {
                         continue;
                     }
-                    let pos_u32 = u32::try_from(position)
-                        .map_err(|_| unavailable("retained call loan position overflows"))?;
+                    let pos_u32 = u32::try_from(position).map_err(|_| {
+                        identity(machine.id, "retained call loan position overflows")
+                    })?;
                     let retained = terminal_semantics::reference_call_lifetimes_indexed(
                         module,
                         machine,
@@ -429,13 +426,13 @@ fn publish_retained_call_loans(
                     let arguments = operation.kind.structural_arguments();
                     for retained in retained {
                         let argument = arguments.get(retained.position).ok_or_else(|| {
-                            unavailable("retained call loan has no actual argument")
+                            identity(machine.id, "retained call loan has no actual argument")
                         })?;
                         if retained.path == argument.path && !retained.upgraded_mutability {
                             continue;
                         }
                         let access = reference_access(argument.access).ok_or_else(|| {
-                            unavailable("retained call loan has no borrowed input")
+                            identity(machine.id, "retained call loan has no borrowed input")
                         })?;
                         // The argument's own row supplies the lender and source
                         // coordinates; the narrower row is formed by the same call.
@@ -448,14 +445,20 @@ fn publish_retained_call_loans(
                             access,
                             &[],
                         )
-                        .map_err(unavailable)?
+                        .map_err(|reason| identity(machine.id, reason))?
                         .ok_or_else(|| {
-                            unavailable("retained call loan has no argument occurrence row")
+                            identity(
+                                machine.id,
+                                "retained call loan has no argument occurrence row",
+                            )
                         })?;
                         let Some(ObligationKind::Loan { lender, .. }) =
                             tables.obligations.get(argument_loan).map(|row| row.kind)
                         else {
-                            return Err(unavailable("retained call loan lost its argument row"));
+                            return Err(identity(
+                                machine.id,
+                                "retained call loan lost its argument row",
+                            ));
                         };
                         let origin =
                             sources
@@ -463,7 +466,7 @@ fn publish_retained_call_loans(
                                 .get(argument_loan)
                                 .copied()
                                 .ok_or_else(|| {
-                                    unavailable("retained call loan has no source origin")
+                                    identity(machine.id, "retained call loan has no source origin")
                                 })?;
                         inserts.push(RetainedLoanInsert {
                             parent_view: retained
@@ -509,17 +512,16 @@ fn publish_retained_call_loans(
         if inserts.is_empty() {
             continue;
         }
-        let unavailable = |reason| refuse(machine_id, Construct::Machine, Unserved::Call(reason));
         let machine = module
             .machine(machine_id)
-            .ok_or_else(|| unavailable("retained call loan lost its machine"))?;
+            .ok_or_else(|| identity(machine_id, "retained call loan lost its machine"))?;
         let machine_tables = tables
             .machines
             .get_mut(machine_id)
-            .ok_or_else(|| unavailable("retained call loan lost its machine tables"))?;
-        let machine_sources = sources
-            .get_mut(machine_id)
-            .ok_or_else(|| unavailable("retained call loan lost its source coordinates"))?;
+            .ok_or_else(|| identity(machine_id, "retained call loan lost its machine tables"))?;
+        let machine_sources = sources.get_mut(machine_id).ok_or_else(|| {
+            identity(machine_id, "retained call loan lost its source coordinates")
+        })?;
         for insert in inserts {
             let captured = capture_argument(
                 machine,
@@ -544,7 +546,8 @@ fn publish_retained_call_loans(
                 });
             }
             if machine_sources.obligations.push(insert.origin) != obligation {
-                return Err(unavailable(
+                return Err(identity(
+                    machine_id,
                     "retained call loan and source coordinates differ",
                 ));
             }
@@ -574,28 +577,37 @@ fn publish_successor_loans(
     use terminal_psi::StructuralAccess;
     let mut published = Vec::new();
     for machine in &module.machines {
-        let unavailable = |reason| refuse(machine.id, Construct::Machine, Unserved::Call(reason));
-        let tables = check_tables
-            .machines
-            .get_mut(machine.id)
-            .ok_or_else(|| unavailable("successor loan publication lost its machine tables"))?;
-        let sources = all_sources
-            .get_mut(machine.id)
-            .ok_or_else(|| unavailable("successor loan publication lost its source coordinates"))?;
+        let tables = check_tables.machines.get_mut(machine.id).ok_or_else(|| {
+            identity(
+                machine.id,
+                "successor loan publication lost its machine tables",
+            )
+        })?;
+        let sources = all_sources.get_mut(machine.id).ok_or_else(|| {
+            identity(
+                machine.id,
+                "successor loan publication lost its source coordinates",
+            )
+        })?;
         for block in &machine.blocks {
             let successors = block.terminator.successor_edges();
             let arguments = block.terminator.successor_block_arguments();
             if successors.len() != arguments.len() {
-                return Err(unavailable(
+                return Err(identity(
+                    machine.id,
                     "successor loan publication has no complete edge roster",
                 ));
             }
             for ((edge, target), arguments) in successors.into_iter().zip(arguments) {
                 let head = machine.block(&target).ok_or_else(|| {
-                    unavailable("successor loan publication lost its target header")
+                    identity(
+                        machine.id,
+                        "successor loan publication lost its target header",
+                    )
                 })?;
                 if arguments.len() != head.structural_parameters.len() {
-                    return Err(unavailable(
+                    return Err(identity(
+                        machine.id,
                         "successor loan arguments differ from their target header",
                     ));
                 }
@@ -608,7 +620,9 @@ fn publish_successor_loans(
                         &module.types.structural_types,
                         argument,
                     )
-                    .ok_or_else(|| unavailable("successor loan has no actual source authority"))?;
+                    .ok_or_else(|| {
+                        identity(machine.id, "successor loan has no actual source authority")
+                    })?;
                     // Equal access only continues the same permission while
                     // the projection remains in its storage. Selecting an
                     // element behind a descriptor creates a child loan even
@@ -616,7 +630,10 @@ fn publish_successor_loans(
                     let root = machine
                         .structural_place_type(argument.place)
                         .ok_or_else(|| {
-                            unavailable("successor loan has no original storage declaration")
+                            identity(
+                                machine.id,
+                                "successor loan has no original storage declaration",
+                            )
                         })?;
                     if authority == parameter.access
                         && terminal_semantics::projection_stays_in_inline_storage(
@@ -646,16 +663,18 @@ fn publish_successor_loans(
                         },
                         created_at: ProgramPoint::Edge(edge),
                     });
-                    let origin =
-                        sources.edges.get(edge).copied().ok_or_else(|| {
-                            unavailable("successor loan has no selected source edge")
-                        })?;
+                    let origin = sources.edges.get(edge).copied().ok_or_else(|| {
+                        identity(machine.id, "successor loan has no selected source edge")
+                    })?;
                     let emitted = sources.obligations.push(origin);
                     if emitted != obligation {
-                        return Err(unavailable("successor loan and source coordinates differ"));
+                        return Err(identity(
+                            machine.id,
+                            "successor loan and source coordinates differ",
+                        ));
                     }
                     let end = u32::try_from(block.operations.len()).map_err(|_| {
-                        unavailable("successor loan formation position exceeds u32")
+                        identity(machine.id, "successor loan formation position exceeds u32")
                     })?;
                     published.push(SuccessorLoan {
                         machine: machine.id,
@@ -681,15 +700,14 @@ fn capture_argument(
 ) -> Checked<terminal_check_tables::ExactPlaceId> {
     use terminal_check_tables::bindings::{Segment, intern_projection};
     use terminal_psi::StructuralPathSegment;
-    let unavailable = |reason| refuse(machine.id, Construct::Machine, Unserved::Call(reason));
     let mut captured = tables
         .roots
         .get(argument.place)
         .copied()
-        .ok_or_else(|| unavailable("successor loan has no exact storage root"))?;
+        .ok_or_else(|| identity(machine.id, "successor loan has no exact storage root"))?;
     let root_type = machine
         .structural_place_type(argument.place)
-        .ok_or_else(|| unavailable("successor loan has no source storage type"))?;
+        .ok_or_else(|| identity(machine.id, "successor loan has no source storage type"))?;
     for (position, step) in argument.path.iter().enumerate() {
         let segment = match step {
             StructuralPathSegment::Field(_) => Segment::Field(
@@ -698,7 +716,9 @@ fn capture_argument(
                     root_type,
                     &argument.path[..=position],
                 )
-                .ok_or_else(|| unavailable("successor loan field has no exact declaration"))?
+                .ok_or_else(|| {
+                    identity(machine.id, "successor loan field has no exact declaration")
+                })?
                 .id,
             ),
             StructuralPathSegment::Case(case) => Segment::Case(*case),
@@ -708,8 +728,10 @@ fn capture_argument(
             }
             StructuralPathSegment::Referent => Segment::Referent,
             _ => {
-                return Err(unavailable(
-                    "successor loan does not name one captured storage place",
+                return Err(refuse(
+                    machine.id,
+                    Construct::Machine,
+                    Unserved::Call("successor loan does not name one captured storage place"),
                 ));
             }
         };
@@ -760,7 +782,7 @@ fn publish_results(
         let end = selected_calls.partition_point(|selection| selection.implementation <= *machine);
         for selection in &selected_calls[start..end] {
             let required = selection.required_contract.ok_or_else(|| {
-                unavailable(
+                identity(
                     selection.caller,
                     "selected reference result requires its public requirement contract",
                 )
@@ -792,11 +814,11 @@ fn publish_results(
     for id in selected {
         let machine = module
             .machine(id)
-            .ok_or_else(|| unavailable(id, "reference result lost its actual machine"))?;
+            .ok_or_else(|| identity(id, "reference result lost its actual machine"))?;
         let result = machine
             .result
             .structural()
-            .ok_or_else(|| unavailable(id, "reference result lost its structural declaration"))?;
+            .ok_or_else(|| identity(id, "reference result lost its structural declaration"))?;
         let Some(contents) = analysis.result_contents(module, id) else {
             if analysis.preparation_error(id).is_none()
                 && matches!(
@@ -842,7 +864,7 @@ fn publish_results(
         let end = selected_calls.partition_point(|selection| selection.implementation <= id);
         for selection in &selected_calls[start..end] {
             let required = selection.required_contract.ok_or_else(|| {
-                unavailable(
+                identity(
                     selection.caller,
                     "selected reference result lost its public requirement contract",
                 )
@@ -861,13 +883,10 @@ fn publish_results(
             .machines
             .iter_mut()
             .find(|machine| machine.id == id)
-            .ok_or_else(|| unavailable(id, "reference result producer disappeared"))?;
+            .ok_or_else(|| identity(id, "reference result producer disappeared"))?;
         let terminal_psi::TerminalMachineResult::Structural(result) = &mut machine.contract.result
         else {
-            return Err(unavailable(
-                id,
-                "reference result changed before publication",
-            ));
+            return Err(identity(id, "reference result changed before publication"));
         };
         result.reference_sources = mappings;
     }
@@ -943,11 +962,10 @@ fn publish_parents(
         DescriptorLocation, FlowPredecessors, descriptor_location_lifetime_indexed,
     };
     use terminal_semantics::descriptor_results::DescriptorContentsQuery;
-    let unavailable = |machine, reason| refuse(machine, Construct::Machine, Unserved::Call(reason));
     let mut queries = Vec::new();
     for machine in &module.machines {
         let tables = check_tables.machines.get(machine.id).ok_or_else(|| {
-            unavailable(
+            identity(
                 machine.id,
                 "reference parent publication lost its machine tables",
             )
@@ -960,7 +978,7 @@ fn publish_parents(
             continue;
         }
         let loan_index =
-            MachineLoanIndex::build(tables).map_err(|reason| unavailable(machine.id, reason))?;
+            MachineLoanIndex::build(tables).map_err(|reason| identity(machine.id, reason))?;
         let mut children = tables.obligations.map(|_, _| None);
         for (id, row) in tables.obligations.iter() {
             if let ObligationKind::Loan {
@@ -968,9 +986,9 @@ fn publish_parents(
             } = row.kind
             {
                 let (root, segments) = captured_path(tables, captured)
-                    .map_err(|reason| unavailable(machine.id, reason))?;
+                    .map_err(|reason| identity(machine.id, reason))?;
                 let root_type = machine.structural_place_type(root).ok_or_else(|| {
-                    unavailable(machine.id, "loan parent has no source storage type")
+                    identity(machine.id, "loan parent has no source storage type")
                 })?;
                 let element =
                     terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
@@ -978,7 +996,7 @@ fn publish_parents(
                         root_type,
                         &segments,
                     )
-                    .map_err(|reason| unavailable(machine.id, reason))?;
+                    .map_err(|reason| identity(machine.id, reason))?;
                 if let Some(crossing) = element.or_else(|| {
                     segments.iter().rposition(|step| {
                         *step == terminal_check_tables::bindings::Segment::Referent
@@ -995,14 +1013,14 @@ fn publish_parents(
                         &segments[..crossing],
                     )
                     .ok_or_else(|| {
-                        unavailable(
+                        identity(
                             machine.id,
                             "reference parent has no exact static descriptor path",
                         )
                     })?;
                     *children
                         .get_mut(id)
-                        .ok_or_else(|| unavailable(machine.id, "parent child row disappeared"))? =
+                        .ok_or_else(|| identity(machine.id, "parent child row disappeared"))? =
                         Some((row.created_at, parent));
                 } else if lender == Lender::Incoming {
                     // An invocation input's parent belongs to its caller. A
@@ -1014,7 +1032,7 @@ fn publish_parents(
                         .and_then(|position| machine.structural_places.get(position))
                         .filter(|place| place.id == root)
                         .ok_or_else(|| {
-                            unavailable(machine.id, "loan parent has no actual storage declaration")
+                            identity(machine.id, "loan parent has no actual storage declaration")
                         })?;
                     if !matches!(
                         declaration.kind,
@@ -1032,7 +1050,7 @@ fn publish_parents(
                         DescriptorContentsQuery::from_location(&DescriptorLocation::whole(root));
                     *children
                         .get_mut(id)
-                        .ok_or_else(|| unavailable(machine.id, "parent child row disappeared"))? =
+                        .ok_or_else(|| identity(machine.id, "parent child row disappeared"))? =
                         Some((row.created_at, parent));
                 }
             }
@@ -1118,9 +1136,7 @@ fn publish_parents(
                         .iter()
                         .find(|parameter| parameter.place == successor.parameter)
                 })
-                .ok_or_else(|| {
-                    unavailable(machine.id, "successor payload parent lost its header")
-                })?;
+                .ok_or_else(|| identity(machine.id, "successor payload parent lost its header"))?;
             if terminal_semantics::borrowed_view_payload_parameter(
                 parameter,
                 module.types.structural_types.iter(),
@@ -1128,14 +1144,14 @@ fn publish_parents(
                 let row = tables
                     .obligations
                     .get(successor.obligation)
-                    .ok_or_else(|| unavailable(machine.id, "successor parent lost its loan"))?;
+                    .ok_or_else(|| identity(machine.id, "successor parent lost its loan"))?;
                 let ObligationKind::Loan { captured, .. } = row.kind else {
                     unreachable!()
                 };
                 let (root, path) = captured_path(tables, captured)
-                    .map_err(|reason| unavailable(machine.id, reason))?;
+                    .map_err(|reason| identity(machine.id, reason))?;
                 let root_type = machine.structural_place_type(root).ok_or_else(|| {
-                    unavailable(machine.id, "successor payload parent has no source type")
+                    identity(machine.id, "successor payload parent has no source type")
                 })?;
                 let descriptor = contents_query_from_segments(
                     &module.types.structural_types,
@@ -1144,13 +1160,13 @@ fn publish_parents(
                     &path,
                 )
                 .ok_or_else(|| {
-                    unavailable(
+                    identity(
                         machine.id,
                         "successor payload parent has no exact descriptor",
                     )
                 })?;
                 *children.get_mut(successor.obligation).ok_or_else(|| {
-                    unavailable(machine.id, "successor parent child row disappeared")
+                    identity(machine.id, "successor parent child row disappeared")
                 })? = Some((row.created_at, descriptor));
             }
         }
@@ -1158,12 +1174,13 @@ fn publish_parents(
             .iter()
             .filter(|view| view.machine == machine.id)
         {
-            *children.get_mut(view.obligation).ok_or_else(|| {
-                unavailable(machine.id, "upgraded call result lost its child row")
-            })? = Some((
-                view.point,
-                DescriptorContentsQuery::from_location(&view.descriptor),
-            ));
+            *children
+                .get_mut(view.obligation)
+                .ok_or_else(|| identity(machine.id, "upgraded call result lost its child row"))? =
+                Some((
+                    view.point,
+                    DescriptorContentsQuery::from_location(&view.descriptor),
+                ));
         }
         if view_reborrows.is_empty() && children.iter().all(|(_, child)| child.is_none()) {
             continue;
@@ -1219,7 +1236,7 @@ fn publish_parents(
             let mut before = ProgramPoint::BlockEntry(block.id);
             for (position, operation) in block.operations.iter().enumerate() {
                 let pos_u32 = u32::try_from(position).map_err(|_| {
-                    unavailable(machine.id, "reference formation position exceeds its graph")
+                    identity(machine.id, "reference formation position exceeds its graph")
                 })?;
                 if let Some(after_pos) = pos_u32.checked_add(1) {
                     op_positions.push((operation.id, (block.id, after_pos)));
@@ -1232,17 +1249,14 @@ fn publish_parents(
                     | Op::EstablishMutableElementView { source, .. }
                     | Op::UpgradeMutability { source } => {
                         let ty = machine.structural_place_type(source.place).ok_or_else(|| {
-                            unavailable(
-                                machine.id,
-                                "reference formation has no source storage type",
-                            )
+                            identity(machine.id, "reference formation has no source storage type")
                         })?;
                         let mut path = terminal_semantics::resolved_structural_path(
                             module.types.structural_types.iter(),
                             ty,
                             &source.path,
                         )
-                        .map_err(|reason| unavailable(machine.id, reason))?;
+                        .map_err(|reason| identity(machine.id, reason))?;
                         let access = if matches!(operation.kind, Op::UpgradeMutability { .. }) {
                             if view_reborrows.binary_search(&operation.id).is_err() {
                                 path.push(terminal_check_tables::bindings::Segment::Referent);
@@ -1250,30 +1264,27 @@ fn publish_parents(
                             language_core::ReferenceAccess::Mutable
                         } else {
                             reference_access(source.access).ok_or_else(|| {
-                                unavailable(
-                                    machine.id,
-                                    "reference formation has no borrowed access",
-                                )
+                                identity(machine.id, "reference formation has no borrowed access")
                             })?
                         };
                         Some((source.place, path, access))
                     }
                     Op::BorrowAt { .. } => {
                         let result = operation.result.as_structural().ok_or_else(|| {
-                            unavailable(machine.id, "native reference has no result descriptor")
+                            identity(machine.id, "native reference has no result descriptor")
                         })?;
                         let ty =
                             module
                                 .structural_type(result.structural_type)
                                 .ok_or_else(|| {
-                                    unavailable(
+                                    identity(
                                         machine.id,
                                         "native reference result has no structural type",
                                     )
                                 })?;
                         let terminal_psi::StructuralTypeShape::Reference { access, .. } = ty.shape
                         else {
-                            return Err(unavailable(
+                            return Err(identity(
                                 machine.id,
                                 "native borrow result is not a reference",
                             ));
@@ -1282,7 +1293,7 @@ fn publish_parents(
                             result.place,
                             Vec::new(),
                             reference_access(access).ok_or_else(|| {
-                                unavailable(machine.id, "native reference has no borrowed access")
+                                identity(machine.id, "native reference has no borrowed access")
                             })?,
                         ))
                     }
@@ -1290,7 +1301,7 @@ fn publish_parents(
                 };
                 if let Some((root, source_path, expected_access)) = formation {
                     let result = operation.result.as_structural().ok_or_else(|| {
-                        unavailable(
+                        identity(
                             machine.id,
                             "reference formation has no actual descriptor result",
                         )
@@ -1304,15 +1315,15 @@ fn publish_parents(
                             matching.push(loan.id);
                         }
                     }
-                    let [identity] = matching.as_slice() else {
-                        return Err(unavailable(
+                    let [loan_id] = matching.as_slice() else {
+                        return Err(identity(
                             machine.id,
                             "reference formation has no unique exact Loan row",
                         ));
                     };
                     if view_reborrows.binary_search(&operation.id).is_ok() {
                         let root_type = machine.structural_place_type(root).ok_or_else(|| {
-                            unavailable(machine.id, "view formation has no source storage type")
+                            identity(machine.id, "view formation has no source storage type")
                         })?;
                         let source_query = contents_query_from_segments(
                             &module.types.structural_types,
@@ -1321,10 +1332,10 @@ fn publish_parents(
                             &source_path,
                         )
                         .ok_or_else(|| {
-                            unavailable(machine.id, "view formation has no exact parent descriptor")
+                            identity(machine.id, "view formation has no exact parent descriptor")
                         })?;
-                        *children.get_mut(*identity).ok_or_else(|| {
-                            unavailable(machine.id, "view formation lost its parent child row")
+                        *children.get_mut(*loan_id).ok_or_else(|| {
+                            identity(machine.id, "view formation lost its parent child row")
                         })? = Some((before, source_query));
                     }
                     let at = (block.id, pos_u32);
@@ -1349,7 +1360,7 @@ fn publish_parents(
                             .and_then(|origin| origin.span());
                         return Err(refused);
                     }
-                    parents.push((*identity, lifetime));
+                    parents.push((*loan_id, lifetime));
                 }
                 let retained = terminal_semantics::reference_call_lifetimes_indexed(
                     module,
@@ -1385,26 +1396,23 @@ fn publish_parents(
                             access,
                             &claimed,
                         )
-                        .map_err(|reason| unavailable(machine.id, reason))?
+                        .map_err(|reason| identity(machine.id, reason))?
                         .ok_or_else(|| {
-                            unavailable(
-                                machine.id,
-                                "retained call loan has no exact occurrence row",
-                            )
+                            identity(machine.id, "retained call loan has no exact occurrence row")
                         })?;
                         claimed.push(id);
                         own.push(Some(id));
                     }
                     for retained in retained {
                         let argument = arguments.get(retained.position).ok_or_else(|| {
-                            unavailable(machine.id, "retained call loan lost its argument")
+                            identity(machine.id, "retained call loan lost its argument")
                         })?;
                         let id = if retained.path == argument.path && !retained.upgraded_mutability
                         {
                             own.get(retained.position).copied().flatten()
                         } else {
                             let access = reference_access(argument.access).ok_or_else(|| {
-                                unavailable(machine.id, "retained call loan has no borrowed input")
+                                identity(machine.id, "retained call loan has no borrowed input")
                             })?;
                             let region = terminal_psi::StructuralArgument {
                                 place: argument.place,
@@ -1424,12 +1432,12 @@ fn publish_parents(
                                 },
                                 &claimed,
                             )
-                            .map_err(|reason| unavailable(machine.id, reason))?;
+                            .map_err(|reason| identity(machine.id, reason))?;
                             claimed.extend(id);
                             id
                         }
                         .ok_or_else(|| {
-                            unavailable(
+                            identity(
                                 machine.id,
                                 "returned reference lifetime has no borrowed call occurrence",
                             )
@@ -1455,9 +1463,10 @@ fn publish_parents(
                     &DescriptorLocation::whole(successor.parameter),
                 )
                 .ok_or_else(|| {
-                    unavailable(
+                    refuse(
                         machine.id,
-                        "successor loan has no complete transported lifetime",
+                        Construct::Machine,
+                        Unserved::Call("successor loan has no complete transported lifetime"),
                     )
                 })?;
             parents.push((successor.obligation, lifetime));
@@ -1487,7 +1496,7 @@ fn publish_parents(
             };
             let at =
                 formation_position_indexed(machine, &op_positions, *point).ok_or_else(|| {
-                    unavailable(
+                    identity(
                         machine.id,
                         "reference reborrow has no exact formation point",
                     )
@@ -1563,13 +1572,13 @@ fn publish_parents(
             .get_mut(machine)
             .and_then(|tables| tables.obligations.get_mut(child))
             .ok_or_else(|| {
-                unavailable(
+                identity(
                     machine,
                     "reference parent publication lost its exact Loan row",
                 )
             })?;
         let ObligationKind::Loan { lender: slot, .. } = &mut row.kind else {
-            return Err(unavailable(
+            return Err(identity(
                 machine,
                 "reference parent publication changed obligation kind",
             ));
@@ -1679,11 +1688,11 @@ fn publish_payload_children(
     >,
 ) -> Checked<()> {
     use terminal_semantics::descriptor_results::descriptor_contents_query;
-    let unavailable = |reason| refuse(machine.id, Construct::Machine, Unserved::Call(reason));
-    let formals =
-        formals.ok_or_else(|| unavailable("payload loan has no exact callable contract"))?;
+    let formals = formals
+        .ok_or_else(|| identity(machine.id, "payload loan has no exact callable contract"))?;
     if formals.len() != arguments.len() {
-        return Err(unavailable(
+        return Err(identity(
+            machine.id,
             "payload loan arguments differ from callable formals",
         ));
     }
@@ -1700,7 +1709,7 @@ fn publish_payload_children(
         }
         let ty = machine
             .structural_place_type(argument.place)
-            .ok_or_else(|| unavailable("payload loan has no source type"))?;
+            .ok_or_else(|| identity(machine.id, "payload loan has no source type"))?;
         let query = descriptor_contents_query(
             &module.types.structural_types,
             argument.place,
@@ -1708,16 +1717,17 @@ fn publish_payload_children(
             &argument.path,
             None,
         )
-        .ok_or_else(|| unavailable("payload loan has no exact source descriptor"))?;
+        .ok_or_else(|| identity(machine.id, "payload loan has no exact source descriptor"))?;
         let id = retained_loan_row_indexed(
             module, machine, loan_index, before, argument, access, &claimed,
         )
-        .map_err(unavailable)?
-        .ok_or_else(|| unavailable("payload call loan has no exact occurrence row"))?;
+        .map_err(|reason| identity(machine.id, reason))?
+        .ok_or_else(|| identity(machine.id, "payload call loan has no exact occurrence row"))?;
         claimed.push(id);
         *children
             .get_mut(id)
-            .ok_or_else(|| unavailable("payload child row disappeared"))? = Some((before, query));
+            .ok_or_else(|| identity(machine.id, "payload child row disappeared"))? =
+            Some((before, query));
     }
     Ok(())
 }
@@ -1799,5 +1809,65 @@ fn formation_position_indexed(
                     .flatten()
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arena::NumericId;
+    use terminal_check_tables::RefusalReason;
+    use terminal_check_tables::obligations::{Lender, ObligationKind, ObligationRow};
+
+    #[test]
+    fn loan_index_rejects_dangling_captured_place_as_foreign_identity() {
+        let mut tables = terminal_check_tables::MachineTables::default();
+        tables
+            .places
+            .push(terminal_check_tables::bindings::PlaceRow {
+                origin: terminal_check_tables::bindings::PlaceOrigin::Root(
+                    semantic_vocabulary::PlaceId::new(1).unwrap(),
+                ),
+                children: Vec::new(),
+            });
+        let dangling = terminal_check_tables::ExactPlaceId::new(2).unwrap();
+        tables.obligations.push(ObligationRow {
+            kind: ObligationKind::Loan {
+                captured: dangling,
+                access: language_core::ReferenceAccess::Shared,
+                lender: Lender::Owner,
+            },
+            created_at: terminal_check_tables::ProgramPoint::BlockEntry(
+                semantic_vocabulary::BlockId::new(1).unwrap(),
+            ),
+        });
+        let err = match MachineLoanIndex::build(&tables)
+            .map_err(|reason| identity(MachineId::new(1).unwrap(), reason))
+        {
+            Ok(_) => panic!("dangling captured place must be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(err.detail, "reference capture has no live place row");
+    }
+
+    #[test]
+    fn publish_successor_loans_rejects_missing_machine_tables_as_foreign_identity() {
+        let machine_id = MachineId::new(1).unwrap();
+        let mut module = TerminalModule::for_entry(machine_id);
+        module
+            .machines
+            .push(super::super::empty_machine(machine_id));
+        let mut tables = terminal_check_tables::CheckTables::default();
+        let mut sources = arena::IdTable::default();
+        let err = match publish_successor_loans(&module, &mut tables, &mut sources) {
+            Ok(_) => panic!("missing machine tables must be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            err.detail,
+            "successor loan publication lost its machine tables"
+        );
     }
 }

@@ -39,21 +39,21 @@ public machine read(protocol: @mutable Protocol) -> bool reaches |process_exit|:
     machine character(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
         transition value >= 48 && value <= 57 { true -> blocks? digit(protocol, value), false -> blocks? punctuation(protocol, value) }
     }
-    machine digit(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine digit(protocol: @mutable Protocol, value: i32) -> bool requires value >= 48 && value <= 57 blocks? terminates? {
         transition protocol.position < 7 && protocol.accumulator < 1000000000000.0 && protocol.fractional_digits < 30 {
             true -> blocks? accumulate(protocol, value), false -> rejected()
         }
     }
-    machine accumulate(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine accumulate(protocol: @mutable Protocol, value: i32) -> bool requires value >= 48 && value <= 57 blocks? terminates? {
         protocol.started = true; protocol.digits = true;
         transition protocol.fraction { true -> blocks? fraction(protocol, value), false -> blocks? integral(protocol, value) }
     }
-    machine integral(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine integral(protocol: @mutable Protocol, value: i32) -> bool requires value >= 48 && value <= 57 blocks? terminates? {
         let digit: f64 = (value - 48) as f64;
         protocol.accumulator = protocol.accumulator * 10.0 + digit;
         transition { _ -> blocks? scan(protocol) }
     }
-    machine fraction(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine fraction(protocol: @mutable Protocol, value: i32) -> bool requires value >= 48 && value <= 57 blocks? terminates? {
         let digit: f64 = (value - 48) as f64;
         protocol.fractional_digits = protocol.fractional_digits + 1;
         protocol.scale = protocol.scale * 10.0;

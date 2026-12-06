@@ -103,6 +103,15 @@ The [automatic proof floor](../../spec/proofs/contracts.md#required-automatic-di
 is mandatory: floor goals must discharge with no hints or extra search budget,
 and `--floor-only` must work as specified.
 
+To check saved Psi, emit the artifact with `omega --emit-psi`, let the producer
+exit, then run `omega run --target <target> <program.psi>` from the receiving
+directory. For a program that needs installed package providers, such as system
+console output, set `OMEGA_HOST_PACKAGE_LOCK` to the absolute path of the
+receiving host's reviewed package lock and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3` to
+the 64-digit hexadecimal BLAKE3 digest the host approved for that file. Compare
+the guest's stdout, stderr, and exit status with the native run. Record the
+target and lock digest with the result. [Loading and preparation](../../spec/build/embedding.md#loading-and-preparation)
+
 Publication fixes must test a standalone consumer without live producer source
 objects, keeping exact applications, borrows, writes, and proof dependencies.
 Tamper tests must fail at the owning boundary. Because native/Psi agreement

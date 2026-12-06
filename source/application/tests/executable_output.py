@@ -102,6 +102,37 @@ machine bad() crashes Trap {{ crash Trap; }}
         subprocess.run([executable], cwd=project, stdin=subprocess.DEVNULL, check=True, timeout=10)
 
 
+def check_process_arguments_target(compiler, root):
+    source = root / "arguments.omg"
+    source.write_text(
+        "use {omega}/language/core/process_authority.omg as process;\n"
+        "use {system}/arguments.omg;\n"
+        "use {system}/console.omg;\n"
+        "machine main() reaches |process|::ProcessArguments, |process|::StandardOutput {\n"
+        "    mutable raw: [u8; 4096];\n"
+        "    let len: u64 = |arguments|::CommandLine::read_command_line(@mutable raw);\n"
+        "    _ = |console|::Console::write(@raw[0..len]);\n"
+        "}\n"
+    )
+    for target in ("windows_x86_64", "linux_x86_64", "macos_x86_64"):
+        output = root / ("arguments-" + target)
+        subprocess.run(
+            [compiler, "--check", "--target", target, source.name],
+            cwd=root, check=True, capture_output=True, timeout=60,
+        )
+        result = subprocess.run(
+            [compiler, "build", "--target", target, "-o", output.name, source.name],
+            cwd=root, capture_output=True, timeout=60,
+        )
+        if target == "windows_x86_64":
+            assert result.returncode == 0, result
+            image = output.read_bytes()
+            assert image.startswith(b"MZ") and b"GetCommandLineA" in image
+        else:
+            assert result.returncode == 1, (target, result)
+            assert not output.exists(), target
+
+
 def limit_output():
     resource.setrlimit(resource.RLIMIT_FSIZE, (512, 512))
     signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
@@ -117,6 +148,7 @@ def main():
         root = Path(temp)
         check_aggregate_calls(compiler, root)
         (root / "source").symlink_to(ROOT / "source", target_is_directory=True)
+        check_process_arguments_target(compiler, root)
         for name in ("direct", "stream"):
             check_project(compiler, root, name)
         (root / "manifest.txt").write_text("direct/build.omg\nstream/build.omg\n")

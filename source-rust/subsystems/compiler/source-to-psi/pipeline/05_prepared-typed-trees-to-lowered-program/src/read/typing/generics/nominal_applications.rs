@@ -80,7 +80,21 @@ use crate::body::{CallTarget, Expression, ExpressionKind};
 use crate::source_state::types::{FixedArrayLength, TypeConstraintNode, TypeReferenceNode};
 use crate::{SourceOrigin, Unserved, refuse};
 use semantic_vocabulary::{MachineId, ScalarTerm, StructuralTypeId, ValueId};
-use terminal_check_tables::Checked;
+use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, RefusalSite};
+
+fn identity(machine: MachineId, detail: impl Into<String>) -> Refusal {
+    identity_at(machine, Construct::Machine, detail)
+}
+
+fn identity_at(machine: MachineId, concerns: Construct, detail: impl Into<String>) -> Refusal {
+    Refusal {
+        reason: RefusalReason::ForeignIdentity,
+        site: RefusalSite::Machine(machine, concerns),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
 
 pub(in crate::read) struct NominalTypeSource {
     callee: MachineId,
@@ -308,9 +322,9 @@ impl Program<'_> {
         let result = self.value_type(caller, source.reference);
         self.source_scope = saved;
         let ValueType::Record(storage, ..) = result? else {
-            return Err(refuse_at(
+            return Err(identity(
                 caller,
-                Unserved::Call("instantiated call type has no structural storage"),
+                "instantiated call type has no structural storage",
             ));
         };
         Ok(Some(ValueType::Record(storage, qualification, regions)))
@@ -393,9 +407,10 @@ impl Program<'_> {
             let Some(value) = position.and_then(|position| values.get(position)) else {
                 return Ok(None);
             };
-            let scalar_type = value.result.and_then(ValueType::scalar).ok_or_else(|| {
-                refuse_at(caller, Unserved::Call("nominal index lost its scalar type"))
-            })?;
+            let scalar_type = value
+                .result
+                .and_then(ValueType::scalar)
+                .ok_or_else(|| identity(caller, "nominal index lost its scalar type"))?;
             let term = match value.kind {
                 ExpressionKind::Slot(slot) => {
                     let Some(slot) = slots.get(slot) else {
@@ -416,9 +431,9 @@ impl Program<'_> {
                 }
                 ExpressionKind::Integer(value) => {
                     let semantic_vocabulary::ScalarType::Integer(scalar_type) = scalar_type else {
-                        return Err(refuse_at(
+                        return Err(identity(
                             caller,
-                            Unserved::Call("nominal integer index changed its carrier"),
+                            "nominal integer index changed its carrier",
                         ));
                     };
                     ScalarTerm::Integer { value, scalar_type }
@@ -463,6 +478,99 @@ fn source_key(
 }
 
 impl Program<'_> {
+    #[allow(clippy::too_many_arguments)]
+    fn publish_nominal_call_inputs(
+        &self,
+        machine: MachineId,
+        member: MachineId,
+        site: terminal_psi::CallSite,
+        callee_id: MachineId,
+        types: &[NominalTypeSource],
+        forwarded: &crate::components::ForwardedConsts,
+        frame_types: &crate::components::FoldedFrameTypes,
+        module: &terminal_psi::TerminalModule,
+        identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+        result: &mut Vec<terminal_psi::generic_calls::NominalCallType>,
+    ) -> Checked<()> {
+        use terminal_psi::generic_calls::{NominalCallType, NominalConstArgument};
+        let fault = |detail| identity_at(machine, site.into(), detail);
+        for input in types {
+            if input.callee != callee_id {
+                continue;
+            }
+            let callee = module
+                .machine(callee_id)
+                .ok_or_else(|| fault("nominal call lost its exact callee"))?;
+            let actual_type = frame_types.type_in_frame(machine, member, input.actual);
+            let actual_constructor_id =
+                frame_types.type_in_frame(machine, member, input.actual_constructor);
+            let actual_constructor = module
+                .structural_type(actual_constructor_id)
+                .ok_or_else(|| fault("nominal call lost its actual constructor"))?;
+            let expected_constructor = module
+                .structural_type(input.expected_constructor)
+                .ok_or_else(|| fault("nominal call lost its formal constructor"))?;
+            if actual_constructor.declaration_identity.is_absent()
+                || actual_constructor.declaration_identity
+                    != expected_constructor.declaration_identity
+            {
+                return Err(fault("nominal call changed its authored constructor"));
+            }
+            let const_arguments = input
+                .const_arguments
+                .iter()
+                .map(|(formal, actual)| {
+                    let position = callee
+                        .parameters
+                        .iter()
+                        .position(|parameter| parameter.id == *formal)
+                        .and_then(|position| u32::try_from(position).ok())
+                        .ok_or_else(|| fault("nominal call lost its const parameter coordinate"))?;
+                    Ok(NominalConstArgument {
+                        parameter: position,
+                        actual: forwarded
+                            .term_in_frame(actual, member, machine, &self.signatures)
+                            .ok_or_else(|| {
+                                refuse(
+                                    machine,
+                                    site.into(),
+                                    Unserved::Call(
+                                        "nominal index changes across the folded call cycle",
+                                    ),
+                                )
+                            })?,
+                    })
+                })
+                .collect::<Checked<Vec<_>>>()?;
+            result.push(NominalCallType {
+                caller: machine,
+                site,
+                callee: callee.id,
+                position: input.position,
+                actual: actual_type,
+                expected: input.expected,
+                actual_constructor: actual_constructor_id,
+                expected_constructor: input.expected_constructor,
+                declaration: actual_constructor.declaration_identity,
+                actual_application: identities.intern(
+                    self.typed
+                        .type_identities
+                        .text(input.actual_application)
+                        .ok_or_else(|| fault("nominal actual lost its canonical key"))?,
+                ),
+                expected_application: identities.intern(
+                    self.typed
+                        .type_identities
+                        .text(input.expected_application)
+                        .ok_or_else(|| fault("nominal formal lost its canonical key"))?,
+                ),
+                const_arguments,
+                same_family_transport: input.same_family_transport,
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn publish_nominal_calls(
         &self,
         calls: &[crate::source_state::SourceCallCorrespondence],
@@ -473,7 +581,7 @@ impl Program<'_> {
         frame_types: &crate::components::FoldedFrameTypes,
         module: &mut terminal_psi::TerminalModule,
     ) -> Checked<Vec<terminal_psi::generic_calls::NominalCallType>> {
-        use terminal_psi::generic_calls::{NominalCallType, NominalConstArgument};
+        use terminal_psi::generic_calls::NominalCallType;
         if self.nominal_calls.is_empty() {
             return Ok(Vec::new());
         }
@@ -544,85 +652,29 @@ impl Program<'_> {
                         Unserved::Call("nominal const call lost its emitted coordinate"),
                     )
                 })?;
-                let fault = |detail| refuse(machine, site.into(), Unserved::Call(detail));
-                let &callee = targets
-                    .get(&(machine, site))
-                    .ok_or_else(|| fault("nominal call lost its declared invocation"))?;
+                let &callee = targets.get(&(machine, site)).ok_or_else(|| {
+                    identity_at(
+                        machine,
+                        site.into(),
+                        "nominal call lost its declared invocation",
+                    )
+                })?;
                 for (_, (position, source)) in &sources[first..last] {
                     if source.types.iter().all(|input| input.callee == callee) {
                         consumed[*position] = true;
                     }
-                    for input in &source.types {
-                        if input.callee != callee {
-                            continue;
-                        }
-                        let callee = module
-                            .machine(callee)
-                            .ok_or_else(|| fault("nominal call lost its exact callee"))?;
-                        let actual_type = frame_types.type_in_frame(machine, member, input.actual);
-                        let actual_constructor_id =
-                            frame_types.type_in_frame(machine, member, input.actual_constructor);
-                        let actual_constructor = module
-                            .structural_type(actual_constructor_id)
-                            .ok_or_else(|| fault("nominal call lost its actual constructor"))?;
-                        let expected_constructor = module
-                            .structural_type(input.expected_constructor)
-                            .ok_or_else(|| fault("nominal call lost its formal constructor"))?;
-                        if actual_constructor.declaration_identity.is_absent()
-                            || actual_constructor.declaration_identity
-                                != expected_constructor.declaration_identity
-                        {
-                            return Err(fault("nominal call changed its authored constructor"));
-                        }
-                        let const_arguments = input
-                            .const_arguments
-                            .iter()
-                            .map(|(formal, actual)| {
-                                let position = callee
-                                    .parameters
-                                    .iter()
-                                    .position(|parameter| parameter.id == *formal)
-                                    .and_then(|position| u32::try_from(position).ok())
-                                    .ok_or_else(|| {
-                                        fault("nominal call lost its const parameter coordinate")
-                                    })?;
-                                Ok(NominalConstArgument {
-                                    parameter: position,
-                                    actual: forwarded.term_in_frame(actual, member, machine, &self.signatures)
-                                        .ok_or_else(|| fault("nominal index changes across the folded call cycle"))?,
-                                })
-                            })
-                            .collect::<Checked<Vec<_>>>()?;
-                        result.push(NominalCallType {
-                            caller: machine,
-                            site,
-                            callee: callee.id,
-                            position: input.position,
-                            actual: actual_type,
-                            expected: input.expected,
-                            actual_constructor: actual_constructor_id,
-                            expected_constructor: input.expected_constructor,
-                            declaration: actual_constructor.declaration_identity,
-                            actual_application: identities.intern(
-                                self.typed
-                                    .type_identities
-                                    .text(input.actual_application)
-                                    .ok_or_else(|| {
-                                        fault("nominal actual lost its canonical key")
-                                    })?,
-                            ),
-                            expected_application: identities.intern(
-                                self.typed
-                                    .type_identities
-                                    .text(input.expected_application)
-                                    .ok_or_else(|| {
-                                        fault("nominal formal lost its canonical key")
-                                    })?,
-                            ),
-                            const_arguments,
-                            same_family_transport: input.same_family_transport,
-                        });
-                    }
+                    self.publish_nominal_call_inputs(
+                        machine,
+                        member,
+                        site,
+                        callee,
+                        &source.types,
+                        forwarded,
+                        frame_types,
+                        module,
+                        &mut identities,
+                        &mut result,
+                    )?;
                 }
             }
             for (position, source) in self.nominal_calls.iter().enumerate() {
@@ -645,15 +697,11 @@ impl Program<'_> {
                     })
                     .collect();
                 let [site] = matching_sites.as_slice() else {
-                    return Err(refuse_at(
+                    return Err(identity(
                         source.caller,
-                        Unserved::Call("conformance witness nominal call lost its unique site"),
+                        "conformance witness nominal call lost its unique site",
                     ));
                 };
-                let site = *site;
-                let machine = source.caller;
-                let member = source.caller;
-                let fault = |detail| refuse(machine, site.into(), Unserved::Call(detail));
                 if source
                     .types
                     .iter()
@@ -661,83 +709,24 @@ impl Program<'_> {
                 {
                     consumed[position] = true;
                 }
-                for input in &source.types {
-                    if input.callee != first_callee {
-                        continue;
-                    }
-                    let callee = module
-                        .machine(first_callee)
-                        .ok_or_else(|| fault("nominal call lost its exact callee"))?;
-                    let actual_type = frame_types.type_in_frame(machine, member, input.actual);
-                    let actual_constructor_id =
-                        frame_types.type_in_frame(machine, member, input.actual_constructor);
-                    let actual_constructor = module
-                        .structural_type(actual_constructor_id)
-                        .ok_or_else(|| fault("nominal call lost its actual constructor"))?;
-                    let expected_constructor =
-                        module
-                            .structural_type(input.expected_constructor)
-                            .ok_or_else(|| fault("nominal call lost its formal constructor"))?;
-                    if actual_constructor.declaration_identity.is_absent()
-                        || actual_constructor.declaration_identity
-                            != expected_constructor.declaration_identity
-                    {
-                        return Err(fault("nominal call changed its authored constructor"));
-                    }
-                    let const_arguments = input
-                        .const_arguments
-                        .iter()
-                        .map(|(formal, actual)| {
-                            let position = callee
-                                .parameters
-                                .iter()
-                                .position(|parameter| parameter.id == *formal)
-                                .and_then(|position| u32::try_from(position).ok())
-                                .ok_or_else(|| {
-                                    fault("nominal call lost its const parameter coordinate")
-                                })?;
-                            Ok(NominalConstArgument {
-                                parameter: position,
-                                actual: forwarded
-                                    .term_in_frame(actual, member, machine, &self.signatures)
-                                    .ok_or_else(|| {
-                                        fault("nominal index changes across the folded call cycle")
-                                    })?,
-                            })
-                        })
-                        .collect::<Checked<Vec<_>>>()?;
-                    result.push(NominalCallType {
-                        caller: machine,
-                        site,
-                        callee: callee.id,
-                        position: input.position,
-                        actual: actual_type,
-                        expected: input.expected,
-                        actual_constructor: actual_constructor_id,
-                        expected_constructor: input.expected_constructor,
-                        declaration: actual_constructor.declaration_identity,
-                        actual_application: identities.intern(
-                            self.typed
-                                .type_identities
-                                .text(input.actual_application)
-                                .ok_or_else(|| fault("nominal actual lost its canonical key"))?,
-                        ),
-                        expected_application: identities.intern(
-                            self.typed
-                                .type_identities
-                                .text(input.expected_application)
-                                .ok_or_else(|| fault("nominal formal lost its canonical key"))?,
-                        ),
-                        const_arguments,
-                        same_family_transport: input.same_family_transport,
-                    });
-                }
+                self.publish_nominal_call_inputs(
+                    source.caller,
+                    source.caller,
+                    *site,
+                    first_callee,
+                    &source.types,
+                    forwarded,
+                    frame_types,
+                    module,
+                    &mut identities,
+                    &mut result,
+                )?;
             }
             if let Some(position) = consumed.iter().position(|consumed| !consumed) {
                 let source = &self.nominal_calls[position];
-                return Err(refuse_at(
+                return Err(identity(
                     source.caller,
-                    Unserved::Call("nominal call has no complete emitted type correspondence"),
+                    "nominal call has no complete emitted type correspondence",
                 )
                 .with_source_span(source.source.span()));
             }
@@ -747,10 +736,10 @@ impl Program<'_> {
                 .find(|pair| pair[0].key() == pair[1].key())
             {
                 let row = &pair[0];
-                return Err(refuse(
+                return Err(identity_at(
                     row.caller,
                     row.site.into(),
-                    Unserved::Call("nominal call repeats its source correspondence"),
+                    "nominal call repeats its source correspondence",
                 ));
             }
             Ok(result)
@@ -1281,35 +1270,38 @@ impl Program<'_> {
         }
 
         // Otherwise synthesize the frame-owned twin with fresh field/case IDs.
+        let mint_field = |fields_minted: &mut u64| -> Checked<StructuralFieldId> {
+            *fields_minted = fields_minted
+                .checked_add(1)
+                .ok_or_else(|| identity(frame, "field identity overflow"))?;
+            StructuralFieldId::new(*fields_minted)
+                .ok_or_else(|| identity(frame, "field identity overflow"))
+        };
+        let mint_case = |cases_minted: &mut u64| -> Checked<StructuralCaseId> {
+            *cases_minted = cases_minted
+                .checked_add(1)
+                .ok_or_else(|| identity(frame, "case identity overflow"))?;
+            StructuralCaseId::new(*cases_minted)
+                .ok_or_else(|| identity(frame, "case identity overflow"))
+        };
         let mut new_shape = rebound_shape;
         match (&record.shape, &mut new_shape) {
             (StorageShape::Record(old_fields), StorageShape::Record(new_fields)) => {
                 for (old, new) in old_fields.iter().zip(new_fields.iter_mut()) {
-                    self.fields_minted += 1;
-                    let minted = StructuralFieldId::new(self.fields_minted).ok_or_else(|| {
-                        refuse_at(frame, Unserved::Type("field identity overflow"))
-                    })?;
+                    let minted = mint_field(&mut self.fields_minted)?;
                     new.id = minted;
                     map.insert_field(old.id, minted);
                 }
             }
             (StorageShape::Sum(old_cases), StorageShape::Sum(new_cases)) => {
                 for (old_case, new_case) in old_cases.iter().zip(new_cases.iter_mut()) {
-                    self.cases_minted += 1;
-                    let minted_case =
-                        StructuralCaseId::new(self.cases_minted).ok_or_else(|| {
-                            refuse_at(frame, Unserved::Type("case identity overflow"))
-                        })?;
+                    let minted_case = mint_case(&mut self.cases_minted)?;
                     new_case.id = minted_case;
                     map.insert_case(old_case.id, minted_case);
                     for (old_field, new_field) in
                         old_case.fields.iter().zip(new_case.fields.iter_mut())
                     {
-                        self.fields_minted += 1;
-                        let minted =
-                            StructuralFieldId::new(self.fields_minted).ok_or_else(|| {
-                                refuse_at(frame, Unserved::Type("field identity overflow"))
-                            })?;
+                        let minted = mint_field(&mut self.fields_minted)?;
                         new_field.id = minted;
                         map.insert_field(old_field.id, minted);
                     }
@@ -1318,9 +1310,7 @@ impl Program<'_> {
             _ => {}
         }
         for (old_erased, new_erased) in record.erased.iter().zip(rebound_erased.iter_mut()) {
-            self.fields_minted += 1;
-            let minted = StructuralFieldId::new(self.fields_minted)
-                .ok_or_else(|| refuse_at(frame, Unserved::Type("field identity overflow")))?;
+            let minted = mint_field(&mut self.fields_minted)?;
             new_erased.id = minted;
             map.insert_field(old_erased.id, minted);
         }
@@ -1358,5 +1348,307 @@ impl Program<'_> {
         map.insert_type(ty, minted);
         active.pop();
         Ok(Some(minted))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::{FoldedFrameTypes, ForwardedConsts};
+    use crate::source_state::expression::ExpressionNode;
+    use crate::source_state::{SourceCallCorrespondence, SourceNode, TypedTrees};
+    use arena::NumericId;
+    use semantic_vocabulary::{BlockId, EdgeId, InvocationSite, OperationId, ScalarType};
+    use source_text::{SourceId, SourceSpan, Span};
+    use terminal_psi::{
+        Block, MachineContract, Operation, OperationKind, OperationResult, StructuralMultiplicity,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex, TerminalMachine,
+        TerminalModule, Terminator,
+    };
+
+    fn id<T: NumericId>(raw: u64) -> T {
+        T::new(raw).expect("nonzero id")
+    }
+
+    fn machine_with_ops(machine_id: u64, ops: Vec<Operation>) -> TerminalMachine {
+        let mut block = Block::plain(
+            id::<BlockId>(1),
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: id::<EdgeId>(1),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        block.operations = ops;
+        TerminalMachine {
+            call_formations: Vec::new(),
+            assembly_target_requirement: Default::default(),
+            id: id::<MachineId>(machine_id),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: id::<BlockId>(1),
+            blocks: vec![block],
+            contract: MachineContract::empty(id(machine_id)),
+        }
+    }
+
+    fn structural_type(
+        ty: StructuralTypeId,
+        declaration_identity: TerminalIdentityIndex,
+        identity: TerminalIdentityIndex,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity,
+            quotient_carrier: None,
+            id: ty,
+            identity,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn publish_nominal_calls_distinguishes_valid_corrupt_and_honest_unsupported() {
+        let mut typed = TypedTrees::default();
+        let call_expr = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let span = SourceSpan::new(SourceId(0), Span::new(4, 14));
+        let app_key = typed.type_identities.intern("Boxed<4>");
+        let caller = id::<MachineId>(1);
+        let callee = id::<MachineId>(2);
+        let ty = id::<StructuralTypeId>(1);
+
+        let valid_type = NominalTypeSource {
+            callee,
+            position: CallTypePosition::Parameter(0),
+            actual: ty,
+            expected: ty,
+            actual_constructor: ty,
+            expected_constructor: ty,
+            actual_application: app_key,
+            expected_application: app_key,
+            const_arguments: Vec::new(),
+            same_family_transport: false,
+        };
+        let call_source = NominalCallSource {
+            caller,
+            source: SourceOrigin::AuthoredNode {
+                source_member: caller,
+                owner: SymbolHandle::invalid(),
+                node: SourceNode::Expression(call_expr),
+                span: Some(span),
+            },
+            types: vec![valid_type],
+        };
+        let correspondence = SourceCallCorrespondence {
+            machine: caller,
+            source_member: caller,
+            owner: SymbolHandle::invalid(),
+            site: InvocationSite::Operation(id::<OperationId>(1)),
+            source: SourceNode::Expression(call_expr),
+        };
+        let call_op = Operation::unsuspended(
+            id::<OperationId>(1),
+            OperationResult::Unit,
+            OperationKind::Call {
+                callee,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        );
+
+        let build_module = |include_call: bool| {
+            let mut module = TerminalModule::declarations();
+            let mut ids = std::mem::take(&mut module.identities).into_builder();
+            let decl_id = ids.intern("Boxed");
+            let type_id = ids.intern("Boxed<4>");
+            module.identities = ids.build();
+            module
+                .types
+                .structural_types
+                .push(structural_type(ty, decl_id, type_id));
+            module.machines.push(machine_with_ops(
+                caller.get(),
+                if include_call {
+                    vec![call_op.clone()]
+                } else {
+                    Vec::new()
+                },
+            ));
+            module
+                .machines
+                .push(machine_with_ops(callee.get(), Vec::new()));
+            module
+        };
+
+        let forwarded = ForwardedConsts::default();
+        let frame_types = FoldedFrameTypes::default();
+
+        // Positive: matching emitted operation publishes NominalCallType cleanly.
+        {
+            let mut program = Program::new(&typed, false);
+            program.nominal_calls.push(NominalCallSource {
+                caller: call_source.caller,
+                source: call_source.source,
+                types: vec![NominalTypeSource {
+                    callee,
+                    position: CallTypePosition::Parameter(0),
+                    actual: ty,
+                    expected: ty,
+                    actual_constructor: ty,
+                    expected_constructor: ty,
+                    actual_application: app_key,
+                    expected_application: app_key,
+                    const_arguments: Vec::new(),
+                    same_family_transport: false,
+                }],
+            });
+            let mut module = build_module(true);
+            let rows = program
+                .publish_nominal_calls(
+                    std::slice::from_ref(&correspondence),
+                    &[],
+                    &forwarded,
+                    &frame_types,
+                    &mut module,
+                )
+                .unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].caller, caller);
+            assert_eq!(rows[0].callee, callee);
+        }
+
+        // Negative (ForeignIdentity): emitted call missing from module targets.
+        {
+            let mut program = Program::new(&typed, false);
+            program.nominal_calls.push(NominalCallSource {
+                caller: call_source.caller,
+                source: call_source.source,
+                types: vec![NominalTypeSource {
+                    callee,
+                    position: CallTypePosition::Parameter(0),
+                    actual: ty,
+                    expected: ty,
+                    actual_constructor: ty,
+                    expected_constructor: ty,
+                    actual_application: app_key,
+                    expected_application: app_key,
+                    const_arguments: Vec::new(),
+                    same_family_transport: false,
+                }],
+            });
+            let mut module = build_module(false);
+            let refusal = program
+                .publish_nominal_calls(
+                    std::slice::from_ref(&correspondence),
+                    &[],
+                    &forwarded,
+                    &frame_types,
+                    &mut module,
+                )
+                .unwrap_err();
+            assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
+            assert_eq!(refusal.detail, "nominal call lost its declared invocation");
+        }
+
+        // Negative (ForeignIdentity): unconsumed nominal call preserves its source span.
+        {
+            let mut program = Program::new(&typed, false);
+            program.nominal_calls.push(NominalCallSource {
+                caller: call_source.caller,
+                source: call_source.source,
+                types: vec![NominalTypeSource {
+                    callee,
+                    position: CallTypePosition::Parameter(0),
+                    actual: ty,
+                    expected: ty,
+                    actual_constructor: ty,
+                    expected_constructor: ty,
+                    actual_application: app_key,
+                    expected_application: app_key,
+                    const_arguments: Vec::new(),
+                    same_family_transport: false,
+                }],
+            });
+            let mut module = build_module(true);
+            let refusal = program
+                .publish_nominal_calls(&[], &[], &forwarded, &frame_types, &mut module)
+                .unwrap_err();
+            assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
+            assert_eq!(refusal.source_span, Some(span));
+            assert_eq!(
+                refusal.detail,
+                "nominal call has no complete emitted type correspondence"
+            );
+        }
+
+        // Negative (ForeignIdentity): conformance witness without a unique call site.
+        {
+            let mut program = Program::new(&typed, false);
+            program.nominal_calls.push(NominalCallSource {
+                caller,
+                source: SourceOrigin::Unpositioned(crate::Unpositioned::ConformanceWitness),
+                types: vec![NominalTypeSource {
+                    callee,
+                    position: CallTypePosition::Parameter(0),
+                    actual: ty,
+                    expected: ty,
+                    actual_constructor: ty,
+                    expected_constructor: ty,
+                    actual_application: app_key,
+                    expected_application: app_key,
+                    const_arguments: Vec::new(),
+                    same_family_transport: false,
+                }],
+            });
+            let mut module = build_module(false);
+            let refusal = program
+                .publish_nominal_calls(&[], &[], &forwarded, &frame_types, &mut module)
+                .unwrap_err();
+            assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
+            assert_eq!(
+                refusal.detail,
+                "conformance witness nominal call lost its unique site"
+            );
+        }
+
+        // Honest Unsupported: InvokeNoNormal site has no CallSite coordinate yet.
+        {
+            let mut program = Program::new(&typed, false);
+            program.nominal_calls.push(call_source);
+            let non_op = SourceCallCorrespondence {
+                site: InvocationSite::InvokeNoNormal(id::<EdgeId>(1)),
+                ..correspondence
+            };
+            let mut module = build_module(true);
+            let refusal = program
+                .publish_nominal_calls(
+                    std::slice::from_ref(&non_op),
+                    &[],
+                    &forwarded,
+                    &frame_types,
+                    &mut module,
+                )
+                .unwrap_err();
+            assert_eq!(refusal.reason, RefusalReason::Unsupported);
+            assert_eq!(
+                refusal.detail,
+                "call nominal const call lost its emitted coordinate"
+            );
+        }
     }
 }

@@ -5,11 +5,10 @@ use source_text::SourceSpan;
 use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
 
+use super::declarations::{foreign, reject_unpositioned};
 use super::{FamilyDomain, FamilyTerm, FamilyValue, IndexOp};
-use crate::Unserved;
 use crate::read::Program;
 use crate::read::contracts::{ClauseScope, ResultTerm};
-use crate::read::refuse_at;
 use crate::source_state::data::TypeParameterKind;
 use crate::source_state::expression::ExpressionNode;
 use crate::source_state::machine::Machine;
@@ -185,7 +184,7 @@ impl Program<'_> {
             if self.proof_machine(machine)
                 || typed
                     .machine_instantiation(machine.symbol)
-                    .map_err(|reason| refuse_at(id, Unserved::Machine(reason)))?
+                    .map_err(|reason| foreign(id, reason))?
                     .is_some()
                 || !self.owned_by_subject(id, machine.symbol, subjects, purpose)?
             {
@@ -203,7 +202,8 @@ impl Program<'_> {
 
     fn evidence_use(&mut self, id: MachineId, machine: &Machine) -> Checked<Option<EvidenceUse>> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let reject = |what| reject_unpositioned(id, what);
+        let invalid = |what| foreign(id, what);
         let mut parameters = Vec::new();
         let mut plain = true;
         for parameter in typed.machine_type_parameters(machine) {
@@ -237,7 +237,7 @@ impl Program<'_> {
             let formals = typed
                 .state_parameters
                 .span(state.parameters)
-                .ok_or_else(|| unserved("machine lost its parameters"))?;
+                .ok_or_else(|| invalid("machine lost its parameters"))?;
             for formal in formals.iter() {
                 if self.holds_evidence(formal.type_reference) {
                     found = true;
@@ -249,7 +249,7 @@ impl Program<'_> {
                     continue;
                 }
                 if formal.relevance != language_core::BindingRelevance::Erased {
-                    return Err(unserved("indexed data in a formal that is not erased"));
+                    return Err(reject("indexed data in a formal that is not erased"));
                 }
                 found = true;
                 self.complete_index_operators(id, machine.symbol, formal.type_reference)?;
@@ -273,7 +273,7 @@ impl Program<'_> {
             return Ok(None);
         }
         if !plain {
-            return Err(unserved(
+            return Err(reject(
                 "machine that holds indexed data and has a parameter that is neither an integer value nor a type",
             ));
         }
@@ -285,11 +285,11 @@ impl Program<'_> {
                 parameter.symbol,
                 ScalarTerm::Value {
                     id: Self::index_identity(position)
-                        .ok_or_else(|| unserved("index identity overflow"))?,
+                        .ok_or_else(|| invalid("index identity overflow"))?,
                     scalar_type: ScalarType::Integer(
                         parameter
                             .integer()
-                            .ok_or_else(|| unserved("evidence over a data index"))?,
+                            .ok_or_else(|| reject("evidence over a data index"))?,
                     ),
                 },
             ));
@@ -354,11 +354,11 @@ impl Program<'_> {
         own: &[SymbolHandle],
         reference: TypeReferenceHandle,
     ) -> Checked<Applied> {
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let reject = |what| reject_unpositioned(id, what);
         let value_type = self.value_type(id, reference)?;
         let family = self
             .family_of(value_type)
-            .ok_or_else(|| unserved("evidence of data that is not indexed"))?
+            .ok_or_else(|| reject("evidence of data that is not indexed"))?
             .clone();
         let at = self
             .family_arguments(id, &family, &[], reference)?
@@ -371,11 +371,11 @@ impl Program<'_> {
                         .position(|parameter| *parameter == *symbol)
                         .map(|position| EvidenceTerm::Parameter(position as u32))
                         .ok_or_else(|| {
-                            unserved(
+                            reject(
                                 "indexed data at an index that is neither a number nor one of the machine's value parameters",
                             )
                         }),
-                    FamilyTerm::Index(_) | FamilyTerm::Payload(_) => Err(unserved(
+                    FamilyTerm::Index(_) | FamilyTerm::Payload(_) => Err(reject(
                         "indexed data at one of its own indices outside its declaration",
                     )),
                     FamilyTerm::Binary(..) => unreachable!(),
@@ -412,7 +412,7 @@ impl Program<'_> {
     ) -> Checked<Option<HandedOn>> {
         use crate::source_state::mathematical::{MathematicalBody, MathematicalType};
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let reject = |what| reject_unpositioned(id, what);
         let Some(definition) = typed
             .mathematical_definitions()
             .iter()
@@ -422,7 +422,7 @@ impl Program<'_> {
             return Ok(None);
         };
         let refused =
-            || unserved("definition that returns indexed data other than the evidence it takes");
+            || reject("definition that returns indexed data other than the evidence it takes");
         let MathematicalType::Ordinary(result) = typed.mathematical_type(definition.result) else {
             return Err(refused());
         };
@@ -445,7 +445,7 @@ impl Program<'_> {
         let own = self.value_type(id, *result)?;
         let family = self
             .family_of(own)
-            .ok_or_else(|| unserved("evidence of data that is not indexed"))?
+            .ok_or_else(|| reject("evidence of data that is not indexed"))?
             .clone();
         let declared = typed.data_type_parameters.span_or_empty(definition.binders);
         let binders: Vec<_> = declared

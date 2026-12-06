@@ -526,7 +526,8 @@ pub(super) fn bind<'host>(
             emulates_allocation |= allocation::emulates_allocation(binding)?;
         }
     }
-    let linux_cmdline_cursor = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let linux_argument_files =
+        std::sync::Arc::new(std::sync::Mutex::new(process::LinuxArgumentFiles::default()));
     let windows_stdio_last_error = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     for slot in imports {
         if let Some(declaration) = instance.import(*slot)
@@ -612,7 +613,7 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                     &context.guest_arguments,
-                    std::sync::Arc::clone(&linux_cmdline_cursor),
+                    std::sync::Arc::clone(&linux_argument_files),
                 ));
                 bind_admitted!(process::MacosCommandLineImport::admit(
                     program,

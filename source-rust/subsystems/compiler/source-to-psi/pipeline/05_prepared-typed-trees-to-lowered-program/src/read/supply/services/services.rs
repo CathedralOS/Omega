@@ -3,6 +3,7 @@
 //! list of eligible implementations. Published axes are checked as ceilings.
 pub(crate) use crate::read::unavailable;
 
+use crate::publication::identity as foreign;
 use crate::publication::reach::SourceInvocation as Invocation;
 use crate::source_state::TypedTrees;
 use crate::source_state::signature::{
@@ -29,7 +30,7 @@ pub(in crate::read) fn service(
     typed
         .service_reaches
         .definition(id)
-        .ok_or_else(|| unavailable(context, "service permission names an absent declaration"))?;
+        .ok_or_else(|| foreign(context, "service permission names an absent declaration"))?;
     Ok(typed.service_reaches.canonical_id(id))
 }
 
@@ -79,7 +80,7 @@ pub(in crate::read) fn invocations(
             {
                 let source = ordinal as usize;
                 if parameters[source].relevance != language_core::BindingRelevance::Relevant {
-                    return Err(unavailable(
+                    return Err(foreign(
                         context,
                         "invocation permission names an erased formal",
                     ));
@@ -90,7 +91,7 @@ pub(in crate::read) fn invocations(
                     .filter(|formal| formal.relevance == language_core::BindingRelevance::Relevant)
                     .count();
                 let coord = u32::try_from(runtime).map_err(|_| {
-                    unavailable(context, "invocation runtime parameter coordinate overflow")
+                    foreign(context, "invocation runtime parameter coordinate overflow")
                 })?;
                 if let Some(fields) =
                     typed.finite_family_record_fields_of_type(parameters[source].type_reference)
@@ -112,7 +113,7 @@ pub(in crate::read) fn invocations(
             }
             AuthoredInvocationTarget::Service(symbol) if symbol.is_valid() => {
                 let id = typed.service_reaches.id_for_symbol(symbol).ok_or_else(|| {
-                    unavailable(
+                    foreign(
                         context,
                         "invocation permission has no exact service declaration",
                     )
@@ -225,4 +226,18 @@ pub(super) fn nested_in_generic_machine(typed: &TypedTrees, symbol: symbols::Sym
         current = typed.symbols.get(current).parent;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn absent_service_permission_refuses_as_foreign_identity() {
+        let typed = TypedTrees::default();
+        let err = service(&typed, MachineId::new(1).unwrap(), ServiceReachId(99)).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(err.detail, "service permission names an absent declaration");
+    }
 }

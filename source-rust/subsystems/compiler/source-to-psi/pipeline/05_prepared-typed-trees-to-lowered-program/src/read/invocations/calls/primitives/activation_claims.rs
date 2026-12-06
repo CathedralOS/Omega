@@ -29,10 +29,11 @@ impl Program<'_> {
         else {
             return Ok(None);
         };
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
+        let foreign = |reason| identity(id, reason);
         if call.unsupported {
-            return Err(unavailable(
-                "activation claim operation has unsupported call operands",
+            return Err(refuse_at(
+                id,
+                Unserved::Call("activation claim operation has unsupported call operands"),
             ));
         }
         // `Activation::try_claim` and `ActivationClaim::bytes` name their
@@ -41,7 +42,9 @@ impl Program<'_> {
             && (!declaration.attached_data_symbol.is_valid()
                 || call.receiver != Some(declaration.attached_data_symbol))
         {
-            return Err(unavailable(
+            return Err(crate::reject(
+                id,
+                source,
                 "activation claim operation has a runtime receiver",
             ));
         }
@@ -49,9 +52,9 @@ impl Program<'_> {
         self.direct_selection(id, call.target, call.selection, call.binding)?;
         let header = typed
             .bodyless_callable_signature(call.application, call.target)
-            .map_err(unavailable)?
+            .map_err(foreign)?
             .ok_or_else(|| {
-                unavailable("activation claim operation lacks its checked applied declaration")
+                foreign("activation claim operation lacks its checked applied declaration")
             })?;
         if !self.owns_call_arguments(
             id,
@@ -59,7 +62,7 @@ impl Program<'_> {
             declaration.symbol,
             call.authored_arguments,
         ) {
-            return Err(unavailable(
+            return Err(foreign(
                 "activation claim operands belong to another application",
             ));
         }
@@ -69,26 +72,32 @@ impl Program<'_> {
             .map(|parameter| parameter.type_reference)
             .collect::<Vec<_>>();
         let [argument] = call.arguments else {
-            return Err(unavailable("activation claim operation needs one argument"));
+            return Err(crate::reject(
+                id,
+                source,
+                "activation claim operation needs one argument",
+            ));
         };
         let [formal] = formals.as_slice() else {
-            return Err(unavailable("activation claim operation lost its formal"));
+            return Err(foreign("activation claim operation lost its formal"));
         };
         let declared = self.result_type(id, header.return_type)?;
         let u64_scalar =
             ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"));
         let kind = match operation {
             ActivationClaimOperation::TryClaim => {
-                let bound = self.activation_claim_bound(id, declaration.symbol, call)?;
+                let bound = self.activation_claim_bound(id, declaration.symbol, call, source)?;
                 let committed =
                     self.expression(id, slots, *argument, Some(ValueType::plain(u64_scalar)))?;
                 if committed.result != Some(ValueType::plain(u64_scalar)) {
-                    return Err(unavailable(
+                    return Err(crate::reject(
+                        id,
+                        source,
                         "an activation claim's committed extent must be a plain u64",
                     ));
                 }
                 if declared.is_none() {
-                    return Err(unavailable("activation claim lost its attempt result"));
+                    return Err(foreign("activation claim lost its attempt result"));
                 }
                 let backing = self.activation_backing_record(bound);
                 ExpressionKind::EstablishActivationClaim {
@@ -101,7 +110,9 @@ impl Program<'_> {
                 let formal_type = self.local_type(id, *formal)?;
                 let claim = self.expression(id, slots, *argument, Some(formal_type))?;
                 if !self.same_type(claim.result, formal_type) || declared.is_some() {
-                    return Err(unavailable(
+                    return Err(crate::reject(
+                        id,
+                        source,
                         "activation release takes exactly one owned claim",
                     ));
                 }
@@ -135,8 +146,8 @@ impl Program<'_> {
         id: MachineId,
         target: SymbolHandle,
         call: &StaticInvocation<'_>,
+        source: SourceOrigin,
     ) -> Checked<u64> {
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let caller = self.machine_symbol(id)?;
         let application = self.application_arguments(
             id,
@@ -149,14 +160,18 @@ impl Program<'_> {
             || !application.callables.is_empty()
             || !application.proofs.is_empty()
         {
-            return Err(unavailable(
+            return Err(crate::reject(
+                id,
+                source,
                 "an activation claim takes only its static bound",
             ));
         }
         let [crate::read::applications::ValueArgument::Scalar(term)] =
             application.values.as_slice()
         else {
-            return Err(unavailable(
+            return Err(crate::reject(
+                id,
+                source,
                 "an activation claim needs exactly one scalar static bound",
             ));
         };
@@ -165,8 +180,10 @@ impl Program<'_> {
                 value: IntegerValue::Unsigned(value),
                 ..
             } => u64::try_from(*value)
-                .map_err(|_| unavailable("an activation claim bound exceeds u64")),
-            _ => Err(unavailable(
+                .map_err(|_| crate::reject(id, source, "an activation claim bound exceeds u64")),
+            _ => Err(crate::reject(
+                id,
+                source,
                 "an activation claim bound must be a closed static byte extent",
             )),
         }
@@ -219,9 +236,9 @@ impl Program<'_> {
         declared: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
+        let foreign = |reason| identity(id, reason);
         let Some(ValueType::Record(result_row, _, _)) = declared else {
-            return Err(unavailable("activation bytes lost its view result type"));
+            return Err(foreign("activation bytes lost its view result type"));
         };
         if !matches!(
             self.data_type(id, result_row)?.shape,
@@ -229,17 +246,13 @@ impl Program<'_> {
                 access: Some(StructuralAccess::MutableBorrow),
             })
         ) {
-            return Err(unavailable(
-                "activation bytes must return a mutable byte view",
-            ));
+            return Err(foreign("activation bytes must return a mutable byte view"));
         }
         let formal_type = self.local_type(id, formal)?;
         let Some((claim_type, StructuralAccess::MutableBorrow)) =
             self.reference_referent(id, formal_type)?
         else {
-            return Err(unavailable(
-                "activation bytes must borrow its claim mutably",
-            ));
+            return Err(foreign("activation bytes must borrow its claim mutably"));
         };
         let borrowed = crate::Borrowed {
             proof_fields: Vec::new(),
@@ -251,7 +264,7 @@ impl Program<'_> {
         };
         let (lent, _) = self.lent(id, slots, argument, &borrowed, claim_type)?;
         let ExpressionKind::Borrow { place, .. } = &lent.kind else {
-            return Err(unavailable("activation bytes did not borrow its claim"));
+            return Err(foreign("activation bytes did not borrow its claim"));
         };
         let base = (**place).clone();
         self.check_lent_actuals(id, slots, std::slice::from_ref(&lent))?;

@@ -138,10 +138,13 @@ impl<'p> Converter<'p, '_> {
             .map(|(record, _)| *record)
             .expect("a declared data entry has its record");
         let declared = self.program.record_type(id, record)?;
-        if arms.len() != shape.cases() {
-            return Err(unserved(
+        if arms
+            .iter()
+            .any(|(selector, _, _)| selector.case >= shape.cases())
+        {
+            return Err(foreign_signature(
                 id,
-                "law dispatch without exactly one arm per case",
+                "law dispatch arm names a case outside its data",
             ));
         }
         let mut cases = Vec::with_capacity(shape.cases());
@@ -149,13 +152,13 @@ impl<'p> Converter<'p, '_> {
             let mut selected = arms.iter().filter(|(selector, _, _)| selector.case == case);
             let (Some((selector, target, origin)), None) = (selected.next(), selected.next())
             else {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "law dispatch without exactly one arm per case",
                 ));
             };
             if selector.condition.is_some() {
-                return Err(unserved(id, "law dispatch on a field value"));
+                return Err(reject_signature(id, "law dispatch on a field value"));
             }
             // A case's terms live under the formals, then its fields.
             let arity = shape.arity(case);
@@ -208,7 +211,7 @@ impl<'p> Converter<'p, '_> {
                 Target::Value(value) | Target::AssemblyReturn(_, value) => {
                     self.cite_within(id, id, value, &scope, &mut script, false)?
                 }
-                Target::Crash(_) => return Err(unserved(id, "law case that crashes")),
+                Target::Crash(_) => return Err(reject_signature(id, "law case that crashes")),
             }
             cases.push(script);
         }
@@ -240,35 +243,47 @@ impl<'p> Converter<'p, '_> {
         mut read: impl FnMut(&mut Self, usize, &Scope<'_>) -> Checked<()>,
     ) -> Checked<(SplitSubject, u32)> {
         let ExpressionKind::Slot(slot) = subject.kind else {
-            return Err(unserved(machine, "law dispatch on a computed subject"));
+            return Err(reject_signature(
+                machine,
+                "law dispatch on a computed subject",
+            ));
         };
         let slot = scope.aliases.get(slot).copied().unwrap_or(slot);
-        let bound = scope
-            .slots
-            .get(slot)
-            .copied()
-            .flatten()
-            .ok_or_else(|| unserved(machine, "law dispatch on an unbound local"))?;
+        let slot_entry = scope.slots.get(slot).copied().ok_or_else(|| {
+            foreign_signature(machine, "law dispatch slot outside its body's slots")
+        })?;
+        let bound = slot_entry
+            .ok_or_else(|| reject_signature(machine, "law dispatch on an unbound local"))?;
         // A generic law's machine parameters are named before its formals.
         let formals = (self.formals(law)?.len()
             + self
                 .template(law)
                 .map_or(0, |template| template.callables.len())) as u32;
         let split = match self.signature.arena.get(bound.term) {
-            Term::Variable(index) => SplitSubject::Name(
-                (formals + scope.depth)
-                    .checked_sub(index + 1)
-                    .ok_or_else(|| unserved(machine, "law dispatch outside the law's names"))?,
-            ),
+            Term::Variable(index) => {
+                SplitSubject::Name((formals + scope.depth).checked_sub(index + 1).ok_or_else(
+                    || foreign_signature(machine, "law dispatch outside the law's names"),
+                )?)
+            }
             _ => SplitSubject::Value(bound.term),
         };
         let Some(ValueType::Record(record, ..)) = subject.result else {
-            return Err(unserved(machine, "law dispatch on a value without cases"));
+            return Err(reject_signature(
+                machine,
+                "law dispatch on a value without cases",
+            ));
         };
         let data = self.data(machine, record)?;
-        let SignatureEntryKind::Data { shape, .. } = &self.signature.entries[data as usize].kind
+        let Some(SignatureEntryKind::Data { shape, .. }) = self
+            .signature
+            .entries
+            .get(data as usize)
+            .map(|entry| &entry.kind)
         else {
-            return Err(unserved(machine, "law dispatch on a value without cases"));
+            return Err(foreign_signature(
+                machine,
+                "law dispatch subject record has no cases",
+            ));
         };
         let shape = shape.clone();
         for case in 0..shape.cases() {
@@ -320,10 +335,10 @@ impl<'p> Converter<'p, '_> {
         script: &mut LawCase,
     ) -> Checked<()> {
         if defaulted {
-            return Err(unserved(machine, "law dispatch with a default arm"));
+            return Err(reject_signature(machine, "law dispatch with a default arm"));
         }
         if script.split.is_some() {
-            return Err(unserved(machine, "law case that splits twice"));
+            return Err(reject_signature(machine, "law case that splits twice"));
         }
         let mut cases = Vec::with_capacity(arms.len());
         let (subject, data) =
@@ -331,13 +346,13 @@ impl<'p> Converter<'p, '_> {
                 let mut selected = arms.iter().filter(|(selector, _, _)| selector.case == case);
                 let (Some((selector, target, origin)), None) = (selected.next(), selected.next())
                 else {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         machine,
                         "law dispatch without exactly one arm per case",
                     ));
                 };
                 if selector.condition.is_some() {
-                    return Err(unserved(machine, "law dispatch on a field value"));
+                    return Err(reject_signature(machine, "law dispatch on a field value"));
                 }
                 let mut nested = LawCase {
                     source: match origin {
@@ -352,15 +367,17 @@ impl<'p> Converter<'p, '_> {
                     Target::Value(value) | Target::AssemblyReturn(_, value) => {
                         converter.cite_within(law, machine, value, scope, &mut nested, false)?
                     }
-                    Target::Crash(_) => return Err(unserved(machine, "law case that crashes")),
+                    Target::Crash(_) => {
+                        return Err(reject_signature(machine, "law case that crashes"));
+                    }
                 }
                 cases.push(nested);
                 Ok(())
             })?;
         if arms.len() != cases.len() {
-            return Err(unserved(
+            return Err(foreign_signature(
                 machine,
-                "law dispatch without exactly one arm per case",
+                "law dispatch arm names a case outside its data",
             ));
         }
         script.split = Some(LawSplit {
@@ -400,7 +417,7 @@ impl<'p> Converter<'p, '_> {
                     ..
                 } => self.cite_within(law, machine, value, scope, script, false)?,
                 _ => {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         machine,
                         "law body statement other than a citation or one dispatch",
                     ));
@@ -439,25 +456,45 @@ impl<'p> Converter<'p, '_> {
                 Ok(())
             }
             ExpressionKind::Call {
-                callee: CallTarget::Machine(_),
+                callee: CallTarget::Machine(callee),
                 arguments,
                 ..
             } => {
                 for argument in arguments {
                     self.cite_within(law, machine, argument, scope, script, true)?;
                 }
-                self.cite(law, machine, expression, scope, script, nested || returns)
+                self.cite(
+                    law,
+                    machine,
+                    *callee,
+                    &[],
+                    arguments,
+                    expression.source,
+                    scope,
+                    script,
+                    nested || returns,
+                )
             }
             ExpressionKind::Applied {
-                head, arguments, ..
+                head,
+                machines,
+                arguments,
             } => {
                 for argument in arguments {
                     self.cite_within(law, machine, argument, scope, script, true)?;
                 }
                 match head {
-                    AppliedHead::Machine(_) => {
-                        self.cite(law, machine, expression, scope, script, nested || returns)
-                    }
+                    AppliedHead::Machine(callee) => self.cite(
+                        law,
+                        machine,
+                        *callee,
+                        machines,
+                        arguments,
+                        expression.source,
+                        scope,
+                        script,
+                        nested || returns,
+                    ),
                     // A machine parameter states no law: as an operand it is a
                     // term, and as a statement it would say nothing.
                     AppliedHead::Project(_) | AppliedHead::Type(_) | AppliedHead::Parameter(_)
@@ -466,7 +503,7 @@ impl<'p> Converter<'p, '_> {
                         Ok(())
                     }
                     AppliedHead::Project(_) | AppliedHead::Type(_) | AppliedHead::Parameter(_) => {
-                        Err(unserved(
+                        Err(reject_signature(
                             machine,
                             "law body calls a machine parameter as a statement",
                         ))
@@ -510,37 +547,31 @@ impl<'p> Converter<'p, '_> {
             {
                 Ok(())
             }
-            _ => Err(unserved(machine, "law body statement other than a call")),
+            _ => Err(reject_signature(
+                machine,
+                "law body statement other than a call",
+            )),
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn cite(
         &mut self,
         law: MachineId,
         machine: MachineId,
-        call: &Expression,
+        callee: MachineId,
+        machines: &[crate::body::PassedMachine],
+        arguments: &[Expression],
+        source: crate::SourceOrigin,
         scope: &Scope<'_>,
         script: &mut LawCase,
         term: bool,
     ) -> Checked<()> {
-        let (callee, machines, arguments) = match &call.kind {
-            ExpressionKind::Call {
-                callee: CallTarget::Machine(callee),
-                arguments,
-                ..
-            } => (callee, &[][..], arguments),
-            ExpressionKind::Applied {
-                head: AppliedHead::Machine(callee),
-                machines,
-                arguments,
-            } => (callee, machines.as_slice(), arguments),
-            _ => return Err(unserved(machine, "law body statement other than a call")),
-        };
-        let cited = self.program.machine_signature(*callee)?;
-        if *callee != law
+        let cited = self.program.machine_signature(callee)?;
+        if callee != law
             && cited.result.is_some()
-            && !self.states_law(*callee)
-            && !self.helper(*callee)
+            && !self.states_law(callee)
+            && !self.helper(callee)
         {
             // An ordinary function. As an operand it is a term and cites
             // nothing, so its operands are not read: one may be a local
@@ -548,10 +579,10 @@ impl<'p> Converter<'p, '_> {
             // would say nothing. A machine on fuel cites its recursive
             // equation, when its operands are terms.
             return if term {
-                self.cite_equation(machine, *callee, machines, arguments, scope, script);
+                self.cite_equation(machine, callee, machines, arguments, scope, script);
                 Ok(())
             } else {
-                Err(unserved(
+                Err(reject_signature(
                     machine,
                     "law body calls a machine with a result that states no law",
                 ))
@@ -563,17 +594,19 @@ impl<'p> Converter<'p, '_> {
         }
         // A generic law cites itself at machines, its own or others, ahead
         // of the arguments: the induction is over all of them.
-        let passing = if self.template(law).is_some() && *callee == law {
+        let passing = if self.template(law).is_some() && callee == law {
             self.passed(machine, machines, scope.depth)?
         } else {
             Vec::new()
         };
-        if *callee == law
+        if callee == law
             && let Some(unfolding) = self.unfolding.filter(|unfolding| unfolding.machine == law)
         {
             let next = operands
                 .get(unfolding.measure)
-                .ok_or_else(|| unserved(machine, "recursive call without its ranked argument"))?
+                .ok_or_else(|| {
+                    foreign_signature(machine, "recursive call without its ranked argument")
+                })?
                 .term;
             let Some(bound) = unfolding.bound else {
                 // In a law's induction on fuel `k` that reaches its ranked
@@ -585,7 +618,7 @@ impl<'p> Converter<'p, '_> {
                     self.variable((unfolding.formals - 1 - unfolding.measure) as u32 + scope.depth);
                 // Either lemma's premise `S e ∸ x_r = 0` is the citation's
                 // descent, so a refusal of it names the citation.
-                let descent = call.source.span();
+                let descent = source.span();
                 if !unfolding.successor {
                     script.citations.push(Citation {
                         evidence: Evidence::Statement(unfolding.exhausted),
@@ -637,7 +670,7 @@ impl<'p> Converter<'p, '_> {
             });
             return Ok(());
         }
-        if *callee == law && self.fueled.iter().any(|(fueled, ..)| *fueled == law) {
+        if callee == law && self.fueled.iter().any(|(fueled, ..)| *fueled == law) {
             // The law of a machine defined on fuel is proved by induction on
             // the fuel, so it may be cited at any arguments: the citation is
             // the law with one unit less.
@@ -652,28 +685,31 @@ impl<'p> Converter<'p, '_> {
         }
         if let Some(recursion) = scope.recursion
             && recursion.machine == law
-            && let Some((Some(member), subject)) = recursion.calls(*callee)
+            && let Some((Some(member), subject)) = recursion.calls(callee)
         {
             // A law of a mutual induction at a field of the dispatched case
             // that holds its member is the block's induction hypothesis
             // there, at the citation's other arguments.
-            let at = operands.get(subject).and_then(|operand| operand.applied);
-            let field = operands
-                .get(subject)
-                .and_then(|operand| operand.field)
-                .ok_or_else(|| {
-                    unserved(
-                        machine,
-                        "law of a mutual induction cited at an argument that is not a field of the dispatched case",
-                    )
-                })?;
+            let operand = operands.get(subject).ok_or_else(|| {
+                foreign_signature(
+                    machine,
+                    "mutual recursive call without its subject argument",
+                )
+            })?;
+            let at = operand.applied;
+            let field = operand.field.ok_or_else(|| {
+                reject_signature(
+                    machine,
+                    "law of a mutual induction cited at an argument that is not a field of the dispatched case",
+                )
+            })?;
             if recursion.members.get(field as usize).copied().flatten() != Some(member) {
-                return Err(unserved(
+                return Err(foreign_signature(
                     machine,
                     "law of a mutual induction cited at a field of another member of the block",
                 ));
             }
-            self.ranked_on(*callee, subject, true)?;
+            self.ranked_on(callee, subject, true)?;
             let arguments = operands
                 .iter()
                 .enumerate()
@@ -687,25 +723,25 @@ impl<'p> Converter<'p, '_> {
             });
             return Ok(());
         }
-        if *callee == law {
+        if callee == law {
             // The law at a field of the dispatched case is the induction
             // hypothesis. At any other argument it would be its own evidence.
             let Some(Recursion { subject, .. }) = scope.recursion else {
-                return Err(unserved(
+                return Err(reject_signature(
                     machine,
                     "law cites itself without dispatching on a formal",
                 ));
             };
-            let at = operands.get(subject).and_then(|operand| operand.applied);
-            let field = operands
-                .get(subject)
-                .and_then(|operand| operand.field)
-                .ok_or_else(|| {
-                    unserved(
-                        machine,
-                        "law cites itself at an argument that is not a field of the dispatched case",
-                    )
-                })?;
+            let operand = operands.get(subject).ok_or_else(|| {
+                foreign_signature(machine, "recursive call without its subject argument")
+            })?;
+            let at = operand.applied;
+            let field = operand.field.ok_or_else(|| {
+                reject_signature(
+                    machine,
+                    "law cites itself at an argument that is not a field of the dispatched case",
+                )
+            })?;
             self.ranked_on(law, subject, true)?;
             // A generic law's hypothesis is stated over its machine
             // parameters too, bound outside the formals: they come first.
@@ -724,7 +760,7 @@ impl<'p> Converter<'p, '_> {
             });
             return Ok(());
         }
-        let laws = self.laws(*callee)?;
+        let laws = self.laws(callee)?;
         if !laws.is_empty() {
             let mut arguments = self.passed(machine, machines, scope.depth)?;
             arguments.extend(operands.iter().map(|operand| operand.term));
@@ -735,9 +771,9 @@ impl<'p> Converter<'p, '_> {
                     descent: None,
                 });
             }
-            if *callee != law
+            if callee != law
                 && let Some(&(_, equation)) =
-                    self.equations.iter().find(|(fueled, _)| fueled == callee)
+                    self.equations.iter().find(|(fueled, _)| *fueled == callee)
             {
                 script.citations.push(Citation {
                     evidence: Evidence::Statement(equation),
@@ -750,7 +786,7 @@ impl<'p> Converter<'p, '_> {
         // A generic machine that states nothing is read in place with its
         // machine parameters standing for the machines this call passes. A
         // machine declared inside the law passes none: it shares the law's.
-        let generic = match self.template(*callee) {
+        let generic = match self.template(callee) {
             Some(template) if !machines.is_empty() => {
                 let symbols: Vec<SymbolHandle> = template
                     .callables
@@ -758,7 +794,7 @@ impl<'p> Converter<'p, '_> {
                     .map(|callable| callable.symbol)
                     .collect();
                 if symbols.len() != machines.len() {
-                    return Err(unserved(
+                    return Err(foreign_signature(
                         machine,
                         "citation of a generic mathematical machine without one machine per parameter",
                     ));
@@ -769,7 +805,7 @@ impl<'p> Converter<'p, '_> {
             _ => None,
         };
         let enclosing = generic.map(|scope| std::mem::replace(&mut self.callable_scope, scope));
-        let read = self.cite_in_place(law, *callee, &operands, scope, script);
+        let read = self.cite_in_place(law, callee, &operands, scope, script);
         if let Some(enclosing) = enclosing {
             self.callable_scope = enclosing;
         }
@@ -868,5 +904,389 @@ impl<'p> Converter<'p, '_> {
             Err(_) => Read::Refused,
         };
         read
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::laws::test_support::*;
+    use super::*;
+    use crate::body::{CaseSelector, RecordField, Signature, StorageShape};
+    use crate::read::places::RecordSource;
+    use terminal_check_tables::RefusalReason;
+
+    fn origin() -> crate::SourceOrigin {
+        crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent)
+    }
+
+    fn slot_expr(slot: usize, result: Option<ValueType>) -> Expression {
+        Expression {
+            call_context: None,
+            kind: ExpressionKind::Slot(slot),
+            result,
+            source: origin(),
+        }
+    }
+
+    #[test]
+    fn scripts_positive_foreign_identities_and_violations() {
+        let (typed, syms) = build_typed_trees();
+        let mut program = new_program(&typed);
+        let nat = add_nat_record(&mut program, &syms);
+
+        // Plain record (no cases) to test `split` on a non-Data record entry.
+        let pair_id = StructuralTypeId::new(program.records.len() as u64 + 1).expect("nonzero");
+        program.records.push(record_type(
+            "Pair",
+            StorageShape::Record(vec![RecordField {
+                id: StructuralFieldId::new(2).expect("nonzero"),
+                identity: "a".to_owned(),
+                value_type: ValueType::record(nat),
+                byte_predicates: Default::default(),
+            }]),
+        ));
+        program.record_sources.push(RecordSource {
+            declaration: syms.pair,
+            fields: vec![syms.pair_a],
+            ..RecordSource::default()
+        });
+
+        let mut bodies = IdTable::default();
+        let mut law_sig = Signature::unread();
+        law_sig.parameters = vec![ValueType::record(nat)];
+        let m_law = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m1,
+            law_sig,
+            empty_body(vec![ValueType::record(nat)]),
+            "nat_law",
+            None,
+        );
+        let mut peer_sig = Signature::unread();
+        peer_sig.parameters = vec![ValueType::record(nat)];
+        let m_peer = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m2,
+            peer_sig,
+            empty_body(vec![ValueType::record(nat)]),
+            "peer_law",
+            None,
+        );
+        let mut fn_sig = Signature::unread();
+        fn_sig.parameters = vec![ValueType::record(nat)];
+        fn_sig.result = Some(ValueType::record(nat));
+        let m_fn = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m3,
+            fn_sig,
+            empty_body(vec![ValueType::record(nat)]),
+            "plain_fn",
+            None,
+        );
+        program.template_bodies.push((
+            m_peer,
+            crate::read::templates::TemplateBody {
+                callables: vec![
+                    crate::read::templates::Callable {
+                        symbol: syms.mparam,
+                        name: "F".to_owned(),
+                        parameters: vec![ValueType::record(nat)],
+                        result: ValueType::record(nat),
+                    },
+                    crate::read::templates::Callable {
+                        symbol: syms.external,
+                        name: "G".to_owned(),
+                        parameters: vec![ValueType::record(nat)],
+                        result: ValueType::record(nat),
+                    },
+                ],
+                values: Vec::new(),
+                value: None,
+                citations: Vec::new(),
+                lowered: true,
+            },
+        ));
+
+        let mut converter = new_converter(&program, &bodies, &[]);
+        let nat_entry = converter.data(m_law, nat).expect("declare Nat");
+        let nat_ty = converter.constant(nat_entry);
+        let formals = vec![(nat_ty, nat_entry)];
+        let var0 = converter.variable(0);
+
+        // Positive: valid 2-case induction dispatch succeeds.
+        let good_body = Body {
+            assembly_target_requirement: Default::default(),
+            slots: vec![ValueType::record(nat)],
+            statements: vec![Statement::Dispatch {
+                subject: slot_expr(0, Some(ValueType::record(nat))),
+                arms: vec![
+                    (CaseSelector::tag(0), Target::Unit, origin()),
+                    (CaseSelector::tag(1), Target::Unit, origin()),
+                ],
+                default: None,
+                source: origin(),
+            }],
+        };
+        let proof = converter
+            .script_as(m_law, &good_body, &formals, None)
+            .expect("valid 2-case induction script");
+        assert!(matches!(proof, LawProof::Cases { formal: 0, .. }));
+
+        // ForeignIdentity: script_as dispatch arm with out-of-range case index.
+        let bad_case_body = Body {
+            assembly_target_requirement: Default::default(),
+            slots: vec![ValueType::record(nat)],
+            statements: vec![Statement::Dispatch {
+                subject: slot_expr(0, Some(ValueType::record(nat))),
+                arms: vec![
+                    (CaseSelector::tag(0), Target::Unit, origin()),
+                    (CaseSelector::tag(9), Target::Unit, origin()),
+                ],
+                default: None,
+                source: origin(),
+            }],
+        };
+        let err = converter
+            .script_as(m_law, &bad_case_body, &formals, None)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: split with out-of-bounds slot.
+        let base_slots = vec![Some(Bound {
+            term: var0,
+            field: None,
+            applied: None,
+        })];
+        let base_scope = Scope {
+            slots: &base_slots,
+            aliases: &[0],
+            case: None,
+            recursion: None,
+            depth: 0,
+            induction: true,
+            value: None,
+        };
+        let err = converter
+            .split(
+                m_law,
+                m_law,
+                &slot_expr(9, Some(ValueType::record(nat))),
+                &base_scope,
+                |_, _, _| Ok(()),
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: split with out-of-scope de Bruijn variable index.
+        let bad_var = converter.variable(5);
+        let bad_var_slots = vec![Some(Bound {
+            term: bad_var,
+            field: None,
+            applied: None,
+        })];
+        let bad_var_scope = Scope {
+            slots: &bad_var_slots,
+            ..base_scope
+        };
+        let err = converter
+            .split(
+                m_law,
+                m_law,
+                &slot_expr(0, Some(ValueType::record(nat))),
+                &bad_var_scope,
+                |_, _, _| Ok(()),
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: split on a Record entry without cases.
+        let err = converter
+            .split(
+                m_law,
+                m_law,
+                &slot_expr(0, Some(ValueType::record(pair_id))),
+                &base_scope,
+                |_, _, _| Ok(()),
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: split_case with extra out-of-range arm.
+        let mut script = LawCase::default();
+        let extra_arms = [
+            (CaseSelector::tag(0), Target::Unit, origin()),
+            (CaseSelector::tag(1), Target::Unit, origin()),
+            (CaseSelector::tag(7), Target::Unit, origin()),
+        ];
+        let err = converter
+            .split_case(
+                m_law,
+                m_law,
+                &slot_expr(0, Some(ValueType::record(nat))),
+                &extra_arms,
+                false,
+                &[],
+                &base_scope,
+                &mut script,
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: unfolding self-call missing its ranked argument.
+        converter.unfolding = Some(Unfolding {
+            machine: m_law,
+            measure: 2,
+            formals: 1,
+            bound: None,
+            exhausted: 0,
+            step: 0,
+            successor: false,
+        });
+        let err = converter
+            .cite(
+                m_law,
+                m_law,
+                m_law,
+                &[],
+                &[],
+                origin(),
+                &base_scope,
+                &mut LawCase::default(),
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        converter.unfolding = None;
+
+        // ForeignIdentity: mutual recursion call at field of another member.
+        let mutual_slots = vec![Some(Bound {
+            term: var0,
+            field: Some(0),
+            applied: None,
+        })];
+        let group = [(m_peer, 1u32, 0usize)];
+        let members = [Some(0u32)];
+        let mutual_scope = Scope {
+            slots: &mutual_slots,
+            aliases: &[0],
+            case: None,
+            recursion: Some(Recursion {
+                machine: m_law,
+                subject: 0,
+                results: &[],
+                group: &group,
+                members: &members,
+            }),
+            depth: 1,
+            induction: true,
+            value: None,
+        };
+        let err = converter
+            .cite(
+                m_law,
+                m_law,
+                m_peer,
+                &[],
+                &[slot_expr(0, Some(ValueType::record(nat)))],
+                origin(),
+                &mutual_scope,
+                &mut LawCase::default(),
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: generic machine citation with wrong number of passed machines.
+        *converter.machines.get_mut(m_peer).expect("row") = Read::Cites { called: false };
+        let err = converter
+            .cite(
+                m_law,
+                m_law,
+                m_peer,
+                &[crate::body::PassedMachine::Parameter(syms.mparam)],
+                &[slot_expr(0, Some(ValueType::record(nat)))],
+                origin(),
+                &base_scope,
+                &mut LawCase::default(),
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // Honest Unsupported: unbound local in split, scalar dispatch in split, default arm in
+        // split_case, calling non-law function as statement, and self-citation without induction.
+        let unbound_slots = vec![None];
+        let unbound_scope = Scope {
+            slots: &unbound_slots,
+            ..base_scope
+        };
+        let err = converter
+            .split(
+                m_law,
+                m_law,
+                &slot_expr(0, Some(ValueType::record(nat))),
+                &unbound_scope,
+                |_, _, _| Ok(()),
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let err = converter
+            .split(
+                m_law,
+                m_law,
+                &slot_expr(0, Some(ValueType::plain(ScalarType::Boolean))),
+                &base_scope,
+                |_, _, _| Ok(()),
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let err = converter
+            .split_case(
+                m_law,
+                m_law,
+                &slot_expr(0, Some(ValueType::record(nat))),
+                &[],
+                true,
+                &[],
+                &base_scope,
+                &mut LawCase::default(),
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let err = converter
+            .cite(
+                m_law,
+                m_law,
+                m_fn,
+                &[],
+                &[slot_expr(0, Some(ValueType::record(nat)))],
+                origin(),
+                &base_scope,
+                &mut LawCase::default(),
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let err = converter
+            .cite(
+                m_law,
+                m_law,
+                m_law,
+                &[],
+                &[slot_expr(0, Some(ValueType::record(nat)))],
+                origin(),
+                &base_scope,
+                &mut LawCase::default(),
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
     }
 }

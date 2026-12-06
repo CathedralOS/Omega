@@ -313,13 +313,13 @@ public machine main() crashes? Trap {
             "zero-length-local-escape",
             "machine escape<'a>() -> @'a [u8] { let empty: [u8; 0] = []; @empty[..] }
 public machine main() { _ = escape(); }",
-            "borrows storage owned by the current invocation",
+            "Storage for `empty` does not outlive the call",
         ),
         (
             "nonempty-local-escape",
             "machine escape<'a>() -> @'a [u8] { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; @bytes[..] }
 public machine main() { _ = escape(); }",
-            "borrows storage owned by the current invocation",
+            "Storage for `bytes` does not outlive the call",
         ),
     ] {
         let scratch = stage(name, main);
@@ -508,13 +508,13 @@ public machine main() { mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(byte
             "machine take(items: @mutable [u8]) {}
 machine bad(bytes: @[u8; 4]) { take(@mutable bytes[..]); }
 public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; bad(@bytes); }",
-            "mutable array view without exclusive backing access",
+            "a mutable array view requires exclusive access to writable backing",
         ),
         (
             "mut-view-under-immutable-local",
             "machine take(items: @mutable [u8]) {}
 public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(@mutable bytes[..]); }",
-            "mutable array view without exclusive backing access",
+            "a mutable array view requires exclusive access to writable backing",
         ),
     ] {
         let scratch = stage(name, main);
@@ -525,4 +525,34 @@ public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(@mutable
             "{name}: expected `{expected_error}` in:\n{report}"
         );
     }
+}
+
+#[test]
+fn mutable_view_reborrows_as_shared_after_recursive_transfer() {
+    // The back edge carries the mutable view into another block. Each read
+    // lends that same backing to a shared parameter, then mutation continues.
+    let main = r#"
+machine head(input: @[u16]) -> u16 {
+    transition input.length > 0 { true -> (input[0]), false -> 0 }
+}
+machine visit(input: @mutable [u16], count: u64) -> u16 terminates by count {
+    transition count > 0 && input.length > 0 {
+        true -> {
+            let value: u16 = head(input);
+            input[0] = value +% 1;
+            visit(input, count - 1)
+        },
+        false -> head(input)
+    }
+}
+machine main() crashes? Trap {
+    mutable input: [u16; 1] = [7];
+    let value: u16 = visit(@mutable input[..], 3);
+    transition value == 10 { true -> {}, false -> { crash Trap; } }
+}
+"#;
+    observations::assert_silent_return(
+        || stage("array-view-reborrow-after-transfer", main),
+        &["build.omg"],
+    );
 }

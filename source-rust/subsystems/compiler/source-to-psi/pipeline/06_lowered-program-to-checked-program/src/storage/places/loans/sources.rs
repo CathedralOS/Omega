@@ -272,7 +272,7 @@ impl<'a> super::super::Storage<'a> {
             self.root_type(raw.root, concerns)?,
             &raw.segments,
         )
-        .map_err(|reason| self.unsupported(concerns, reason))?;
+        .map_err(|reason| self.foreign(concerns, reason))?;
         let shape = self.shape(raw, concerns)?;
         let is_view = matches!(shape, super::super::Shape::View)
             || matches!(shape, super::super::Shape::Typed(ty)
@@ -299,7 +299,7 @@ impl<'a> super::super::Storage<'a> {
                     // capture, not to a reconstructed storage path.
                     let origins = references
                         .borrowed_source_storage_family(self.machine, at, raw.root, path)
-                        .map_err(|detail| self.unsupported(concerns, detail))?;
+                        .map_err(|detail| self.foreign(concerns, detail))?;
                     captured.region = LoanRegion::Storage(self.captured_backing(
                         raw,
                         &[],
@@ -324,9 +324,7 @@ impl<'a> super::super::Storage<'a> {
         at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
         concerns: Construct,
     ) -> Checked<PayloadCapture> {
-        use terminal_semantics::descriptor_results::{
-            DescriptorCallOrigin, DescriptorSourceOrigin, descriptor_contents_query,
-        };
+        use terminal_semantics::descriptor_results::descriptor_contents_query;
         let query = descriptor_contents_query(
             self.types,
             raw.root,
@@ -334,16 +332,38 @@ impl<'a> super::super::Storage<'a> {
             path,
             None,
         )
-        .ok_or_else(|| {
-            self.unsupported(concerns, "view loan has no exact descriptor coordinate")
-        })?;
+        .ok_or_else(|| self.foreign(concerns, "view loan has no exact descriptor coordinate"))?;
+        self.capture_payload_query(references, raw, Some(path), &query, at, concerns)
+    }
+
+    fn capture_payload_query(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        raw: &super::super::Lineage,
+        path: Option<&[terminal_psi::StructuralPathSegment]>,
+        query: &terminal_semantics::descriptor_results::DescriptorContentsQuery,
+        at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        concerns: Construct,
+    ) -> Checked<PayloadCapture> {
+        use terminal_semantics::descriptor_results::{
+            DescriptorCallOrigin, DescriptorSourceOrigin,
+        };
         let origins = references
-            .try_symbolic_contents_origins(self.machine, at, &query)
-            .map_err(|detail| self.unsupported(concerns, &detail))?;
+            .try_symbolic_contents_origins(self.machine, at, query)
+            .map_err(|detail| {
+                if detail.ends_with("the descriptor has no established value at this point") {
+                    crate::refusal(
+                        RefusalReason::Unestablished,
+                        self.machine,
+                        concerns,
+                        &detail,
+                    )
+                } else {
+                    self.foreign(concerns, &detail)
+                }
+            })?;
         if origins.is_empty() {
-            return Err(
-                self.unsupported(concerns, "view loan has no original payload correspondence")
-            );
+            return Err(self.foreign(concerns, "view loan has no original payload correspondence"));
         }
         if let Some(mut literals) = origins
             .iter()
@@ -363,28 +383,27 @@ impl<'a> super::super::Storage<'a> {
                 exact: false,
             });
         }
+        let provider_access = || {
+            path.and_then(|path| {
+                terminal_semantics::structural_projection_authority(
+                    self.lowered,
+                    self.types,
+                    &terminal_psi::StructuralArgument {
+                        place: raw.root,
+                        path: path.to_vec(),
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                )
+            })
+            .unwrap_or(StructuralAccess::SharedBorrow)
+        };
         if origins
             .iter()
             .all(|source| matches!(source, DescriptorSourceOrigin::Provider(_)))
         {
-            let location = query.exact_location().ok_or_else(|| {
-                self.unsupported(
-                    concerns,
-                    "provider payload has no exact descriptor coordinate",
-                )
-            })?;
-            let access = terminal_semantics::structural_projection_authority(
-                self.lowered,
-                self.types,
-                &terminal_psi::StructuralArgument {
-                    place: raw.root,
-                    path: path.to_vec(),
-                    access: StructuralAccess::SharedBorrow,
-                },
-            )
-            .unwrap_or(StructuralAccess::SharedBorrow);
+            let access = provider_access();
             return self
-                .provider_permission(references, at, &location, access, concerns)
+                .provider_permission(references, at, query, access, concerns)
                 .map(|region| PayloadCapture {
                     region,
                     exact: false,
@@ -392,6 +411,7 @@ impl<'a> super::super::Storage<'a> {
         }
         let mut parts = Vec::with_capacity(origins.len());
         let mut exact = true;
+        let mut has_provider = false;
         for origin in origins {
             let next = match &origin {
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
@@ -451,16 +471,28 @@ impl<'a> super::super::Storage<'a> {
                     exact = false;
                     Backing::direct(raw.clone())
                 }
-                DescriptorSourceOrigin::Provider(_) => {
-                    return Err(self.unsupported(
+                DescriptorSourceOrigin::Backing(
+                    DescriptorCallOrigin::AccessFormation { place, .. }
+                    | DescriptorCallOrigin::NativeAddress { place, .. },
+                ) => {
+                    exact = false;
+                    self.backing(
+                        references,
+                        &self.stored_at(*place, &[], concerns)?,
+                        at.0,
+                        at.1 as usize,
                         concerns,
-                        "view loan mixes provider permission with storage backing",
-                    ));
+                    )?
                 }
-                _ => {
+                DescriptorSourceOrigin::Provider(_) => {
+                    exact = false;
+                    has_provider = true;
+                    continue;
+                }
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Invocation { .. }) => {
                     return Err(self.unsupported(
                         concerns,
-                        "view loan has unserved original backing correspondence",
+                        "view loan has unserved invocation backing correspondence",
                     ));
                 }
             };
@@ -468,11 +500,13 @@ impl<'a> super::super::Storage<'a> {
         }
         let backing =
             Backing::union(raw, parts).map_err(|detail| self.foreign(concerns, detail))?;
-        exact &= backing.single_place().is_some();
-        Ok(PayloadCapture {
-            region: LoanRegion::Storage(backing),
-            exact,
-        })
+        let region = if has_provider {
+            LoanRegion::ProviderAndStorage(provider_access(), backing)
+        } else {
+            exact &= backing.single_place().is_some();
+            LoanRegion::Storage(backing)
+        };
+        Ok(PayloadCapture { region, exact })
     }
 
     pub(super) fn storage_loan_region(
@@ -486,8 +520,41 @@ impl<'a> super::super::Storage<'a> {
         if let Some((_, access)) = self.provider_referent(references, raw, at, concerns)? {
             return Ok(LoanRegion::Provider(access));
         }
-        self.backing(references, raw, at.0, at.1 as usize, concerns)
-            .map(LoanRegion::Storage)
+        let backing = self.backing(references, raw, at.0, at.1 as usize, concerns)?;
+        if let Some(resolved) = backing.single_place()
+            && let Some(position) =
+                terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
+                    self.types,
+                    self.root_type(resolved.root, concerns)?,
+                    &resolved.segments,
+                )
+                .map_err(|reason| self.foreign(concerns, reason))?
+        {
+            let prefix = super::super::Lineage {
+                root: resolved.root,
+                segments: resolved.segments[..position].to_vec(),
+            };
+            let query = self.lineage_contents_query(&prefix, concerns)?;
+            let captured_at = backing
+                .captured_arguments()
+                .and_then(|args| match args.as_slice() {
+                    [(_, projection)] => projection.captured_at,
+                    _ => None,
+                })
+                .unwrap_or(at);
+            let captured = self.capture_payload_query(
+                references,
+                &prefix,
+                None,
+                &query,
+                captured_at,
+                concerns,
+            )?;
+            if !captured.exact {
+                return Ok(captured.region);
+            }
+        }
+        Ok(LoanRegion::Storage(backing))
     }
 
     /// Recover the referent's type and access from the admitted provider permission.
@@ -540,7 +607,11 @@ impl<'a> super::super::Storage<'a> {
             .iter()
             .all(|source| matches!(source, DescriptorSourceOrigin::Provider(_)))
         {
-            self.provider_permission(references, at, &descriptor, access, concerns)?;
+            let query =
+                terminal_semantics::descriptor_results::DescriptorContentsQuery::from_location(
+                    &descriptor,
+                );
+            self.provider_permission(references, at, &query, access, concerns)?;
             return Ok(Some((referent, access, ExternalReferent::Provider)));
         }
         if !matches!(access, terminal_psi::reading_borrow_pair_pattern!()) {
@@ -571,23 +642,25 @@ impl<'a> super::super::Storage<'a> {
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
         at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-        descriptor: &DescriptorLocation,
+        query: &terminal_semantics::descriptor_results::DescriptorContentsQuery,
         access: StructuralAccess,
         concerns: Construct,
     ) -> Checked<LoanRegion> {
         if !matches!(
-            terminal_semantics::borrowed_loan_source(
+            terminal_semantics::borrowed_contents_loan_sources(
                 self.module,
                 self.lowered,
                 references,
                 at,
-                descriptor,
+                query,
                 std::iter::empty(),
             )
-            .map_err(|detail| self.unsupported(concerns, detail))?,
-            terminal_semantics::BorrowedLoanSource::Provider
+            .map_err(|detail| self.loan_source_refusal(concerns, detail))?,
+            terminal_semantics::BorrowedLoanSources::Single(
+                terminal_semantics::BorrowedLoanSource::Provider,
+            )
         ) {
-            return Err(self.unsupported(concerns, "provider payload has no exact permission"));
+            return Err(self.foreign(concerns, "provider payload has no exact permission"));
         }
         Ok(LoanRegion::Provider(access))
     }
@@ -625,7 +698,7 @@ impl<'a> super::super::Storage<'a> {
             return Err(self.foreign(concerns, "a reborrow crosses another value constructor"));
         };
         let descriptor = descriptor.descriptor_location().ok_or_else(|| {
-            self.unsupported(
+            self.foreign(
                 concerns,
                 "reference parent has no exact static descriptor path",
             )
@@ -696,7 +769,7 @@ impl<'a> super::super::Storage<'a> {
                 )
             })
             .ok_or_else(|| {
-                self.unsupported(
+                self.foreign(
                     concerns,
                     "reference parent has no exact selected descriptor path",
                 )
@@ -745,7 +818,7 @@ impl<'a> super::super::Storage<'a> {
         } else {
             let actual = terminal_semantics::structural_argument_source(self.lowered, raw.root, 0)
                 .ok_or_else(|| {
-                    self.unsupported(concerns, "loan source has no actual storage authority")
+                    self.foreign(concerns, "loan source has no actual storage authority")
                 })?;
             let requested = match access {
                 ReferenceAccess::Shared => StructuralAccess::SharedBorrow,
@@ -778,7 +851,7 @@ impl<'a> super::super::Storage<'a> {
                     },
                 )
                 .ok_or_else(|| {
-                    self.unsupported(
+                    self.foreign(
                         concerns,
                         "view payload loan has no retained source permission",
                     )
@@ -792,7 +865,7 @@ impl<'a> super::super::Storage<'a> {
                 None,
             )
             .ok_or_else(|| {
-                self.unsupported(
+                self.foreign(
                     concerns,
                     "view payload loan has no exact authorizing descriptor",
                 )
@@ -804,12 +877,11 @@ impl<'a> super::super::Storage<'a> {
             self.root_type(raw.root, concerns)?,
             &raw.segments,
         )
-        .map_err(|reason| self.unsupported(concerns, reason))?;
+        .map_err(|reason| self.foreign(concerns, reason))?;
         if let Some(crossing) = element {
-            let descriptor = super::super::Lineage {
-                root: raw.root,
-                segments: raw.segments[..crossing].to_vec(),
-            };
+            let prefix_path = path.get(..crossing).ok_or_else(|| {
+                self.foreign(concerns, "view element lost its canonical source path")
+            })?;
             let parent = if matches!(
                 self.root_kind(raw.root, concerns)?,
                 StructuralPlaceKind::ByteSequenceLiteral { .. }
@@ -821,23 +893,23 @@ impl<'a> super::super::Storage<'a> {
                     self.types,
                     &terminal_psi::StructuralArgument {
                         place: raw.root,
-                        path: path[..crossing].to_vec(),
+                        path: prefix_path.to_vec(),
                         access: StructuralAccess::SharedBorrow,
                     },
                 )
-                .ok_or_else(|| {
-                    self.unsupported(concerns, "view element has no source permission")
-                })?
+                .ok_or_else(|| self.foreign(concerns, "view element has no source permission"))?
             };
-            let location = descriptor.descriptor_location().ok_or_else(|| {
-                self.unsupported(concerns, "view element has no exact authorizing descriptor")
-            })?;
-            return Ok((
+            let query = descriptor_contents_query(
+                self.types,
+                raw.root,
+                self.root_type(raw.root, concerns)?,
+                prefix_path,
                 None,
-                reference_access(parent),
-                Some(DescriptorContentsQuery::from_location(&location)),
-                permitted,
-            ));
+            )
+            .ok_or_else(|| {
+                self.foreign(concerns, "view element has no exact authorizing descriptor")
+            })?;
+            return Ok((None, reference_access(parent), Some(query), permitted));
         }
         if let Some((parent, query)) = self.reference_parent_contents(raw, path, concerns)? {
             return Ok((None, reference_access(parent), Some(query), permitted));
@@ -868,20 +940,14 @@ impl<'a> super::super::Storage<'a> {
         match self.root_kind(raw.root, concerns)? {
             StructuralPlaceKind::Parameter { .. }
             | StructuralPlaceKind::BlockParameter { .. }
-            | StructuralPlaceKind::OperationResult { .. } => {
+            | StructuralPlaceKind::OperationResult { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. }
+            | StructuralPlaceKind::ByteSequenceLiteral { .. } => {
                 Ok((Some(Lender::Owner), None, None, permitted))
             }
-            StructuralPlaceKind::ByteSequenceLiteral {
-                structural_type, ..
-            } if access == ReferenceAccess::Shared
-                && self
-                    .declaration(structural_type, concerns)?
-                    .shape
-                    .is_shared_readable_byte_view() =>
-            {
-                Ok((Some(Lender::Owner), None, None, permitted))
+            StructuralPlaceKind::Result | StructuralPlaceKind::ProviderAttachment { .. } => {
+                Err(self.foreign(concerns, "loan source has no supported owning resource"))
             }
-            _ => Err(self.unsupported(concerns, "loan source has no supported owning resource")),
         }
     }
 
@@ -912,7 +978,7 @@ impl<'a> super::super::Storage<'a> {
             return Ok(());
         }
         let Some((invocation, inputs)) = call else {
-            return Err(self.unsupported(concerns, "a loan to something not a call"));
+            return Err(self.foreign(concerns, "a loan to something not a call"));
         };
         let row = tables
             .invocations
@@ -1189,7 +1255,7 @@ impl<'a> super::super::Storage<'a> {
             ));
         }
         let flow = flow.ok_or_else(|| {
-            self.unsupported(concerns, "persistent loan has no complete descriptor flow")
+            self.foreign(concerns, "persistent loan has no complete descriptor flow")
         })?;
         let lifetime = if let Some(predecessors) = predecessors {
             descriptor_location_lifetime_indexed(
@@ -1203,6 +1269,23 @@ impl<'a> super::super::Storage<'a> {
             descriptor_location_lifetime(flow, at, &DescriptorLocation::whole(result.place))
         };
         if lifetime.live.contains(&at) && !lifetime.reborrows_previous() {
+            if access.is_exclusive()
+                && matches!(
+                    &lineage,
+                    LoanRegion::Storage(backing)
+                        if backing.single_place().is_some()
+                            && !backing.has_runtime_index()
+                            && backing.single_window().is_none()
+                            && backing.native_operand.is_none()
+                )
+            {
+                return Err(crate::refusal(
+                    RefusalReason::ConflictingLoan(LoanConflict::TwiceExclusive),
+                    self.machine,
+                    concerns,
+                    "exclusive loan crosses its own formation while still live",
+                ));
+            }
             return Err(self.unsupported(
                 concerns,
                 "persistent loan crosses its own formation without a fresh occurrence",
@@ -1261,8 +1344,10 @@ impl<'a> super::super::Storage<'a> {
                 .segments
                 .contains(&terminal_check_tables::bindings::Segment::Referent)
         {
-            return Err(self.unsupported(concerns,
-                "reference release through borrowed storage needs its exact restoration and child closure"));
+            return Err(self.foreign(
+                concerns,
+                "reference release through borrowed storage needs its exact restoration and child closure",
+            ));
         }
         let root_type = self.root_type(source, concerns)?;
         if terminal_semantics::inline_descriptor_type(
@@ -1279,7 +1364,7 @@ impl<'a> super::super::Storage<'a> {
         // custody as other owned homes; the shared source query authenticates
         // their actual producer or arrival rather than guessing from root kind.
         if !owner.is_some_and(|owner| owner.access == StructuralAccess::Owned) {
-            return Err(self.unsupported(
+            return Err(self.foreign(
                 concerns,
                 "reference release without an owned descriptor home",
             ));

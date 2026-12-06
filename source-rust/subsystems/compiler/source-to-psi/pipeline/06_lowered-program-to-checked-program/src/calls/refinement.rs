@@ -83,7 +83,7 @@ pub fn prove_callable_refinement(
         .next()
     {
         return Err(crate::refusal(
-            RefusalReason::Unsupported,
+            RefusalReason::Conflict,
             excess.machine,
             excess.at,
             match excess.axis {

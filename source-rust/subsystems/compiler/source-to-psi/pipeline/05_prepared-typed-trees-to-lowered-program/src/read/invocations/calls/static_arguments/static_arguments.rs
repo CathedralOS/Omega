@@ -1,3 +1,4 @@
+use super::callback_bindings::identity;
 use super::*;
 
 impl<'t> Program<'t> {
@@ -20,15 +21,13 @@ impl<'t> Program<'t> {
         rigid: bool,
     ) -> Checked<Vec<semantic_vocabulary::ScalarTerm>> {
         use crate::source_state::static_applications::StaticMachineBindingValue;
-        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        let foreign = |what| identity(id, what);
         let bindings = self
             .typed
             .expression_table
             .static_machine_application_bindings(application);
         if bindings.len() != binders.len() {
-            return Err(unserved(
-                "value application has an incomplete binding tuple",
-            ));
+            return Err(foreign("value application has an incomplete binding tuple"));
         }
         let mut ordered = bindings.iter().collect::<Vec<_>>();
         ordered.sort_unstable_by_key(|binding| {
@@ -41,7 +40,7 @@ impl<'t> Program<'t> {
             .windows(2)
             .any(|pair| pair[0].parameter == pair[1].parameter)
         {
-            return Err(unserved("value application repeats a binder"));
+            return Err(foreign("value application repeats a binder"));
         }
         let mut values = Vec::with_capacity(binders.len());
         for &(parameter, scalar_type) in binders {
@@ -54,11 +53,11 @@ impl<'t> Program<'t> {
                     )
                 },
             ) else {
-                return Err(unserved("value parameter has no unique retained binding"));
+                return Err(foreign("value parameter has no unique retained binding"));
             };
             let binding = ordered[position];
             let StaticMachineBindingValue::Const(reference) = binding.value else {
-                return Err(unserved("value parameter is not bound to a static value"));
+                return Err(foreign("value parameter is not bound to a static value"));
             };
             values.push(self.bound_scalar_value(id, scalar_type, reference, rigid)?);
         }
@@ -79,6 +78,7 @@ impl<'t> Program<'t> {
     ) -> Checked<semantic_vocabulary::ScalarTerm> {
         use crate::source_state::types::PrimitiveType;
         use semantic_vocabulary::{ScalarTerm, ScalarType};
+        let foreign = |what| identity(id, what);
         let unserved = |what| refuse_at(id, Unserved::Call(what));
         let written_ref = match written.into() {
             StaticValue::Reference(reference) => {
@@ -87,12 +87,12 @@ impl<'t> Program<'t> {
                     .type_reference_table
                     .contains_type_reference(reference)
                 {
-                    return Err(unserved("static value lost its retained type reference"));
+                    return Err(foreign("static value lost its retained type reference"));
                 }
                 let operand = self
                     .typed
                     .static_operand_from_type_reference(reference)
-                    .map_err(unserved)?;
+                    .map_err(foreign)?;
                 let symbol = if operand.symbol.is_valid() {
                     operand.symbol
                 } else {
@@ -128,7 +128,7 @@ impl<'t> Program<'t> {
                             u64::from(bits),
                         )
                     })
-                    .ok_or_else(|| unserved("static value has an unresolved integer carrier"))?;
+                    .ok_or_else(|| foreign("static value has an unresolved integer carrier"))?;
                 PrimitiveType::Integer(fixed)
             }
             ScalarType::Boolean => PrimitiveType::Bool,
@@ -319,7 +319,7 @@ impl<'t> Program<'t> {
                 ScalarTerm::Integer { scalar_type, value }
             }
             ExpressionNode::Boolean(value) => ScalarTerm::Boolean(value),
-            _ => return Err(unserved("static value did not retain its scalar meaning")),
+            _ => return Err(foreign("static value did not retain its scalar meaning")),
         })
     }
 
@@ -336,12 +336,12 @@ impl<'t> Program<'t> {
         authored_arguments: &[crate::source_state::expression::StaticMachineArgument],
         rigid: bool,
     ) -> Checked<Vec<semantic_vocabulary::ScalarTerm>> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        let foreign = |what| Err(identity(id, what));
         let table = &self.typed.expression_table;
         if application_handle.is_valid()
             && !table.static_machine_application_is_valid(application_handle)
         {
-            return unserved("requirement call with a stale method application");
+            return foreign("requirement call with a stale method application");
         }
         let (application, arguments, bindings) = if application_handle.is_valid() {
             (
@@ -359,11 +359,14 @@ impl<'t> Program<'t> {
                 || application.conformance_selection.is_some()
                 || application.callable_contract_source.is_valid())
         {
-            return unserved("requirement call with a static application feature");
+            return Err(refuse_at(
+                id,
+                Unserved::Call("requirement call with a static application feature"),
+            ));
         }
         // The call's own list, when it keeps one, is the application's.
         if !authored_arguments.is_empty() && authored_arguments != arguments {
-            return unserved("requirement call whose static arguments differ from its application");
+            return foreign("requirement call whose static arguments differ from its application");
         }
         if binders.is_empty()
             && self
@@ -373,17 +376,17 @@ impl<'t> Program<'t> {
         {
             self.typed
                 .require_closed_requirement_call_application(declaration, application_handle)
-                .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?;
+                .map_err(|reason| identity(id, reason))?;
             return Ok(Vec::new());
         }
         if arguments.len() != binders.len() || bindings.len() != binders.len() {
-            return unserved("requirement call with static arguments");
+            return foreign("requirement call with static arguments");
         }
         if binders.is_empty() {
             return Ok(Vec::new());
         }
         if application.is_none_or(|application| application.binding_declaration != declaration) {
-            return unserved("requirement call binds another declaration");
+            return foreign("requirement call binds another declaration");
         }
         let parameters = if let Some(machine) = self.typed.machine_by_symbol(declaration) {
             self.typed.machine_callable_parameters(machine)
@@ -392,7 +395,7 @@ impl<'t> Program<'t> {
                 .state_signature_type_parameters(requirement)
                 .to_vec()
         } else {
-            return unserved("requirement call lost its binding declaration");
+            return foreign("requirement call lost its binding declaration");
         };
         let binders = self.value_binder_correspondence(id, binders, (&parameters).into())?;
         self.bound_scalar_values_in_scope(id, &binders, application_handle, rigid)
@@ -459,7 +462,8 @@ impl<'t> Program<'t> {
             .expression_table
             .static_machine_application_is_valid(expression.authored_machine_application)
         {
-            return Err(unserved(
+            return Err(identity(
+                id,
                 "requirement call has no live supplying application",
             ));
         }
@@ -471,7 +475,7 @@ impl<'t> Program<'t> {
         let scope = self
             .typed
             .applied_requirement_scope(lexical_owner, expression.requirement_application)
-            .ok_or_else(|| unserved("requirement call lost its declaring application"))?;
+            .ok_or_else(|| identity(id, "requirement call lost its declaring application"))?;
         self.direct_selection(id, call.target, call.selection, call.binding)?;
         self.visible_to(id, call.target)?;
         // Typing keeps the method's own arguments as authored type
@@ -480,7 +484,9 @@ impl<'t> Program<'t> {
         // declared binder order.
         let parameters = self.typed.state_signature_type_parameters(method);
         if parameters.len() != call.authored_arguments.len() {
-            return Err(unserved(
+            return Err(crate::reject(
+                id,
+                source,
                 "applied requirement call needs one type argument per method binder",
             ));
         }
@@ -492,7 +498,9 @@ impl<'t> Program<'t> {
                 || argument.const_literal.is_some()
                 || argument.evidence_projection.is_some()
             {
-                return Err(unserved(
+                return Err(crate::reject(
+                    id,
+                    source,
                     "applied requirement method argument must be one plain type",
                 ));
             }
@@ -706,13 +714,8 @@ impl<'t> Program<'t> {
             let (_, header) = self
                 .typed
                 .bodyless_machine_signature(target)
-                .map_err(|reason| crate::read::unavailable(id, reason))?
-                .ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Call("compiler operation lost its declared header"),
-                    )
-                })?;
+                .map_err(|reason| identity(id, reason))?
+                .ok_or_else(|| identity(id, "compiler operation lost its declared header"))?;
             let mut sources = arguments.type_sources;
             let header_parameters = self.typed.state_signature_type_parameters(&header);
             sources.extend(
@@ -754,9 +757,9 @@ impl<'t> Program<'t> {
         } else if matches!(
             self.typed
                 .compiler_primitive_schema(target)
-                .map_err(|_| refuse_at(
+                .map_err(|_| identity(
                     id,
-                    Unserved::Call("packed operation has no complete authenticated schema")
+                    "packed operation has no complete authenticated schema"
                 ))?,
             Some((
                 language_core::sealed_intrinsics::CompilerPrimitive::PackedInteger(_),
@@ -767,9 +770,10 @@ impl<'t> Program<'t> {
                 || !arguments.callables.is_empty()
                 || !arguments.proofs.is_empty()
             {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Call("packed operation received unexpected generic arguments"),
+                    source,
+                    "packed operation received unexpected generic arguments",
                 ));
             }
             if arguments
@@ -843,9 +847,9 @@ impl<'t> Program<'t> {
             ..
         } = &mut read.kind
         else {
-            return Err(refuse_at(
+            return Err(identity(
                 id,
-                Unserved::Call("generic callback arguments lost their exact invocation"),
+                "generic callback arguments lost their exact invocation",
             ));
         };
         *static_reach_arguments = callbacks;
@@ -869,12 +873,7 @@ impl<'t> Program<'t> {
                         .iter()
                         .position(|slot| slot.symbol == *formal && slot.value_type == *carrier)
                         .ok_or_else(|| {
-                            refuse_at(
-                                id,
-                                Unserved::Call(
-                                    "structural static argument has no matching caller slot",
-                                ),
-                            )
+                            identity(id, "structural static argument has no matching caller slot")
                         })?;
                     operands.push(Expression {
                         call_context: None,
@@ -936,15 +935,11 @@ impl<'t> Program<'t> {
                             && input.owner == id
                             && input.scalar_type == scalar_type
                     })
-                    .ok_or_else(|| {
-                        refuse_at(id, Unserved::Call("const actual has no caller input"))
-                    })?;
+                    .ok_or_else(|| identity(id, "const actual has no caller input"))?;
                 let slot = slots
                     .iter()
                     .position(|slot| slot.symbol == input.symbol)
-                    .ok_or_else(|| {
-                        refuse_at(id, Unserved::Call("const actual has no caller slot"))
-                    })?;
+                    .ok_or_else(|| identity(id, "const actual has no caller slot"))?;
                 ExpressionKind::Slot(slot)
             }
             ScalarTerm::Integer { value, .. } => ExpressionKind::Integer(*value),
@@ -1065,19 +1060,17 @@ impl<'t> Program<'t> {
                 .typed
                 .compiler_primitive_schema(packed_target)
                 .map_err(|_| {
-                    refuse_at(
-                        id,
-                        Unserved::Call("packed operation has no complete authenticated schema"),
-                    )
+                    identity(id, "packed operation has no complete authenticated schema")
                 })?
         {
             if matches!(call, StaticArgumentCall::Statement(_))
                 || invocation.unsupported
                 || invocation.runtime_receiver
             {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Call("packed operation must be called as a pure expression"),
+                    source,
+                    "packed operation must be called as a pure expression",
                 ));
             }
             self.direct_selection(
@@ -1110,9 +1103,10 @@ impl<'t> Program<'t> {
                     || !application.proofs.is_empty()
                     || application.values.len() != primitive.immediates()
                 {
-                    return Err(refuse_at(
+                    return Err(crate::reject(
                         id,
-                        Unserved::Call("packed operation received unexpected generic arguments"),
+                        source,
+                        "packed operation received unexpected generic arguments",
                     ));
                 }
                 application
@@ -1124,9 +1118,10 @@ impl<'t> Program<'t> {
                         | crate::read::applications::ValueArgument::StructuralCase { .. }
                         | crate::read::applications::ValueArgument::StructuralExpression {
                             ..
-                        } => Err(refuse_at(
+                        } => Err(crate::reject(
                             id,
-                            Unserved::Call("packed operation immediate must be a scalar"),
+                            source,
+                            "packed operation immediate must be a scalar",
                         )),
                     })
                     .collect::<Checked<Vec<_>>>()?
@@ -1147,9 +1142,10 @@ impl<'t> Program<'t> {
                 .map_err(|error| crate::reject(id, source, error.message))?
         {
             if invocation.unsupported || invocation.runtime_receiver {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Call("placed accessor primitive requires a direct call"),
+                    source,
+                    "placed accessor primitive requires a direct call",
                 ));
             }
             self.direct_selection(
@@ -1244,7 +1240,7 @@ impl<'t> Program<'t> {
         let member = self
             .typed
             .source_conformance_call_member(caller, call)
-            .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?;
+            .map_err(|reason| identity(id, reason))?;
         let declaration = member
             .filter(|selected| selected.row.realization_state == authored)
             .map_or(authored, |selected| selected.row.requirement);
@@ -1279,9 +1275,10 @@ impl<'t> Program<'t> {
         {
             return Ok(None);
         }
+        let foreign = |reason| identity(id, reason);
         let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         if self.theorem_parameters.len() != self.theorem_parameter_sources.len() {
-            return Err(unavailable(
+            return Err(foreign(
                 "logical application lost its complete header correspondence",
             ));
         }
@@ -1293,10 +1290,10 @@ impl<'t> Program<'t> {
                 parameter.machine == id && source.binder == invocation.target
             });
         let (parameter, prepared) = parameters.next().ok_or_else(|| {
-            unavailable("logical parameter is outside the current declaration's exact header")
+            foreign("logical parameter is outside the current declaration's exact header")
         })?;
         if parameters.next().is_some() {
-            return Err(unavailable(
+            return Err(foreign(
                 "logical parameter has ambiguous header correspondence",
             ));
         }
@@ -1311,23 +1308,30 @@ impl<'t> Program<'t> {
             || acknowledgement != Default::default()
             || invocation.arguments.len() != inputs.len()
         {
-            return Err(unavailable(
+            return Err(crate::reject(
+                id,
+                source,
                 "logical application carries an executable feature or another argument telescope",
             ));
         }
         // `Step::<inner>(n)` gives the contract's own proof parameters their
         // proofs, bound in the retained application below.
         let given = parameter.contract.proof_parameters.len();
-        if invocation.authored_arguments.len() != given
-            || (given != 0 && !invocation.application.is_valid())
-        {
-            return Err(unavailable(
+        if invocation.authored_arguments.len() != given {
+            return Err(crate::reject(
+                id,
+                source,
                 "logical application needs one proof for each of its contract's own proof parameters",
+            ));
+        }
+        if given != 0 && !invocation.application.is_valid() {
+            return Err(foreign(
+                "logical application lost its retained proof-parameter application",
             ));
         }
         let mut instantiation = Vec::with_capacity(given);
         if invocation.selection.is_none() && invocation.binding.is_none() {
-            return Err(unavailable(
+            return Err(foreign(
                 "logical application has no exact authored selection",
             ));
         }
@@ -1340,7 +1344,7 @@ impl<'t> Program<'t> {
         if invocation.application.is_valid() {
             let table = &self.typed.expression_table;
             if !table.static_machine_application_is_valid(invocation.application) {
-                return Err(unavailable(
+                return Err(foreign(
                     "logical application has a stale source application",
                 ));
             }
@@ -1361,7 +1365,7 @@ impl<'t> Program<'t> {
                 || application.conformance_selection.is_some()
                 || application.callable_contract_source.is_valid()
             {
-                return Err(unavailable(
+                return Err(foreign(
                     "logical application retains another owner, selection or static argument",
                 ));
             }
@@ -1373,7 +1377,7 @@ impl<'t> Program<'t> {
                 let contract = self
                     .typed
                     .proof_parameter_contract(invocation.target)
-                    .ok_or_else(|| unavailable("logical application has no declared contract"))?;
+                    .ok_or_else(|| foreign("logical application has no declared contract"))?;
                 let binders = self
                     .typed
                     .data_type_parameters
@@ -1383,7 +1387,7 @@ impl<'t> Program<'t> {
                         .static_machine_application_bindings(invocation.application)
                         .is_empty()
                 {
-                    return Err(unavailable(
+                    return Err(foreign(
                         "logical application needs one proof for each of its contract's own proof parameters",
                     ));
                 }
@@ -1498,17 +1502,14 @@ impl<'t> Program<'t> {
             };
             let declared = self.data_type(id, record)?;
             let crate::StorageShape::Record(declared) = &declared.shape else {
-                return Err(refuse_at(
+                return Err(identity(
                     id,
-                    Unserved::Expression("logical data subject is a field of another carrier"),
+                    "logical data subject is a field of another carrier",
                 ));
             };
-            let field = declared.get(field).ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Expression("logical data subject names no declared field"),
-                )
-            })?;
+            let field = declared
+                .get(field)
+                .ok_or_else(|| identity(id, "logical data subject names no declared field"))?;
             path.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
                 field.id,
             ));
@@ -1516,5 +1517,317 @@ impl<'t> Program<'t> {
         }
         path.reverse();
         Ok((expression, path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::{Policy, RecordField, RecordType};
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_state::expression::StaticMachineArgument;
+    use crate::source_state::signature::StateSignature;
+    use crate::source_state::static_applications::{
+        StaticMachineBinding, StaticMachineBindingValue,
+    };
+    use crate::source_state::types::TypeReferenceHandle;
+    use crate::source_symbols::SymbolTableBuilder;
+    use semantic_vocabulary::{
+        IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, ScalarTerm, ScalarType,
+        StructuralFieldId, StructuralTypeId, ValueId,
+    };
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    fn machine_id(raw: u64) -> MachineId {
+        MachineId::new(raw).expect("nonzero machine id")
+    }
+
+    fn unpositioned() -> SourceOrigin {
+        SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent)
+    }
+
+    #[test]
+    fn bound_scalar_values_and_operands_classify_handoffs_and_unsupported_carriers() {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let decls = builder.insert_children(
+            root,
+            [
+                (SymbolKind::Machine, SymbolNameRef::Static("caller")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("N")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("M")),
+            ],
+        );
+        let caller = decls.handle_at(0);
+        let n_param = decls.handle_at(1);
+        let m_param = decls.handle_at(2);
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let stale_ref = TypeReferenceHandle::from_parts(999, 1);
+        let stale_app = StaticMachineApplicationHandle::from_parts(999, 1);
+        let dup_app = typed.expression_table.retain_static_machine_application(
+            caller,
+            Default::default(),
+            &[],
+        );
+        typed
+            .expression_table
+            .set_static_machine_application_bindings(
+                dup_app,
+                &[
+                    StaticMachineBinding {
+                        parameter: n_param,
+                        value: StaticMachineBindingValue::Const(stale_ref),
+                    },
+                    StaticMachineBinding {
+                        parameter: n_param,
+                        value: StaticMachineBindingValue::Const(stale_ref),
+                    },
+                ],
+            );
+
+        let program = Program::new(&typed, false);
+        let id = machine_id(1);
+        let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+        let u64_ty = ScalarType::Integer(u64_int);
+
+        // Positive: scalar literal operand lowers cleanly.
+        let lit = ScalarTerm::Integer {
+            scalar_type: u64_int,
+            value: IntegerValue::Unsigned(7),
+        };
+        let lowered = program
+            .scalar_term_operand(id, &[], &lit, unpositioned())
+            .expect("integer literal scalar term lowers");
+        assert!(matches!(
+            lowered.kind,
+            ExpressionKind::Integer(IntegerValue::Unsigned(7))
+        ));
+
+        // ForeignIdentity: incomplete binding tuple, repeated binder, and stale reference.
+        let incomplete = program
+            .bound_scalar_values_in_scope(id, &[(n_param, u64_ty)], dup_app, false)
+            .expect_err("incomplete binding tuple must be refused");
+        assert_eq!(incomplete.reason, RefusalReason::ForeignIdentity);
+
+        let repeated = program
+            .bound_scalar_values_in_scope(
+                id,
+                &[(n_param, u64_ty), (m_param, u64_ty)],
+                dup_app,
+                false,
+            )
+            .expect_err("repeated binder must be refused");
+        assert_eq!(repeated.reason, RefusalReason::ForeignIdentity);
+
+        let missing_ref = program
+            .bound_scalar_value(id, u64_ty, stale_ref, false)
+            .expect_err("stale type reference must be refused");
+        assert_eq!(missing_ref.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: stale application handle in static_value_arguments.
+        let stale = program
+            .static_value_arguments(id, &[], caller, stale_app, &[], false)
+            .expect_err("stale method application must be refused");
+        assert_eq!(stale.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: missing caller input for scalar value term.
+        let missing_input = program
+            .scalar_term_operand(
+                id,
+                &[],
+                &ScalarTerm::value(ValueId::new(1).expect("nonzero"), u64_ty),
+                unpositioned(),
+            )
+            .expect_err("missing caller input must be refused");
+        assert_eq!(missing_input.reason, RefusalReason::ForeignIdentity);
+
+        // Retained Unsupported: unsupported scalar carrier and non-affine const expression.
+        let float_arg = StaticMachineArgument::default();
+        let unsupported_carrier = program
+            .bound_scalar_value(
+                id,
+                ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+                &float_arg,
+                false,
+            )
+            .expect_err("float scalar value parameter remains unsupported");
+        assert_eq!(unsupported_carrier.reason, RefusalReason::Unsupported);
+
+        let unsupported_term = program
+            .scalar_term_operand(
+                id,
+                &[],
+                &ScalarTerm::WrappingIntegerAdd {
+                    scalar_type: u64_int,
+                    left: Box::new(lit.clone()),
+                    right: Box::new(lit),
+                },
+                unpositioned(),
+            )
+            .expect_err("wrapping const expression remains unsupported");
+        assert_eq!(unsupported_term.reason, RefusalReason::Unsupported);
+    }
+
+    #[test]
+    fn callback_bindings_rigid_and_record_paths_classify_handoffs_violations_and_features() {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let decls = builder.insert_children(
+            root,
+            [
+                (SymbolKind::Machine, SymbolNameRef::Static("caller")),
+                (SymbolKind::MachineParameter, SymbolNameRef::Static("F")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+            ],
+        );
+        let caller = decls.handle_at(0);
+        let callback = decls.handle_at(1);
+        let t_param = decls.handle_at(2);
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let param_span = typed.data_type_parameters.insert_many([TypeParameter {
+            name: "T".into(),
+            symbol: t_param,
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        }]);
+        let req = StateSignature {
+            symbol: callback,
+            type_parameters: param_span,
+            ..Default::default()
+        };
+
+        let mut program = Program::new(&typed, false);
+        let id = machine_id(1);
+
+        // ForeignIdentity: static_machine_target with unmapped machine owner.
+        let no_owner = program
+            .static_machine_target(id, caller, callback)
+            .expect_err("unmapped machine owner must be refused");
+        assert_eq!(no_owner.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: static_argument_selections when authored selection is missing.
+        let missing_selection = program
+            .static_argument_selections(
+                id,
+                &StaticMachineArgument {
+                    symbol: caller,
+                    authored_selection: None,
+                    ..Default::default()
+                },
+            )
+            .expect_err("missing authored selection must be refused");
+        assert_eq!(missing_selection.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: retain_forwarded_binders on non-call expression.
+        let non_call = Expression {
+            call_context: None,
+            kind: ExpressionKind::Boolean(true),
+            result: Some(ValueType::plain(ScalarType::Boolean)),
+            source: unpositioned(),
+        };
+        let bad_forwarded = program
+            .retain_forwarded_binders(id, non_call, vec![(0, 0)])
+            .expect_err("non-call forwarded binders must be refused");
+        assert_eq!(bad_forwarded.reason, RefusalReason::ForeignIdentity);
+
+        // Violation vs ForeignIdentity in callable_parameter_arguments.
+        let missing_args = program
+            .callable_parameter_arguments(
+                id,
+                callback,
+                &req,
+                StaticMachineApplicationHandle::invalid(),
+                &[],
+                unpositioned(),
+            )
+            .err()
+            .expect("missing static arguments must be rejected as Violation");
+        assert_eq!(missing_args.reason, RefusalReason::Violation);
+
+        let stale_app = program
+            .callable_parameter_arguments(
+                id,
+                callback,
+                &req,
+                StaticMachineApplicationHandle::from_parts(999, 1),
+                &[],
+                unpositioned(),
+            )
+            .err()
+            .expect("stale application handle must be refused as ForeignIdentity");
+        assert_eq!(stale_app.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity vs retained Unsupported in record_formal_path.
+        let record_id = StructuralTypeId::new(1).expect("nonzero");
+        program.records = arena::IdTable::from_rows([(
+            record_id,
+            RecordType {
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "Pair".into(),
+                shape: crate::StorageShape::Record(vec![RecordField {
+                    id: StructuralFieldId::new(1).expect("nonzero"),
+                    identity: "x".into(),
+                    value_type: ValueType::plain(ScalarType::Boolean),
+                    byte_predicates: Default::default(),
+                }]),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+        )])
+        .expect("dense record table");
+        let bad_field = Expression {
+            call_context: None,
+            kind: ExpressionKind::Field {
+                base: Box::new(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(0),
+                    result: Some(ValueType::record(record_id)),
+                    source: unpositioned(),
+                }),
+                field: 5,
+            },
+            result: Some(ValueType::plain(ScalarType::Boolean)),
+            source: unpositioned(),
+        };
+        let oob = program
+            .record_formal_path(id, bad_field)
+            .expect_err("out-of-bounds field must be refused as ForeignIdentity");
+        assert_eq!(oob.reason, RefusalReason::ForeignIdentity);
+
+        let qualified_base = Expression {
+            call_context: None,
+            kind: ExpressionKind::Field {
+                base: Box::new(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(0),
+                    result: Some(ValueType::Record(
+                        record_id,
+                        Qualification::of_policy(Policy::Wrapping),
+                        Default::default(),
+                    )),
+                    source: unpositioned(),
+                }),
+                field: 0,
+            },
+            result: Some(ValueType::plain(ScalarType::Boolean)),
+            source: unpositioned(),
+        };
+        let qualified = program
+            .record_formal_path(id, qualified_base)
+            .expect_err("qualified record field remains Unsupported");
+        assert_eq!(qualified.reason, RefusalReason::Unsupported);
     }
 }

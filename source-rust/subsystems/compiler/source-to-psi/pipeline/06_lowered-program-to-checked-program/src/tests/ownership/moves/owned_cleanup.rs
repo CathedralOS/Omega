@@ -286,22 +286,31 @@ fn undecomposed_recursive_or_abnormal_consumers_never_gain_a_disposition() {
         ),
     ] {
         let result = judged(&program(1, receiver, body, effects));
-        let refusal = match result {
+        match result {
+            Ok(RouteVerdict::Rejected { violations, .. }) => {
+                assert!(
+                    violations
+                        .iter()
+                        .any(|violation| violation.statement.contains(expected)),
+                    "{receiver}: expected violation containing {expected}, got {violations:?}"
+                );
+            }
             Err(crate::CompilationRefusal::Elaboration(refusal))
-            | Ok(RouteVerdict::FallBack(refusal)) => refusal,
+            | Ok(RouteVerdict::FallBack(refusal)) => {
+                assert!(
+                    refusal.detail.contains(expected),
+                    "{receiver}: expected {expected}, got {refusal:?}"
+                );
+                assert!(
+                    matches!(
+                        refusal.reason,
+                        RefusalReason::Unsupported | RefusalReason::ForeignIdentity
+                    ),
+                    "{receiver}: {refusal:?}"
+                );
+            }
             other => panic!("{receiver}: expected {expected}, got {other:?}"),
-        };
-        assert!(
-            refusal.detail.contains(expected),
-            "{receiver}: expected {expected}, got {refusal:?}"
-        );
-        assert!(
-            matches!(
-                refusal.reason,
-                RefusalReason::Unsupported | RefusalReason::ForeignIdentity
-            ),
-            "{receiver}: {refusal:?}"
-        );
+        }
     }
 }
 
