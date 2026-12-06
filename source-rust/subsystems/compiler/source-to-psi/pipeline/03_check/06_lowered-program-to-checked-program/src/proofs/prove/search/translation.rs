@@ -1,32 +1,18 @@
 use super::super::*;
 
+pub(in crate::proofs::prove) struct TranslatedOrderFact {
+    index: usize,
+    exposed: Proposition,
+    inputs: Vec<usize>,
+    lifted: Option<Proposition>,
+    distance: IntegerMathTerm,
+    distance_form: Option<proof_admission::IntegerMathNormalForm>,
+}
+
 impl<'a> Prover<'a> {
-    /// From `written <= length - position`, adding `position` to each side
-    /// proves `position + written <= length`. Either comparison may use a
-    /// value whose checked definition supplies the sum or difference.
-    pub(in crate::proofs::prove) fn translated_fact_order(
-        &mut self,
-        goal: &Proposition,
-    ) -> Option<ProofNode> {
+    fn build_translated_order_facts(&mut self) -> Vec<TranslatedOrderFact> {
         let arrivals = !self.arrival_equations.is_empty();
-        let lifted = lift_exact_integer_order(goal);
-        let Proposition::IntegerMathLessOrEqual(left, right) = lifted.as_ref().unwrap_or(goal)
-        else {
-            return None;
-        };
-        let atomic = |t: &IntegerMathTerm| {
-            matches!(
-                t,
-                IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_)
-            )
-        };
-        if atomic(left) && atomic(right) {
-            return None;
-        }
-        let difference = |high: &IntegerMathTerm, low: &IntegerMathTerm| {
-            IntegerMathTerm::Subtract(Box::new(high.clone()), Box::new(low.clone()))
-        };
-        let distance = difference(right, left);
+        let mut entries = Vec::new();
         for index in 0..self.facts.len() {
             let fact = self.facts[index].proposition();
             if !matches!(
@@ -45,7 +31,64 @@ impl<'a> Prover<'a> {
             let Proposition::IntegerMathLessOrEqual(start, end) = order else {
                 continue;
             };
-            if compare_integer_math_terms(&distance, &difference(end, start))
+            let distance =
+                IntegerMathTerm::Subtract(Box::new(end.clone()), Box::new(start.clone()));
+            let distance_form = proof_admission::integer_math_normal_form(&distance);
+            entries.push(TranslatedOrderFact {
+                index,
+                exposed,
+                inputs,
+                lifted,
+                distance,
+                distance_form,
+            });
+        }
+        entries
+    }
+
+    /// From `written <= length - position`, adding `position` to each side
+    /// proves `position + written <= length`. Either comparison may use a
+    /// value whose checked definition supplies the sum or difference.
+    pub(in crate::proofs::prove) fn translated_fact_order(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let lifted = lift_exact_integer_order(goal);
+        let Proposition::IntegerMathLessOrEqual(left, right) = lifted.as_ref().unwrap_or(goal)
+        else {
+            return None;
+        };
+        let atomic = |t: &IntegerMathTerm| {
+            matches!(
+                t,
+                IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_)
+            )
+        };
+        if atomic(left) && atomic(right) {
+            return None;
+        }
+        let difference = |high: &IntegerMathTerm, low: &IntegerMathTerm| {
+            IntegerMathTerm::Subtract(Box::new(high.clone()), Box::new(low.clone()))
+        };
+        let distance = difference(right, left);
+        let distance_form = proof_admission::integer_math_normal_form(&distance);
+        if self.translated_order_facts.is_none() {
+            let built = self.build_translated_order_facts();
+            self.translated_order_facts = Some(built);
+        }
+        let entries = self.translated_order_facts.as_deref()?;
+        for entry in entries {
+            if let (Some(goal_form), Some(entry_form)) =
+                (distance_form.as_ref(), entry.distance_form.as_ref())
+                && goal_form != entry_form
+            {
+                continue;
+            }
+            let order = entry.lifted.as_ref().unwrap_or(&entry.exposed);
+            let Proposition::IntegerMathLessOrEqual(start, _) = order else {
+                continue;
+            };
+            if compare_integer_math_terms(&distance, &entry.distance)
                 .ok()
                 .flatten()
                 != Some(Ordering::Equal)
@@ -57,22 +100,23 @@ impl<'a> Prover<'a> {
             else {
                 continue;
             };
-            let mut premise = self.facts[index].proof(&self.facts);
-            if premise.conclusion != exposed {
+            let mut premise = self.facts[entry.index].proof(&self.facts);
+            if premise.conclusion != entry.exposed {
                 premise = node(
-                    exposed,
+                    entry.exposed.clone(),
                     ProofRule::ValueEqualityTransport {
                         premise: Arc::new(premise),
-                        equalities: inputs
+                        equalities: entry
+                            .inputs
                             .iter()
                             .map(|&index| self.facts[index].proof_arc(&self.facts))
                             .collect(),
                     },
                 );
             }
-            if let Some(lifted) = lifted {
+            if let Some(lifted) = &entry.lifted {
                 premise = proof_admission::restate_integer_relation(
-                    lifted,
+                    lifted.clone(),
                     premise,
                     self.assumptions.len(),
                 );
@@ -1119,5 +1163,73 @@ impl<'a> Prover<'a> {
             ));
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arena::IdTable;
+    use semantic_vocabulary::{IntegerSign, OperationId};
+    use terminal_check_tables::values::{ValueOrigin, ValueRow};
+
+    #[test]
+    fn translated_fact_order_caches_order_facts_and_normal_forms() {
+        let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let scalar_type = ScalarType::Integer(integer);
+        let mut values = IdTable::default();
+        let [position, written, length, other, capacity] = [
+            ValueOrigin::MachineParameter { position: 0 },
+            ValueOrigin::MachineParameter { position: 1 },
+            ValueOrigin::MachineParameter { position: 2 },
+            ValueOrigin::MachineParameter { position: 3 },
+            ValueOrigin::Operation(OperationId::new(1).unwrap()),
+        ]
+        .map(|origin| {
+            let id = values.push(ValueRow {
+                scalar_type,
+                origin,
+                rigid: None,
+            });
+            ScalarTerm::value(id, scalar_type)
+        });
+        let context = PropositionContext::from_value_types(
+            values.iter().map(|(id, row)| (id, row.scalar_type)),
+        )
+        .unwrap();
+
+        let remaining =
+            ScalarTerm::exact_integer_subtract(integer, length.clone(), position.clone()).unwrap();
+        let capacity_equation = Proposition::Equal(capacity.clone(), remaining);
+        let assumptions = [Proposition::LessOrEqual(written.clone(), capacity)];
+        let axioms = [capacity_equation];
+
+        let sum = ScalarTerm::exact_integer_add(integer, position, written).unwrap();
+        let unmatching_goal = Proposition::LessOrEqual(sum.clone(), other);
+        let matching_goal = Proposition::LessOrEqual(sum, length);
+
+        let mut activity = ProofSearchActivity::default();
+        let mut prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
+        assert!(prover.translated_order_facts.is_none());
+
+        assert!(prover.translated_fact_order(&unmatching_goal).is_none());
+        let cached = prover
+            .translated_order_facts
+            .as_ref()
+            .expect("first translated_fact_order call populates the cache");
+        assert!(!cached.is_empty());
+        assert!(cached.iter().all(|entry| entry.distance_form.is_some()));
+
+        let proof = prover
+            .translated_fact_order(&matching_goal)
+            .expect("cached order fact proves translated goal");
+        proof_admission::accept_certificate(
+            &context,
+            &matching_goal,
+            &assumptions,
+            &axioms,
+            &proof,
+        )
+        .expect("kernel accepts translated order certificate");
     }
 }
