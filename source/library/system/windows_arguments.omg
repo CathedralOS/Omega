@@ -20,22 +20,6 @@ machine skip_space(line: @[u16], pos: u64, fuel: u64) -> u64 terminates by fuel 
     }
 }
 
-machine quote_rewind(program: bool, slashes: u64) -> u64 {
-    transition program { true -> 0, false -> (slashes / 2 + slashes % 2) }
-}
-
-machine quote_position(end: u64, remove: u64) -> u64 {
-    transition remove <= end { true -> (end - remove), false -> end }
-}
-
-machine after_quote(next: u64, doubled: bool) -> u64 requires next <= 32768 {
-    transition doubled { true -> (next + 1), false -> next }
-}
-
-machine backslash_count(program: bool, unit: u16, prior: u64) -> u64 requires prior <= 32768 {
-    transition !program && unit == 92 { true -> (prior + 1), false -> 0 }
-}
-
 machine word(line: @mutable [u16], pos: u64, end: u64, quoted: bool, slashes: u64, program: bool, fuel: u64) -> Word
 terminates by fuel {
     transition pos < line.length && pos < 32768 && slashes <= 32768 && end <= pos && fuel > 0 {
@@ -45,15 +29,15 @@ terminates by fuel {
                 unit == 34 -> {
                     // Backslashes were copied as they arrived. Before a quote
                     // pairs yield one backslash each and an odd one escapes it.
-                    let remove: u64 = quote_rewind(program, slashes);
-                    let write: u64 = quote_position(end, remove);
+                    let remove: u64 = match program { true -> 0u64, false -> slashes / 2 + slashes % 2 };
+                    let write: u64 = match remove <= end { true -> end - remove, false -> end };
                     let escaped: bool = !program && slashes % 2 == 1;
                     let next: u64 = pos + 1;
                     let doubled: bool = !program && quoted && !escaped && next < line.length && line[next] == 34;
                     transition (escaped || doubled) && write < line.length && write < 32768 {
                         true -> {
                             line[write] = 34;
-                            let after: u64 = after_quote(next, doubled);
+                            let after: u64 = match doubled { true -> next + 1, false -> next };
                             word(line, after, write + 1, quoted, 0, program, fuel - 1)
                         },
                         false -> word(line, next, write, !quoted, 0, program, fuel - 1)
@@ -62,7 +46,7 @@ terminates by fuel {
                 !quoted && separator(unit) -> Word { next: pos, end: end },
                 _ -> {
                     line[end] = unit;
-                    let count: u64 = backslash_count(program, unit, slashes);
+                    let count: u64 = match !program && unit == 92 { true -> slashes + 1, false -> 0u64 };
                     word(line, pos + 1, end + 1, quoted, count, program, fuel - 1)
                 }
             }
@@ -74,9 +58,10 @@ terminates by fuel {
 // GetCommandLineW returns at most 32767 units plus the NUL. The caller
 // supplies the content before that NUL. An initial separator ends slot zero.
 public machine read_argument(line: @mutable [u16], index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead {
-    transition line.length > 0 && line.length <= 32767 {
-        true -> select_word(line, 0, index, index, true, output),
-        false -> |arguments|::ArgumentRead::End
+    transition {
+        line.length == 0 -> |arguments|::ArgumentRead::End,
+        line.length <= 32767 -> select_word(line, 0, index, index, true, output),
+        _ -> |arguments|::ArgumentRead::Error
     }
 }
 
