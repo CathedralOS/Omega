@@ -8,8 +8,9 @@ use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
 use terminal_psi::{TerminalCallableTermination, TerminalModule};
 
+use crate::Signature;
+use crate::publication::identity as foreign;
 use crate::publication::reach::{ServiceMap, SourceInvocation};
-use crate::{Signature, Unserved, refuse};
 
 pub use terminal_check_tables::contracts::{
     StaticCallableEnvelope, StaticConformanceQuestion, StaticImplementation,
@@ -271,32 +272,34 @@ impl StaticContracts {
                                         .and_then(|position| module.machines.get(position))
                                         .filter(|published| published.id == machine)
                                         .ok_or_else(|| {
-                                            refuse(
+                                            foreign(
                                                 machine,
-                                                terminal_check_tables::Construct::Machine,
-                                                Unserved::Declaration(
-                                                    "requirement lost its published machine contract",
-                                                ),
+                                                "requirement lost its published machine contract",
                                             )
                                         })?
                                         .contract
                                         .id;
-                                    let signature = requirement.signature.as_ref().ok_or_else(|| {
-                                        refuse(
-                                            machine,
-                                            terminal_check_tables::Construct::Machine,
-                                            Unserved::Declaration(
+                                    let signature =
+                                        requirement.signature.as_ref().ok_or_else(|| {
+                                            foreign(
+                                                machine,
                                                 "requirement instance lost its source signature",
-                                            ),
+                                            )
+                                        })?;
+                                    let reader = source_reader.ok_or_else(|| {
+                                        crate::read::services::unavailable(
+                                            machine,
+                                            "requirement instance lost its source identity owner",
                                         )
                                     })?;
-                                    let reader = source_reader.ok_or_else(|| {
-                                        crate::read::services::unavailable(machine,
-                                            "requirement instance lost its source identity owner")
-                                    })?;
                                     let member = crate::declare::semantic_identity(
-                                        reader.typed, requirement.declaration, &mut qualifications.identities,
-                                    ).map_err(|reason| crate::read::services::unavailable(machine, reason))?;
+                                        reader.typed,
+                                        requirement.declaration,
+                                        &mut qualifications.identities,
+                                    )
+                                    .map_err(|reason| {
+                                        crate::read::services::unavailable(machine, reason)
+                                    })?;
                                     crate::lower::static_signature_header(
                                         machine,
                                         contract,
@@ -308,12 +311,17 @@ impl StaticContracts {
                                         boundaries,
                                         qualifications,
                                     )
-                                    .map(|header| StaticRequirementInstance {
-                                        machine,
-                                        nominal_requirement,
-                                        member,
-                                        scoped_addresses: reader.scoped_input_addresses(requirement.declaration, signature),
-                                        header,
+                                    .map(|header| {
+                                        StaticRequirementInstance {
+                                            machine,
+                                            nominal_requirement,
+                                            member,
+                                            scoped_addresses: reader.scoped_input_addresses(
+                                                requirement.declaration,
+                                                signature,
+                                            ),
+                                            header,
+                                        }
                                     })
                                 })
                                 .transpose()?;
@@ -357,11 +365,7 @@ impl StaticContracts {
             let implementation = match source.implementation {
                 SourceImplementation::Machine(machine) => {
                     if module.machine(machine).is_none() {
-                        return Err(refuse(
-                            context,
-                            terminal_check_tables::Construct::Machine,
-                            Unserved::Declaration("conformance lost its exact selected body"),
-                        ));
+                        return Err(foreign(context, "conformance lost its exact selected body"));
                     }
                     StaticImplementation::Machine(machine)
                 }
@@ -370,12 +374,9 @@ impl StaticContracts {
                 }
                 SourceImplementation::Requirement(requirement) => {
                     if module.machine(requirement).is_none() {
-                        return Err(refuse(
+                        return Err(foreign(
                             context,
-                            terminal_check_tables::Construct::Machine,
-                            Unserved::Declaration(
-                                "conformance lost its exact supplying requirement",
-                            ),
+                            "conformance lost its exact supplying requirement",
                         ));
                     }
                     StaticImplementation::Requirement(requirement)
@@ -385,13 +386,7 @@ impl StaticContracts {
                         .iter()
                         .position(|candidate| candidate.source == source)
                         .ok_or_else(|| {
-                            refuse(
-                                context,
-                                terminal_check_tables::Construct::Machine,
-                                Unserved::Declaration(
-                                    "conformance lost its exact selected native header",
-                                ),
-                            )
+                            foreign(context, "conformance lost its exact selected native header")
                         })?;
                     StaticImplementation::Native { source, candidate }
                 }
