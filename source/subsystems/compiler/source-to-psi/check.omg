@@ -9363,7 +9363,7 @@ machine check_io_inst(ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState
         io_kind == |fir|::IO_IN_GET && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> check_get(ins, idx, ins.dst, ins.arg0, 65536, cs),
         io_kind == |fir|::IO_OUT_GET && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> check_get(ins, idx, ins.dst, ins.arg0, 66560, cs),
         io_kind == |fir|::IO_OUT_SET && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> check_set(ins, idx, ins.arg0, ins.arg1, cs),
-        (io_kind == |fir|::IO_CONSOLE_WRITE || io_kind == |fir|::IO_CONSOLE_WRITE_LINE) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> record(ins.dst, 0, 0, cs),
+        |fir|::is_stream_write(ins.imm) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> record(ins.dst, 0, 0, cs),
         io_kind == |fir|::IO_CMDLINE_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> record(ins.dst, 0, 4096, cs),
         (io_kind == |fir|::IO_FS_OPEN || io_kind == |fir|::IO_FS_CREATE || io_kind == |fir|::IO_FS_CREATE_NEW || io_kind == |fir|::IO_FS_CLOSE || io_kind == |fir|::IO_FS_REMOVE || io_kind == |fir|::IO_FS_METADATA) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> record(ins.dst, 0, 0, cs),
         (io_kind == |fir|::IO_FS_READ || io_kind == |fir|::IO_FS_WRITE || io_kind == |fir|::IO_FS_RENAME) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> record(ins.dst, 0, 0, cs),
