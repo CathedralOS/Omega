@@ -1,3 +1,4 @@
+use super::members::foreign;
 use super::*;
 
 impl Program<'_> {
@@ -125,12 +126,7 @@ impl Program<'_> {
         let typed = self.typed;
         let data = typed
             .unique_data_definition_by_symbol(symbol)
-            .ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Type("nominal type without a unique declaration"),
-                )
-            })?;
+            .ok_or_else(|| foreign(id, "nominal type without a unique declaration"))?;
         if let Some(reference) = data.generic_instance {
             return self.record_at(id, reference);
         }
@@ -155,12 +151,7 @@ impl Program<'_> {
         let data = typed
             .data_application_definition(semantic)
             .or_else(|| typed.closed_data_definition(semantic))
-            .ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Type("record without its exact retained application"),
-                )
-            })?;
+            .ok_or_else(|| foreign(id, "record without its exact retained application"))?;
         // A generic quotient instance is already a closed declaration (`quotients`).
         if data.quotient.is_some() && data.generic_instance.is_some() {
             return self.record_definition(id, data, None);
@@ -195,18 +186,18 @@ impl Program<'_> {
             ..
         } = typed.type_reference_table.type_reference(semantic)
         else {
-            return Err(refuse_at(
+            return Err(foreign(
                 id,
-                Unserved::Type("record occurrence lost its borrowed type argument"),
+                "record occurrence lost its borrowed type argument",
             ));
         };
         let supplied = typed
             .type_reference_table
             .type_reference_handles(*arguments);
         if supplied.len() != application.substitutions.len() {
-            return Err(refuse_at(
+            return Err(foreign(
                 id,
-                Unserved::Type("record occurrence lost its borrowed argument tuple"),
+                "record occurrence lost its borrowed argument tuple",
             ));
         }
         let mut tuple = self.region_tuple(declared).to_vec();
@@ -216,31 +207,18 @@ impl Program<'_> {
                 || application.scope.type_identity(typed, *original)
                     != application.scope.type_identity(typed, *supplied)
             {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Type("record occurrence changed its template binder"),
-                ));
+                return Err(foreign(id, "record occurrence changed its template binder"));
             }
             let regions =
                 crate::read::source_records::retained_regions(typed, &application.scope, *supplied)
-                    .ok_or_else(|| {
-                        refuse_at(
-                            id,
-                            Unserved::Type("record occurrence lost its borrow regions"),
-                        )
-                    })?;
+                    .ok_or_else(|| foreign(id, "record occurrence lost its borrow regions"))?;
             let original =
                 crate::read::source_records::retained_regions(typed, &application.scope, *original)
-                    .ok_or_else(|| {
-                        refuse_at(
-                            id,
-                            Unserved::Type("record template lost its borrow regions"),
-                        )
-                    })?;
+                    .ok_or_else(|| foreign(id, "record template lost its borrow regions"))?;
             if regions.len() != original.len() {
-                return Err(refuse_at(
+                return Err(foreign(
                     id,
-                    Unserved::Type("record occurrence changed its borrowed argument tuple"),
+                    "record occurrence changed its borrowed argument tuple",
                 ));
             }
             for region in regions {
@@ -337,10 +315,15 @@ impl Program<'_> {
                 _ => None,
             };
             let parameter = parameter.ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Typing("lifetime argument its owner does not declare"),
-                )
+                if !argument.as_str().is_empty() {
+                    crate::reject(
+                        id,
+                        SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                        undeclared_lifetime_rule(argument.as_str()),
+                    )
+                } else {
+                    foreign(id, "lifetime argument its owner does not declare")
+                }
             })?;
             tuple.push(crate::read::regions::Region::Parameter(parameter));
         }
@@ -372,9 +355,9 @@ impl Program<'_> {
         let mut include = |child| -> Checked<()> {
             let child_owner = self.source(machine, child)?.constant_input_owner;
             match (owner, child_owner) {
-                (Some(left), Some(right)) if left != right => Err(refuse_at(
+                (Some(left), Some(right)) if left != right => Err(foreign(
                     machine,
-                    Unserved::Type("storage combines constants from different checking machines"),
+                    "storage combines constants from different checking machines",
                 )),
                 (None, child) => {
                     owner = child;
@@ -418,21 +401,21 @@ impl Program<'_> {
         application: Option<crate::source_state::SourceTypeApplication>,
     ) -> Checked<ValueType> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
         if data.package_parameters.is_empty() {
             return self.read_record_definition(id, data, application);
         }
         let hidden = typed
             .data_type_parameters
             .span(data.package_parameters)
-            .ok_or_else(|| unserved("package declaration lost its hidden type roster"))?;
+            .ok_or_else(|| foreign(id, "package declaration lost its hidden type roster"))?;
         if hidden.iter().any(|parameter| {
             parameter.kind != crate::source_state::data::TypeParameterKind::Type
                 || !typed.symbols.symbols().nodes().is_valid(parameter.symbol)
                 || typed.symbols.get(parameter.symbol).kind != SymbolKind::TypeParameter
                 || typed.symbols.get(parameter.symbol).parent != data.symbol
         }) {
-            return Err(unserved(
+            return Err(foreign(
+                id,
                 "package field scope contains a foreign or non-type parameter",
             ));
         }
@@ -566,9 +549,10 @@ impl Program<'_> {
                     .iter()
                     .any(|(owner, retained)| same(*owner, retained))
                 {
-                    return Err(refuse_at(
+                    return Err(crate::reject(
                         id,
-                        Unserved::Type("data application that contains itself"),
+                        self.declared_at(symbol),
+                        "data application that contains itself",
                     ));
                 }
                 record_shape_for(
@@ -624,14 +608,20 @@ impl Program<'_> {
             return Ok(ValueType::record(record));
         }
         let unserved = |what| refuse_at(id, Unserved::Type(what));
+        let fault = |what| foreign(id, what);
+        let declared_at = self.declared_at(symbol);
         if self
             .resolving
             .iter()
             .any(|(owner, retained)| same(*owner, retained))
         {
-            return Err(unserved("data application that contains itself"));
+            return Err(crate::reject(
+                id,
+                declared_at,
+                "data application that contains itself",
+            ));
         }
-        lifetime_binders(id, &data.lifetime_parameters, self.declared_at(data.symbol))?;
+        lifetime_binders(id, &data.lifetime_parameters, declared_at)?;
         // Terminal Psi requires a rendered type identity from the typed trees.
         let identity = match &application {
             Some(application) => Some(application.storage_type_identity(typed)),
@@ -639,7 +629,7 @@ impl Program<'_> {
         }
         .and_then(|identity| typed.type_identity_text(identity))
         .filter(|identity| !identity.is_empty())
-        .ok_or_else(|| unserved("data without a complete application identity"))?;
+        .ok_or_else(|| fault("data without a complete application identity"))?;
         // Reserve the record ID first for self-containing data so recursive fields resolve.
         let reserved = if self.mathematical && self.contains_itself(data) {
             // Generic self-containing data (`Seq<u64>`) lowers via `signature::generic_data`.
@@ -704,13 +694,17 @@ impl Program<'_> {
             if let Some(application) = &application {
                 let template = typed
                     .unique_data_definition_by_symbol(symbol)
-                    .ok_or_else(|| unserved("applied data lost its template"))?;
+                    .ok_or_else(|| fault("applied data lost its template"))?;
                 // Check `Run` placement and schema once the application's arguments are closed.
                 if typed.core_vocabulary(template.symbol)
                     == Some(language_core::core_vocabulary::CoreVocabulary::Run)
                 {
                     let [(_, placement), (_, schema)] = application.substitutions.as_slice() else {
-                        return Err(unserved("run needs its placement and value type"));
+                        return Err(crate::reject(
+                            id,
+                            declared_at,
+                            "run needs its placement and value type",
+                        ));
                     };
                     if application.scope.argument_is_closed(typed, *placement) {
                         let at = self.declared_at(symbol);
@@ -748,7 +742,7 @@ impl Program<'_> {
             for position in 0.. {
                 self.fields_minted += 1;
                 let field = StructuralFieldId::new(self.fields_minted)
-                    .ok_or_else(|| unserved("field identity overflow"))?;
+                    .ok_or_else(|| fault("field identity overflow"))?;
                 if let Some(next) =
                     erased.next_if(|next| next.case == case && next.position == position)
                 {
@@ -786,7 +780,7 @@ impl Program<'_> {
             declared_cases.push((identity, mint(payload, Some(position))?));
         }
         if erased.next().is_some() {
-            return Err(unserved("erased field outside its record's authored order"));
+            return Err(fault("erased field outside its record's authored order"));
         }
         if declared_cases.is_empty()
             && application.is_some()
@@ -805,10 +799,10 @@ impl Program<'_> {
                 let type_identity = typed
                     .type_identity_text(typed.normalized_type_identity(type_reference))
                     .filter(|identity| !identity.is_empty())
-                    .ok_or_else(|| unserved("value index without a type identity"))?;
+                    .ok_or_else(|| fault("value index without a type identity"))?;
                 self.fields_minted += 1;
                 let field = StructuralFieldId::new(self.fields_minted)
-                    .ok_or_else(|| unserved("field identity overflow"))?;
+                    .ok_or_else(|| fault("field identity overflow"))?;
                 let position = declared.len() + erased_fields.len();
                 erased_fields.push(crate::body::ErasedField {
                     id: field,
@@ -828,7 +822,7 @@ impl Program<'_> {
         for (identity, fields) in declared_cases {
             self.cases_minted += 1;
             let case = StructuralCaseId::new(self.cases_minted)
-                .ok_or_else(|| unserved("case identity overflow"))?;
+                .ok_or_else(|| fault("case identity overflow"))?;
             case_types.push(CaseType {
                 id: case,
                 identity,
@@ -837,19 +831,23 @@ impl Program<'_> {
         }
         if let Some(record) = reserved {
             if !declared.is_empty() || case_types.is_empty() {
-                return Err(unserved("data that contains itself outside a case"));
+                return Err(crate::reject(
+                    id,
+                    declared_at,
+                    "data that contains itself outside a case",
+                ));
             }
             if !erased_fields.is_empty() {
                 return Err(unserved("data that contains itself with an erased field"));
             }
             self.records
                 .get_mut(record)
-                .ok_or_else(|| unserved("record identity"))?
+                .ok_or_else(|| fault("record identity"))?
                 .shape = crate::StorageShape::Sum(case_types);
             let source = self
                 .record_sources
                 .get_mut(record)
-                .ok_or_else(|| unserved("record identity"))?;
+                .ok_or_else(|| fault("record identity"))?;
             source.fields = field_symbols;
             source.cases = case_symbols;
             self.admitted_declarations.include(symbol);
@@ -865,7 +863,11 @@ impl Program<'_> {
                 .chain(case_types.iter().flat_map(|case| &case.fields))
                 .all(|field| copy_field_is_unrestricted(field.value_type, &self.records))
         {
-            return Err(unserved("copy data with an owned field"));
+            return Err(crate::reject(
+                id,
+                declared_at,
+                "copy data with an owned field",
+            ));
         }
         // Core `ActivationClaim` is the exclusive byte descriptor of one live
         // activation-storage claim (resources/activation_storage.md). Its
@@ -880,7 +882,7 @@ impl Program<'_> {
         } else if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
             match std::num::NonZeroU32::new(
                 u32::try_from(data.lifetime_parameters.len())
-                    .map_err(|_| unserved("opaque lifetime binder count exceeds u32"))?,
+                    .map_err(|_| fault("opaque lifetime binder count exceeds u32"))?,
             ) {
                 None => crate::StorageShape::Opaque,
                 Some(lifetime_count) => crate::StorageShape::BorrowingOpaque { lifetime_count },
@@ -906,7 +908,7 @@ impl Program<'_> {
         let storage_owner = self.storage_constant_input_owner(id, &shape)?;
         let constant_input_owner = match (storage_owner, bound_owner) {
             (Some(left), Some(right)) if left != right => {
-                return Err(unserved(
+                return Err(fault(
                     "storage combines constants from different checking machines",
                 ));
             }
@@ -983,7 +985,7 @@ impl Program<'_> {
             self.record_application(id, record, data.predicate_subject_type)?;
         }
         // Read declaration `requires` clauses once fields and cases have IDs.
-        let root = crate::body::self_place().ok_or_else(|| unserved("self place identity"))?;
+        let root = crate::body::self_place().ok_or_else(|| fault("self place identity"))?;
         let scope = ClauseScope {
             slots: &[],
             values: &[],
@@ -1033,7 +1035,7 @@ impl Program<'_> {
         let declared = self
             .records
             .get(record)
-            .ok_or_else(|| unserved("record identity"))?;
+            .ok_or_else(|| fault("record identity"))?;
         let fields: Vec<_> = declared
             .fields()
             .iter()
@@ -1072,7 +1074,7 @@ impl Program<'_> {
         let declared_field_ids: Vec<(StructuralFieldId, ValueType)> = self
             .records
             .get(record)
-            .ok_or_else(|| unserved("record identity"))?
+            .ok_or_else(|| fault("record identity"))?
             .fields()
             .iter()
             .map(|field| (field.id, field.value_type))
@@ -1142,7 +1144,7 @@ impl Program<'_> {
         })?;
         self.records
             .get_mut(record)
-            .ok_or_else(|| unserved("record identity"))?
+            .ok_or_else(|| fault("record identity"))?
             .requires = requires;
         self.admitted_declarations.include(symbol);
         if self.type_purpose == crate::read::storage_metadata::TypePurpose::Value
@@ -1163,7 +1165,7 @@ impl Program<'_> {
                     .static_machine_application(selection.application)
                     .registration_operation;
                 self.entered_machine(registered)
-                    .ok_or_else(|| unserved("selected cleanup application has no machine body"))?
+                    .ok_or_else(|| fault("selected cleanup application has no machine body"))?
             } else {
                 self.ordinary_application_target(id, selection.application)?
             };
