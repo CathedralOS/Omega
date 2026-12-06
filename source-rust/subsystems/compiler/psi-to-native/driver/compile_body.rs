@@ -257,11 +257,7 @@ pub(crate) fn prepare_physical_body(
     let allocation = observation
         .timings
         .measure_counted(
-            StageMeta::new(
-                "Native 07",
-                "OptimizedInstructions",
-                "PostAllocationMachine",
-            ),
+            StageMeta::new("Native 07", "OptimizedInstructions", "FramedBody"),
             || allocation::stage_register_allocation(optimized.program),
             |result| {
                 let input = optimized_instructions.unwrap_or(0);
@@ -269,14 +265,29 @@ pub(crate) fn prepare_physical_body(
                     Ok(allocation) => BoundaryCounts::new(
                         input,
                         "machine_instructions",
-                        allocation.program.current().instruction_count(),
+                        allocation.program.instruction_count(),
                         "machine_instructions",
                     ),
                     Err(_) => BoundaryCounts::input(input, "machine_instructions"),
                 }
             },
         )
-        .map_err(OptimizedVerifiedPhysicalPipelineError::RegisterAllocation)?;
+        .map_err(|error| match error {
+            allocation::RegisterAllocationError::Frame(frame_error) => match frame_error {
+                allocation::PhysicalFrameError::CalleeSaveStorage(error) => {
+                    BodyEmissionError::from(
+                        FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(error),
+                    )
+                }
+                allocation::PhysicalFrameError::FrameLayout(error) => BodyEmissionError::from(
+                    FunctionRelativeOptimizationRealizationError::FrameLayout(error),
+                ),
+                allocation::PhysicalFrameError::FrameProtocol(error) => BodyEmissionError::from(
+                    FunctionRelativeOptimizationRealizationError::FrameProtocol(error),
+                ),
+            },
+            other => OptimizedVerifiedPhysicalPipelineError::RegisterAllocation(other).into(),
+        })?;
     let originals = match (
         target_operations,
         allocation.machine_replay,
@@ -300,40 +311,8 @@ pub(crate) fn prepare_physical_body(
             ]));
         }
     };
-    let machine_instructions = observation
-        .timings
-        .is_enabled()
-        .then(|| allocation.program.current().instruction_count());
-    let stage = observation
-        .timings
-        .measure_counted(
-            StageMeta::new("Native 09", "PostAllocationMachine", "PreparedBody"),
-            || entry_planning::plan(entry_planning::FunctionBodyPlanning(allocation.program)),
-            |result| {
-                let input = machine_instructions.unwrap_or(0);
-                match result {
-                    Ok(stage) => BoundaryCounts::new(
-                        input,
-                        "machine_instructions",
-                        stage.program().frame.instructions.instruction_count(),
-                        "machine_instructions",
-                    ),
-                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
-                }
-            },
-        )
+    let stage = entry_planning::plan(entry_planning::FunctionBodyPlanning(allocation.program))
         .map_err(|error| match error {
-            entry_planning::BodyPreparationError::Frame(error) => match error {
-                frame_planning::PhysicalFrameError::CalleeSaveStorage(error) => {
-                    FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(error).into()
-                }
-                frame_planning::PhysicalFrameError::FrameLayout(error) => {
-                    FunctionRelativeOptimizationRealizationError::FrameLayout(error).into()
-                }
-                frame_planning::PhysicalFrameError::FrameProtocol(error) => {
-                    FunctionRelativeOptimizationRealizationError::FrameProtocol(error).into()
-                }
-            },
             entry_planning::BodyPreparationError::Imports(reason) => body_error(reason),
         })?;
     Ok(PreparedPhysicalBody { stage, originals })

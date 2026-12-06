@@ -149,10 +149,10 @@ pub enum AllocationAdmissionError {
 
 failed_display!(AllocationAdmissionError, "allocation admission failed");
 
-/// The next stage's issued representation and optional producer replay evidence.
+/// The framed native body and optional producer replay evidence.
 #[derive(Debug)]
 pub struct AllocationResult {
-    pub program: machine_body::MachineBody,
+    pub program: crate::FramedNativeBody,
     pub replay: Option<RetainedAllocation>,
     pub machine_replay: Option<crate::post_allocation::RetainedPostAllocationMachine>,
 }

@@ -162,16 +162,17 @@ pub(crate) fn stage_optimized_post_allocation_machine_plan(
             machine,
             optimization,
         });
-    let program = machine_body::MachineBody::new(
-        machine_body_issuer::POST_ALLOCATION_MACHINE,
-        machine_body::MachineBodyParts { body, current },
-    );
-    Ok(PostAllocationMachineOutput { program, replay })
+    Ok(PostAllocationMachineOutput {
+        body,
+        current,
+        replay,
+    })
 }
 
 #[derive(Debug)]
 pub(crate) struct PostAllocationMachineOutput {
-    pub(crate) program: machine_body::MachineBody,
+    pub(crate) body: Arc<physical_program::NativeBodyFacts>,
+    pub(crate) current: post_allocation_machine::PostAllocationMachineProgram,
     pub(crate) replay: Option<RetainedPostAllocationMachine>,
 }
 
