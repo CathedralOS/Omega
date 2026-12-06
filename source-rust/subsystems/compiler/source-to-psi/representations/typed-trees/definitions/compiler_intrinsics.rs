@@ -1678,15 +1678,19 @@ mod tests {
     fn binder_kinds_bounds_result_lifetimes_and_operational_clauses_change_schema() {
         let original = Fixture::ordinary().text().unwrap();
         let mut kind = Fixture::ordinary();
-        kind.program.data_type_parameters.get_mut(kind.extent).kind = TypeParameterKind::Type;
+        kind.program
+            .data_type_parameters
+            .mutate_handle(kind.extent, |parameter| {
+                parameter.kind = TypeParameterKind::Type;
+            });
         assert_ne!(Some(&original), kind.text().as_ref());
         let mut bound = Fixture::ordinary();
         bound
             .program
             .data_type_parameters
-            .get_mut(bound.element)
-            .bounds
-            .multiplicity = language_core::Multiplicity::Unrestricted;
+            .mutate_handle(bound.element, |parameter| {
+                parameter.bounds.multiplicity = language_core::Multiplicity::Unrestricted;
+            });
         assert_ne!(Some(&original), bound.text().as_ref());
         let mut lifetime = Fixture::ordinary();
         let output = lifetime
@@ -1899,8 +1903,9 @@ mod tests {
         binder
             .program
             .data_type_parameters
-            .get_mut(binder.extent)
-            .kind = TypeParameterKind::Implementation;
+            .mutate_handle(binder.extent, |parameter| {
+                parameter.kind = TypeParameterKind::Implementation;
+            });
         assert!(binder.text().is_none());
     }
 

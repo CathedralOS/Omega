@@ -1,6 +1,5 @@
 use crate::source_state::declared_bindings::{BindingScope, StateDeclarationIndex};
 use crate::source_state::machine_declarations::MachinePositionIndex;
-use crate::source_state::type_parameters::TypeParameterIndex;
 use crate::source_state::{constant::ConstDeclaration, data, machine};
 use arena::{Handle, HandleSpan, OwnedIndex};
 use std::sync::{Arc, OnceLock};
@@ -1085,7 +1084,9 @@ pub(crate) mod tests {
             program.data_type_parameter_by_symbol(original),
             Some(program.data_type_parameters.get(last))
         );
-        program.data_type_parameters.get_mut(first).symbol = replacement;
+        program
+            .data_type_parameters
+            .mutate_handle(first, |parameter| parameter.symbol = replacement);
         assert_eq!(
             program.first_data_type_parameter_by_symbol(original),
             Some(program.data_type_parameters.get(last))
@@ -1093,7 +1094,11 @@ pub(crate) mod tests {
         assert!(program.data_type_parameter_by_symbol(replacement).is_some());
 
         let mut snapshot = program.clone();
-        snapshot.data_type_parameters.get_mut(first).kind = TypeParameterKind::Implementation;
+        snapshot
+            .data_type_parameters
+            .mutate_handle(first, |parameter| {
+                parameter.kind = TypeParameterKind::Implementation;
+            });
         assert_eq!(
             snapshot
                 .first_data_type_parameter_by_symbol(replacement)
@@ -1389,7 +1394,6 @@ impl crate::source_state::TypedTrees {
         self.with_data_definition_index(|_| ());
         self.declaration_indexes.constants = (!self.roots.const_declarations.is_empty())
             .then(|| Arc::new(PublishedConstantRows::from_program(self)));
-        self.data_type_parameter_by_symbol(any_symbol);
         self.domain_position_by_symbol(any_symbol);
         self.with_call_target_index(|_| ());
         self.with_requirement_application_index(|_| ());
@@ -1402,7 +1406,6 @@ impl crate::source_state::TypedTrees {
         indexes.states.seal_with(SymbolRows::densify);
         indexes.data_members.seal_with(DataMemberIndex::densify);
         self.tables.data_definitions.seal();
-        self.tables.data_type_parameters.seal();
         indexes.domains.seal_with(SymbolRows::densify);
         indexes.call_targets.seal();
         indexes
@@ -1418,7 +1421,6 @@ impl crate::source_state::TypedTrees {
         indexes.states.unseal();
         indexes.data_members.unseal();
         self.tables.data_definitions.unseal();
-        self.tables.data_type_parameters.unseal();
         indexes.domains.unseal();
         indexes.constants = None;
         indexes.call_targets.unseal();
@@ -1588,21 +1590,6 @@ impl crate::source_state::TypedTrees {
         SymbolRows::new(rows)
     }
 
-    fn with_type_parameter_index<Result>(
-        &self,
-        run: impl FnOnce(&TypeParameterIndex) -> Result,
-    ) -> Result {
-        self.data_type_parameters.with_index(run)
-    }
-
-    pub(crate) fn with_type_parameter_declarations<R>(
-        &self,
-        symbol: SymbolHandle,
-        read: impl FnOnce(&[Handle<data::TypeParameter>]) -> R,
-    ) -> R {
-        self.with_type_parameter_index(|index| read(index.get(symbol)))
-    }
-
     pub fn data_type_parameter_by_symbol(
         &self,
         symbol: SymbolHandle,
@@ -1615,20 +1602,21 @@ impl crate::source_state::TypedTrees {
         &self,
         symbol: SymbolHandle,
     ) -> Option<arena::Handle<data::TypeParameter>> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.with_type_parameter_index(|index| index.get(symbol).last().copied())
+        self.data_type_parameters
+            .handles_for_symbol(symbol)
+            .last()
+            .copied()
     }
 
     pub fn first_data_type_parameter_by_symbol(
         &self,
         symbol: SymbolHandle,
     ) -> Option<&data::TypeParameter> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        let handle = self.with_type_parameter_index(|index| index.first(symbol).copied())?;
+        let handle = self
+            .data_type_parameters
+            .handles_for_symbol(symbol)
+            .first()
+            .copied()?;
         Some(self.data_type_parameters.get(handle))
     }
 
