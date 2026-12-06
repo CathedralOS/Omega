@@ -765,10 +765,10 @@ impl TypedTrees {
                 let data::TypeParameterKind::Proof { contract } = &parameter.kind else {
                     return None;
                 };
-                if found.is_some_and(|previous| previous != contract) {
+                if found.is_some_and(|previous| previous != contract.as_ref()) {
                     return None;
                 }
-                found = Some(contract);
+                found = Some(contract.as_ref());
             }
             found
         })
@@ -1068,10 +1068,10 @@ mod tests {
             TypeParameter {
                 symbol: original,
                 kind: TypeParameterKind::Machine {
-                    contract: MachineParameterContract::Structural(StateSignature {
+                    contract: MachineParameterContract::Structural(Box::new(StateSignature {
                         symbol: contract_symbol,
                         ..StateSignature::default()
-                    }),
+                    })),
                 },
                 ..TypeParameter::default()
             },

@@ -85,4 +85,9 @@ fn syntax_tree_nodes_stay_compact() {
         "syntax::DomainDefinition grew to {} bytes",
         size_of::<syntax_trees::item::DomainDefinition>()
     );
+    assert!(
+        size_of::<syntax_trees::item::TypeParameter>() <= 128,
+        "syntax::TypeParameter grew to {} bytes",
+        size_of::<syntax_trees::item::TypeParameter>()
+    );
 }

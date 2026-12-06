@@ -884,7 +884,7 @@ impl SyntaxCopy<'_> {
                         type_reference: this.copy_type_reference_handle(other, *type_reference),
                     },
                     TypeParameterKind::Proof { contract } => TypeParameterKind::Proof {
-                        contract: this.copy_state_signature(other, contract),
+                        contract: Box::new(this.copy_state_signature(other, contract)),
                     },
                     TypeParameterKind::Machine { contract } => TypeParameterKind::Machine {
                         contract: contract.as_ref().map(|contract| match contract {
@@ -895,9 +895,9 @@ impl SyntaxCopy<'_> {
                                 MachineParameterContract::RequirementIdentity
                             }
                             MachineParameterContract::Structural(signature) => {
-                                MachineParameterContract::Structural(
+                                MachineParameterContract::Structural(Box::new(
                                     this.copy_state_signature(other, signature),
-                                )
+                                ))
                             }
                             MachineParameterContract::Nominal {
                                 requirement,

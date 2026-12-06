@@ -167,10 +167,10 @@ fn requirement_machine_operands_keep_callable_identity_across_entry_selection() 
         program.push_machine(machine);
     }
     let callable_kind = data::TypeParameterKind::Machine {
-        contract: data::MachineParameterContract::Structural(signature::StateSignature {
+        contract: data::MachineParameterContract::Structural(Box::new(signature::StateSignature {
             return_type: unit,
             ..Default::default()
-        }),
+        })),
     };
     let machine_binding = static_applications::StaticMachineBindingValue::Machine(
         expression::StaticMachineArgument::default(),
@@ -279,10 +279,12 @@ fn requirement_machine_operands_keep_callable_identity_across_entry_selection() 
             symbol: binder,
             name: Identifier::generated("Callback"),
             kind: data::TypeParameterKind::Machine {
-                contract: data::MachineParameterContract::Structural(signature::StateSignature {
-                    return_type: unit,
-                    ..Default::default()
-                }),
+                contract: data::MachineParameterContract::Structural(Box::new(
+                    signature::StateSignature {
+                        return_type: unit,
+                        ..Default::default()
+                    },
+                )),
             },
             ..Default::default()
         }]);

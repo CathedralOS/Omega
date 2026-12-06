@@ -2036,12 +2036,12 @@ fn callback_consumer(source: &mut Source) -> CallbackConsumer {
             symbol: callback,
             name: Identifier::from("Visit"),
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(StateSignature {
+                contract: MachineParameterContract::Structural(Box::new(StateSignature {
                     symbol: callback,
                     parameters,
                     return_type: reference,
                     ..Default::default()
-                }),
+                })),
             },
             ..Default::default()
         },

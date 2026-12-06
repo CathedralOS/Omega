@@ -344,12 +344,12 @@ impl SymbolCopy<'_, '_> {
                 type_reference: self.type_payload(type_reference),
             },
             TypeParameterKind::Proof { contract } => TypeParameterKind::Proof {
-                contract: self.signature(&contract),
+                contract: Box::new(self.signature(&contract)),
             },
             TypeParameterKind::Machine { contract } => TypeParameterKind::Machine {
                 contract: match contract {
                     MachineParameterContract::Structural(signature) => {
-                        MachineParameterContract::Structural(self.signature(&signature))
+                        MachineParameterContract::Structural(Box::new(self.signature(&signature)))
                     }
                     MachineParameterContract::AuthoredNominal {
                         requirement,

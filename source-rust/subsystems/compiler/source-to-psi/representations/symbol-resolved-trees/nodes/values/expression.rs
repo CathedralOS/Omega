@@ -1384,5 +1384,10 @@ mod layout_size_tests {
             "DomainDefinition grew to {} bytes",
             size_of::<crate::source_resolved::domain::DomainDefinition>()
         );
+        assert!(
+            size_of::<crate::source_resolved::data::TypeParameter>() <= 248,
+            "TypeParameter grew to {} bytes",
+            size_of::<crate::source_resolved::data::TypeParameter>()
+        );
     }
 }

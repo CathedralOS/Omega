@@ -4327,7 +4327,7 @@ fn spec_ruled_query_template_and_domain_cast_refusals_reject_as_violations() {
             name: "F".into(),
             symbol: fn_param_a,
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(fn_sig_u8.clone()),
+                contract: MachineParameterContract::Structural(Box::new(fn_sig_u8.clone())),
             },
             bounds: Default::default(),
         },
@@ -4335,7 +4335,7 @@ fn spec_ruled_query_template_and_domain_cast_refusals_reject_as_violations() {
             name: "H".into(),
             symbol: fn_param_u64,
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(fn_sig_u64),
+                contract: MachineParameterContract::Structural(Box::new(fn_sig_u64)),
             },
             bounds: Default::default(),
         },
@@ -4344,7 +4344,7 @@ fn spec_ruled_query_template_and_domain_cast_refusals_reject_as_violations() {
         name: "G".into(),
         symbol: fn_param_b,
         kind: TypeParameterKind::Machine {
-            contract: MachineParameterContract::Structural(fn_sig_u8),
+            contract: MachineParameterContract::Structural(Box::new(fn_sig_u8)),
         },
         bounds: Default::default(),
     }]);

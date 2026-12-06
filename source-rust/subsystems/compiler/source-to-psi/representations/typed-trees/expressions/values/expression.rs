@@ -897,5 +897,10 @@ mod layout_size_tests {
             "DataDefinition grew to {} bytes",
             size_of::<crate::source_state::data::DataDefinition>()
         );
+        assert!(
+            size_of::<crate::source_state::data::TypeParameter>() <= 128,
+            "TypeParameter grew to {} bytes",
+            size_of::<crate::source_state::data::TypeParameter>()
+        );
     }
 }

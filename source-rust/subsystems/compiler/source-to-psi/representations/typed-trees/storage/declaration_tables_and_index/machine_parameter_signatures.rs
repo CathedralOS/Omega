@@ -105,11 +105,11 @@ pub(crate) mod tests {
             name: Identifier::from(name),
             kind: blocking.map_or(TypeParameterKind::Type, |blocks| {
                 TypeParameterKind::Machine {
-                    contract: MachineParameterContract::Structural(StateSignature {
+                    contract: MachineParameterContract::Structural(Box::new(StateSignature {
                         symbol,
                         blocks,
                         ..StateSignature::default()
-                    }),
+                    })),
                 }
             }),
             ..TypeParameter::default()
