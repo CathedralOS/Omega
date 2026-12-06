@@ -65,27 +65,5 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-### 1. How should freestanding x86-64 kernels capture Ring-3 trap frames and switch contexts on interrupt or syscall entry?
-
-**Product requirement.** Cathedral's pure-Omega UEFI kernel now boots live under QEMU/OVMF with persistent strict W^X 4 KiB kernel page tables (`W^X active`), a 7-entry Ring-0/Ring-3 GDT (`0x2b`/`0x33`), checked `iretq`/`sysretq` privilege-exit primitives, and live `fxsave64`/`fxrstor64` round-trips (`FX ready`), and Cathedral's entire kernel core (scheduler, 93-opcode syscall dispatcher, IPC, notifications, and user-task memory regions) already compiles and passes tests in pure Omega. The sole remaining language and ABI gap preventing retirement of Cathedral's Rust kernel (`source-rs/kernel/arch/isa/x86_64/interrupts/entry.S`, 156 lines) is Ring-3-to-Ring-0 trap and syscall entry with context switching: capturing an interrupted task's full CPU state (15 GPRs, 512-byte FX state, vector, error code, `CR2`, and the 5-qword hardware `IRET` frame), switching from user `CR3` to kernel `CR3`, handing that mutable frame to the kernel scheduler, and resuming a different task's saved frame and `CR3` via `iretq`.
-
-**Contracts checked and found silent.**
-- [assembly.md — Privilege and trap-frame instructions](wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions) admits `mov cr3`, `iretq`, `sysret`/`sysretq`, and `fxsave64`/`fxrstor64` for privilege exits and state transitions, while stating that the kernel owns its trap-frame layout, `TSS.RSP0`, user-`CR3` trampoline mapping, and scheduler policy. It does not specify how an inbound hardware vector or `SYSCALL` enters checked Omega code with access to the interrupted registers or swaps stacks before `iretq`.
-- [interrupt_obligations.md](wiki/spec/build/interrupt_obligations.md) says freestanding kernels write Ring-3 and context-switch stubs using those checked instructions alongside pending acknowledgements, but defines only two entry dispositions: returning handlers that resume the exact interrupted activation, and non-returning `OpaqueFatal` handlers that never inspect or resume the CPU frame.
-- [hardware_materialization.md — Resolution and phases](wiki/spec/build/hardware_materialization.md#resolution-and-phases) forbids source-visible numeric code addresses (`Toolchain-known code identities never become source-visible numeric addresses`), so a kernel cannot populate Ring-3-callable IDT gates (`DPL = 3`, e.g. `int 0x80` / `int 0x81`) or `IA32_LSTAR` (`SYSCALL`) without a compiler-sealed symbolic entry-stub identity.
-- [static_interrupt.omg](source/library/core/static_interrupt.omg) and `source-rust/subsystems/compiler/psi-to-native/targets/runtime-abi/src/static_interrupts.rs` confirm the current implementation exposes only `InstalledInterruptProtocol::Acknowledgement` (zero-argument `X86StaticInterruptArrival::enter()` returning unconditionally to the interrupted context) and `InstalledInterruptProtocol::FatalContext` (non-returning `OpaqueFatal`).
-
-**Options.**
-
-1. **Extend `X86StaticInterruptScope` with a trap-frame / context-switch arrival protocol plus a sealed `IA32_LSTAR` entry symbol (Recommended).**
-   - Add a `StaticInterruptFrame::TrapSwitch` (or `TrapFrame`) arrival class admitting `DPL = 3` software-interrupt gates (`int 0x80` syscall, `int 0x81` yield), Ring-3 fault vectors (0..31 with `CR2`, vector, and error code), and preemptive IRQ vectors (carrying a linear `InterruptAcknowledgement in Pending` that must be settled before exit).
-   - The compiler-generated arrival stub saves the 15 GPRs and 512-byte FX state onto the kernel/IST stack, switches from user `CR3` to the installed kernel `CR3` when configured, invokes the checked Omega handler with `@mutable TrapFrame` (and any `Pending` acknowledgement), receives the target task's saved `@TrapFrame` and target `CR3`, and restores target `CR3`, FX state, 15 GPRs, and `iretq`.
-   - Expose a sealed symbolic entry-stub target accepted by `wrmsr` for `IA32_LSTAR` so `SYSCALL` reuses the same checked arrival contract without revealing numeric code addresses.
-   - *Tradeoffs:* Keeps register/FX saving, stack-pointer switching, and interrupt-acknowledgement linearity compiler-verified with no raw `mov rsp, rax` in user source, matching `hardware_materialization.md`. Fixes one canonical trap-frame record layout in `core` for x86-64.
-
-2. **Checked naked/bare entry stubs authored in kernel `asm` with sealed symbol materialization.**
-   - Allow a kernel package with `MachineControl + InterruptControl` to declare a bare entry stub whose sealed code identity can bind into `PrivateCallbackSlot` (with `DPL = 3` allowed by the OS table validator) or `IA32_LSTAR`, while the kernel writes the entire save/switch/restore prologue and epilogue (`push` GPRs, `fxsave64`, `mov cr3`, `mov rsp, target`, `fxrstor64`, `pop` GPRs, `iretq`) in checked `asm`.
-   - *Tradeoffs:* Avoids fixing any trap-frame struct in `core`, but requires extending the checked `asm` verifier to prove soundness across naked entry frames and arbitrary stack-pointer swaps (`mov rsp, target_frame`).
-
-**Recommendation.** Option 1. It preserves Omega's boundary model (the compiler checks mechanical register/FX/stack/acknowledgement framing while the kernel owns `CR3`, `TSS.RSP0`, IDT `DPL`/IST policy, and scheduling) and directly unblocks Cathedral's pure-Omega Ring-3 microkernel without weakening checked-assembly stack safety.
+None.
 

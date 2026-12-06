@@ -19,12 +19,20 @@ installation—calling policy or frame shape alone cannot establish it. Returnin
 interrupt entries keep their full save, restore, and acknowledgement
 obligations.
 
-Freestanding kernels that enter Ring 3 or switch between saved user/kernel trap
-frames and address spaces (`CR3`) write those stubs in checked x86-64 `asm`
-using [privilege and trap-frame instructions](../language/assembly.md#privilege-and-trap-frame-instructions)
-(`iretq`, `sysret`, `mov cr3`, `fxsave64`/`fxrstor64`), discharging each
-instruction's checked reach and operand obligations alongside any pending
-interrupt acknowledgement.
+Freestanding kernels that enter Ring 3, capture Ring-3 trap/fault/IRQ or
+`SYSCALL` frames, or switch between saved user/kernel contexts and address
+spaces (`CR3`) write those stubs as exact-control `asm machine` entries in
+checked x86/x86-64 `asm` using
+[privilege and trap-frame instructions](../language/assembly.md#privilege-and-trap-frame-instructions)
+(`iretq`, `sysret`, `mov cr3`, `mov reg, cr2`, `swapgs`, `wrmsr`,
+`fxsave64`/`fxrstor64`), discharging each instruction's checked reach, state,
+and innate linear obligations alongside any pending interrupt acknowledgement.
+Omega defines no compiler-hardcoded OS `TrapFrame`, `FXSAVE64`, or
+`CR3`-switch protocol in `core` or `X86StaticInterruptScope`, and IDT gate
+privilege level (including `DPL = 3` software-interrupt gates such as
+`int 0x80`) belongs to the OS's
+[interrupt-table validation](hardware_materialization.md#interrupt-table-validation)
+policy rather than being hardcoded to `DPL = 0` by the installer.
 
 ## Mask providers and initial authority
 

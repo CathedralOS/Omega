@@ -88,14 +88,19 @@ explicit boot-envelope assumptions, not proved absences.
 [Checked assembly](../language/assembly.md) owns source syntax, block assertions
 and clobbers, instruction requirements, regime changes, and control flow.
 
-Checked target `asm` admits x86-64 privilege-transition, address-space, and
-FPU-state instructions (`iretq`, `sysret`/`sysretq`, `mov cr3`, and
-`fxsave64`/`fxrstor64`) under explicit compiler-checked instruction obligations
-rather than hardcoding an OS trap-frame layout in the deriver (see
+Checked target `asm` admits x86/x86-64 machine-control, privilege-transition,
+address-space, and FPU-state instructions (`iretq`, `sysret`/`sysretq`,
+`mov cr3`, `mov reg, cr2`, `swapgs`, `wrmsr`, and `fxsave64`/`fxrstor64`) under
+explicit compiler-checked reach, state, and linear-obligation contracts rather
+than hardcoding an OS trap-frame layout in the deriver (see
 [privilege and trap-frame instructions](../language/assembly.md#privilege-and-trap-frame-instructions)).
-Provider-only checked `lidt` requires consumer CPU and table publication
-authority and accounts for its descriptor read, scratch clobber, state change,
-and reach. The compiler owns each instruction's architectural contract, not the
-OS's IDT, trap-frame, or scheduler lifecycle; the backend accounts for its
+Sealed entry-stub identities materialize into OS-validated tables (including
+`DPL = 3` IDT gates certified by the OS table validator) and into modeled MSR
+writes such as `wrmsr` for `IA32_LSTAR` without exposing numeric code
+addresses. Provider-only checked `lidt` requires consumer CPU and table
+publication authority and accounts for its descriptor read, scratch clobber,
+state change, and reach. The compiler owns each instruction's architectural and
+linear contract, not the OS's IDT, trap-frame, or scheduler lifecycle; the
+backend accounts for its
 [machine-state effects](machine_state_evidence.md) during realization. Prebuilt
 foreign code uses provider admission.
