@@ -320,19 +320,22 @@ impl Program<'_> {
 
     /// Reads a data requirement fact. A field membership contributes its
     /// domain's predicates, or `Truth` when the domain has neither predicates
-    /// nor nominal restrictions.
+    /// nor nominal restrictions; a named proposition expands in the data scope.
     pub(in crate::read) fn data_requirement(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
         fact: &ProofFact,
     ) -> Checked<Proposition> {
-        if let ProofFact::Membership(membership) = fact {
-            return Ok(self
+        match fact {
+            ProofFact::Membership(membership) => Ok(self
                 .runtime_membership_clause(id, scope, membership)?
-                .map_or(Proposition::Truth, |(clause, _)| clause));
+                .map_or(Proposition::Truth, |(clause, _)| clause)),
+            ProofFact::Proposition(application) => self
+                .named_proposition(id, scope, application)
+                .map(|(clause, _)| clause),
+            ProofFact::Expression(expression) => self.clause(id, scope, *expression),
         }
-        self.clause(id, scope, self.fact(id, fact)?)
     }
 
     /// Flattens a binary connective chain into its operands in source order.
