@@ -1679,3 +1679,223 @@ machine build_entry() -> u32 {{
         "violating `($h.arr)[1] > 0u32` must fail as unproved"
     );
 }
+
+#[test]
+fn coupled_multi_binder_finite_families_and_overlapping_clause_intersections() {
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram, TerminalScalarValue,
+    };
+
+    let judge_prepared_source =
+        |source: &str| -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
+            let typed = crate::preparation::prepare_typed_trees(
+                crate::tests::boundary_calls::typed(source),
+                &[],
+                &[],
+            )
+            .unwrap();
+            let entry = crate::tests::build_purpose::symbol(typed.trees(), "main");
+            let prepared = crate::lowering::prepare_compilation(
+                &typed,
+                crate::tests::build_purpose::roster(
+                    &[entry],
+                    &[None],
+                    source_provenance::DependencyScope::Product,
+                ),
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .expect("fixture must lower to Psi");
+            crate::judge_compilation(prepared.program)
+        };
+
+    let assert_all_accepted_and_runs_u32 = |source: &str, expected: u128| {
+        let verdicts = judge_prepared_source(source);
+        assert!(
+            !verdicts.is_empty()
+                && verdicts
+                    .iter()
+                    .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+            "all generic and closed forms must pass: {verdicts:?}"
+        );
+        let Ok(RouteVerdict::Accepted(accepted)) = &verdicts[0] else {
+            unreachable!();
+        };
+        let publication = accepted.publish_invocation().unwrap();
+        let program = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+        let mut instance = program.instantiate(Default::default()).unwrap();
+        let actual = instance
+            .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+            .unwrap();
+        assert!(
+            matches!(
+                actual,
+                TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                    TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(value),
+                        ..
+                    }
+                )) if value == expected
+            ),
+            "expected Terminal Psi unsigned result {expected}, got {actual:?}"
+        );
+    };
+
+    let assert_type_predicate_rejected = |source: &str, context: &str| {
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source_id = sources
+            .add_checked_instance(
+                "coupled/source.omg".into(),
+                source,
+                "coupled".into(),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(source)
+            .tokenize()
+            .unwrap();
+        let syntax =
+            crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
+        let resolved = crate::resolution::test_support::resolve_complete(
+            crate::resolution::ResolutionRequest {
+                syntax,
+                sources: Some(std::sync::Arc::new(sources)),
+                top_level_bindings: Vec::new(),
+                retained_base: None,
+            },
+        );
+        let Err(diagnostics) = resolved else {
+            panic!("{context}: expected type-predicate resolution failure");
+        };
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("requires type predicate does not hold")),
+            "{context}: expected type predicate mismatch diagnostic, got {diagnostics:?}"
+        );
+    };
+
+    // 1. Coupled two-binder finite family: `(A == u8 && B == u16) || (A == u16 && B == u32)`.
+    // Branching on `A == u8` knows `B == u16`, and the remaining branch knows `A == u16 && B == u32`.
+    let coupled = r#"
+machine widen_pair<A, B>(a: A, b: B) -> u32
+requires (A == u8 && B == u16) || (A == u16 && B == u32)
+ensures result >= 10u32 && result <= 100000u32
+{
+    transition {
+        A == u8 -> (a as u32) + (b as u32) + 10u32,
+        _ -> {
+            transition {
+                b <= 1000u32 -> (a as u32) + b + 10u32,
+                _ -> 10u32
+            }
+        }
+    }
+}
+machine main() -> u32 {
+    widen_pair::<u8, u16>(3u8, 4u16) + widen_pair::<u16, u32>(5u16, 6u32)
+}
+"#;
+    assert_all_accepted_and_runs_u32(coupled, 17 + 21);
+
+    // Negative twin 1a: mismatched pair `<u8, u32>` does not satisfy the coupled family.
+    let coupled_bad_call = coupled.replace(
+        "widen_pair::<u8, u16>(3u8, 4u16) + widen_pair::<u16, u32>(5u16, 6u32)",
+        "widen_pair::<u8, u32>(3u8, 4u32)",
+    );
+    assert_type_predicate_rejected(&coupled_bad_call, "mismatched coupled call `<u8, u32>`");
+
+    // Negative twin 1b: failing postcondition in just ONE branch of the coupled family
+    // must reject the generic template.
+    let coupled_bad_branch = coupled.replace("_ -> 10u32", "_ -> 5u32");
+    let verdicts = judge_prepared_source(&coupled_bad_branch);
+    assert!(
+        verdicts.iter().any(|v| matches!(
+            v,
+            Ok(RouteVerdict::Incomplete(_) | RouteVerdict::Rejected { .. })
+        )),
+        "violating ensures in one coupled branch must fail template checking: {verdicts:?}"
+    );
+
+    // 2. Intersecting overlapping finite-family clauses narrows without Cartesian blowup:
+    // `((u8, u16) | (u16, u32))` intersected with `(B == u16 | B == u64)` leaves only `(u8, u16)`.
+    let intersected = r#"
+machine narrow_pair<A, B>(a: A, b: B) -> u32
+requires (A == u8 && B == u16) || (A == u16 && B == u32)
+requires B == u16 || B == u64
+{
+    (a as u32) + (b as u32)
+}
+machine main() -> u32 {
+    narrow_pair::<u8, u16>(7u8, 9u16)
+}
+"#;
+    assert_all_accepted_and_runs_u32(intersected, 16);
+
+    // Negative twin 2: `(u16, u32)` satisfies the first clause but violates the second.
+    let intersected_bad = intersected.replace(
+        "narrow_pair::<u8, u16>(7u8, 9u16)",
+        "narrow_pair::<u16, u32>(7u16, 9u32)",
+    );
+    assert_type_predicate_rejected(&intersected_bad, "call outside intersected family");
+
+    // 3. Mixed coupled and partial disjunction: `(A == u8 && B == u16) || B == u32`.
+    // In the second alternative `A` remains rigid while `B` is fixed to `u32`.
+    let mixed = r#"
+machine pick_b<A, B>(a: A, b: B) -> u32
+requires (A == u8 && B == u16) || B == u32
+ensures result <= 100000u32
+{
+    transition {
+        B == u16 -> (a as u32) + (b as u32),
+        _ -> {
+            transition {
+                b <= 1000u32 -> b,
+                _ -> 0u32
+            }
+        }
+    }
+}
+machine main() -> u32 {
+    pick_b::<u8, u16>(2u8, 8u16) + pick_b::<bool, u32>(true, 30u32)
+}
+"#;
+    assert_all_accepted_and_runs_u32(mixed, 40);
+
+    let mixed_bad = mixed.replace(
+        "pick_b::<bool, u32>(true, 30u32)",
+        "pick_b::<bool, u16>(true, 30u16)",
+    );
+    assert_type_predicate_rejected(
+        &mixed_bad,
+        "`<bool, u16>` outside `(A == u8 && B == u16) || B == u32`",
+    );
+
+    // 4. Contradictory disjunct eliminated cleanly:
+    // `(A == u8 && A == u16) || (A == u16 && B == u32)` leaves `(u16, u32)`.
+    let dropped_contradiction = r#"
+machine only_second<A, B>(a: A, b: B) -> u32
+requires (A == u8 && A == u16) || (A == u16 && B == u32)
+{
+    transition {
+        b <= 1000u32 -> (a as u32) + b,
+        _ -> 0u32
+    }
+}
+machine main() -> u32 {
+    only_second::<u16, u32>(11u16, 12u32)
+}
+"#;
+    assert_all_accepted_and_runs_u32(dropped_contradiction, 23);
+
+    let dropped_bad = dropped_contradiction.replace(
+        "only_second::<u16, u32>(11u16, 12u32)",
+        "only_second::<u8, u32>(11u8, 12u32)",
+    );
+    assert_type_predicate_rejected(
+        &dropped_bad,
+        "`<u8, u32>` outside `(A == u8 && A == u16) || (A == u16 && B == u32)`",
+    );
+}

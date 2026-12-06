@@ -162,31 +162,6 @@ impl Program<'_> {
          -> Option<TypeReferenceHandle> {
             alternative_for_symbol(parameter.symbol, equation)
         };
-        let disjunct_alternative = |binder_symbol: SymbolHandle,
-                                    disjunct: ExpressionHandle|
-         -> Option<TypeReferenceHandle> {
-            if !disjunct.is_valid() {
-                return None;
-            }
-            let mut conjuncts = Vec::new();
-            self.connective_parts(disjunct, BinaryOperator::And, &mut conjuncts);
-            let mut chosen: Option<TypeReferenceHandle> = None;
-            for conjunct in conjuncts {
-                let Some(reference) = alternative_for_symbol(binder_symbol, conjunct) else {
-                    continue;
-                };
-                let identity = self.typed.normalized_type_identity(reference);
-                if let Some(existing) = chosen {
-                    if self.typed.normalized_type_identity(existing) != identity {
-                        return None;
-                    }
-                } else {
-                    chosen = Some(reference);
-                }
-            }
-            chosen
-        };
-        type FoundPartition = Option<(usize, Vec<Vec<Option<TypeReferenceHandle>>>)>;
         let declared_equation_binders: Vec<SymbolHandle> = self
             .typed
             .declared_type_equations
@@ -199,79 +174,154 @@ impl Program<'_> {
                     .flatten()
             })
             .collect();
-        let mut found: FoundPartition = None;
-        let mut fixed: Vec<(usize, TypeReferenceHandle)> = Vec::new();
-        let record_partition = |found: &mut FoundPartition,
-                                fixed: &mut Vec<(usize, TypeReferenceHandle)>,
-                                position: usize,
-                                listed: Vec<TypeReferenceHandle>|
-         -> Checked<()> {
-            let mut unique: Vec<TypeReferenceHandle> = Vec::new();
-            for reference in listed {
-                let identity = self.typed.normalized_type_identity(reference);
-                if !unique
-                    .iter()
-                    .any(|known| self.typed.normalized_type_identity(*known) == identity)
-                {
-                    unique.push(reference);
-                }
+        enum DisjunctTuple {
+            Unconstrained,
+            Contradictory,
+            Tuple(Vec<Option<TypeReferenceHandle>>),
+        }
+        let disjunct_tuple = |disjunct: ExpressionHandle,
+                              binders: &[(SymbolHandle, usize)],
+                              skip_declared_equations: bool,
+                              guarded_types: &mut Vec<(usize, TypeReferenceHandle)>|
+         -> DisjunctTuple {
+            if !disjunct.is_valid() {
+                return DisjunctTuple::Unconstrained;
             }
-            // A singleton equality (`T == X`) fixes one binder without creating a
-            // Cartesian product alongside another binder's finite family.
-            if let [only] = unique.as_slice() {
-                let identity = self.typed.normalized_type_identity(*only);
-                if let Some((_, existing)) = fixed.iter().find(|(pos, _)| *pos == position) {
-                    if self.typed.normalized_type_identity(*existing) == identity {
-                        return Ok(());
+            let mut conjuncts = Vec::new();
+            self.connective_parts(disjunct, BinaryOperator::And, &mut conjuncts);
+            let mut row = vec![None; parameters.len()];
+            let mut fixed_any = false;
+            for conjunct in conjuncts {
+                for &(binder_symbol, position) in binders {
+                    // A structural definition in `declared_type_equations` (such
+                    // as `Kind == FixedVec<Element, N>`) is already bound in
+                    // every check form by `assume_type_equations`; do not let it
+                    // compete with another binder's finite family partition.
+                    if skip_declared_equations
+                        && declared_equation_binders.contains(&parameters[position].symbol)
+                    {
+                        continue;
                     }
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Machine("finite family listed by two clauses"),
-                    ));
+                    let Some(reference) = alternative_for_symbol(binder_symbol, conjunct) else {
+                        continue;
+                    };
+                    guarded_types.push((position, reference));
+                    let identity = self.typed.normalized_type_identity(reference);
+                    if let Some(existing) = row[position] {
+                        if self.typed.normalized_type_identity(existing) != identity {
+                            return DisjunctTuple::Contradictory;
+                        }
+                    } else {
+                        row[position] = Some(reference);
+                        fixed_any = true;
+                    }
+                    break;
                 }
-                fixed.push((position, *only));
-                return Ok(());
             }
-            let alternatives: Vec<Vec<Option<TypeReferenceHandle>>> = unique
-                .into_iter()
-                .map(|reference| {
-                    let mut arguments = vec![None; parameters.len()];
-                    arguments[position] = Some(reference);
-                    arguments
+            if fixed_any {
+                DisjunctTuple::Tuple(row)
+            } else {
+                DisjunctTuple::Unconstrained
+            }
+        };
+        let same_row =
+            |left: &[Option<TypeReferenceHandle>], right: &[Option<TypeReferenceHandle>]| -> bool {
+                left.iter().zip(right.iter()).all(|(a, b)| match (a, b) {
+                    (Some(a), Some(b)) => {
+                        self.typed.normalized_type_identity(*a)
+                            == self.typed.normalized_type_identity(*b)
+                    }
+                    (None, None) => true,
+                    _ => false,
                 })
-                .collect();
-            if let Some((existing_position, existing)) = found {
-                if *existing_position == position {
-                    let intersected: Vec<_> = existing
-                        .iter()
-                        .filter(|left| {
-                            left[position].is_some_and(|left_ref| {
-                                let left_id = self.typed.normalized_type_identity(left_ref);
-                                alternatives.iter().any(|right| {
-                                    right[position].is_some_and(|right_ref| {
-                                        self.typed.normalized_type_identity(right_ref) == left_id
-                                    })
-                                })
-                            })
-                        })
-                        .cloned()
-                        .collect();
-                    if !intersected.is_empty() {
-                        *existing = intersected;
-                        return Ok(());
+            };
+        let merge_rows = |left: &[Option<TypeReferenceHandle>],
+                          right: &[Option<TypeReferenceHandle>]|
+         -> Option<Vec<Option<TypeReferenceHandle>>> {
+            let mut combined = Vec::with_capacity(left.len());
+            for (a, b) in left.iter().zip(right.iter()) {
+                match (*a, *b) {
+                    (Some(a), Some(b)) => {
+                        if self.typed.normalized_type_identity(a)
+                            != self.typed.normalized_type_identity(b)
+                        {
+                            return None;
+                        }
+                        combined.push(Some(a));
                     }
+                    (Some(a), None) => combined.push(Some(a)),
+                    (None, Some(b)) => combined.push(Some(b)),
+                    (None, None) => combined.push(None),
                 }
+            }
+            Some(combined)
+        };
+        type FoundPartition = Option<Vec<Vec<Option<TypeReferenceHandle>>>>;
+        let mut found: FoundPartition = None;
+        let record_partition = |found: &mut FoundPartition,
+                                listed: Vec<Vec<Option<TypeReferenceHandle>>>|
+         -> Checked<()> {
+            let mut unique: Vec<Vec<Option<TypeReferenceHandle>>> = Vec::new();
+            for row in listed {
+                if !unique.iter().any(|known| same_row(known, &row)) {
+                    unique.push(row);
+                }
+            }
+            if unique.is_empty() {
                 return Err(refuse_at(
                     id,
                     Unserved::Machine("finite family listed by two clauses"),
                 ));
             }
-            *found = Some((position, alternatives));
+            if let Some(existing) = found {
+                // Allow joining a singleton equality (`len == 1`) with any
+                // family, or intersecting two multi-way clauses that constrain
+                // overlapping binders without expanding into a Cartesian product.
+                let multi_way_join = existing.len() > 1 && unique.len() > 1;
+                if multi_way_join {
+                    let shares_binder = (0..parameters.len()).any(|pos| {
+                        existing.iter().any(|row| row[pos].is_some())
+                            && unique.iter().any(|row| row[pos].is_some())
+                    });
+                    if !shares_binder {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Machine("finite family listed by two clauses"),
+                        ));
+                    }
+                }
+                let max_allowed = existing.len().max(unique.len());
+                let mut merged: Vec<Vec<Option<TypeReferenceHandle>>> = Vec::new();
+                for left in existing.iter() {
+                    for right in &unique {
+                        let Some(combined) = merge_rows(left, right) else {
+                            continue;
+                        };
+                        if !merged.iter().any(|known| same_row(known, &combined)) {
+                            if multi_way_join && merged.len() >= max_allowed {
+                                return Err(refuse_at(
+                                    id,
+                                    Unserved::Machine("finite family listed by two clauses"),
+                                ));
+                            }
+                            merged.push(combined);
+                        }
+                    }
+                }
+                if merged.is_empty() {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Machine("finite family listed by two clauses"),
+                    ));
+                }
+                *existing = merged;
+                return Ok(());
+            }
+            *found = Some(unique);
             Ok(())
         };
         let mut guarded_types = Vec::new();
         let mut scan_clause_expression = |found: &mut FoundPartition,
-                                          fixed: &mut Vec<(usize, TypeReferenceHandle)>,
                                           expression: ExpressionHandle,
                                           binders: &[(SymbolHandle, usize)]|
          -> Checked<()> {
@@ -283,25 +333,18 @@ impl Program<'_> {
             for expression in conjuncts {
                 let mut disjuncts = Vec::new();
                 self.connective_parts(expression, BinaryOperator::Or, &mut disjuncts);
-                for &(binder, position) in binders {
-                    // A structural definition in `declared_type_equations` (such
-                    // as `Kind == FixedVec<Element, N>`) is already bound in
-                    // every check form by `assume_type_equations`; do not let it
-                    // compete with another binder's finite family partition.
-                    if disjuncts.len() == 1 && declared_equation_binders.contains(&binder) {
-                        continue;
+                let skip_declared = disjuncts.len() == 1;
+                let mut rows = Vec::new();
+                let mut saw_unconstrained = false;
+                for &disjunct in &disjuncts {
+                    match disjunct_tuple(disjunct, binders, skip_declared, &mut guarded_types) {
+                        DisjunctTuple::Tuple(row) => rows.push(row),
+                        DisjunctTuple::Contradictory => {}
+                        DisjunctTuple::Unconstrained => saw_unconstrained = true,
                     }
-                    let listed: Vec<_> = disjuncts
-                        .iter()
-                        .filter_map(|&disjunct| disjunct_alternative(binder, disjunct))
-                        .collect();
-                    if listed.len() == disjuncts.len() {
-                        record_partition(found, fixed, position, listed)?;
-                        break;
-                    }
-                    // An unguarded disjunct leaves other types possible. Keep the
-                    // known cases for the open partition, including its remainder.
-                    guarded_types.extend(listed.into_iter().map(|reference| (position, reference)));
+                }
+                if !saw_unconstrained && !rows.is_empty() {
+                    record_partition(found, rows)?;
                 }
             }
             Ok(())
@@ -331,7 +374,7 @@ impl Program<'_> {
                 "fact span",
             )? {
                 let expression = self.fact(id, fact)?;
-                scan_clause_expression(&mut found, &mut fixed, expression, &own_binders)?;
+                scan_clause_expression(&mut found, expression, &own_binders)?;
             }
         }
         // Entry-established parameters (`owned`, `@`, `@mutable`; never
@@ -389,12 +432,7 @@ impl Program<'_> {
                         };
                         for fact in self.typed.proof_facts.span_or_empty(definition.facts) {
                             if let ProofFact::Expression(expression) = fact {
-                                scan_clause_expression(
-                                    &mut found,
-                                    &mut fixed,
-                                    *expression,
-                                    &own_binders,
-                                )?;
+                                scan_clause_expression(&mut found, *expression, &own_binders)?;
                             }
                         }
                     }
@@ -438,41 +476,14 @@ impl Program<'_> {
                     if !data_binders.is_empty() {
                         for fact in self.typed.proof_facts.span_or_empty(data.requires_facts) {
                             if let ProofFact::Expression(expression) = fact {
-                                scan_clause_expression(
-                                    &mut found,
-                                    &mut fixed,
-                                    *expression,
-                                    &data_binders,
-                                )?;
+                                scan_clause_expression(&mut found, *expression, &data_binders)?;
                             }
                         }
                     }
                 }
             }
         }
-        if let Some((partition_pos, mut alternatives)) = found {
-            for &(fixed_pos, fixed_ref) in &fixed {
-                if fixed_pos == partition_pos {
-                    let fixed_id = self.typed.normalized_type_identity(fixed_ref);
-                    alternatives.retain(|arguments| {
-                        arguments[partition_pos].is_some_and(|candidate| {
-                            self.typed.normalized_type_identity(candidate) == fixed_id
-                        })
-                    });
-                    if alternatives.is_empty() {
-                        let mut single = vec![None; parameters.len()];
-                        single[fixed_pos] = Some(fixed_ref);
-                        alternatives.push(single);
-                    }
-                }
-            }
-            for &(fixed_pos, fixed_ref) in &fixed {
-                if fixed_pos != partition_pos {
-                    for arguments in &mut alternatives {
-                        arguments[fixed_pos] = Some(fixed_ref);
-                    }
-                }
-            }
+        if let Some(alternatives) = found {
             return Ok(alternatives
                 .into_iter()
                 .map(|arguments| crate::read::TypeAlternative {
@@ -486,16 +497,6 @@ impl Program<'_> {
                     remainder: None,
                 })
                 .collect());
-        }
-        if !fixed.is_empty() {
-            let mut arguments = vec![crate::read::AlternativeArgument::Rigid; parameters.len()];
-            for (fixed_pos, fixed_ref) in fixed {
-                arguments[fixed_pos] = crate::read::AlternativeArgument::Written(fixed_ref);
-            }
-            return Ok(vec![crate::read::TypeAlternative {
-                arguments,
-                remainder: None,
-            }]);
         }
         {
             // Follow exact plain type forwarding as well as local guards.
