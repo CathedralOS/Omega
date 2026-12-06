@@ -170,7 +170,7 @@ blocks? terminates? reaches |authority|::DirectoryEnumeration + |authority|::Fil
     }
     machine refill(directory: @mutable |filesystem|::ReadDir) -> |filesystem|::DirEntryResult blocks? terminates? {
         mutable page: |win_fs|::WindowsDirectoryPage;
-        let read: |win_fs|::WindowsDirectoryPageResult = blocks? |win_fs|::WindowsFilesystemHost::directory_page(directory.cursor.handle as - |filesystem|::DirectoryDescriptor, @mutable page);
+        let read: |win_fs|::WindowsDirectoryPageResult = blocks? |win_fs|::WindowsFilesystemHost::directory_page(directory.cursor.handle.bits, @mutable page);
         transition read {
             |win_fs|::WindowsDirectoryPageResult::Error { code } -> (|filesystem|::DirEntryResult::Error { kind: |errors|::windows_filesystem_error(code) }),
             |win_fs|::WindowsDirectoryPageResult::End -> end(directory),

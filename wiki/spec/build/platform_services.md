@@ -189,8 +189,8 @@ native records or invalid UTF-16 fail instead of returning a partial name.
 `Filesystem::open_dir` returns either an error or a linear `ReadDir` owning
 a fresh cursor for that directory. Only the selected opener may establish
 that owner. Clients may move it, lend it to `read_dir_next`, and pass it to
-`close_dir`, which consumes it. The portable descriptor carries its issuance qualification so a raw integer
-cannot be installed as an open directory.
+`close_dir`, which consumes it. The underlying handle is affine. Its native
+descriptor stays fixed until close.
 Advancing it consumes entries from the same open directory, including any
 unconsumed records from the last host read. Two opens on the same path have
 independent positions. End of directory and host failure are distinct results.

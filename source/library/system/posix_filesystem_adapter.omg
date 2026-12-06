@@ -289,7 +289,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         transition directory.cursor.finished { true -> (|filesystem|::DirEntryResult::End), _ -> advance(directory) }
         machine advance(directory: @mutable |filesystem|::ReadDir) -> |filesystem|::DirEntryResult terminates? {
             mutable context: PosixFilesystem;
-            let descriptor: i32 = posix_filesystem_descriptor(|filesystem|::File { handle: directory.cursor.handle as - |filesystem|::DirectoryDescriptor });
+            let descriptor: i32 = posix_filesystem_descriptor(|filesystem|::File { handle: directory.cursor.handle.bits });
             context.record_offset = directory.cursor.offset;
             context.batch_length = directory.cursor.length;
             context.rd_position = directory.cursor.position;
@@ -312,7 +312,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     machine close_dir(directory: |filesystem|::ReadDir) -> |filesystem|::UnitResult {
         mutable context: PosixFilesystem;
         let |filesystem|::ReadDir { cursor } = move directory;
-        let descriptor: i32 = posix_filesystem_descriptor(|filesystem|::File { handle: cursor.handle as - |filesystem|::DirectoryDescriptor });
+        let descriptor: i32 = posix_filesystem_descriptor(|filesystem|::File { handle: cursor.handle.bits });
         let closed: i32 = |raw|::PosixFilesystemHost::close(descriptor);
         transition closed == 0 { true -> |filesystem|::UnitResult::Ok, false -> failed(@mutable context, closed) }
         machine failed(context: @mutable PosixFilesystem, result: i32) -> |filesystem|::UnitResult {

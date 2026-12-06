@@ -1,4 +1,5 @@
 use filesystem_host.omg as paths;
+use {omega}/language/core/access/access.omg;
 use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 use {omega}/language/core/filesystem_authority.omg as authority;
@@ -78,7 +79,7 @@ public data DirEntry [copy] {
 // The target keeps both its open handle and unconsumed native records here.
 // Each successful open returns an independent owner. Closing consumes it.
 public data DirectoryCursor {
-    handle: u64 in DirectoryDescriptor;
+    handle: DirectoryHandle in DirectoryHandle::Open;
     records: [u8; 1024];
     offset: u64;
     length: u64;
@@ -86,18 +87,27 @@ public data DirectoryCursor {
     finished: bool;
 }
 
-// Both the backing and its encoded descriptor are issued. Guessing a handle
-// or reconstructing its fields does not create a directory stream.
-public domain u64::DirectoryDescriptor access |layout|::IssuedByAny<2, [
-    |reflect|::callable(Filesystem::open_dir), |reflect|::callable(directory_descriptor)
-]>;
+// An issued handle is affine. A caller cannot copy it to a second stream or
+// replace its underlying descriptor while preserving its qualification.
+public data DirectoryHandle { bits: u64; }
+public domain DirectoryHandle::Open access DirectoryHandleIssuance;
+
+DirectoryHandleIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only { routes: [|reflect|::callable(directory_descriptor)] }
+        );
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
 public domain DirectoryCursor::Open access |layout|::IssuedBy<|reflect|::callable(Filesystem::open_dir)>;
 public data ReadDir [linear] {
     cursor: DirectoryCursor in DirectoryCursor::Open;
 }
 
-machine directory_descriptor(value: u64) -> u64 in DirectoryDescriptor {
-    value as +DirectoryDescriptor
+machine directory_descriptor(value: u64) -> DirectoryHandle in DirectoryHandle::Open {
+    DirectoryHandle { bits: value } as +DirectoryHandle::Open
 }
 
 public data OpenDirResult {
