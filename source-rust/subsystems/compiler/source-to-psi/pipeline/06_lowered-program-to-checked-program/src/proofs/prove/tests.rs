@@ -4605,3 +4605,74 @@ fn vacuous_implication_premises_refute_in_place_without_exhausting_steps() {
     let mut prover = Prover::new(&context, &negative, &[], &values, &mut activity);
     assert!(prover.prove(&goal).is_err());
 }
+
+/// Unit-propagatable disjunctions (including an unsigned `stride < 0 || 0 < stride`
+/// disequality connected through an equality) collapse linearly before the prover
+/// branches on undecided disjunctions that appear earlier in `facts`.
+#[test]
+fn unit_disjunctions_propagate_before_exponential_branching() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    // 0: stride, 1: storage_len, 2: merged_base, 3: expected_base, 4..16: distractors
+    let total = 16u32;
+    let values = IdTable::from_rows((0..total).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let term =
+        |index: u32| ScalarTerm::value(ValueId::new(u64::from(index) + 1).unwrap(), scalar_type);
+    let lit =
+        |value: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(value))).unwrap();
+
+    let stride = term(0);
+    let storage_len = term(1);
+    let merged_base = term(2);
+    let expected_base = term(3);
+
+    let mut assumptions = Vec::new();
+    // Twelve undecided branching disjunctions sharing `merged_base` appear first.
+    // Splitting them before unit-propagating `stride` and `storage_len` would
+    // hit the case-combination / step budget.
+    for i in 4..total {
+        assumptions.push(Proposition::Disjunction(vec![
+            Proposition::Equal(term(i), lit(0)),
+            Proposition::Equal(merged_base.clone(), term(i)),
+        ]));
+    }
+    // Unsigned `stride != 0` as `stride < 0 || 0 < stride`, tied to `storage_len`.
+    assumptions.push(Proposition::LessOrEqual(lit(0), stride.clone()));
+    assumptions.push(Proposition::Equal(storage_len.clone(), stride.clone()));
+    assumptions.push(Proposition::Disjunction(vec![
+        Proposition::LessThan(stride.clone(), lit(0)),
+        Proposition::LessThan(lit(0), stride.clone()),
+    ]));
+    assumptions.push(Proposition::Disjunction(vec![
+        Proposition::Equal(storage_len.clone(), lit(0)),
+        Proposition::Equal(merged_base.clone(), expected_base.clone()),
+    ]));
+
+    let goal = Proposition::Equal(merged_base.clone(), expected_base.clone());
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover.prove(&goal).unwrap();
+    assert!(!prover.steps_exhausted());
+    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+
+    // Negative twin: without `stride != 0`, `storage_len == 0` stays possible
+    // and `merged_base == expected_base` must not be proved.
+    let mut negative = assumptions;
+    negative.remove(negative.len() - 2);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &negative, &[], &values, &mut activity);
+    assert!(prover.prove(&goal).is_err());
+}

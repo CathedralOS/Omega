@@ -483,6 +483,13 @@ impl<'a> Prover<'a> {
     }
 
     /// The disjunctive fact `split` cuts for `goal`, if any.
+    ///
+    /// Preferring unit-propagatable disjunctions (where at most one arm survives
+    /// in-place refutation) before branching cuts avoids exponential 2^k
+    /// case-split blowups when several guarded contract disjunctions are in
+    /// scope (such as `Vec::pop` combining `split` and `merge_vacant_extents`),
+    /// because every decided disjunction collapses linearly before any real
+    /// branch clones `self.facts`.
     pub(in crate::proofs::prove) fn split_candidate(
         &mut self,
         goal: &Proposition,
@@ -495,10 +502,15 @@ impl<'a> Prover<'a> {
             let closure = self.definition_closure(direct.clone());
             (direct, closure)
         });
+        let mut direct_branch = None;
         let mut through_definitions = None;
         let mut through_cut = None;
         let mut cut_subjects = None;
+        let mut unrelated_refutable = Vec::new();
         for index in 0..self.facts.len() {
+            if self.steps_exhausted {
+                break;
+            }
             let fact = &self.facts[index];
             let Proposition::Disjunction(parts) = fact.proposition() else {
                 continue;
@@ -540,36 +552,107 @@ impl<'a> Prover<'a> {
                     continue;
                 }
             }
-            let Some((direct, closure)) = &subjects else {
-                return Some(index);
+            let relevance = match &subjects {
+                None => Some(0u8),
+                Some((direct, closure)) => {
+                    let atoms = proposition_subjects(fact.proposition());
+                    if atoms.iter().any(|subject| direct.contains(subject)) {
+                        Some(0)
+                    } else {
+                        let related = self.definition_closure(atoms);
+                        if related.iter().any(|subject| closure.contains(subject)) {
+                            Some(1)
+                        } else if !self.active_cuts.is_empty() {
+                            // A selected alternative can be impossible because of
+                            // another value in the enclosing disjunction. A split on
+                            // that value can refute this branch without naming the goal.
+                            let enclosing = cut_subjects.get_or_insert_with(|| {
+                                self.definition_closure(
+                                    self.active_cuts
+                                        .iter()
+                                        .flat_map(|cut| proposition_subjects(&cut.proposition))
+                                        .collect(),
+                                )
+                            });
+                            if related.iter().any(|subject| enclosing.contains(subject)) {
+                                Some(2)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                }
             };
-            let atoms = proposition_subjects(fact.proposition());
-            if atoms.iter().any(|subject| direct.contains(subject)) {
-                return Some(index);
+            let Some(relevance) = relevance else {
+                // A non-local disjunction (such as `stride < 0 || 0 < stride`
+                // from `stride != 0` on an unsigned value) may connect to the
+                // goal through call-contract equalities rather than `definitions`.
+                // Remember it so we can unit-propagate it before branching.
+                if parts.len() >= 2 && parts.iter().any(can_refute_assumption) {
+                    unrelated_refutable.push(index);
+                }
+                continue;
+            };
+            if parts.len() >= 2 && parts.iter().any(can_refute_assumption) {
+                let parts = parts.clone();
+                if self.is_unit_disjunction(&parts) {
+                    return Some(index);
+                }
             }
-            if through_definitions.is_none() {
-                let related = self.definition_closure(atoms);
-                if related.iter().any(|subject| closure.contains(subject)) {
-                    through_definitions = Some(index);
-                } else if through_cut.is_none() && !self.active_cuts.is_empty() {
-                    // A selected alternative can be impossible because of
-                    // another value in the enclosing disjunction. A split on
-                    // that value can refute this branch without naming the goal.
-                    let enclosing = cut_subjects.get_or_insert_with(|| {
-                        self.definition_closure(
-                            self.active_cuts
-                                .iter()
-                                .flat_map(|cut| proposition_subjects(&cut.proposition))
-                                .collect(),
-                        )
-                    });
-                    if related.iter().any(|subject| enclosing.contains(subject)) {
+            match relevance {
+                0 => {
+                    if direct_branch.is_none() {
+                        direct_branch = Some(index);
+                    }
+                }
+                1 => {
+                    if through_definitions.is_none() {
+                        through_definitions = Some(index);
+                    }
+                }
+                _ => {
+                    if through_cut.is_none() {
                         through_cut = Some(index);
                     }
                 }
             }
         }
-        through_definitions.or(through_cut)
+        for index in unrelated_refutable {
+            if self.steps_exhausted {
+                break;
+            }
+            let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
+                continue;
+            };
+            let parts = parts.clone();
+            if self.is_unit_disjunction(&parts) {
+                return Some(index);
+            }
+        }
+        direct_branch.or(through_definitions).or(through_cut)
+    }
+
+    fn is_unit_disjunction(&mut self, parts: &[Proposition]) -> bool {
+        let mut surviving = 0usize;
+        for part in parts {
+            if self.steps_exhausted {
+                return false;
+            }
+            if can_refute_assumption(part)
+                && self
+                    .refute_branch_assumption(part, &Proposition::Falsehood)
+                    .is_some()
+            {
+                continue;
+            }
+            surviving += 1;
+            if surviving > 1 {
+                return false;
+            }
+        }
+        true
     }
 
     /// `subjects` and, transitively, the subjects of each value's exact
@@ -871,6 +954,9 @@ impl<'a> Prover<'a> {
         {
             return self.refute(premise, |_, _| Some(assumption.clone()), goal);
         }
+        if is_branch_fact(premise) {
+            return self.refute_guard(premise, |_, _| Some(assumption.clone()), goal);
+        }
         if let Proposition::Equal(left, right) = premise {
             if left.integer_value().is_some() && right.integer_value().is_some() {
                 let negation = self.closed(Proposition::Implication {
@@ -938,7 +1024,9 @@ impl<'a> Prover<'a> {
 fn can_refute_assumption(premise: &Proposition) -> bool {
     match premise {
         Proposition::Equal(left, right) => {
-            left.integer_value().is_some() || right.integer_value().is_some()
+            left.integer_value().is_some()
+                || right.integer_value().is_some()
+                || is_branch_fact(premise)
         }
         Proposition::Conjunction(parts) => parts.iter().any(can_refute_assumption),
         _ => {
