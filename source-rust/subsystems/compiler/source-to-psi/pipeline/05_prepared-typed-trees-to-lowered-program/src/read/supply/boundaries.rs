@@ -6,6 +6,7 @@ use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
 
+use crate::publication::identity as foreign;
 use crate::read::Program;
 use crate::{Signature, declare::boundaries::BoundarySource};
 
@@ -136,7 +137,7 @@ impl Program<'_> {
                 .typed
                 .closed_requirement_application(target)
                 .map(|closed| (closed.template, closed.application));
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 format!(
                     "boundary call has an unspent or mismatched static application; \
@@ -218,7 +219,7 @@ impl Program<'_> {
         let declaring_scope = slot_scope
             .declaring_scope(typed, declaring_owner.symbol)
             .ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "boundary slot does not inherit the called requirement's declaring trait",
                 )
@@ -226,7 +227,7 @@ impl Program<'_> {
         if typed.closed_requirement_application(target).is_some()
             && !typed.requirement_application_matches_scope(target, &declaring_scope)
         {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "boundary slot call selects another inherited parent application",
             ));
@@ -248,7 +249,7 @@ impl Program<'_> {
             declared,
             callable,
         )
-        .map_err(|reason| crate::read::unavailable(context, reason))?;
+        .map_err(|reason| foreign(context, reason))?;
         let completion = crate::source_state::boundary_completions::boundary_requirement_completion(
             self.typed, target,
         );
@@ -321,19 +322,14 @@ impl Program<'_> {
         {
             let (_, declared) = typed
                 .bodyless_machine_signature(target)
-                .map_err(|reason| crate::read::unavailable(context, reason))?
-                .ok_or_else(|| {
-                    crate::read::unavailable(
-                        context,
-                        "compiler operation lost its core declaration",
-                    )
-                })?;
+                .map_err(|reason| foreign(context, reason))?
+                .ok_or_else(|| foreign(context, "compiler operation lost its core declaration"))?;
             let (signature, names) = self.boundary_signature(context, &declared)?;
             let envelope = self.signature_envelope(context, &declared)?;
             let binders = self.application_binders_for(context, target)?;
             self.closed_argument_requirements(context, target)?;
             let declaration = crate::declare::intrinsic_boundary_source(typed, target, &binders)
-                .map_err(|reason| crate::read::unavailable(context, reason))?;
+                .map_err(|reason| foreign(context, reason))?;
             let id = self.boundaries.rows.push(BoundarySource {
                 source: target,
                 kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
@@ -358,13 +354,13 @@ impl Program<'_> {
         {
             let signature = self.numeric_primitive_signature(context, target)?;
             let declaration = crate::declare::intrinsic_boundary_source(typed, target, &[])
-                .map_err(|reason| crate::read::unavailable(context, reason))?;
+                .map_err(|reason| foreign(context, reason))?;
             let intrinsic =
                 crate::source_state::declarations::intrinsic_requirements::IntrinsicRequirement::by_symbol(
                     typed, target,
                 )
                 .ok_or_else(|| {
-                    crate::read::unavailable(context, "numeric primitive lost its source declaration")
+                    foreign(context, "numeric primitive lost its source declaration")
                 })?;
             let kind = match intrinsic.kind {
                 crate::source_state::declarations::intrinsic_requirements::IntrinsicRequirementKind::Operator => semantic_vocabulary::BoundaryRequirementKind::Operator,
@@ -399,12 +395,9 @@ impl Program<'_> {
             let machine = self.required_machine(context, target, "hosted primitive")?;
             let (_, declared) = typed
                 .bodyless_declaration(target)
-                .map_err(|reason| crate::read::unavailable(context, reason))?
+                .map_err(|reason| foreign(context, reason))?
                 .ok_or_else(|| {
-                    crate::read::unavailable(
-                        context,
-                        "hosted primitive lost its bodyless declaration",
-                    )
+                    foreign(context, "hosted primitive lost its bodyless declaration")
                 })?;
             let mut requirements =
                 typed
@@ -417,24 +410,19 @@ impl Program<'_> {
                     });
             let requirement = requirements
                 .next()
-                .ok_or_else(|| {
-                    crate::read::unavailable(context, "hosted primitive has no exact requirement")
-                })?
+                .ok_or_else(|| foreign(context, "hosted primitive has no exact requirement"))?
                 .symbol();
             if requirements.next().is_some() || typed.trait_machine_signature(requirement).is_none_or(|(owner, required)| typed.symbols.sealed_member_intrinsic(owner.symbol, required.name.as_str()) != Some(language_core::sealed_intrinsics::SealedIntrinsic::HostedRequirement(operation))) {
-                return Err(crate::read::unavailable(context, "hosted primitive has no unique canonical requirement"));
+                return Err(foreign(context, "hosted primitive has no unique canonical requirement"));
             }
             let (canonical, signature) = self
                 .read_boundary_declaration(context, requirement)?
                 .ok_or_else(|| {
-                    crate::read::unavailable(
-                        context,
-                        "hosted primitive requirement has no declaration",
-                    )
+                    foreign(context, "hosted primitive requirement has no declaration")
                 })?;
             let (actual, _) = self.declared_requirement_signature(context, &declared, &[])?;
             if actual != signature {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "hosted primitive contract differs from its canonical requirement",
                 ));
@@ -442,19 +430,14 @@ impl Program<'_> {
             let mut source = self
                 .boundaries
                 .row(canonical)
-                .ok_or_else(|| {
-                    crate::read::unavailable(
-                        context,
-                        "hosted primitive requirement lost its boundary",
-                    )
-                })?
+                .ok_or_else(|| foreign(context, "hosted primitive requirement lost its boundary"))?
                 .clone();
             source.source = target;
             source.owner = target;
             source.kind = semantic_vocabulary::BoundaryRequirementKind::Machine;
             source.owning_service = None;
             source.declaration = crate::declare::intrinsic_boundary_source(typed, target, &[])
-                .map_err(|reason| crate::read::unavailable(context, reason))?;
+                .map_err(|reason| foreign(context, reason))?;
             self.admitted_declarations.include(target);
             let id = self.boundaries.rows.push(source);
             return Ok(Some((id, signature)));
@@ -483,7 +466,7 @@ impl Program<'_> {
             let (signature, names) = self.boundary_signature(context, &declared)?;
             let envelope = self.signature_envelope(context, &declared)?;
             let declaration = crate::declare::boundary_operator_source(typed, operator)
-                .map_err(|reason| crate::read::unavailable(context, reason))?;
+                .map_err(|reason| foreign(context, reason))?;
             self.admitted_declarations.include(target);
             let id = self.boundaries.rows.push(BoundarySource {
                 source: target,
@@ -508,16 +491,16 @@ impl Program<'_> {
                 )
         }) {
             let Some([state]) = typed.machine_states(machine).as_array() else {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "standalone boundary requirement has no exact entry",
                 ));
             };
             let (_, declared) = typed
                 .bodyless_machine_signature(target)
-                .map_err(|reason| crate::read::unavailable(context, reason))?
+                .map_err(|reason| foreign(context, reason))?
                 .ok_or_else(|| {
-                    crate::read::unavailable(
+                    foreign(
                         context,
                         "standalone boundary requirement lost its signature",
                     )
@@ -528,7 +511,7 @@ impl Program<'_> {
             let callable = typed
                 .machine_callable_identity_text(machine)
                 .ok_or_else(|| {
-                    crate::read::unavailable(
+                    foreign(
                         context,
                         "standalone boundary requirement has no callable identity",
                     )
@@ -541,7 +524,7 @@ impl Program<'_> {
                 &declared,
                 callable,
             )
-            .map_err(|reason| crate::read::unavailable(context, reason))?;
+            .map_err(|reason| foreign(context, reason))?;
             let completion =
                 crate::source_state::boundary_completions::boundary_requirement_completion(
                     typed, target,
@@ -576,9 +559,10 @@ impl Program<'_> {
             ));
         }
         let owning_service = if let Some(closed) = typed.closed_requirement_application(target) {
-            let scope = closed.trait_scope.scope(typed).ok_or_else(|| {
-                crate::read::unavailable(context, "boundary requirement lost its applied service")
-            })?;
+            let scope = closed
+                .trait_scope
+                .scope(typed)
+                .ok_or_else(|| foreign(context, "boundary requirement lost its applied service"))?;
             self.service(context, scope)?
         } else {
             self.declared_service(context, owner)?
@@ -594,7 +578,7 @@ impl Program<'_> {
             self.typed
                 .trait_requirement_callable_identity_text(owner, declared),
         )
-        .map_err(|reason| crate::read::unavailable(context, reason))?;
+        .map_err(|reason| foreign(context, reason))?;
         let completion = crate::source_state::boundary_completions::boundary_requirement_completion(
             self.typed, target,
         );
@@ -647,6 +631,7 @@ impl Program<'_> {
             return Ok(());
         }
         let unavailable = |reason| crate::read::refuse_at(context, crate::Unserved::Call(reason));
+        let defect = |reason| foreign(context, reason);
         let source = crate::SourceOrigin::of(
             self.typed
                 .symbols
@@ -656,13 +641,13 @@ impl Program<'_> {
         let instantiation = self
             .typed
             .machine_instantiation(target)
-            .map_err(unavailable)?
-            .ok_or_else(|| unavailable("run custody boundary lost its specialization receipt"))?;
+            .map_err(defect)?
+            .ok_or_else(|| defect("run custody boundary lost its specialization receipt"))?;
         let template_symbol = instantiation.template();
         let template_machine = self
             .typed
             .machine(template_symbol)
-            .ok_or_else(|| unavailable("run custody boundary lost its template declaration"))?;
+            .ok_or_else(|| defect("run custody boundary lost its template declaration"))?;
         let type_params = self.typed.machine_type_parameters(template_machine);
         let bindings = self
             .typed
@@ -681,21 +666,21 @@ impl Program<'_> {
         let (p_ref, t_ref_opt) = match primitive {
             CompilerPrimitive::RunSlice(_) => {
                 let Some([p_param, t_param]) = type_params.as_array() else {
-                    return Err(unavailable("run slice lost its P and T binders"));
+                    return Err(defect("run slice lost its P and T binders"));
                 };
                 let (Some(p_ref), Some(t_ref)) =
                     (bound_type(p_param.symbol), bound_type(t_param.symbol))
                 else {
-                    return Err(unavailable("run slice needs concrete P and T arguments"));
+                    return Err(defect("run slice needs concrete P and T arguments"));
                 };
                 (p_ref, Some(t_ref))
             }
             CompilerPrimitive::ByteRun(_) => {
                 let Some([p_param]) = type_params.as_array() else {
-                    return Err(unavailable("byte run custody lost its P binder"));
+                    return Err(defect("byte run custody lost its P binder"));
                 };
                 let Some(p_ref) = bound_type(p_param.symbol) else {
-                    return Err(unavailable("byte run custody needs a concrete P argument"));
+                    return Err(defect("byte run custody needs a concrete P argument"));
                 };
                 (p_ref, None)
             }

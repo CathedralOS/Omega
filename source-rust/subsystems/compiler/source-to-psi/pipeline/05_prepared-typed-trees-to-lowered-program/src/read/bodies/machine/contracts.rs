@@ -1,4 +1,5 @@
 use super::*;
+use crate::publication::identity as foreign;
 
 pub(in crate::read) type LoweredFormal = (ValueType, bool, Option<crate::body::Borrowed>);
 
@@ -191,16 +192,13 @@ impl<'t> Program<'t> {
             })
             .count();
         let result_value = ValueId::new(scalar_formals as u64 + 1)
-            .ok_or_else(|| refuse_at(id, Unserved::Contract("result identity")))?;
+            .ok_or_else(|| foreign(id, "result identity"))?;
         // `requires` and crash guards observe entry inputs; `ensures` observes
         // inputs and completion storage. Bodyless machines attach `result` to
         // their single entry state, matching machines with bodies.
         let result_owner = if let Some(machine) = self.typed.machine_by_symbol(owner) {
             let Some([entry]) = self.typed.machine_states(machine).as_array() else {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Contract("machine result needs one entry"),
-                ));
+                return Err(foreign(id, "machine result needs one entry"));
             };
             entry.symbol
         } else {
@@ -247,7 +245,7 @@ impl<'t> Program<'t> {
         let mut must_crash = false;
         for contract in contracts {
             if contract.binding.is_some() {
-                return Err(refuse_at(id, Unserved::Contract("result binding")));
+                return Err(foreign(id, "contract has an unexpected result binding"));
             }
             let facts = span(
                 |span| typed.proof_facts.span(span),
@@ -358,10 +356,7 @@ impl<'t> Program<'t> {
                                     if self.denoting && !self.selected_header {
                                         let position = |index: usize| {
                                             u32::try_from(index).map_err(|_| {
-                                                refuse_at(
-                                                    id,
-                                                    Unserved::Contract("too many ensures clauses"),
-                                                )
+                                                foreign(id, "too many ensures clauses")
                                             })
                                         };
                                         self.restated_ensures.push((
@@ -387,21 +382,19 @@ impl<'t> Program<'t> {
                 // result is that case, as a contract `match` arm reads it.
                 SignatureContractKind::EnsuresForResultCase { result_case, .. } => {
                     let ResultTerm::Structural(root, value_type) = exit.result else {
-                        return Err(refuse_at(
+                        return Err(crate::reject(
                             id,
-                            Unserved::Contract(
-                                "outcome-specific ensures on a result without cases",
-                            ),
+                            SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                            "outcome-specific ensures on a result without cases",
                         ));
                     };
                     let record = self
                         .opened(id, Some(value_type), crate::read::authority::Access::Read)?
                         .ok_or_else(|| {
-                            refuse_at(
+                            crate::reject(
                                 id,
-                                Unserved::Contract(
-                                    "outcome-specific ensures on a result without cases",
-                                ),
+                                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                                "outcome-specific ensures on a result without cases",
                             )
                         })?;
                     let case = self.case_position(id, record, result_case)?;
@@ -547,9 +540,10 @@ impl<'t> Program<'t> {
             _ if declares_none && !crash_clauses => CrashCeiling::DeclaredNone,
             // Stage 01 already rejects this; refuse here as a safeguard.
             _ if declares_none => {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Contract("`crashes none` beside a `crashes Cause` clause"),
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "`crashes none` beside a `crashes Cause` clause",
                 ));
             }
             (_, true)
@@ -566,9 +560,10 @@ impl<'t> Program<'t> {
                 },
                 false,
             ) => {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Contract("boundary requirement with an open crash ceiling"),
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "boundary requirement with an open crash ceiling",
                 ));
             }
             (Declarer::Machine { .. }, false) => CrashCeiling::Inferred,
@@ -582,9 +577,10 @@ impl<'t> Program<'t> {
                 false,
             ) => CrashCeiling::Inferred,
             (Declarer::RuntimeCallable { .. }, false) => {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Contract("runtime callable with an open crash ceiling"),
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "runtime callable with an open crash ceiling",
                 ));
             }
         };
@@ -709,10 +705,7 @@ impl<'t> Program<'t> {
             TerminationInterface::Published(TerminationGuarantee::Terminates { premises })
                 if premises.len() != read_premises =>
             {
-                Err(refuse_at(
-                    id,
-                    Unserved::Contract("termination under an unread progress premise"),
-                ))
+                Err(foreign(id, "termination under an unread progress premise"))
             }
             _ => Ok(()),
         }
@@ -772,9 +765,10 @@ impl<'t> Program<'t> {
                     ));
                 }
                 Some(TypeTruth::Known(false)) => {
-                    return Err(refuse_at(
+                    return Err(crate::reject(
                         id,
-                        Unserved::Contract("type equation that is false for this application"),
+                        at(),
+                        "type equation that is false for this application",
                     ));
                 }
                 Some(TypeTruth::Open) if requirement && !self.premise_reading => {
@@ -819,7 +813,7 @@ impl<'t> Program<'t> {
         if self
             .source_scope
             .slice_application(self.typed, reference)
-            .map_err(|reason| refuse_at(machine, Unserved::Type(reason)))?
+            .map_err(|reason| foreign(machine, reason))?
             .is_some()
         {
             Ok((reference, BorrowedReferent::Slice))
@@ -853,13 +847,14 @@ impl<'t> Program<'t> {
         formal: &StateParameter,
     ) -> Checked<LoweredFormal> {
         if !formal.symbol.is_valid() {
-            return Err(refuse_at(
-                id,
-                Unserved::Spelling("parameter without a symbol"),
-            ));
+            return Err(foreign(id, "parameter without a symbol"));
         }
         if formal.is_const {
-            return Err(refuse_at(id, Unserved::Parameter("const parameter")));
+            return Err(crate::reject(
+                id,
+                self.declared_at(formal.symbol),
+                "const parameter belongs in the generic header rather than the value parameter list",
+            ));
         }
         let reference = match formal.type_reference.is_valid().then(|| {
             self.typed
@@ -872,9 +867,10 @@ impl<'t> Program<'t> {
             _ => None,
         };
         if formal.is_mutable && !reference.is_some_and(|(_, access)| access.is_exclusive()) {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Parameter("writable parameter binding"),
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "writable parameter binding",
             ));
         }
         let erased = match formal.relevance {
@@ -892,9 +888,10 @@ impl<'t> Program<'t> {
             }
             let value_type = self.value_type(id, formal.type_reference)?;
             if erased && value_type.policy().is_some() {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Parameter("erased parameter of a policy-qualified type"),
+                    self.declared_at(formal.symbol),
+                    "erased parameter cannot carry a runtime arithmetic policy",
                 ));
             }
             // Value-indexed data in mathematical signatures is proof evidence (`families`).
@@ -919,7 +916,11 @@ impl<'t> Program<'t> {
         };
         let unserved = |what| Err(refuse_at(id, Unserved::Parameter(what)));
         if erased && access != language_core::ReferenceAccess::Shared {
-            return unserved("writable erased reference parameter");
+            return Err(crate::reject(
+                id,
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "writable erased reference parameter",
+            ));
         }
         let (carrier, referent) =
             self.borrowed_formal_carrier(id, formal.type_reference, referee)?;
@@ -990,9 +991,7 @@ impl<'t> Program<'t> {
                     _ => self.plain_scalar_reference(id, scalar)?,
                 }))
                 .filter(|identity| !identity.is_empty())
-                .ok_or_else(|| {
-                    refuse_at(id, Unserved::Spelling("referent type without an identity"))
-                })?,
+                .ok_or_else(|| foreign(id, "referent type without an identity"))?,
             ),
         };
         let outer = match ordinary_region {
@@ -1000,12 +999,7 @@ impl<'t> Program<'t> {
             None => *self
                 .region_tuple(value_type.regions())
                 .first()
-                .ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Parameter("view without its outer loan region"),
-                    )
-                })?,
+                .ok_or_else(|| foreign(id, "view without its outer loan region"))?,
         };
         let regions = self.intern_regions(vec![outer]);
         Ok((

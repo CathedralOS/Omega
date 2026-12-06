@@ -961,6 +961,42 @@ impl SampleCompiler<'_> {
     }
 }
 
+// Keep the complete trace on disk. Only diagnostic bytes count against the
+// output bound when reporting a failed package command.
+fn review_diagnostic(path: &Path) -> Result<String, String> {
+    use std::io::{BufRead, BufReader, Read};
+
+    const LIMIT: usize = 16 * 1024 * 1024;
+    let at_path = |error: std::io::Error| format!("{}: {error}", path.display());
+    let mut input = BufReader::new(fs::File::open(path).map_err(at_path)?);
+    let mut diagnostic = Vec::new();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let count = input
+            .by_ref()
+            .take(LIMIT as u64 + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(at_path)?;
+        if count == 0 {
+            break;
+        }
+        if line.starts_with(b"omega_review_timings ") {
+            if count > LIMIT && !line.ends_with(b"\n") {
+                input.skip_until(b'\n').map_err(at_path)?;
+            }
+        } else if count > LIMIT - diagnostic.len() {
+            return Err(format!(
+                "{} exceeds the diagnostic byte limit; complete output is retained",
+                path.display()
+            ));
+        } else {
+            diagnostic.extend_from_slice(&line);
+        }
+    }
+    Ok(String::from_utf8_lossy(&diagnostic).into_owned())
+}
+
 fn settle_review(
     cli: SampleCompiler<'_>,
     sample_dir: &Path,
@@ -969,15 +1005,23 @@ fn settle_review(
     source_inputs: &[String],
     cli_args: &[String],
 ) -> Result<(), String> {
-    let mut update = cli.command();
-    update
-        .args(["packages", "update", "--project"])
-        .arg(sample_dir)
-        .args(["--target", target]);
+    // Retain the last review stage in each command's stderr even if the gate
+    // stops the package manager before it can write its review.
+    let package_update = || {
+        let mut command = cli.command();
+        command
+            .env("OMEGA_REVIEW_TIMINGS", "1")
+            .args(["packages", "update", "--project"])
+            .arg(sample_dir)
+            .stdin(Stdio::null());
+        command
+    };
+    let mut update = package_update();
+    update.args(["--target", target]);
     with_cli_args(&mut update, cli_args, CliCommand::PackageUpdate);
     with_source_inputs(&mut update, source_inputs);
-    update.stdin(Stdio::null());
-    let out = execution::output(&mut update, evidence, "update")?;
+    let mut command_name = "update";
+    let mut status = execution::run(&mut update, evidence, command_name)?;
     let review_path = sample_dir
         .join("build/package-manager")
         .join(format!("review-{target}.txt"));
@@ -1004,36 +1048,24 @@ fn settle_review(
                 "sha256": execution::digest(&review_path)?, "modified_unix_nanos": fs::metadata(&review_path).and_then(|m| m.modified()).map_err(|e| e.to_string())?
                     .duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos()}),
             )?;
-            let mut resume_cmd = cli.command();
-            resume_cmd
-                .args(["packages", "update", "--project"])
-                .arg(sample_dir)
-                .arg("--resume");
+            let mut resume_cmd = package_update();
+            resume_cmd.arg("--resume");
             with_cli_args(&mut resume_cmd, cli_args, CliCommand::PackageUpdate);
-            resume_cmd.stdin(Stdio::null());
-            let resume = execution::output(&mut resume_cmd, evidence, "resume")?;
-            if !resume.status.success() {
-                return Err(format!(
-                    "resume-failed ({}): {}{}",
-                    resume.status,
-                    String::from_utf8_lossy(&resume.stdout),
-                    String::from_utf8_lossy(&resume.stderr)
-                ));
-            }
-        } else if !out.status.success() {
-            return Err(format!(
-                "update failed ({}): {}{}",
-                out.status,
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ));
+            command_name = "resume";
+            status = execution::run(&mut resume_cmd, evidence, command_name)?;
         }
-    } else if !out.status.success() {
+    }
+    if !status.success() {
+        let stdout = execution::read_bounded(&evidence.join(format!("{command_name}.stdout")))?;
+        let diagnostic = review_diagnostic(&evidence.join(format!("{command_name}.stderr")))?;
+        let failure = if command_name == "resume" {
+            "resume-failed"
+        } else {
+            "update failed"
+        };
         return Err(format!(
-            "update failed ({}): {}{}",
-            out.status,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            "{failure} ({status}): {}{diagnostic}",
+            String::from_utf8_lossy(&stdout),
         ));
     }
     retain_accepted_inputs(sample_dir, evidence)
@@ -1205,6 +1237,35 @@ fn unjudged_refusal(line: &str) -> bool {
         || line.contains("the checker does not support this construct yet")
 }
 
+/// The lexer and parser prefix the reason with `path:line:column: `.
+/// Later stages print the location on a separate line. Keep filenames in
+/// the actual error, including qualified declarations and missing imports.
+fn rejection_message(line: &str) -> Option<&str> {
+    fn source_at_position(location: &str) -> Option<&str> {
+        let (prefix, column) = location.rsplit_once(':')?;
+        let (path, line) = prefix.rsplit_once(':')?;
+        let decimal = |s: &str| !s.is_empty() && s.bytes().all(|byte| byte.is_ascii_digit());
+        (decimal(line) && decimal(column) && !path.is_empty()).then_some(path)
+    }
+
+    let message = line.trim_start();
+    if (message.starts_with("at ") || message.starts_with("in package `"))
+        && source_at_position(message).is_some()
+    {
+        return None;
+    }
+    if let Some(error) = message.strip_prefix("error: ") {
+        for (end, _) in error.match_indices(": ") {
+            if let Some(path) = source_at_position(&error[..end])
+                && (path.ends_with(".omg") || Path::new(path).is_absolute())
+            {
+                return Some(&error[end + 2..]);
+            }
+        }
+    }
+    Some(line)
+}
+
 /// Whether a negative sample's `--check` was refused for the reason it pins:
 /// a normal rejection (exit 1) whose diagnostics hold every
 /// `rejection_contains` fragment and, when given, one `rejection_any_contains`
@@ -1227,7 +1288,12 @@ pub fn judge_rejection(
     // supported yet ... with no claim that it is wrong", or no product
     // route) says nothing about the fact a negative pins, even when its text
     // happens to contain the pinned fragment.
-    if let Some(line) = diagnostics.lines().find(|line| unjudged_refusal(line)) {
+    let reasons = diagnostics
+        .lines()
+        .filter_map(rejection_message)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if let Some(line) = reasons.lines().find(|line| unjudged_refusal(line)) {
         return Err(format!("refused without a verdict: {}", line.trim()));
     }
     let fold = |text: &str| {
@@ -1237,11 +1303,11 @@ pub fn judge_rejection(
             text.to_owned()
         }
     };
-    let haystack = fold(diagnostics);
+    let haystack = fold(&reasons);
     for frag in &project.rejection {
         if !haystack.contains(&fold(frag)) {
             return Err(format!(
-                "missing rejection fragment {frag:?} in: {haystack}"
+                "missing rejection fragment {frag:?} in: {diagnostics}"
             ));
         }
     }
@@ -1252,7 +1318,7 @@ pub fn judge_rejection(
             .any(|frag| haystack.contains(&fold(frag)))
     {
         return Err(format!(
-            "missing any rejection fragment {:?} in: {haystack}",
+            "missing any rejection fragment {:?} in: {diagnostics}",
             project.rejection_any
         ));
     }
@@ -2067,6 +2133,26 @@ mod tests {
         assert!(completed.load(std::sync::atomic::Ordering::SeqCst));
     }
 
+    #[test]
+    fn large_review_timing_rows_leave_room_for_the_package_diagnostic() {
+        use std::io::Write;
+
+        let dir = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let path = dir.join("update.stderr");
+        let mut stderr = fs::File::create(&path).unwrap();
+        stderr.write_all(b"omega_review_timings ").unwrap();
+        for _ in 0..257 {
+            stderr.write_all(&[b'x'; 65536]).unwrap();
+        }
+        stderr.write_all(b"\n  error: missing evidence\n").unwrap();
+        drop(stderr);
+        assert_eq!(
+            review_diagnostic(&path).unwrap(),
+            "  error: missing evidence\n"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn failed_preparation_reports_the_child_status_and_following_diagnostic_lines() {
@@ -2098,6 +2184,18 @@ mod tests {
                 )
                 .unwrap();
             }
+            let stage = "omega_review_timings note=stage_started stage=candidate_compilation";
+            let script = if name == "silent" {
+                script.to_owned()
+            } else {
+                script.replacen(
+                    "#!/bin/sh\n",
+                    &format!(
+                        "#!/bin/sh\n[ \"$OMEGA_REVIEW_TIMINGS\" = 1 ] && echo '{stage}' >&2\n"
+                    ),
+                    1,
+                )
+            };
             fs::write(&cli, script).unwrap();
             fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
             let evidence = directory.join(format!("{name}-evidence"));
@@ -2122,11 +2220,22 @@ mod tests {
             );
             assert!(report.contains(evidence.to_str().unwrap()), "{report}");
             let command = if name == "resume" { "resume" } else { "update" };
-            let stderr = fs::read_to_string(evidence.join(format!("{command}.stderr"))).unwrap();
-            assert!(
-                report.contains(&stderr),
-                "the report must retain the complete child diagnostic"
+            let receipt: serde_json::Value = serde_json::from_slice(
+                &fs::read(evidence.join(format!("{command}.json"))).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                receipt["environment_overrides"]["OMEGA_REVIEW_TIMINGS"],
+                "1"
             );
+            let stderr = fs::read_to_string(evidence.join(format!("{command}.stderr"))).unwrap();
+            if name == "silent" {
+                assert!(stderr.is_empty());
+            } else {
+                let diagnostic = stderr.strip_prefix(&format!("{stage}\n")).unwrap();
+                assert!(report.contains(diagnostic), "{report}");
+                assert!(!report.contains(stage), "{report}");
+            }
             if name != "silent" {
                 assert!(
                     report.contains("  error: missing access evidence"),
@@ -2276,6 +2385,30 @@ mod tests {
         )
         .unwrap();
         project_at(directory, directory).unwrap()
+    }
+
+    #[test]
+    fn locations_cannot_satisfy_a_sample_rejection() {
+        let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let mut sample = invalid_sample(&directory);
+        sample.rejection = vec!["lifetime".to_owned()];
+        for diagnostic in [
+            "error: /samples/caller_lifetime/main.omg:1:33: expected expression",
+            r"error: C:\samples\caller_lifetime\main.omg:1:33: expected expression",
+            "  error: expected expression\n    at caller_lifetime/main.omg:1:33",
+            "  error: expected expression\n    in package `caller_lifetime`, main.omg:1:33",
+        ] {
+            let reason = judge_rejection(&sample, Some(1), diagnostic).unwrap_err();
+            assert!(reason.contains("missing rejection fragment") && reason.contains(diagnostic));
+        }
+        let message = "error: path: with space/main.omg:2:3: lifetime differs in main.omg::view";
+        sample.rejection_any = vec!["main.omg::view".to_owned()];
+        assert!(judge_rejection(&sample, Some(1), message).is_ok());
+        sample.rejection_any = vec!["with space".to_owned()];
+        assert!(judge_rejection(&sample, Some(1), message).is_err());
+        sample.rejection_any.clear();
+        assert!(judge_rejection(&sample, Some(1), "error: lifetime ID 1:2:3: invalid").is_ok());
+        fs::remove_dir_all(directory).unwrap();
     }
 
     /// A negative earns credit for a verdict that holds its pinned fragment,

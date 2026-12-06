@@ -1,13 +1,10 @@
 use super::*;
+use crate::publication::identity as foreign;
 
 impl<'t> Program<'t> {
     pub(in crate::read) fn next_identity(&self) -> Checked<MachineId> {
-        MachineId::new(self.machine_rows.len() as u64 + 1).ok_or_else(|| {
-            refuse_at(
-                MachineId::new(1).expect("1 is nonzero"),
-                Unserved::Machine("identity overflow"),
-            )
-        })
+        Ok(MachineId::new(self.machine_rows.len() as u64 + 1)
+            .expect("machine row count + 1 is nonzero"))
     }
 
     /// Reserve the machine before reading its signature. A clause can read
@@ -29,12 +26,7 @@ impl<'t> Program<'t> {
 
     /// Fills the row `reserve_row` reserved once the signature is read.
     pub(in crate::read) fn complete_row(&mut self, id: MachineId, row: MachineRow) -> Checked<()> {
-        let lost = || {
-            refuse_at(
-                id,
-                Unserved::Machine("a read signature lost its reserved row"),
-            )
-        };
+        let lost = || foreign(id, "a read signature lost its reserved row");
         let reserved = self
             .machine_rows
             .get_mut(id)
@@ -86,7 +78,7 @@ impl<'t> Program<'t> {
         role: &str,
     ) -> Checked<&'t Machine> {
         self.typed.machine_by_symbol(symbol).ok_or_else(|| {
-            crate::read::unavailable(
+            foreign(
                 id,
                 format!("{role} {symbol:?} has no typed machine declaration"),
             )
@@ -238,17 +230,17 @@ impl<'t> Program<'t> {
         // is not read; only a clause or a generic machine's citation passes
         // machines to it (`read::templates`).
         if self.mathematical && self.generic_mathematical_origin(declared.symbol).is_some() {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 diagnostic,
-                Unserved::Machine(
-                    "body that calls a generic mathematical machine at concrete machines",
-                ),
+                self.declared_at(symbol),
+                "body cannot call a generic mathematical machine at concrete machines",
             ));
         }
         if self.returns_float_meaning(entry.return_type) {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 diagnostic,
-                Unserved::Type("proof-only FloatMeaning has no runtime ABI"),
+                self.declared_at(symbol),
+                "proof-only FloatMeaning has no runtime ABI",
             ));
         }
         // The generic declaration is a proof subject. Source calls within its
@@ -294,9 +286,9 @@ impl<'t> Program<'t> {
         // Storage metadata may refer back to a previously checked predicate
         // helper. Its roster is closed to new machine declarations.
         if self.type_purpose == crate::read::storage_metadata::TypePurpose::StorageDescription {
-            return Err(refuse_at(
+            return Err(foreign(
                 diagnostic,
-                Unserved::Declaration("machine admission after storage metadata"),
+                "machine admission after storage metadata",
             ));
         }
         let id = diagnostic;
@@ -309,9 +301,9 @@ impl<'t> Program<'t> {
             Some(alternative) => {
                 let parameters = self.typed.machine_type_parameters(declared);
                 if alternative.arguments.len() != parameters.len() {
-                    return Err(refuse_at(
+                    return Err(foreign(
                         id,
-                        Unserved::Machine("static alternative lost its complete binder roster"),
+                        "static alternative lost its complete binder roster",
                     ));
                 }
                 Reading::Alternative(
@@ -324,8 +316,14 @@ impl<'t> Program<'t> {
                                 == crate::source_state::data::TypeParameterKind::Type
                         })
                         .map(|(position, argument)| match argument {
-                            crate::read::AlternativeArgument::Closed(argument) => {
-                                self.value_type(id, argument).map(AlternativeValue::Value)
+                            crate::read::AlternativeArgument::Written(argument) => {
+                                if crate::source_state::domain::index_argument_is_closed(
+                                    self.typed, argument,
+                                ) {
+                                    self.value_type(id, argument).map(AlternativeValue::Value)
+                                } else {
+                                    Ok(AlternativeValue::Source(argument))
+                                }
                             }
                             crate::read::AlternativeArgument::Rigid => {
                                 Ok(AlternativeValue::Value(ValueType::Rigid(
@@ -361,5 +359,34 @@ impl<'t> Program<'t> {
                 .or_insert(id);
         }
         Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn missing_rows_and_required_machines_report_foreign_identity() {
+        let typed = TypedTrees::default();
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("1 is nonzero");
+        let missing = program
+            .complete_row(
+                id,
+                MachineRow {
+                    signature: crate::body::Signature::unread(),
+                    context: MachineContext::default(),
+                },
+            )
+            .expect_err("completing an unreserved row must refuse");
+        assert_eq!(missing.reason, RefusalReason::ForeignIdentity);
+
+        let absent = program
+            .required_machine(id, SymbolHandle::invalid(), "callee")
+            .expect_err("absent typed machine must refuse");
+        assert_eq!(absent.reason, RefusalReason::ForeignIdentity);
     }
 }

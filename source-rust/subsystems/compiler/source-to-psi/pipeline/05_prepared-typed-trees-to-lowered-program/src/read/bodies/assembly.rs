@@ -14,9 +14,10 @@ use crate::source_state::statement::{
 use crate::{SourceOrigin, Unserved, reject};
 use language_core::core_vocabulary::CoreVocabulary;
 use language_core::inline_assembly::{
-    ASM_ZERO_FLAG_SLOT, AsmAuthorityRequirement, AsmCatalogEntry,
-    AsmGlobalDescriptorTableOperation, AsmInstructionContract, AsmRegisterOperation,
-    AsmRegisterView, asm_catalog_entry, asm_intrinsic_mnemonic, scratch_register,
+    ASM_ZERO_FLAG_SLOT, AsmAuthorityRequirement, AsmCatalogEntry, AsmFxStateOperation,
+    AsmGlobalDescriptorTableOperation, AsmInstructionContract, AsmPrivilegeExitKind,
+    AsmRegisterOperation, AsmRegisterView, asm_catalog_entry, asm_intrinsic_mnemonic,
+    scratch_register,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 use semantic_vocabulary::{MachineId, ServiceId, ServiceReachId, ValueId};
@@ -44,25 +45,14 @@ impl Program<'_> {
         None
     }
 
-    fn resolve_assembly_service(
+    fn resolve_service_vocabulary(
         &mut self,
         id: MachineId,
-        authority: AsmAuthorityRequirement,
+        vocabulary: CoreVocabulary,
+        label: &'static str,
         source: SourceOrigin,
-    ) -> Checked<(Option<ServiceReachId>, Option<ServiceId>)> {
+    ) -> Checked<(ServiceReachId, ServiceId)> {
         let unsupported = |what| refuse_at(id, Unserved::Statement(what));
-        let (vocabulary, label) = match authority {
-            AsmAuthorityRequirement::None => return Ok((None, None)),
-            AsmAuthorityRequirement::PortIo => (CoreVocabulary::PortIoService, "PortIo"),
-            AsmAuthorityRequirement::MachineOwner => {
-                (CoreVocabulary::MachineControlService, "MachineControl")
-            }
-            AsmAuthorityRequirement::IdtControl => {
-                return Err(unsupported(
-                    "assembly instruction requires interrupt-table control outside checked lowering",
-                ));
-            }
-        };
         let typed = self.typed;
         let machine_symbol = self.machine_symbol(id)?;
         let machine_scope = typed
@@ -85,6 +75,9 @@ impl Program<'_> {
             unsupported(match vocabulary {
                 CoreVocabulary::PortIoService => {
                     "assembly operation requires the canonical PortIo service in scope"
+                }
+                CoreVocabulary::InterruptControlService => {
+                    "assembly operation requires the canonical InterruptControl service in scope"
                 }
                 _ => "assembly operation requires the canonical MachineControl service in scope",
             })
@@ -111,6 +104,35 @@ impl Program<'_> {
             ));
         }
         let service = self.declared_service(id, owner)?;
+        Ok((source_service, service))
+    }
+
+    fn resolve_assembly_service(
+        &mut self,
+        id: MachineId,
+        authority: AsmAuthorityRequirement,
+        source: SourceOrigin,
+    ) -> Checked<(Option<ServiceReachId>, Option<ServiceId>)> {
+        let unsupported = |what| refuse_at(id, Unserved::Statement(what));
+        let (vocabulary, label) = match authority {
+            AsmAuthorityRequirement::None => return Ok((None, None)),
+            AsmAuthorityRequirement::PortIo => (CoreVocabulary::PortIoService, "PortIo"),
+            AsmAuthorityRequirement::MachineOwner => {
+                (CoreVocabulary::MachineControlService, "MachineControl")
+            }
+            AsmAuthorityRequirement::MachineAndInterruptControl => {
+                return Err(unsupported(
+                    "assembly instruction requires both MachineControl and InterruptControl",
+                ));
+            }
+            AsmAuthorityRequirement::IdtControl => {
+                return Err(unsupported(
+                    "assembly instruction requires interrupt-table control outside checked lowering",
+                ));
+            }
+        };
+        let (source_service, service) =
+            self.resolve_service_vocabulary(id, vocabulary, label, source)?;
         Ok((Some(source_service), Some(service)))
     }
 
@@ -296,6 +318,128 @@ impl Program<'_> {
         ))
     }
 
+    fn assembly_fx_state(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        operation: AsmFxStateOperation,
+        raw_inputs: &[ExpressionHandle],
+        source: SourceOrigin,
+    ) -> Checked<(Statement, &'static [&'static str])> {
+        let unsupported = |what| refuse_at(id, Unserved::Statement(what));
+        let [operand_handle] = raw_inputs else {
+            return Err(unsupported(
+                "fxsave64/fxrstor64 requires one borrowed 512-byte buffer",
+            ));
+        };
+        let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(operation.mnemonic())
+        else {
+            return Err(unsupported(
+                "fxsave64/fxrstor64 without an instruction contract",
+            ));
+        };
+        let writes = operation.writes_operand();
+        let (operand, access) = self.read_descriptor_array_argument(
+            id,
+            slots,
+            *operand_handle,
+            8,
+            512,
+            writes,
+            "fxsave64/fxrstor64 buffer",
+            source,
+        )?;
+        Ok((
+            Statement::FxState {
+                operation,
+                operand,
+                access,
+                source,
+            },
+            contract.clobbers,
+        ))
+    }
+
+    fn assembly_privilege_exit(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        kind: AsmPrivilegeExitKind,
+        raw_inputs: &[ExpressionHandle],
+        source: SourceOrigin,
+    ) -> Checked<(Statement, &'static [&'static str])> {
+        let unsupported = |what| refuse_at(id, Unserved::Statement(what));
+        let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(kind.mnemonic()) else {
+            return Err(unsupported(
+                "privilege exit without an instruction contract",
+            ));
+        };
+        let (source_machine_control, machine_control) = self.resolve_service_vocabulary(
+            id,
+            CoreVocabulary::MachineControlService,
+            "MachineControl",
+            source,
+        )?;
+        let (source_interrupt_control, interrupt_control) = self.resolve_service_vocabulary(
+            id,
+            CoreVocabulary::InterruptControlService,
+            "InterruptControl",
+            source,
+        )?;
+        let u64_scalar = ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a valid carrier"),
+        );
+        let (operands, frame) = if kind == AsmPrivilegeExitKind::InterruptReturn
+            && raw_inputs.len() == 1
+        {
+            let (frame_expr, access) = self.read_descriptor_array_argument(
+                id,
+                slots,
+                raw_inputs[0],
+                64,
+                5,
+                false,
+                "iretq hardware frame",
+                source,
+            )?;
+            (Vec::new(), Some((frame_expr, access)))
+        } else {
+            if raw_inputs.len() != kind.input_count() {
+                return Err(reject(
+                    id,
+                    source,
+                    "privilege-exit instruction operand count disagrees with its catalog signature",
+                ));
+            }
+            let mut operands = Vec::with_capacity(raw_inputs.len());
+            for &input in raw_inputs {
+                let expr = self.expression(id, slots, input, Some(ValueType::plain(u64_scalar)))?;
+                if expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
+                    return Err(reject(
+                        id,
+                        expr.source,
+                        "privilege-exit operand must have exact type `u64`",
+                    ));
+                }
+                operands.push(expr);
+            }
+            (operands, None)
+        };
+        Ok((
+            Statement::PrivilegeExit {
+                kind,
+                operands,
+                frame,
+                source_machine_control,
+                machine_control,
+                source_interrupt_control,
+                interrupt_control,
+                source,
+            },
+            contract.clobbers,
+        ))
+    }
+
     pub(in crate::read) fn assembly_call_statement(
         &mut self,
         id: MachineId,
@@ -334,6 +478,26 @@ impl Program<'_> {
         if let Some(operation) = gdt {
             return self
                 .assembly_global_descriptor_table(id, slots, operation, raw_inputs, source)
+                .map(Some);
+        }
+        let fx = match name {
+            "asm#fxsave64" => Some(AsmFxStateOperation::Save),
+            "asm#fxrstor64" => Some(AsmFxStateOperation::Restore),
+            _ => None,
+        };
+        if let Some(operation) = fx {
+            return self
+                .assembly_fx_state(id, slots, operation, raw_inputs, source)
+                .map(Some);
+        }
+        let exit = match name {
+            "asm#iretq" => Some(AsmPrivilegeExitKind::InterruptReturn),
+            "asm#sysretq" => Some(AsmPrivilegeExitKind::SystemReturn),
+            _ => None,
+        };
+        if let Some(kind) = exit {
+            return self
+                .assembly_privilege_exit(id, slots, kind, raw_inputs, source)
                 .map(Some);
         }
         Ok(None)
@@ -1420,6 +1584,7 @@ impl Program<'_> {
                     ));
                 }
                 AssemblyExit::Return => AssemblyGraphExit::Return,
+                AssemblyExit::PrivilegeExit => AssemblyGraphExit::PrivilegeExit,
             };
             lowered_blocks.push(AssemblyGraphBlock {
                 label: block.label.as_str().to_owned(),

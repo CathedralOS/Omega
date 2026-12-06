@@ -497,7 +497,12 @@ impl Calls<'_> {
         &self,
         elaboration: &terminal_check_tables::program::Elaboration,
         query: CallableValueQuery,
-        parameter: &mut dyn FnMut(u32, &[InvocationPathSegment], &mut Contributions) -> Checked<()>,
+        parameter: &mut dyn FnMut(
+            u32,
+            &[InvocationPathSegment],
+            bool,
+            &mut Contributions,
+        ) -> Checked<()>,
         reached: &mut Contributions,
     ) -> Checked<()> {
         let values = self.resolve(query)?;
@@ -527,17 +532,20 @@ impl Calls<'_> {
                     "open abstract service reach cannot establish a finite caller reach limit",
                 ));
             }
+            let checked_callee_body = !elaboration.requirements.contains(&descriptor.machine);
             if let Some(entries) = target_envelope.entries() {
                 for entry in entries {
                     match entry {
                         Entry::Service(service) => {
                             union(&mut reached.entries, [Entry::Service(service)]);
                         }
-                        Entry::Parameter(position) => parameter(position, &[], reached)?,
+                        Entry::Parameter(position) => {
+                            parameter(position, &[], checked_callee_body, reached)?
+                        }
                         Entry::ProjectedParameter {
                             parameter: position,
                             path,
-                        } => parameter(position, &path, reached)?,
+                        } => parameter(position, &path, checked_callee_body, reached)?,
                     }
                 }
             } else if self.ceiling.entries().is_some() {
@@ -557,11 +565,11 @@ impl Calls<'_> {
                     Entry::Service(service) => {
                         union(&mut reached.entries, [Entry::Service(*service)]);
                     }
-                    Entry::Parameter(position) => parameter(*position, &[], reached)?,
+                    Entry::Parameter(position) => parameter(*position, &[], false, reached)?,
                     Entry::ProjectedParameter {
                         parameter: position,
                         path,
-                    } => parameter(*position, path, reached)?,
+                    } => parameter(*position, path, false, reached)?,
                 }
             }
         }
@@ -574,11 +582,11 @@ impl Calls<'_> {
                     Entry::Service(service) => {
                         union(&mut reached.entries, [Entry::Service(*service)]);
                     }
-                    Entry::Parameter(position) => parameter(*position, &[], reached)?,
+                    Entry::Parameter(position) => parameter(*position, &[], false, reached)?,
                     Entry::ProjectedParameter {
                         parameter: position,
                         path,
-                    } => parameter(*position, path, reached)?,
+                    } => parameter(*position, path, false, reached)?,
                 }
             }
         }
@@ -858,7 +866,7 @@ impl Calls<'_> {
         self.resolved_callable(
             elaboration,
             query,
-            &mut |_, _, _| {
+            &mut |_, _, _, _| {
                 if checked_callee_body {
                     Ok(())
                 } else {
@@ -1163,6 +1171,27 @@ fn judge_axes(
                 ));
             }
         }
+        for block in &machine.blocks {
+            if let terminal_psi::Terminator::PrivilegeExit {
+                machine_control,
+                interrupt_control,
+                ..
+            } = block.terminator
+            {
+                for service in [machine_control, interrupt_control] {
+                    if machine
+                        .published_service_ceiling
+                        .binary_search(&service)
+                        .is_err()
+                    {
+                        return Err(fault(
+                            machine.id,
+                            "privilege exit exceeds its published service ceiling",
+                        ));
+                    }
+                }
+            }
+        }
         let envelope = machine_envelope(elaboration, machine.id)?;
         if let Some(reach) = envelope.reach() {
             well_formed_reach(module, machine.id, reach)?;
@@ -1371,14 +1400,14 @@ fn judge_axes(
                         value: callable,
                         contract,
                     },
-                    &mut |position, path, reached| {
+                    &mut |position, path, checked_callee_body, reached| {
                         context.parameter(
                             elaboration,
                             position,
                             path,
                             row.site,
                             &call,
-                            false,
+                            checked_callee_body,
                             reached,
                         )
                     },
@@ -1544,7 +1573,8 @@ fn contribution(
                 "open abstract service reach cannot establish a finite caller reach limit",
             ));
         }
-    } else if required_contract.is_none()
+    } else if ceiling.reach().is_some()
+        && required_contract.is_none()
         && let Callee::Declared(TargetMachineCallable::Machine(callee_id)) = callee
         && envelope
             .entries()
@@ -1631,6 +1661,7 @@ fn contribution(
         reached.reach = fixed_refinement_reach(
             &elaboration.module,
             &elaboration.tables,
+            context.values,
             caller.id,
             callee,
             required_contract,
@@ -1654,6 +1685,7 @@ fn contribution(
 fn fixed_refinement_reach(
     module: &TerminalModule,
     tables: &terminal_check_tables::CheckTables,
+    values: Option<&CallableValueProgram<'_>>,
     from: MachineId,
     callee: TargetMachineCallable,
     required_contract: Option<semantic_vocabulary::ContractId>,
@@ -1693,18 +1725,80 @@ fn fixed_refinement_reach(
                     .machines
                     .get(id)
                     .ok_or_else(|| fault(from, "refinement lost a machine's checking rows"))?;
+                let mut sites = None;
                 // Generated owned cleanup uses these same exact invocation rows,
                 // including the selected consumer and its required contract.
                 for (_, call) in rows.invocations.iter() {
                     match call.callee {
                         Callee::Declared(callee) => pending.push((callee, call.required_contract)),
-                        Callee::Selected { .. } => {
-                            return Err(refusal(
-                                RefusalReason::Unsupported,
-                                from,
-                                Construct::Machine,
-                                "installation refinement reach through a selector value",
-                            ));
+                        Callee::Selected { callable } => {
+                            if sites.is_none() {
+                                sites = Some(crate::call_contracts::MachineCalls::new(body, rows)?);
+                            }
+                            let resolved_call = sites
+                                .as_ref()
+                                .expect("initialized above")
+                                .invocation(module, body, rows, call)?;
+                            let contract = resolved_call.inputs.contract.ok_or_else(|| {
+                                fault(from, "selected invocation lost its exact contract")
+                            })?;
+                            let values = values.ok_or_else(|| {
+                                fault(
+                                    from,
+                                    "callable origins were not prepared for this invocation",
+                                )
+                            })?;
+                            let possibilities = resolve_callable_value(
+                                values,
+                                CallableValueQuery::Scalar {
+                                    machine: id,
+                                    value: callable,
+                                    contract,
+                                },
+                            )
+                            .map_err(|reason| fault(from, reason))?;
+                            if possibilities.descriptors.is_empty()
+                                && possibilities.inputs.is_empty()
+                                && possibilities.unresolved_ceilings.is_empty()
+                            {
+                                return Err(fault(
+                                    from,
+                                    "invoked callable has no value origin or explicit ceiling",
+                                ));
+                            }
+                            for descriptor_id in &possibilities.descriptors {
+                                let descriptor = module
+                                    .execution
+                                    .callables
+                                    .descriptor(*descriptor_id)
+                                    .ok_or_else(|| {
+                                        fault(
+                                            from,
+                                            "invoked value names no exact constructed descriptor",
+                                        )
+                                    })?;
+                                pending.push((
+                                    TargetMachineCallable::Machine(descriptor.machine),
+                                    None,
+                                ));
+                            }
+                            for input in &possibilities.inputs {
+                                let contract = module
+                                    .execution
+                                    .callables
+                                    .contract(input.contract)
+                                    .ok_or_else(|| {
+                                        fault(from, "invoked callable lost its exact contract")
+                                    })?;
+                                fixed.extend(contract.envelope.service_reach.iter().copied());
+                            }
+                            for ceiling in &possibilities.unresolved_ceilings {
+                                let contract =
+                                    module.execution.callables.contract(*ceiling).ok_or_else(
+                                        || fault(from, "invoked callable lost its exact contract"),
+                                    )?;
+                                fixed.extend(contract.envelope.service_reach.iter().copied());
+                            }
                         }
                     }
                 }
@@ -1742,6 +1836,22 @@ fn fixed_refinement_reach(
                             .ok_or_else(|| fault(from, "refinement lost an instruction service"))?;
                         fixed.push(service);
                         fixed.extend(declaration.parents.iter().copied());
+                    }
+                }
+                for block in &body.blocks {
+                    if let terminal_psi::Terminator::PrivilegeExit {
+                        machine_control,
+                        interrupt_control,
+                        ..
+                    } = block.terminator
+                    {
+                        for service in [machine_control, interrupt_control] {
+                            let declaration = module.service(service).ok_or_else(|| {
+                                fault(from, "refinement lost a privilege-exit service")
+                            })?;
+                            fixed.push(service);
+                            fixed.extend(declaration.parents.iter().copied());
+                        }
                     }
                 }
             }
@@ -1839,6 +1949,22 @@ fn direct_reach_excluding_parameters(
                     .ok_or_else(|| fault(from, "helper lost an instruction service"))?;
                 services.push(service);
                 services.extend(declaration.parents.iter().copied());
+            }
+        }
+        for block in &body.blocks {
+            if let terminal_psi::Terminator::PrivilegeExit {
+                machine_control,
+                interrupt_control,
+                ..
+            } = block.terminator
+            {
+                for service in [machine_control, interrupt_control] {
+                    let declaration = module
+                        .service(service)
+                        .ok_or_else(|| fault(from, "helper lost a privilege-exit service"))?;
+                    services.push(service);
+                    services.extend(declaration.parents.iter().copied());
+                }
             }
         }
         for (_, row) in rows.invocations.iter() {
@@ -1961,4 +2087,233 @@ fn direct_reach_excluding_parameters(
     services.sort_unstable();
     services.dedup();
     Ok(services)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RouteVerdict;
+
+    fn lower_entry(source: &str) -> terminal_check_tables::program::Elaboration {
+        let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
+        let frozen = crate::prepare_fixture(typed);
+        let root = frozen
+            .trees()
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == "entry")
+            .unwrap()
+            .symbol;
+        let prepared = crate::lowering::prepare_compilation(
+            &frozen,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[root],
+                subjects: &[],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("lower ceiling test fixture")
+        .program;
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+        else {
+            panic!("prepare ceiling test fixture");
+        };
+        prepared
+            .closure
+            .unwrap_or_else(|refusal| panic!("{}", refusal.detail))
+    }
+
+    #[test]
+    fn installation_refinement_reach_judges_selected_callables_in_helpers() {
+        let install_bound_fixture =
+            |helper_body: &str, entry_sig: &str, entry_call: &str, mark_cond: bool| {
+                let source = format!(
+                    r#"
+boundary trait ConditionalSvc {{}}
+boundary trait FixedSvc {{}}
+boundary trait CondApi {{
+    machine cond() -> u32 reaches ConditionalSvc;
+}}
+boundary trait FixedApi {{
+    machine fixed() -> u32 reaches FixedSvc;
+}}
+data CondFn = machine() -> u32 reaches ConditionalSvc;
+data FixedFn = machine() -> u32 reaches FixedSvc;
+machine call_cond() -> u32 {{ CondApi::cond() }}
+machine call_fixed() -> u32 {{ FixedApi::fixed() }}
+{helper_body}
+machine entry({entry_sig}) -> u32 reaches none {{ {entry_call} }}
+"#
+                );
+                let mut form = lower_entry(&source);
+                let Some(TargetMachineCallable::Machine(entry_id)) = form.module.entry else {
+                    panic!("entry machine expected");
+                };
+                form.installation_bound_refinement = Some(entry_id);
+                if mark_cond {
+                    let mut marked = 0usize;
+                    let identities = &form.module.identities;
+                    for boundary in &mut form.module.interfaces.boundary_machines {
+                        if identities
+                            .text(boundary.identity)
+                            .is_some_and(|text| text.contains("cond"))
+                        {
+                            boundary.service_reach_is_installation_bound = true;
+                            marked += 1;
+                        }
+                    }
+                    assert_eq!(marked, 1, "expected one installation-bound boundary");
+                }
+                form
+            };
+
+        // Positive twin: an inferred helper invoking a known descriptor whose
+        // body only calls an installation-bound boundary passes under `reaches none`.
+        let accepted = crate::judge(Ok(install_bound_fixture(
+            "machine helper() -> u32 { let f: CondFn = call_cond; f() }",
+            "",
+            "helper()",
+            true,
+        )))
+        .expect("judge installation refinement through known descriptor");
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "selected descriptor reaching only installation-bound boundary must pass: {accepted:?}"
+        );
+
+        // Negative twin 1: invoking a known descriptor reaching a fixed
+        // (non-installation-bound) boundary exceeds `reaches none`.
+        let fixed_descriptor = crate::judge(Ok(install_bound_fixture(
+            "machine helper() -> u32 { let f: FixedFn = call_fixed; f() }",
+            "",
+            "helper()",
+            false,
+        )))
+        .expect("judge installation refinement through fixed descriptor");
+        assert!(
+            matches!(
+                fixed_descriptor,
+                RouteVerdict::Rejected { ref exceeded, .. } if !exceeded.is_empty()
+            ),
+            "selected descriptor reaching a fixed boundary must exceed ceiling: {fixed_descriptor:?}"
+        );
+
+        // Negative twin 2: invoking an unknown formal callable whose contract
+        // declares a fixed service exceeds `reaches none`.
+        let formal_fixed = crate::judge(Ok(install_bound_fixture(
+            "machine helper(cb: FixedFn) -> u32 { cb() }",
+            "cb: FixedFn",
+            "helper(cb)",
+            false,
+        )))
+        .expect("judge installation refinement through formal callable");
+        assert!(
+            matches!(
+                formal_fixed,
+                RouteVerdict::Rejected { ref exceeded, .. } if !exceeded.is_empty()
+            ),
+            "formal callable declaring a fixed service must exceed ceiling: {formal_fixed:?}"
+        );
+    }
+
+    #[test]
+    fn selected_higher_order_callable_judges_checked_descriptor_and_refuses_unknown_formal() {
+        let base = r#"
+data Leaf = machine() -> u32 reaches none;
+data Higher = machine(h: Leaf) -> u32 reaches none;
+data Apply = machine(cb: Higher) -> u32 reaches none invokes cb;
+machine leaf() -> u32 reaches none { 1u32 }
+machine run_higher(h: Leaf) -> u32 reaches none { 1u32 }
+machine apply(cb: Higher) -> u32 reaches none invokes cb {
+    let h: Leaf = leaf;
+    cb(h)
+}
+"#;
+        let attach_nested_parameter_entry =
+            |form: &mut terminal_check_tables::program::Elaboration| {
+                // Add `invokes h` (`Entry::Parameter(0)`) to `Higher` and `run_higher`
+                // directly on the lowered Terminal Psi so stage 06's `resolved_callable`
+                // and `invoke_value` paths are exercised without depending on stage 05.
+                let mut patched_contracts = 0usize;
+                for contract in &mut form.module.execution.callables.contracts {
+                    if contract.scalar_parameters.len() == 1
+                        && contract.envelope.invocations.is_empty()
+                        && matches!(
+                            contract.scalar_parameters[0].scalar_type,
+                            semantic_vocabulary::ScalarType::Callable(_)
+                        )
+                    {
+                        contract.envelope.invocations.push(Entry::Parameter(0));
+                        patched_contracts += 1;
+                    }
+                }
+                assert_eq!(patched_contracts, 1, "expected Higher callable contract");
+                let mut patched_machines = 0usize;
+                for row in form
+                    .module
+                    .execution
+                    .callables
+                    .machine_envelopes
+                    .iter_mut()
+                    .flatten()
+                {
+                    let Some(machine) = form.module.machines.iter().find(|m| m.id == row.machine)
+                    else {
+                        continue;
+                    };
+                    if machine.parameters.len() == 1
+                        && row.envelope.invocations.is_empty()
+                        && matches!(
+                            machine.parameters[0].scalar_type,
+                            semantic_vocabulary::ScalarType::Callable(_)
+                        )
+                    {
+                        row.envelope.invocations.push(Entry::Parameter(0));
+                        patched_machines += 1;
+                    }
+                }
+                assert_eq!(patched_machines, 1, "expected run_higher machine envelope");
+            };
+
+        // Positive twin: invoking a known checked higher-order descriptor
+        // through a runtime callable variable is judged cleanly.
+        let mut known_descriptor = lower_entry(&format!(
+            "{base}\nmachine entry() -> u32 reaches none {{\n    let cb: Higher = run_higher;\n    let f: Apply = apply;\n    f(cb)\n}}\n"
+        ));
+        attach_nested_parameter_entry(&mut known_descriptor);
+        let accepted = crate::judge(Ok(known_descriptor))
+            .expect("judge selected checked higher-order descriptor");
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "selected checked higher-order descriptor must pass: {accepted:?}"
+        );
+
+        // Retained Unsupported soundness boundary: invoking an unknown formal
+        // higher-order callable without a checked body cannot establish what
+        // argument it passes to `cb`'s inner `invokes h` parameter.
+        let mut unknown_formal = lower_entry(&format!(
+            "{base}\nmachine entry(f: Apply) -> u32 reaches none invokes f {{\n    let cb: Higher = run_higher;\n    f(cb)\n}}\n"
+        ));
+        attach_nested_parameter_entry(&mut unknown_formal);
+        let fallback =
+            crate::judge(Ok(unknown_formal)).expect("judge unknown formal higher-order callable");
+        assert!(
+            matches!(
+                fallback,
+                RouteVerdict::FallBack(ref refused)
+                    if refused.reason == RefusalReason::Unsupported
+                        && refused
+                            .detail
+                            .contains("nested callable invocation needs its exact invocation actual mapping")
+            ),
+            "unknown higher-order formal must stay Unsupported: {fallback:?}"
+        );
+    }
 }

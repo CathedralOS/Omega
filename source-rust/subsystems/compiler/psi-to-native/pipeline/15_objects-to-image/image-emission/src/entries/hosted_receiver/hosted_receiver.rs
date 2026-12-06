@@ -116,6 +116,15 @@ pub(crate) fn validate_image(
         .as_ref()
         .ok_or_else(invalid)?
         .context();
+    if matches!(
+        &context.backing,
+        physical_recipes::hosted_program::HostedStackBacking::LinuxArguments(_)
+    ) {
+        if shim_bytes != &expected.text[offset..end] {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
     let physical_recipes::hosted_program::HostedStackBacking::Receiver { layout, .. } =
         &context.backing
     else {

@@ -403,11 +403,10 @@ machine entry() -> u32 {{ countdown(4) }}
         assert!(
             verdicts.iter().any(|verdict| matches!(
                 verdict, Ok(RouteVerdict::Rejected { unproved, .. })
-                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::RankComparison { .. }))
-            ) || matches!(
-                verdict, Ok(RouteVerdict::FallBack(refusal))
-                    | Err(crate::CompilationRefusal::Elaboration(refusal))
-                if refusal.detail.contains("removing strict rank edges")
+                    if unproved.iter().any(|row| matches!(
+                        row.kind,
+                        ObligationKind::RankComparison { .. } | ObligationKind::WellFoundedness { .. }
+                    ))
             )),
             "the {next} recursive route must fail its progress obligation"
         );
@@ -443,12 +442,30 @@ fn borrowed_slice_iterations_keep_their_measure_and_backing() {
 #[test]
 fn every_complete_cycle_must_cross_a_strict_edge() {
     let mut elaboration = ranked(false, false, true);
-    let refusal =
-        discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap_err();
-    assert!(
-        refusal.detail.contains("removing strict rank edges"),
-        "{}",
-        refusal.detail
+    let discharged =
+        discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap();
+    let tables = elaboration.tables.machines.get(id(1)).unwrap();
+    let (obligation, _) = tables
+        .obligations
+        .iter()
+        .find(|(_, row)| matches!(row.kind, ObligationKind::WellFoundedness { .. }))
+        .unwrap();
+    let refused = discharged
+        .machines
+        .get(id(1))
+        .unwrap()
+        .verdicts
+        .get(obligation)
+        .unwrap()
+        .as_ref()
+        .unwrap_err();
+    assert_eq!(
+        refused.reason,
+        RefusalReason::Unproved(UnprovedCause::NoDerivation)
+    );
+    assert_eq!(
+        refused.detail,
+        "a complete cycle preserves the measure on every edge"
     );
 }
 
@@ -522,10 +539,12 @@ machine entry() -> u32 {{ countdown(4) }}
     // catalog/lookalike cohort retains no selection. Neither grants a theory.
     assert!(
         verdicts.iter().any(|verdict| matches!(verdict,
-            Err(crate::CompilationRefusal::Elaboration(refusal)) | Ok(RouteVerdict::FallBack(refusal))
-                if matches!(refusal.detail.as_str(),
-                    "contract selected ranking view is not an admitted compiler ranking declaration while reading the body of `countdown`"
-                        | "contract ranking view has no admitted resolved selection while reading the body of `countdown`")
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|violation| matches!(
+                    violation.statement.as_str(),
+                    "selected ranking view is not an admitted compiler ranking declaration while reading the body of `countdown`"
+                        | "ranking view has no admitted resolved selection while reading the body of `countdown`"
+                ))
         )),
         "an authored bool function must not select the closed integer theory: {:?}",
         observed_verdicts(&verdicts)
@@ -801,9 +820,11 @@ machine entry() -> u64 {{ count(2, 5) }}
         let verdicts = crate::tests::boundary_calls::compilation_results_of(&program);
         assert!(
         verdicts.iter().any(|verdict| matches!(verdict,
-            Err(crate::CompilationRefusal::Elaboration(refusal)) | Ok(RouteVerdict::FallBack(refusal))
-                if refusal.detail.contains("ranking view is not an admitted compiler ranking declaration")
-                    || refusal.detail.contains("ranking view has no admitted resolved selection")
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|violation| {
+                    violation.statement.contains("ranking view is not an admitted compiler ranking declaration")
+                        || violation.statement.contains("ranking view has no admitted resolved selection")
+                })
         )),
         "an authored {view} has no ranking authority: {:?}",
         observed_verdicts(&verdicts)
@@ -843,9 +864,14 @@ fn selected_ranking_views_check_their_own_subject_and_catalog_header() {
     ] {
         let program = typed_with_ranking_catalog(text);
         let verdicts = crate::tests::boundary_calls::compilation_results_of(&program);
-        assert!(verdicts.iter().any(|verdict| matches!(verdict,
-            Err(crate::CompilationRefusal::Elaboration(refusal)) | Ok(RouteVerdict::FallBack(refusal)) if refusal.detail.contains(diagnostic)
-        )), "a selected view still owes its argument formation: {text}: {:?}", observed_verdicts(&verdicts));
+        assert!(
+            verdicts.iter().any(|verdict| matches!(verdict,
+                Ok(RouteVerdict::Rejected { violations, .. })
+                    if violations.iter().any(|violation| violation.statement.contains(diagnostic))
+            )),
+            "a selected view still owes its argument formation: {text}: {:?}",
+            observed_verdicts(&verdicts)
+        );
     }
     let mut program = typed_with_ranking_catalog(
         "machine entry(n: u32) terminates by n -> |nat|::Nat::Descending {}",
@@ -862,7 +888,9 @@ fn selected_ranking_views_check_their_own_subject_and_catalog_header() {
         .parameters = Default::default();
     let verdicts = crate::tests::boundary_calls::compilation_results_of(&program);
     assert!(verdicts.iter().any(|verdict| matches!(verdict,
-        Err(crate::CompilationRefusal::Elaboration(refusal)) | Ok(RouteVerdict::FallBack(refusal)) if refusal.detail.contains("exactly one subject")
+        Err(crate::CompilationRefusal::Elaboration(refusal)) | Ok(RouteVerdict::FallBack(refusal))
+            if refusal.reason == terminal_check_tables::RefusalReason::ForeignIdentity
+                && refusal.detail.contains("exactly one subject")
     )), "sealed source custody cannot hide a changed selected header: {:?}", observed_verdicts(&verdicts));
 }
 
@@ -906,14 +934,7 @@ fn a_slice_loop_must_shrink_the_slice_it_actually_passes() {
     let source = original.replace("checksum(bytes[1..],", "checksum(bytes,");
     assert_ne!(source, original);
     let source = format!("{source}\nmachine entry() crashes? Trap {{ main(); }}\n");
-    let results =
-        crate::tests::boundary_calls::compilation_results_of(&typed_with_ranking_catalog(&source));
-    assert!(results.iter().any(|result| matches!(result,
-        Ok(RouteVerdict::Rejected { unproved, .. }) if unproved.iter().any(|row| matches!(row.kind, ObligationKind::RankComparison { .. }))
-    ) || matches!(result,
-        Ok(RouteVerdict::FallBack(refusal)) | Err(crate::CompilationRefusal::Elaboration(refusal))
-        if refusal.detail.contains("removing strict rank edges")
-    )), "passing the unchanged slice cannot prove descent: {:?}", observed_verdicts(&results));
+    assert_rank_rejected(&source, "passing the unchanged slice cannot prove descent");
 }
 
 /// A ranked tail transfer that lends an element of a borrowed array
@@ -1006,15 +1027,19 @@ fn assert_all_accepted(text: &str, label: &str) {
 fn assert_rank_rejected(text: &str, label: &str) {
     let verdicts = judge_all(text);
     assert!(
-        verdicts.iter().any(|verdict| matches!(
-            verdict,
-            Ok(RouteVerdict::Rejected { unproved, .. })
-                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::RankComparison { .. }))
-        ) || matches!(
-            verdict,
-            Ok(RouteVerdict::FallBack(refusal)) | Err(crate::CompilationRefusal::Elaboration(refusal))
-                if refusal.detail.contains("removing strict rank edges")
-        )),
+        verdicts.iter().any(|verdict| {
+            let Ok(RouteVerdict::Rejected { unproved, .. }) = verdict else {
+                return false;
+            };
+            unproved.iter().any(|row| match row.kind {
+                ObligationKind::RankComparison { .. } => true,
+                ObligationKind::WellFoundedness { .. } => {
+                    row.cause == UnprovedCause::NoDerivation
+                        && row.detail == "a complete cycle preserves the measure on every edge"
+                }
+                _ => false,
+            })
+        }),
         "{label}: {:?}",
         observed_verdicts(&verdicts)
     );
@@ -1051,8 +1076,10 @@ machine entry() -> u64 {
     assert!(
         verdicts.iter().any(|verdict| matches!(
             verdict,
-            Ok(RouteVerdict::FallBack(refusal)) | Err(crate::CompilationRefusal::Elaboration(refusal))
-                if refusal.detail.contains("does not match its parameter type")
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|violation| {
+                    violation.statement.contains("does not match its parameter type")
+                })
         )),
         "wrong subject type for computed measure: {:?}",
         observed_verdicts(&verdicts)

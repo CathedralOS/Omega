@@ -3,7 +3,8 @@ use super::super::super::contract_wire::{CrashPredicate, Successor};
 use super::super::super::wire::{Reader, Writer};
 use super::super::super::wire_fields::{
     Arguments, ClaimBinding, ClaimTransfers, CleanupAction, CrashRoutes, Field, Id, Ids, List,
-    Optional, Path, ProofTerms, ScalarTerms, U32, wire_enum, wire_record,
+    Optional, Path, PrivilegeExit as PrivilegeExitField, ProofTerms, ScalarTerms, U32, wire_enum,
+    wire_record,
 };
 use terminal_psi::{ExternalCompletionKind, StructuralCaseSuccessorEdge, Terminator};
 
@@ -67,6 +68,13 @@ wire_enum! {
             cause: super::super::super::contract_wire::Cause,
             site_guard: List<CrashPredicate>,
             frontier_lower_bound: Ids,
+        },
+        21 => PrivilegeExit {
+            edge: Id,
+            machine_control: Id,
+            interrupt_control: Id,
+            kind: PrivilegeExitField,
+            operands: Ids,
         },
     }
     CompletionKind: ExternalCompletionKind, "ExternalCompletionKind" { 1 => ProcessExit }

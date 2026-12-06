@@ -75,6 +75,10 @@ pub enum TerminalAuthorityClosureLeafOrigin {
         machine: semantic_vocabulary::MachineId,
         operation: semantic_vocabulary::OperationId,
     },
+    CheckedTerminator {
+        machine: semantic_vocabulary::MachineId,
+        edge: semantic_vocabulary::EdgeId,
+    },
 }
 
 impl TerminalAuthorityClosureLeafOrigin {
@@ -85,10 +89,21 @@ impl TerminalAuthorityClosureLeafOrigin {
         semantic_vocabulary::OperationId,
     )> {
         match self {
-            Self::SelectedBoundary | Self::CheckedBoundary { .. } => None,
+            Self::SelectedBoundary
+            | Self::CheckedBoundary { .. }
+            | Self::CheckedTerminator { .. } => None,
             Self::CheckedPhysical { machine, operation }
             | Self::CheckedIntrinsic { machine, operation } => Some((machine, operation)),
         }
+    }
+
+    pub const fn is_checked_root(self) -> bool {
+        matches!(
+            self,
+            Self::CheckedPhysical { .. }
+                | Self::CheckedIntrinsic { .. }
+                | Self::CheckedTerminator { .. }
+        )
     }
 }
 
@@ -217,6 +232,7 @@ impl TerminalAuthorityClosureLeaf {
         if matches!(
             self.origin,
             TerminalAuthorityClosureLeafOrigin::CheckedIntrinsic { .. }
+                | TerminalAuthorityClosureLeafOrigin::CheckedTerminator { .. }
         ) && !matches!(
             self.mechanism,
             TerminalMechanismIdentity::CompilerIntrinsic(_)
@@ -232,7 +248,7 @@ impl TerminalAuthorityClosureLeaf {
             self.custody,
             TerminalAuthorityClosureCustody::ProgramRoot { .. }
         ) {
-            if self.origin.checked_site().is_none() {
+            if !self.origin.is_checked_root() {
                 return Err(TerminalAuthorityClosureReviewBuildError::MechanismOriginMismatch);
             }
             if self.permitted.is_some() {
@@ -649,6 +665,11 @@ fn terminal_authority_closure_review_identity(
                 digest.byte(2);
                 digest.raw(&machine.get().to_be_bytes());
                 digest.raw(&operation.get().to_be_bytes());
+            }
+            TerminalAuthorityClosureLeafOrigin::CheckedTerminator { machine, edge } => {
+                digest.byte(4);
+                digest.raw(&machine.get().to_be_bytes());
+                digest.raw(&edge.get().to_be_bytes());
             }
         }
         let mechanism = terminal_mechanism_identity_bytes(leaf.mechanism);

@@ -1563,6 +1563,19 @@ fn promote_function(
         );
     }
 
+    let post_multi_def = collect_multi_def_vregs(function);
+    cleanup::fold_scalar_immediates(function, environment, keys, &post_multi_def);
+    if cleanup::fold_boolean_branches(function, &post_multi_def) {
+        dce_and_copy_prop(
+            function,
+            &slot_sizes,
+            &all_non_escaping,
+            &all_edge_reads,
+            &post_multi_def,
+            &folded_ext_load_ids,
+        );
+    }
+
     // Map any deleted external Load64 halves onto their replacement PackedLoad* instruction.
     if !folded_ext_load_groups.is_empty() {
         let mut surviving_insts = HashSet::new();
@@ -1596,18 +1609,73 @@ fn promote_function(
         }
     }
 
-    // Reconcile memory_accesses after rewrites/deletions.
+    // Reconcile memory_accesses after rewrites/deletions before contraction/renumbering.
     reconcile_memory_accesses(function, &mem_remap, &mem_delete);
-
-    // Prune dead virtual registers (keeping all parameter registers) and unused local slots,
-    // ensuring every VirtualRegisterOrigin instruction still exists before renumber_function.
     prune_dead_metadata(function);
+    renumber_function(function);
+
+    // Contract empty EdgeTransfer/Jump blocks left by vector promotion and merge
+    // single-predecessor jump chains, then run one final boolean/DCE cleanup.
+    let copy_i64_row = environment
+        .constraint(keys.copy_i64)
+        .ok_or(StructuralRewriteError::MissingConstraint(keys.copy_i64))?;
+    let copy_128 = packed_keys.copy_128_reg.and_then(|key| {
+        environment
+            .constraint(key)
+            .map(|row| (key, row, vec128_class))
+    });
+    let copy_256 = keys.packed_copy_256_reg.and_then(|key| {
+        environment
+            .constraint(key)
+            .and_then(|row| row.operands.first().map(|op| (key, row, op.class)))
+    });
+    let edge_copy_rows = crate::selected_rewrites::call_inlining::EdgeCopyRows {
+        copy_i64_row,
+        copy_i64_class: gpr64_class,
+        copy_128,
+        copy_256,
+    };
+    let blocks_before = function.blocks.len();
+    let threaded = crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
+    crate::selected_rewrites::call_inlining::fold_edge_transfer_chains(function, &edge_copy_rows)?;
+    crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+    let threaded_after =
+        crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
+    if threaded || threaded_after || function.blocks.len() != blocks_before {
+        let post_contract_multi_def = collect_multi_def_vregs(function);
+        cleanup::fold_scalar_immediates(function, environment, keys, &post_contract_multi_def);
+        cleanup::fold_boolean_branches(function, &post_contract_multi_def);
+        dce_and_copy_prop(
+            function,
+            &slot_sizes,
+            &all_non_escaping,
+            &all_edge_reads,
+            &post_contract_multi_def,
+            &folded_ext_load_ids,
+        );
+        cleanup::fold_scalar_immediates(function, environment, keys, &post_contract_multi_def);
+        if cleanup::fold_boolean_branches(function, &post_contract_multi_def) {
+            dce_and_copy_prop(
+                function,
+                &slot_sizes,
+                &all_non_escaping,
+                &all_edge_reads,
+                &post_contract_multi_def,
+                &folded_ext_load_ids,
+            );
+        }
+        crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
+        crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+        reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+        prune_dead_metadata(function);
+        renumber_function(function);
+    }
 
     // Late vzeroupper placement (x86-64 only): if any surviving VirtualRegister uses VECTOR256,
     // clear upper YMM halves immediately before every call and every Return terminator.
-    insert_late_vzeroupper(function, environment, keys);
-
-    renumber_function(function);
+    if insert_late_vzeroupper(function, environment, keys) {
+        renumber_function(function);
+    }
     Ok(())
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::publication::identity as foreign;
 
 impl<'t> Program<'t> {
     /// The member's body contract is an independent obligation of the
@@ -39,10 +40,7 @@ impl<'t> Program<'t> {
     ) -> Checked<MachineId> {
         let id = self.next_identity()?;
         if self.type_purpose == crate::read::storage_metadata::TypePurpose::StorageDescription {
-            return Err(refuse_at(
-                id,
-                Unserved::Declaration("machine admission after storage metadata"),
-            ));
+            return Err(foreign(id, "machine admission after storage metadata"));
         }
         let (machine, _) = self.declaration(id, symbol)?;
         let bound = self
@@ -51,9 +49,9 @@ impl<'t> Program<'t> {
         if let Some((owner, required)) = bound
             && (owner != declaring_trait || !self.applies_requirement(required, requirement))
         {
-            return Err(refuse_at(
+            return Err(foreign(
                 id,
-                Unserved::Machine("conformance witness cannot rebind a declared requirement"),
+                "conformance witness cannot rebind a declared requirement",
             ));
         }
         if bound.is_some() {
@@ -99,9 +97,9 @@ impl<'t> Program<'t> {
         reading: Reading,
     ) -> Checked<MachineId> {
         if self.type_purpose == crate::read::storage_metadata::TypePurpose::StorageDescription {
-            return Err(refuse_at(
+            return Err(foreign(
                 diagnostic,
-                Unserved::Declaration("machine admission after storage metadata"),
+                "machine admission after storage metadata",
             ));
         }
         if self.unapplied_type_map_body(symbol)
@@ -193,7 +191,11 @@ impl<'t> Program<'t> {
                 .iter()
                 .zip(&alternative.arguments)
                 .filter_map(|(parameter, argument)| match argument {
-                    crate::read::AlternativeArgument::Closed(reference) => {
+                    crate::read::AlternativeArgument::Written(reference)
+                        if crate::source_state::domain::index_argument_is_closed(
+                            self.typed, *reference,
+                        ) =>
+                    {
                         Some((parameter.symbol, *reference))
                     }
                     _ => None,
@@ -318,9 +320,9 @@ impl<'t> Program<'t> {
             let mut enclosing = Vec::with_capacity(parameters.len() + arguments.len());
             if let Some(written) = map_arguments {
                 if !self.rigid || parameters.len() != written.len() {
-                    return Err(refuse_at(
+                    return Err(foreign(
                         caller,
-                        Unserved::Call("symbolic map argument roster differs from its constructor"),
+                        "symbolic map argument roster differs from its constructor",
                     ));
                 }
                 for (parameter, &reference) in parameters.iter().zip(written) {
@@ -345,19 +347,15 @@ impl<'t> Program<'t> {
                 let scope = self
                     .machine_context(caller)
                     .map(|row| &row.scope)
-                    .ok_or_else(|| {
-                        refuse_at(caller, Unserved::Call("map member lost its calling scope"))
-                    })?;
+                    .ok_or_else(|| foreign(caller, "map member lost its calling scope"))?;
                 for parameter in parameters {
                     let (_, value) = scope
                         .iter()
                         .find(|(binder, _)| *binder == parameter.symbol)
                         .ok_or_else(|| {
-                            refuse_at(
+                            foreign(
                                 caller,
-                                Unserved::Call(
-                                    "map member has no supplied type for its enclosing binder",
-                                ),
+                                "map member has no supplied type for its enclosing binder",
                             )
                         })?;
                     enclosing.push(*value);
@@ -366,10 +364,7 @@ impl<'t> Program<'t> {
             enclosing.append(&mut arguments);
             arguments = enclosing;
         } else if map_arguments.is_some() {
-            return Err(refuse_at(
-                caller,
-                Unserved::Call("named member lost its supplying map"),
-            ));
+            return Err(foreign(caller, "named member lost its supplying map"));
         }
         if let Some((id, _, _)) = self.applied.iter().find(|(id, applied, _)| {
             self.symbols.get(*id) == Some(&symbol) && self.same_type_arguments(applied, &arguments)
@@ -402,9 +397,9 @@ impl<'t> Program<'t> {
             };
             ancestor = self.applied[position].2;
             if ancestor.is_some_and(|parent| parent >= current) {
-                return Err(refuse_at(
+                return Err(foreign(
                     caller,
-                    Unserved::Call("type application has an invalid caller ancestry"),
+                    "type application has an invalid caller ancestry",
                 ));
             }
         }
@@ -478,14 +473,14 @@ impl<'t> Program<'t> {
                     .trait_machine_signature(closed.template)
                     .is_some_and(|(owner, _)| owner.symbol == declaring_trait)
             {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     id,
                     "the applied requirement belongs to another trait",
                 ));
             }
             typed
                 .require_closed_requirement_call_application(requirement, closed.application)
-                .map_err(|reason| crate::read::unavailable(id, reason))?;
+                .map_err(|reason| foreign(id, reason))?;
             return Ok(closed.signature);
         }
         typed
@@ -496,12 +491,7 @@ impl<'t> Program<'t> {
                     .iter()
                     .find(|signature| signature.symbol == requirement)
             })
-            .ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Machine("requirement that its trait does not declare"),
-                )
-            })
+            .ok_or_else(|| foreign(id, "requirement that its trait does not declare"))
     }
 
     /// Both sides of a generic witness read applications in the same source

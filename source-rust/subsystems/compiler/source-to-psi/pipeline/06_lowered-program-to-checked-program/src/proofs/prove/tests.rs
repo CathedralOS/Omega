@@ -4260,6 +4260,91 @@ fn mutual_open_sum_cycle_terminates_cleanly_at_landing_limit() {
 }
 
 #[test]
+fn nested_interior_sum_edges_do_not_recurse_reentrantly() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    let mut values = IdTable::default();
+    let mut next_param = |position: u32| {
+        let id = values.push(ValueRow {
+            scalar_type,
+            origin: ValueOrigin::MachineParameter { position },
+            rigid: None,
+        });
+        ScalarTerm::value(id, scalar_type)
+    };
+    let mut pos = 0u32;
+    let mut vars = || {
+        let v = next_param(pos);
+        pos += 1;
+        v
+    };
+    // Build a 6-stage chain of symbolic offset rooms `end_i - start_i` paired with
+    // exact sums `sum_i = start_i + offset_i`, where `end_i` is a symbolic value so
+    // `interior_sum_edges` is eligible at every stage.
+    let mut starts = Vec::new();
+    let mut ends = Vec::new();
+    let mut counts = Vec::new();
+    let mut offsets = Vec::new();
+    let mut sums = Vec::new();
+    for _ in 0..6 {
+        starts.push(vars());
+        ends.push(vars());
+        counts.push(vars());
+        offsets.push(vars());
+        sums.push(vars());
+    }
+    let unrelated = vars();
+
+    let mut assumptions = Vec::new();
+    for i in 0..6 {
+        let gap =
+            ScalarTerm::exact_integer_subtract(ty, ends[i].clone(), starts[i].clone()).unwrap();
+        let sum = ScalarTerm::exact_integer_add(ty, starts[i].clone(), offsets[i].clone()).unwrap();
+        assumptions.push(Proposition::LessOrEqual(starts[i].clone(), ends[i].clone()));
+        assumptions.push(Proposition::LessOrEqual(counts[i].clone(), gap));
+        assumptions.push(Proposition::LessOrEqual(
+            offsets[i].clone(),
+            counts[i].clone(),
+        ));
+        assumptions.push(Proposition::Equal(sums[i].clone(), sum));
+        if i + 1 < 6 {
+            assumptions.push(Proposition::LessOrEqual(
+                ends[i].clone(),
+                sums[i + 1].clone(),
+            ));
+        }
+    }
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+
+    // Unprovable goal over the chained offset-room sums must fail quickly without
+    // exhausting the step budget or recursing exponentially through `interior_sum_edges`.
+    let unprovable = Proposition::LessThan(sums[0].clone(), unrelated);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    assert!(prover.prove(&unprovable).is_err());
+    assert!(
+        !prover.steps_exhausted(),
+        "nested interior_sum_edges must not exhaust the step budget"
+    );
+    let spent = PROOF_STEP_BUDGET - prover.remaining_steps;
+    assert!(
+        spent < 4_000,
+        "expected bounded search under interior_sum_search guard, spent {spent} steps"
+    );
+
+    // Positive check: a single-step strict interior sum `offset_0 < count_0 <= end_0 - start_0`
+    // still proves `sum_0 < end_0` and chains to `sum_0 < sums[1]`.
+    assumptions.push(Proposition::LessThan(offsets[0].clone(), counts[0].clone()));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let provable = Proposition::LessThan(sums[0].clone(), sums[1].clone());
+    let proof = prover.prove(&provable).unwrap();
+    proof_admission::accept_certificate(&context, &provable, &assumptions, &[], &proof).unwrap();
+}
+
+#[test]
 fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);
@@ -4530,4 +4615,78 @@ fn signed_multi_stride_requires_nonnegative_stride_proof() {
     let mut prover = Prover::new(&context, &positive, &[], &values, &mut activity);
     let proof = prover.prove(&goal).unwrap();
     proof_admission::accept_certificate(&context, &goal, &positive, &[], &proof).unwrap();
+}
+
+// A fixed-array UTF-8 obligation expands to several implications per byte
+// whose antecedents (`0xC2 <= b && b <= 0xDF`, `b == 0xE0`, etc.) contradict
+// `b <= 0x7F` (`AsciiOnly`). Refuting those antecedents in place avoids
+// cloning every fact per implication in `prove_under`, while a byte whose
+// bound still admits the antecedent must remain refused.
+#[test]
+fn vacuous_implication_premises_refute_in_place_without_exhausting_steps() {
+    let byte = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let scalar_type = ScalarType::Integer(byte);
+    let count = 31u32;
+    let extra = 40u32;
+    let values = IdTable::from_rows((0..(count + extra)).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let term =
+        |index: u32| ScalarTerm::value(ValueId::new(u64::from(index) + 1).unwrap(), scalar_type);
+    let lit =
+        |value: u8| ScalarTerm::integer(byte, IntegerValue::Unsigned(u128::from(value))).unwrap();
+
+    let mut assumptions = Vec::new();
+    for i in 0..count {
+        assumptions.push(Proposition::LessOrEqual(term(i), lit(0x7F)));
+    }
+    for i in count..(count + extra) {
+        assumptions.push(Proposition::LessOrEqual(term(i), lit(200)));
+    }
+
+    let mut rules = Vec::new();
+    for i in 0..count {
+        let b = term(i);
+        for (low, high) in [(0xC2, 0xDF), (0xE0, 0xEF), (0xF0, 0xF4), (0x80, 0xBF)] {
+            rules.push(Proposition::Implication {
+                premise: Box::new(Proposition::Conjunction(vec![
+                    Proposition::LessOrEqual(lit(low), b.clone()),
+                    Proposition::LessOrEqual(b.clone(), lit(high)),
+                ])),
+                conclusion: Box::new(Proposition::Falsehood),
+            });
+        }
+        for exact in [0xE0, 0xED, 0xF0, 0xF4] {
+            rules.push(Proposition::Implication {
+                premise: Box::new(Proposition::Equal(b.clone(), lit(exact))),
+                conclusion: Box::new(Proposition::Falsehood),
+            });
+        }
+    }
+    let goal = Proposition::Conjunction(rules);
+
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover.prove(&goal).unwrap();
+    assert!(!prover.steps_exhausted());
+    assert_eq!(activity.started, 1);
+    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+
+    // Negative twin: relaxing byte 0 to `<= 0xE0` leaves `b0 == 0xE0` possible.
+    let mut negative = assumptions;
+    negative[0] = Proposition::LessOrEqual(term(0), lit(0xE0));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &negative, &[], &values, &mut activity);
+    assert!(prover.prove(&goal).is_err());
 }

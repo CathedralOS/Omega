@@ -52,7 +52,8 @@ pub fn capture_source_publication(
                         Operation::InvokeNoNormal { psi_edge, .. }
                         | Operation::ExternalCompletion { psi_edge, .. }
                         | Operation::EliminateEmpty { psi_edge, .. }
-                        | Operation::Crash { psi_edge, .. } => *psi_edge,
+                        | Operation::Crash { psi_edge, .. }
+                        | Operation::PrivilegeExit { psi_edge, .. } => *psi_edge,
                         _ => return Err("publication operation has no semantic occurrence".into()),
                     };
                     sites.push((PsiProvenance::Edge(edge), ordinal));
@@ -159,7 +160,8 @@ pub(crate) fn verify_source_publication(
                     | Operation::InvokeNoNormal { psi_edge, .. }
                     | Operation::ExternalCompletion { psi_edge, .. }
                     | Operation::EliminateEmpty { psi_edge, .. }
-                    | Operation::Crash { psi_edge, .. } => edges.push(*psi_edge),
+                    | Operation::Crash { psi_edge, .. }
+                    | Operation::PrivilegeExit { psi_edge, .. } => edges.push(*psi_edge),
                     Operation::Conditional {
                         when_true,
                         when_false,
@@ -704,6 +706,7 @@ fn scalar_array_is_read_only(
                 }
                 Operation::ReleaseActivationClaim { source, .. }
                 | Operation::GlobalDescriptorTable { source, .. }
+                | Operation::FxState { source, .. }
                 | Operation::ByteSequenceWrite {
                     destination: source,
                     ..
@@ -861,7 +864,8 @@ fn scalar_array_is_read_only(
                 | Operation::IntegerShift { .. }
                 | Operation::IntegerArithmetic { .. }
                 | Operation::TrappingInteger { .. }
-                | Operation::Crash { .. } => {}
+                | Operation::Crash { .. }
+                | Operation::PrivilegeExit { .. } => {}
             }
         }
         if !changed {

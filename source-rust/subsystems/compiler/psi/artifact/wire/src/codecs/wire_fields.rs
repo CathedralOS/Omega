@@ -606,11 +606,19 @@ impl Field<semantic_vocabulary::compiler_evaluation::DeclarationCustody> for Cus
     }
 }
 
-use terminal_psi::GlobalDescriptorTableOperation;
+use terminal_psi::{FxStateOperation, GlobalDescriptorTableOperation, PrivilegeExitKind};
 wire_enum! {
     GlobalDescriptorTable: GlobalDescriptorTableOperation, "GlobalDescriptorTableOperation" {
         0 => Store,
         1 => Load,
+    }
+    FxState: FxStateOperation, "FxStateOperation" {
+        0 => Save,
+        1 => Restore,
+    }
+    PrivilegeExit: PrivilegeExitKind, "PrivilegeExitKind" {
+        0 => InterruptReturn,
+        1 => SystemReturn,
     }
 }
 

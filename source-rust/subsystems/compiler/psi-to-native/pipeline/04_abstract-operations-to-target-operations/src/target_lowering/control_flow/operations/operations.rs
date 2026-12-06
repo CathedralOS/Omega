@@ -279,6 +279,22 @@ pub(crate) fn lower_operation(
             site.provenance.operations.push(*psi_operation);
             Ok(())
         }
+        AbstractOperation::FxState {
+            psi_operation,
+            operation,
+            source,
+        } => {
+            site.operations.push(TargetUnitOperation::FxState {
+                psi_operation: *psi_operation,
+                operation: *operation,
+                source: source.clone(),
+                indices: super::scalar_sources::projection_indices(
+                    function, site.types, site.live, source,
+                )?,
+            });
+            site.provenance.operations.push(*psi_operation);
+            Ok(())
+        }
         AbstractOperation::RegisterAccess {
             psi_operation,
             service,

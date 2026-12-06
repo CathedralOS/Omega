@@ -1,3 +1,4 @@
+use super::members::{foreign, reject_unpositioned};
 use super::*;
 
 /// Whether the rows of a record pattern name each declared field at most
@@ -10,13 +11,13 @@ pub(super) fn record_roster_coverage(
     roster: &[crate::source_state::expression::TableMatchField],
     waives_rest: bool,
 ) -> Checked<()> {
-    let refused = |what| refuse_at(id, what);
     let mut declared = fields.to_vec();
     declared.sort_unstable_by_key(|field| (field.generation(), field.arena_index()));
     if declared.windows(2).any(|fields| fields[0] == fields[1]) {
-        return Err(refused(Unserved::Spelling(
+        return Err(foreign(
+            id,
             "record pattern over ambiguous field declarations",
-        )));
+        ));
     }
     let mut used = vec![false; declared.len()];
     for row in roster {
@@ -31,15 +32,13 @@ pub(super) fn record_roster_coverage(
                     .ok()
             })
             .flatten()
-            .ok_or_else(|| refused(Unserved::Spelling("record pattern field without a symbol")))?;
+            .ok_or_else(|| foreign(id, "record pattern field without a symbol"))?;
         if std::mem::replace(&mut used[position], true) {
-            return Err(refused(Unserved::Typing("record pattern repeats a field")));
+            return Err(reject_unpositioned(id, "record pattern repeats a field"));
         }
     }
     if !waives_rest && used.iter().any(|used| !used) {
-        return Err(refused(Unserved::Statement(
-            "record pattern that omits a field",
-        )));
+        return Err(reject_unpositioned(id, "record pattern that omits a field"));
     }
     Ok(())
 }
@@ -77,7 +76,7 @@ pub(super) fn record_shape_for(
     let unserved = |what| Err(refuse_at(id, Unserved::Type(what)));
     if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
         if !members.is_empty() {
-            return unserved("opaque data with declared members");
+            return Err(reject_unpositioned(id, "opaque data with declared members"));
         }
         if !data.requires_facts.is_empty() {
             return unserved("opaque data without its checked value predicates");
@@ -179,10 +178,7 @@ pub(in crate::read) fn lifetime_binders(
 ) -> Checked<()> {
     for (position, binder) in binders.iter().enumerate() {
         if binder.as_str().is_empty() {
-            return Err(refuse_at(
-                id,
-                Unserved::Spelling("lifetime parameter without a tag"),
-            ));
+            return Err(foreign(id, "lifetime parameter without a tag"));
         }
         // Wrong in every program, not a form left unread: a rejection.
         if binders[..position]
@@ -239,22 +235,24 @@ pub(in crate::read) fn lifetime_application(
     retained: &[RetainedLifetime<'_>],
     declares: impl Fn(&str) -> bool,
 ) -> Checked<()> {
-    let typing = |what| Err(refuse_at(id, Unserved::Typing(what)));
     if arguments.len() != declared {
-        return typing("lifetime argument count differs from the data declaration's");
+        return Err(reject_unpositioned(
+            id,
+            "lifetime argument count differs from the data declaration's",
+        ));
     }
     if !retained.is_empty() && retained.len() != arguments.len() {
-        return typing("lifetime argument its owner does not declare");
+        return Err(foreign(id, "lifetime argument its owner does not declare"));
     }
     for (slot, argument) in arguments.iter().enumerate() {
         let tag = argument.as_str();
         if tag.is_empty() {
-            return typing("lifetime argument its owner does not declare");
+            return Err(foreign(id, "lifetime argument its owner does not declare"));
         }
         match retained.get(slot) {
             Some(RetainedLifetime::Resolved(parameter)) => {
                 if *parameter != Some(tag) {
-                    return typing("lifetime argument its owner does not declare");
+                    return Err(foreign(id, "lifetime argument its owner does not declare"));
                 }
             }
             // An authored tag the owner has no binder for: the program is

@@ -285,6 +285,7 @@ operation_semantic_rows! {
     ReadSegmentSelector => ("schema:operation:read-segment-selector", LeafDenotation, None),
     ReadTaskRegister => ("schema:operation:read-task-register", LeafDenotation, None),
     GlobalDescriptorTable => ("schema:operation:global-descriptor-table", LeafDenotation, None),
+    FxState => ("schema:operation:fx-state", LeafDenotation, None),
 }
 
 pub(crate) fn exact_operation_semantic_row_in(

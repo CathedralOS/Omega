@@ -88,10 +88,14 @@ explicit boot-envelope assumptions, not proved absences.
 [Checked assembly](../language/assembly.md) owns source syntax, block assertions
 and clobbers, instruction requirements, regime changes, and control flow.
 
-Entry/exit instructions like `iretq` and `sysret` are deriver-only; source
-cannot synthesize control exits. Provider-only checked `lidt` requires consumer
-CPU and table publication authority and accounts for its descriptor read,
-scratch clobber, state change, and reach. The compiler owns that instruction
-contract, not the OS's IDT lifecycle; the backend accounts for its
+Checked target `asm` admits x86-64 privilege-transition, address-space, and
+FPU-state instructions (`iretq`, `sysret`/`sysretq`, `mov cr3`, and
+`fxsave64`/`fxrstor64`) under explicit compiler-checked instruction obligations
+rather than hardcoding an OS trap-frame layout in the deriver (see
+[privilege and trap-frame instructions](../language/assembly.md#privilege-and-trap-frame-instructions)).
+Provider-only checked `lidt` requires consumer CPU and table publication
+authority and accounts for its descriptor read, scratch clobber, state change,
+and reach. The compiler owns each instruction's architectural contract, not the
+OS's IDT, trap-frame, or scheduler lifecycle; the backend accounts for its
 [machine-state effects](machine_state_evidence.md) during realization. Prebuilt
 foreign code uses provider admission.

@@ -27,8 +27,9 @@ pub(super) struct Witness<'a> {
 
 impl<'a> Carry<'a> {
     /// Builds proof reuse for `generic`'s `template` into `specialization`. Refuses
-    /// as `Unsupported` if `specialization` has a different body (`corresponds`) or
-    /// contract instantiation (`Instantiation::of`).
+    /// as `ForeignIdentity` if `specialization` has a different body (`corresponds`)
+    /// or mismatched contract instantiation (`Instantiation::of`), or `Unsupported`
+    /// when proof reuse hits an explicit correspondence or pairing boundary.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         generic: &'a Elaboration,
@@ -351,6 +352,7 @@ impl Carry<'_> {
                     if *e == exit && *c == clause)
             }),
             ObligationKind::OperationSafety { .. }
+            | ObligationKind::AssemblyInstructionContract { .. }
             | ObligationKind::CollectionRequirement { .. }
             | ObligationKind::DataDomain { .. }
             | ObligationKind::RecordIndexCompatibility { .. } => {

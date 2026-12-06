@@ -62,7 +62,7 @@ impl Lowering<'_> {
         self.active_rank = Some(values);
         if let Some(range) = &ranking.range {
             let Some([measure]) = self.active_rank.as_deref() else {
-                return Err(self.unserved_rank("a scalar rank range needs exactly one measure"));
+                return Err(self.internal("a scalar rank range needs exactly one measure"));
             };
             self.establish_rank_range(*measure, range, &inputs)?;
         }
@@ -171,10 +171,10 @@ impl Lowering<'_> {
 
         let signature = self.member_signature(callee)?;
         let Some(ranking) = &signature.ranking else {
-            return Err(self.unserved_rank("non-tail recursive callee has no ranking witness"));
+            return Err(self.internal("non-tail recursive callee has no ranking witness"));
         };
         let Some(before) = self.active_rank.clone() else {
-            return Err(self.unserved_rank("non-tail recursive caller has no ranking observation"));
+            return Err(self.internal("non-tail recursive caller has no ranking observation"));
         };
         let inputs = self.rank_inputs(&signature, scalars, structural)?;
         let after = self.observe_ranks(&ranking.measures, &inputs)?;
@@ -782,7 +782,7 @@ impl Lowering<'_> {
                     .and_then(Option::as_ref)
                     .ok_or_else(|| {
                         let mut refusal =
-                            self.unserved_rank("a cyclic block has no ranking observation");
+                            self.internal("a cyclic block has no ranking observation");
                         refusal.site = terminal_check_tables::RefusalSite::Machine(
                             self.id,
                             Construct::Block(*block),

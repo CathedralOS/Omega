@@ -685,10 +685,10 @@ impl HeaderError {
         use terminal_check_tables::{Construct, Refusal, RefusalReason, RefusalSite};
         let detail = match self {
             Self::Unavailable(reason) => {
-                return crate::refuse(
-                    machine,
-                    Construct::Machine,
-                    crate::Unserved::Declaration(reason),
+                return Refusal::at(
+                    RefusalReason::ForeignIdentity,
+                    RefusalSite::Machine(machine, Construct::Machine),
+                    reason,
                 );
             }
             Self::CallbackReach { service, limit } => {
@@ -745,10 +745,13 @@ impl DeclarationError {
             Self::StaticReach(error) => error,
         };
         let machine = error.call.as_ref().map_or(diagnostic, |call| call.caller);
-        let mut refusal = crate::refuse(
-            machine,
-            terminal_check_tables::Construct::Machine,
-            crate::Unserved::Declaration(error.reason),
+        let mut refusal = terminal_check_tables::Refusal::at(
+            terminal_check_tables::RefusalReason::ForeignIdentity,
+            terminal_check_tables::RefusalSite::Machine(
+                machine,
+                terminal_check_tables::Construct::Machine,
+            ),
+            error.reason,
         );
         if let Some(call) = &error.call {
             if let Some(&caller) = program.symbols.get(call.caller) {
@@ -904,3 +907,118 @@ use providers::{application, declaration};
 pub(crate) use specializations::{
     TemplateCommitments, close_specializations, template_commitment_for,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_symbols::SymbolTableBuilder;
+    use semantic_vocabulary::{InvocationSite, OperationId, ServiceId};
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::{Construct, RefusalReason, RefusalSite};
+    use terminal_semantics::static_reach::{CallContext, DerivationError};
+
+    fn minimal_elaboration(machine: MachineId) -> Elaboration {
+        let mut bodies = IdTable::default();
+        bodies.push(crate::Body {
+            assembly_target_requirement: Default::default(),
+            slots: Vec::new(),
+            statements: vec![crate::Statement::Arm {
+                guard: crate::ArmGuard::Always,
+                target: crate::Target::Unit,
+                source: crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            }],
+        });
+        let mut signatures = IdTable::default();
+        signatures.push(crate::Signature::unread());
+        crate::lower_bodies(machine, &bodies, &signatures, &IdTable::default())
+            .expect("trivial body lowers")
+    }
+
+    #[test]
+    fn declaration_and_header_errors_classify_foreign_identity_and_violations() {
+        let caller = MachineId::new(1).expect("nonzero machine id");
+        let callee = MachineId::new(2).expect("nonzero machine id");
+        let elaboration = minimal_elaboration(caller);
+
+        // ForeignIdentity: internal declaration table / handoff failure via HeaderError::Unavailable.
+        let unavailable = HeaderError::Unavailable("a published service has no identity")
+            .into_refusal(caller, &elaboration);
+        assert_eq!(unavailable.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            unavailable.site,
+            RefusalSite::Machine(caller, Construct::Machine)
+        );
+        assert_eq!(unavailable.detail, "a published service has no identity");
+
+        // Violation: selected callback exceeding authored reach or operational bounds.
+        let service = ServiceId::new(1).expect("nonzero service id");
+        let reach_violation = HeaderError::CallbackReach {
+            service,
+            limit: Vec::new(),
+        }
+        .into_refusal(caller, &elaboration);
+        assert_eq!(reach_violation.reason, RefusalReason::Violation);
+        assert!(
+            reach_violation
+                .detail
+                .contains("a selected static callback exceeds its authored reach bound")
+        );
+
+        let bound_violation =
+            HeaderError::CallbackBound("a selected static callback exceeds its crash bound")
+                .into_refusal(caller, &elaboration);
+        assert_eq!(bound_violation.reason, RefusalReason::Violation);
+        assert_eq!(
+            bound_violation.detail,
+            "a selected static callback exceeds its crash bound"
+        );
+
+        // ForeignIdentity: bare and call-contextualized static reach derivation defects.
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            [
+                (SymbolKind::Machine, SymbolNameRef::Static("caller_fn")),
+                (SymbolKind::Machine, SymbolNameRef::Static("required_cb")),
+            ],
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let caller_sym = handles[0];
+        let callee_sym = handles[1];
+        let typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let mut program = crate::read::Program::new(&typed, false);
+        program.symbols.push(caller_sym);
+        program.symbols.push(callee_sym);
+
+        let bare_reach = DeclarationError::StaticReach(DerivationError::from(
+            "static reach names an absent machine",
+        ))
+        .into_refusal(caller, &program, &elaboration);
+        assert_eq!(bare_reach.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(bare_reach.detail, "static reach names an absent machine");
+        assert_eq!(bare_reach.source_span, None);
+
+        let contextual_reach = DeclarationError::StaticReach(DerivationError {
+            reason: "abstract callback call lost its exact originating parameter",
+            call: Some(CallContext {
+                caller,
+                site: InvocationSite::Operation(OperationId::new(1).expect("nonzero operation id")),
+                callee,
+                binding: None,
+                parameters: Vec::new(),
+            }),
+        })
+        .into_refusal(callee, &program, &elaboration);
+        assert_eq!(contextual_reach.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            contextual_reach.site,
+            RefusalSite::Machine(caller, Construct::Machine)
+        );
+        assert!(contextual_reach.detail.contains("caller_fn"));
+        assert!(contextual_reach.detail.contains("required_cb"));
+    }
+}

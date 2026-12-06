@@ -567,6 +567,7 @@ fn entry_claim_is_retired(
                     }
                 }
                 Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. }
                 | Terminator::EliminateEmpty { .. }
                 | Terminator::ExternalCompletion { .. }
                 | Terminator::InvokeNoNormal { .. } => {}

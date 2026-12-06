@@ -673,6 +673,13 @@ fn check_reach(
                         },
                     ));
                     }
+                    OperationKind::FxState { operation, .. } => {
+                        return Err(TerminalInterpretError::UnsupportedCapability(
+                            TerminalUnsupportedCapability::RegisterAccess {
+                                operation: terminal_psi::RegisterOperation::FxState(*operation),
+                            },
+                        ));
+                    }
                     OperationKind::RegisterAccess { event, .. } => {
                         return Err(TerminalInterpretError::UnsupportedCapability(
                             TerminalUnsupportedCapability::RegisterAccess {
@@ -820,6 +827,13 @@ fn check_reach(
                             kind: *kind,
                         });
                     }
+                }
+                Terminator::PrivilegeExit { kind, .. } => {
+                    return Err(TerminalInterpretError::UnsupportedCapability(
+                        TerminalUnsupportedCapability::RegisterAccess {
+                            operation: terminal_psi::RegisterOperation::PrivilegeExit(*kind),
+                        },
+                    ));
                 }
                 Terminator::Jump { target, .. } => blocks.push(*target),
                 Terminator::Conditional {

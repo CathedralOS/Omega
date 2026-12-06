@@ -100,11 +100,12 @@ fn unproved(text: &str) -> Vec<UnprovedObligation> {
 
 fn refused(text: &str) -> String {
     match judged(text) {
-        RouteVerdict::FallBack(refusal) => {
-            assert_eq!(refusal.reason, RefusalReason::Unsupported);
-            refusal.detail
+        RouteVerdict::Rejected { violations, .. } if violations.len() == 1 => {
+            violations[0].statement.clone()
         }
-        verdict => panic!("the program must be refused: {verdict:?}\n{text}"),
+        verdict => {
+            panic!("the program must be rejected with one rule violation: {verdict:?}\n{text}")
+        }
     }
 }
 
@@ -266,19 +267,25 @@ fn assert_no_descent(unproved: &[UnprovedObligation]) {
 
 fn assert_unchanged_measure_refuses(text: &str) {
     let typed = crate::tests::rankings::typed_with_ranking_catalog(text);
-    match crate::tests::entryless::judged_typed_result(&typed, false) {
-        Ok(RouteVerdict::Rejected { unproved, .. }) => assert_no_descent(&unproved),
-        Err(crate::CompilationRefusal::Elaboration(refusal)) => {
-            assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
-            // The refusal names the recursive machine after its reason.
-            let reason = "removing strict rank edges leaves a control cycle in machine `";
-            assert!(
-                refusal.detail.starts_with(reason) && refusal.detail.ends_with('`'),
-                "{}",
-                refusal.detail
+    let Ok(RouteVerdict::Rejected { unproved, .. }) =
+        crate::tests::entryless::judged_typed_result(&typed, false)
+    else {
+        panic!("the unchanged measure must fail its progress check");
+    };
+    assert!(
+        !unproved.is_empty(),
+        "the recursive component must owe progress"
+    );
+    for row in &unproved {
+        if matches!(row.kind, ObligationKind::WellFoundedness { .. }) {
+            assert_eq!(row.cause, UnprovedCause::NoDerivation);
+            assert_eq!(
+                row.detail,
+                "a complete cycle preserves the measure on every edge"
             );
+        } else {
+            assert_no_descent(std::slice::from_ref(row));
         }
-        result => panic!("the unchanged measure must fail its progress check: {result:?}"),
     }
 }
 
@@ -411,7 +418,7 @@ fn a_witness_form_the_route_does_not_rank_is_refused_by_name() {
     // bounded distance and a lexicographic product would both fit it.
     assert_eq!(
         refused(&looping(scalars, "(remaining, limit)")),
-        "contract ranking view has no admitted resolved selection while reading the body of `spend`",
+        "ranking view has no admitted resolved selection while reading the body of `spend`",
     );
     // The same pair naming `Nat::BoundedDistance` is ranked: the view reads
     // `(cursor, limit)` as the distance from cursor to limit. Counting
@@ -445,7 +452,7 @@ fn a_witness_form_the_route_does_not_rank_is_refused_by_name() {
                  }\n\
              }\n"
         ),
-        "contract natural ranking needs an unsigned integer subject while reading the body of `sink`"
+        "natural ranking needs an unsigned integer subject while reading the body of `sink`"
     );
 }
 
@@ -788,18 +795,6 @@ fn tampered(change: impl FnOnce(&mut terminal_psi::TerminalNaturalCycle)) -> Ref
 
 #[test]
 fn a_ranking_that_is_not_the_graphs_own_refuses_the_machine() {
-    // A jump back that only claims to keep the rank leaves the loop with no
-    // strict descent on its one cycle, whatever the comparisons prove.
-    let preserved = tampered(|cycle| {
-        for edge in &mut cycle.edges {
-            edge.comparison = TerminalNaturalRankComparison::Preserving;
-        }
-    });
-    assert_eq!(preserved.reason, RefusalReason::ForeignIdentity);
-    assert!(
-        preserved.detail == "removing strict rank edges leaves a control cycle",
-        "{preserved:?}"
-    );
     // An edge claim that is missing.
     let missing = tampered(|cycle| {
         cycle.edges.pop();

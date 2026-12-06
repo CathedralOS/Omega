@@ -21,7 +21,11 @@ fn machine() -> MachineId {
     MachineId::new(1).unwrap()
 }
 
-fn refused(typed: &TypedTrees, caller: Option<SymbolHandle>, node: ExpressionNode) -> String {
+fn refused_expression(
+    typed: &TypedTrees,
+    caller: Option<SymbolHandle>,
+    node: ExpressionNode,
+) -> (terminal_check_tables::RefusalReason, String) {
     let mut typed = typed.clone();
     let handle = typed.expression_table.insert(node);
     let mut program = Program::new(&typed, false);
@@ -30,11 +34,7 @@ fn refused(typed: &TypedTrees, caller: Option<SymbolHandle>, node: ExpressionNod
         None => program.next_identity().unwrap(),
     };
     let refusal = program.expression(id, &[], handle, None).unwrap_err();
-    assert_eq!(
-        refusal.reason,
-        terminal_check_tables::RefusalReason::Unsupported
-    );
-    refusal.detail
+    (refusal.reason, refusal.detail)
 }
 
 #[test]
@@ -75,6 +75,7 @@ fn nested_signature_failure_preserves_later_ids_and_reuses_only_the_tail() {
 
 #[test]
 fn each_expression_kind_outside_the_subset_is_refused_by_name() {
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
     let (typed, [caller, _]) = unit_machines();
     let invalid = ExpressionHandle::invalid();
     let cases = [
@@ -83,7 +84,8 @@ fn each_expression_kind_outside_the_subset_is_refused_by_name() {
                 target: invalid,
                 access: ReferenceAccess::Shared,
             }),
-            "expression reference formation without its retained contextual type",
+            ForeignIdentity,
+            "reference formation without its retained contextual type",
         ),
         (
             ExpressionNode::Range(TableRangeExpression {
@@ -91,29 +93,41 @@ fn each_expression_kind_outside_the_subset_is_refused_by_name() {
                 end: invalid,
                 end_inclusive: false,
             }),
+            Unsupported,
             "expression range",
         ),
         (
             ExpressionNode::ZeroValue(TypeReferenceHandle::invalid()),
+            Unsupported,
             "expression zero value",
         ),
         (
             ExpressionNode::TypeExpression(TypeReferenceHandle::invalid()),
-            "expression type expression",
+            Violation,
+            "type expression",
         ),
         (
             ExpressionNode::UndeterminedNaN(FloatFormat::F32),
+            Unsupported,
             "expression undetermined NaN",
         ),
         (
             ExpressionNode::Name(TableNamePath::default()),
-            "spelling name without a symbol",
+            ForeignIdentity,
+            "name without a symbol",
         ),
     ];
     let wrong: Vec<_> = cases
         .into_iter()
-        .map(|(node, expected)| (refused(&typed, Some(caller), node), expected))
-        .filter(|(found, expected)| found != expected)
+        .map(|(node, expected_reason, expected_detail)| {
+            (
+                refused_expression(&typed, Some(caller), node),
+                (expected_reason, expected_detail),
+            )
+        })
+        .filter(|((reason, detail), (expected_reason, expected_detail))| {
+            reason != expected_reason || detail != expected_detail
+        })
         .collect();
     assert!(wrong.is_empty(), "{wrong:?}");
 }
@@ -535,8 +549,8 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
     // The twin passes target validation and reaches authored-source
     // validation. This low-level reader has not admitted a caller.
     assert_eq!(
-        refused(&typed, None, call(served)),
-        "declaration authored occurrence without its source machine"
+        refused_foreign(call(served)),
+        "authored occurrence without its source machine"
     );
     for target_symbol in [SymbolHandle::invalid(), SymbolHandle::from_parts(9_999, 1)] {
         let mut statements = typed.clone();
@@ -562,16 +576,12 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
     // require their actual authored owner, rather than acquiring one here.
     let runtime_call = Some(crate::source_state::callable_values::RuntimeCallBinding::default());
     assert_eq!(
-        refused(
-            &typed,
-            None,
-            ExpressionNode::Call(TableCallExpression {
-                authored_operator: None,
-                runtime_call,
-                ..Default::default()
-            }),
-        ),
-        "declaration authored occurrence without its source machine"
+        refused_foreign(ExpressionNode::Call(TableCallExpression {
+            authored_operator: None,
+            runtime_call,
+            ..Default::default()
+        })),
+        "authored occurrence without its source machine"
     );
     let mut statements = typed.clone();
     let handle =
@@ -587,8 +597,12 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
         .call_statement_at(machine(), &[], handle)
         .unwrap_err();
     assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(
         refusal.detail,
-        "declaration authored occurrence without its source machine"
+        "authored occurrence without its source machine"
     );
 }
 
@@ -758,10 +772,9 @@ fn case_membership_is_refused_after_its_operands_read() {
         operator: BinaryOperator::CaseMembership,
         right,
     });
-    assert_eq!(
-        refused(&typed, Some(caller), node),
-        "expression case membership"
-    );
+    let (reason, detail) = refused_expression(&typed, Some(caller), node);
+    assert_eq!(reason, terminal_check_tables::RefusalReason::Violation);
+    assert_eq!(detail, "case membership");
 }
 
 /// Wholly anonymous arithmetic is exact (numeric_values.md: anonymous
@@ -963,13 +976,23 @@ fn result_is_taken_by_its_owner_identity_never_by_its_spelling() {
     };
     assert_eq!(detail(&exit, theirs), "contract result of another callable");
     assert_eq!(detail(&entry, mine), "contract result in an entry clause");
-    assert_eq!(detail(&exit, spelled), "spelling name without a symbol");
+    let spelled_err = program
+        .clause_term(machine(), &exit, spelled, ClauseUse::Scalar(None))
+        .and_then(|term| term.scalar(machine()))
+        .unwrap_err();
     assert_eq!(
-        program
-            .expression(machine(), &[], mine, None)
-            .unwrap_err()
-            .detail,
-        "expression reserved result outside a contract term"
+        spelled_err.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(spelled_err.detail, "name without a symbol");
+    let body_result = program.expression(machine(), &[], mine, None).unwrap_err();
+    assert_eq!(
+        body_result.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        body_result.detail,
+        "reserved result outside a contract term"
     );
 }
 
@@ -1779,37 +1802,43 @@ fn each_place_expression_outside_the_slice_is_refused_by_name() {
             case_variant,
         })
     };
-    let cases = [
+    let foreign_cases = [
         // A payload member is the payload field its symbol names; the
         // case it spells is never read, so one with no symbol is a
-        // spelling like any other member.
+        // foreign identity like any other unresolved member or literal.
         (
             member(Some(Default::default())),
-            "spelling member without a field symbol",
+            "member without a field symbol",
         ),
-        (member(None), "spelling member without a field symbol"),
+        (member(None), "member without a field symbol"),
         (
             ExpressionNode::StructLiteral(TableStructLiteral {
                 case_name: Some(Default::default()),
                 ..Default::default()
             }),
-            "spelling case literal without a case symbol",
+            "case literal without a case symbol",
         ),
         (
             ExpressionNode::StructLiteral(TableStructLiteral::default()),
-            "spelling record literal without a type symbol",
+            "record literal without a type symbol",
         ),
         (
             ExpressionNode::SavedSubject(Default::default()),
-            "expression saved subject",
+            "saved subject",
         ),
     ];
-    let wrong: Vec<_> = cases
-        .into_iter()
-        .map(|(node, expected)| (refused(&typed, Some(caller), node), expected))
-        .filter(|(found, expected)| found != expected)
-        .collect();
-    assert!(wrong.is_empty(), "{wrong:?}");
+    for (node, expected) in foreign_cases {
+        let mut typed = typed.clone();
+        let handle = typed.expression_table.insert(node);
+        let mut program = Program::new(&typed, false);
+        let id = program.reserve_row(caller).unwrap();
+        let refusal = program.expression(id, &[], handle, None).unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
+        assert_eq!(refusal.detail, expected);
+    }
 
     // A match with no subject is a ladder of conditions; with no arms
     // at all, nothing covers the case where no condition holds.
@@ -1873,17 +1902,17 @@ fn each_dispatch_form_outside_the_slice_is_refused_by_name_or_rejected() {
             .unwrap_err();
         assert_eq!(
             refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
+            terminal_check_tables::RefusalReason::Violation
         );
         refusal.detail
     };
     assert_eq!(
         detail(pattern(truth, ExpressionHandle::invalid())),
-        "transition pattern head that is not a case"
+        "pattern head that is not a case"
     );
     assert_eq!(
         detail(pattern(ExpressionHandle::invalid(), truth)),
-        "transition pattern head that is not a case"
+        "pattern head that is not a case"
     );
 }
 
@@ -1951,18 +1980,33 @@ fn each_place_statement_outside_the_slice_is_refused_by_name() {
     let mut program = Program::new(&typed, false);
     let id = program.reserve_row(caller).unwrap();
     program.push_record_row(plain_record(), Default::default());
+    let projected_refusal = program
+        .assignment(
+            id,
+            &slots,
+            &TableAssignment {
+                target: projected,
+                value,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(
+        projected_refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(projected_refusal.detail, "member without a field symbol");
     let mut assigned = |target| {
         program
             .assignment(id, &slots, &TableAssignment { target, value })
             .unwrap_err()
-            .detail
     };
+    assert_eq!(assigned(whole).detail, "typing assigned value type");
+    let non_place = assigned(value);
     assert_eq!(
-        assigned(projected),
-        "spelling member without a field symbol"
+        non_place.reason,
+        terminal_check_tables::RefusalReason::Violation
     );
-    assert_eq!(assigned(whole), "typing assigned value type");
-    assert_eq!(assigned(value), "statement assignment to a projected place");
+    assert_eq!(non_place.detail, "assignment to a projected place");
     // A binding that is not `mutable` is neither replaced nor stored into.
     let frozen = [Slot {
         symbol: local,
@@ -2013,23 +2057,31 @@ fn each_place_statement_outside_the_slice_is_refused_by_name() {
             )
             .map(drop)
             .unwrap_err()
-            .detail
     };
-    assert_eq!(
-        declared(
-            language_core::LocalBindingRole::Value,
-            ExpressionHandle::invalid()
-        ),
-        "statement uninitialized local without a declared type"
+    let untyped = declared(
+        language_core::LocalBindingRole::Value,
+        ExpressionHandle::invalid(),
     );
     assert_eq!(
-        declared(language_core::LocalBindingRole::RecordPattern, whole),
-        "statement record pattern binding"
+        untyped.reason,
+        terminal_check_tables::RefusalReason::Violation
     );
     assert_eq!(
-        declared(language_core::LocalBindingRole::ArmPattern, whole),
-        "statement arm pattern binding"
+        untyped.detail,
+        "uninitialized local without a declared type"
     );
+    let record_pattern = declared(language_core::LocalBindingRole::RecordPattern, whole);
+    assert_eq!(
+        record_pattern.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(record_pattern.detail, "record pattern binding");
+    let arm_pattern = declared(language_core::LocalBindingRole::ArmPattern, whole);
+    assert_eq!(
+        arm_pattern.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(arm_pattern.detail, "arm pattern binding");
     assert_eq!(
         program
             .expression(id, &slots, named_constant, None)
@@ -2192,38 +2244,65 @@ fn a_record_pattern_is_covered_by_field_symbols_never_by_spellings() {
         crate::body::ExpressionKind::Slot(0)
     ));
     assert_eq!(decomposed.result, Some(slots[0].value_type));
-    let mut detail = |pattern_subject, pattern_fields, initial_value| {
-        read(pattern_subject, pattern_fields, initial_value)
-            .unwrap_err()
-            .detail
+    let mut refusal = |pattern_subject, pattern_fields, initial_value| {
+        read(pattern_subject, pattern_fields, initial_value).unwrap_err()
     };
+    let omitted = refusal(point, partial, subject);
     assert_eq!(
-        detail(point, partial, subject),
-        "statement record pattern that omits a field"
+        omitted.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(omitted.detail, "record pattern that omits a field");
+    let repeated = refusal(point, duplicate, subject);
+    assert_eq!(
+        repeated.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(repeated.detail, "record pattern repeats a field");
+    let missing_symbol = refusal(point, spelled, subject);
+    assert_eq!(
+        missing_symbol.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
     assert_eq!(
-        detail(point, duplicate, subject),
-        "typing record pattern repeats a field"
+        missing_symbol.detail,
+        "record pattern field without a symbol"
+    );
+    let foreign_symbol = refusal(point, foreign, subject);
+    assert_eq!(
+        foreign_symbol.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
     assert_eq!(
-        detail(point, spelled, subject),
-        "spelling record pattern field without a symbol"
+        foreign_symbol.detail,
+        "record pattern field without a symbol"
+    );
+    let unresolved = refusal(SymbolHandle::invalid(), full, subject);
+    assert_eq!(
+        unresolved.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
     assert_eq!(
-        detail(point, foreign, subject),
-        "spelling record pattern field without a symbol"
+        unresolved.detail,
+        "record pattern without a resolved subject"
+    );
+    let wrong_record = refusal(other, full, subject);
+    assert_eq!(
+        wrong_record.reason,
+        terminal_check_tables::RefusalReason::Violation
     );
     assert_eq!(
-        detail(SymbolHandle::invalid(), full, subject),
-        "spelling record pattern without a resolved subject"
+        wrong_record.detail,
+        "record pattern resolved against another record"
+    );
+    let not_a_place = refusal(point, full, literal);
+    assert_eq!(
+        not_a_place.reason,
+        terminal_check_tables::RefusalReason::Violation
     );
     assert_eq!(
-        detail(other, full, subject),
-        "typing record pattern resolved against another record"
-    );
-    assert_eq!(
-        detail(point, full, literal),
-        "statement record pattern over a value that is not a place"
+        not_a_place.detail,
+        "record pattern over a value that is not a place"
     );
 }
 
@@ -2372,11 +2451,12 @@ fn operand_captures_keep_their_complete_binding_type() {
         }
     ));
     let mut refusal = |local: &TableLocalData| {
-        program
-            .local(id, &borrowed, local)
-            .map(drop)
-            .unwrap_err()
-            .detail
+        let refusal = program.local(id, &borrowed, local).map(drop).unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
+        refusal.detail
     };
     assert_eq!(
         refusal(&TableLocalData {
@@ -2384,28 +2464,28 @@ fn operand_captures_keep_their_complete_binding_type() {
             initial_value: borrowed_name,
             ..local.clone()
         }),
-        "statement reference capture without matching storage and access"
+        "reference capture without matching storage and access"
     );
     assert_eq!(
         refusal(&TableLocalData {
             is_mutable: true,
             ..local.clone()
         }),
-        "statement operand capture without its immutable value binding"
+        "operand capture without its immutable value binding"
     );
     assert_eq!(
         refusal(&TableLocalData {
             type_reference: TypeReferenceHandle::invalid(),
             ..local.clone()
         }),
-        "statement operand capture without its retained initializer and type"
+        "operand capture without its retained initializer and type"
     );
     assert_eq!(
         refusal(&TableLocalData {
             initial_value: ExpressionHandle::invalid(),
             ..local
         }),
-        "statement operand capture without its retained initializer and type"
+        "operand capture without its retained initializer and type"
     );
 }
 
@@ -2499,7 +2579,15 @@ fn scalar_types_come_from_builtin_slots_not_spellings() {
     );
     let detail = |handle| program.scalar_type(machine(), handle).unwrap_err().detail;
     assert_eq!(detail(nominal), "type nominal type");
-    assert_eq!(detail(unresolved), "spelling type without a symbol");
+    let unresolved_refusal = program.scalar_type(machine(), unresolved).unwrap_err();
+    assert_eq!(
+        unresolved_refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(
+        unresolved_refusal.detail,
+        "scalar type reference without a symbol"
+    );
     assert_eq!(detail(atomic), "type atomic");
     assert_eq!(detail(reference), "type reference");
     assert_eq!(

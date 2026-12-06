@@ -103,6 +103,28 @@ The [automatic proof floor](../../spec/proofs/contracts.md#required-automatic-di
 is mandatory: floor goals must discharge with no hints or extra search budget,
 and `--floor-only` must work as specified.
 
+Emit saved Psi with `omega --target <target> --emit-psi <program.psi> <build.omg>`.
+If package review selected files with `--build-input` or `--optional-build-input`,
+pass the same options to the producer. The sample gate records them in the
+`arguments` array of the project's `update.json`. Omitting them can include a
+nested control in the source snapshot and invalidate the reviewed identity.
+[Local Build inputs](../../spec/build/command_line.md#local-build-inputs)
+
+Record the manifest ID printed by the producer. After it exits, run
+`omega run --target <target> --trusted-artifact <manifest-id> --outputs <observations> <program.psi>`
+from the receiving directory. For a program that needs installed providers,
+such as system console output, set `OMEGA_HOST_PACKAGE_LOCK` to the absolute
+path of the receiving host's reviewed lock and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3`
+to the 64-digit hexadecimal BLAKE3 digest the host approved for that file.
+
+Compare `stdout`, `stderr` and the guest outcome in `termination.tsv` from the
+observation directory with the native run. Record the manifest ID, target and
+host lock digest (if used) with the result. If
+preparation reports `has no provider on target`, compare the package owner and
+operation in the diagnostic with the reviewed binding for that target. Two
+revisions can publish the same console operation under different package owners.
+[Loading and preparation](../../spec/build/embedding.md#loading-and-preparation)
+
 Publication fixes must test a standalone consumer without live producer source
 objects, keeping exact applications, borrows, writes, and proof dependencies.
 Tamper tests must fail at the owning boundary. Because native/Psi agreement

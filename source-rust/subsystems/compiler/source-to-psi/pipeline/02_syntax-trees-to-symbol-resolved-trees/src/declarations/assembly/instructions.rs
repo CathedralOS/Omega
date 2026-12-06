@@ -4,8 +4,8 @@ use arena::HandleSpan;
 use diagnostics::{Diagnostic, ResolutionRefusalKind};
 use language_core::inline_assembly::{
     AsmCatalogEntry, AsmFenceKind, AsmInstructionAvailability, AsmInstructionRefusal,
-    AsmInstructionShape, AsmMemoryTransferKind, AsmTargetApplicability, asm_catalog_entry,
-    scratch_register,
+    AsmInstructionShape, AsmMemoryTransferKind, AsmPrivilegeExitKind, AsmTargetApplicability,
+    asm_catalog_entry, scratch_register,
 };
 use source_text::SourceSpan;
 use syntax_trees::SyntaxTrees;
@@ -45,6 +45,19 @@ impl PreparedInstruction {
         }
     }
 }
+fn is_bare_identifier(syntax_trees: &SyntaxTrees, expr: ExpressionHandle, expected: &str) -> bool {
+    matches!(
+        syntax_trees.expressions.expression(expr),
+        ExpressionNode::Name {
+            members,
+            application: None,
+        } if matches!(
+            syntax_trees.expressions.identifier_path_members(*members),
+            [name] if name.as_str(syntax_trees) == expected
+        )
+    )
+}
+
 fn reject_bracketed_asm_operand(
     syntax_trees: &SyntaxTrees,
     mnemonic_site: SourceSpan,
@@ -304,6 +317,68 @@ pub(super) fn prepare_instruction(
                     mnemonic.as_str(syntax_trees),
                     operand,
                 )?;
+            }
+            if contract.shape == AsmInstructionShape::RegisterMove {
+                let dst_is_cr3 = is_bare_identifier(syntax_trees, destination, "cr3");
+                let src_is_cr3 = is_bare_identifier(syntax_trees, source, "cr3");
+                if dst_is_cr3 && src_is_cr3 {
+                    return Err(error(
+                        mnemonic_site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
+                        "asm instruction `mov` cannot transfer `cr3` directly to `cr3`",
+                    ));
+                }
+                if dst_is_cr3 {
+                    let Some(AsmCatalogEntry::Contract(cr3_contract)) =
+                        asm_catalog_entry("write_cr3")
+                    else {
+                        unreachable!("write_cr3 contract must exist");
+                    };
+                    let arguments = syntax_trees
+                        .expressions
+                        .insert_expression_handles(vec![source]);
+                    if operands.next().is_some() {
+                        return Err(error(
+                            mnemonic_site,
+                            ResolutionRefusalKind::InvalidAssemblyOperand,
+                            format!(
+                                "assembly instruction `{}` has extra operands",
+                                mnemonic.as_str(syntax_trees)
+                            ),
+                        ));
+                    }
+                    return Ok(PreparedInstruction::new(
+                        asm_intrinsic_call(syntax_trees, mnemonic, "asm#write_cr3", arguments),
+                        cr3_contract,
+                    ));
+                }
+                if src_is_cr3 {
+                    let Some(AsmCatalogEntry::Contract(cr3_contract)) =
+                        asm_catalog_entry("read_cr3")
+                    else {
+                        unreachable!("read_cr3 contract must exist");
+                    };
+                    if operands.next().is_some() {
+                        return Err(error(
+                            mnemonic_site,
+                            ResolutionRefusalKind::InvalidAssemblyOperand,
+                            format!(
+                                "assembly instruction `{}` has extra operands",
+                                mnemonic.as_str(syntax_trees)
+                            ),
+                        ));
+                    }
+                    return Ok(PreparedInstruction::new(
+                        asm_intrinsic_result_assignment(
+                            syntax_trees,
+                            mnemonic,
+                            "asm#read_cr3",
+                            HandleSpan::empty(),
+                            destination,
+                        ),
+                        cr3_contract,
+                    ));
+                }
             }
             if matches!(syntax_trees.expressions.expression(destination), ExpressionNode::Name { members: path, application: path_application } if path_application.is_none() && matches!(syntax_trees.expressions.identifier_path_members(path.to_owned()), [name] if name.as_str(syntax_trees) == "zf"))
             {
@@ -765,6 +840,65 @@ pub(super) fn prepare_instruction(
                     operation.intrinsic_name(),
                     arguments,
                 ),
+                contract,
+            ))
+        }
+        AsmInstructionShape::FxState(operation) => {
+            let operand = next_operand()?;
+            reject_bracketed_asm_operand(
+                syntax_trees,
+                mnemonic_site,
+                mnemonic.as_str(syntax_trees),
+                operand,
+            )?;
+            let arguments = syntax_trees
+                .expressions
+                .insert_expression_handles(vec![operand]);
+            Ok(PreparedInstruction::new(
+                asm_intrinsic_call(
+                    syntax_trees,
+                    mnemonic,
+                    operation.intrinsic_name(),
+                    arguments,
+                ),
+                contract,
+            ))
+        }
+        AsmInstructionShape::PrivilegeExit(kind) => {
+            let collected: Vec<ExpressionHandle> = operands.by_ref().collect();
+            for &operand in &collected {
+                reject_bracketed_asm_operand(
+                    syntax_trees,
+                    mnemonic_site,
+                    mnemonic.as_str(syntax_trees),
+                    operand,
+                )?;
+            }
+            match kind {
+                AsmPrivilegeExitKind::InterruptReturn => {
+                    if collected.len() != 5 && collected.len() != 1 {
+                        return Err(error(
+                            mnemonic_site,
+                            ResolutionRefusalKind::InvalidAssemblyOperand,
+                            "asm instruction `iretq` requires a 5-qword hardware frame (`rip, cs, rflags, rsp, ss` or `@frame` of `[u64; 5]`)",
+                        ));
+                    }
+                }
+                AsmPrivilegeExitKind::SystemReturn => {
+                    if collected.len() != 2 {
+                        return Err(error(
+                            mnemonic_site,
+                            ResolutionRefusalKind::InvalidAssemblyOperand,
+                            "asm instruction `sysret`/`sysretq` requires two operands (`rip` for `rcx` and `rflags` for `r11`)",
+                        ));
+                    }
+                }
+            }
+            let arguments = syntax_trees
+                .expressions
+                .insert_expression_handles(collected);
+            Ok(PreparedInstruction::new(
+                asm_intrinsic_call(syntax_trees, mnemonic, kind.intrinsic_name(), arguments),
                 contract,
             ))
         }

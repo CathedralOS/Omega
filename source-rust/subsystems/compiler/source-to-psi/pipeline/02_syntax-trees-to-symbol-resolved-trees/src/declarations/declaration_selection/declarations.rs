@@ -535,12 +535,29 @@ impl<'base> ConstantSelection<'base> {
         syntax_trees: &syntax_trees::SyntaxTrees,
         name: &Identifier,
     ) -> Option<symbols::BuiltinTypeAtom> {
-        let selected = self.symbols.find_top_level_by_name_and_kinds_from_source(
-            name.as_str(syntax_trees),
+        self.symbols
+            .builtin_type_atom(self.builtin_type_symbol(syntax_trees, name)?)
+    }
+
+    pub(in crate::declarations) fn integer_family(
+        &self,
+        syntax: &SyntaxTrees,
+        name: &Identifier,
+    ) -> Option<numerics::integer_carrier::IntegerSign> {
+        self.symbols
+            .integer_family(self.builtin_type_symbol(syntax, name)?)
+    }
+
+    fn builtin_type_symbol(
+        &self,
+        syntax: &SyntaxTrees,
+        name: &Identifier,
+    ) -> Option<symbols::SymbolHandle> {
+        self.symbols.find_top_level_by_name_and_kinds_from_source(
+            name.as_str(syntax),
             &[SymbolKind::BuiltinType, SymbolKind::Data],
             name.source_span(),
-        )?;
-        self.symbols.builtin_type_atom(selected)
+        )
     }
 
     pub(in crate::declarations) fn install_integer_types(

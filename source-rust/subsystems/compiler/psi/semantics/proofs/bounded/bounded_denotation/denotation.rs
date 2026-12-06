@@ -26,12 +26,22 @@ impl<K: Eq + std::hash::Hash, S: std::hash::BuildHasher> PositionRoster<K> for H
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum IndexedReadStep {
+    Static(semantic_vocabulary::CanonicalStructuralPathSegment),
+    Referent,
+    Extent,
+    Alignment,
+    Index,
+}
+
 #[derive(Default)]
 pub(super) struct DenotationTables {
     meaning_carriers: HandleKeyMap<IeeeFloatFormat, u32>,
     projections: HandleKeyMap<IeeeFloatFormat, u32>,
     projected_terms: HandleKeyMap<ScalarTerm, TermHandle>,
     comparisons: HandleKeyMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>,
+    integer_float_exact: HandleKeyMap<IeeeFloatFormat, u32>,
     pub(super) atoms: HandleKeyMap<Proposition, u32>,
     pub(super) carriers: HandleKeyMap<ScalarType, u32>,
     pub(super) terms: HandleKeyMap<ScalarTerm, u32>,
@@ -54,7 +64,16 @@ pub(super) struct DenotationTables {
     pub(super) math_terms: HandleKeyMap<MathTermKey, u32>,
     pub(super) closed_math_values: Vec<Option<BigInt>>,
     pub(super) scalar_integer_terms: HandleKeyMap<ScalarTerm, u32>,
+    pub(super) indexed_reads: HandleKeyMap<
+        (
+            semantic_vocabulary::PlaceId,
+            ScalarType,
+            Vec<IndexedReadStep>,
+        ),
+        u32,
+    >,
     pub(super) integer_operations: HandleKeyMap<IntegerOperation, u32>,
+    pub(super) integer_operation_by_decl: HandleKeyMap<u32, IntegerOperation>,
 
     pub(super) carrier_bounds: HandleKeyMap<(ScalarTerm, bool), u32>,
     pub(super) rule_axioms: HandleKeyMap<(Vec<Proposition>, Proposition), u32>,
@@ -296,6 +315,118 @@ impl Denotation {
             .ensure_pow2_laws(&mut self.arena, &mut self.declarations)
             .ok_or(BoundedDenotationError::DepthLimitExceeded)
     }
+    pub(super) fn integer_clamp_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerOrderLaws,
+            mathematical_kernel::arithmetic::IntegerClampLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_clamp_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn integer_compare_ops(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerCompareOps,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_compare_ops(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn integer_compare_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerOrderLaws,
+            mathematical_kernel::arithmetic::IntegerCompareOps,
+            mathematical_kernel::arithmetic::IntegerCompareLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_compare_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn is_integer_compare_bool(&self, decl: u32) -> bool {
+        self.tables.integer_theory.compare_ops().is_some_and(|c| {
+            decl == c.int_le_bool || decl == c.int_lt_bool || decl == c.int_eq_bool
+        })
+    }
+    pub(super) fn integer_div_ops(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerDivOps,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_div_ops(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn integer_div_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerOrderLaws,
+            mathematical_kernel::arithmetic::IntegerMulLaws,
+            mathematical_kernel::arithmetic::IntegerDivOps,
+            mathematical_kernel::arithmetic::IntegerDivLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_div_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn int_quot_terms(
+        &mut self,
+        l: TermHandle,
+        r: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, ops) = self.integer_div_ops()?;
+        let h = self.constant(ops.int_quot);
+        Ok(self.arena.apply_binary(h, l, r))
+    }
+    pub(super) fn int_rem_terms(
+        &mut self,
+        l: TermHandle,
+        r: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, ops) = self.integer_div_ops()?;
+        let h = self.constant(ops.int_rem);
+        Ok(self.arena.apply_binary(h, l, r))
+    }
+    pub(super) fn clamp_nonneg_term(
+        &mut self,
+        value: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, _, clamp) = self.integer_clamp_laws()?;
+        let op = self.constant(clamp.int_clamp_nonneg);
+        Ok(self.app(op, value))
+    }
     pub(super) fn pow2_term(
         &mut self,
         exponent: TermHandle,
@@ -413,11 +544,20 @@ impl Denotation {
             L::MulDistributeAdd => self.ensure_integer_mul_laws()?.2.int_mul_distrib_add,
             L::MulMonotonePos => self.ensure_integer_mul_laws()?.2.int_mul_monotone_pos,
             L::MulAntitoneNeg => self.ensure_integer_mul_laws()?.2.int_mul_antitone_neg,
-            L::IntegerValueRoundTrip(_)
-            | L::IntegerComparison { .. }
-            | L::DivBound { .. }
-            | L::QuotBound { .. }
-            | L::CastId(_) => return Ok(None),
+            L::QuotBound {
+                upper, positive, ..
+            } => {
+                let laws = self.integer_div_laws()?.4;
+                match (upper, positive) {
+                    (false, false) => laws.int_quot_bound_neg_upper,
+                    (false, true) => laws.int_quot_bound_pos_upper,
+                    (true, false) => laws.int_quot_bound_neg_lower,
+                    (true, true) => laws.int_quot_bound_pos_lower,
+                }
+            }
+            L::IntegerValueRoundTrip(_) | L::CastId(_) | L::ExactOperationId(_) => return Ok(None),
+            #[cfg(test)]
+            L::DivBound { .. } | L::IntegerComparison { .. } => return Ok(None),
         };
         Ok(Some(pos))
     }
@@ -450,7 +590,6 @@ impl Denotation {
         &mut self,
         src: &mut &[u8],
         depth: u32,
-        div_ty: Option<IntegerType>,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let b = src[0];
         *src = &src[1..];
@@ -477,7 +616,7 @@ impl Denotation {
                 };
                 debug_assert_eq!(src[0], b'(');
                 *src = &src[1..];
-                let inner = self.parse_law_expr(src, depth, div_ty)?;
+                let inner = self.parse_law_expr(src, depth)?;
                 debug_assert_eq!(src[0], b')');
                 *src = &src[1..];
                 let f = self.numeral_ctor(ctor)?;
@@ -485,21 +624,17 @@ impl Denotation {
                 self.app(fh, inner)
             }
             b'(' => {
-                let l = self.parse_law_expr(src, depth, div_ty)?;
+                let l = self.parse_law_expr(src, depth)?;
                 let op = src[0];
                 *src = &src[1..];
-                let r = self.parse_law_expr(src, depth, div_ty)?;
+                let r = self.parse_law_expr(src, depth)?;
                 debug_assert_eq!(src[0], b')');
                 *src = &src[1..];
                 match op {
                     b'+' => self.binary_terms(BinaryOp::Add, l, r)?,
                     b'-' => self.binary_terms(BinaryOp::Sub, l, r)?,
                     b'*' => self.binary_terms(BinaryOp::Mul, l, r)?,
-                    b'/' => self.apply_integer_operation(
-                        IntegerOperation::exact_divide(div_ty.expect("div ty")),
-                        l,
-                        Some(r),
-                    )?,
+                    b'/' => self.int_quot_terms(l, r)?,
                     _ => unreachable!("invalid law operator"),
                 }
             }
@@ -511,7 +646,6 @@ impl Denotation {
         &mut self,
         arity: u8,
         formula: &str,
-        div_ty: Option<IntegerType>,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let parts: Vec<&str> = formula.split(" -> ").collect();
         let k = u32::from(arity);
@@ -531,8 +665,8 @@ impl Denotation {
             };
             let (mut lb, mut rb) = (l_str.as_bytes(), r_str.as_bytes());
             let (lh, rh) = (
-                self.parse_law_expr(&mut lb, depth, div_ty)?,
-                self.parse_law_expr(&mut rb, depth, div_ty)?,
+                self.parse_law_expr(&mut lb, depth)?,
+                self.parse_law_expr(&mut rb, depth)?,
             );
             debug_assert!(lb.is_empty() && rb.is_empty());
             built.push(match op {
@@ -587,6 +721,7 @@ impl Denotation {
                 }
                 return Ok(self.pi(int, result));
             }
+            #[cfg(test)]
             L::IntegerComparison {
                 ty,
                 comparison_first,
@@ -624,6 +759,39 @@ impl Denotation {
                 let app = self.app(fh, x);
                 let eq = self.id(int, app, x);
                 return Ok(self.pi(int, eq));
+            }
+            L::ExactOperationId(op) => {
+                let (x, y) = (self.var(1), self.var(0));
+                let math = match op {
+                    IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Div, _) => {
+                        self.int_quot_terms(x, y)?
+                    }
+                    IntegerOperation::Arith(
+                        ArithPolicy::Wrapping | ArithPolicy::Saturating,
+                        ArithKind::Div,
+                        ty,
+                    ) if ty.sign() == semantic_vocabulary::IntegerSign::Unsigned => {
+                        self.int_quot_terms(x, y)?
+                    }
+                    IntegerOperation::Arith(
+                        ArithPolicy::Exact | ArithPolicy::Wrapping | ArithPolicy::Saturating,
+                        ArithKind::Rem,
+                        _,
+                    ) => self.int_rem_terms(x, y)?,
+                    IntegerOperation::Shift(ShiftOp::ExactShl, _, _) => {
+                        let pow = self.pow2_term(y)?;
+                        self.binary_terms(BinaryOp::Mul, x, pow)?
+                    }
+                    _ => {
+                        return Err(BoundedDenotationError::Unsupported(
+                            "exact operation correspondence",
+                        ));
+                    }
+                };
+                let app = self.apply_integer_operation(op, x, Some(y))?;
+                let eq = self.id(int, app, math);
+                let inner = self.pi(int, eq);
+                return Ok(self.pi(int, inner));
             }
             L::EqToLe
             | L::LtToLe
@@ -664,7 +832,15 @@ impl Denotation {
                 self.integer_less_than()?;
                 self.binary_integer(false, 0)?;
             }
-            L::MulDistributeAdd | L::MulMonotonePos | L::MulAntitoneNeg | L::DivBound { .. } => {
+            L::MulDistributeAdd | L::MulMonotonePos | L::MulAntitoneNeg => {
+                self.binary_op_position(BinaryOp::Mul)?;
+                self.integer_less_or_equal()?;
+                for (neg, mag) in [(false, 0), (false, 1), (true, 1)] {
+                    self.binary_integer(neg, mag)?;
+                }
+            }
+            #[cfg(test)]
+            L::DivBound { .. } => {
                 self.binary_op_position(BinaryOp::Mul)?;
                 self.integer_less_or_equal()?;
                 for (neg, mag) in [(false, 0), (false, 1), (true, 1)] {
@@ -701,34 +877,29 @@ impl Denotation {
             let top = self.tagged_sum(cm2, mid);
             return Ok(self.pi(int, top));
         }
-        let (arity, formula, div_ty) = match law {
+        let (arity, formula) = match law {
+            #[cfg(test)]
             L::DivBound {
-                ty,
-                lower,
-                positive,
+                lower, positive, ..
             } => (
                 2,
                 DIV_BOUND_FORMULAS[usize::from(lower)][usize::from(positive)],
-                Some(ty),
             ),
             L::QuotBound {
-                ty,
-                upper,
-                positive,
+                upper, positive, ..
             } => (
                 3,
                 QUOT_BOUND_FORMULAS[usize::from(upper)][usize::from(positive)],
-                Some(ty),
             ),
             _ => {
                 let &(_, arity, formula) = CORE_LAW_FORMULAS
                     .iter()
                     .find(|&&(l, ..)| l == law)
                     .expect("law in table");
-                (arity, formula, None)
+                (arity, formula)
             }
         };
-        self.build_law_formula(arity, formula, div_ty)
+        self.build_law_formula(arity, formula)
     }
 
     // --- Shared proof combinators ---
@@ -1093,17 +1264,20 @@ impl Denotation {
         &mut self,
         op: IntegerOperation,
     ) -> Result<u32, BoundedDenotationError> {
-        self.interned_keyed(
+        let pos = self.interned_keyed(
             |s| &mut s.tables.integer_operations,
             op,
             |s| {
                 let mut ty = match op {
-                    IntegerOperation::Rel(..) | IntegerOperation::TypedEqual(_) => s.two,
+                    #[cfg(test)]
+                    IntegerOperation::TypedEqual(_) => s.two,
                     IntegerOperation::TypedValue(ty) => s.carrier(ScalarType::Integer(ty))?,
                     _ => s.integer_constant()?,
                 };
                 let dom = match op {
-                    IntegerOperation::TypedEqual(ty) | IntegerOperation::MathematicalValue(ty) => {
+                    #[cfg(test)]
+                    IntegerOperation::TypedEqual(ty) => s.carrier(ScalarType::Integer(ty))?,
+                    IntegerOperation::MathematicalValue(ty) => {
                         s.carrier(ScalarType::Integer(ty))?
                     }
                     _ => s.integer_constant()?,
@@ -1113,7 +1287,9 @@ impl Denotation {
                 }
                 Ok(ty)
             },
-        )
+        )?;
+        self.tables.integer_operation_by_decl.insert(pos, op);
+        Ok(pos)
     }
 
     pub(super) fn apply_integer_operation(
@@ -1239,55 +1415,38 @@ impl Denotation {
             return Ok(None);
         }
         let (x, y) = (self.fixed_scalar_term(x)?, self.fixed_scalar_term(y)?);
+        let (_, cmp) = self.integer_compare_ops()?;
         let int = self.integer_constant()?;
-        let carrier = self.carrier(ScalarType::Integer(ty))?;
-        let encode = IntegerOperation::TypedValue(ty);
-        let bridge = equality_rules::IntegerComparisonBridge {
-            ty,
-            left,
-            right,
-            comparison_first,
-            truth_on_left,
-        };
-        // Numeric equality orders its operands canonically. The comparison
-        // keeps the order written by the caller.
+        let eq_bool = self.constant(cmp.int_eq_bool);
+        let compared = self.arena.apply_binary(eq_bool, x, y);
         let numeric_identity = self.denote(numeric)?;
         let comparison_order = self.id(int, x, y);
         if !comparison_first {
-            let Some(evidence) =
+            let Some(eq_int) =
                 self.oriented_evidence(numeric_identity, comparison_order, evidence)?
             else {
                 return Ok(None);
             };
-            let typed = self.map_integer_identity(encode, int, carrier, x, y, evidence)?;
-            return self.integer_comparison_evidence(bridge, typed).map(Some);
+            let to_bool = self.constant(cmp.int_eq_to_eq_bool_true);
+            let applied = self.arena.apply_arguments(to_bool, &[x, y, eq_int]);
+            return Ok(Some(if truth_on_left {
+                self.symmetry(self.two, compared, self.two_one, applied)
+            } else {
+                applied
+            }));
         }
-        let (Some(round_x), Some(round_y)) = (
-            self.integer_round_trip(ty, left, x)?,
-            self.integer_round_trip(ty, right, y)?,
-        ) else {
-            return Ok(None);
+        let evidence = if truth_on_left {
+            self.symmetry(self.two, self.two_one, compared, evidence)
+        } else {
+            evidence
         };
-        let typed = self.integer_comparison_evidence(bridge, evidence)?;
-        let (tx, ty_y) = (
-            self.apply_integer_operation(encode, x, None)?,
-            self.apply_integer_operation(encode, y, None)?,
-        );
-        let decode = IntegerOperation::MathematicalValue(ty);
-        let exact = self.map_integer_identity(decode, carrier, int, tx, ty_y, typed)?;
-        let (dx, dy) = (
-            self.apply_integer_operation(decode, tx, None)?,
-            self.apply_integer_operation(decode, ty_y, None)?,
-        );
-        let x_to_dx = self.symmetry(int, dx, x, round_x);
-        let x_to_dy = self.transitivity(int, x, dx, dy, x_to_dx, exact);
-        let numeric_proof = self.transitivity(int, x, dy, y, x_to_dy, round_y);
+        let to_eq = self.constant(cmp.int_eq_bool_true_to_eq);
+        let numeric_proof = self.arena.apply_arguments(to_eq, &[x, y, evidence]);
         self.oriented_evidence(comparison_order, numeric_identity, numeric_proof)
     }
 
-    /// Instantiate the receiving verifier's equality law at the two original
-    /// operands. The signature declaration binds both subjects, so a theorem
-    /// over parameters retains no assumption about particular operand values.
+    /// Connect checked `int_eq_bool` equality with `DeclarationIdentity` on the
+    /// integer carrier without relying on an assumed comparison law.
     pub(super) fn integer_comparison_evidence(
         &mut self,
         bridge: equality_rules::IntegerComparisonBridge<'_>,
@@ -1300,23 +1459,50 @@ impl Denotation {
             comparison_first,
             truth_on_left,
         } = bridge;
-        let operation = IntegerOperation::TypedEqual(ty);
-        let left = self.typed_integer_value(ty, left)?;
-        let right = self.typed_integer_value(ty, right)?;
-        let compared = self.apply_integer_operation(operation, left, Some(right))?;
-        let evidence = if comparison_first && truth_on_left {
-            self.symmetry(self.two, self.two_one, compared, evidence)
-        } else {
-            evidence
+        let (lx, ly) = (
+            self.fixed_scalar_term(left)?,
+            self.fixed_scalar_term(right)?,
+        );
+        let (_, cmp) = self.integer_compare_ops()?;
+        let int = self.integer_constant()?;
+        let carrier = self.carrier(ScalarType::Integer(ty))?;
+        let encode = IntegerOperation::TypedValue(ty);
+        let eq_bool = self.constant(cmp.int_eq_bool);
+        let compared = self.arena.apply_binary(eq_bool, lx, ly);
+        if comparison_first {
+            let evidence = if truth_on_left {
+                self.symmetry(self.two, self.two_one, compared, evidence)
+            } else {
+                evidence
+            };
+            let to_eq = self.constant(cmp.int_eq_bool_true_to_eq);
+            let eq_int = self.arena.apply_arguments(to_eq, &[lx, ly, evidence]);
+            return self.map_integer_identity(encode, int, carrier, lx, ly, eq_int);
+        }
+        let (Some(round_x), Some(round_y)) = (
+            self.integer_round_trip(ty, left, lx)?,
+            self.integer_round_trip(ty, right, ly)?,
+        ) else {
+            return Err(BoundedDenotationError::Unsupported(
+                "integer comparison identity round trip",
+            ));
         };
-        let applied = self.law(
-            CoreLaw::IntegerComparison {
-                ty,
-                comparison_first,
-            },
-            &[left, right, evidence],
-        )?;
-        Ok(if !comparison_first && truth_on_left {
+        let (tx, ty_y) = (
+            self.apply_integer_operation(encode, lx, None)?,
+            self.apply_integer_operation(encode, ly, None)?,
+        );
+        let decode = IntegerOperation::MathematicalValue(ty);
+        let exact = self.map_integer_identity(decode, carrier, int, tx, ty_y, evidence)?;
+        let (dx, dy) = (
+            self.apply_integer_operation(decode, tx, None)?,
+            self.apply_integer_operation(decode, ty_y, None)?,
+        );
+        let x_to_dx = self.symmetry(int, dx, lx, round_x);
+        let x_to_dy = self.transitivity(int, lx, dx, dy, x_to_dx, exact);
+        let eq_int = self.transitivity(int, lx, dy, ly, x_to_dy, round_y);
+        let to_bool = self.constant(cmp.int_eq_to_eq_bool_true);
+        let applied = self.arena.apply_arguments(to_bool, &[lx, ly, eq_int]);
+        Ok(if truth_on_left {
             self.symmetry(self.two, compared, self.two_one, applied)
         } else {
             applied
@@ -1327,47 +1513,116 @@ impl Denotation {
         &mut self,
         term: &ScalarTerm,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let (op, l, r) = match term {
-            ScalarTerm::IntegerEqual {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (IntegerOperation::Rel(RelOp::Eq, *t), l, r),
-            ScalarTerm::IntegerLessThan {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (IntegerOperation::Rel(RelOp::Lt, *t), l, r),
-            ScalarTerm::IntegerLessOrEqual {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (IntegerOperation::Rel(RelOp::Le, *t), l, r),
+        let (kind, l, r) = match term {
+            ScalarTerm::IntegerEqual { left, right, .. } => (RelOp::Eq, left, right),
+            ScalarTerm::IntegerLessThan { left, right, .. } => (RelOp::Lt, left, right),
+            ScalarTerm::IntegerLessOrEqual { left, right, .. } => (RelOp::Le, left, right),
             _ => return Ok(None),
         };
-        if let IntegerOperation::Rel(RelOp::Eq, ty) = op
-            && !ty.is_address()
-            && l.scalar_type() == ScalarType::Integer(ty)
-            && r.scalar_type() == ScalarType::Integer(ty)
-        {
-            let left = self.typed_integer_value(ty, l)?;
-            let right = self.typed_integer_value(ty, r)?;
-            return self
-                .apply_integer_operation(IntegerOperation::TypedEqual(ty), left, Some(right))
-                .map(Some);
-        }
         let (lt, rt) = (self.fixed_scalar_term(l)?, self.fixed_scalar_term(r)?);
-        self.apply_integer_operation(op, lt, Some(rt)).map(Some)
+        let (_, cmp) = self.integer_compare_ops()?;
+        let decl = match kind {
+            RelOp::Eq => cmp.int_eq_bool,
+            RelOp::Lt => cmp.int_lt_bool,
+            RelOp::Le => cmp.int_le_bool,
+        };
+        let head = self.constant(decl);
+        Ok(Some(self.arena.apply_binary(head, lt, rt)))
+    }
+
+    /// Denote an indexed `StructuralRead` as an applied function over its denoted
+    /// index terms so equality transport rewrites indices by kernel `IdElim`.
+    pub(super) fn indexed_structural_read(
+        &mut self,
+        term: &ScalarTerm,
+        codomain: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let ScalarTerm::StructuralRead {
+            root,
+            path,
+            scalar_type,
+        } = term
+        else {
+            return Ok(None);
+        };
+        let mut shape = Vec::with_capacity(path.len());
+        let mut indices = Vec::new();
+        for step in path {
+            match step {
+                semantic_vocabulary::ScalarReadProjection::Static(seg) => {
+                    shape.push(IndexedReadStep::Static(*seg));
+                }
+                semantic_vocabulary::ScalarReadProjection::Referent => {
+                    shape.push(IndexedReadStep::Referent);
+                }
+                semantic_vocabulary::ScalarReadProjection::Extent => {
+                    shape.push(IndexedReadStep::Extent);
+                }
+                semantic_vocabulary::ScalarReadProjection::Alignment => {
+                    shape.push(IndexedReadStep::Alignment);
+                }
+                semantic_vocabulary::ScalarReadProjection::Index(idx) => {
+                    shape.push(IndexedReadStep::Index);
+                    indices.push(idx);
+                }
+            }
+        }
+        if indices.is_empty() {
+            return Ok(None);
+        }
+        let mut args = Vec::with_capacity(indices.len());
+        for idx in indices {
+            if idx.scalar_type().as_integer().is_some() {
+                args.push(self.fixed_scalar_term(idx)?);
+            } else {
+                return Ok(None);
+            }
+        }
+        let int = self.integer_constant()?;
+        let arity = args.len();
+        let pos = self.interned_keyed(
+            |s| &mut s.tables.indexed_reads,
+            (*root, *scalar_type, shape),
+            |s| {
+                let mut ty = codomain;
+                for _ in 0..arity {
+                    ty = s.pi(int, ty);
+                }
+                Ok(ty)
+            },
+        )?;
+        let head = self.constant(pos);
+        Ok(Some(self.arena.apply_arguments(head, &args)))
     }
 
     pub(super) fn math_term(
         &mut self,
         term: &IntegerMathTerm,
     ) -> Result<TermHandle, BoundedDenotationError> {
+        fn is_compositional_closed(term: &IntegerMathTerm) -> bool {
+            match term {
+                IntegerMathTerm::IntegerLiteral(_) => true,
+                IntegerMathTerm::Embed(inner) => !contains_opaque_integer_op(inner),
+                IntegerMathTerm::Add(l, r)
+                | IntegerMathTerm::Subtract(l, r)
+                | IntegerMathTerm::Multiply(l, r) => {
+                    is_compositional_closed(l) && is_compositional_closed(r)
+                }
+                IntegerMathTerm::ShiftLeft { value, count } => {
+                    is_compositional_closed(value) && is_compositional_closed(count)
+                }
+                _ => false,
+            }
+        }
         if let IntegerMathTerm::Embed(inner) = term {
             return self.fixed_scalar_term(inner);
         }
-        let key = match eval_closed_math(term)? {
+        let closed_val = if is_compositional_closed(term) {
+            eval_closed_math(term)?
+        } else {
+            None
+        };
+        let key = match closed_val {
             Some(v) => MathTermKey::Closed(v),
             None => {
                 let bin = match term {
@@ -1383,18 +1638,42 @@ impl Denotation {
                     let (lt, rt) = (self.math_term(l)?, self.math_term(r)?);
                     return self.binary_terms(op, lt, rt);
                 }
-                if let IntegerMathTerm::ShiftLeft { value, count } = term
-                    && self
-                        .tables
-                        .integer
-                        .is_none_or(|_| self.tables.integer_theory.core().is_some())
-                    && eval_closed_math(value)? == Some(BigInt::from_u64(1))
-                    && ClosedIntegerEvaluator::default()
-                        .evaluate_closed(count)
-                        .is_ok()
-                {
-                    let count_t = self.math_term(count)?;
-                    return self.pow2_term(count_t);
+                match term {
+                    IntegerMathTerm::Quotient(l, r)
+                        if ClosedIntegerEvaluator::default().evaluate_closed(l).is_ok()
+                            && ClosedIntegerEvaluator::default().evaluate_closed(r).is_ok() =>
+                    {
+                        let (lt, rt) = (self.math_term(l)?, self.math_term(r)?);
+                        return self.int_quot_terms(lt, rt);
+                    }
+                    IntegerMathTerm::Remainder(l, r)
+                        if ClosedIntegerEvaluator::default().evaluate_closed(l).is_ok()
+                            && ClosedIntegerEvaluator::default().evaluate_closed(r).is_ok() =>
+                    {
+                        let (lt, rt) = (self.math_term(l)?, self.math_term(r)?);
+                        return self.int_rem_terms(lt, rt);
+                    }
+                    IntegerMathTerm::ShiftLeft { value, count }
+                        if self
+                            .tables
+                            .integer
+                            .is_none_or(|_| self.tables.integer_theory.core().is_some())
+                            && ClosedIntegerEvaluator::default()
+                                .evaluate_closed(value)
+                                .is_ok()
+                            && ClosedIntegerEvaluator::default()
+                                .evaluate_closed(count)
+                                .is_ok() =>
+                    {
+                        let count_t = self.math_term(count)?;
+                        let pow = self.pow2_term(count_t)?;
+                        if eval_closed_math(value)? == Some(BigInt::from_u64(1)) {
+                            return Ok(pow);
+                        }
+                        let value_t = self.math_term(value)?;
+                        return self.binary_terms(BinaryOp::Mul, value_t, pow);
+                    }
+                    _ => {}
                 }
                 MathTermKey::Open(term.clone())
             }
@@ -1446,13 +1725,24 @@ impl Denotation {
         enum Pending<'a> {
             Unary(IntegerOperation),
             Left(Option<BinaryOp>, Option<IntegerOperation>, &'a ScalarTerm),
+            LeftClampSub(&'a ScalarTerm),
+            LeftQuot(&'a ScalarTerm),
+            LeftRem(&'a ScalarTerm),
             Right(Option<BinaryOp>, Option<IntegerOperation>, TermHandle),
+            RightClampSub(TermHandle),
+            RightQuot(TermHandle),
+            RightRem(TermHandle),
         }
         let (mut pending, mut cur) = (Vec::new(), term);
         'enter: loop {
             // An embedded closed scalar must denote the same numeral as its
-            // value in mathematical integer arithmetic, at every width.
-            let mut val = if let Some((_, value)) = cur.integer_big() {
+            // value in mathematical integer arithmetic, at every width. Keep
+            // any scalar expression containing an opaque bitwise, division, or
+            // remainder subterm compositional so equality transport rewrites
+            // its operands by kernel `IdElim`.
+            let mut val = if !contains_opaque_integer_op(cur)
+                && let Some((_, value)) = cur.integer_big()
+            {
                 self.math_literal(value)?
             } else {
                 match cur {
@@ -1473,8 +1763,27 @@ impl Denotation {
                         cur = left;
                         continue 'enter;
                     }
+                    ScalarTerm::SaturatingIntegerSubtract {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.sign() == IntegerSign::Unsigned => {
+                        pending.push(Pending::LeftClampSub(right));
+                        cur = left;
+                        continue 'enter;
+                    }
                     ScalarTerm::ExactIntegerMultiply { left, right, .. } => {
                         pending.push(Pending::Left(Some(BinaryOp::Mul), None, right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::ExactIntegerDivide { left, right, .. } => {
+                        pending.push(Pending::LeftQuot(right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::ExactIntegerRemainder { left, right, .. } => {
+                        pending.push(Pending::LeftRem(right));
                         cur = left;
                         continue 'enter;
                     }
@@ -1489,6 +1798,11 @@ impl Denotation {
                         }
                         if let Some(read) = self.data_payload_read(cur)? {
                             read
+                        } else if let Some(indexed) = {
+                            let int = self.integer_constant()?;
+                            self.indexed_structural_read(cur, int)?
+                        } {
+                            indexed
                         } else {
                             let p = self.interned_keyed(
                                 |s| &mut s.tables.scalar_integer_terms,
@@ -1510,10 +1824,31 @@ impl Denotation {
                         cur = r;
                         continue 'enter;
                     }
+                    Some(Pending::LeftClampSub(r)) => {
+                        pending.push(Pending::RightClampSub(val));
+                        cur = r;
+                        continue 'enter;
+                    }
+                    Some(Pending::LeftQuot(r)) => {
+                        pending.push(Pending::RightQuot(val));
+                        cur = r;
+                        continue 'enter;
+                    }
+                    Some(Pending::LeftRem(r)) => {
+                        pending.push(Pending::RightRem(val));
+                        cur = r;
+                        continue 'enter;
+                    }
                     Some(Pending::Right(Some(b), None, l)) => val = self.binary_terms(b, l, val)?,
                     Some(Pending::Right(None, Some(p), l)) => {
                         val = self.apply_integer_operation(p, l, Some(val))?
                     }
+                    Some(Pending::RightClampSub(l)) => {
+                        let diff = self.binary_terms(BinaryOp::Sub, l, val)?;
+                        val = self.clamp_nonneg_term(diff)?;
+                    }
+                    Some(Pending::RightQuot(l)) => val = self.int_quot_terms(l, val)?,
+                    Some(Pending::RightRem(l)) => val = self.int_rem_terms(l, val)?,
                     Some(Pending::Right(..)) => unreachable!(),
                     None => return Ok(val),
                 }
@@ -1603,25 +1938,53 @@ impl Denotation {
                 let right = self.projected_float(right)?;
                 self.id(ty, left, right)
             }
+            // IEEE-754 comparisons are decidable Booleans (`Two`), and each
+            // negated comparison kind is the exact logical complement of its
+            // positive partner (even for NaN). Denoting both through one
+            // `Two`-valued predicate lets `PredicateDenotation` derive both
+            // directions of `not P <-> complement(P)` constructively via
+            // `case_two` without a `rule_instance` fallback.
             Proposition::ScalarIeeeFloatComparison {
                 kind,
                 format,
                 left,
                 right,
             } => {
+                let (canonical_kind, expected_bit) = match kind {
+                    IeeeFloatComparisonKind::Equal
+                    | IeeeFloatComparisonKind::LessThan
+                    | IeeeFloatComparisonKind::LessOrEqual => (*kind, self.two_one),
+                    IeeeFloatComparisonKind::NotEqual
+                    | IeeeFloatComparisonKind::NotLessThan
+                    | IeeeFloatComparisonKind::NotLessOrEqual => (kind.negated(), self.two_zero),
+                };
                 let pos = self.interned_keyed(
                     |s| &mut s.tables.comparisons,
-                    (*format, *kind),
+                    (*format, canonical_kind),
                     |s| {
                         let ty = s.meaning_carrier(*format)?;
-                        let tail = s.pi(ty, s.type_zero);
+                        let tail = s.pi(ty, s.two);
                         Ok(s.pi(ty, tail))
                     },
                 )?;
                 let compare = self.constant(pos);
                 let left = self.projected_float(left)?;
                 let right = self.projected_float(right)?;
-                self.arena.apply_arguments(compare, &[left, right])
+                let result = self.arena.apply_arguments(compare, &[left, right]);
+                self.id(self.two, result, expected_bit)
+            }
+            Proposition::IntegerIeeeFloatExact { source, target } => {
+                let pos = self.interned_keyed(
+                    |s| &mut s.tables.integer_float_exact,
+                    *target,
+                    |s| {
+                        let int = s.integer_constant()?;
+                        Ok(s.pi(int, s.type_zero))
+                    },
+                )?;
+                let exact = self.constant(pos);
+                let source = self.fixed_scalar_term(source)?;
+                self.app(exact, source)
             }
             Proposition::ContentConservation(c) => {
                 let (ty, l, r) = (
@@ -1739,4 +2102,45 @@ impl Denotation {
         )?;
         Ok((ep, self.constant(p)))
     }
+}
+
+fn contains_opaque_integer_op(term: &ScalarTerm) -> bool {
+    let mut stack = vec![term];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. } => return true,
+            ScalarTerm::IntegerWiden { operand, .. }
+            | ScalarTerm::IntegerExactCast { operand, .. } => stack.push(operand),
+            ScalarTerm::WrappingIntegerShiftLeft { value, count, .. }
+            | ScalarTerm::WrappingIntegerShiftRight { value, count, .. }
+            | ScalarTerm::ExactIntegerShiftLeft { value, count, .. }
+            | ScalarTerm::ExactIntegerShiftRight { value, count, .. } => {
+                stack.push(value);
+                stack.push(count);
+            }
+            ScalarTerm::ExactIntegerAdd { left, right, .. }
+            | ScalarTerm::ExactIntegerSubtract { left, right, .. }
+            | ScalarTerm::ExactIntegerMultiply { left, right, .. }
+            | ScalarTerm::WrappingIntegerAdd { left, right, .. }
+            | ScalarTerm::SaturatingIntegerAdd { left, right, .. }
+            | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
+            | ScalarTerm::SaturatingIntegerSubtract { left, right, .. }
+            | ScalarTerm::WrappingIntegerMultiply { left, right, .. }
+            | ScalarTerm::SaturatingIntegerMultiply { left, right, .. } => {
+                stack.push(left);
+                stack.push(right);
+            }
+            _ => {}
+        }
+    }
+    false
 }

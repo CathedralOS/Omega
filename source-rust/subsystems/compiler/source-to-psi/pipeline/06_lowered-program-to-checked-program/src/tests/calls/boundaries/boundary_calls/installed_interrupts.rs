@@ -1338,12 +1338,14 @@ terminates?
     assert!(
         mismatched_provider.iter().any(|verdict| matches!(
             verdict,
-            Ok(RouteVerdict::FallBack(refusal))
-                if refusal.detail.contains(
-                    "the method and its requirement need the same nominal callback selection"
-                )
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|violation| {
+                    violation.statement.contains(
+                        "the method and its requirement need the same nominal callback selection",
+                    )
+                })
         )),
-        "mismatched nominal callback trait must refuse in Stage 05, got: {mismatched_provider:?}"
+        "mismatched nominal callback trait must reject in Stage 05, got: {mismatched_provider:?}"
     );
 }
 
@@ -1497,12 +1499,14 @@ invokes Registrar
     assert!(
         mismatched.iter().any(|verdict| matches!(
             verdict,
-            Ok(RouteVerdict::FallBack(refusal))
-                if refusal.detail.contains(
-                    "the method and its requirement need the same nominal callback selection"
-                )
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|violation| {
+                    violation.statement.contains(
+                        "the method and its requirement need the same nominal callback selection",
+                    )
+                })
         )),
-        "ordinary trait replacing boundary callback must refuse: {mismatched:?}"
+        "ordinary trait replacing boundary callback must reject: {mismatched:?}"
     );
 }
 

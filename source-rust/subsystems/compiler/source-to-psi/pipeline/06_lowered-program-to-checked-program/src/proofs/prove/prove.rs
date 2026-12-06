@@ -609,6 +609,11 @@ pub(crate) struct Prover<'a> {
     /// `[upper, lower]` in the exact declared value namespace. A contract
     /// witness may begin at any real formal ID, not only at value one.
     bounds: ValueRows<[Slot; 2]>,
+    /// Memoized bounds for non-zero `assumptions.scoped_depth`, keyed by
+    /// `(value, direction, scoped_depth)` so in-place branch/implication
+    /// refutation stays memoized without mixing assumption indices with
+    /// `scoped_depth == 0`.
+    scoped_bounds: std::collections::HashMap<(ValueId, usize, usize), Slot>,
     /// Each branch indexes its own facts, including the assumption added on entry.
     bound_facts: BoundFacts,
     /// All order facts stay fixed within one branch. Repeated failed goals
@@ -677,11 +682,15 @@ pub(crate) struct Prover<'a> {
     /// A product-slack step is already searching for its lower half;
     /// nesting another multiplies work by the order facts at each level.
     slack_search: bool,
+    /// An interior-sum edge step is already searching for `output < end`;
+    /// nesting another multiplies work by the offset rooms at each level.
+    interior_sum_search: bool,
     /// Current nesting depth of `arithmetic_interval -> land -> prove_direct_subgoal`.
     /// Prevents cyclic or expanding open-term images from looping unboundedly across subgoals.
     landing_depth: u8,
-    /// True if any subgoal under the current goal hit `MAX_LANDING_DEPTH`,
-    /// so its failure must not be cached in `failed_goals`.
+    /// True if any subgoal under the current goal hit `MAX_LANDING_DEPTH` or
+    /// skipped a nested `interior_sum_edges` query, so its failure must not be
+    /// cached in `failed_goals`.
     subgoal_landing_truncated: bool,
     /// Steps this goal's search may still take (`PROOF_STEP_BUDGET`).
     /// Shared with each branch and returned after its search.
@@ -1252,6 +1261,7 @@ impl<'a> Prover<'a> {
             arrival_definitions,
             transport,
             bounds,
+            scoped_bounds: std::collections::HashMap::new(),
             bound_facts,
             order_contradiction: std::cell::OnceCell::new(),
             fact_relations,
@@ -1276,6 +1286,7 @@ impl<'a> Prover<'a> {
             scoped_failed_goals: Vec::new(),
             refuting: false,
             slack_search: false,
+            interior_sum_search: false,
             landing_depth: 0,
             subgoal_landing_truncated: false,
             remaining_steps: PROOF_STEP_BUDGET,

@@ -4,16 +4,17 @@
 //! closure is known. Only ServiceMap converts them to hermetically ordered
 //! Terminal identities. The receiving checker independently judges every call.
 
+use super::identity;
 use crate::source_state::TypedTrees;
 use arena::IdTable;
 use semantic_vocabulary::ServiceReachId;
 use semantic_vocabulary::{MachineId, ServiceId};
-use terminal_check_tables::{Checked, Construct, contracts::StaticCallableEnvelope};
+use terminal_check_tables::{Checked, contracts::StaticCallableEnvelope};
 use terminal_psi::{
     ServiceDeclaration, TerminalCallableEnvelope, TerminalCallableTermination, TerminalModule,
 };
 
-use crate::{Elaboration, Unserved, refuse};
+use crate::Elaboration;
 
 pub(crate) type SourceInvocation = semantic_vocabulary::SynchronousInvocation<ServiceReachId>;
 
@@ -62,38 +63,38 @@ impl ServiceMap {
         let mut identities = Vec::with_capacity(registry.len());
         for (_, (scope, parents)) in registry.iter() {
             if !scope.declaration.is_boundary {
-                return Err(unavailable(
+                return Err(identity(
                     context,
                     "ordinary trait cannot enter the service namespace",
                 ));
             }
             for parent in parents {
-                let (parent_scope, _) = registry.get(*parent).ok_or_else(|| {
-                    unavailable(context, "service parent has no exact registry row")
-                })?;
+                let (parent_scope, _) = registry
+                    .get(*parent)
+                    .ok_or_else(|| identity(context, "service parent has no exact registry row"))?;
                 if !parent_scope.declaration.is_boundary {
-                    return Err(unavailable(
+                    return Err(identity(
                         context,
                         "service parent names an ordinary contract trait",
                     ));
                 }
             }
-            let identity = scope
+            let identity_text = scope
                 .portable_application_identity(typed)
                 .and_then(|identity| typed.type_identity_text(identity))
                 .filter(|identity| !identity.is_empty())
                 .ok_or_else(|| {
-                    unavailable(
+                    identity(
                         context,
                         "service has no complete exact application identity",
                     )
                 })?;
-            identities.push(identity);
+            identities.push(identity_text);
         }
         let mut ordered = identities.iter().map(String::as_str).collect::<Vec<_>>();
         ordered.sort_unstable();
         if ordered.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(unavailable(
+            return Err(identity(
                 context,
                 "distinct source services have one application identity",
             ));
@@ -126,7 +127,7 @@ impl ServiceMap {
             .chain(applied.iter().map(|(_, _, id)| id))
         {
             if registry.get(*id).is_none() {
-                return Err(unavailable(
+                return Err(identity(
                     context,
                     "source service binding has no exact registry row",
                 ));
@@ -149,9 +150,7 @@ impl ServiceMap {
                     .iter()
                     .find_map(|(known, id)| (*known == source).then_some(*id))
             })
-            .ok_or_else(|| {
-                unavailable(context, "service is outside the retained canonical closure")
-            })
+            .ok_or_else(|| identity(context, "service is outside the retained canonical closure"))
     }
     pub(crate) fn identity(&self, service: ServiceId) -> Option<&str> {
         self.declarations
@@ -198,10 +197,7 @@ impl ServiceMap {
         module: &mut TerminalModule,
     ) -> Checked<Vec<String>> {
         if !module.interfaces.services.is_empty() {
-            return Err(unavailable(
-                context,
-                "service namespace was already published",
-            ));
+            return Err(identity(context, "service namespace was already published"));
         }
         let mut identities = std::mem::take(&mut module.identities).into_builder();
         let mut names = Vec::with_capacity(self.declarations.len());
@@ -214,14 +210,15 @@ impl ServiceMap {
                     .map_err(|error| crate::read::services::unavailable(context, error.message))?;
                 if schema.declaration.root_application_identity() != Some(source.identity.as_str())
                 {
-                    return Err(unavailable(
+                    return Err(identity(
                         context,
                         "service schema changed its exact namespace application",
                     ));
                 }
-                let declaration = schema.nominal_identity.as_ref().map_err(|error| {
-                    crate::read::services::unavailable(context, error.message.clone())
-                })?;
+                let declaration = schema
+                    .nominal_identity
+                    .as_ref()
+                    .map_err(|error| identity(context, error.message.clone()))?;
                 let application = identities.intern(&source.identity);
                 schemas.push(terminal_psi::TerminalServiceSchema {
                     declaration: identities.intern(declaration),
@@ -241,16 +238,12 @@ impl ServiceMap {
         prepared?;
         module.interfaces.service_schemas =
             terminal_psi::TerminalServiceSchema::join(&module.interfaces.service_schemas, &schemas)
-                .map_err(|reason| crate::read::services::unavailable(context, reason))?;
+                .map_err(|reason| identity(context, reason))?;
         Ok(names)
     }
 }
 
 pub use terminal_check_tables::contracts::ServiceReach;
-
-fn unavailable(context: MachineId, detail: &'static str) -> terminal_check_tables::Refusal {
-    refuse(context, Construct::Machine, Unserved::Machine(detail))
-}
 
 pub(crate) fn source_closure(
     typed: &TypedTrees,
@@ -265,10 +258,10 @@ pub(crate) fn source_closure(
         let definition = typed
             .service_reaches
             .definition(id)
-            .ok_or_else(|| unavailable(context, "service reach names an unknown declaration"))?;
+            .ok_or_else(|| identity(context, "service reach names an unknown declaration"))?;
         if exiting {
             if active.pop() != Some(id) {
-                return Err(unavailable(
+                return Err(identity(
                     context,
                     "service closure lost its active declaration",
                 ));
@@ -277,7 +270,11 @@ pub(crate) fn source_closure(
             continue;
         }
         if active.contains(&id) {
-            return Err(unavailable(context, "service inheritance has a cycle"));
+            return Err(crate::reject(
+                context,
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::MachineEntry),
+                "service inheritance has a cycle",
+            ));
         }
         if completed.contains(&id) {
             continue;
@@ -310,7 +307,7 @@ pub(crate) fn authored_ceiling_owner(
     let mut visited = Vec::new();
     loop {
         if !typed.symbols.symbols().nodes().is_valid(current) || visited.contains(&current) {
-            return Err(unavailable(
+            return Err(identity(
                 context,
                 "service ceiling has stale or cyclic declaration provenance",
             ));
@@ -350,7 +347,7 @@ pub(crate) fn written_ceiling(
 ) -> Checked<Option<Vec<ServiceReachId>>> {
     let machine = typed
         .machine_by_symbol(symbol)
-        .ok_or_else(|| unavailable(context, "reach header has no exact machine declaration"))?;
+        .ok_or_else(|| identity(context, "reach header has no exact machine declaration"))?;
     authored_source_ceiling(typed, context, symbol, machine.service_reach_row)
 }
 
@@ -389,7 +386,7 @@ fn operation_reach(
                     continue;
                 }
                 let declaration = module.service(service).ok_or_else(|| {
-                    unavailable(machine.id, "external instruction names an absent service")
+                    identity(machine.id, "external instruction names an absent service")
                 })?;
                 union(&mut reached, &[service]);
                 pending.extend_from_slice(&declaration.parents);
@@ -411,7 +408,7 @@ pub(crate) fn publish(
     // still locates failures while every machine's reach is published below.
     let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
     if !elaboration.reach.ceilings.is_empty() || !elaboration.reach.names.is_empty() {
-        return Err(unavailable(
+        return Err(identity(
             diagnostic,
             "service request metadata was already published",
         ));
@@ -438,7 +435,7 @@ pub(crate) fn publish(
         .collect::<Checked<Vec<_>>>()?;
     let position = |machine: MachineId| {
         usize::try_from(machine.get() - 1)
-            .map_err(|_| unavailable(diagnostic, "machine coordinate exceeds host width"))
+            .map_err(|_| identity(diagnostic, "machine coordinate exceeds host width"))
     };
     // Logical requirements have no body from which to infer reach. Calls use
     // their retained abstract bounds without publishing an executable declaration.
@@ -447,10 +444,10 @@ pub(crate) fn publish(
         let ceiling = elaboration
             .requirement_ceilings
             .get(*requirement)
-            .ok_or_else(|| unavailable(*requirement, "requirement lost its service ceiling"))?;
+            .ok_or_else(|| identity(*requirement, "requirement lost its service ceiling"))?;
         if let crate::Ceiling::Authored(reach) = &ceiling.reaches {
             *published.get_mut(position(*requirement)?).ok_or_else(|| {
-                unavailable(
+                identity(
                     *requirement,
                     "requirement has no published reach coordinate",
                 )
@@ -480,7 +477,7 @@ pub(crate) fn publish(
             let caller = position(machine.id)?;
             if ceilings
                 .get(caller)
-                .ok_or_else(|| unavailable(machine.id, "machine has no authored reach metadata"))?
+                .ok_or_else(|| identity(machine.id, "machine has no authored reach metadata"))?
                 .is_some()
             {
                 continue;
@@ -490,7 +487,7 @@ pub(crate) fn publish(
                 let row = published
                     .get(position(call.inputs.callee)?)
                     .ok_or_else(|| {
-                        unavailable(machine.id, "reach call names a machine outside the module")
+                        identity(machine.id, "reach call names a machine outside the module")
                     })?;
                 union(&mut contributed, row);
             }
@@ -519,7 +516,7 @@ pub(crate) fn publish(
                             .callables
                             .descriptor(*descriptor_id)
                             .ok_or_else(|| {
-                                unavailable(
+                                identity(
                                     machine.id,
                                     "reach call lost its retained callable descriptor",
                                 )
@@ -528,7 +525,7 @@ pub(crate) fn publish(
                             published
                                 .get(position(descriptor.machine)?)
                                 .ok_or_else(|| {
-                                    unavailable(
+                                    identity(
                                         machine.id,
                                         "reach descriptor names a machine outside the module",
                                     )
@@ -542,7 +539,7 @@ pub(crate) fn publish(
                             .callables
                             .contract(input.contract)
                             .ok_or_else(|| {
-                                unavailable(
+                                identity(
                                     machine.id,
                                     "reach call lost its retained callable contract",
                                 )
@@ -556,7 +553,7 @@ pub(crate) fn publish(
                             .callables
                             .contract(*ceiling)
                             .ok_or_else(|| {
-                                unavailable(
+                                identity(
                                     machine.id,
                                     "reach call lost its retained callable contract",
                                 )
@@ -570,10 +567,7 @@ pub(crate) fn publish(
                         .callables
                         .contract(call.inputs.contract)
                         .ok_or_else(|| {
-                            unavailable(
-                                machine.id,
-                                "reach call lost its retained callable contract",
-                            )
+                            identity(machine.id, "reach call lost its retained callable contract")
                         })?;
                     union(&mut contributed, &contract.envelope.service_reach);
                 }
@@ -583,7 +577,7 @@ pub(crate) fn publish(
                     .module
                     .boundary_machine(call.boundary)
                     .ok_or_else(|| {
-                        unavailable(
+                        identity(
                             machine.id,
                             "reach call lost its retained boundary declaration",
                         )
@@ -598,7 +592,7 @@ pub(crate) fn publish(
             }
             let row = published
                 .get_mut(caller)
-                .ok_or_else(|| unavailable(machine.id, "caller lost its published reach row"))?;
+                .ok_or_else(|| identity(machine.id, "caller lost its published reach row"))?;
             let before = row.len();
             union(row, &contributed);
             changed |= row.len() != before;
@@ -638,10 +632,10 @@ pub(crate) fn publish(
         let at = position(machine.id)?;
         let ceiling = ceilings
             .get(at)
-            .ok_or_else(|| unavailable(machine.id, "machine lost its reach ceiling"))?;
+            .ok_or_else(|| identity(machine.id, "machine lost its reach ceiling"))?;
         let row = published
             .get(at)
-            .ok_or_else(|| unavailable(machine.id, "machine lost its published reach"))?;
+            .ok_or_else(|| identity(machine.id, "machine lost its published reach"))?;
         machine.declared_service_reach = ceiling.clone();
         machine.published_service_ceiling = row.clone();
         if let Some(named) = elaboration
@@ -653,7 +647,7 @@ pub(crate) fn publish(
             .and_then(Option::as_mut)
         {
             if named.machine != machine.id {
-                return Err(unavailable(
+                return Err(identity(
                     machine.id,
                     "source and lowered reach projections disagree",
                 ));
@@ -666,7 +660,7 @@ pub(crate) fn publish(
                 {
                     named.envelope.service_reach = row.clone();
                 } else {
-                    return Err(unavailable(
+                    return Err(identity(
                         machine.id,
                         "source and lowered reach projections disagree",
                     ));
@@ -677,7 +671,7 @@ pub(crate) fn publish(
     if let Some(entry) = entry {
         elaboration.module.interfaces.root_service_reach.concrete = published
             .get(position(entry)?)
-            .ok_or_else(|| unavailable(entry, "program entry has no published reach"))?
+            .ok_or_else(|| identity(entry, "program entry has no published reach"))?
             .clone();
     }
     for ceiling in ceilings {
@@ -795,8 +789,12 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
             refusal.detail,
-            "machine ordinary trait cannot enter the service namespace"
+            "ordinary trait cannot enter the service namespace"
         );
     }
 }

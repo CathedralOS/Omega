@@ -62,13 +62,19 @@ impl Program<'_> {
         let invocation = self.static_invocation(
             crate::source_state::references::StaticArgumentCall::Expression(expression, call),
         );
-        if invocation.unsupported
-            || call.operational_acknowledgement.acknowledges_suspend
+        if call.operational_acknowledgement.acknowledges_suspend
             || call.operational_acknowledgement.acknowledges_block
         {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Contract("mathematical application has another dispatch or effect"),
+                SourceOrigin::of(self.typed.expression_table.source_span(expression)),
+                "mathematical application cannot acknowledge suspension or blocking",
+            ));
+        }
+        if invocation.unsupported {
+            return Err(crate::publication::identity(
+                id,
+                "mathematical application has another dispatch or extra call selection",
             ));
         }
         self.direct_selection(
@@ -103,10 +109,7 @@ impl Program<'_> {
     ) -> Checked<ValueType> {
         if let Some(selected) = self.open_mathematical_callee(id, expression, call, target)? {
             self.machine_signature(selected)?.result.ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Contract("mathematical function call has no result"),
-                )
+                crate::publication::identity(id, "mathematical function call has no result")
             })
         } else {
             let (_, entry) = self.declaration(id, target)?;
@@ -213,5 +216,88 @@ impl Program<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_state::expression::TableCallExpression;
+    use crate::source_state::machine::Machine;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Violation};
+
+    #[test]
+    fn open_mathematical_callee_classifies_effect_violation_and_dispatch_identity() {
+        let mut builder = SymbolTableBuilder::default();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let machine_symbol = builder
+            .insert_children(root, [(SymbolKind::Machine, SymbolNameRef::Static("f"))])
+            .handles()
+            .next()
+            .unwrap();
+        let type_param_symbol = builder
+            .insert_children(
+                machine_symbol,
+                [(SymbolKind::TypeParameter, SymbolNameRef::Static("T"))],
+            )
+            .handles()
+            .next()
+            .unwrap();
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let type_parameters = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: type_param_symbol,
+            name: "T".into(),
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        }]);
+        typed.push_machine(Machine {
+            symbol: machine_symbol,
+            type_parameters,
+            body_is_present: true,
+            ..Default::default()
+        });
+        let mut suspend_call = TableCallExpression {
+            target_symbol: machine_symbol,
+            ..Default::default()
+        };
+        suspend_call
+            .operational_acknowledgement
+            .acknowledges_suspend = true;
+        let suspend_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Call(suspend_call.clone()));
+
+        let extra_dispatch_call = TableCallExpression {
+            target_symbol: machine_symbol,
+            static_machine_parameter: machine_symbol,
+            ..Default::default()
+        };
+        let extra_dispatch_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Call(extra_dispatch_call.clone()));
+
+        let mut program = Program::new(&typed, false);
+        program.mathematical = true;
+        let id = MachineId::new(1).unwrap();
+        let suspend_err = program
+            .open_mathematical_callee(id, suspend_expr, &suspend_call, machine_symbol)
+            .unwrap_err();
+        assert_eq!(suspend_err.reason, Violation);
+        let dispatch_err = program
+            .open_mathematical_callee(
+                id,
+                extra_dispatch_expr,
+                &extra_dispatch_call,
+                machine_symbol,
+            )
+            .unwrap_err();
+        assert_eq!(dispatch_err.reason, ForeignIdentity);
     }
 }

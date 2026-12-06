@@ -15,6 +15,19 @@ use terminal_check_tables::Checked;
 use terminal_psi::TheoremContract;
 use terminal_semantics::theorems::data_subjects::{self, SourceSubject};
 
+fn foreign_at(id: MachineId, detail: impl Into<String>) -> terminal_check_tables::Refusal {
+    terminal_check_tables::Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(
+            id,
+            terminal_check_tables::Construct::Machine,
+        ),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
+
 pub(crate) struct PreparedTheoremParameter {
     pub(crate) binder: symbols::SymbolHandle,
     pub(crate) source_position: u32,
@@ -59,21 +72,30 @@ impl Program<'_> {
         let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let typed = self.typed;
         if argument.const_literal.is_some() || argument.evidence_projection.is_some() {
-            return Err(unavailable(
-                "proof supply needs its complete explicit theorem citation",
+            return Err(foreign_at(
+                id,
+                "instantiated theorem citation carries conflicting const or projection metadata",
             ));
         }
         let selection = argument
             .authored_selection
             .and_then(|occurrence| typed.authored_declaration_selections().get(occurrence))
-            .ok_or_else(|| unavailable("proof citation has no exact authored selection"))?;
+            .ok_or_else(|| foreign_at(id, "proof citation has no exact authored selection"))?;
         if selection.kind()
             != crate::declaration_selection::AuthoredDeclarationSelectionKind::StaticArgument
         {
-            return Err(unavailable("proof citation has another authored role"));
+            return Err(foreign_at(id, "proof citation has another authored role"));
         }
         let target = self.entered_machine(argument.symbol).ok_or_else(|| {
-            unavailable("logical argument is not a named theorem or proof formal")
+            let origin = typed.symbols.symbol_source_span(argument.symbol).map_or(
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                crate::SourceOrigin::of,
+            );
+            crate::reject(
+                id,
+                origin,
+                "logical argument is not a named theorem or proof formal",
+            )
         })?;
         let machine = self.required_machine(id, target, "named theorem")?;
         let handle = argument.authored_machine_application;
@@ -86,7 +108,8 @@ impl Program<'_> {
                 .binding_declaration
                 != target
         {
-            return Err(unavailable(
+            return Err(foreign_at(
+                id,
                 "instantiated theorem citation lost its exact retained application",
             ));
         }
@@ -113,14 +136,16 @@ impl Program<'_> {
                 .iter()
                 .filter(|binding| binding.parameter == parameter.symbol);
             let (Some(binding), None) = (matching.next(), matching.next()) else {
-                return Err(unavailable(
+                return Err(foreign_at(
+                    id,
                     "cited theorem's proof parameter has no unique explicit actual",
                 ));
             };
             let crate::source_state::static_applications::StaticMachineBindingValue::Proof(inner) =
                 &binding.value
             else {
-                return Err(unavailable(
+                return Err(foreign_at(
+                    id,
                     "cited theorem's proof parameter was supplied with an executable or type binding",
                 ));
             };
@@ -154,8 +179,13 @@ impl Program<'_> {
         {
             return self.stored_theorem(id, argument);
         }
-        if !typed.symbols.symbols().nodes().is_valid(argument.symbol)
-            || argument.application.is_some()
+        if !typed.symbols.symbols().nodes().is_valid(argument.symbol) {
+            return Err(foreign_at(
+                id,
+                "proof citation has an invalid symbol handle",
+            ));
+        }
+        if argument.application.is_some()
             || argument.authored_machine_application.is_valid()
             || argument.const_literal.is_some()
             || argument.evidence_projection.is_some()
@@ -167,14 +197,15 @@ impl Program<'_> {
         if argument.type_reference.is_valid() {
             let retained = typed
                 .static_operand_from_type_reference(argument.type_reference)
-                .map_err(unavailable)?;
+                .map_err(|reason| foreign_at(id, reason))?;
             if retained.symbol != argument.symbol
                 || retained.application.is_some()
                 || retained.authored_machine_application.is_valid()
                 || retained.const_literal.is_some()
                 || retained.evidence_projection.is_some()
             {
-                return Err(unavailable(
+                return Err(foreign_at(
+                    id,
                     "proof citation differs from its retained source operand",
                 ));
             }
@@ -188,7 +219,9 @@ impl Program<'_> {
                 let selection = typed
                     .authored_declaration_selections()
                     .get(occurrence)
-                    .ok_or_else(|| unavailable("proof citation has no exact authored selection"))?;
+                    .ok_or_else(|| {
+                        foreign_at(id, "proof citation has no exact authored selection")
+                    })?;
                 if selection.kind()
                     != crate::declaration_selection::AuthoredDeclarationSelectionKind::StaticArgument
                     || selection
@@ -196,7 +229,8 @@ impl Program<'_> {
                         .as_resolved()
                         .is_none_or(|selected| selected.selected_symbol() != argument.symbol)
                 {
-                    return Err(unavailable(
+                    return Err(foreign_at(
+                        id,
                         "forwarded theorem selection names another parameter",
                     ));
                 }
@@ -212,10 +246,11 @@ impl Program<'_> {
                 .next()
                 .map(|(formal, _)| formal.proof_position)
                 .ok_or_else(|| {
-                    unavailable("forwarded theorem is outside the exact caller header")
+                    foreign_at(id, "forwarded theorem is outside the exact caller header")
                 })?;
             if formals.next().is_some() {
-                return Err(unavailable(
+                return Err(foreign_at(
+                    id,
                     "forwarded theorem has ambiguous caller identity",
                 ));
             }
@@ -224,15 +259,23 @@ impl Program<'_> {
         let selection = argument
             .authored_selection
             .and_then(|occurrence| typed.authored_declaration_selections().get(occurrence))
-            .ok_or_else(|| unavailable("proof citation has no exact authored selection"))?;
+            .ok_or_else(|| foreign_at(id, "proof citation has no exact authored selection"))?;
         if selection.kind()
             != crate::declaration_selection::AuthoredDeclarationSelectionKind::StaticArgument
         {
-            return Err(unavailable("proof citation has another authored role"));
+            return Err(foreign_at(id, "proof citation has another authored role"));
         }
         self.static_argument_selections(id, argument)?;
         let target = self.entered_machine(argument.symbol).ok_or_else(|| {
-            unavailable("logical argument is not a named theorem or proof formal")
+            let origin = typed.symbols.symbol_source_span(argument.symbol).map_or(
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                crate::SourceOrigin::of,
+            );
+            crate::reject(
+                id,
+                origin,
+                "logical argument is not a named theorem or proof formal",
+            )
         })?;
         let machine = self.required_machine(id, target, "named theorem")?;
         // A theorem with proof parameters of its own may be cited without
@@ -278,7 +321,7 @@ impl Program<'_> {
         let projection = argument
             .evidence_projection
             .as_ref()
-            .ok_or_else(|| unavailable("stored theorem citation has no field projection"))?;
+            .expect("stored_theorem is only called with an evidence_projection");
         // Follow immutable locals back to the record they were bound to.
         // An immutable local holds exactly its initializer, so its field has
         // the one selection that initializer names: a record literal, or a
@@ -286,7 +329,8 @@ impl Program<'_> {
         let mut receiver = projection.term_symbol;
         let literal = loop {
             if !typed.symbols.symbols().nodes().is_valid(receiver) {
-                return Err(unavailable(
+                return Err(foreign_at(
+                    id,
                     "stored theorem citation reads a field of a value with no binding",
                 ));
             }
@@ -296,7 +340,8 @@ impl Program<'_> {
                     && typed.expression_table.expression_is_valid(initializer))
                 .then_some(initializer)
                 .ok_or_else(|| {
-                    unavailable(
+                    foreign_at(
+                        id,
                         "stored theorem citation reads a constant without its evaluated value",
                     )
                 })?
@@ -323,7 +368,10 @@ impl Program<'_> {
             }
         };
         if literal.case_name.is_some() {
-            return Err(unavailable(
+            let origin = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+            return Err(crate::reject(
+                id,
+                origin,
                 "stored theorem citation reads a field of a constant that is not a record",
             ));
         }
@@ -333,16 +381,20 @@ impl Program<'_> {
             .iter()
             .filter(|field| field.name == projection.member);
         let (Some(field), None) = (fields.next(), fields.next()) else {
-            return Err(unavailable(
+            return Err(foreign_at(
+                id,
                 "stored theorem citation names no unique field of the constant",
             ));
         };
         let ExpressionNode::MachineValue(value) =
             (typed.expression_table.expression_is_valid(field.value))
                 .then(|| typed.expression_table.expression(field.value))
-                .ok_or_else(|| unavailable("stored theorem citation lost its stored value"))?
+                .ok_or_else(|| foreign_at(id, "stored theorem citation lost its stored value"))?
         else {
-            return Err(unavailable(
+            let origin = crate::SourceOrigin::of(typed.expression_table.source_span(field.value));
+            return Err(crate::reject(
+                id,
+                origin,
                 "stored theorem citation names a field that holds no machine selection",
             ));
         };
@@ -369,9 +421,14 @@ impl Program<'_> {
                 "stored theorem citation selects a conformance member or static application",
             ));
         }
-        let target = self
-            .entered_machine(value.selected.symbol)
-            .ok_or_else(|| unavailable("stored theorem citation selects no named theorem"))?;
+        let target = self.entered_machine(value.selected.symbol).ok_or_else(|| {
+            let origin = crate::SourceOrigin::of(typed.expression_table.source_span(field.value));
+            crate::reject(
+                id,
+                origin,
+                "stored theorem citation selects no named theorem",
+            )
+        })?;
         let machine = self.required_machine(id, target, "named theorem")?;
         if !typed.machine_type_parameters(machine).is_empty()
             || !machine.conformance_bounds.is_empty()
@@ -396,11 +453,9 @@ impl Program<'_> {
         let mut identities = std::mem::take(&mut module.identities).into_builder();
         let published = (|| {
             if self.theorem_parameters.len() != self.theorem_parameter_sources.len() {
-                return Err(refuse_at(
+                return Err(foreign_at(
                     MachineId::new(1).expect("nonzero diagnostic"),
-                    Unserved::Declaration(
-                        "logical theorem parameters lost their source correspondence",
-                    ),
+                    "logical theorem parameters lost their source correspondence",
                 ));
             }
             for (parameter, source) in self
@@ -408,8 +463,6 @@ impl Program<'_> {
                 .iter()
                 .zip(&self.theorem_parameter_sources)
             {
-                let unavailable =
-                    |reason| refuse_at(parameter.machine, Unserved::Declaration(reason));
                 // Only the complete implication identifies a Strict proof type.
                 // The cited declaration and its derivation remain separate.
                 let mut name = String::from("mathematical-proof:");
@@ -423,11 +476,10 @@ impl Program<'_> {
                     .iter()
                     .find(|row| row.type_identity == identity)
                 {
-                    if carrier.carrier_key != source.carrier_key {
-                        return Err(unavailable(
-                            "logical theorem type has another retained mathematical carrier",
-                        ));
-                    }
+                    assert_eq!(
+                        carrier.carrier_key, source.carrier_key,
+                        "hex identity encodes carrier_key injectively"
+                    );
                 } else {
                     module.types.mathematical_carriers.push(
                         terminal_psi::TerminalMathematicalCarrier {
@@ -436,16 +488,26 @@ impl Program<'_> {
                         },
                     );
                 }
-                let slot = usize::try_from(parameter.machine.get() - 1)
-                    .map_err(|_| unavailable("logical theorem owner is outside the module"))?;
+                let slot = usize::try_from(parameter.machine.get() - 1).map_err(|_| {
+                    foreign_at(
+                        parameter.machine,
+                        "logical theorem owner is outside the module",
+                    )
+                })?;
                 let machine = module
                     .machines
                     .get_mut(slot)
                     .filter(|machine| machine.id == parameter.machine)
-                    .ok_or_else(|| unavailable("logical theorem owner is outside the module"))?;
+                    .ok_or_else(|| {
+                        foreign_at(
+                            parameter.machine,
+                            "logical theorem owner is outside the module",
+                        )
+                    })?;
                 if machine.contract.erased_proof_formals.len() != parameter.proof_position as usize
                 {
-                    return Err(unavailable(
+                    return Err(foreign_at(
+                        parameter.machine,
                         "logical theorem formal differs from its complete ordered header",
                     ));
                 }
@@ -495,20 +557,15 @@ impl Program<'_> {
                 continue;
             };
             let (contract, carrier_key, inputs) = self.theorem_contract(id, contract)?;
-            let unavailable = || {
-                refuse_at(
-                    id,
-                    Unserved::Declaration("theorem header position overflow"),
-                )
-            };
+            let overflow = || foreign_at(id, "theorem header position overflow");
             parameters.push(terminal_psi::TheoremParameter {
                 machine: id,
-                proof_position: u32::try_from(parameters.len()).map_err(|_| unavailable())?,
+                proof_position: u32::try_from(parameters.len()).map_err(|_| overflow())?,
                 contract,
             });
             prepared.push(PreparedTheoremParameter {
                 binder: parameter.symbol,
-                source_position: u32::try_from(position).map_err(|_| unavailable())?,
+                source_position: u32::try_from(position).map_err(|_| overflow())?,
                 carrier_key,
                 inputs,
             });
@@ -535,12 +592,8 @@ impl Program<'_> {
         // Each states a complete contract with none of its own.
         let own = typed
             .data_type_parameters
-            .span_or_empty(source.type_parameters);
-        if own.is_empty() != source.type_parameters.is_empty() {
-            return Err(unavailable(
-                "logical theorem contract has a stale header span",
-            ));
-        }
+            .span(source.type_parameters)
+            .ok_or_else(|| foreign_at(id, "logical theorem contract has a stale header span"))?;
         let mut proof_parameters = Vec::with_capacity(own.len());
         for parameter in own {
             let crate::source_state::data::TypeParameterKind::Proof { contract } = &parameter.kind
@@ -643,9 +696,8 @@ impl Program<'_> {
             match parameter {
                 ValueType::Scalar(scalar_type, Qualification::NONE) => {
                     sources.push(SourceSubject::Scalar {
-                        id: ValueId::new(position as u64 + 1).ok_or_else(|| {
-                            unavailable("logical theorem input identity overflow")
-                        })?,
+                        id: ValueId::new(position as u64 + 1)
+                            .expect("allocated theorem scalar input"),
                         scalar_type: *scalar_type,
                     });
                     inputs.push(TheoremInput::Scalar(*scalar_type));
@@ -667,7 +719,7 @@ impl Program<'_> {
                             .count() as u64
                             + 1,
                     )
-                    .ok_or_else(|| unavailable("logical theorem input identity overflow"))?;
+                    .expect("allocated theorem sum input");
                     self.sum_shape(id, *record)?;
                     sources.push(SourceSubject::Sum {
                         place,
@@ -687,7 +739,7 @@ impl Program<'_> {
                             .count() as u64
                             + 1,
                     )
-                    .ok_or_else(|| unavailable("logical theorem input identity overflow"))?;
+                    .expect("allocated theorem record input");
                     sources.push(SourceSubject::Record {
                         place,
                         leaves: leaves.clone(),
@@ -739,7 +791,12 @@ impl Program<'_> {
                 expected: expected.ty,
             },
         )
-        .map_err(|_| unavailable("logical theorem type has no canonical portable identity"))?;
+        .map_err(|_| {
+            foreign_at(
+                id,
+                "logical theorem type has no canonical portable identity",
+            )
+        })?;
         Ok((contract, carrier_key, inputs))
     }
 
@@ -754,7 +811,7 @@ impl Program<'_> {
         let unavailable = |reason| refuse_at(id, Unserved::Declaration(reason));
         let declared = self.data_type(id, sum)?;
         let crate::StorageShape::Sum(cases) = &declared.shape else {
-            return Err(unavailable("logical sum subject is not a sum"));
+            return Err(foreign_at(id, "logical sum subject is not a sum"));
         };
         if !declared.requires.is_empty() || !declared.erased.is_empty() {
             return Err(unavailable(
@@ -802,11 +859,11 @@ impl Program<'_> {
         let crate::StorageShape::Record(fields) = &declared.shape else {
             return Err(unavailable("logical data subject is not a plain record"));
         };
-        if crate::body::self_place() != Some(data_subjects::invariant_self()) {
-            return Err(unavailable(
-                "logical data subject's invariant names another self place",
-            ));
-        }
+        assert_eq!(
+            crate::body::self_place(),
+            Some(data_subjects::invariant_self()),
+            "record invariant self place agrees with data_subjects::invariant_self"
+        );
         let mut subject = data_subjects::RecordSubject {
             leaves: Vec::new(),
             invariants: declared
@@ -860,17 +917,22 @@ impl Program<'_> {
         let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let typed = self.typed;
         let source_span = typed.expression_table.source_span(initializer);
+        let initializer_origin = crate::SourceOrigin::of(source_span);
         let source_span = (source_span.span.start < source_span.span.end).then_some(source_span);
         let cited_symbol = match typed.expression_table.expression(initializer) {
             ExpressionNode::Name(path) if path.symbol.is_valid() => {
                 self.entered_machine(path.symbol).ok_or_else(|| {
-                    unavailable(
+                    crate::reject(
+                        id,
+                        initializer_origin,
                         "mathematical evidence field initializer must cite a checked machine",
                     )
                 })?
             }
             _ => {
-                return Err(unavailable(
+                return Err(crate::reject(
+                    id,
+                    initializer_origin,
                     "mathematical evidence field initializer must cite a checked machine",
                 ));
             }
@@ -910,9 +972,8 @@ impl Program<'_> {
         for (position, (binder_symbol, domain_type)) in binders.iter().enumerate() {
             match domain_type {
                 ValueType::Scalar(scalar_type, Qualification::NONE) => {
-                    let value_id = ValueId::new(position as u64 + 1).ok_or_else(|| {
-                        unavailable("mathematical evidence input identity overflow")
-                    })?;
+                    let value_id =
+                        ValueId::new(position as u64 + 1).expect("allocated evidence scalar input");
                     sources.push(SourceSubject::Scalar {
                         id: value_id,
                         scalar_type: *scalar_type,
@@ -931,9 +992,7 @@ impl Program<'_> {
                     ) =>
                 {
                     structural_count += 1;
-                    let place = PlaceId::new(structural_count).ok_or_else(|| {
-                        unavailable("mathematical evidence input identity overflow")
-                    })?;
+                    let place = PlaceId::new(structural_count).expect("nonzero evidence sum input");
                     self.sum_shape(id, *record)?;
                     sources.push(SourceSubject::Sum {
                         place,
@@ -942,9 +1001,8 @@ impl Program<'_> {
                 }
                 ValueType::Record(record, Qualification::NONE, _) => {
                     structural_count += 1;
-                    let place = PlaceId::new(structural_count).ok_or_else(|| {
-                        unavailable("mathematical evidence input identity overflow")
-                    })?;
+                    let place =
+                        PlaceId::new(structural_count).expect("nonzero evidence record input");
                     let data_subjects::RecordSubject { leaves, invariants } =
                         self.record_subject(id, *record)?;
                     sources.push(SourceSubject::Record {
@@ -990,5 +1048,52 @@ impl Program<'_> {
                 source_span,
             });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use terminal_check_tables::RefusalReason::ForeignIdentity;
+
+    #[test]
+    fn theorem_header_and_publication_report_corrupt_handoffs_as_foreign_identity() {
+        let id = MachineId::new(1).unwrap();
+        let typed = TypedTrees::default();
+        let mut program = Program::new(&typed, false);
+
+        // Stale non-empty type_parameters span in StateSignature reports ForeignIdentity.
+        let stale = StateSignature {
+            type_parameters: arena::HandleSpan::from_parts(arena::Handle::from_parts(0, 1), 1),
+            ..Default::default()
+        };
+        let refusal = program.theorem_contract(id, &stale).unwrap_err();
+        assert_eq!(refusal.reason, ForeignIdentity);
+
+        // Mismatched theorem_parameters / theorem_parameter_sources reports ForeignIdentity.
+        program
+            .theorem_parameters
+            .push(terminal_psi::TheoremParameter {
+                machine: id,
+                proof_position: 0,
+                contract: TheoremContract {
+                    parameters: Vec::new(),
+                    data_subjects: Vec::new(),
+                    requires: Vec::new(),
+                    ensures: Vec::new(),
+                    proof_parameters: Vec::new(),
+                },
+            });
+        let mut module = terminal_psi::TerminalModule::declarations();
+        let mismatch = program.publish_theorem_parameters(&mut module).unwrap_err();
+        assert_eq!(mismatch.reason, ForeignIdentity);
+
+        // An invalid symbol handle on a proof citation reports ForeignIdentity.
+        let invalid_citation = crate::source_state::expression::StaticMachineArgument::default();
+        let source_refusal = program.theorem_source(id, &invalid_citation).unwrap_err();
+        assert_eq!(source_refusal.reason, ForeignIdentity);
+        let arg_refusal = program.theorem_argument(id, &invalid_citation).unwrap_err();
+        assert_eq!(arg_refusal.reason, ForeignIdentity);
     }
 }

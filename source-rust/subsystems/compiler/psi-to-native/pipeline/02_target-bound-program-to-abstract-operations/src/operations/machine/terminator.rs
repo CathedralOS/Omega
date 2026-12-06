@@ -269,6 +269,21 @@ pub(super) fn lower_terminator(
                 frontier_lower_bound: frontier_lower_bound.clone(),
             });
         }
+        Terminator::PrivilegeExit {
+            edge,
+            machine_control,
+            interrupt_control,
+            kind,
+            operands,
+        } => {
+            operations.push(AbstractOperation::PrivilegeExit {
+                psi_edge: *edge,
+                machine_control: *machine_control,
+                interrupt_control: *interrupt_control,
+                kind: *kind,
+                operands: operands.clone(),
+            });
+        }
     }
     Ok(())
 }

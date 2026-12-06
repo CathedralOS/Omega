@@ -28,6 +28,7 @@ use crate::body::{
     Signature, StorageShape, Termination, ValueType,
 };
 use crate::declare::boundaries::{BoundarySource, GeneratedAccessorBoundary};
+use crate::publication::identity as foreign;
 use crate::{SourceOrigin, Unserved, refuse};
 
 #[derive(Debug, Clone)]
@@ -220,10 +221,7 @@ impl Program<'_> {
     ) -> Checked<(StructuralFieldId, StructuralFieldId)> {
         let row = self.data_type(id, extent)?;
         let StorageShape::Record(fields) = &row.shape else {
-            return Err(refuse_at(
-                id,
-                Unserved::Call("resident extent carrier is not a record"),
-            ));
+            return Err(foreign(id, "resident extent carrier is not a record"));
         };
         let base = fields
             .iter()
@@ -235,9 +233,9 @@ impl Program<'_> {
             .map(|field| field.id);
         match (base, length) {
             (Some(base), Some(length)) => Ok((base, length)),
-            _ => Err(refuse_at(
+            _ => Err(foreign(
                 id,
-                Unserved::Call("resident extent carrier lost its base/length fields"),
+                "resident extent carrier lost its base/length fields",
             )),
         }
     }
@@ -290,9 +288,9 @@ impl Program<'_> {
         let mut remaining_domains = crate::body::DomainSet::EMPTY;
         for other in qualification.domains.members() {
             if other != domain {
-                remaining_domains = remaining_domains.with(other).ok_or_else(|| {
-                    refuse_at(id, Unserved::Type("placed access view domain overflow"))
-                })?;
+                remaining_domains = remaining_domains
+                    .with(other)
+                    .ok_or_else(|| foreign(id, "placed access view domain overflow"))?;
             }
         }
         let remaining = Qualification {
@@ -373,17 +371,17 @@ impl Program<'_> {
         let layout_report = geometry
             .validated_layout
             .record()
-            .map_err(unavailable)?
+            .map_err(|detail| foreign(id, detail))?
             .clone();
         let layout_size = layout_report
             .size
-            .ok_or_else(|| unavailable("placed access view layout has no fixed byte size"))?;
+            .ok_or_else(|| foreign(id, "placed access view layout has no fixed byte size"))?;
         let layout_align = layout_report.align;
 
         // 2. Resolve the semantic schema record.
         let schema_value = self.value_type(id, storage.semantic_type)?;
         let ValueType::Record(schema_record, _, _) = schema_value else {
-            return Err(unavailable("placed access view schema is not a record"));
+            return Err(foreign(id, "placed access view schema is not a record"));
         };
         let schema_fields_info: Vec<(StructuralFieldId, String, ValueType, SymbolHandle)> = {
             let schema_row = self.data_type(id, schema_record)?;
@@ -394,7 +392,7 @@ impl Program<'_> {
                 Construct::Machine,
             )?;
             let StorageShape::Record(fields) = &schema_row.shape else {
-                return Err(unavailable("placed access view schema is not a record"));
+                return Err(foreign(id, "placed access view schema is not a record"));
             };
             fields
                 .iter()
@@ -409,10 +407,10 @@ impl Program<'_> {
         // 3. Read the domain's evaluated CheckedDomainAccessPlan.
         let definition = self.domain_theory(id, domain)?.clone();
         let Some(policy) = &definition.access_policy else {
-            return Err(unavailable("placed access view lost its access policy"));
+            return Err(foreign(id, "placed access view lost its access policy"));
         };
         let crate::source_state::domain::AccessPlanJudgment::Checked(checked) = &policy.plan else {
-            return Err(unavailable("placed access view policy is not evaluated"));
+            return Err(foreign(id, "placed access view policy is not evaluated"));
         };
         let checked = checked.clone();
 
@@ -424,14 +422,14 @@ impl Program<'_> {
         let mut temp_identities = terminal_psi::TerminalIdentityTableBuilder::default();
         let domain_id_idx =
             crate::qualifications::domain_identity(typed, &sources, domain, &mut temp_identities)
-                .map_err(unavailable)?;
+                .map_err(|detail| foreign(id, detail))?;
         let domain_id_text = temp_identities
             .text(domain_id_idx)
-            .ok_or_else(|| unavailable("placed access view domain lost its identity"))?
+            .ok_or_else(|| foreign(id, "placed access view domain lost its identity"))?
             .to_owned();
         let layout_policy_text = storage
             .native_policy_identity(typed)
-            .map_err(|_| unavailable("placed access view layout lost its policy identity"))?;
+            .map_err(|_| foreign(id, "placed access view layout lost its policy identity"))?;
         let policy_identity = format!("{domain_id_text}@{layout_policy_text}");
         let policy_plan_machine_identity = typed
             .normalized_hermetic_symbol_identity(checked.plan_machine)
@@ -444,10 +442,10 @@ impl Program<'_> {
             .normalized
             .schema
             .governed_fields()
-            .map_err(|_| unavailable("placed access view schema lost its governed fields"))?;
+            .map_err(|_| foreign(id, "placed access view schema lost its governed fields"))?;
 
         let mut access_fields = AccessFields::inaccessible(&layout_report)
-            .map_err(|_| unavailable("placed access view could not initialize access slots"))?;
+            .map_err(|_| foreign(id, "placed access view could not initialize access slots"))?;
 
         // Group observations by governed field name/member_identity.
         for (region_node, demand) in &checked.normalized.observations {
@@ -456,7 +454,8 @@ impl Program<'_> {
                 .find(|(handle, _)| handle == region_node)
                 .map(|(_, field)| (field.name.as_str(), field.stable_number))
             else {
-                return Err(unavailable(
+                return Err(foreign(
+                    id,
                     "placed access view observation names an absent schema field",
                 ));
             };
@@ -474,16 +473,20 @@ impl Program<'_> {
                     })
                 })
                 .ok_or_else(|| {
-                    unavailable("placed access view observation field is absent from layout")
+                    foreign(
+                        id,
+                        "placed access view observation field is absent from layout",
+                    )
                 })?;
             let key = access_fields
                 .key_at(slot_index)
-                .ok_or_else(|| unavailable("placed access view lost its access key"))?;
+                .ok_or_else(|| foreign(id, "placed access view lost its access key"))?;
             let Some((_, _, schema_field_type, field_symbol)) = schema_fields_info
                 .iter()
                 .find(|(_, ident, _, _)| ident == &canonical_member || ident == field_name)
             else {
-                return Err(unavailable(
+                return Err(foreign(
+                    id,
                     "placed access view observation field is absent from semantic record",
                 ));
             };
@@ -499,7 +502,7 @@ impl Program<'_> {
             };
             access_fields
                 .set(key, field_access)
-                .map_err(|_| unavailable("placed access view rejected field access entry"))?;
+                .map_err(|_| foreign(id, "placed access view rejected field access entry"))?;
         }
 
         let placement = validate_placement(
@@ -531,7 +534,7 @@ impl Program<'_> {
                 .entries
                 .iter()
                 .find(|row| row.field == entry.field())
-                .ok_or_else(|| unavailable("placed access view lost its layout entry"))?;
+                .ok_or_else(|| foreign(id, "placed access view lost its layout entry"))?;
             let canonical_member = layout_entry.member_identity.map_or_else(
                 || layout_entry.field.clone(),
                 |identity| format!("#{identity}"),
@@ -542,7 +545,8 @@ impl Program<'_> {
                     .find(|(_, ident, _, _)| ident == &canonical_member)
                     .cloned()
             else {
-                return Err(unavailable(
+                return Err(foreign(
+                    id,
                     "placed access view could not match canonical schema field",
                 ));
             };
@@ -555,7 +559,7 @@ impl Program<'_> {
                 let elements = array_dimensions
                     .iter()
                     .try_fold(1u64, |count, dim| count.checked_mul(*dim))
-                    .ok_or_else(|| unavailable("placed accessor element count overflows"))?;
+                    .ok_or_else(|| foreign(id, "placed accessor element count overflows"))?;
                 region.byte_length() / elements
             } else {
                 descriptor.map_or(0, |d| d.effect_footprint().length_bytes())
@@ -563,7 +567,7 @@ impl Program<'_> {
             let byte_offset = descriptor
                 .map(|d| d.container_byte_offset())
                 .or_else(|| region.map(|r| r.byte_offset()))
-                .ok_or_else(|| unavailable("placed access view field has no byte offset"))?;
+                .ok_or_else(|| foreign(id, "placed access view field has no byte offset"))?;
 
             // Push Accessor leaf record FIRST (so FixedArray wrappers refer to earlier IDs).
             let accessor_leaf_identity = format!("{view_identity}::accessor::{canonical_member}");
@@ -722,7 +726,10 @@ impl Program<'_> {
                             .is_some_and(|member| ident == member)
                 })
                 .ok_or_else(|| {
-                    unavailable("placed access view layout slot is absent from semantic record")
+                    foreign(
+                        id,
+                        "placed access view layout slot is absent from semantic record",
+                    )
                 })?;
             image_fields.push(*field_id);
         }
@@ -749,7 +756,7 @@ impl Program<'_> {
             .fields_minted
             .checked_add(1)
             .and_then(StructuralFieldId::new)
-            .ok_or_else(|| refuse_at(id, Unserved::Type("structural field id overflow")))?;
+            .ok_or_else(|| foreign(id, "structural field id overflow"))?;
         self.fields_minted += 1;
         Ok(next)
     }
@@ -814,16 +821,16 @@ impl Program<'_> {
                     Some(width) => u64::from(width),
                     None => {
                         let (size, _) = field_geometry.ok_or_else(|| {
-                            unavailable("placed accessor scalar has no fixed width")
+                            foreign(id, "placed accessor scalar has no fixed width")
                         })?;
                         let count = dimensions
                             .iter()
                             .try_fold(1u64, |acc, dim| acc.checked_mul(*dim))
                             .ok_or_else(|| {
-                                unavailable("placed access array byte length overflows")
+                                foreign(id, "placed access array byte length overflows")
                             })?;
                         if count == 0 || size == 0 || size % count != 0 {
-                            return Err(unavailable("placed accessor scalar has no fixed width"));
+                            return Err(foreign(id, "placed accessor scalar has no fixed width"));
                         }
                         size / count
                     }
@@ -869,7 +876,7 @@ impl Program<'_> {
                 let length = dimensions
                     .iter()
                     .try_fold(bytes, |length, dim| length.checked_mul(*dim))
-                    .ok_or_else(|| unavailable("placed access array byte length overflows"))?;
+                    .ok_or_else(|| foreign(id, "placed access array byte length overflows"))?;
                 (length, bytes, bytes)
             } else {
                 if !matches!(observation, ObservationDemand::Stable { .. }) {
@@ -878,7 +885,10 @@ impl Program<'_> {
                     ));
                 }
                 let (size, align) = field_geometry.ok_or_else(|| {
-                    unavailable("placed structural field needs its fixed schema geometry")
+                    foreign(
+                        id,
+                        "placed structural field needs its fixed schema geometry",
+                    )
                 })?;
                 (size, align, align.min(8))
             };
@@ -1038,12 +1048,11 @@ impl Program<'_> {
         if rules.is_empty() {
             return Ok(());
         }
-        let governed_fields = checked.normalized.schema.governed_fields().map_err(|_| {
-            refuse_at(
-                id,
-                Unserved::Expression("access policy lost governed fields"),
-            )
-        })?;
+        let governed_fields = checked
+            .normalized
+            .schema
+            .governed_fields()
+            .map_err(|_| foreign(id, "access policy lost governed fields"))?;
         let field_node = governed_fields.iter().find_map(|(node, candidate)| {
             let canonical = candidate
                 .stable_number
@@ -1079,12 +1088,7 @@ impl Program<'_> {
                 crate::source_state::reflection::construction::callable_description_sources(
                     self.typed, allowed,
                 )
-                .map_err(|_| {
-                    refuse_at(
-                        id,
-                        Unserved::Expression("access caller descriptions lost their exact sources"),
-                    )
-                })?;
+                .map_err(|_| foreign(id, "access caller descriptions lost their exact sources"))?;
             let permitted = bindings.iter().any(|(_, selected, _)| {
                 let target = selected.symbol;
                 target == caller_symbol || target == caller_template
@@ -1307,7 +1311,9 @@ impl Program<'_> {
             AccessorPrimitive::Write | AccessorPrimitive::Swap => (ReferenceAccess::Mutable, 2),
         };
         if arguments.len() != expected_argc {
-            return Err(unavailable(
+            return Err(crate::reject(
+                id,
+                source,
                 "placed accessor primitive received wrong argument count",
             ));
         }
@@ -1349,7 +1355,7 @@ impl Program<'_> {
             self.reference_place_access(id, slots, &place, ReferenceAccess::Shared)?;
         }
         let Some(place_type) = place.result else {
-            return Err(unavailable("placed accessor operand has no type"));
+            return Err(foreign(id, "placed accessor operand has no type"));
         };
         let accessor = self
             .accessor_leaf_info(place_type)
@@ -1445,13 +1451,7 @@ impl Program<'_> {
         if self.access_views.is_empty() {
             return Ok(());
         }
-        let malformed = |detail| {
-            refuse(
-                diagnostic,
-                Construct::Machine,
-                Unserved::Declaration(detail),
-            )
-        };
+        let malformed = |detail| foreign(diagnostic, detail);
         for view in &self.access_views {
             let layout_size = view
                 .placement
@@ -1552,13 +1552,7 @@ impl Program<'_> {
         if self.access_views.is_empty() {
             return Ok(());
         }
-        let malformed = |detail| {
-            refuse(
-                diagnostic,
-                Construct::Machine,
-                Unserved::Declaration(detail),
-            )
-        };
+        let malformed = |detail| foreign(diagnostic, detail);
         let mut identities = std::mem::take(&mut module.identities).into_builder();
         let result = (|| {
             // Collect TerminalAccessViewInput rows for every machine formal borrowing an AccessView.
@@ -1681,13 +1675,15 @@ impl Program<'_> {
         {
             return Ok(());
         }
-        let unavailable = |reason| refuse_at(context, Unserved::Call(reason));
         let Some(SealedIntrinsic::PlacementLifecycle {
             operation: placement_op,
             content,
         }) = self.typed.sealed_callable(target)
         else {
-            return Err(unavailable("access lifecycle lost its sealed declaration"));
+            return Err(foreign(
+                context,
+                "access lifecycle lost its sealed declaration",
+            ));
         };
         let operation = match placement_op {
             PlacementOperation::View => TerminalAccessLifecycleOperation::View,
@@ -1698,13 +1694,13 @@ impl Program<'_> {
         let instantiation = self
             .typed
             .machine_instantiation(target)
-            .map_err(unavailable)?
-            .ok_or_else(|| unavailable("access lifecycle lost its specialization receipt"))?;
+            .map_err(|reason| foreign(context, reason))?
+            .ok_or_else(|| foreign(context, "access lifecycle lost its specialization receipt"))?;
         let template_symbol = instantiation.template();
         let template_machine = self
             .typed
             .machine(template_symbol)
-            .ok_or_else(|| unavailable("access lifecycle lost its template declaration"))?;
+            .ok_or_else(|| foreign(context, "access lifecycle lost its template declaration"))?;
         let type_params = self.typed.machine_type_parameters(template_machine);
         let bindings = self
             .typed
@@ -1734,7 +1730,8 @@ impl Program<'_> {
         let Some(ValueType::Record(profile_carrier, _, _)) =
             signature.parameters.get(profile_param_index).copied()
         else {
-            return Err(unavailable(
+            return Err(foreign(
+                context,
                 "access lifecycle lost its ResourceProfile carrier",
             ));
         };
@@ -1744,14 +1741,16 @@ impl Program<'_> {
                 let (view_index, role_ref) = match operation {
                     TerminalAccessLifecycleOperation::View => {
                         let Some([view_param, role_param]) = type_params.as_array() else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "borrowed access lifecycle lost its View and Role binders",
                             ));
                         };
                         let (Some(view_ref), Some(role_ref)) =
                             (bound_type(view_param.symbol), bound_type(role_param.symbol))
                         else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "borrowed access lifecycle needs concrete View and Role arguments",
                             ));
                         };
@@ -1781,7 +1780,8 @@ impl Program<'_> {
                         let Some([placement_param, schema_param, storage_param, role_param]) =
                             type_params.as_array()
                         else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "resident access lifecycle lost its P, T, Storage, and Role binders",
                             ));
                         };
@@ -1791,7 +1791,8 @@ impl Program<'_> {
                             bound_type(storage_param.symbol),
                             bound_type(role_param.symbol),
                         ) else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "resident access lifecycle needs concrete P, T, Storage, and Role arguments",
                             ));
                         };
@@ -1852,7 +1853,8 @@ impl Program<'_> {
                                 )
                             })?;
                         let ValueType::Record(view_carrier, _, _) = view_value else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "resident placement view did not form a record carrier",
                             ));
                         };
@@ -1861,12 +1863,13 @@ impl Program<'_> {
                             .iter()
                             .position(|view| view.carrier == view_carrier)
                             .ok_or_else(|| {
-                                unavailable("resident placement lost its access view")
+                                foreign(context, "resident placement lost its access view")
                             })?;
                         (view_index, role_ref)
                     }
                     TerminalAccessLifecycleOperation::Relocate => {
-                        return Err(unavailable(
+                        return Err(foreign(
+                            context,
                             "run relocation lifecycle is outside resident placement",
                         ));
                     }
@@ -1874,7 +1877,7 @@ impl Program<'_> {
                 let Some(ValueType::Record(extent_carrier, _, _)) =
                     signature.parameters.first().copied()
                 else {
-                    return Err(unavailable("access lifecycle lost its Extent carrier"));
+                    return Err(foreign(context, "access lifecycle lost its Extent carrier"));
                 };
                 (
                     ReadAccessLifecycleTarget::Resident {
@@ -1891,7 +1894,8 @@ impl Program<'_> {
                         let Some([placement_param, schema_param, role_param]) =
                             type_params.as_array()
                         else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "run access lifecycle lost its P, T, and Role binders",
                             ));
                         };
@@ -1900,7 +1904,8 @@ impl Program<'_> {
                             bound_type(schema_param.symbol),
                             bound_type(role_param.symbol),
                         ) else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "run access lifecycle needs concrete P, T, and Role arguments",
                             ));
                         };
@@ -1916,7 +1921,8 @@ impl Program<'_> {
                             ],
                         ) = type_params.as_array()
                         else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "run relocation lifecycle lost its P, T, SourceRole, and DestinationRole binders",
                             ));
                         };
@@ -1932,14 +1938,16 @@ impl Program<'_> {
                             bound_type(destination_role_param.symbol),
                         )
                         else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "run relocation lifecycle needs concrete P, T, SourceRole, and DestinationRole arguments",
                             ));
                         };
                         (p_ref, t_ref, vec![source_role_ref, destination_role_ref])
                     }
                     TerminalAccessLifecycleOperation::View => {
-                        return Err(unavailable(
+                        return Err(foreign(
+                            context,
                             "borrowed view lifecycle is outside typed run placement",
                         ));
                     }
@@ -2013,9 +2021,7 @@ impl Program<'_> {
         if self.access_lifecycles.is_empty() {
             return Ok(());
         }
-        let malformed = |detail: &'static str| {
-            refuse(machine, Construct::Machine, Unserved::Declaration(detail))
-        };
+        let malformed = |detail: &'static str| foreign(machine, detail);
         let mut identities = std::mem::take(&mut module.identities).into_builder();
         let result = (|| -> Checked<()> {
             let mut plans = Vec::with_capacity(self.access_lifecycles.len());
@@ -2473,9 +2479,14 @@ impl Program<'_> {
                             vacant: Some(vacant),
                             resident: Some(live),
                         };
-                        let realizations =
-                            build_native_run_placements(module, &identities, *schema)
-                                .map_err(malformed)?;
+                        let realizations = build_native_run_placements(
+                            module,
+                            &identities,
+                            *schema,
+                        )
+                        .map_err(|detail| {
+                            refuse(machine, Construct::Machine, Unserved::Declaration(detail))
+                        })?;
                         for (target_input, image_fields, placement) in realizations {
                             plans.push(TerminalAccessLifecyclePlan {
                                 boundary: lifecycle.boundary,
@@ -2780,4 +2791,182 @@ fn build_native_run_placement_for_target(
     )
     .map_err(|_| NativeAccessError::Other("run placement failed validation"))?;
     Ok((image_fields, placement))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_symbols::SymbolTableBuilder;
+    use semantic_vocabulary::ScalarType;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+    use terminal_check_tables::program::Unpositioned;
+
+    #[test]
+    fn malformed_extent_carrier_refuses_as_foreign_identity() {
+        let mut symbols = SymbolTableBuilder::new();
+        let _root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("nonzero machine id");
+
+        let empty_record = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "EmptyExtent".to_owned(),
+                shape: StorageShape::Record(Vec::new()),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            crate::read::places::RecordSource {
+                constant_input_owner: None,
+                declaration: SymbolHandle::invalid(),
+                cleanup: None,
+                application: None,
+                region_owner: SymbolHandle::invalid(),
+                fields: Vec::new(),
+                cases: Vec::new(),
+                erased: Vec::new(),
+            },
+        );
+        let refused = program
+            .extent_geometry_fields(id, empty_record)
+            .expect_err("extent missing base/length fields must refuse as ForeignIdentity");
+        assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn build_field_access_reports_foreign_identity_for_missing_geometry_and_overflow() {
+        let mut symbols = SymbolTableBuilder::new();
+        let _root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("nonzero machine id");
+
+        let empty_source = || crate::read::places::RecordSource {
+            constant_input_owner: None,
+            declaration: SymbolHandle::invalid(),
+            cleanup: None,
+            application: None,
+            region_owner: SymbolHandle::invalid(),
+            fields: Vec::new(),
+            cases: Vec::new(),
+            erased: Vec::new(),
+        };
+        let struct_id = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "Nested".to_owned(),
+                shape: StorageShape::Record(Vec::new()),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            empty_source(),
+        );
+        let stable = ObservationDemand::Stable {
+            read: true,
+            take: false,
+            write: false,
+            swap: false,
+        };
+        let missing_geometry = program
+            .build_field_access(
+                id,
+                ValueType::record(struct_id),
+                None,
+                stable,
+                AccessExposure::Exported,
+            )
+            .expect_err("structural field without schema geometry must refuse as ForeignIdentity");
+        assert_eq!(missing_geometry.reason, RefusalReason::ForeignIdentity);
+
+        let u64_scalar = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let u64_record = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "u64".to_owned(),
+                shape: StorageShape::PrimitiveScalar {
+                    scalar_type: u64_scalar,
+                    qualification: Qualification::NONE,
+                },
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            empty_source(),
+        );
+        let huge_array = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "HugeArray".to_owned(),
+                shape: StorageShape::FixedArray {
+                    element: u64_record,
+                    qualification: Qualification::NONE,
+                    length: terminal_psi::ArrayExtent::Literal(u64::MAX),
+                },
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            empty_source(),
+        );
+        let overflow = program
+            .build_field_access(
+                id,
+                ValueType::record(huge_array),
+                None,
+                stable,
+                AccessExposure::Exported,
+            )
+            .expect_err("overflowing array byte length must refuse as ForeignIdentity");
+        assert_eq!(overflow.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn accessor_primitive_wrong_arity_rejects_as_violation() {
+        let mut symbols = SymbolTableBuilder::new();
+        let _root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("nonzero machine id");
+        let source = SourceOrigin::Unpositioned(Unpositioned::SpanAbsent);
+        let u32_scalar = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
+                .unwrap(),
+        );
+        let wrong_arity = program
+            .accessor_primitive_call(
+                id,
+                &[],
+                crate::source_state::AccessorPrimitive::Read,
+                ValueType::plain(u32_scalar),
+                &[],
+                source,
+            )
+            .expect_err("wrong argument count on placed accessor primitive must reject");
+        assert_eq!(wrong_arity.reason, RefusalReason::Violation);
+    }
 }

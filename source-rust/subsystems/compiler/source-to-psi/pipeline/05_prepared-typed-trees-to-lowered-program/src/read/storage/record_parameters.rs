@@ -41,7 +41,7 @@ impl Program<'_> {
                     .iter()
                     .any(|declared| declared == parameter)
             {
-                return Err(crate::read::unavailable(
+                return Err(crate::publication::identity(
                     id,
                     "static record profile changed its original binder declaration",
                 ));
@@ -50,7 +50,7 @@ impl Program<'_> {
             let mut scope = owner;
             while scope != known.account.owner {
                 if !scope.is_valid() || !typed.symbols.symbols().nodes().is_valid(scope) {
-                    return Err(crate::read::unavailable(
+                    return Err(crate::publication::identity(
                         id,
                         "static record profile is outside its actual lexical context",
                     ));
@@ -61,7 +61,7 @@ impl Program<'_> {
         }
         let Some(root) = typed
             .static_record_parameter_schema(owner, parameter.symbol)
-            .map_err(|reason| crate::read::unavailable(id, reason))?
+            .map_err(|reason| crate::publication::identity(id, reason))?
         else {
             return Ok(false);
         };
@@ -79,13 +79,16 @@ impl Program<'_> {
                 .filter(|identity| !identity.is_empty())
                 .ok_or("static record schema lost its complete application identity")
         };
-        let application = identity(&root).map_err(|reason| crate::read::unavailable(id, reason))?;
+        let application =
+            identity(&root).map_err(|reason| crate::publication::identity(id, reason))?;
         let mut members = Vec::<StaticRecordMember>::new();
         let mut signatures = Vec::<StateSignature>::new();
+        let mut unserved_value_field = false;
         root.try_visit(typed, &mut |scope: &AppliedTraitScope<'_>| -> Result<(), &'static str> {
             // This representation owns callable requirement fields. An ordinary or erased
             // value/evidence field needs its own complete retained account, never omission.
             if scope.declaration.has_value_fields(typed) {
+                unserved_value_field = true;
                 return Err("static record schema has a field without its complete value or evidence account");
             }
             let application = identity(scope)?;
@@ -107,7 +110,13 @@ impl Program<'_> {
                 signatures.push(signature.clone());
             }
             Ok(())
-        }).map_err(|reason| crate::read::unavailable(id, reason))?;
+        }).map_err(|reason| {
+            if unserved_value_field {
+                crate::read::unavailable(id, reason)
+            } else {
+                crate::publication::identity(id, reason)
+            }
+        })?;
         self.static_contracts
             .insert_record_binding(
                 root.declaration.symbol,
@@ -122,7 +131,7 @@ impl Program<'_> {
                     signatures,
                 },
             )
-            .map_err(|reason| crate::read::unavailable(id, reason))?;
+            .map_err(|reason| crate::publication::identity(id, reason))?;
         Ok(true)
     }
 
@@ -143,7 +152,7 @@ impl Program<'_> {
             .iter()
             .position(|member| member.requirement == origin)
             .ok_or_else(|| {
-                crate::read::unavailable(
+                crate::publication::identity(
                     id,
                     "const record call is outside its exact requirement roster",
                 )
@@ -154,13 +163,13 @@ impl Program<'_> {
             .iter()
             .any(|parameter| parameter.symbol == receiver)
         {
-            return Err(crate::read::unavailable(
+            return Err(crate::publication::identity(
                 id,
                 "const record receiver is outside the caller's retained telescope",
             ));
         }
         let signature = binding.signatures.get(position).ok_or_else(|| {
-            crate::read::unavailable(id, "const record requirement lost its prepared signature")
+            crate::publication::identity(id, "const record requirement lost its prepared signature")
         })?;
         let mut resolved = signature;
         if signature.symbol != target {
@@ -170,7 +179,7 @@ impl Program<'_> {
             let required = self
                 .typed
                 .static_record_bound_requirement(binding.account.owner, receiver, target)
-                .map_err(|reason| crate::read::unavailable(id, reason))?
+                .map_err(|reason| crate::publication::identity(id, reason))?
                 .filter(|required| {
                     required.signature.symbol == signature.symbol
                         || (closed.is_some()
@@ -180,7 +189,7 @@ impl Program<'_> {
                             ))
                 })
                 .ok_or_else(|| {
-                    crate::read::unavailable(
+                    crate::publication::identity(
                         id,
                         "const record call has an unrepresented local requirement application",
                     )
@@ -350,7 +359,7 @@ impl Program<'_> {
             .record_binding_mut(receiver)
             .and_then(|binding| binding.account.members.get_mut(position))
             .ok_or_else(|| {
-                crate::read::unavailable(id, "const record requirement lost its owning binder")
+                crate::publication::identity(id, "const record requirement lost its owning binder")
             })?;
         member.instances.push(StaticRecordRequirementInstance {
             machine: id,
@@ -384,7 +393,7 @@ impl Program<'_> {
                 selected_supplier,
                 self.shared
                     .exact_toolchain_sources(self.typed)
-                    .map_err(|reason| crate::read::unavailable(id, reason))?,
+                    .map_err(|reason| crate::publication::identity(id, reason))?,
             )
             .map(|record| {
                 record.map(|record| {
@@ -403,7 +412,7 @@ impl Program<'_> {
                     )
                 })
             })
-            .map_err(|reason| crate::read::unavailable(id, &reason))
+            .map_err(|reason| crate::publication::identity(id, reason))
     }
 }
 
@@ -1270,12 +1279,14 @@ mod tests {
             assert_eq!(other_supplier, fixture.supplier);
             assert_ne!(first.parameter, second.parameter);
             assert_eq!(first.application, second.application);
-            assert!(
-                read(&a, &right).is_err(),
+            assert_eq!(
+                read(&a, &right).unwrap_err().reason,
+                terminal_check_tables::RefusalReason::ForeignIdentity,
                 "same schema is not the exact selected value"
             );
-            assert!(
-                read(&b, &left).is_err(),
+            assert_eq!(
+                read(&b, &left).unwrap_err().reason,
+                terminal_check_tables::RefusalReason::ForeignIdentity,
                 "one binder's row cannot supply another"
             );
             let (actual, _, binding) = read(&a, &alias).unwrap().unwrap();

@@ -5,10 +5,9 @@
 //! reverse calls. The separate emitted graphs keep their existing ownership.
 
 use semantic_vocabulary::MachineId;
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, RefusalSite};
 
 use super::{CallGraph, index};
-use crate::{Unserved, refuse};
 
 struct Component {
     members: std::ops::Range<usize>,
@@ -356,13 +355,16 @@ impl Components {
     }
 
     pub(crate) fn members(&self, machine: MachineId) -> Checked<&[MachineId]> {
-        let component = self.machine_components.get(index(machine)).ok_or_else(|| {
-            refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Call("machine outside the component graph"),
-            )
-        })?;
+        let component = self
+            .machine_components
+            .get(index(machine))
+            .ok_or_else(|| Refusal {
+                reason: RefusalReason::ForeignIdentity,
+                site: RefusalSite::Machine(machine, Construct::Machine),
+                source_span: None,
+                detail: "machine outside the component graph".to_owned(),
+                obligation: None,
+            })?;
         let component = &self.components[*component];
         Ok(if component.cyclic {
             &self.members[component.members.clone()]
@@ -550,5 +552,12 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn machine_outside_component_graph_reports_foreign_identity() {
+        let components = discover(&[vec![]]);
+        let refusal = components.members(MachineId::new(9).unwrap()).unwrap_err();
+        assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
     }
 }

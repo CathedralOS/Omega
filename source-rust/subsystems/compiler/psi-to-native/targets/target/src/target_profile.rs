@@ -579,7 +579,7 @@ impl TargetProfile {
         }
     }
 
-    pub const fn physical_entry_slot(self) -> Option<ProgramEntrySlotDeclaration> {
+    pub const fn alternate_entry_slot(self) -> Option<ProgramEntrySlotDeclaration> {
         const UEFI_PHYSICAL_ARGUMENTS: &[ProgramEntryArgument] = &[
             ProgramEntryArgument {
                 requirement_parameter: 0,
@@ -591,6 +591,30 @@ impl TargetProfile {
             },
         ];
         match self {
+            Self::LinuxX64 | Self::LinuxArm64 => {
+                let (boundary_schema, requirement) = if matches!(self, Self::LinuxX64) {
+                    (
+                        "targets::linux_x86_64::LinuxX86_64CliApplication",
+                        "targets::linux_x86_64::LinuxX86_64CliEntry::enter",
+                    )
+                } else {
+                    (
+                        "targets::linux_arm64::LinuxArm64CliApplication",
+                        "targets::linux_arm64::LinuxArm64CliEntry::enter",
+                    )
+                };
+                Some(ProgramEntrySlotDeclaration {
+                    slot_name: "CliEntry",
+                    schema: ProgramEntrySchema::LinuxCliApplication,
+                    semantic_arrival_requirement: requirement,
+                    boundary_schema: Some(boundary_schema),
+                    visible_parameters: &[ProgramEntryArgument {
+                        requirement_parameter: 0,
+                        role: ProgramStorageEntryRootRole::ProcessArguments,
+                    }],
+                    ..self.program_entry_slot()
+                })
+            }
             Self::UefiX64 => Some(ProgramEntrySlotDeclaration {
                 owner: Self::UefiX64,
                 slot_name: "PhysicalEntry",
@@ -609,14 +633,14 @@ impl TargetProfile {
 
     pub fn entry_slots(self) -> Vec<ProgramEntrySlotDeclaration> {
         let mut slots = vec![self.program_entry_slot()];
-        if let Some(physical) = self.physical_entry_slot() {
-            slots.push(physical);
+        if let Some(alternate) = self.alternate_entry_slot() {
+            slots.push(alternate);
         }
         slots
     }
 
     pub fn recognizes_entry_slot(self, slot: ProgramEntrySlotDeclaration) -> bool {
-        slot == self.program_entry_slot() || self.physical_entry_slot() == Some(slot)
+        slot == self.program_entry_slot() || self.alternate_entry_slot() == Some(slot)
     }
 
     pub fn entry_slot_for_boundary_schema(
@@ -1070,7 +1094,10 @@ mod tests {
     fn required_root_catalog_is_complete_ordered_and_target_owned() {
         for profile in TargetProfile::ALL {
             let slots = profile.required_root_slots().collect::<Vec<_>>();
-            let expected_len = if profile == TargetProfile::UefiX64 {
+            let expected_len = if matches!(
+                profile,
+                TargetProfile::UefiX64 | TargetProfile::LinuxX64 | TargetProfile::LinuxArm64
+            ) {
                 2
             } else {
                 1
@@ -1080,13 +1107,17 @@ mod tests {
             assert_eq!(slot, profile.program_entry_slot());
             assert_eq!(slot.owner, profile);
             eq!(profile.required_root_slot("ProgramEntry") => Some(slot.into()));
-            if let Some(physical) = profile.physical_entry_slot() {
-                let TargetRequiredRootSlotDeclaration::ProgramEntry(second) = slots[1];
-                assert_eq!(second, physical);
-                eq!(profile.required_root_slot("PhysicalEntry") => Some(physical.into()));
-                eq!(crate::ProgramEntrySlots::resolve("uefi_x86_64::PhysicalEntry").unwrap() => physical);
-            } else {
-                assert_eq!(profile.required_root_slot("PhysicalEntry"), None);
+            let alternate = match profile {
+                TargetProfile::UefiX64 => Some("PhysicalEntry"),
+                TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => Some("CliEntry"),
+                _ => None,
+            };
+            if let Some(name) = alternate {
+                let entry = profile.alternate_entry_slot().unwrap();
+                assert_eq!(slots[1], entry.into());
+                assert_eq!(profile.required_root_slot(name), Some(entry.into()));
+                let path = format!("{}::{name}", profile.root_slot_owner_name());
+                assert_eq!(crate::ProgramEntrySlots::resolve(&path).unwrap(), entry);
             }
             assert_eq!(profile.required_root_slot("NotDeclared"), None);
         }

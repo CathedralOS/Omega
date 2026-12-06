@@ -1,8 +1,8 @@
 use crate::descriptor_tables::{SegmentRegister, SegmentReload};
 
 use super::{
-    AsmFenceKind, AsmGlobalDescriptorTableOperation, AsmInterruptControlKind, AsmSystemRegister,
-    AsmTargetApplicability,
+    AsmFenceKind, AsmFxStateOperation, AsmGlobalDescriptorTableOperation, AsmInterruptControlKind,
+    AsmPrivilegeExitKind, AsmSystemRegister, AsmTargetApplicability,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,11 +48,17 @@ pub enum AsmRegisterOperation {
     TaskRegisterRead,
     SegmentReload(SegmentReload),
     SegmentRead(SegmentRegister),
+    PrivilegeExit(AsmPrivilegeExitKind), // Non-local privilege-transition exit (`iretq`/`sysretq`).
+    FxState(AsmFxStateOperation), // Unprivileged 512-byte 16-byte-aligned FPU/SSE save/restore.
 }
 
 impl AsmRegisterOperation {
     pub const fn catalog_tag(self) -> u16 {
         match self {
+            Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn) => 0x630,
+            Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn) => 0x631,
+            Self::FxState(AsmFxStateOperation::Save) => 0x640,
+            Self::FxState(AsmFxStateOperation::Restore) => 0x641,
             Self::TaskRegisterActivate => 0x602,
             Self::TaskRegisterRead => 0x603,
             Self::SegmentReload(kind) => 0x610 | kind.code() as u16,
@@ -79,6 +85,10 @@ impl AsmRegisterOperation {
 
     pub const fn from_catalog_tag(tag: u16) -> Option<Self> {
         match tag {
+            0x630 => return Some(Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn)),
+            0x631 => return Some(Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn)),
+            0x640 => return Some(Self::FxState(AsmFxStateOperation::Save)),
+            0x641 => return Some(Self::FxState(AsmFxStateOperation::Restore)),
             0x602 => return Some(Self::TaskRegisterActivate),
             0x603 => return Some(Self::TaskRegisterRead),
             0x610..=0x611 => {
@@ -151,7 +161,7 @@ impl AsmRegisterOperation {
     pub const fn requires_service_authority(self) -> bool {
         !matches!(
             self,
-            Self::SystemRead(AsmSystemRegister::Rflags) | Self::MemoryFence(_)
+            Self::SystemRead(AsmSystemRegister::Rflags) | Self::MemoryFence(_) | Self::FxState(_)
         )
     }
 
@@ -162,6 +172,10 @@ impl AsmRegisterOperation {
     pub const fn input_carriers(self) -> &'static [AsmRegisterCarrier] {
         use AsmRegisterCarrier::*;
         match self {
+            Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn) => {
+                &[U64, U64, U64, U64, U64]
+            }
+            Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn) => &[U64, U64],
             Self::TaskRegisterActivate => &[U64, U64, U16, U64, U64],
             Self::TaskRegisterRead | Self::SegmentRead(_) => &[],
             Self::SegmentReload(_) => &[U64, U16, U64, U64],
@@ -169,7 +183,7 @@ impl AsmRegisterOperation {
             | Self::ProcessorHalt
             | Self::InterruptControl(_)
             | Self::MemoryFence(_) => &[],
-            Self::SystemWrite(_) | Self::GlobalDescriptorTable(_) => &[U64],
+            Self::SystemWrite(_) | Self::GlobalDescriptorTable(_) | Self::FxState(_) => &[U64],
             Self::PortRead => &[U16],
             Self::PortWrite => &[U16, U8],
             Self::ModelSpecificRead => &[U32],
@@ -209,6 +223,8 @@ impl AsmRegisterOperation {
             | Self::MemoryFence(_)
             | Self::ModelSpecificWrite
             | Self::GlobalDescriptorTable(_)
+            | Self::FxState(_)
+            | Self::PrivilegeExit(_)
             | Self::TaskRegisterActivate
             | Self::TaskRegisterRead
             | Self::SegmentReload(_)

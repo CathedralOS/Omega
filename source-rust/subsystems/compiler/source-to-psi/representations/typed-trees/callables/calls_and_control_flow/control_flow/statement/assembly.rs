@@ -44,6 +44,7 @@ pub enum AssemblyExit {
     Fallthrough,
     Adjacent,
     Return,
+    PrivilegeExit,
     Jump(Handle<AssemblyBlock>),
     ZeroFlag(Handle<AssemblyBlock>, bool),
     EnclosingTransition,

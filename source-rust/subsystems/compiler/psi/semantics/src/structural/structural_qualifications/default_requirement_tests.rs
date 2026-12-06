@@ -1013,3 +1013,201 @@ fn a_byte_of_a_byte_view_is_plain_unless_its_view_declares_an_element_membership
             .plain_view_byte(root, &byte)
     );
 }
+
+#[test]
+fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
+    use semantic_vocabulary::{
+        ContentPlaceVersion, EdgeId, ScalarQualificationSetId, StructuralFieldId,
+    };
+    use terminal_psi::{
+        BindingRelevance, Block, NominalDeclarationIdentity, OperationResult,
+        RuntimeDomainMembership, StructuralArgument, StructuralEstablishmentRoute,
+        StructuralFieldDeclaration, StructuralFieldType, StructuralOperationResult,
+        StructuralRecordStorage, TerminalModule, Terminator, ValueDeclaration,
+    };
+
+    let carrier_id = StructuralTypeId::new(1).unwrap();
+    let ref_id = StructuralTypeId::new(2).unwrap();
+    let field_id = StructuralFieldId::new(1).unwrap();
+    let field_name = TerminalIdentityIndex(10);
+    let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let types = vec![
+        ty(
+            1,
+            StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: TerminalIdentityIndex(11),
+                    inline_carrier: None,
+                    id: field_id,
+                    identity: field_name,
+                    relevance: BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Scalar(u32_ty),
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        ty(
+            2,
+            StructuralTypeShape::Reference {
+                referent: carrier_id,
+                access: StructuralAccess::MutableBorrow,
+            },
+        ),
+    ];
+
+    let mut routed = domain(carrier_id);
+    routed.id = StructuralDomainId::new(1).unwrap();
+    routed.semantic_domain = DomainSemanticId::new(1).unwrap();
+    routed.predicate.as_mut().unwrap().proposition = Proposition::Truth;
+    routed.establishment_routes = Some(vec![StructuralEstablishmentRoute::ExactMachine {
+        declaration: NominalDeclarationIdentity::new(TerminalIdentityIndex(20)),
+        machine_identity: TerminalIdentityIndex(21),
+    }]);
+    let domains = vec![routed.clone()];
+
+    let block_id = BlockId::new(1).unwrap();
+    let lender_place = PlaceId::new(2).unwrap();
+    let weak_ref_place = PlaceId::new(3).unwrap();
+    let callee_id = MachineId::new(2).unwrap();
+    let callee_formal = PlaceId::new(4).unwrap();
+    let field_store_op = OperationId::new(1).unwrap();
+    let borrow_op = OperationId::new(2).unwrap();
+    let call_op = OperationId::new(3).unwrap();
+
+    let mut caller = machine();
+    caller.structural_parameters = vec![StructuralParameterDeclaration {
+        place: lender_place,
+        position: 0,
+        structural_type: carrier_id,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        access: StructuralAccess::MutableBorrow,
+        qualifications: vec![routed.id],
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    }];
+    caller.structural_places = vec![
+        StructuralPlaceDeclaration {
+            id: lender_place,
+            kind: StructuralPlaceKind::Parameter { position: 0 },
+        },
+        StructuralPlaceDeclaration {
+            id: weak_ref_place,
+            kind: StructuralPlaceKind::OperationResult {
+                producer: borrow_op,
+                structural_type: ref_id,
+            },
+        },
+    ];
+    let scalar_val = ValueId::new(1).unwrap();
+    caller.parameters = vec![ValueDeclaration {
+        id: scalar_val,
+        scalar_type: u32_ty,
+        qualifications: ScalarQualificationSetId::default(),
+    }];
+    caller.blocks = vec![Block {
+        id: block_id,
+        parameters: Vec::new(),
+        erased_scalar_formals: Vec::new(),
+        erased_proof_formals: Vec::new(),
+        structural_parameters: Vec::new(),
+        operations: vec![
+            Operation::unsuspended(
+                field_store_op,
+                OperationResult::Unit,
+                OperationKind::WriteOnlyPrimitiveStore {
+                    destination: lender_place,
+                    path: vec![StructuralPathSegment::Field(field_name)],
+                    value: scalar_val,
+                    range_obligation: None,
+                },
+            ),
+            Operation::unsuspended(
+                borrow_op,
+                OperationResult::Structural(StructuralOperationResult {
+                    place: weak_ref_place,
+                    structural_type: ref_id,
+                    multiplicity: StructuralMultiplicity::Affine,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                }),
+                OperationKind::EstablishReference {
+                    source: StructuralArgument {
+                        place: lender_place,
+                        path: Vec::new(),
+                        access: StructuralAccess::MutableBorrow,
+                    },
+                    storage: None,
+                },
+            ),
+            Operation::unsuspended(
+                call_op,
+                OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee: callee_id,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: vec![StructuralArgument {
+                        place: weak_ref_place,
+                        path: vec![StructuralPathSegment::Referent],
+                        access: StructuralAccess::MutableBorrow,
+                    }],
+                    claim_transfers: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+            ),
+        ],
+        terminator: Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Vec::new(),
+        },
+        assembly_exit: None,
+    }];
+
+    let mut callee = machine();
+    callee.id = callee_id;
+    callee.structural_parameters = vec![StructuralParameterDeclaration {
+        place: callee_formal,
+        position: 0,
+        structural_type: carrier_id,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        access: StructuralAccess::MutableBorrow,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    }];
+    callee.membership_ensures = vec![RuntimeDomainMembership::Structural {
+        root: callee_formal,
+        path: Vec::new(),
+        version: ContentPlaceVersion::Current,
+        domain: routed.id,
+    }];
+
+    let mut module = TerminalModule::for_entry(caller.id);
+    module.types.structural_types = types;
+    module.types.structural_domains = domains;
+    module.machines = vec![caller, callee];
+
+    // Positive: field write keeps the existing issued value, and the callee's
+    // checked `membership_ensures` restores the routed domain at handback.
+    let rows = DescriptorRowSource::new(&module);
+    validate_routed_replacements(&rows).expect("field write and restored weakened loan pass");
+
+    // Negative twin: without restoring `membership_ensures`, passing the
+    // weakened `@mutable` reference to a non-issuer rejects at the call.
+    module.machines[1].membership_ensures.clear();
+    let rows = DescriptorRowSource::new(&module);
+    let error = validate_routed_replacements(&rows).unwrap_err();
+    assert_eq!(
+        error.violation,
+        Some(QualificationViolation::Operation {
+            machine: module.machines[0].id,
+            operation: call_op,
+        })
+    );
+}

@@ -43,50 +43,85 @@
       <!-- Row 2: 4 High-Level Stat Tiles -->
       <section class="stat-grid" id="statGrid"></section>
 
-      <!-- Row 3: Full-Width Pipeline Phases (Psi vs. Native Lowering) -->
-      <section class="split-even">
-        <div class="panel">
-          <div class="panel-head">
-            <span class="panel-title">Psi Pipeline · <span id="psiProfileLabel" class="accent"></span></span>
-            <div class="head-controls">
-              <div class="stage-bulk">
-                <button class="text-btn" id="psiAll" type="button">All</button>
-                <span class="sep">/</span>
-                <button class="text-btn" id="psiNone" type="button">None</button>
-              </div>
-              <div class="mode-switch" role="group" aria-label="Psi scale mode">
-                <button class="mode-btn active" data-panel="psi" data-mode="log" type="button">Log</button>
-                <button class="mode-btn" data-panel="psi" data-mode="linear" type="button">Linear</button>
-                <button class="mode-btn" data-panel="psi" data-mode="pct" type="button">100%</button>
-              </div>
-            </div>
-          </div>
-          <div class="stage-filter" id="psiStageFilter"></div>
-          <div class="phase-rows" id="psiPhaseRows"></div>
+      <!-- Row 3: Fused Pipeline Phases (Psi | Native Lowering, row-aligned) -->
+      <section class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Pipeline Phases · <span id="pipelineProfileLabel" class="accent"></span></span>
         </div>
 
-        <div class="panel">
-          <div class="panel-head">
-            <span class="panel-title">Native Lowering · <span id="nativeProfileLabel" class="accent"></span></span>
-            <div class="head-controls">
-              <div class="stage-bulk">
-                <button class="text-btn" id="nativeAll" type="button">All</button>
-                <span class="sep">/</span>
-                <button class="text-btn" id="nativeNone" type="button">None</button>
+        <div class="fused-head">
+          <div class="fused-col-label">Workload</div>
+
+          <div class="fused-side-head">
+            <span class="side-title">Psi</span>
+            <details class="stage-menu" id="psiStageMenu">
+              <summary class="ctrl-btn compact-btn" id="psiStageSummary">Stages (8/8)</summary>
+              <div class="stage-popover psi-pop">
+                <div class="stage-pop-head">
+                  <span>Psi Stages</span>
+                  <div class="stage-bulk">
+                    <button class="text-btn" id="psiAll" type="button">All</button>
+                    <span class="sep">/</span>
+                    <button class="text-btn" id="psiNone" type="button">None</button>
+                  </div>
+                </div>
+                <div class="stage-grid-8x1" id="psiStageGrid"></div>
               </div>
-              <div class="mode-switch" role="group" aria-label="Native scale mode">
-                <button class="mode-btn active" data-panel="native" data-mode="log" type="button">Log</button>
-                <button class="mode-btn" data-panel="native" data-mode="linear" type="button">Linear</button>
-                <button class="mode-btn" data-panel="native" data-mode="pct" type="button">100%</button>
-              </div>
+            </details>
+            <div class="mode-switch" role="group" aria-label="Psi scale mode">
+              <button class="mode-btn active" data-panel="psi" data-mode="log" type="button">Log</button>
+              <button class="mode-btn" data-panel="psi" data-mode="linear" type="button">Linear</button>
+              <button class="mode-btn" data-panel="psi" data-mode="pct" type="button">100%</button>
             </div>
           </div>
-          <div class="stage-filter" id="nativeStageFilter"></div>
-          <div class="phase-rows" id="nativePhaseRows"></div>
+
+          <div class="fused-divider" aria-hidden="true"></div>
+
+          <div class="fused-side-head">
+            <span class="side-title">Native Lowering</span>
+            <details class="stage-menu" id="nativeStageMenu">
+              <summary class="ctrl-btn compact-btn" id="nativeStageSummary">Stages (14/14)</summary>
+              <div class="stage-popover native-pop">
+                <div class="stage-pop-head">
+                  <span>Native Stages</span>
+                  <div class="stage-bulk">
+                    <button class="text-btn" id="nativeAll" type="button">All</button>
+                    <span class="sep">/</span>
+                    <button class="text-btn" id="nativeNone" type="button">None</button>
+                  </div>
+                </div>
+                <div class="stage-grid-8x2" id="nativeStageGrid"></div>
+              </div>
+            </details>
+            <div class="mode-switch" role="group" aria-label="Native scale mode">
+              <button class="mode-btn active" data-panel="native" data-mode="log" type="button">Log</button>
+              <button class="mode-btn" data-panel="native" data-mode="linear" type="button">Linear</button>
+              <button class="mode-btn" data-panel="native" data-mode="pct" type="button">100%</button>
+            </div>
+          </div>
         </div>
+
+        <div class="fused-rows" id="fusedPipelineRows"></div>
       </section>
 
-      <!-- Row 4: Runtime Benchmarks -->
+      <!-- Row 4: Stage Deep Dive (Per-Stage Native Throughput + Work Volume) -->
+      <section class="panel" id="stageDivePanel">
+        <div class="panel-head">
+          <span class="panel-title">Stage Deep Dive · <span id="stageDiveProfileLabel" class="accent"></span></span>
+          <div class="head-controls">
+            <select class="ctrl-select" id="stageDiveSelect" aria-label="Pipeline stage"></select>
+            <div class="mode-switch" role="group" aria-label="Stage deep dive scale">
+              <button class="mode-btn active" data-dive-scale="linear" type="button">Linear</button>
+              <button class="mode-btn" data-dive-scale="log" type="button">Log</button>
+            </div>
+          </div>
+        </div>
+        <div id="stageDiveParity" hidden></div>
+        <div class="dive-head" id="stageDiveHead"></div>
+        <div class="fused-rows" id="stageDiveRows"></div>
+      </section>
+
+      <!-- Row 5: Runtime Benchmarks -->
       <section class="panel">
         <div class="panel-head">
           <span class="panel-title">Runtime Benchmarks</span>
@@ -95,7 +130,19 @@
         <div class="kernel-grid" id="kernelRows"></div>
       </section>
 
-      <!-- Row 5: App Carveouts (Specialized Head-to-Head App Sections) -->
+      <!-- Row 5: Binary Sizes (All Benchmarks) -->
+      <section class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Binary Sizes · <span id="binProfileLabel" class="accent"></span></span>
+          <div class="mode-switch" role="group" aria-label="Binary size scale">
+            <button class="mode-btn active" data-bin-scale="linear" type="button">Linear</button>
+            <button class="mode-btn" data-bin-scale="log" type="button">Log</button>
+          </div>
+        </div>
+        <div class="bin-grid" id="binSizeRows"></div>
+      </section>
+
+      <!-- Row 6: App Carveouts (Specialized Head-to-Head App Sections) -->
       <section id="appSection" hidden>
         <div class="section-bar">
           <span class="section-label">App Benchmarks · <span id="appProfileLabel" class="accent"></span></span>
@@ -107,7 +154,7 @@
         <div class="app-grid" id="appGrid"></div>
       </section>
 
-      <!-- Row 6: History Time Series (dropdowns) -->
+      <!-- Row 7: History Time Series (dropdowns) -->
       <section class="split-even">
         <div class="panel">
           <div class="panel-head">
@@ -126,7 +173,7 @@
         </div>
       </section>
 
-      <!-- Row 7: Collapsible Raw Tables -->
+      <!-- Row 8: Collapsible Raw Tables -->
       <details class="panel raw-details">
         <summary class="panel-head raw-summary">
           <span class="panel-title">Raw Tables</span>

@@ -28,6 +28,7 @@ Exact Layout (16 KiB = 0x4000 aligned):
 use {compiler_foundation}/arena_slab.omg as slab;
 use emit.omg as emit;
 use emit_arm64.omg as a64;
+use elf64.omg as elf64;
 use unwind_debug.omg as ud;
 
 public const MACHO64_MAX_IMAGE: u64    = 81920;
@@ -1247,7 +1248,7 @@ requires out.len <= MACHO64_MAX_CODE terminates? {
 
 public machine emit_macho64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable MachO64Arm64Image) -> bool terminates? {
     reset_macho64_arm64(img);
-    transition out.ok && out.len > 0 && out.len <= MACHO64_MAX_CODE && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= MACHO64_MAX_CODE && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
         true -> check_main(out, main_decl_id, img),
         _ -> false
     }
@@ -1288,7 +1289,7 @@ public machine emit_macho64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64,
 // `LC_CODE_SIGNATURE`, targeting `CPU_TYPE_X86_64 = 0x01000007` with 16-byte SysV `_main` stub).
 public machine emit_macho64_x86_64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable MachO64Arm64Image) -> bool terminates? {
     reset_macho64_arm64(img);
-    transition out.ok && out.len > 0 && out.len <= MACHO64_MAX_CODE && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= MACHO64_MAX_CODE && main_decl_id > 0 && main_decl_id < 512 {
         true -> check_main(out, main_decl_id, img),
         _ -> false
     }
@@ -1436,7 +1437,7 @@ public machine emit_macho64_arm64_debug(
     img: @mutable MachO64Arm64Image
 ) -> bool terminates? {
     reset_macho64_arm64(img);
-    transition out.ok && out.len > 0 && out.len <= 32752 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= 32752 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
         true -> check_main(out, main_decl_id, ut, lm, src_name, img),
         _ -> false
     }

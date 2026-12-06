@@ -32,11 +32,11 @@ pub(crate) fn publish(
     source: &SourceProviderSelections<'_>,
     elaboration: &mut crate::Elaboration,
 ) -> Checked<()> {
-    use crate::read::services::unavailable;
+    use crate::publication::identity;
     if !elaboration.module.interfaces.provider_selections.is_empty()
         || !elaboration.module.interfaces.provider_exports.is_empty()
     {
-        return Err(unavailable(
+        return Err(identity(
             context,
             "competing source provider-selection publication",
         ));
@@ -44,7 +44,7 @@ pub(crate) fn publish(
     let source_identities = source_admission::source_identity::toolchain_source_identities(
         source.source.symbols.source_files(),
     )
-    .map_err(|reason| unavailable(context, reason))?;
+    .map_err(|reason| identity(context, reason))?;
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let mut rows: Vec<terminal_psi::TerminalProviderSelection> =
         Vec::with_capacity(source.rows.len());
@@ -63,7 +63,7 @@ pub(crate) fn publish(
                     .as_ref()
                     .is_some_and(String::is_empty)
             {
-                return Err(unavailable(
+                return Err(identity(
                     context,
                     "source provider selection lost its exact normalized meaning",
                 ));
@@ -81,7 +81,7 @@ pub(crate) fn publish(
                 source.provider_declaration,
                 &mut identities,
             )
-            .map_err(|reason| unavailable(context, reason))?;
+            .map_err(|reason| identity(context, reason))?;
             let ProviderUse::Selection {
                 target,
                 composition_mode,
@@ -90,7 +90,7 @@ pub(crate) fn publish(
                 if exports.iter().any(|row| {
                     row.schema_declaration == declaration && row.schema_application == application
                 }) {
-                    return Err(unavailable(
+                    return Err(identity(
                         context,
                         "the supplier exports this requirement more than once",
                     ));
@@ -111,7 +111,7 @@ pub(crate) fn publish(
                     && row.schema_declaration == declaration
                     && row.schema_application == application
             }) {
-                return Err(unavailable(
+                return Err(identity(
                     context,
                     "source provider selection repeats an exact target slot",
                 ));
@@ -139,9 +139,60 @@ pub(crate) fn publish(
         &elaboration.module.interfaces.service_schemas,
         &schemas,
     )
-    .map_err(|reason| unavailable(context, reason))?;
+    .map_err(|reason| identity(context, reason))?;
     elaboration.module.interfaces.provider_selections = rows;
     exports.sort_unstable_by_key(|row| (row.schema_declaration, row.schema_application));
     elaboration.module.interfaces.provider_exports = exports;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arena::IdTable;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn competing_provider_selection_publication_refuses_as_foreign_identity() {
+        let context = MachineId::new(1).expect("1 is nonzero");
+        let mut bodies = IdTable::default();
+        bodies.push(crate::Body {
+            assembly_target_requirement: Default::default(),
+            slots: Vec::new(),
+            statements: vec![crate::Statement::Arm {
+                guard: crate::ArmGuard::Always,
+                target: crate::Target::Unit,
+                source: crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            }],
+        });
+        let mut signatures = IdTable::default();
+        signatures.push(crate::Signature::unread());
+        let mut elaboration =
+            crate::lower_bodies(context, &bodies, &signatures, &IdTable::default())
+                .expect("trivial body lowers");
+        elaboration
+            .module
+            .interfaces
+            .provider_exports
+            .push(terminal_psi::TerminalProviderExport {
+                schema_declaration: terminal_psi::TerminalIdentityIndex::ABSENT,
+                schema_application: terminal_psi::TerminalIdentityIndex::ABSENT,
+                provider_declaration: terminal_psi::TerminalIdentityIndex::ABSENT,
+                provider_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
+                members: Vec::new(),
+            });
+        let typed = crate::source_state::TypedTrees::default();
+        let source = SourceProviderSelections {
+            source: &typed,
+            rows: Vec::new(),
+        };
+        let refusal = publish(context, &source, &mut elaboration)
+            .expect_err("competing publication must refuse");
+        assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
+        assert!(
+            refusal
+                .detail
+                .contains("competing source provider-selection publication")
+        );
+    }
 }

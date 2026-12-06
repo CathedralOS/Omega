@@ -43,7 +43,7 @@ use selected_instructions::{
     SelectedCallTarget, SelectedFunction, SelectedInstruction, SelectedInstructionId,
     SelectedInstructionKind, SelectedInstructionPlan, SelectedInstructionProvenance,
     SelectedProgram, StagedOptimizedCustodyCore, VirtualRegisterId, VirtualRegisterOrigin,
-    terminator_instruction, terminator_successors,
+    terminator_successors,
 };
 use semantic_vocabulary::MachineId;
 use std::sync::Arc;
@@ -146,7 +146,7 @@ impl StructuralRewrite {
             })?;
             let kept = match &graph {
                 Some(graph) => calls_stay_within_reach(graph, position, after),
-                None => blocks_and_calls_unchanged(before, after),
+                None => calls_and_entry_unchanged(before, after),
             };
             if !kept {
                 return Err(StructuralRewriteValidationError::PostconditionFailed {
@@ -516,35 +516,20 @@ fn calls_stay_within_reach(graph: &InputCallGraph, start: usize, after: &Selecte
     })
 }
 
-/// Promotion rewrites inside blocks only: blocks, their successors and the
-/// calls they make stay as they were.
-fn blocks_and_calls_unchanged(before: &SelectedFunction, after: &SelectedFunction) -> bool {
-    before.entry_block == after.entry_block
-        && before.blocks.len() == after.blocks.len()
-        && before
-            .blocks
-            .iter()
-            .zip(after.blocks.iter())
-            .all(|(old, new)| {
-                old.id == new.id
-                    && old.origin == new.origin
-                    && terminator_successors(&old.terminator)
-                        .iter()
-                        .map(|edge| edge.block)
-                        .eq(terminator_successors(&new.terminator)
-                            .iter()
-                            .map(|edge| edge.block))
-                    && old
-                        .instructions
-                        .iter()
-                        .chain(std::iter::once(terminator_instruction(&old.terminator)))
-                        .filter_map(call_target)
-                        .eq(new
-                            .instructions
-                            .iter()
-                            .chain(std::iter::once(terminator_instruction(&new.terminator)))
-                            .filter_map(call_target))
-            })
+/// Promotion keeps the entry block, calls, and resolvable references while allowing
+/// dead/empty jump block contraction and single-predecessor block merging.
+fn calls_and_entry_unchanged(before: &SelectedFunction, after: &SelectedFunction) -> bool {
+    if before.entry_block != after.entry_block {
+        return false;
+    }
+    let mut remaining: Vec<_> = call_targets(after).collect();
+    for target in call_targets(before) {
+        let Some(pos) = remaining.iter().position(|candidate| *candidate == target) else {
+            return false;
+        };
+        remaining.swap_remove(pos);
+    }
+    remaining.is_empty()
 }
 
 /// Build one instruction from a target constraint row, which must describe

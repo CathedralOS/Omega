@@ -1,4 +1,5 @@
 use super::*;
+use crate::publication::identity as foreign;
 
 impl<'t> Program<'t> {
     /// The one requirement that owns this body. A reference row owns no
@@ -25,6 +26,13 @@ impl<'t> Program<'t> {
                 "the requirement it satisfies",
             )
         };
+        let foreign_at = |what: &str| {
+            self.read_failure_at(
+                foreign(id, what),
+                machine.symbol,
+                "the requirement it satisfies",
+            )
+        };
         let context = match self.declared_requirement_origin(id, machine)? {
             Some(context) => context,
             None => {
@@ -32,7 +40,7 @@ impl<'t> Program<'t> {
                 if authored.is_valid() && authored != machine.symbol {
                     typed
                         .validate_executable_template_symbol(authored)
-                        .map_err(unserved)?;
+                        .map_err(foreign_at)?;
                 }
                 let Some((_, row)) = typed.owned_conformance_realization(authored) else {
                     return Ok(None);
@@ -46,14 +54,14 @@ impl<'t> Program<'t> {
                         row.declaring_trait,
                         row.requirement,
                     )
-                    .map_err(unserved)?
-                    .ok_or_else(|| unserved("conformer lost its exact owning application"))?;
+                    .map_err(foreign_at)?
+                    .ok_or_else(|| foreign_at("conformer lost its exact owning application"))?;
                 let public_method =
                     self.provider_method_requirement(id, machine.symbol, row.requirement)?;
                 if public_method.is_some_and(|method| {
                     !typed.requirement_application_matches_contract_scope(method.symbol, &scope)
                 }) {
-                    return Err(unserved(
+                    return Err(foreign_at(
                         "the selected method belongs to another trait application",
                     ));
                 }
@@ -70,9 +78,9 @@ impl<'t> Program<'t> {
                         })
                         .flatten()
                     })
-                    .ok_or_else(|| unserved("conformer lost its prepared owning requirement"))?;
+                    .ok_or_else(|| foreign_at("conformer lost its prepared owning requirement"))?;
                 let Some([entry]) = typed.machine_states(machine).as_array() else {
-                    return Err(unserved("conformer without one owned entry state"));
+                    return Err(foreign_at("conformer without one owned entry state"));
                 };
                 if !typed.instantiated_machine_state_matches(
                     machine.symbol,
@@ -80,7 +88,7 @@ impl<'t> Program<'t> {
                     row.realization_state,
                     entry.symbol,
                 ) {
-                    return Err(unserved("conformer disagrees with its exact owning row"));
+                    return Err(foreign_at("conformer disagrees with its exact owning row"));
                 }
                 (row.declaring_trait, requirement)
             }
@@ -89,7 +97,7 @@ impl<'t> Program<'t> {
         let definition = self
             .typed
             .trait_definition_by_symbol(owner)
-            .ok_or_else(|| unserved("conformer lost its originating trait declaration"))?;
+            .ok_or_else(|| foreign_at("conformer lost its originating trait declaration"))?;
         // A parent edge leaves the requirement's own contract as declared;
         // its application is judged with the trait (`served_trait_header`).
         if crate::read::subjects::served_trait_header(typed, definition).is_err() {
@@ -98,7 +106,15 @@ impl<'t> Program<'t> {
             ));
         }
         if machine.is_public && !definition.is_public {
-            return Err(unserved("conformer is more visible than its requirement"));
+            return Err(self.read_failure_at(
+                crate::reject(
+                    id,
+                    self.declared_at(machine.symbol),
+                    "conformer is more visible than its requirement",
+                ),
+                machine.symbol,
+                "the requirement it satisfies",
+            ));
         }
         Ok(Some(context))
     }
@@ -119,10 +135,20 @@ impl<'t> Program<'t> {
                 "the requirement it satisfies",
             )
         };
-        let Some([edge]) = self.typed.machine_trait_conformances(machine).as_array() else {
-            return Err(unserved(
-                "conformer without exactly one declared requirement",
-            ));
+        let foreign_at = |what: &str| {
+            self.read_failure_at(
+                foreign(id, what),
+                machine.symbol,
+                "the requirement it satisfies",
+            )
+        };
+        let edges = self.typed.machine_trait_conformances(machine);
+        let Some([edge]) = edges.as_array() else {
+            return Err(if edges.is_empty() {
+                foreign_at("conformer with non-empty satisfies span lost its requirement edge")
+            } else {
+                unserved("conformer without exactly one declared requirement")
+            });
         };
         if edge.external_binding.is_some()
             || edge.external_binding_source_span.is_some()
@@ -131,24 +157,33 @@ impl<'t> Program<'t> {
             return Err(unserved("declared requirement with external supply"));
         }
         let typed = self.typed;
-        let Some(crate::source_state::machine::SatisfiedDeclaration::Trait {
-            definition,
-            requirement,
-        }) = crate::source_state::machine::resolve_satisfied_declaration(typed, machine, edge)
-        else {
-            return Err(unserved(
-                "declared edge without one exact trait requirement",
-            ));
-        };
+        let (definition, requirement) =
+            match crate::source_state::machine::resolve_satisfied_declaration(typed, machine, edge)
+            {
+                Some(crate::source_state::machine::SatisfiedDeclaration::Trait {
+                    definition,
+                    requirement,
+                }) => (definition, requirement),
+                Some(_) => {
+                    return Err(unserved(
+                        "declared edge without one exact trait requirement",
+                    ));
+                }
+                None => {
+                    return Err(foreign_at(
+                        "declared satisfies edge lost its target declaration",
+                    ));
+                }
+            };
         if edge.requirement_symbol != requirement.symbol || edge.symbol != definition.symbol {
-            return Err(unserved(
+            return Err(foreign_at(
                 "declared requirement identity differs from its resolved edge",
             ));
         }
         if let Some((_, row)) = self.typed.owned_conformance_realization(machine.symbol)
             && (row.declaring_trait != definition.symbol || row.requirement != requirement.symbol)
         {
-            return Err(unserved(
+            return Err(foreign_at(
                 "inline and declared edges name different requirements",
             ));
         }
@@ -156,14 +191,14 @@ impl<'t> Program<'t> {
             crate::source_state::trait_definition::AppliedTraitScope::from_machine_conformance(
                 typed, machine, edge,
             )
-            .ok_or_else(|| unserved("declared edge lost its trait application"))?;
+            .ok_or_else(|| foreign_at("declared edge lost its trait application"))?;
         // The trait application fixes enclosing binders. The selected call
         // additionally fixes the generic parameters on the requirement itself.
         let header = if let Some(method) =
             self.provider_method_requirement(id, machine.symbol, requirement.symbol)?
         {
             if !typed.requirement_application_matches_contract_scope(method.symbol, &scope) {
-                return Err(unserved(
+                return Err(foreign_at(
                     "the selected method belongs to another trait application",
                 ));
             }
@@ -174,7 +209,7 @@ impl<'t> Program<'t> {
             typed
                 .closed_requirement_in_scope(&scope, requirement.symbol)
                 .ok_or_else(|| {
-                    unserved("declared edge lost its prepared requirement application")
+                    foreign_at("declared edge lost its prepared requirement application")
                 })?
         };
         Ok(Some((definition.symbol, header)))
@@ -191,9 +226,10 @@ impl<'t> Program<'t> {
         // supplied signature after instantiating it in the requirement's
         // regions, for both inherited clauses and the advertised entry.
         if !self.same_signature(id, required, body, machine)? || body.erased != required.erased {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("member signature differs from its requirement's"),
+                self.declared_at(machine),
+                "member signature differs from its requirement's",
             ));
         }
         Ok(())
@@ -361,27 +397,26 @@ impl<'t> Program<'t> {
             crate::source_state::types::TypeReferenceHandle,
         )>,
     )> {
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
         let typed = self.typed;
         let (declaring_trait, _) = self
             .conformer_requirement(id, machine)?
-            .ok_or_else(|| unserved("member has no owning requirement"))?;
+            .ok_or_else(|| foreign(id, "member has no owning requirement"))?;
         let receiver = match typed.lexical_conformance_scope(machine.symbol) {
             Some((_, scope)) => scope,
             None => {
                 let edges = typed.machine_trait_conformances(machine);
                 let Some([edge]) = edges.as_array() else {
-                    return Err(unserved("member lost its exact trait application"));
+                    return Err(foreign(id, "member lost its exact trait application"));
                 };
                 crate::source_state::trait_definition::AppliedTraitScope::from_machine_conformance(
                     typed, machine, edge,
                 )
-                .ok_or_else(|| unserved("member lost its exact trait application"))?
+                .ok_or_else(|| foreign(id, "member lost its exact trait application"))?
             }
         };
         let receiver = receiver
             .declaring_scope(typed, declaring_trait)
-            .ok_or_else(|| unserved("member lost its declaring trait scope"))?;
+            .ok_or_else(|| foreign(id, "member lost its declaring trait scope"))?;
         let mut sources = typed
             .trait_type_parameters(receiver.declaration)
             .iter()
@@ -399,8 +434,8 @@ impl<'t> Program<'t> {
         let application = self
             .typed
             .machine_instantiation(machine.symbol)
-            .map_err(unserved)?
-            .ok_or_else(|| unserved("member lost its exact value application"))?;
+            .map_err(|what| foreign(id, what))?
+            .ok_or_else(|| foreign(id, "member lost its exact value application"))?;
         let template = self.required_machine(id, application.template(), "member template")?;
         let parameters = self.typed.machine_callable_parameters(template);
         let binders = self.value_binder_correspondence(id, &required, (&parameters).into())?;
@@ -416,7 +451,8 @@ impl<'t> Program<'t> {
                 .binding_declaration
                 != template.symbol
         {
-            return Err(unserved(
+            return Err(foreign(
+                id,
                 "member application belongs to another declaration",
             ));
         }
@@ -466,9 +502,11 @@ impl<'t> Program<'t> {
         required: &[(SymbolHandle, semantic_vocabulary::ScalarType)],
         parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
     ) -> Checked<Vec<(SymbolHandle, semantic_vocabulary::ScalarType)>> {
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let no_span = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         if parameters.len() != required.len() {
-            return Err(unserved(
+            return Err(crate::reject(
+                id,
+                no_span,
                 "member and requirement have different value telescopes",
             ));
         }
@@ -478,12 +516,18 @@ impl<'t> Program<'t> {
             | crate::source_state::data::TypeParameterKind::Value { type_reference }) =
                 parameter.kind
             else {
-                return Err(unserved(
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(parameter.symbol),
                     "member invocation parameter is not a static value",
                 ));
             };
             if self.scalar_type(id, type_reference)? != expected {
-                return Err(unserved("member value parameter has another carrier"));
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(parameter.symbol),
+                    "member value parameter has another carrier",
+                ));
             }
             binders.push((parameter.symbol, expected));
         }
@@ -504,7 +548,7 @@ impl<'t> Program<'t> {
             .data_type_parameters
             .span_or_empty(requirement.type_parameters);
         if own.is_empty() != requirement.type_parameters.is_empty() {
-            return Err(refuse_at(id, Unserved::Machine("type parameter span")));
+            return Err(foreign(id, "type parameter span"));
         }
         let mut parameters = Vec::new();
         if self.rigid
@@ -548,7 +592,6 @@ impl<'t> Program<'t> {
         id: MachineId,
         requirement: &StateSignature,
     ) -> Checked<Vec<(SymbolHandle, TypeReferenceHandle)>> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Machine(what)));
         let parameters = self.requirement_parameters(id, requirement)?;
         let mut binders = Vec::with_capacity(parameters.len());
         for parameter in parameters {
@@ -584,7 +627,11 @@ impl<'t> Program<'t> {
                 continue;
             }
             if parameter.bounds != crate::source_state::data::DataProperties::default() {
-                return unserved("requirement value parameter eligibility");
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(requirement.symbol),
+                    "requirement value parameter cannot declare data property bounds",
+                ));
             }
             let (crate::source_state::data::TypeParameterKind::Const { type_reference }
             | crate::source_state::data::TypeParameterKind::Value { type_reference }) =
@@ -610,10 +657,7 @@ impl<'t> Program<'t> {
                 .nodes()
                 .is_valid(parameter.symbol)
             {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Spelling("value parameter without a symbol"),
-                ));
+                return Err(foreign(id, "value parameter without a symbol"));
             }
             binders.push((parameter.symbol, type_reference));
         }
@@ -645,13 +689,55 @@ impl<'t> Program<'t> {
                     semantic_vocabulary::ScalarType::Integer(_)
                         | semantic_vocabulary::ScalarType::Boolean
                 ) {
-                    return Err(refuse_at(
+                    return Err(crate::reject(
                         id,
-                        Unserved::Parameter("value parameter that is not an integer or a Boolean"),
+                        self.declared_at(symbol),
+                        "value parameter must be an integer or a Boolean",
                     ));
                 }
                 Ok((symbol, scalar))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn value_binder_correspondence_rejects_mismatched_telescope_as_violation() {
+        let mut typed = TypedTrees::default();
+        let params_span =
+            typed
+                .data_type_parameters
+                .insert_many([crate::source_state::data::TypeParameter {
+                    symbol: SymbolHandle::invalid(),
+                    kind: crate::source_state::data::TypeParameterKind::Type,
+                    bounds: Default::default(),
+                    name: Default::default(),
+                }]);
+        let program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("1 is nonzero");
+        let rows = typed.data_type_parameters.span_or_empty(params_span);
+
+        let mismatch = program
+            .value_binder_correspondence(id, &[], rows)
+            .expect_err("different telescope length must reject");
+        assert_eq!(mismatch.reason, RefusalReason::Violation);
+
+        let non_value = program
+            .value_binder_correspondence(
+                id,
+                &[(
+                    SymbolHandle::invalid(),
+                    semantic_vocabulary::ScalarType::Boolean,
+                )],
+                rows,
+            )
+            .expect_err("non-value parameter must reject");
+        assert_eq!(non_value.reason, RefusalReason::Violation);
     }
 }

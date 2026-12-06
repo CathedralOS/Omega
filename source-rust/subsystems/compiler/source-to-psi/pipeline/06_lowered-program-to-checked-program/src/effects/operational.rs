@@ -94,6 +94,7 @@ fn has_reachable_normal_return(machine: &TerminalMachine) -> bool {
                 }
             }
             Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. }
             | Terminator::EliminateEmpty { .. }
             | Terminator::InvokeNoNormal { .. }
             | Terminator::ExternalCompletion { .. } => {}
@@ -186,6 +187,7 @@ fn compute_machine_must(
                 | Terminator::ReturnUnit { .. }
                 | Terminator::ReturnStructural { .. }
                 | Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. }
                 | Terminator::EliminateEmpty { .. }
                 | Terminator::InvokeNoNormal { .. }
                 | Terminator::ExternalCompletion { .. } => {}

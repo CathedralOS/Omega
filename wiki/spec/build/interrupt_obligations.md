@@ -19,6 +19,13 @@ installation—calling policy or frame shape alone cannot establish it. Returnin
 interrupt entries keep their full save, restore, and acknowledgement
 obligations.
 
+Freestanding kernels that enter Ring 3 or switch between saved user/kernel trap
+frames and address spaces (`CR3`) write those stubs in checked x86-64 `asm`
+using [privilege and trap-frame instructions](../language/assembly.md#privilege-and-trap-frame-instructions)
+(`iretq`, `sysret`, `mov cr3`, `fxsave64`/`fxrstor64`), discharging each
+instruction's checked reach and operand obligations alongside any pending
+interrupt acknowledgement.
+
 ## Mask providers and initial authority
 
 Interrupt-mask save/restore providers are ordinary platform packages built from

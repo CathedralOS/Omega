@@ -438,7 +438,11 @@ pub(crate) fn writes(
                         cleanup.structural_type,
                     )
                     .ok_or_else(|| {
-                        unsupported("cleanup has no finite borrowed-payload inventory")
+                        if catalog.types.get(cleanup.structural_type).is_none() {
+                            foreign("cleanup subject type is absent")
+                        } else {
+                            unsupported("cleanup has no finite borrowed-payload inventory")
+                        }
                     })?;
                 for unknown in &views.unknown_contents {
                     if unknown.kind
@@ -587,7 +591,14 @@ pub(crate) fn writes(
                                         {
                                             Vec::new()
                                         }
-                                        Err(detail) => return Err(unsupported(detail)),
+                                        Err(detail) => {
+                                            return Err(crate::refusal(
+                                                storage_family_refusal_reason(detail),
+                                                caller.id,
+                                                Construct::Edge(edge),
+                                                detail,
+                                            ));
+                                        }
                                     };
                                 let backing = descriptor_location(
                                     &module.types.structural_types,
@@ -597,9 +608,7 @@ pub(crate) fn writes(
                                     None,
                                 )
                                 .ok_or_else(|| {
-                                    unsupported(
-                                        "cleanup view write has no actual owner-prestate backing",
-                                    )
+                                    foreign("cleanup view write backing path is untyped")
                                 })?;
                                 writes.push(Write {
                                     edge,
@@ -633,7 +642,11 @@ pub(crate) fn writes(
                         cleanup.structural_type,
                     )
                     .ok_or_else(|| {
-                        unsupported("cleanup has no finite reachable-reference inventory")
+                        if catalog.types.get(cleanup.structural_type).is_none() {
+                            foreign("cleanup subject type is absent")
+                        } else {
+                            unsupported("cleanup has no finite reachable-reference inventory")
+                        }
                     })?;
                 for unknown in &inventory.unknown_contents {
                     if unknown.kind
@@ -735,7 +748,14 @@ pub(crate) fn writes(
                     } else {
                         let family = analysis
                             .captured_storage_family_at(caller.id, point, owner, &captured)
-                            .map_err(unsupported)?;
+                            .map_err(|detail| {
+                                crate::refusal(
+                                    storage_family_refusal_reason(detail),
+                                    caller.id,
+                                    Construct::Edge(edge),
+                                    detail,
+                                )
+                            })?;
                         if family.is_empty() {
                             return Err(unsupported(
                                 "cleanup reference write has no actual owner-prestate backing",
@@ -766,7 +786,14 @@ pub(crate) fn writes(
                                 Err(_) if projection.stripped_reference_origin_path().is_some() => {
                                     Vec::new()
                                 }
-                                Err(detail) => return Err(unsupported(detail)),
+                                Err(detail) => {
+                                    return Err(crate::refusal(
+                                        storage_family_refusal_reason(detail),
+                                        caller.id,
+                                        Construct::Edge(edge),
+                                        detail,
+                                    ));
+                                }
                             };
                             let backing = descriptor_location(
                                 &module.types.structural_types,
@@ -776,9 +803,7 @@ pub(crate) fn writes(
                                 None,
                             )
                             .ok_or_else(|| {
-                                unsupported(
-                                    "cleanup reference write has no actual owner-prestate backing",
-                                )
+                                foreign("cleanup reference write backing path is untyped")
                             })?;
                             writes.push(Write {
                                 edge,
@@ -835,4 +860,146 @@ pub(crate) fn edge_entry_points(
         }
     }
     Ok(entries.map(|edge, point| point.unwrap_or(ProgramPoint::Edge(edge))))
+}
+
+/// Separate broken IR/correspondence defects from genuine replay or analysis
+/// limits when `terminal_semantics` descriptor graph preparation or call
+/// lifetime reconstruction fails.
+pub(in crate::storage) fn descriptor_graph_refusal_reason(
+    error: &terminal_semantics::descriptor_results::DescriptorGraphError,
+) -> RefusalReason {
+    use terminal_semantics::descriptor_results::DescriptorGraphError;
+    match error {
+        DescriptorGraphError::MissingOrAmbiguousMachine(_) => RefusalReason::ForeignIdentity,
+        DescriptorGraphError::IncompleteMachine {
+            detail: Some(detail),
+            ..
+        } if matches!(
+            *detail,
+            "call ordinal overflows"
+                | "returned reference has no exact caller operation"
+                | "returned reference has ambiguous caller operation coordinates"
+                | "returned value dependency names no input formal"
+                | "returned value dependency names no actual argument"
+                | "returned value dependency has no typed input formal"
+                | "returned value differs from its input contract"
+                | "returned value dependency changes its input access"
+                | "stored reference effect differs from its input contract"
+                | "stored reference input has no typed formal"
+                | "stored reference input has no actual argument"
+                | "stored view input has no typed formal"
+                | "stored view input has no actual argument"
+                | "returned runtime value has no exact public contract"
+                | "returned runtime value changes its public result carrier"
+                | "returned boundary borrow has no exact declaration"
+                | "returned borrow has no structural boundary result"
+                | "returned borrow differs from its boundary result contract"
+                | "returned reference call has no actual callee body"
+                | "returned reference call has no structural result contract"
+                | "returned reference call changes its declared result carrier"
+                | "returned reference header differs from its actual body origins"
+                | "selected reference input ordinal exceeds host positions"
+                | "returned reference binding lost its body mapping"
+                | "returned reference names no formal input"
+                | "returned reference binding differs from its exact source ordinals"
+                | "returned reference has no exact result descriptor path"
+                | "returned reference binding changes its origin"
+                | "returned reference input has no actual argument"
+                | "returned view slot has no typed result leaf"
+                | "upgraded view result has no actual input"
+                | "returned view input has no typed formal"
+                | "returned view input has no actual argument"
+                | "returned borrow dependency has no input position"
+                | "stored borrow dependency has no input position"
+                | "captured residence machine is absent"
+                | "captured residence has no flow step"
+                | "captured residence has no local storage type"
+                | "captured reference has no local destination"
+                | "descriptor case graph or invocation owners are incomplete"
+                | "descriptor invocation order or cleanup edge is incomplete"
+                | "descriptor flow point has no exact incoming state"
+                | "descriptor case establishment has no exact storage subject"
+                | "descriptor origination has no exact completion coordinate"
+                | "descriptor case successors differ from actual control flow"
+                | "descriptor successor has no actual target flow point"
+        ) =>
+        {
+            RefusalReason::ForeignIdentity
+        }
+        DescriptorGraphError::IncompleteMachine { .. } => RefusalReason::Unsupported,
+    }
+}
+
+/// Separate broken IR/stale coordinate defects from genuine analysis limits
+/// when captured storage family resolution or address validation fails.
+pub(in crate::storage) fn storage_family_refusal_reason(detail: &str) -> RefusalReason {
+    match detail {
+        "captured storage machine is absent or stale"
+        | "captured storage action has no reachable prestate"
+        | "captured storage location has no exact declared path"
+        | "captured storage source is absent or stale"
+        | "captured storage source has no current declaration"
+        | "captured storage source has no exact declared path"
+        | "captured storage selector has no formation position"
+        | "captured storage selector formation position is stale"
+        | "captured storage window formation position is stale"
+        | "native reference formation lost its machine"
+        | "native reference formation lost its typed descriptor"
+        | "native reference type is absent"
+        | "native formation does not have reference type"
+        | "native reference projection does not follow its pointee type"
+        | "access view formation lost its machine"
+        | "access view formation lost its typed descriptor"
+        | "access view projection does not follow its carrier type"
+        | "reference backing changes its declared referee type" => RefusalReason::ForeignIdentity,
+        _ => RefusalReason::Unsupported,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::MachineId;
+    use terminal_semantics::descriptor_results::DescriptorGraphError;
+
+    #[test]
+    fn descriptor_graph_and_storage_family_refusals_separate_ir_defects() {
+        let machine = MachineId::new(1).expect("1 is nonzero");
+        assert_eq!(
+            descriptor_graph_refusal_reason(&DescriptorGraphError::MissingOrAmbiguousMachine(
+                machine
+            )),
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            descriptor_graph_refusal_reason(&DescriptorGraphError::IncompleteMachine {
+                machine,
+                position: None,
+                successor: None,
+                detail: Some("returned boundary borrow has no exact declaration"),
+            }),
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            descriptor_graph_refusal_reason(&DescriptorGraphError::IncompleteMachine {
+                machine,
+                position: None,
+                successor: None,
+                detail: Some("descriptor state preparation reached its depth bound"),
+            }),
+            RefusalReason::Unsupported
+        );
+        assert_eq!(
+            storage_family_refusal_reason("captured storage machine is absent or stale"),
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            storage_family_refusal_reason("captured storage selector formation position is stale"),
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            storage_family_refusal_reason("captured storage address was forgotten"),
+            RefusalReason::Unsupported
+        );
+    }
 }

@@ -568,7 +568,7 @@ impl Denotation {
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let ((nl, lm), (nu, um)) = (integer_parts(lo), integer_parts(hi));
         let (lt, ut) = (self.binary_term(nl, lm)?, self.binary_term(nu, um)?);
-        if lo == hi {
+        if unbounded_integer(lo) == unbounded_integer(hi) {
             return self.le_refl(lt).map(Some);
         }
         if unbounded_integer(lo) >= unbounded_integer(hi) {
@@ -987,10 +987,7 @@ impl Denotation {
             |s| &mut s.tables.numeral_quotients,
             (ity, divd, divr, quot),
             |s| {
-                let (int, app) = (
-                    s.integer_constant()?,
-                    s.apply_integer_operation(IntegerOperation::exact_divide(ity), dt, Some(rt))?,
-                );
+                let (int, app) = (s.integer_constant()?, s.int_quot_terms(dt, rt)?);
                 Ok(s.id(int, app, qt))
             },
         )?;

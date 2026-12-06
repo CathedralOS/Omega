@@ -86,6 +86,23 @@ fn enumerating_fields_requires_a_type_operand() {
 }
 
 #[test]
+fn schema_accepts_a_policy_qualified_primitive_application() {
+    let source = r"
+use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine describe() -> |reflect|::TypeSchema {
+    |reflect|::schema::<u13 in |numeric_policy|::Wrapping>()
+}";
+    let project = project::stage("qualified-primitive-schema", &[("main.omg", source)]);
+    let output = project::observe(project.path(), &["--check", "main.omg"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
     let build = include_str!("../../fixtures/reflection/run/field_enumeration/build.omg");
     let fixture = include_str!("../../fixtures/reflection/run/field_enumeration/main.omg");

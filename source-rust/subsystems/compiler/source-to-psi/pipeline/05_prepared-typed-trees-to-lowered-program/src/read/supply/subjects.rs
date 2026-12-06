@@ -68,7 +68,7 @@ impl Program<'_> {
     ) -> Checked<Owner> {
         let subject =
             crate::source_state::source_subjects::contains(self.typed, symbol, subjects, purpose)
-                .map_err(|reason| refuse_at(entry, Unserved::Declaration(reason)))?;
+                .map_err(|reason| crate::publication::identity(entry, reason))?;
         Ok(if subject {
             Owner::Subject
         } else {
@@ -98,9 +98,10 @@ impl Program<'_> {
                     file.origin.is_toolchain() || file.dependency_scope == DependencyScope::Build
                 });
             if !in_context {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     first,
-                    Unserved::Declaration("Build entry outside the Build source context"),
+                    self.declared_at(*entry),
+                    "Build entry outside the Build source context",
                 ));
             }
         }
@@ -162,12 +163,16 @@ impl Program<'_> {
                 .filter(|owner| owner.is_boundary)
             {
                 self.declared_service(entry, owner)?;
-            } else {
-                return Err(refuse_at(
+            } else if !symbol.is_valid() {
+                return Err(crate::publication::identity(
                     entry,
-                    Unserved::Declaration(
-                        "Build selection that is not a machine, a data type or a boundary",
-                    ),
+                    "Build selection without a valid declaration symbol",
+                ));
+            } else {
+                return Err(crate::reject(
+                    entry,
+                    self.declared_at(*symbol),
+                    "Build selection that is not a machine, a data type or a boundary",
                 ));
             }
         }
@@ -236,9 +241,11 @@ impl Program<'_> {
                         if !supplied.is_some_and(|scope| {
                             typed.requirement_contract_scopes_match(&receiving, &scope)
                         }) {
-                            return unserved(
+                            return Err(crate::reject(
+                                entry,
+                                self.declared_at(supply.provider),
                                 "provider does not supply the boundary's exact application",
-                            );
+                            ));
                         }
                         // Check parent contracts; this loop only supplies
                         // methods declared directly on `owner`.
@@ -259,9 +266,10 @@ impl Program<'_> {
                 None => match typed.trait_machine_signature(supply.slot) {
                     Some((owner, requirement)) if requirement.symbol == supply.slot => owner,
                     _ => {
-                        return unserved(
+                        return Err(crate::publication::identity(
+                            entry,
                             "provider supply of a slot that is not a trait or one of its requirements",
-                        );
+                        ));
                     }
                 },
             };
@@ -269,9 +277,9 @@ impl Program<'_> {
                 Some(provider) => AppliedTraitScope::from_conformance(typed, provider)
                     .and_then(|scope| scope.declaring_scope(typed, owner.symbol))
                     .ok_or_else(|| {
-                        refuse_at(
+                        crate::publication::identity(
                             entry,
-                            Unserved::Declaration("supply lost its declaring trait application"),
+                            "supply lost its declaring trait application",
                         )
                     })?,
                 None => AppliedTraitScope::abstract_scope(owner),
@@ -286,19 +294,17 @@ impl Program<'_> {
                     Err(reason) => return unserved(reason),
                 };
                 let (_, header) = typed.trait_machine_signature(template).ok_or_else(|| {
-                    refuse_at(
-                        entry,
-                        Unserved::Declaration("supply lost its required header"),
-                    )
+                    crate::publication::identity(entry, "supply lost its required header")
                 })?;
                 let mut members =
                     self.conformance_method_bodies(entry, &application, header, machine)?;
                 if let Some((closed, _)) = requested {
                     members.retain(|(header, _)| header.symbol == closed);
                     if members.is_empty() {
-                        return unserved(
+                        return Err(crate::publication::identity(
+                            entry,
                             "provider does not give the closed requirement a prepared specialized body",
-                        );
+                        ));
                     }
                 }
                 for (header, machine) in members {
@@ -347,16 +353,24 @@ impl Program<'_> {
         supply: crate::Supply,
     ) -> Checked<()> {
         let typed = self.typed;
-        let unserved = |what| Err(refuse_at(entry, Unserved::Declaration(what)));
         let Some(machine) = typed.machine_by_symbol(supply.provider) else {
-            return unserved("checked float realization has no machine declaration");
+            return Err(crate::publication::identity(
+                entry,
+                "checked float realization has no machine declaration",
+            ));
         };
         if !machine.body_is_present {
-            return unserved("checked float realization has no executable body");
+            return Err(crate::publication::identity(
+                entry,
+                "checked float realization has no executable body",
+            ));
         }
         let Some((boundary, signature)) = self.read_boundary_declaration(entry, supply.slot)?
         else {
-            return unserved("checked float realization lost its numeric boundary");
+            return Err(crate::publication::identity(
+                entry,
+                "checked float realization lost its numeric boundary",
+            ));
         };
         let root = self.subject_machine(machine.symbol)?;
         if !self
@@ -375,7 +389,10 @@ impl Program<'_> {
             return Ok(());
         }
         let Some(boundary_row) = self.boundaries.rows.get(boundary) else {
-            return unserved("checked float realization lost its boundary row");
+            return Err(crate::publication::identity(
+                entry,
+                "checked float realization lost its boundary row",
+            ));
         };
         let source_requirement = boundary_row.declaration.callable.clone();
         let envelope = crate::callables::static_contracts::StaticSourceEnvelope {
@@ -388,11 +405,17 @@ impl Program<'_> {
             termination: boundary_row.envelope.termination.clone(),
         };
         let Some(source_candidate) = typed.machine_callable_identity_text(machine) else {
-            return unserved("checked float realization has no callable identity");
+            return Err(crate::publication::identity(
+                entry,
+                "checked float realization has no callable identity",
+            ));
         };
         let provider_identity = typed.symbols.display_path(machine.symbol, "::");
         if provider_identity.is_empty() {
-            return unserved("checked float realization has no declaration path");
+            return Err(crate::publication::identity(
+                entry,
+                "checked float realization has no declaration path",
+            ));
         }
         let package = typed.symbols.symbol_package_identity(machine.symbol);
         self.static_contracts.conformances.push(
@@ -467,7 +490,7 @@ impl Program<'_> {
         for machine in typed.machines() {
             let instantiation = typed
                 .machine_instantiation(machine.symbol)
-                .map_err(|reason| refuse_at(entry, Unserved::Machine(reason)))?;
+                .map_err(|reason| crate::publication::identity(entry, reason))?;
             // Include specializations of type-only templates alongside open
             // templates checked in their own binder scope.
             let type_instance = instantiation.is_some_and(|instantiation| {
@@ -618,18 +641,16 @@ impl Program<'_> {
                     if !typed.symbols.symbols().nodes().is_valid(machine.symbol)
                         || typed.symbols.authored_origin(machine.symbol) == machine.symbol
                     {
-                        return Err(refuse_at(
+                        return Err(crate::publication::identity(
                             entry,
-                            Unserved::Machine(
-                                "active-case helper without its generating declaration",
-                            ),
+                            "active-case helper without its generating declaration",
                         ));
                     }
                     return Ok(());
                 }
                 if typed
                     .machine_instantiation(machine.symbol)
-                    .map_err(|reason| refuse_at(entry, Unserved::Machine(reason)))?
+                    .map_err(|reason| crate::publication::identity(entry, reason))?
                     .is_some()
                 {
                     return Ok(());
@@ -800,8 +821,7 @@ impl Program<'_> {
                 // Definitions returning indexed data are checked by the
                 // mathematical reader (`families::evidence_definition`).
                 if self.returns_indexed_data(definition)
-                    || self.predicate_result(definition).is_none()
-                    || self.kernel_term_proposition(definition)
+                    || self.kernel_mathematical_definition(definition)
                 {
                     return Ok(());
                 }
@@ -845,9 +865,9 @@ impl Program<'_> {
                     })
                 });
             if !matches_machine {
-                self.keep(Err(refuse_at(
+                self.keep(Err(crate::publication::identity(
                     entry,
-                    Unserved::Declaration("operator binding does not describe its named machine"),
+                    "operator binding does not describe its named machine",
                 )))?;
             }
         }
@@ -936,7 +956,8 @@ impl Program<'_> {
         let typed = self.typed;
         let unserved = |what| refuse_at(entry, Unserved::Type(what));
         if data.generic_instance.is_some() {
-            return Err(unserved(
+            return Err(crate::publication::identity(
+                entry,
                 "generic data that is itself an application of generic data",
             ));
         }
@@ -945,7 +966,11 @@ impl Program<'_> {
         if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque
             && !typed.data_members(data).is_empty()
         {
-            return Err(unserved("opaque data with declared members"));
+            return Err(crate::reject(
+                entry,
+                self.declared_at(data.symbol),
+                "opaque data with declared members",
+            ));
         }
         crate::read::places::lifetime_binders(
             entry,
@@ -1041,27 +1066,44 @@ impl Program<'_> {
         use crate::source_state::trait_definition::AppliedTraitScope;
         use crate::source_state::type_identity::lifetime_parameter_identity;
         let typed = self.typed;
+        let at = self.declared_at(declaration);
         let unserved = |what| refuse_at(entry, Unserved::Type(what));
         let table = &typed.expression_table;
         if !table.static_machine_application_is_valid(selection.application) {
-            return Err(unserved("generic data cleanup selection is absent"));
+            return Err(crate::publication::identity(
+                entry,
+                "generic data cleanup selection is absent",
+            ));
         }
         if !typed
             .type_reference_table
             .contains_type_reference(selection.subject)
         {
-            return Err(unserved("generic data cleanup subject is absent"));
+            return Err(crate::publication::identity(
+                entry,
+                "generic data cleanup subject is absent",
+            ));
         }
         let row = table.static_machine_application(selection.application);
         let target = self
             .entered_machine(row.registration_operation)
-            .ok_or_else(|| unserved("generic data cleanup selection has no machine body"))?;
-        let target_machine = typed
-            .machine_by_symbol(target)
-            .ok_or_else(|| unserved("generic data cleanup selection has no machine declaration"))?;
+            .ok_or_else(|| {
+                crate::publication::identity(
+                    entry,
+                    "generic data cleanup selection has no machine body",
+                )
+            })?;
+        let target_machine = typed.machine_by_symbol(target).ok_or_else(|| {
+            crate::publication::identity(
+                entry,
+                "generic data cleanup selection has no machine declaration",
+            )
+        })?;
         for lifetime in table.static_machine_application_lifetimes(selection.application) {
             if lifetime_parameter_identity(typed, declaration, &lifetime.argument).is_none() {
-                return Err(unserved(
+                return Err(crate::reject(
+                    entry,
+                    at,
                     "generic data cleanup selection names an undeclared lifetime",
                 ));
             }
@@ -1072,7 +1114,9 @@ impl Program<'_> {
             return Ok(());
         }
         if arguments.len() != target_parameters.len() {
-            return Err(unserved(
+            return Err(crate::reject(
+                entry,
+                at,
                 "generic data cleanup selection argument count does not match its machine",
             ));
         }
@@ -1097,12 +1141,15 @@ impl Program<'_> {
                             && !is_builtin
                             && self.data_declaration(argument.symbol).is_none()
                         {
-                            return Err(unserved(
+                            return Err(crate::reject(
+                                entry,
+                                at,
                                 "generic data cleanup type argument is not a valid type in scope",
                             ));
                         }
                     } else {
-                        return Err(unserved(
+                        return Err(crate::publication::identity(
+                            entry,
                             "generic data cleanup type argument is missing its type reference",
                         ));
                     }
@@ -1130,7 +1177,9 @@ impl Program<'_> {
                                 0,
                             )?;
                         } else if !argument.type_reference.is_valid() {
-                            return Err(unserved(
+                            return Err(crate::reject(
+                                entry,
+                                at,
                                 "generic data cleanup const argument is not valid in scope",
                             ));
                         }
@@ -1142,7 +1191,8 @@ impl Program<'_> {
                         .iter()
                         .find(|bound| bound.binder == formal.symbol)
                     else {
-                        return Err(unserved(
+                        return Err(crate::publication::identity(
+                            entry,
                             "generic data cleanup implementation parameter has no bound",
                         ));
                     };
@@ -1162,7 +1212,9 @@ impl Program<'_> {
                             })
                             .is_some();
                     if !own_matches && !closed_matches {
-                        return Err(unserved(
+                        return Err(crate::reject(
+                            entry,
+                            at,
                             "generic data cleanup implementation argument does not satisfy bound",
                         ));
                     }
@@ -1191,7 +1243,6 @@ impl Program<'_> {
         use crate::read::contracts::{ClauseScope, ResultTerm};
         use crate::source_state::data::TypeParameterKind;
         use semantic_vocabulary::{ScalarTerm, ValueId};
-        let unavailable = |reason| refuse_at(machine, Unserved::Type(reason));
         let referenced =
             crate::source_state::references::collect_expression_references(self.typed, expression);
         let mut bound = Vec::new();
@@ -1200,8 +1251,9 @@ impl Program<'_> {
                 && referenced.symbols.contains(&parameter.symbol)
             {
                 let scalar_type = self.scalar_type(machine, type_reference)?;
-                let value = ValueId::new(bound.len() as u64 + 1)
-                    .ok_or_else(|| unavailable("too many scalar index parameters"))?;
+                let value = ValueId::new(bound.len() as u64 + 1).ok_or_else(|| {
+                    crate::publication::identity(machine, "too many scalar index parameters")
+                })?;
                 bound.push((parameter.symbol, ScalarTerm::value(value, scalar_type)));
             }
         }
@@ -1240,12 +1292,17 @@ impl Program<'_> {
             )
         };
         // Guard against cyclic or deeply nested type graphs.
-        if depth > 64
-            || !typed
-                .type_reference_table
-                .contains_type_reference(reference)
-        {
+        if depth > 64 {
             return Err(unserved());
+        }
+        if !typed
+            .type_reference_table
+            .contains_type_reference(reference)
+        {
+            return Err(crate::publication::identity(
+                entry,
+                "stale type reference in generic template",
+            ));
         }
         // Type binders name types; `const` binders can size fixed arrays,
         // while runtime value binders only index type applications (`generics.md`).
@@ -1461,7 +1518,10 @@ impl Program<'_> {
             }
             TypeReferenceNode::Callable { contract } => {
                 if !typed.runtime_callable_contracts.is_valid(*contract) {
-                    return Err(unserved());
+                    return Err(crate::publication::identity(
+                        entry,
+                        "stale runtime callable contract in generic template",
+                    ));
                 }
                 let signature = &typed.runtime_callable_contract(*contract).signature;
                 self.require_closed_callable(entry, signature, "runtime callable")?;
@@ -1561,9 +1621,9 @@ impl Program<'_> {
                 | TypeParameterKind::Value { type_reference } => {
                     let value = semantic_vocabulary::ValueId::new(inputs.len() as u64 + 1)
                         .ok_or_else(|| {
-                            refuse_at(
+                            crate::publication::identity(
                                 diagnostic,
-                                Unserved::Parameter("value binder identity overflow"),
+                                "value binder identity overflow",
                             )
                         })?;
                     inputs.push(crate::read::ConstBinding {
@@ -1624,10 +1684,7 @@ impl Program<'_> {
             .data_type_parameters
             .span(alias.type_parameters)
             .ok_or_else(|| {
-                refuse_at(
-                    diagnostic,
-                    Unserved::Declaration("stale type alias parameters"),
-                )
+                crate::publication::identity(diagnostic, "stale type alias parameters")
             })?;
         if parameters.iter().any(|parameter| {
             let supported = match parameter.kind {
@@ -1677,12 +1734,7 @@ impl Program<'_> {
                 && crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
             {
                 let value = semantic_vocabulary::ValueId::new(inputs.len() as u64 + 1).ok_or_else(
-                    || {
-                        refuse_at(
-                            diagnostic,
-                            Unserved::Parameter("value binder identity overflow"),
-                        )
-                    },
+                    || crate::publication::identity(diagnostic, "value binder identity overflow"),
                 )?;
                 inputs.push(crate::read::ConstBinding {
                     symbol: parameter.symbol,
@@ -1716,7 +1768,7 @@ impl Program<'_> {
     ) -> Checked<()> {
         use crate::source_state::types::TypeReferenceNode;
         if !self.typed.contains_type_reference(alias.expansion) {
-            return Err(refuse_at(site, Unserved::Type("stale alias expansion")));
+            return Err(crate::publication::identity(site, "stale alias expansion"));
         }
         match self
             .typed
@@ -1764,11 +1816,9 @@ impl Program<'_> {
                     .typed
                     .trait_machine_signature(requirement.declaration)
                     .ok_or_else(|| {
-                        refuse_at(
+                        crate::publication::identity(
                             diagnostic,
-                            Unserved::Declaration(
-                                "generic schema lost its exact requirement declaration",
-                            ),
+                            "generic schema lost its exact requirement declaration",
                         )
                     })?;
                 self.generic_binders.extend(
@@ -2135,4 +2185,72 @@ fn symbols_of<T>(
     symbol: impl Fn(&T) -> SymbolHandle,
 ) -> Vec<SymbolHandle> {
     rows.iter().map(symbol).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::types::TypeReferenceHandle;
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Violation};
+
+    #[test]
+    fn subject_reader_classifies_handoff_defects_and_context_violations() {
+        let typed = TypedTrees::default();
+        let entry = MachineId::new(1).expect("1 is nonzero");
+        let mut program = Program::new(&typed, false);
+
+        assert_eq!(
+            program
+                .owner(
+                    entry,
+                    SymbolHandle::invalid(),
+                    &[],
+                    DependencyScope::Product
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .build_entry_context(entry, DependencyScope::Build, &[SymbolHandle::invalid()])
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .selected_declarations(entry, &[SymbolHandle::invalid()])
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .supplied_slots(
+                    entry,
+                    &[crate::Supply {
+                        slot: SymbolHandle::invalid(),
+                        provider: SymbolHandle::invalid(),
+                    }],
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .template_type(
+                    entry,
+                    SymbolHandle::invalid(),
+                    arena::RootRows::from_slice(&[]),
+                    TypeReferenceHandle::invalid(),
+                    0,
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+    }
 }

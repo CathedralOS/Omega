@@ -6,6 +6,7 @@ use terminal_psi::TerminalModule;
 
 use super::unavailable;
 use crate::Unserved;
+use crate::publication::identity as foreign;
 use crate::publication::reach::{SourceEnvelope, SourceInvocation as Invocation};
 use crate::read::Program;
 use crate::read::refuse_at;
@@ -51,7 +52,7 @@ impl Program<'_> {
         let bindings = self.prepare_service_bindings(context)?;
         let services = if self.services.is_empty() {
             if !bindings.is_empty() {
-                return Err(unavailable(
+                return Err(foreign(
                     context,
                     "service binding has no namespace declaration",
                 ));
@@ -84,7 +85,7 @@ impl Program<'_> {
         let contracts = self.callables.contracts.keys().collect::<Vec<_>>();
         for contract in contracts {
             let row = self.callables.contracts.get_mut(contract).ok_or_else(|| {
-                unavailable(
+                foreign(
                     context,
                     "callable contract disappeared while projecting its envelope",
                 )
@@ -109,7 +110,7 @@ impl Program<'_> {
         let boundaries = self.boundaries.rows.keys().collect::<Vec<_>>();
         for boundary in boundaries {
             let row = self.boundaries.rows.get_mut(boundary).ok_or_else(|| {
-                unavailable(
+                foreign(
                     context,
                     "boundary disappeared while projecting its envelope",
                 )
@@ -175,11 +176,9 @@ impl<'t> Program<'t> {
         scope: AppliedTraitScope<'t>,
         require_calling_contract: bool,
     ) -> Checked<ServiceId> {
-        let unavailable = |reason| refuse_at(caller, Unserved::Declaration(reason));
+        let defect = |reason| foreign(caller, reason);
         if !scope.declaration.is_boundary {
-            return Err(unavailable(
-                "ordinary trait cannot declare a service identity",
-            ));
+            return Err(defect("ordinary trait cannot declare a service identity"));
         }
         let existing = self.services.iter().find_map(|(service, (known, _))| {
             known
@@ -193,16 +192,18 @@ impl<'t> Program<'t> {
             return Ok(service);
         }
         if self.resolving_services.contains(&scope.declaration.symbol) {
-            return Err(unavailable("cyclic applied service parent declarations"));
+            return Err(crate::reject(
+                caller,
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::MachineEntry),
+                "cyclic applied service parent declarations",
+            ));
         }
         if scope.portable_application_identity(self.typed).is_none() {
-            return Err(unavailable(
-                "service has no complete exact application identity",
-            ));
+            return Err(defect("service has no complete exact application identity"));
         }
         self.resolving_services.push(scope.declaration.symbol);
         let parents: Checked<Vec<ServiceId>> = (|| {
-            let declared = scope.parent_scopes(self.typed).map_err(unavailable)?;
+            let declared = scope.parent_scopes(self.typed).map_err(defect)?;
             let mut services = Vec::new();
             let mut has_ordinary_parent = false;
             for parent in declared {
@@ -343,9 +344,9 @@ impl<'t> Program<'t> {
                 frame = current.parent.as_deref();
             }
             let scope = scope.ok_or_else(|| {
-                unavailable(
+                foreign(
                     caller,
-                    "applied service reach lost its call's type arguments".to_owned(),
+                    "applied service reach lost its call's type arguments",
                 )
             })?;
             let service = self.service(caller, scope)?;
@@ -384,8 +385,8 @@ impl<'t> Program<'t> {
         use crate::source_state::static_applications::StaticMachineBindingValue;
 
         let typed = self.typed;
-        let unserved = |what| refuse_at(owner, Unserved::Declaration(what));
-        let Some(instantiation) = typed.machine_instantiation(symbol).map_err(unserved)? else {
+        let defect = |what| foreign(owner, what);
+        let Some(instantiation) = typed.machine_instantiation(symbol).map_err(defect)? else {
             return Ok(Vec::new());
         };
         let bindings = typed
@@ -398,7 +399,7 @@ impl<'t> Program<'t> {
             };
             let contract = typed
                 .retained_static_machine_contract(binding.parameter)
-                .ok_or_else(|| unserved("a static callback binding has no source requirement"))?;
+                .ok_or_else(|| defect("a static callback binding has no source requirement"))?;
             let signature = contract.signature();
             let bound =
                 match self.reach_ceiling(owner, signature.symbol, signature.service_reach_row)? {
@@ -412,9 +413,7 @@ impl<'t> Program<'t> {
                         .unique_machine_by_entry_state_symbol(argument.symbol)
                         .map(|(machine, _)| machine)
                 })
-                .ok_or_else(|| {
-                    unserved("a static callback binding has no exact selected machine")
-                })?;
+                .ok_or_else(|| defect("a static callback binding has no exact selected machine"))?;
             if typed.machine_callable_parameters(selected).is_empty() {
                 if let Some((declaring_trait, _)) = typed.trait_machine_signature(signature.symbol)
                     && declaring_trait.is_boundary
@@ -481,10 +480,7 @@ impl<'t> Program<'t> {
                     // this header row is only its service projection.
                 }
                 Named::Parameter { .. } => {
-                    return Err(refuse_at(
-                        caller,
-                        Unserved::Machine("invokes has no exact formal origin"),
-                    ));
+                    return Err(foreign(caller, "invokes has no exact formal origin"));
                 }
                 // "A row names a parameter path or a requirement identity",
                 // and typing found that nothing the row's source can see
@@ -537,12 +533,16 @@ impl<'t> Program<'t> {
         if self.readiness.is_empty() {
             return Ok(Vec::new());
         }
-        let unavailable = |reason| refuse_at(caller, Unserved::Declaration(reason));
         let sources = source_admission::source_identity::toolchain_source_identities(
             self.typed.symbols.source_files(),
         )
         .map_err(|_| {
-            unavailable("an awaited requirement has a toolchain source with no exact identity")
+            refuse_at(
+                caller,
+                Unserved::Declaration(
+                    "an awaited requirement has a toolchain source with no exact identity",
+                ),
+            )
         })?;
         let mut identities = std::mem::take(&mut module.identities).into_builder();
         let rows = self
@@ -568,6 +568,6 @@ impl<'t> Program<'t> {
             })
             .collect::<Result<Vec<_>, &'static str>>();
         module.identities = identities.build();
-        rows.map_err(unavailable)
+        rows.map_err(|reason| foreign(caller, reason))
     }
 }

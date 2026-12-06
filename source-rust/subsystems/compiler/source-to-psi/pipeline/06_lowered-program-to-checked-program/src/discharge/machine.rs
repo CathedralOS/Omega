@@ -1179,6 +1179,27 @@ pub(super) fn form_body_facts<'a>(
                     );
                 }
                 terminal_psi::OperationKind::RegisterAccess {
+                    event:
+                        terminal_psi::RegisterAccessEvent::Read {
+                            register:
+                                terminal_psi::SystemRegister::Control(
+                                    terminal_psi::ControlRegister::Cr3,
+                                ),
+                        },
+                    ..
+                } => {
+                    if let Some(result) = operation.result.scalar_ref() {
+                        for fact in super::assembly_obligations::cr3_read_facts(result.id) {
+                            push_knowledge(
+                                tables,
+                                fact,
+                                ProgramPoint::AfterOperation(operation.id),
+                                Justification::OperationSemantics(operation.id),
+                            );
+                        }
+                    }
+                }
+                terminal_psi::OperationKind::RegisterAccess {
                     event: terminal_psi::RegisterAccessEvent::ModelSpecificWrite { index, value },
                     ..
                 } => {

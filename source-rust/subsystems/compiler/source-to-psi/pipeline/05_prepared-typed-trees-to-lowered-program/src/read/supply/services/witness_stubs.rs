@@ -4,10 +4,11 @@ use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Checked, Construct};
 use terminal_psi::TerminalCallableTermination;
 
+use super::invocations;
 use super::policies::Policy;
-use super::{invocations, unavailable};
 use crate::body::{StorageShape, ValueType};
 use crate::callables::static_contracts::SourceImplementation;
+use crate::publication::identity as foreign;
 use crate::publication::reach::SourceInvocation as Invocation;
 use crate::read::Program;
 
@@ -188,7 +189,7 @@ impl Program<'_> {
                 .typed
                 .signature_invokes
                 .span(machine.invokes)
-                .ok_or_else(|| unavailable(id, "named invocation permission span is stale"))?;
+                .ok_or_else(|| foreign(id, "named invocation permission span is stale"))?;
             if authored.is_empty() {
                 Vec::new()
             } else {
@@ -196,18 +197,15 @@ impl Program<'_> {
                     .typed
                     .machine_states
                     .span(machine.states)
-                    .ok_or_else(|| unavailable(id, "named callable has a stale state span"))?;
+                    .ok_or_else(|| foreign(id, "named callable has a stale state span"))?;
                 let Some([state]) = states.as_array() else {
-                    return Err(unavailable(
-                        id,
-                        "named callable needs one exact entry state",
-                    ));
+                    return Err(foreign(id, "named callable needs one exact entry state"));
                 };
                 let parameters = self
                     .typed
                     .state_parameters
                     .span(state.parameters)
-                    .ok_or_else(|| unavailable(id, "named callable has a stale parameter span"))?;
+                    .ok_or_else(|| foreign(id, "named callable has a stale parameter span"))?;
                 invocations(self.typed, id, authored, parameters)?
             }
         };
@@ -215,7 +213,7 @@ impl Program<'_> {
         let signature_mut = self
             .signatures
             .get_mut(id)
-            .ok_or_else(|| unavailable(id, "stubbed callee has no retained signature"))?;
+            .ok_or_else(|| foreign(id, "stubbed callee has no retained signature"))?;
         if let Some(reaches) = summary_reaches {
             signature_mut.reaches = crate::Ceiling::Authored(reaches);
         }
@@ -258,7 +256,7 @@ impl Program<'_> {
         *self
             .declared_envelope_policies
             .get_mut(id)
-            .ok_or_else(|| unavailable(id, "stubbed callee lost its source policy coordinate"))? =
+            .ok_or_else(|| foreign(id, "stubbed callee lost its source policy coordinate"))? =
             Some(policy);
         if !summary.completes_normally && !self.non_returning_requirements.contains(&id) {
             self.non_returning_requirements.push(id);

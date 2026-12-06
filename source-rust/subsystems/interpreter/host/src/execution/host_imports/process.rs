@@ -541,7 +541,7 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
     }
 }
 
-const MODELED_LINUX_CMDLINE_FD: i32 = 1000;
+const FIRST_LINUX_CMDLINE_FD: i32 = 1000;
 const MODELED_MACOS_PID: i32 = 1000;
 const MODELED_POSIX_ARGV0: &str = "omega-program";
 
@@ -600,6 +600,34 @@ impl LinuxCommandLineOperation {
     }
 }
 
+// Each open of /proc/self/cmdline has an independent file offset.
+#[derive(Default)]
+pub(super) struct LinuxArgumentFiles {
+    offsets: Vec<Option<usize>>,
+}
+
+impl LinuxArgumentFiles {
+    fn open(&mut self) -> Option<i32> {
+        let slot = self
+            .offsets
+            .iter()
+            .position(Option::is_none)
+            .unwrap_or(self.offsets.len());
+        let fd = FIRST_LINUX_CMDLINE_FD.checked_add(i32::try_from(slot).ok()?)?;
+        if slot == self.offsets.len() {
+            self.offsets.push(Some(0));
+        } else {
+            self.offsets[slot] = Some(0);
+        }
+        Some(fd)
+    }
+
+    fn slot(&mut self, fd: i128) -> Option<&mut Option<usize>> {
+        let slot = fd.checked_sub(i128::from(FIRST_LINUX_CMDLINE_FD))?;
+        self.offsets.get_mut(usize::try_from(slot).ok()?)
+    }
+}
+
 pub(super) struct LinuxCommandLineImport {
     signature: TerminalImportSignature,
     boundary: BoundaryMachineId,
@@ -608,7 +636,7 @@ pub(super) struct LinuxCommandLineImport {
     i64_type: IntegerType,
     path_layout: Option<NativeBorrowedStorageLayout>,
     payload: Vec<u8>,
-    cursor: Arc<Mutex<Option<usize>>>,
+    files: Arc<Mutex<LinuxArgumentFiles>>,
 }
 
 impl LinuxCommandLineImport {
@@ -618,7 +646,7 @@ impl LinuxCommandLineImport {
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
         guest_arguments: &[String],
-        cursor: Arc<Mutex<Option<usize>>>,
+        files: Arc<Mutex<LinuxArgumentFiles>>,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
         let Some(operation) =
             LinuxCommandLineOperation::from_binding(program, declaration, binding)
@@ -735,7 +763,7 @@ impl LinuxCommandLineImport {
             i64_type,
             path_layout,
             payload: format_linux_proc_cmdline(guest_arguments),
-            cursor,
+            files,
         }))
     }
 
@@ -828,11 +856,10 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                     && *mode == 0
                     && &captured.bytes[..nul_pos] == b"/proc/self/cmdline"
                 {
-                    let mut guard = self.cursor.lock().map_err(|_| {
+                    let mut files = self.files.lock().map_err(|_| {
                         TerminalEffectRejection::new("command-line cursor poisoned")
                     })?;
-                    *guard = Some(0);
-                    self.i32_result(MODELED_LINUX_CMDLINE_FD)
+                    self.i32_result(files.open().unwrap_or(-24))
                 } else {
                     self.i32_result(-2)
                 }
@@ -853,21 +880,18 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                 let [buffer] = byte_buffers else {
                     return Err(invalid());
                 };
-                if *fd != i128::from(MODELED_LINUX_CMDLINE_FD) {
-                    return self.i64_result(-9);
-                }
-                let mut guard = self
-                    .cursor
+                let mut files = self
+                    .files
                     .lock()
                     .map_err(|_| TerminalEffectRejection::new("command-line cursor poisoned"))?;
-                let Some(pos) = *guard else {
+                let Some(pos) = files.slot(*fd).and_then(Option::as_mut) else {
                     return self.i64_result(-9);
                 };
-                let remaining = self.payload.get(pos..).unwrap_or(&[]);
+                let remaining = self.payload.get(*pos..).unwrap_or(&[]);
                 let dst = buffer.bytes_mut();
                 let copy_len = remaining.len().min(dst.len());
                 dst[..copy_len].copy_from_slice(&remaining[..copy_len]);
-                *guard = Some(pos + copy_len);
+                *pos += copy_len;
                 self.i64_result(i64::try_from(copy_len).unwrap_or(0))
             }
             LinuxCommandLineOperation::Close => {
@@ -883,15 +907,15 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                 else {
                     return Err(invalid());
                 };
-                if *fd != i128::from(MODELED_LINUX_CMDLINE_FD) {
-                    return self.i32_result(-9);
-                }
-                let mut guard = self
-                    .cursor
+                let mut files = self
+                    .files
                     .lock()
                     .map_err(|_| TerminalEffectRejection::new("command-line cursor poisoned"))?;
-                *guard = None;
-                self.i32_result(0)
+                self.i32_result(if files.slot(*fd).and_then(Option::take).is_some() {
+                    0
+                } else {
+                    -9
+                })
             }
         }
     }
@@ -1210,6 +1234,19 @@ mod tests {
     use terminal_psi::{
         BoundaryCompletion, BoundaryDeclarationRole, NominalDeclarationIdentity, TerminalModule,
     };
+
+    #[test]
+    fn modeled_proc_cmdline_opens_keep_separate_offsets() {
+        let mut files = LinuxArgumentFiles::default();
+        let first = i128::from(files.open().unwrap());
+        *files.slot(first).unwrap() = Some(17);
+        let second = i128::from(files.open().unwrap());
+        assert_ne!(first, second);
+        assert_eq!(files.slot(second), Some(&mut Some(0)));
+        assert_eq!(files.slot(first).and_then(Option::take), Some(17));
+        assert_eq!(i128::from(files.open().unwrap()), first);
+        assert_eq!(files.slot(first), Some(&mut Some(0)));
+    }
 
     #[test]
     fn wide_command_line_limit_counts_utf16_units_and_the_terminator() {

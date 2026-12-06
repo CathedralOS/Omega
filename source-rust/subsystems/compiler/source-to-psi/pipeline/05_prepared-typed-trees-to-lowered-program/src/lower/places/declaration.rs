@@ -25,6 +25,19 @@ pub(super) enum ZeroEligibilityError {
     Callable,
 }
 
+/// Refusal for a broken producer handoff or malformed internal table in place
+/// lowering. Kept distinct from `RefusalReason::Unsupported` so internal
+/// producer defects do not look like unimplemented language features.
+pub(super) fn foreign_identity(machine: MachineId, detail: impl Into<String>) -> Refusal {
+    Refusal {
+        reason: RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
+
 /// Computes whether each declared type allows zero initialization. Records
 /// unsupported types lazily so only actual zero operations fail.
 pub(super) fn zero_eligibility(
@@ -233,20 +246,18 @@ pub(crate) fn declare<'a, 'b>(
                 let field_type = match field.value_type {
                     // The reader rejects data types with rigid fields.
                     ValueType::Rigid(_) => {
-                        return Err(refuse(
+                        return Err(foreign_identity(
                             entry,
-                            Construct::Machine,
-                            Unserved::Type("generic data"),
+                            "rigid field reached structural type declaration",
                         ));
                     }
                     ValueType::Scalar(scalar_type, _) => StructuralFieldType::Scalar(scalar_type),
                     ValueType::Record(nested, _, _) => {
                         // Data types may only reference earlier types (acyclic dependency order).
                         if nested.get() >= id.get() {
-                            return Err(refuse(
+                            return Err(foreign_identity(
                                 entry,
-                                Construct::Machine,
-                                Unserved::Type("record field of a later record type"),
+                                "record field of a later record type",
                             ));
                         }
                         // Shared byte views use inline byte fields; mutable views
@@ -376,10 +387,9 @@ pub(crate) fn declare<'a, 'b>(
                 element, length, ..
             } => {
                 if element.get() >= id.get() {
-                    return Err(refuse(
+                    return Err(foreign_identity(
                         entry,
-                        Construct::Machine,
-                        Unserved::Type("array element has no earlier storage type"),
+                        "array element has no earlier storage type",
                     ));
                 }
                 StructuralTypeShape::FixedArray {
@@ -395,10 +405,9 @@ pub(crate) fn declare<'a, 'b>(
             }
             crate::StorageShape::Reference { referent, access } => {
                 if types.get(*referent).is_none() {
-                    return Err(refuse(
+                    return Err(foreign_identity(
                         entry,
-                        Construct::Machine,
-                        Unserved::Type("reference without its exact referent declaration"),
+                        "reference without its exact referent declaration",
                     ));
                 }
                 StructuralTypeShape::Reference {
@@ -410,10 +419,9 @@ pub(crate) fn declare<'a, 'b>(
                 element, access, ..
             } => {
                 if element.get() >= id.get() {
-                    return Err(refuse(
+                    return Err(foreign_identity(
                         entry,
-                        Construct::Machine,
-                        Unserved::Type("sequence with an unresolved element"),
+                        "sequence with an unresolved element",
                     ));
                 }
                 StructuralTypeShape::ElementView {
@@ -452,19 +460,10 @@ pub(crate) fn declare<'a, 'b>(
             && record.cleanup.is_none();
         let mut descriptor_cleanup = no_code;
         for child in children {
-            let raw = usize::try_from(child.get() - 1).map_err(|_| {
-                refuse(
-                    entry,
-                    Construct::Machine,
-                    Unserved::Type("cleanup child identity"),
-                )
-            })?;
+            let raw = usize::try_from(child.get() - 1)
+                .map_err(|_| foreign_identity(entry, "cleanup child identity"))?;
             let child = structural_types.get(raw).ok_or_else(|| {
-                refuse(
-                    entry,
-                    Construct::Machine,
-                    Unserved::Type("cleanup child declaration is not established"),
-                )
+                foreign_identity(entry, "cleanup child declaration is not established")
             })?;
             contains_claim |= potential_claims[raw];
             no_code &= child.no_code_affine_cleanup;
@@ -576,13 +575,9 @@ pub(crate) fn declare<'a, 'b>(
                 Unserved::Spelling("scalar home without a type identity"),
             ));
         };
-        let scalar_type = value_type.scalar().ok_or_else(|| {
-            refuse(
-                entry,
-                Construct::Machine,
-                Unserved::Type("a primitive home without a scalar type"),
-            )
-        })?;
+        let scalar_type = value_type
+            .scalar()
+            .ok_or_else(|| foreign_identity(entry, "a primitive home without a scalar type"))?;
         let home_value_type = if value_type.policy().is_none()
             && (types.iter().any(|(_, row)| {
                 row.identity == *home
@@ -608,29 +603,22 @@ pub(crate) fn declare<'a, 'b>(
                     && !(home_value_type.policy().is_none()
                         && *known == ValueType::plain(scalar_type)))
             {
-                return Err(refuse(
+                return Err(foreign_identity(
                     entry,
-                    Construct::Machine,
-                    Unserved::Type("a scalar home identity has conflicting declarations"),
+                    "a scalar home identity has conflicting declarations",
                 ));
             }
             *declared
         } else {
             let declared =
                 declare_scalar_type(&mut structural_types, identities.intern(home), scalar_type)
-                    .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Type(reason)))?;
+                    .map_err(|reason| foreign_identity(entry, reason))?;
             primitives.push((home_value_type, home.clone(), declared));
             declared
         };
         if let Some((machine, slot)) = slot {
             let body = terminal_check_tables::row(bodies, machine, entry, Construct::Machine)?;
-            let invalid = || {
-                refuse(
-                    machine,
-                    Construct::Machine,
-                    Unserved::Type("a scalar slot has conflicting home types"),
-                )
-            };
+            let invalid = || foreign_identity(machine, "a scalar slot has conflicting home types");
             if body.slots.get(slot) != Some(&value_type) {
                 return Err(invalid());
             }
@@ -650,7 +638,7 @@ pub(crate) fn declare<'a, 'b>(
     let mut domain_bindings = Vec::new();
     let mut semantic_domains = Vec::<(TerminalIdentityIndex, DomainSemanticId)>::new();
     for source in byte_domains {
-        let unavailable = |reason| refuse(entry, Construct::Machine, Unserved::Type(reason));
+        let unavailable = |reason| foreign_identity(entry, reason);
         let typed =
             typed_source.ok_or_else(|| unavailable("byte domain has no retained source owner"))?;
         let definition = typed
@@ -683,12 +671,8 @@ pub(crate) fn declare<'a, 'b>(
                 Err(error)
             }
         })
-        .map_err(|detail| terminal_check_tables::Refusal {
-            reason: RefusalReason::Unsupported,
-            site: terminal_check_tables::RefusalSite::Machine(entry, Construct::Machine),
-            source_span: None,
-            detail: format!("byte domain source identity: {detail}"),
-            obligation: None,
+        .map_err(|detail| {
+            foreign_identity(entry, format!("byte domain source identity: {detail}"))
         })?;
         let declaration =
             crate::qualifications::domain_identity(typed, &sources, source.source, &mut identities)
@@ -812,11 +796,7 @@ pub(crate) fn declare<'a, 'b>(
                 &crate::body::inhabitation::SourceContracts(types),
             )
             .map_err(|_| {
-                refuse(
-                    entry,
-                    Construct::Machine,
-                    Unserved::Type("incomplete declared type contracts for emptiness"),
-                )
+                foreign_identity(entry, "incomplete declared type contracts for emptiness")
             })?,
             primitives,
             slot_homes,
@@ -959,8 +939,18 @@ fn statement_homes<'b>(
                 expression_homes(input, slots, homes);
             }
         }
-        Statement::GlobalDescriptorTable { operand, .. } => {
+        Statement::GlobalDescriptorTable { operand, .. } | Statement::FxState { operand, .. } => {
             expression_homes(operand, slots, homes);
+        }
+        Statement::PrivilegeExit {
+            operands, frame, ..
+        } => {
+            for operand in operands {
+                expression_homes(operand, slots, homes);
+            }
+            if let Some((frame_expr, _)) = frame {
+                expression_homes(frame_expr, slots, homes);
+            }
         }
         // An uninitialized scalar local allocates its own storage.
         Statement::AssemblyAdjacent { .. } | Statement::AssemblyRegister { .. } => {}
@@ -1208,10 +1198,9 @@ impl Records<'_> {
     ) -> Checked<()> {
         // Guard against malformed cyclic type tables.
         if prefix.len() > 2 * self.types.len() + 2 {
-            return Err(refuse(
+            return Err(foreign_identity(
                 machine,
-                Construct::Machine,
-                Unserved::Type("data type contains itself by value"),
+                "data type contains itself by value",
             ));
         }
         // Primitive scalar storage types live in `self.primitives` and have no fields.
@@ -1240,12 +1229,9 @@ impl Records<'_> {
             {
                 // Qualified primitive storage must match the reference qualification.
                 if value_type.qualification() != qualification {
-                    return Err(refuse(
+                    return Err(foreign_identity(
                         machine,
-                        Construct::Machine,
-                        Unserved::Type(
-                            "scalar reference differs from its qualified referent storage",
-                        ),
+                        "scalar reference differs from its qualified referent storage",
                     ));
                 }
                 return Ok(());
@@ -1300,13 +1286,7 @@ impl Records<'_> {
             &RecordField,
             TerminalIdentityIndex,
         )> = Vec::new();
-        let missing = || {
-            refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Type("a field has no declared identity"),
-            )
-        };
+        let missing = || foreign_identity(machine, "a field has no declared identity");
         for (position, field) in declaration.fields().iter().enumerate() {
             let identity = terminal_check_tables::row(
                 &self.field_identities,

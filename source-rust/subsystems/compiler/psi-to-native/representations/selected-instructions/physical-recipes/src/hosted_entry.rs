@@ -23,6 +23,7 @@ pub enum FailureCondition {
 // the program are separate operation fields, never partially encoded buffers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum X86Template {
+    LinuxArgumentViews,
     AlignStack,
     ObserverFrame,
     EnvironmentArgument,
@@ -45,6 +46,7 @@ pub enum X86Template {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum A64Template {
+    LinuxArgumentViews,
     SaveStackLink,
     SwitchStack,
     LoadFd,

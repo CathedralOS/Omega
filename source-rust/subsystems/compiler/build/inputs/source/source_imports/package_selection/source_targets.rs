@@ -11,10 +11,10 @@ fn source_target(
 ) -> Result<SourceTarget, Vec<diagnostics::Diagnostic>> {
     let slot = profile.program_entry_slot();
     let alternate_entries = profile
-        .physical_entry_slot()
-        .map(|physical| SourceEntrySlot {
-            entry: physical.source_contract(),
-            boundary_schema: physical.boundary_schema,
+        .alternate_entry_slot()
+        .map(|alternate| SourceEntrySlot {
+            entry: alternate.source_contract(),
+            boundary_schema: alternate.boundary_schema,
         })
         .into_iter()
         .collect();

@@ -7,8 +7,9 @@ use super::super::{
     X86_64SelectedFormEncodingError as Error, X86_64SelectedFormFootprint,
 };
 use selected_instructions::{
-    ControlRegister, GlobalDescriptorTableOperation as DescriptorOp, InterruptControlKind,
-    RegisterOperation as Operation, SegmentRegister, SegmentReload, SystemRegister,
+    ControlRegister, FxStateOperation, GlobalDescriptorTableOperation as DescriptorOp,
+    InterruptControlKind, PrivilegeExitKind, RegisterOperation as Operation, SegmentRegister,
+    SegmentReload, SystemRegister,
 };
 
 pub(crate) fn family(operation: Operation) -> Result<Family, Error> {
@@ -69,6 +70,81 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
                     0x12
                 },
             ]);
+            Ok(bytes)
+        }
+        Operation::FxState(dir) => {
+            let &[ptr] = regs else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if ptr > 15 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut bytes = Vec::new();
+            mov_reg(&mut bytes, ptr, 10, true);
+            // `fxsave64 [r10]` = `49 0F AE 02` (`REX.W+B 0F AE /0`);
+            // `fxrstor64 [r10]` = `49 0F AE 0A` (`REX.W+B 0F AE /1`).
+            bytes.extend([
+                0x49,
+                0x0f,
+                0xae,
+                if dir == FxStateOperation::Save {
+                    0x02
+                } else {
+                    0x0a
+                },
+            ]);
+            Ok(bytes)
+        }
+        Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturn) => {
+            let &[rip, cs, rflags, rsp_val, ss] = regs else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if [rip, cs, rflags, rsp_val, ss]
+                .into_iter()
+                .any(|reg| reg > 15 || reg == 4)
+            {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut bytes = Vec::new();
+            // Hardware `iretq` pops RIP, CS, RFLAGS, RSP, SS in order; push in reverse.
+            for reg in [ss, rsp_val, rflags, cs, rip] {
+                if reg >= 8 {
+                    bytes.push(0x41);
+                }
+                bytes.push(0x50 | (reg & 7));
+            }
+            // `iretq` = `48 CF`.
+            bytes.extend([0x48, 0xcf]);
+            Ok(bytes)
+        }
+        Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
+            let &[rip, rflags] = regs else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if rip > 15 || rflags > 15 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut bytes = Vec::new();
+            // Hardware `sysretq` loads RIP <- RCX (1), RFLAGS <- R11 (11).
+            if rflags == 1 && rip != 1 {
+                if rip == 11 {
+                    mov_reg(&mut bytes, 11, 10, true);
+                    mov_reg(&mut bytes, 1, 11, true);
+                    mov_reg(&mut bytes, 10, 1, true);
+                } else {
+                    mov_reg(&mut bytes, 1, 11, true);
+                    mov_reg(&mut bytes, rip, 1, true);
+                }
+            } else {
+                if rip != 1 {
+                    mov_reg(&mut bytes, rip, 1, true);
+                }
+                if rflags != 11 {
+                    mov_reg(&mut bytes, rflags, 11, true);
+                }
+            }
+            // `sysretq` = `48 0F 07`.
+            bytes.extend([0x48, 0x0f, 0x07]);
             Ok(bytes)
         }
         Operation::SystemRead(SystemRegister::Control(c))
@@ -220,6 +296,7 @@ pub(crate) fn footprint(op: Operation, operands: &[RegisterViewId]) -> X86_64Sel
             op,
             Operation::SystemWrite(SystemRegister::Rflags)
                 | Operation::InterruptControl(_)
+                | Operation::PrivilegeExit(_)
                 | Operation::TaskRegisterActivate
                 | Operation::SegmentReload(_)
         ),

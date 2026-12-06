@@ -820,7 +820,7 @@ public const OP_PROCESS_EXIT: u8 = 58;     // arg0 = exit_code ValId (TY_I32)
 public const OP_ADMIT_DOMAIN: u8 = 59;     // dst = ValId, arg0 = src ValId, imm = added_mask, type_id = target TypeId
 public const OP_STRIP_DOMAIN: u8 = 60;     // dst = ValId, arg0 = src ValId, imm = removed_mask, type_id = target TypeId
 public const OP_DOMAIN_ASSERT: u8 = 61;    // INST_ERASED: arg0 = pred bool ValId, imm = domain_bit (must prove 1..=1)
-public const OP_RANK_CAPTURE: u8 = 62;     // INST_ERASED: arg0 = rank ValId, arg1 = comp_idx (0..3), imm = floor ValId (0 => const 0)
+public const OP_RANK_CAPTURE: u8 = 62;     // INST_ERASED: arg0 = rank ValId, arg1 = comp_idx (0..3), imm = floor ValId (0 => const 0) | (upper ValId << 16; 0 => no upper bound)
 public const OP_RANK_CHECK: u8 = 63;       // INST_ERASED: arg0 = callee_decl, arg1 = first call_args idx (next rank vals), imm = (edge_id << 8) | arity
 public const OP_EMBED: u8 = 64;            // INST_ERASED: dst = ValId(TY_INT), arg0 = comp_int ValId
 public const OP_MATH_BINOP: u8 = 65;       // INST_ERASED: dst = ValId, arg0 = lhs, arg1 = rhs, imm = MATH_OP_*
@@ -1270,6 +1270,14 @@ public const IO_FS_CREATE_NEW: u64 = 16;     // Filesystem::create_new(path: @[u
 public const IO_FS_REMOVE: u64 = 17;         // Filesystem::remove(path: @[u8]) -> UnitResult
 public const IO_FS_RENAME: u64 = 18;         // Filesystem::rename(from: @[u8], to: @[u8]) -> UnitResult
 public const IO_FS_METADATA: u64 = 19;       // Filesystem::metadata(file: File) / metadata_path(path: @[u8]) -> MetadataResult
+
+public const IO_ERROR_WRITE: u64 = 20;       // ErrorConsole::write(slice: @[u8]) -> Unit
+public const IO_ERROR_WRITE_LINE: u64 = 21;  // ErrorConsole::write_line(slice: @[u8]) -> Unit
+
+public machine is_stream_write(kind: u64) -> bool {
+    kind == IO_CONSOLE_WRITE || kind == IO_CONSOLE_WRITE_LINE
+        || kind == IO_ERROR_WRITE || kind == IO_ERROR_WRITE_LINE
+}
 
 // --- Flat POD records ---
 

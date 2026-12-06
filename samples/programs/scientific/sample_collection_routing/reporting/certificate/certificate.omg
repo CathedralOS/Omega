@@ -25,7 +25,7 @@ terminates?
         true -> emit(event),
         false -> corrupt()
     }
-    machine emit(event: u64) terminates? {
+    machine emit(event: u64) requires event < 4 terminates? {
         number((event as i32 + |numeric_policy|::Saturating) + 1);
     }
     machine corrupt() terminates? {

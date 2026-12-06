@@ -135,6 +135,7 @@ pub(super) fn examine(
     crate::generic_storage::declared(&elaboration).map_err(fall_back_or_defect)?;
     crate::nominal_calls::validate(&elaboration).map_err(fall_back_or_defect)?;
     crate::static_reach::validate(&elaboration).map_err(fall_back_or_defect)?;
+    crate::effects::fx_control::validate(&elaboration).map_err(fall_back_or_defect)?;
     crate::owned_cleanup::materialize(&mut elaboration).map_err(fall_back_or_defect)?;
     let mut prepared = match crate::prepare_discharge(&mut elaboration, laws, identities, activity)
     {

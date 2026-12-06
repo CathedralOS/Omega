@@ -264,7 +264,7 @@ impl<'a> Analysis<'a> {
                         && !root.whole_restoration
                     {
                         return Err(Error::unsupported(
-                            "whole-referent restoration requires unqualified nonlinear owned storage without claims",
+                            "whole-referent restoration cannot yet replay this owned home's custody or qualification obligations",
                         ));
                     }
                 }

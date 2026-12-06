@@ -86,7 +86,8 @@ impl OperationKind {
             | Self::StorageAddress { .. }
             | Self::StorageAlignment { .. }
             | Self::FixedArrayLength { .. }
-            | Self::GlobalDescriptorTable { .. } => {}
+            | Self::GlobalDescriptorTable { .. }
+            | Self::FxState { .. } => {}
             Self::EstablishByteSequenceConcatenation { left, right, .. } => {
                 left.remap_length(map);
                 right.remap_length(map);

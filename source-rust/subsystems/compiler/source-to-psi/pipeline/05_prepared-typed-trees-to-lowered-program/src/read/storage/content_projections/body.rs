@@ -1,7 +1,5 @@
 //! Form the selected algebra constructor from the projection's single authored value.
 use super::{Definition, Header, Program};
-use crate::Unserved;
-use crate::read::refuse_at;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
 use semantic_vocabulary::{ContentAlgebraKind, ContentProjectionExpression, MachineId};
 use terminal_check_tables::Checked;
@@ -14,8 +12,20 @@ impl Program<'_> {
         header: Header,
         carrier: crate::body::ValueType,
     ) -> Checked<Definition> {
-        let missing = |what| refuse_at(id, Unserved::Declaration(what));
         let typed = self.typed;
+        let identity = |what: &'static str| crate::publication::identity(id, what);
+        let invalid = |rule: &'static str| {
+            crate::reject(
+                id,
+                crate::SourceOrigin::of(
+                    typed
+                        .symbols
+                        .symbol_provenance_source_span(symbol)
+                        .unwrap_or_default(),
+                ),
+                rule,
+            )
+        };
         let (machine, state) = self.declaration(id, symbol)?;
         let algebra = header.result;
         let kind = header.algebra.kind;
@@ -25,7 +35,7 @@ impl Program<'_> {
                 reference,
                 declaration,
             )
-            .map_err(|_| missing("content projection lost its exact constructor application"))
+            .map_err(|_| identity("content projection lost its exact constructor application"))
         };
         // Under termination-by-default, an ordinary acyclic content projection
         // carries unconditional termination (empty premises) with no witness.
@@ -42,7 +52,7 @@ impl Program<'_> {
             || has_premises(&termination.checked_summary)
             || termination.implementation_witness.is_some()
         {
-            return Err(missing(
+            return Err(invalid(
                 "content projection has termination premises or ranking witness that requires a separate judgment",
             ));
         }
@@ -70,19 +80,19 @@ impl Program<'_> {
                 && !crate::read::services::finite_reach(typed, id, machine.service_reach_row)?
                     .is_empty()
         {
-            return Err(missing(
+            return Err(invalid(
                 "content projection must publish one closed effect-free body",
             ));
         }
         let body = state.returned_expression(typed).ok_or_else(|| {
-            missing("content projection must return a closed algebra constructor")
+            invalid("content projection must return a closed algebra constructor")
         })?;
         let table = &typed.expression_table;
         if !table.expression_is_valid(body) {
-            return Err(missing("content projection lost its returned expression"));
+            return Err(identity("content projection lost its returned expression"));
         }
         let ExpressionNode::StructLiteral(literal) = table.expression(body) else {
-            return Err(missing(
+            return Err(invalid(
                 "content projection must construct its selected algebra",
             ));
         };
@@ -95,7 +105,7 @@ impl Program<'_> {
                 .data_constructor_definition(algebra, literal.type_symbol)
                 .is_none()
         {
-            return Err(missing(
+            return Err(invalid(
                 "content projection must construct exactly its selected algebra application",
             ));
         }
@@ -111,14 +121,14 @@ impl Program<'_> {
             });
             let value = matching
                 .next()
-                .ok_or_else(|| missing("content algebra missing a declared constructor field"))?;
+                .ok_or_else(|| identity("content algebra missing a declared constructor field"))?;
             if matching.next().is_some() {
-                return Err(missing("content algebra repeats a constructor field"));
+                return Err(identity("content algebra repeats a constructor field"));
             }
             Ok(value)
         };
         let Some([subject]) = typed.state_parameters(state).as_array() else {
-            return Err(missing("content projection lost its shared carrier"));
+            return Err(identity("content projection lost its shared carrier"));
         };
         let expression = match kind {
             ContentAlgebraKind::CountedQuantity if fields.len() == 1 => {
@@ -148,7 +158,7 @@ impl Program<'_> {
                 })
             }
             _ => {
-                return Err(missing(
+                return Err(invalid(
                     "content algebra constructor must supply every field once",
                 ));
             }

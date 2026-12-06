@@ -295,7 +295,13 @@ pub(super) fn execute_installed(
             "the host has not delegated exit of this isolated containing domain",
         ));
     }
-    let arrival = establish_host_entry(&program, &installation, request.provisions)?;
+    let arrival = establish_host_entry(
+        &program,
+        &installation,
+        request.provisions,
+        &request.guest_arguments,
+        request.containment.map(|containment| containment.account),
+    )?;
     let inputs = arrival.inputs();
     let mut instance = program
         .instantiate(terminal_interpreter::TerminalInstantiation {
@@ -309,6 +315,7 @@ pub(super) fn execute_installed(
             ..Default::default()
         })
         .map_err(TerminalRuntimeError::Artifact)?;
+    drop(arrival);
     let host = HostContext::new(
         request.standard_input,
         request.clock,

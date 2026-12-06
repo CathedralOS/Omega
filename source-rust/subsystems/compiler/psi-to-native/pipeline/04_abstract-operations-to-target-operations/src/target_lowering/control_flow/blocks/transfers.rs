@@ -509,6 +509,7 @@ pub(crate) fn validate_successors(
         | AbstractOperation::ExternalCompletion { .. }
         | AbstractOperation::EliminateEmpty { .. }
         | AbstractOperation::Crash { .. }
+        | AbstractOperation::PrivilegeExit { .. }
         | AbstractOperation::ReturnStructural { .. }
         | AbstractOperation::ReturnUnit { .. }
         | AbstractOperation::StructuralCase { .. } => Ok(()),

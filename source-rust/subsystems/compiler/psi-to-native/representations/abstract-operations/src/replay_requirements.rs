@@ -38,6 +38,8 @@ pub fn requires_graph_storage_replay<'a>(
                 | AbstractOperation::ReloadSegmentDescriptors { .. }
                 | AbstractOperation::ActivateTaskRegister { .. }
                 | AbstractOperation::GlobalDescriptorTable { .. }
+                | AbstractOperation::FxState { .. }
+                | AbstractOperation::PrivilegeExit { .. }
                 | AbstractOperation::EstablishByteSequenceConcatenation { .. }
                 | AbstractOperation::EstablishPrimitiveLocal { .. }
                 | crate::establish_record_or_case_pattern!(..)

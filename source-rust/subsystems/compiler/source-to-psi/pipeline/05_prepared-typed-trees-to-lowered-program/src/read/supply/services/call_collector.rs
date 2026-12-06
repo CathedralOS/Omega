@@ -5,7 +5,7 @@ use semantic_vocabulary::{ContractId, MachineId, ServiceReachId};
 use terminal_check_tables::Checked;
 
 use super::policies::union_services;
-use super::unavailable;
+use crate::publication::identity as foreign;
 
 use crate::body::{
     Body, CallTarget, Expression, ExpressionKind as E, RecordType, Signature, Statement,
@@ -165,7 +165,7 @@ impl<'a> CallCollector<'a> {
             {
                 binding.push(FormalSelection {
                     position: u32::try_from(position)
-                        .map_err(|_| unavailable(id, "invocation parameter coordinate overflow"))?,
+                        .map_err(|_| foreign(id, "invocation parameter coordinate overflow"))?,
                     path: Vec::new(),
                     borrows: 0,
                 });
@@ -190,7 +190,7 @@ impl<'a> CallCollector<'a> {
                     *collector
                         .parameters
                         .get_mut(*slot)
-                        .ok_or_else(|| unavailable(id, "binding names no body slot"))? = parameter;
+                        .ok_or_else(|| foreign(id, "binding names no body slot"))? = parameter;
                 }
                 _ => {}
             }
@@ -358,6 +358,27 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
         } => {
             union_services(&mut calls.services, &[*source_service]);
             collect_expression(operand, calls);
+        }
+        Statement::FxState { operand, .. } => {
+            collect_expression(operand, calls);
+        }
+        Statement::PrivilegeExit {
+            operands,
+            frame,
+            source_machine_control,
+            source_interrupt_control,
+            ..
+        } => {
+            union_services(
+                &mut calls.services,
+                &[*source_machine_control, *source_interrupt_control],
+            );
+            for operand in operands {
+                collect_expression(operand, calls);
+            }
+            if let Some((frame_expr, _)) = frame {
+                collect_expression(frame_expr, calls);
+            }
         }
         Statement::Observe { value, .. }
         | Statement::Bind { value, .. }

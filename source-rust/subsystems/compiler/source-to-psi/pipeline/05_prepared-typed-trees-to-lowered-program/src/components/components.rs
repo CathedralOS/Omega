@@ -151,10 +151,9 @@ fn call_graph(bodies: &IdTable<MachineId, Body>) -> Checked<(CallGraph<'_>, Comp
             .iter()
             .any(|site| index(site.callee) >= count)
         {
-            return Err(refuse(
+            return Err(crate::publication::identity(
                 machine,
-                Construct::Machine,
-                Unserved::Call("callee outside the module"),
+                "callee outside the module",
             ));
         }
         calls.offsets.push(calls.sites.len());
@@ -1077,8 +1076,19 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
                     expression(input, false, sites);
                 }
             }
-            Statement::GlobalDescriptorTable { operand, .. } => {
+            Statement::GlobalDescriptorTable { operand, .. }
+            | Statement::FxState { operand, .. } => {
                 expression(operand, false, sites);
+            }
+            Statement::PrivilegeExit {
+                operands, frame, ..
+            } => {
+                for operand in operands {
+                    expression(operand, false, sites);
+                }
+                if let Some((frame_expr, _)) = frame {
+                    expression(frame_expr, false, sites);
+                }
             }
             Statement::Store {
                 destination, value, ..

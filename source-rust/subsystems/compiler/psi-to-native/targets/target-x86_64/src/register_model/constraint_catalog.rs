@@ -263,6 +263,53 @@ pub fn x86_64_register_constraint_catalog(
         vec![allocatable(0, Access::Use, GPR64)],
     );
     global_descriptor_table.clobbers = sorted_units(view("r10").units.iter().copied());
+    let mut fx_state_save = instruction_row(
+        RegisterConstraintId(0),
+        crate::X86_64_FX_STATE_SAVE,
+        vec![allocatable(0, Access::Use, GPR64)],
+    );
+    fx_state_save.implicit_uses = sorted_units(view("mxcsr").units.iter().copied());
+    fx_state_save.clobbers = sorted_units(view("r10").units.iter().copied());
+    let mut fx_state_restore = instruction_row(
+        RegisterConstraintId(0),
+        crate::X86_64_FX_STATE_RESTORE,
+        vec![allocatable(0, Access::Use, GPR64)],
+    );
+    fx_state_restore.implicit_defs = sorted_units(view("mxcsr").units.iter().copied());
+    fx_state_restore.clobbers = sorted_units(
+        [
+            "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9",
+            "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+        ]
+        .into_iter()
+        .flat_map(|name| view(name).units.iter().copied()),
+    );
+    let mut privilege_interrupt_return = instruction_row(
+        RegisterConstraintId(0),
+        crate::X86_64_PRIVILEGE_INTERRUPT_RETURN,
+        (0..5)
+            .map(|position| allocatable(position, Access::Use, GPR64))
+            .collect(),
+    );
+    privilege_interrupt_return.implicit_uses = sorted_units(view("rsp").units.iter().copied());
+    privilege_interrupt_return.implicit_defs = sorted_units(
+        ["rflags", "rsp"]
+            .into_iter()
+            .flat_map(|name| view(name).units.iter().copied()),
+    );
+    let mut privilege_system_return = instruction_row(
+        RegisterConstraintId(0),
+        crate::X86_64_PRIVILEGE_SYSTEM_RETURN,
+        (0..2)
+            .map(|position| allocatable(position, Access::Use, GPR64))
+            .collect(),
+    );
+    privilege_system_return.implicit_defs = sorted_units(view("rflags").units.iter().copied());
+    privilege_system_return.clobbers = sorted_units(
+        ["rcx", "r10", "r11"]
+            .into_iter()
+            .flat_map(|name| view(name).units.iter().copied()),
+    );
     let mut task_register_activate = instruction_row(
         RegisterConstraintId(0),
         crate::X86_64_TASK_REGISTER_ACTIVATE,
@@ -422,6 +469,10 @@ pub fn x86_64_register_constraint_catalog(
         flags_snapshot,
         flags_restore,
         global_descriptor_table,
+        fx_state_save,
+        fx_state_restore,
+        privilege_interrupt_return,
+        privilege_system_return,
         task_register_activate,
         task_register_read,
         installed_interrupt_cpu_check,

@@ -56,6 +56,13 @@ impl Denotation {
                     ) && let Some(read) = self.data_payload_read(cur)?
                     {
                         read
+                    } else if matches!(cur, ScalarTerm::StructuralRead { .. })
+                        && let Some(indexed) = {
+                            let carrier = self.carrier(cur.scalar_type())?;
+                            self.indexed_structural_read(cur, carrier)?
+                        }
+                    {
+                        indexed
                     } else {
                         let key = match cur.integer_value() {
                             Some((ity, v)) => {
@@ -122,6 +129,92 @@ impl Denotation {
         Ok(self
             .boolean_goal_case(pl, pr, goal, &mut rem)?
             .map(|f| self.app(f, ev)))
+    }
+
+    /// Constructively converts `(Id Two a b -> Falsehood)` into `Id Two a (!b)`
+    /// by `case_two` on `a : Two`. This discharges the reverse direction of
+    /// decidable predicate negation (such as IEEE float comparison complements)
+    /// without any assumption or classical axiom.
+    pub(super) fn boolean_negation_to_complement(
+        &mut self,
+        prem: TermHandle,
+        goal: TermHandle,
+        ev: TermHandle,
+    ) -> Option<TermHandle> {
+        let Term::Pi { domain, codomain } = self.arena.get(prem) else {
+            return None;
+        };
+        if self.occurs_free(codomain, 0) {
+            return None;
+        }
+        let (fc, fl, fr) = self.identity_parts(codomain)?;
+        if !self.arena.structurally_equal(fc, self.two)
+            || !self.arena.structurally_equal(fl, self.two_zero)
+            || !self.arena.structurally_equal(fr, self.two_one)
+        {
+            return None;
+        }
+        let (dc, dl, dr) = self.identity_parts(domain)?;
+        let (gc, gl, gr) = self.identity_parts(goal)?;
+        if !self.arena.structurally_equal(dc, self.two)
+            || !self.arena.structurally_equal(gc, self.two)
+            || !self.arena.structurally_equal(dl, gl)
+        {
+            return None;
+        }
+        let negated_true = self.arena.structurally_equal(dr, self.two_one)
+            && self.arena.structurally_equal(gr, self.two_zero);
+        let negated_false = self.arena.structurally_equal(dr, self.two_zero)
+            && self.arena.structurally_equal(gr, self.two_one);
+        if !negated_true && !negated_false {
+            return None;
+        }
+        let (b, not_b) = (dr, gr);
+        let falsehood = codomain;
+        let v0 = self.var(0);
+        let v1 = self.var(1);
+        let m_hyp = self.id(self.two, v0, b);
+        let m_dom = self.pi(m_hyp, falsehood);
+        let m_cod = self.id(self.two, v1, not_b);
+        let m_body = self.pi(m_dom, m_cod);
+        let motive = self.lam(self.two, m_body);
+        let (zero_branch, one_branch) = if negated_true {
+            let z_hyp = self.id(self.two, self.two_zero, self.two_one);
+            let z_dom = self.pi(z_hyp, falsehood);
+            let z_body = self.refl(self.two, self.two_zero);
+            let o_hyp = self.id(self.two, self.two_one, self.two_one);
+            let o_dom = self.pi(o_hyp, falsehood);
+            let o_refl = self.refl(self.two, self.two_one);
+            let o_absurd = self.app(v0, o_refl);
+            let o_goal = self.id(self.two, self.two_one, self.two_zero);
+            let o_body = self.two_identity_discriminant(
+                self.two_zero,
+                self.two_one,
+                o_goal,
+                false,
+                o_absurd,
+            );
+            (self.lam(z_dom, z_body), self.lam(o_dom, o_body))
+        } else {
+            let z_hyp = self.id(self.two, self.two_zero, self.two_zero);
+            let z_dom = self.pi(z_hyp, falsehood);
+            let z_refl = self.refl(self.two, self.two_zero);
+            let z_absurd = self.app(v0, z_refl);
+            let z_goal = self.id(self.two, self.two_zero, self.two_one);
+            let z_body = self.two_identity_discriminant(
+                self.two_zero,
+                self.two_one,
+                z_goal,
+                false,
+                z_absurd,
+            );
+            let o_hyp = self.id(self.two, self.two_one, self.two_zero);
+            let o_dom = self.pi(o_hyp, falsehood);
+            let o_body = self.refl(self.two, self.two_one);
+            (self.lam(z_dom, z_body), self.lam(o_dom, o_body))
+        };
+        let elim = self.case_two(motive, zero_branch, one_branch, dl);
+        Some(self.app(elim, ev))
     }
 
     pub(super) fn boolean_goal_case(
@@ -265,7 +358,7 @@ impl Denotation {
         let Some(d) = self
             .declarations
             .get(head as usize)
-            .filter(|d| d.is_assumption())
+            .filter(|d| d.is_assumption() || self.is_integer_compare_bool(head))
         else {
             return false;
         };
@@ -370,8 +463,9 @@ impl Denotation {
                     return if self
                         .declarations
                         .get(declaration as usize)
-                        .is_some_and(Declaration::is_assumption)
-                    {
+                        .is_some_and(|d| {
+                            d.is_assumption() || self.is_integer_compare_bool(declaration)
+                        }) {
                         BooleanHead::Neutral
                     } else {
                         BooleanHead::Unsupported

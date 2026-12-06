@@ -1556,9 +1556,7 @@ pub(crate) fn append_resolved_storage_contents(
     extra_clauses: &[(PlaceId, Vec<Segment>, StructuralTypeId, Proposition)],
 ) -> Checked<()> {
     let id: MachineId = machine.id;
-    let internal = |detail: &'static str| {
-        crate::refuse(id, Construct::Machine, crate::Unserved::Machine(detail))
-    };
+    let internal = |detail: &'static str| super::declaration::foreign_identity(id, detail);
     let types = &module.types.structural_types;
     let subject = terminal_check_tables::program::self_place()
         .ok_or_else(|| internal("default clause subject identity"))?;

@@ -840,16 +840,47 @@ impl<'t> Program<'t> {
         definition: &MathematicalDefinition,
         body: MathematicalBody,
     ) -> Checked<MathematicalPredicateBody> {
-        if let MathematicalBody::DependentArrow { binders, body } = body {
-            return self.dependent_arrow_body(id, scope, binders, body);
-        }
-        let MathematicalBody::Definition(expression) = body else {
-            return Err(refuse_at(
+        let sort = self.predicate_result(definition).ok_or_else(|| {
+            refuse_at(
+                id,
+                Unserved::Contract("mathematical body without a predicate result"),
+            )
+        })?;
+        match body {
+            MathematicalBody::Definition(expression) => {
+                self.predicate_expression(id, scope, expression, sort)
+            }
+            MathematicalBody::DependentArrow { binders, body } => {
+                // The scalar arrow reader forms a family of identities between
+                // witnesses. Its codomain keeps identity's proof-relevant sort.
+                let formed = self.dependent_arrow_body(id, scope, binders, body)?;
+                self.check_predicate_sort(id, body, FixedCoreDeclaration::Type, sort)?;
+                Ok(formed)
+            }
+            MathematicalBody::Assumption => Err(refuse_at(
                 id,
                 Unserved::Contract("uninterpreted mathematical premise theory"),
-            ));
+            )),
+        }
+    }
+
+    pub(in crate::read) fn predicate_expression(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
+        expected: FixedCoreDeclaration,
+    ) -> Checked<MathematicalPredicateBody> {
+        let table = &self.typed.expression_table;
+        let callee = match table.expression(expression) {
+            ExpressionNode::Call(call) => Some(call.target_symbol),
+            ExpressionNode::Name(name) if name.static_application.is_valid() => Some(name.symbol),
+            _ => None,
         };
-        if self.predicate_result(definition) != Some(FixedCoreDeclaration::Type) {
+        if let Some(actual) = callee.and_then(|symbol| self.application_result_sort(symbol)) {
+            self.check_predicate_sort(id, expression, actual, expected)?;
+        }
+        if expected == FixedCoreDeclaration::Strict {
             return self
                 .clause(id, scope, expression)
                 .map(MathematicalPredicateBody::Proposition);
@@ -950,6 +981,35 @@ impl<'t> Program<'t> {
                 Ok(MathematicalPredicateBody::TypeParameter(*slot))
             }
         }
+    }
+
+    /// Contracts may state either sort as a proposition. Read the result of
+    /// an application from its declaration before expansion erases that sort.
+    fn application_result_sort(&self, callee: SymbolHandle) -> Option<FixedCoreDeclaration> {
+        match self.typed.symbols.fixed_core_declaration_for_symbol(callee) {
+            Some(FixedCoreDeclaration::Identity | FixedCoreDeclaration::Box) => {
+                Some(FixedCoreDeclaration::Type)
+            }
+            Some(FixedCoreDeclaration::Squash) => Some(FixedCoreDeclaration::Strict),
+            _ => self.mathematical_definition_sort(callee),
+        }
+    }
+
+    pub(in crate::read) fn check_predicate_sort(
+        &self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        actual: FixedCoreDeclaration,
+        expected: FixedCoreDeclaration,
+    ) -> Checked<()> {
+        if actual == expected {
+            return Ok(());
+        }
+        Err(crate::reject(
+            id,
+            crate::SourceOrigin::of(self.typed.expression_table.source_span(expression)),
+            format!("mathematical expression has sort {actual:?}, expected {expected:?}"),
+        ))
     }
 
     pub(in crate::read) fn mathematical_definition_sort(
@@ -1301,13 +1361,12 @@ impl<'t> Program<'t> {
         Ok(binders)
     }
 
-    pub(crate) fn predicate_result(
+    fn definition_level_binders(
         &self,
         definition: &MathematicalDefinition,
-    ) -> Option<FixedCoreDeclaration> {
+    ) -> impl Iterator<Item = SymbolHandle> {
         use crate::source_state::data::TypeParameterKind;
-        let level_binders: Vec<SymbolHandle> = self
-            .typed
+        self.typed
             .data_type_parameters
             .span_or_empty(definition.binders)
             .iter()
@@ -1320,8 +1379,28 @@ impl<'t> Program<'t> {
                 }
                 _ => None,
             })
-            .collect();
-        mathematical_sort_with_levels(self.typed, definition.result, &level_binders)
+    }
+
+    /// Only a closed level-zero sort can be checked as a scalar predicate.
+    /// Check a universe-polymorphic definition in the kernel under its own
+    /// level binders, including when its result is written at a fixed level.
+    pub(crate) fn kernel_mathematical_definition(
+        &self,
+        definition: &MathematicalDefinition,
+    ) -> bool {
+        self.definition_level_binders(definition).next().is_some()
+            || mathematical_sort_with_levels(self.typed, definition.result, &[]).is_none()
+            || self.kernel_term_proposition(definition)
+    }
+
+    pub(crate) fn predicate_result(
+        &self,
+        definition: &MathematicalDefinition,
+    ) -> Option<FixedCoreDeclaration> {
+        let levels = self
+            .definition_level_binders(definition)
+            .collect::<Vec<_>>();
+        mathematical_sort_with_levels(self.typed, definition.result, &levels)
     }
 }
 

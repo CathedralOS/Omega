@@ -433,7 +433,8 @@ pub(crate) fn lower(
             | AbstractOperation::InvokeNoNormal { .. }
             | AbstractOperation::ExternalCompletion { .. }
             | AbstractOperation::EliminateEmpty { .. }
-            | AbstractOperation::Crash { .. } => Vec::new(),
+            | AbstractOperation::Crash { .. }
+            | AbstractOperation::PrivilegeExit { .. } => Vec::new(),
             abstract_operations::return_or_return_unit_pattern!(cleanup_actions, ..)
                 if cleanup_actions.iter().all(|action| {
                     matches!(
