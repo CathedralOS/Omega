@@ -245,3 +245,201 @@ fn a_closed_arithmetic_disequality_has_a_kernel_checked_contradiction() {
         }
     }
 }
+
+fn judge_closure(source: &str) -> Result<RouteVerdict, Refusal> {
+    let typed = crate::tests::boundary_calls::try_typed(source).expect("source types cleanly");
+    let entry = crate::tests::boundary_calls::entry(&typed);
+    match crate::lowering::elaborate_closure(&typed, entry) {
+        Ok(elaboration) => Ok(judge(Ok(elaboration)).expect("valid lowered program")),
+        Err(refusal) => Err(refusal),
+    }
+}
+
+/// A separate `if` row guard on a sum case arm in `transition` establishes its
+/// predicate for the arm body and requires a fallback for values where the
+/// guard is false.
+#[test]
+fn sum_case_arm_separate_guards_prove_body_facts_and_require_fallback() {
+    let valid = "
+        data Maybe [copy] {
+            case Some(value: u32);
+            case None;
+        }
+        machine entry(x: Maybe) -> u32 {
+            transition x {
+                Maybe::Some { value } if value > 0u32 -> 10u32 / value,
+                _ -> 0u32,
+            }
+        }
+    ";
+    let verdict = judge_closure(valid).expect("guarded case arm elaborates");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    // Positive with both field-value test AND separate row guard.
+    let valid_combined = "
+        data PairCase [copy] {
+            case Pair(tag: u32, denom: u32);
+            case Empty;
+        }
+        machine entry(x: PairCase) -> u32 {
+            transition x {
+                PairCase::Pair { tag: 1u32, denom } if denom > 0u32 -> 10u32 / denom,
+                _ -> 0u32,
+            }
+        }
+    ";
+    let verdict = judge_closure(valid_combined).expect("field test + row guard elaborates");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    // Negative twin 1: guard does not rule out zero denominator.
+    let weak_guard = "
+        data Maybe [copy] {
+            case Some(value: u32);
+            case None;
+        }
+        machine entry(x: Maybe) -> u32 {
+            transition x {
+                Maybe::Some { value } if value < 10u32 -> 10u32 / value,
+                _ -> 0u32,
+            }
+        }
+    ";
+    match judge_closure(weak_guard).expect("weak guard elaborates") {
+        RouteVerdict::Rejected { unproved, .. } => assert!(
+            unproved
+                .iter()
+                .any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. })),
+            "{unproved:?}"
+        ),
+        other => panic!("weak case-arm guard must fail OperationSafety: {other:?}"),
+    }
+
+    // Negative twin 2: guarded case arm with no fallback for the false branch.
+    let missing_fallback = "
+        data Maybe [copy] {
+            case Some(value: u32);
+            case None;
+        }
+        machine entry(x: Maybe) -> u32 {
+            transition x {
+                Maybe::Some { value } if value > 0u32 -> 10u32 / value,
+                Maybe::None -> 0u32,
+            }
+        }
+    ";
+    let err = crate::tests::boundary_calls::try_typed(missing_fallback)
+        .expect_err("guarded case arm without fallback must reject");
+    assert!(err.message.contains("not exhaustive"), "{err:?}");
+}
+
+/// `crash Trap;` inside a sum case arm lowers to `Terminator::Crash` with a
+/// `CrashCoverage` obligation: accepted when covered by `crashes? Trap` or a
+/// matching conditional route, and rejected when uncovered.
+#[test]
+fn sum_case_arm_crashes_enforce_crash_coverage_contracts() {
+    let valid_unconditional = "
+        data Maybe [copy] {
+            case Some(value: u32);
+            case None;
+        }
+        machine entry(x: Maybe) -> u32 crashes? Trap {
+            transition x {
+                Maybe::Some { value } -> value,
+                Maybe::None -> { crash Trap; },
+            }
+        }
+    ";
+    let verdict = judge_closure(valid_unconditional).expect("covered case-arm crash elaborates");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let missing_route = "
+        data Maybe [copy] {
+            case Some(value: u32);
+            case None;
+        }
+        machine entry(x: Maybe) -> u32 {
+            transition x {
+                Maybe::Some { value } -> value,
+                Maybe::None -> { crash Trap; },
+            }
+        }
+    ";
+    match judge_closure(missing_route).expect("uncovered case-arm crash elaborates") {
+        RouteVerdict::Rejected { unproved, .. } => assert!(
+            unproved
+                .iter()
+                .any(|row| matches!(row.kind, ObligationKind::CrashCoverage { .. })),
+            "{unproved:?}"
+        ),
+        other => panic!("uncovered case-arm crash must fail CrashCoverage: {other:?}"),
+    }
+
+    let valid_conditional = "
+        data Maybe [copy] {
+            case Some(value: u32);
+            case None;
+        }
+        machine entry(x: Maybe, fail: bool) -> u32 crashes? Trap fail == true {
+            transition x {
+                Maybe::Some { value } if fail -> { crash Trap; },
+                Maybe::Some { value } -> value,
+                Maybe::None -> 0u32,
+            }
+        }
+    ";
+    let verdict =
+        judge_closure(valid_conditional).expect("conditionally covered case-arm crash elaborates");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let wrong_conditional = "
+        data Maybe [copy] {
+            case Some(value: u32);
+            case None;
+        }
+        machine entry(x: Maybe, fail: bool) -> u32 crashes? Trap fail == false {
+            transition x {
+                Maybe::Some { value } if fail -> { crash Trap; },
+                Maybe::Some { value } -> value,
+                Maybe::None -> 0u32,
+            }
+        }
+    ";
+    match judge_closure(wrong_conditional).expect("mismatched conditional crash elaborates") {
+        RouteVerdict::Rejected { unproved, .. } => assert!(
+            unproved
+                .iter()
+                .any(|row| matches!(row.kind, ObligationKind::CrashCoverage { .. })),
+            "{unproved:?}"
+        ),
+        other => panic!("mismatched conditional case-arm crash must fail CrashCoverage: {other:?}"),
+    }
+}
+
+/// Uninitialized domain-qualified scalar locals (`let x: u32 in D;`) construct
+/// zero and prove `D`'s predicate on `0`: accepted for `self >= 0`, rejected
+/// for `self > 0`.
+#[test]
+fn domain_qualified_zero_locals_check_zero_membership() {
+    let valid = "
+        domain u32::NonNegative requires self >= 0u32;
+        machine entry() -> u32 in NonNegative {
+            let x: u32 in NonNegative;
+            x
+        }
+    ";
+    let verdict = judge_closure(valid).expect("NonNegative zero local elaborates");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let invalid = "
+        domain u32::Positive requires self > 0u32;
+        machine entry() -> u32 in Positive {
+            let x: u32 in Positive;
+            x
+        }
+    ";
+    let verdict = judge_closure(invalid).expect("Positive zero local elaborates");
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { .. }),
+        "zero must not satisfy Positive: {verdict:?}"
+    );
+}

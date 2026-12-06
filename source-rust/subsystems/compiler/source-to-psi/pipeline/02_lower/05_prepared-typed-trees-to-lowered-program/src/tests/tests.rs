@@ -4269,10 +4269,12 @@ fn a_data_payload_is_copied_out_by_its_case_and_field() {
 }
 
 #[test]
-fn each_sum_construct_outside_the_slice_is_refused_by_name_in_lowering() {
+fn sum_case_arms_lower_crashes_and_payload_field_reads() {
     let scalar = ValueType::Scalar(u32_type(), Qualification::NONE);
-    // A crash inside a case arm: its site guard could not state the case.
-    let crash = try_lower_sums(
+    // A crash inside a case arm lowers to `Terminator::Crash` with a
+    // `CrashCoverage` obligation so stage 06 checks it against the machine's
+    // `crashes?` contract under the selected case.
+    let lowered = try_lower_sums(
         Body {
             assembly_target_requirement: Default::default(),
             slots: vec![shape()],
@@ -4289,9 +4291,31 @@ fn each_sum_construct_outside_the_slice_is_refused_by_name_in_lowering() {
         },
         weighs(),
     )
-    .unwrap_err();
-    assert_eq!(crash.reason, RefusalReason::Unsupported);
-    assert_eq!(crash.detail, "transition crash in a case arm");
+    .expect("crash in a case arm lowers with its CrashCoverage obligation");
+    let crash_block = lowered
+        .machine
+        .blocks
+        .iter()
+        .find(|block| {
+            matches!(
+                block.terminator,
+                Terminator::Crash {
+                    cause: CrashCause::Trap,
+                    ..
+                }
+            )
+        })
+        .expect("case arm emits a Crash terminator");
+    assert!(
+        lowered.tables.obligations.iter().any(|(_, row)| matches!(
+            row.kind,
+            ObligationKind::CrashCoverage {
+                site: CrashSite::Block(site),
+                cause: CrashCause::Trap,
+            } if site == crash_block.id
+        )),
+        "case arm crash must mint a CrashCoverage obligation"
+    );
     // A field read through a data payload is lowered: the `Case` step is a
     // segment of the read's path, and the checker's payload judgment decides
     // whether that case is established where the read stands.
