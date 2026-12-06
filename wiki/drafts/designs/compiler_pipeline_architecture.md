@@ -277,6 +277,17 @@ retrofitting them after porting:
    minor page faults (`ru_minflt`). Regressions such as $O(N^2)$
    monomorphization fanout or hidden allocations surface on the exact PR that
    introduces them.
+7. **Preserve per-machine streaming (do not regress to whole-program body
+   retention):** Today `source/` allocates **zero** whole-program body AST —
+   `index.omg` keeps only declarations, signatures, and body byte spans in
+   `ProgramArena`, while `driver.omg` processes one machine body at a time
+   through a reused `TokenStream` and `FlatIR`. Because Omega requires explicit
+   machine signatures, preserve that L2-resident (~100 KB) working set: keep
+   `ProgramArena` whole-program for headers/symbols/signatures, and run body
+   `parse -> resolve -> type -> prepare -> lower` inside a reset-and-reused
+   per-machine `ScratchArena` (`BodyAst` + additive tables), retaining a body's
+   `Ast` across machines only when cross-body comptime evaluation or generic
+   specialization demands it.
 
 ---
 
@@ -337,3 +348,41 @@ architecture rather than evolving as separate designs:
    `x-to-x` optimization sub-stages), benchmark against `source-rust/`, and
    backport measured wins that pay back into `source-rust/` (escalating any
    large Rust-side structural rewrite for owner sign-off first).
+
+---
+
+## 8. Code-Mapped Baseline (`source/subsystems/compiler/`, ~100.2k LOC)
+
+Audit of the existing Omega-written compiler shows most of the flat data-layout
+foundation is already built (`lexer.omg` 1.9k, `program.omg` 4.4k,
+`arena_slab.omg` 0.9k, `flat_ir.omg` 2.2k, `psi_opt.omg` 1.6k, `regalloc.omg`
+1.9k, plus container emitters and verifiers). The migration work concentrates on
+splitting **four monolith files** and closing **four concrete code gaps**:
+
+### Monolith Split Targets
+
+| Existing file | LOC | Target stage packages |
+| --- | ---: | --- |
+| `source-to-psi/lower.omg` | 18,895 | Split fused body parse / lookup / typing / lowering into `00_ingest/01..02`, `01_analyze/00..01`, and `02_lower/00` over per-machine `BodyAst` + additive tables |
+| `source-to-psi/check.omg` | 16,636 | `03_check/00_lowered-psi-to-checked-psi` (alongside `bounded_proof.omg`, `private_progress.omg`, `math-kernel/`) |
+| `source-to-psi/index.omg` | 10,614 | `00_ingest/01_token-stream-to-parsed-program` (headers) + `00_ingest/02_parsed-program-to-resolved-program` |
+| `psi-to-native/emit.omg` (+ `emit_arm64.omg`) | 6,798 (+ 2,902) | Separate `01_select/00`, `02_allocate/00` (with `regalloc.omg`), and `03_emit/00` (with `elf64`/`macho64`/`pe64`/`obj_verify`) |
+
+### Concrete Code Gaps to Close First
+
+1. **Narrow `ProgramArena` handles (`u64` -> `u32`) and lift fixed stack caps:**
+   `program.omg` currently stores `u64` handles and `source-to-psi/driver/driver.omg`
+   loops `did < 512`. Finish migrating callers onto `arena_slab.omg` growable
+   views (`ProgramView`, `TokenStreamView`, `OutputView`, `ImageView`) with
+   `u32` handles.
+2. **Unify `check_body` and `optimize_body`:** `source-to-psi/driver/driver.omg`
+   currently splits checking (`check_body`) and optimization (`optimize_body`)
+   into two separate entry points. Unify them into one
+   `lower -> check -> [optional psi_opt + self-check] -> publish` flow.
+3. **Unify ARM64 and x86-64 register allocation:** `psi-to-native/driver/driver.omg`
+   passes `plan: @mutable RegAllocPlan` for x86-64 targets (`1`, `4`, `6`) but
+   bypasses it for ARM64 (`2`, `3`, `5`). Route both architectures through the
+   same `01_select` -> `02_allocate` (`regalloc.omg`) -> `03_emit` seam.
+4. **Wire `--stats` into `driver.omg` before splitting files:** Record per-stage
+   time, MB/s, allocated/peak bytes, decl/inst/spec counts, and minor page
+   faults on every migration PR.
