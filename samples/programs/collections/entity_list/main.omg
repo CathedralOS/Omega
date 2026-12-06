@@ -42,7 +42,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine damage_loop(main: @mutable Main) terminates? blocks? {
         transition main.i < 4 { true -> blocks? damage_one(main), _ -> blocks? sum_start(main) }
     }
-    machine damage_one(main: @mutable Main) terminates? blocks? {
+    machine damage_one(main: @mutable Main) requires main.i < 4 terminates? blocks? {
         main.scratch = main.monsters[main.i].hp; // direct indexed read into a scalar
         main.scratch = main.scratch - 10;        // arithmetic on the scalar field
         main.monsters[main.i].hp = main.scratch; // direct indexed write-back
@@ -58,7 +58,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine sum_loop(main: @mutable Main) terminates? blocks? {
         transition main.i < 4 { true -> blocks? sum_one(main), _ -> blocks? done(main) }
     }
-    machine sum_one(main: @mutable Main) terminates? blocks? {
+    machine sum_one(main: @mutable Main) requires main.i < 4 terminates? blocks? {
         main.scratch = main.monsters[main.i].hp;
         main.total = main.total + main.scratch;
         main.i = main.i + 1;
