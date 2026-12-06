@@ -73,7 +73,9 @@ machine view_window(body: @|ir|::FlatIR, value: u64, first: u64, before: u64) ->
         transition {
             op.op == |ir|::OP_MAKE_SLICE && backing.backing > 0 && op.imm == backing.end -> backing,
             op.op == |ir|::OP_MAKE_SUBSLICE -> subview(body, first, i, op, backing),
-            op.op == |ir|::OP_READ -> stored_view(body, op.arg0, first, i),
+            op.op == |ir|::OP_READ && op.arg0 > 0 && op.arg0 < |ir|::MAX_PLACES
+                && body.places[op.arg0].kind == |ir|::PLACE_LOCAL && body.places[op.arg0].type_id == |ir|::TY_SLICE
+                -> stored_view(body, op.arg0, first, i),
             op.op == |ir|::OP_ADMIT_DOMAIN || op.op == |ir|::OP_STRIP_DOMAIN -> view_window(body, op.arg0, first, i),
             _ -> Window { .. }
         }

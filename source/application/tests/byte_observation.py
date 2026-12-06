@@ -117,6 +117,27 @@ def check_rejected(compilers, directory, entry, label):
             raise AssertionError(f"{label} ({compiler}): unexpectedly accepted")
 
 
+def check_literal_proofs(compiler, directory, cases):
+    for name, setup, argument, predicate, truth in cases:
+        for required in (True, False):
+            condition = "result" if required else "!result"
+            (directory / "main.omg").write_text(
+                "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
+                f"machine proof() -> bool ensures {condition} {{ {setup} |bytes|::{predicate}({argument}) }}\n"
+                "machine main() { let ignored: bool = proof(); }\n"
+            )
+            result = subprocess.run(
+                [str(compiler), "--check", "--target", "linux_x86_64", "main.omg"],
+                cwd=directory, capture_output=True, text=True, timeout=120,
+            )
+            output = result.stdout + result.stderr
+            accepted = required == truth
+            if result.returncode != int(not accepted) or (
+                not accepted and "cannot prove ensures" not in output and "postcondition not proved" not in output
+            ):
+                raise AssertionError(f"{name}, ensures {condition} ({compiler}): exit {result.returncode}\n{output}")
+
+
 def write_build(directory, target_entry_target):
     (directory / "build.omg").write_text(
         "use main.omg as app;\n\n"
@@ -261,6 +282,25 @@ def main():
         write_build(root, native_tgt)
         for compiler in compilers:
             run_native(compiler, root, native_tgt, expected_exit=0)
+
+    # A predicate with constant input proves its computed Boolean independently of a branch.
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        literals = [
+            ("ascii in a packed literal", "", '"sixteen-ascii-bytes"', "ascii_only", True),
+            ("bad continuation", "", r'"a\xff"', "valid_utf8", False),
+            ("embedded NUL", "", r'"a\0b"', "no_nul", False),
+            ("empty literal", "", '""', "non_empty", False),
+        ]
+        for compiler in compilers:
+            check_literal_proofs(compiler, root, literals)
+        array = r'let data: [u8; 5] = "A\xE2\x82\xAC!";'
+        check_literal_proofs(omega, root, [
+            ("complete UTF-8 scalar", array, "@data[1..4]", "valid_utf8", True),
+            ("slice through a scalar", array, "@data[1..3]", "valid_utf8", False),
+            ("empty window", array, "@data[3..3]", "non_empty", False),
+            ("overwritten byte", 'mutable data: [u8; 1] = "A"; data[0] = 255;', "@data[..]", "ascii_only", False),
+        ])
 
     # 3. Compile-time rejections: unknown member, unknown alias, unrelated module, wrong arg type.
     with scratch_dir() as tmp:
