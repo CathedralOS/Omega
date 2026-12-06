@@ -1572,3 +1572,150 @@ fn a_contract_tests_a_named_constants_membership() {
         "{other_carrier:?}"
     );
 }
+
+/// A domain declared on an arithmetic-policy-qualified carrier (such as
+/// `u32 in Wrapping`) admits values carrying that policy and rejects values
+/// that omit the policy, carry a different policy, or strip the policy while
+/// retaining the domain.
+#[test]
+fn a_domain_on_an_arithmetic_policy_carrier_requires_that_policy() {
+    let positive = "
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data WrapU32 = u32 in |numeric_policy|::Wrapping;
+domain WrapU32::Marked;
+
+machine consume(value: WrapU32 in Marked) -> u32 {
+    value as -Marked - |numeric_policy|::Wrapping
+}
+
+machine entry() -> u32 {
+    let wrapped: WrapU32 = 7u32 as + |numeric_policy|::Wrapping;
+    let marked: WrapU32 in Marked = wrapped as = |numeric_policy|::Wrapping +Marked;
+    consume(marked)
+}
+";
+    let typed = boundary_calls::typed(positive);
+    let entry = boundary_calls::entry(&typed);
+    let prepared = crate::prepare_fixture(typed);
+    let compilation = crate::lowering::prepare_compilation(
+        &prepared,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[entry],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("a domain on a Wrapping-qualified carrier must lower");
+    let verdict = crate::tests::entryless::whole_subject_result(crate::judge_compilation(
+        compilation.program,
+    ))
+    .unwrap();
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("a domain on a Wrapping-qualified carrier must be accepted: {verdict:?}");
+    };
+    let bytes = terminal_codec::encode_module(&accepted.elaboration.module).unwrap();
+    let received = terminal_codec::decode_module(&bytes).unwrap();
+    terminal_codec::sealing::prepare_received_execution(&received).unwrap();
+
+    let reject_message = |source: &str| match boundary_calls::try_typed(source) {
+        Err(diagnostic) => diagnostic.message,
+        Ok(typed) => {
+            let entry = boundary_calls::entry(&typed);
+            let prepared = crate::prepare_fixture(typed);
+            match crate::lowering::prepare_compilation(
+                &prepared,
+                crate::lowering::Compilation {
+                    calling: None,
+                    providers: None,
+                    declaration_metadata: &[],
+                    entries: &[entry],
+                    subjects: &[],
+                    purpose: source_provenance::DependencyScope::Product,
+                    selected: &[],
+                    bindings: &[],
+                    supplies: &[],
+                },
+                terminal_codec::TerminalPublication::Invocation,
+            ) {
+                Err(diagnostics) => diagnostics
+                    .into_iter()
+                    .map(|diagnostic| diagnostic.message)
+                    .collect::<Vec<_>>()
+                    .join("; "),
+                Ok(compilation) => {
+                    let verdict = crate::tests::entryless::whole_subject_result(
+                        crate::judge_compilation(compilation.program),
+                    )
+                    .unwrap();
+                    match verdict {
+                        RouteVerdict::Rejected { violations, .. } if !violations.is_empty() => {
+                            violations
+                                .into_iter()
+                                .map(|violation| violation.statement)
+                                .collect::<Vec<_>>()
+                                .join("; ")
+                        }
+                        other => panic!("expected policy refusal, got {other:?}"),
+                    }
+                }
+            }
+        }
+    };
+
+    let missing_policy = "
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data WrapU32 = u32 in |numeric_policy|::Wrapping;
+domain WrapU32::Marked;
+
+machine entry() -> u32 in Marked {
+    7u32 as +Marked
+}
+";
+    let missing_err = reject_message(missing_policy);
+    assert!(
+        missing_err.contains("requires the `Wrapping` arithmetic policy")
+            || missing_err.contains("requires membership in `Wrapping`"),
+        "{missing_err}"
+    );
+
+    let wrong_policy = "
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data WrapU32 = u32 in |numeric_policy|::Wrapping;
+domain WrapU32::Marked;
+
+machine entry() -> u32 in |numeric_policy|::Saturating & Marked {
+    (7u32 as + |numeric_policy|::Saturating) as = |numeric_policy|::Saturating +Marked
+}
+";
+    let wrong_err = reject_message(wrong_policy);
+    assert!(
+        wrong_err.contains("requires the `Wrapping` arithmetic policy")
+            || wrong_err.contains("requires membership in `Wrapping`"),
+        "{wrong_err}"
+    );
+
+    let stripped_policy = "
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data WrapU32 = u32 in |numeric_policy|::Wrapping;
+domain WrapU32::Marked;
+
+machine entry() -> u32 in Marked {
+    let marked: WrapU32 in Marked =
+        (7u32 as + |numeric_policy|::Wrapping) as = |numeric_policy|::Wrapping +Marked;
+    marked as - |numeric_policy|::Wrapping =Marked
+}
+";
+    let stripped_err = reject_message(stripped_policy);
+    assert!(
+        stripped_err.contains("requires the `Wrapping` arithmetic policy")
+            || stripped_err.contains("requires membership in `Wrapping`"),
+        "{stripped_err}"
+    );
+}
