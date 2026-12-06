@@ -295,24 +295,26 @@ public machine main() crashes? Trap {{
 #[test]
 fn an_inline_record_returning_an_enum_keeps_the_lenders_access_rules() {
     let declarations = DECLARATIONS
-        .replace("data Ticket {", "public data Ticket {")
         .replace("WRITERS", "[]")
-        .replace("count: u32;", "side: Ticket;");
-    for (field, allowed) in [("side", true), ("ticket", false)] {
+        .replace("amount: u32;", "state: State;")
+        .replace("field(Ticket::amount)", "field(Ticket::state)")
+        .replace("count: u32;", "side: State;");
+    for (field, allowed) in [("side", true), ("ticket.state", false)] {
         let source = format!(
             r#"{declarations}
+public data State {{ amount: u32; }}
 public data Outcome [copy] {{ case More; case End; }}
-public boundary trait Clock {{ machine tick(cell: @mutable Ticket) -> Outcome reaches none; }}
+public boundary trait Clock {{ machine tick(cell: @mutable State) -> Outcome reaches none; }}
 public ClockProvider satisfies Clock {{
-    machine tick(cell: @mutable Ticket) -> Outcome {{
+    machine tick(cell: @mutable State) -> Outcome {{
         cell.amount = cell.amount +% 1u32;
         Outcome::More
     }}
 }}
 machine advance(row: @mutable Stub) -> Outcome {{ Clock::tick(@mutable row.{field}) }}
 public machine main() crashes? Trap {{
-    let ticket: Ticket in Stamped = stamp(Ticket {{ amount: 8u32 }});
-    mutable row: Stub = Stub {{ ticket: move ticket, side: Ticket {{ amount: 0u32 }} }};
+    let ticket: Ticket in Stamped = stamp(Ticket {{ state: State {{ amount: 8u32 }} }});
+    mutable row: Stub = Stub {{ ticket: move ticket, side: State {{ amount: 0u32 }} }};
     let outcome: Outcome = advance(@mutable row);
     transition outcome {{ Outcome::More -> check(row.side.amount), Outcome::End -> fail() }}
     machine check(count: u32) crashes? Trap {{ transition count == 1u32 {{ true -> done(), false -> fail() }} }}
