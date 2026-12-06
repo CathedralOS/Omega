@@ -797,20 +797,29 @@ impl SourceTypingCheckpoint {
                 pending_bodies.with_prepared_allocations(typing.prepare_allocations()?)?;
             let symbols = &pending_bodies.trees().symbols;
             let mut provider_conformances = Vec::new();
+            let mut extra_files = Vec::new();
             for symbol in selected_providers {
-                if let Some(span) = symbols.symbol_source_span(symbol)
-                    && let Some(file) = symbols.source_file(span)
-                {
-                    let entry = (file.path.clone(), span.span);
-                    if !provider_conformances.contains(&entry) {
-                        provider_conformances.push(entry);
+                if symbols.get(symbol).kind == symbols::SymbolKind::Conformance {
+                    if let Some(span) = symbols.symbol_source_span(symbol)
+                        && let Some(file) = symbols.source_file(span)
+                    {
+                        let entry = (file.path.clone(), span.span);
+                        if !provider_conformances.contains(&entry) {
+                            provider_conformances.push(entry);
+                        }
                     }
+                } else if let Some(span) = symbols
+                    .symbol_provenance_source_span(symbol)
+                    .or_else(|| symbols.symbol_source_span(symbol))
+                    && !extra_files.contains(&span.source_id)
+                {
+                    extra_files.push(span.source_id);
                 }
             }
-            if !provider_conformances.is_empty() {
+            if !provider_conformances.is_empty() || !extra_files.is_empty() {
                 let request = BodyDemandRequest::ProductDemand {
                     subject_files: Vec::new(),
-                    extra_files: Vec::new(),
+                    extra_files,
                     provider_conformances,
                 };
                 (typing, pending_bodies, _) =

@@ -642,9 +642,7 @@ fn a_field_borrow_survives_preparing_a_product_dependency() {
             &["--check", "main.omg"],
         );
         assert!(
-            !ran && report
-                .contains("storage is changed while a conflicting reference remains live")
-                && report.contains("build.omg:21:11"),
+            !ran && report.contains("conflicting loans") && report.contains("build.omg:21:11"),
             "{report}"
         );
     }
