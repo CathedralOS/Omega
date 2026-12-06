@@ -3450,11 +3450,6 @@ fn inline_parameter_dispatch(actual: &str, guarantee: &str) -> crate::lowering::
         1,
         "one genuinely prepared parameter dispatch"
     );
-    let selected = &elaboration.selections[0];
-    assert!(
-        !elaboration.local_results.contains(&selected.implementation),
-        "the selected requirement does not expose private body summaries"
-    );
     elaboration
 }
 

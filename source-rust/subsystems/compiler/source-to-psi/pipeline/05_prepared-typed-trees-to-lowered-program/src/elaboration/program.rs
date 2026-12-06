@@ -351,11 +351,8 @@ pub(super) fn lower_program_with_parallel<'source>(
             },
         })
     };
-    // One source owner fixes the local inference boundary. Result clauses
-    // retain their private publication restriction; local non-return does not
-    // become a public clause and can use every eligible body in that unit.
-    let local_summaries = declarations
-        .map(|source| source.local_summary_bodies(entry))
+    let local_outcome_bodies = declarations
+        .map(|source| source.local_outcome_bodies(entry))
         .transpose()?;
     let mut module = match entry {
         Some(entry) => TerminalModule::for_entry(entry),
@@ -420,9 +417,7 @@ pub(super) fn lower_program_with_parallel<'source>(
             source.non_returning_requirements.as_slice()
         }),
         callables,
-        local_summaries
-            .as_ref()
-            .map(|local| local.outcomes.as_slice()),
+        local_outcome_bodies.as_deref(),
         &declared.records.inhabitation,
         components,
     )?;
@@ -1086,25 +1081,6 @@ pub(super) fn lower_program_with_parallel<'source>(
             }
         }
     }
-    // Private result facts reach a portable program only at a surviving
-    // direct call. Invocation products also publish private result evidence.
-    let mut local_summaries = local_summaries;
-    if publication == terminal_codec::TerminalPublication::Portable
-        && let Some(local) = &mut local_summaries
-    {
-        let mut called = arena::IdSet::new();
-        for machine in tables.machines.values() {
-            for invocation in machine.invocations.values() {
-                if let terminal_check_tables::edges::Callee::Declared(
-                    semantic_vocabulary::TargetMachineCallable::Machine(callee),
-                ) = invocation.callee
-                {
-                    called.insert(callee);
-                }
-            }
-        }
-        local.result_contracts.retain(|&id| called.contains(id));
-    }
     let mut prepared = PreparedProgram {
         outcomes,
         source_envelopes: IdTable::default(),
@@ -1129,7 +1105,6 @@ pub(super) fn lower_program_with_parallel<'source>(
             calling_relationship_spans: Vec::new(),
             machines: IdTable::default(),
             private_inputs: Vec::new(),
-            local_results: local_summaries.map_or_else(Vec::new, |local| local.result_contracts),
             requirements: requirements.to_vec(),
             root_witness_callees: Vec::new(),
             requirement_ceilings,

@@ -173,32 +173,13 @@ fn collect_callee_summaries(
             && let Some(machine) = module.machine(id)
         {
             if let Some(&symbol) = prepared.program.machines.get(id) {
-                summaries.rows.insert(symbol, None);
+                summaries.block(symbol);
             }
             pending.extend(machine.module_invocations().map(|call| call.inputs.callee));
         }
     }
     if prepared.has_type_alternative {
         return;
-    }
-    // Private helpers can supply inferred scalar return facts to calls in the
-    // same package. Call summaries only record effects and termination, so
-    // conformance proofs must read the helper body directly.
-    for &id in &prepared.program.local_results {
-        if prepared
-            .outcomes
-            .get(id)
-            .is_some_and(|outcome| outcome.completes_normally)
-            && module.machine(id).is_some_and(|machine| {
-                matches!(
-                    machine.result,
-                    terminal_psi::TerminalMachineResult::Scalar(_)
-                )
-            })
-            && let Some(&symbol) = prepared.program.machines.get(id)
-        {
-            summaries.block(symbol);
-        }
     }
     let mut requirements = prepared.program.requirements.clone();
     requirements.sort_unstable();
