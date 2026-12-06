@@ -455,45 +455,60 @@ impl Program<'_> {
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
         member: &crate::source_state::expression::StaticMachineArgument,
+        expected: Option<symbols::FixedCoreDeclaration>,
     ) -> Checked<Proposition> {
+        use symbols::FixedCoreDeclaration::{Box as BoxType, Squash, Strict, Type};
+
         let typed = self.typed;
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
-        let fixed = typed
+        let constructor = typed
             .symbols
             .fixed_core_declaration_for_symbol(member.symbol);
-        if let Some(
-            fixed @ (symbols::FixedCoreDeclaration::Box | symbols::FixedCoreDeclaration::Squash),
-        ) = fixed
-        {
+        if let Some(constructor @ (BoxType | Squash)) = constructor {
+            let (domain, result) = if constructor == BoxType {
+                (Strict, Type)
+            } else {
+                (Type, Strict)
+            };
+            if let Some(expected) = expected {
+                self.check_predicate_sort(id, expression, result, expected)?;
+            }
             let Some([argument]) = member
                 .application
                 .as_ref()
-                .map(|application| application.arguments.as_ref())
+                .map(|app| app.arguments.as_ref())
             else {
                 return Err(unserved(
                     "foundation type applied to other than one argument",
                 ));
             };
-            let inner = Box::new(self.foundation_type_clause(id, scope, argument)?);
-            return Ok(match fixed {
-                symbols::FixedCoreDeclaration::Box => Proposition::Boxed(inner),
-                _ => Proposition::Squash(inner),
+            let inner = Box::new(self.foundation_type_clause(
+                id,
+                scope,
+                expression,
+                argument,
+                Some(domain),
+            )?);
+            return Ok(if constructor == BoxType {
+                Proposition::Boxed(inner)
+            } else {
+                Proposition::Squash(inner)
             });
         }
-        if member.type_reference.is_valid()
-            && let TypeReferenceNode::ConstExpression(expression) = typed
+        if let Some(expected) = expected
+            && member.type_reference.is_valid()
+            && let TypeReferenceNode::ConstExpression(operand) = typed
                 .type_reference_table
                 .type_reference(member.type_reference)
         {
-            if let ExpressionNode::Call(call) = typed.expression_table.expression(*expression)
-                && typed
-                    .proposition_definition_by_symbol(call.target_symbol)
-                    .is_some()
-            {
-                return self.named_proposition_call(id, scope, call);
-            }
-            return self.clause(id, scope, *expression);
+            return match self.predicate_expression(id, scope, *operand, expected)? {
+                terminal_psi::MathematicalPredicateBody::Proposition(inner) => Ok(inner),
+                _ => Err(unserved(
+                    "foundation type argument is an abstract type parameter",
+                )),
+            };
         }
         Err(unserved(
             "foundation type argument that is not a proposition",
@@ -620,7 +635,7 @@ impl Program<'_> {
                     .ok_or_else(|| {
                         refuse_at(id, Unserved::Contract("foundation type without its member"))
                     })?;
-                return self.foundation_type_clause(id, scope, member);
+                return self.foundation_type_clause(id, scope, expression, member, None);
             }
             // Read a standalone Boolean clause like any operand: `requires $flag`
             // on `flag: @bool` reads the referent, and `clause_term` rejects bare `flag`.
