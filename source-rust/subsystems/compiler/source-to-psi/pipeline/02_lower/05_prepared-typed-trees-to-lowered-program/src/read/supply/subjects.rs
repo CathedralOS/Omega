@@ -291,7 +291,13 @@ impl Program<'_> {
                 let template = requested.map_or(requirement, |(_, template)| template);
                 let machine = match supply.realization(typed, template) {
                     Ok(machine) => machine,
-                    Err(reason) => return unserved(reason),
+                    Err(reason) => {
+                        return Err(crate::reject(
+                            entry,
+                            self.declared_at(supply.provider),
+                            reason,
+                        ));
+                    }
                 };
                 let (_, header) = typed.trait_machine_signature(template).ok_or_else(|| {
                     crate::publication::identity(entry, "supply lost its required header")
@@ -978,7 +984,13 @@ impl Program<'_> {
             self.declared_at(data.symbol),
         )?;
         let parameters = typed.data_type_parameters(data);
-        served_conformance_bounds(typed, parameters, &data.conformance_bounds).map_err(unserved)?;
+        self.check_conformance_bounds(
+            entry,
+            data.symbol,
+            parameters,
+            &data.conformance_bounds,
+            Unserved::Type,
+        )?;
         for parameter in parameters {
             let served = match parameter.kind {
                 TypeParameterKind::Type | TypeParameterKind::Implementation => true,
@@ -1009,7 +1021,10 @@ impl Program<'_> {
                 || !typed.symbols.symbols().nodes().is_valid(parameter.symbol)
                 || typed.symbols.get(parameter.symbol).parent != data.symbol
         }) {
-            return Err(unserved("generic data with an unsupported package witness"));
+            return Err(crate::publication::identity(
+                entry,
+                "generic data package witness lost its declaration identity",
+            ));
         }
         let outer_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, data.symbol);
         let result = (|| -> Checked<()> {
@@ -1658,12 +1673,28 @@ impl Program<'_> {
         let width_carrier = ScalarType::Integer(IntegerType::width_binder());
         let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         match typed.type_reference_table.type_reference(argument) {
-            TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
+            TypeReferenceNode::Named { symbol, .. } => {
+                if !symbol.is_valid() {
+                    return Err(crate::publication::identity(
+                        entry,
+                        "integer width argument without a symbol",
+                    ));
+                }
                 let Some(parameter) = parameters.iter().find(|param| param.symbol == *symbol)
                 else {
-                    return Err(refuse_at(
+                    if matches!(
+                        typed.symbols.get(*symbol).kind,
+                        symbols::SymbolKind::TypeParameter | symbols::SymbolKind::Const
+                    ) {
+                        return Err(refuse_at(
+                            entry,
+                            Unserved::Type("integer width without an owned const u64 binder"),
+                        ));
+                    }
+                    return Err(crate::reject(
                         entry,
-                        Unserved::Type("integer width without an owned const u64 binder"),
+                        no_span,
+                        "an integer width family requires a `const u64` width parameter",
                     ));
                 };
                 let TypeParameterKind::Const { type_reference } = parameter.kind else {
@@ -1729,9 +1760,16 @@ impl Program<'_> {
                 }
                 Ok(())
             }
-            _ => Err(refuse_at(
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::Unit => Err(crate::reject(
                 entry,
-                Unserved::Type("type that cannot be formed under its declared generic binders"),
+                no_span,
+                "an integer width family requires a `const u64` width argument",
             )),
         }
     }
@@ -1754,9 +1792,14 @@ impl Program<'_> {
                 Unserved::Type("type that cannot be formed under its declared generic binders"),
             )
         };
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         // Guard against cyclic or deeply nested type graphs.
         if depth > 64 {
-            return Err(unserved());
+            return Err(crate::reject(
+                entry,
+                no_span,
+                "generic type reference exceeds maximum nesting depth",
+            ));
         }
         if !typed
             .type_reference_table
@@ -1794,13 +1837,55 @@ impl Program<'_> {
             TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
                 use symbols::BuiltinTypeAtom as Atom;
                 match typed.symbols.builtin_type_atom(*symbol) {
-                    Some(Atom::Bool | Atom::Integer(_) | Atom::F32 | Atom::F64) => Ok(()),
-                    Some(_) => Err(unserved()),
+                    Some(
+                        Atom::Bool
+                        | Atom::Integer(_)
+                        | Atom::UnboundedInteger(_)
+                        | Atom::Address
+                        | Atom::F32
+                        | Atom::F64
+                        | Atom::AtomicBool
+                        | Atom::AtomicI8
+                        | Atom::AtomicI16
+                        | Atom::AtomicI32
+                        | Atom::AtomicI64
+                        | Atom::AtomicU8
+                        | Atom::AtomicU16
+                        | Atom::AtomicU32
+                        | Atom::AtomicU64,
+                    ) => Ok(()),
+                    Some(Atom::Slice) => Err(crate::reject(
+                        entry,
+                        no_span,
+                        "slice type requires an element type",
+                    )),
+                    Some(Atom::Atomic) => Err(crate::reject(
+                        entry,
+                        no_span,
+                        "`Atomic` names its resident value type, as in `Atomic<u32>`",
+                    )),
+                    Some(Atom::SyscallResult | Atom::Terminal | Atom::UInt | Atom::Int) => {
+                        Err(crate::publication::identity(
+                            entry,
+                            "non-value or unresolved builtin atom in generic template type",
+                        ))
+                    }
                     None if own(*symbol, type_binder) || own_package_witness(*symbol) => Ok(()),
                     None if self.data_declaration(*symbol).is_some() => {
                         self.record_at(entry, reference).map(|_| ())
                     }
-                    None => Err(unserved()),
+                    None if matches!(
+                        typed.symbols.get(*symbol).kind,
+                        symbols::SymbolKind::TypeParameter | symbols::SymbolKind::TypeAlias
+                    ) =>
+                    {
+                        Err(unserved())
+                    }
+                    None => Err(crate::reject(
+                        entry,
+                        no_span,
+                        "type name in generic declaration does not refer to a declared value type",
+                    )),
                 }
             }
             TypeReferenceNode::Reference { referee, .. } => {
@@ -1820,6 +1905,18 @@ impl Program<'_> {
                     _ if typed.closed_fixed_array_length(reference).is_some() => {}
                     FixedArrayLength::ConstParameter { symbol, .. }
                         if own(*symbol, const_binder) => {}
+                    FixedArrayLength::ConstParameter { symbol, .. }
+                        if symbol.is_valid()
+                            && parameters
+                                .iter()
+                                .any(|parameter| parameter.symbol == *symbol) =>
+                    {
+                        return Err(crate::reject(
+                            entry,
+                            no_span,
+                            "fixed array length requires a `const u64` parameter",
+                        ));
+                    }
                     FixedArrayLength::Expression(argument) => {
                         self.template_array_extent(
                             entry,
@@ -1854,9 +1951,48 @@ impl Program<'_> {
                 if typed.closed_data_definition(reference).is_some() {
                     return self.record_at(entry, reference).map(|_| ());
                 }
+                if !base_symbol.is_valid() {
+                    return Err(crate::publication::identity(
+                        entry,
+                        "generic type in template has an invalid base symbol",
+                    ));
+                }
+                if typed.symbols.builtin_type_atom(*base_symbol)
+                    == Some(symbols::BuiltinTypeAtom::Atomic)
+                {
+                    if !lifetime_arguments.is_empty() {
+                        return Err(crate::reject(
+                            entry,
+                            no_span,
+                            "`Atomic` takes exactly one resident value type",
+                        ));
+                    }
+                    let [argument] = typed
+                        .type_reference_table
+                        .type_reference_handles(*arguments)
+                    else {
+                        return Err(crate::reject(
+                            entry,
+                            no_span,
+                            "`Atomic` takes exactly one resident value type",
+                        ));
+                    };
+                    if let TypeReferenceNode::Named { symbol, .. } =
+                        typed.type_reference_table.type_reference(*argument)
+                        && symbol.is_valid()
+                        && own(*symbol, type_binder)
+                    {
+                        return Ok(());
+                    }
+                    return self.template_type(
+                        entry,
+                        declaration,
+                        parameters,
+                        *argument,
+                        depth + 1,
+                    );
+                }
                 if typed.symbols.integer_family(*base_symbol).is_some() {
-                    let no_span =
-                        crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
                     if !lifetime_arguments.is_empty() {
                         return Err(crate::reject(
                             entry,
@@ -1878,9 +2014,16 @@ impl Program<'_> {
                     return self.template_integer_width(entry, declaration, parameters, *argument);
                 }
                 // Open applications are validated here and resolved at concrete uses.
-                let applied = typed
-                    .unique_data_definition_by_symbol(*base_symbol)
-                    .ok_or_else(unserved)?;
+                let Some(applied) = typed.unique_data_definition_by_symbol(*base_symbol) else {
+                    if typed.symbols.get(*base_symbol).kind == symbols::SymbolKind::TypeAlias {
+                        return Err(unserved());
+                    }
+                    return Err(crate::reject(
+                        entry,
+                        no_span,
+                        "generic type in declaration does not refer to a declared data type",
+                    ));
+                };
                 if !lifetime_arguments.is_empty() || !applied.lifetime_parameters.is_empty() {
                     use crate::read::places::RetainedLifetime;
                     use crate::source_state::type_identity::{
@@ -1921,7 +2064,11 @@ impl Program<'_> {
                     .type_reference_table
                     .type_reference_handles(*arguments);
                 if formals.len() != arguments.len() {
-                    return Err(unserved());
+                    return Err(crate::reject(
+                        entry,
+                        no_span,
+                        "generic type argument count does not match its declaration",
+                    ));
                 }
                 for (formal, argument) in formals.iter().zip(arguments) {
                     match formal.kind {
@@ -1949,12 +2096,20 @@ impl Program<'_> {
                                 .iter()
                                 .find(|bound| bound.binder == formal.symbol)
                             else {
-                                return Err(unserved());
+                                return Err(crate::publication::identity(
+                                    entry,
+                                    "generic data implementation parameter has no bound",
+                                ));
                             };
                             let TypeReferenceNode::Named { symbol, .. } =
                                 typed.type_reference_table.type_reference(*argument)
                             else {
-                                return Err(unserved());
+                                return Err(crate::reject(
+                                    entry,
+                                    no_span,
+                                    "implementation argument must name a conformance or \
+                                     implementation parameter",
+                                ));
                             };
                             let own_matches = symbol.is_valid()
                                 && parameters.iter().any(|parameter| {
@@ -1991,7 +2146,11 @@ impl Program<'_> {
                                     })
                                     .is_some();
                             if !own_matches && !closed_matches {
-                                return Err(unserved());
+                                return Err(crate::reject(
+                                    entry,
+                                    no_span,
+                                    "implementation argument does not satisfy bound",
+                                ));
                             }
                         }
                         _ => return Err(unserved()),
@@ -2013,9 +2172,20 @@ impl Program<'_> {
                 self.require_closed_callable(entry, signature, "runtime callable")?;
                 self.callable_alias_declaration(entry, *contract)
             }
-            TypeReferenceNode::Named { .. }
-            | TypeReferenceNode::ConstExpression(_)
-            | TypeReferenceNode::Unit => Err(unserved()),
+            TypeReferenceNode::Named { .. } => Err(crate::publication::identity(
+                entry,
+                "named type in generic template has an invalid symbol handle",
+            )),
+            TypeReferenceNode::ConstExpression(_) => Err(crate::reject(
+                entry,
+                no_span,
+                "const expression cannot be used as a value type",
+            )),
+            TypeReferenceNode::Unit => Err(crate::reject(
+                entry,
+                no_span,
+                "unit cannot be used as a value type",
+            )),
         }
     }
 
@@ -2038,10 +2208,14 @@ impl Program<'_> {
                 Unserved::Type("type that cannot be formed under its declared generic binders"),
             )
         };
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         let (TypeParameterKind::Const { type_reference }
         | TypeParameterKind::Value { type_reference }) = *formal
         else {
-            return Err(unserved());
+            return Err(crate::publication::identity(
+                entry,
+                "template static argument checked against a non-const parameter",
+            ));
         };
         let accepts = |kind: &TypeParameterKind| match formal {
             TypeParameterKind::Const { .. } => matches!(kind, TypeParameterKind::Const { .. }),
@@ -2062,10 +2236,56 @@ impl Program<'_> {
         {
             return Ok(());
         }
-        let TypeReferenceNode::ConstExpression(expression) =
-            typed.type_reference_table.type_reference(argument)
-        else {
-            return Err(unserved());
+        let expression = match typed.type_reference_table.type_reference(argument) {
+            TypeReferenceNode::ConstExpression(expression) => expression,
+            TypeReferenceNode::Named { symbol, .. } => {
+                if !symbol.is_valid() {
+                    return Err(crate::publication::identity(
+                        entry,
+                        "static argument has an invalid symbol handle",
+                    ));
+                }
+                if let Some(parameter) = parameters.iter().find(|param| param.symbol == *symbol) {
+                    if matches!(parameter.kind, TypeParameterKind::Value { .. }) {
+                        return Err(crate::reject(
+                            entry,
+                            no_span,
+                            "a `const` parameter requires a compile-time constant argument, not a \
+                             runtime value parameter",
+                        ));
+                    }
+                    return Err(crate::reject(
+                        entry,
+                        no_span,
+                        "static argument must be a constant value, not a type or implementation \
+                         parameter",
+                    ));
+                }
+                if matches!(
+                    typed.symbols.get(*symbol).kind,
+                    symbols::SymbolKind::TypeParameter | symbols::SymbolKind::Const
+                ) {
+                    return Err(unserved());
+                }
+                return Err(crate::reject(
+                    entry,
+                    no_span,
+                    "static argument does not name a constant value",
+                ));
+            }
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::Unit => {
+                return Err(crate::reject(
+                    entry,
+                    no_span,
+                    "static argument must be a constant expression",
+                ));
+            }
         };
         let expected = self.value_type(entry, type_reference)?;
         let crate::body::ValueType::Scalar(carrier, _) = expected else {
@@ -2172,7 +2392,15 @@ impl Program<'_> {
             .ok_or_else(|| {
                 crate::publication::identity(diagnostic, "stale type alias parameters")
             })?;
-        if parameters.iter().any(|parameter| {
+        for parameter in parameters {
+            if !typed.symbols.symbols().nodes().is_valid(parameter.symbol)
+                || typed.symbols.get(parameter.symbol).parent != alias.symbol
+            {
+                return Err(crate::publication::identity(
+                    diagnostic,
+                    "type alias parameter lost its declaration identity",
+                ));
+            }
             let supported = match parameter.kind {
                 TypeParameterKind::Type | TypeParameterKind::Implementation => true,
                 TypeParameterKind::Const { type_reference } => {
@@ -2186,17 +2414,20 @@ impl Program<'_> {
                 }
                 _ => false,
             };
-            !supported
-                || !typed.symbols.symbols().nodes().is_valid(parameter.symbol)
-                || typed.symbols.get(parameter.symbol).parent != alias.symbol
-        }) {
-            return Err(refuse_at(
-                diagnostic,
-                Unserved::Declaration("type alias with unsupported binders"),
-            ));
+            if !supported {
+                return Err(refuse_at(
+                    diagnostic,
+                    Unserved::Declaration("type alias with unsupported binders"),
+                ));
+            }
         }
-        served_conformance_bounds(typed, parameters, &alias.conformance_bounds)
-            .map_err(|reason| refuse_at(diagnostic, Unserved::Declaration(reason)))?;
+        self.check_conformance_bounds(
+            diagnostic,
+            alias.symbol,
+            parameters,
+            &alias.conformance_bounds,
+            Unserved::Declaration,
+        )?;
         crate::read::places::lifetime_binders(
             diagnostic,
             &alias.lifetime_parameters,
@@ -2630,40 +2861,63 @@ fn judged_where_used(
 
 /// Checks that every implementation parameter on a generic data type or alias
 /// has one plain trait bound, with no stray conformance bounds.
-fn served_conformance_bounds(
-    typed: &crate::source_state::TypedTrees,
-    parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
-    conformance_bounds: &[crate::source_state::machine::GenericConformanceBound],
-) -> Result<(), &'static str> {
-    use crate::source_state::data::TypeParameterKind;
-    let mut implementations = 0usize;
-    for parameter in parameters {
-        if parameter.kind != TypeParameterKind::Implementation {
-            continue;
-        }
-        if parameter.bounds != crate::source_state::data::DataProperties::default() {
-            return Err("implementation parameter with a data property bound");
-        }
-        implementations += 1;
-        let mut bounds = conformance_bounds
-            .iter()
-            .filter(|bound| bound.binder == parameter.symbol);
-        let (Some(bound), None) = (bounds.next(), bounds.next()) else {
-            return Err("implementation parameter without one exact bound");
-        };
-        if !bound.arguments.is_empty()
-            || !bound.lifetime_arguments.is_empty()
-            || typed
+impl Program<'_> {
+    fn check_conformance_bounds(
+        &self,
+        entry: MachineId,
+        declaration: SymbolHandle,
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+        conformance_bounds: &[crate::source_state::machine::GenericConformanceBound],
+        unserved_family: fn(&'static str) -> Unserved,
+    ) -> Checked<()> {
+        use crate::source_state::data::TypeParameterKind;
+        let typed = self.typed;
+        let mut implementations = 0usize;
+        for parameter in parameters {
+            if parameter.kind != TypeParameterKind::Implementation {
+                continue;
+            }
+            if parameter.bounds != crate::source_state::data::DataProperties::default() {
+                return Err(crate::reject(
+                    entry,
+                    self.declared_at(declaration),
+                    "implementation parameter cannot carry a data multiplicity bound",
+                ));
+            }
+            implementations += 1;
+            let mut bounds = conformance_bounds
+                .iter()
+                .filter(|bound| bound.binder == parameter.symbol);
+            let (Some(bound), None) = (bounds.next(), bounds.next()) else {
+                return Err(crate::publication::identity(
+                    entry,
+                    "implementation parameter without one exact bound",
+                ));
+            };
+            if typed
                 .trait_definition_by_symbol(bound.trait_symbol)
                 .is_none()
-        {
-            return Err("implementation parameter bounded by an applied trait");
+            {
+                return Err(crate::publication::identity(
+                    entry,
+                    "implementation parameter bounded by no trait",
+                ));
+            }
+            if !bound.arguments.is_empty() || !bound.lifetime_arguments.is_empty() {
+                return Err(refuse_at(
+                    entry,
+                    unserved_family("implementation parameter bounded by an applied trait"),
+                ));
+            }
         }
+        if conformance_bounds.len() != implementations {
+            return Err(crate::publication::identity(
+                entry,
+                "declaration with a conformance bound on no implementation parameter",
+            ));
+        }
+        Ok(())
     }
-    if conformance_bounds.len() != implementations {
-        return Err("declaration with a conformance bound on no implementation parameter");
-    }
-    Ok(())
 }
 
 fn symbols_of<T>(
@@ -2733,6 +2987,285 @@ mod tests {
                     arena::RootRows::from_slice(&[]),
                     TypeReferenceHandle::invalid(),
                     0,
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+    }
+
+    #[test]
+    fn template_type_supports_all_value_atoms_and_classifies_invalid_forms() {
+        use crate::source_state::data::{DataProperties, TypeParameter, TypeParameterKind};
+        use crate::source_state::machine::GenericConformanceBound;
+        use crate::source_state::name::Identifier;
+        use crate::source_state::types::TypeReferenceNode;
+        use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+        use symbols::{BuiltinTypeAtom, SymbolKind, SymbolNameRef};
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let builtins = builtin_type_symbols();
+        let base = builtins.len();
+        let extras = symbols.insert_children(
+            root,
+            builtins.into_iter().chain([
+                (SymbolKind::Data, SymbolNameRef::Static("Holder")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("N")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("V")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("Impl")),
+                (SymbolKind::Machine, SymbolNameRef::Static("NotAType")),
+                (SymbolKind::BuiltinType, SymbolNameRef::Static("u")),
+            ]),
+        );
+        let holder_sym = extras.handle_at(base as u32);
+        let t_sym = extras.handle_at(base as u32 + 1);
+        let n_sym = extras.handle_at(base as u32 + 2);
+        let v_sym = extras.handle_at(base as u32 + 3);
+        let impl_sym = extras.handle_at(base as u32 + 4);
+        let not_a_type_sym = extras.handle_at(base as u32 + 5);
+        let u_family_sym = extras.handle_at(base as u32 + 6);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let named = |table: &mut crate::source_state::types::TypeReferenceTable,
+                     sym: SymbolHandle,
+                     label: &'static str| {
+            table.insert(TypeReferenceNode::Named {
+                symbol: sym,
+                name: Identifier::generated(label),
+            })
+        };
+        let u64_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(
+                numerics::integer_carrier::FixedInteger::unsigned(64),
+            ))
+            .unwrap();
+        let addr_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Address)
+            .unwrap();
+        let unbounded_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::UnboundedInteger(
+                numerics::integer_carrier::IntegerSign::Unsigned,
+            ))
+            .unwrap();
+        let atomic_u32_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::AtomicU32)
+            .unwrap();
+        let atomic_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Atomic)
+            .unwrap();
+        let slice_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Slice)
+            .unwrap();
+        let int_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Int)
+            .unwrap();
+
+        let u64_ref = named(&mut typed.type_reference_table, u64_sym, "u64");
+        let addr_ref = named(&mut typed.type_reference_table, addr_sym, "address");
+        let unbounded_ref = named(&mut typed.type_reference_table, unbounded_sym, "u");
+        let atomic_u32_ref = named(&mut typed.type_reference_table, atomic_u32_sym, "AtomicU32");
+        let bare_atomic_ref = named(&mut typed.type_reference_table, atomic_sym, "Atomic");
+        let bare_slice_ref = named(&mut typed.type_reference_table, slice_sym, "Slice");
+        let int_atom_ref = named(&mut typed.type_reference_table, int_sym, "Int");
+        let t_ref = named(&mut typed.type_reference_table, t_sym, "T");
+        let v_ref = named(&mut typed.type_reference_table, v_sym, "V");
+        let not_a_type_ref = named(&mut typed.type_reference_table, not_a_type_sym, "NotAType");
+        let invalid_named_ref = named(
+            &mut typed.type_reference_table,
+            SymbolHandle::invalid(),
+            "Missing",
+        );
+        let unit_ref = typed.type_reference_table.insert(TypeReferenceNode::Unit);
+        let mut atomic_t_args = arena::HandleSpan::empty();
+        typed
+            .type_reference_table
+            .push_type_reference_handle(&mut atomic_t_args, t_ref);
+        let atomic_t_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: atomic_sym,
+                base_name: Identifier::generated("Atomic"),
+                lifetime_arguments: Vec::new(),
+                arguments: atomic_t_args,
+            });
+        let mut width_u64_args = arena::HandleSpan::empty();
+        typed
+            .type_reference_table
+            .push_type_reference_handle(&mut width_u64_args, u64_ref);
+        let width_type_arg = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: u_family_sym,
+                base_name: Identifier::generated("u"),
+                lifetime_arguments: Vec::new(),
+                arguments: width_u64_args,
+            });
+        let mut width_unit_args = arena::HandleSpan::empty();
+        typed
+            .type_reference_table
+            .push_type_reference_handle(&mut width_unit_args, unit_ref);
+        let width_unit_arg = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: u_family_sym,
+                base_name: Identifier::generated("u"),
+                lifetime_arguments: Vec::new(),
+                arguments: width_unit_args,
+            });
+
+        let params_span = typed.data_type_parameters.insert_many([
+            TypeParameter {
+                symbol: t_sym,
+                name: Identifier::generated("T"),
+                kind: TypeParameterKind::Type,
+                bounds: DataProperties::default(),
+            },
+            TypeParameter {
+                symbol: n_sym,
+                name: Identifier::generated("N"),
+                kind: TypeParameterKind::Const {
+                    type_reference: u64_ref,
+                },
+                bounds: DataProperties::default(),
+            },
+            TypeParameter {
+                symbol: v_sym,
+                name: Identifier::generated("V"),
+                kind: TypeParameterKind::Value {
+                    type_reference: u64_ref,
+                },
+                bounds: DataProperties::default(),
+            },
+            TypeParameter {
+                symbol: impl_sym,
+                name: Identifier::generated("Impl"),
+                kind: TypeParameterKind::Implementation,
+                bounds: DataProperties {
+                    multiplicity: language_core::Multiplicity::Unrestricted,
+                },
+            },
+        ]);
+        let params = typed.data_type_parameters.span_or_empty(params_span);
+
+        let entry = MachineId::new(1).expect("1 is nonzero");
+        let mut program = Program::new(&typed, false);
+
+        // Positive twins: Address, UnboundedInteger, AtomicU32, and Atomic<T> form cleanly.
+        for valid in [addr_ref, unbounded_ref, atomic_u32_ref, atomic_t_ref] {
+            assert!(
+                program
+                    .template_type(entry, holder_sym, params, valid, 0)
+                    .is_ok(),
+                "expected valid template type for {valid:?}"
+            );
+        }
+
+        // Language-rule violations reject as Violation rather than Unsupported.
+        for bad in [
+            bare_atomic_ref,
+            bare_slice_ref,
+            not_a_type_ref,
+            unit_ref,
+            width_type_arg,
+            width_unit_arg,
+        ] {
+            assert_eq!(
+                program
+                    .template_type(entry, holder_sym, params, bad, 0)
+                    .unwrap_err()
+                    .reason,
+                Violation,
+                "expected Violation for {bad:?}"
+            );
+        }
+        assert_eq!(
+            program
+                .template_type(entry, holder_sym, params, addr_ref, 65)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Broken handoffs reject as ForeignIdentity.
+        for defect in [int_atom_ref, invalid_named_ref] {
+            assert_eq!(
+                program
+                    .template_type(entry, holder_sym, params, defect, 0)
+                    .unwrap_err()
+                    .reason,
+                ForeignIdentity
+            );
+        }
+
+        // Static const argument rejects runtime value parameter and Unit as Violation.
+        let const_formal = TypeParameterKind::Const {
+            type_reference: u64_ref,
+        };
+        assert_eq!(
+            program
+                .template_static_argument(entry, holder_sym, params, &const_formal, v_ref)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .template_static_argument(entry, holder_sym, params, &const_formal, unit_ref)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .template_static_argument(
+                    entry,
+                    holder_sym,
+                    params,
+                    &TypeParameterKind::Type,
+                    unit_ref,
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Implementation parameter with [copy] multiplicity rejects as Violation;
+        // stray bound with no matching implementation parameter rejects as ForeignIdentity.
+        assert_eq!(
+            program
+                .check_conformance_bounds(entry, holder_sym, params, &[], Unserved::Type)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        let stray = [GenericConformanceBound {
+            binder: t_sym,
+            binder_name: Identifier::generated("T"),
+            trait_symbol: SymbolHandle::invalid(),
+            trait_name: Identifier::generated("Missing"),
+            arguments: Vec::new(),
+            lifetime_arguments: Vec::new(),
+        }];
+        assert_eq!(
+            program
+                .check_conformance_bounds(
+                    entry,
+                    holder_sym,
+                    arena::RootRows::from_slice(&[]),
+                    &stray,
+                    Unserved::Type,
                 )
                 .unwrap_err()
                 .reason,

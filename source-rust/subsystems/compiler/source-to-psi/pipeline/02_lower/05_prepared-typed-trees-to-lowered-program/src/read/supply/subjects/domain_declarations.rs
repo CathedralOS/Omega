@@ -76,10 +76,17 @@ impl<'source> Program<'source> {
                         ),
                     ));
                 }
-                if !domain.type_parameters.is_empty()
-                    || !domain.index_arguments.is_empty()
-                    || domain.cleanup_selection.is_some()
-                    || !domain.operators.is_empty()
+                if domain.cleanup_selection.is_some() {
+                    return Err(reject(
+                        id,
+                        at,
+                        format!(
+                            "domain alias `{}` cannot declare its own cleanup machine",
+                            domain.name
+                        ),
+                    ));
+                }
+                if !domain.operators.is_empty()
                     || domain.predicate_presence.is_present()
                     || !domain.facts.is_empty()
                     || domain.classification.is_some()
@@ -87,9 +94,13 @@ impl<'source> Program<'source> {
                     || domain.access_policy.is_some()
                     || !domain.content_projections.is_empty()
                 {
-                    return Err(unsupported(
-                        "domain alias with its own parameters or semantic obligations",
+                    return Err(crate::publication::identity(
+                        id,
+                        "domain alias carries non-alias semantic obligations",
                     ));
+                }
+                if !domain.type_parameters.is_empty() || !domain.index_arguments.is_empty() {
+                    return Err(unsupported("generic or indexed domain alias"));
                 }
                 self.value_type(id, domain.target_type)?;
                 forms[index] = DomainForm::Visiting(root);
@@ -219,5 +230,107 @@ impl<'source> Program<'source> {
             ));
         }
         Ok(member)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_state::domain::{CleanupSelection, DomainAliasDefinition};
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
+
+    #[test]
+    fn subject_domain_classifies_alias_cleanup_violation_and_obligation_handoff() {
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Domain, SymbolNameRef::Static("Base")),
+                (SymbolKind::Domain, SymbolNameRef::Static("CleanupAlias")),
+                (SymbolKind::Domain, SymbolNameRef::Static("PredicateAlias")),
+                (SymbolKind::Domain, SymbolNameRef::Static("GenericAlias")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+            ],
+        );
+        let base_sym = children.handle_at(0);
+        let cleanup_sym = children.handle_at(1);
+        let predicate_sym = children.handle_at(2);
+        let generic_sym = children.handle_at(3);
+        let param_sym = children.handle_at(4);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let alias_constituents = DomainAliasDefinition {
+            constituents: vec![DomainAliasConstituent {
+                domain: Default::default(),
+                domain_symbol: base_sym,
+                semantic_domain: Default::default(),
+            }],
+        };
+        let generic_params = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: param_sym,
+            name: "T".into(),
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        }]);
+        typed.push_domain_definition(DomainDefinition {
+            symbol: base_sym,
+            name: "Base".into(),
+            ..Default::default()
+        });
+        typed.push_domain_definition(DomainDefinition {
+            symbol: cleanup_sym,
+            name: "CleanupAlias".into(),
+            alias: Some(alias_constituents.clone()),
+            cleanup_selection: Some(CleanupSelection::default()),
+            ..Default::default()
+        });
+        typed.push_domain_definition(DomainDefinition {
+            symbol: predicate_sym,
+            name: "PredicateAlias".into(),
+            alias: Some(alias_constituents.clone()),
+            predicate_presence: language_core::DomainPredicatePresence::Present,
+            ..Default::default()
+        });
+        typed.push_domain_definition(DomainDefinition {
+            symbol: generic_sym,
+            name: "GenericAlias".into(),
+            alias: Some(alias_constituents),
+            type_parameters: generic_params,
+            ..Default::default()
+        });
+
+        let id = MachineId::new(1).expect("1 is nonzero");
+        let mut program = Program::new(&typed, false);
+        let mut forms = vec![DomainForm::Unread; typed.domain_definitions().len()];
+
+        assert_eq!(
+            program
+                .subject_domain(id, typed.domain_definitions().at(1), &[], &mut forms)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .subject_domain(id, typed.domain_definitions().at(2), &[], &mut forms)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .subject_domain(id, typed.domain_definitions().at(3), &[], &mut forms)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
     }
 }

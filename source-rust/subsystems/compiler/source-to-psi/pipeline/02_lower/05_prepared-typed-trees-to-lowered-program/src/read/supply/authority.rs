@@ -90,7 +90,17 @@ impl Program<'_> {
         value_type: ValueType,
         access: Access,
     ) -> Checked<()> {
-        for domain in value_type.qualification().domains.members() {
+        self.authorized_domains(id, value_type.qualification().domains, access)
+    }
+
+    fn authorized_domains(
+        &self,
+        id: MachineId,
+        domains: crate::body::DomainSet,
+        access: Access,
+    ) -> Checked<()> {
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        for domain in domains.members() {
             let definition = self.domain_theory(id, domain)?;
             // Reject unevaluated policy plans; complete plans stay attached
             // and are checked against actual storage before execution.
@@ -106,7 +116,7 @@ impl Program<'_> {
                 };
                 return Err(explain_policy_refusal(
                     policy,
-                    refuse_at(id, Unserved::Expression(operation)),
+                    crate::reject(id, no_span, operation),
                 ));
             }
             // Pure predicates restrict validity, not access; default invariants
@@ -209,11 +219,18 @@ impl Program<'_> {
                     qualification,
                     ..
                 } => pending.push(self.storage_value_type(id, *element, *qualification)?),
-                StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
-                    ..
-                })
-                | StorageShape::PrimitiveScalar { .. } => {}
-                _ => {
+                StorageShape::AtomicCell(_, qualification) => {
+                    self.authorized_domains(id, qualification.domains, Access::Read)?;
+                }
+                StorageShape::ByteSequence(_) | StorageShape::PrimitiveScalar { .. } => {}
+                StorageShape::Opaque | StorageShape::BorrowingOpaque { .. } => {
+                    return Err(crate::reject(
+                        id,
+                        place.source,
+                        "cannot read the raw representation of opaque storage",
+                    ));
+                }
+                StorageShape::TypeParameter(_) | StorageShape::Reference { .. } => {
                     return Err(refuse_at(
                         id,
                         Unserved::Expression("representation read without ordinary closed storage"),
@@ -271,7 +288,6 @@ impl Program<'_> {
         value_type: ValueType,
         establishment: Option<crate::SourceOrigin>,
     ) -> Checked<Option<(&'static str, &'static str)>> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Statement(what)));
         // Track each type with whether it appears inside a record field.
         let mut pending = vec![(value_type, false)];
         while let Some((value_type, contained)) = pending.pop() {
@@ -313,17 +329,17 @@ impl Program<'_> {
             // check record erased fields or the first case of a sum.
             let zero_case = (!data.cases().is_empty()).then_some(0);
             if data.erased.iter().any(|erased| erased.case == zero_case) {
-                if establishment.is_none() {
-                    return Ok(Some((
-                        "an erased witness",
-                        "zero supplies no erased witness",
-                    )));
-                }
-                return unserved("zero value of data with an erased field");
+                return Ok(Some((
+                    "an erased witness",
+                    "zero supplies no erased witness",
+                )));
             }
             match &data.shape {
                 StorageShape::TypeParameter(_) => {
-                    return unserved("zero initialization requires a specialized storage type");
+                    return Ok(Some((
+                        "an unspecialized type parameter",
+                        "zero initialization requires a specialized storage type",
+                    )));
                 }
                 StorageShape::Opaque | StorageShape::BorrowingOpaque { .. } => {
                     return Ok(Some((
@@ -542,5 +558,227 @@ mod tests {
                 Violation
             );
         }
+
+        // Rigid type parameter and erased-field records reject as Violation and report no zero.
+        let rigid_row = program.push_record_row(
+            RecordType {
+                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+                cleanup: None,
+                identity: "T".into(),
+                shape: StorageShape::TypeParameter(terminal_check_tables::values::RigidType(1)),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            RecordSource::default(),
+        );
+        let erased_row = program.push_record_row(
+            RecordType {
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "WithErased".into(),
+                shape: StorageShape::Record(Vec::new()),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: vec![crate::body::ErasedField {
+                    id: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+                    identity: "tag".into(),
+                    type_identity: "bool".into(),
+                    value_type: ValueType::plain(ScalarType::Boolean),
+                    evidence: false,
+                    mathematical_type: None,
+                    value_index: false,
+                    case: None,
+                    position: 0,
+                }],
+            },
+            RecordSource::default(),
+        );
+        for row in [rigid_row, erased_row] {
+            assert_eq!(
+                program.has_zero_representation(id, ValueType::record(row)),
+                Ok(false)
+            );
+            assert_eq!(
+                program
+                    .zero_established(id, ValueType::record(row), None, source)
+                    .unwrap_err()
+                    .reason,
+                Violation
+            );
+        }
+    }
+
+    #[test]
+    fn authorized_and_representation_reads_classify_planned_policies_and_shapes() {
+        use crate::body::{DomainInstance, DomainSet, ExpressionKind, RecordType};
+        use crate::read::places::RecordSource;
+        use crate::source_state::domain::{
+            AccessPlanJudgment, DomainAccessPolicy, DomainDefinition,
+        };
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolKind, SymbolNameRef};
+        use terminal_check_tables::RefusalReason::{Unsupported, Violation};
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Domain, SymbolNameRef::Static("Open")),
+                (SymbolKind::Domain, SymbolNameRef::Static("Planned")),
+            ],
+        );
+        let open_sym = children.handle_at(0);
+        let planned_sym = children.handle_at(1);
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let open_id = typed.semantic_domains.intern("Open");
+        let planned_id = typed.semantic_domains.intern("Planned");
+        typed.push_domain_definition(DomainDefinition {
+            symbol: open_sym,
+            name: "Open".into(),
+            semantic_id: open_id,
+            ..Default::default()
+        });
+        typed.push_domain_definition(DomainDefinition {
+            symbol: planned_sym,
+            name: "Planned".into(),
+            semantic_id: planned_id,
+            access_policy: Some(DomainAccessPolicy {
+                selection: Default::default(),
+                source_span: Default::default(),
+                plan: AccessPlanJudgment::Unevaluated,
+            }),
+            ..Default::default()
+        });
+
+        let id = MachineId::new(1).expect("1 is nonzero");
+        let source = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let mut program = Program::new(&typed, false);
+
+        let open_qual = Qualification {
+            policy: None,
+            domains: DomainSet::EMPTY
+                .with(DomainInstance {
+                    declaration: open_sym,
+                    identity: open_id,
+                })
+                .unwrap(),
+        };
+        let planned_qual = Qualification {
+            policy: None,
+            domains: DomainSet::EMPTY
+                .with(DomainInstance {
+                    declaration: planned_sym,
+                    identity: planned_id,
+                })
+                .unwrap(),
+        };
+
+        // Positive twin: unrestricted domain allows access; unevaluated plan rejects as Violation.
+        assert!(
+            program
+                .authorized(
+                    id,
+                    ValueType::Scalar(ScalarType::Boolean, open_qual),
+                    Access::Read
+                )
+                .is_ok()
+        );
+        assert_eq!(
+            program
+                .authorized(
+                    id,
+                    ValueType::Scalar(ScalarType::Boolean, planned_qual),
+                    Access::Read
+                )
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        let place_for = |program: &mut Program<'_>, shape: StorageShape| {
+            let row = program.push_record_row(
+                RecordType {
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    cleanup: None,
+                    identity: "Item".into(),
+                    shape,
+                    requires: Vec::new(),
+                    authored_layout: None,
+                    has_erased_lifetimes: false,
+                    erased: Vec::new(),
+                },
+                RecordSource::default(),
+            );
+            Expression {
+                call_context: None,
+                kind: ExpressionKind::Slot(0),
+                result: Some(ValueType::record(row)),
+                source,
+            }
+        };
+
+        // Positive twins: unrestricted AtomicCell and ByteSequence are allowed.
+        let atomic_ok = place_for(
+            &mut program,
+            StorageShape::AtomicCell(semantic_vocabulary::AtomicCellType::Boolean, open_qual),
+        );
+        assert!(
+            program
+                .representation_read_authorized(id, &atomic_ok)
+                .is_ok()
+        );
+
+        let bytes_ok = place_for(
+            &mut program,
+            StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BoundedOwned {
+                capacity: 4,
+            }),
+        );
+        assert!(
+            program
+                .representation_read_authorized(id, &bytes_ok)
+                .is_ok()
+        );
+
+        // Negative twins: AtomicCell with unevaluated plan and Opaque reject as Violation.
+        let atomic_planned = place_for(
+            &mut program,
+            StorageShape::AtomicCell(semantic_vocabulary::AtomicCellType::Boolean, planned_qual),
+        );
+        assert_eq!(
+            program
+                .representation_read_authorized(id, &atomic_planned)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        let opaque = place_for(&mut program, StorageShape::Opaque);
+        assert_eq!(
+            program
+                .representation_read_authorized(id, &opaque)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Rigid type parameter remains Unsupported.
+        let rigid = place_for(
+            &mut program,
+            StorageShape::TypeParameter(terminal_check_tables::values::RigidType(1)),
+        );
+        assert_eq!(
+            program
+                .representation_read_authorized(id, &rigid)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
     }
 }

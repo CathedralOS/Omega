@@ -64,7 +64,7 @@ impl Program<'_> {
                 .calling_catalog(self.typed, self.purpose)
                 .as_ref()
                 .map(std::sync::Arc::clone)
-                .map_err(|reason| unavailable(context, reason.clone()))?;
+                .map_err(|reason| foreign(context, reason.clone()))?;
             let catalog = catalog
                 .bind(
                     crate::source_state::provider_declarations::ProviderPlanningContext::new(
@@ -72,7 +72,7 @@ impl Program<'_> {
                         self.purpose,
                     ),
                 )
-                .map_err(|error| unavailable(context, error.message))?;
+                .map_err(|error| foreign(context, error.message))?;
             crate::publication::reach::ServiceMap::prepare(
                 self.typed,
                 context,
@@ -241,16 +241,41 @@ impl<'t> Program<'t> {
         source: ServiceReachId,
     ) -> Checked<ServiceId> {
         let typed = self.typed;
-        let scope = typed.service_reach_scope(source).ok_or_else(|| {
-            let name = typed
-                .service_reaches
-                .definition(source)
-                .map_or("<absent>", |row| row.name.as_str());
-            unavailable(
+        let Some(scope) = typed.service_reach_scope(source) else {
+            let Some(row) = typed.service_reaches.definition(source) else {
+                return Err(foreign(caller, "service reach row is absent"));
+            };
+            if row.application.is_some() {
+                return Err(foreign(
+                    caller,
+                    format!(
+                        "boundary service `{}` lost its complete declared application",
+                        row.name.as_str()
+                    ),
+                ));
+            }
+            let Some(declaration) = typed.trait_definition_by_symbol(row.symbol) else {
+                return Err(foreign(
+                    caller,
+                    "service reach row has no trait declaration",
+                ));
+            };
+            if !declaration.is_boundary {
+                return Err(foreign(
+                    caller,
+                    "service reach row does not name a boundary trait",
+                ));
+            }
+            return Err(crate::reject(
                 caller,
-                format!("boundary service `{name}` requires its complete declared application"),
-            )
-        })?;
+                self.declared_at(row.symbol),
+                format!(
+                    "boundary service `{}` is parameterized and requires explicit static \
+                     arguments in an effect row",
+                    row.name.as_str()
+                ),
+            ));
+        };
         self.service(caller, scope)
     }
 
@@ -567,5 +592,99 @@ impl<'t> Program<'t> {
             .collect::<Result<Vec<_>, &'static str>>();
         module.identities = identities.build();
         rows.map_err(|reason| foreign(caller, reason))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_state::trait_definition::TraitDefinition;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Violation};
+
+    #[test]
+    fn applied_source_service_classifies_handoff_defects_and_bare_parameterized_services() {
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Trait, SymbolNameRef::Static("Plain")),
+                (SymbolKind::Trait, SymbolNameRef::Static("Ordinary")),
+                (SymbolKind::Trait, SymbolNameRef::Static("Sensor")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+            ],
+        );
+        let plain_sym = children.handle_at(0);
+        let ordinary_sym = children.handle_at(1);
+        let sensor_sym = children.handle_at(2);
+        let param_sym = children.handle_at(3);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let sensor_params = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: param_sym,
+            name: "T".into(),
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        }]);
+        typed.push_trait_definition(TraitDefinition {
+            symbol: plain_sym,
+            name: "Plain".into(),
+            is_boundary: true,
+            ..Default::default()
+        });
+        typed.push_trait_definition(TraitDefinition {
+            symbol: ordinary_sym,
+            name: "Ordinary".into(),
+            is_boundary: false,
+            ..Default::default()
+        });
+        typed.push_trait_definition(TraitDefinition {
+            symbol: sensor_sym,
+            name: "Sensor".into(),
+            is_boundary: true,
+            type_parameters: sensor_params,
+            ..Default::default()
+        });
+        let plain_reach = typed.service_reaches.intern(plain_sym, "Plain");
+        let ordinary_reach = typed.service_reaches.intern(ordinary_sym, "Ordinary");
+        let bare_sensor_reach = typed.service_reaches.intern(sensor_sym, "Sensor");
+
+        let caller = MachineId::new(1).expect("1 is nonzero");
+        let mut program = Program::new(&typed, false);
+
+        // Positive twin: plain boundary service resolves cleanly.
+        assert!(program.applied_source_service(caller, plain_reach).is_ok());
+
+        // Broken handoffs: absent ServiceReachId and non-boundary trait -> ForeignIdentity.
+        assert_eq!(
+            program
+                .applied_source_service(caller, ServiceReachId::default())
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .applied_source_service(caller, ordinary_reach)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Bare parameterized boundary trait in an effect row -> Violation.
+        assert_eq!(
+            program
+                .applied_source_service(caller, bare_sensor_reach)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
     }
 }
