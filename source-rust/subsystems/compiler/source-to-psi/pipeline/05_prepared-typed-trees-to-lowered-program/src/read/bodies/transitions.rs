@@ -1,3 +1,4 @@
+use crate::publication::identity as foreign;
 use crate::read::refuse_at;
 /*
 The transition family of the reader: an arm's guard and value pattern, its
@@ -33,9 +34,9 @@ impl Program<'_> {
     ) -> Checked<(Option<Expression>, Target)> {
         let StatementNode::Transition(transition) = self.typed.statement_table.statement(statement)
         else {
-            return Err(refuse_at(
+            return Err(foreign(
                 id,
-                Unserved::Transition("occurrence does not name a transition statement"),
+                "occurrence does not name a transition statement",
             ));
         };
         if transition.continuation.is_valid() {
@@ -122,20 +123,14 @@ impl Program<'_> {
                         ..
                     } = &guard.kind
                     else {
-                        return Err(refuse_at(
-                            id,
-                            Unserved::Transition("missing pattern tests before row guard"),
-                        ));
+                        return Err(foreign(id, "missing pattern tests before row guard"));
                     };
                     left.as_ref()
                 } else {
                     &guard
                 };
                 if !row_matches(row, &tests) {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Transition("guard and pattern condition differ"),
-                    ));
+                    return Err(foreign(id, "guard and pattern condition differ"));
                 }
                 // An unguarded product binding with no field tests takes every arrival.
                 if tests.iter().all(Option::is_none) && !transition.has_row_guard {
@@ -162,7 +157,7 @@ impl Program<'_> {
         if condition.as_ref().is_some_and(|guard| {
             guard.result != Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE))
         }) {
-            return Err(refuse_at(id, Unserved::Typing("guard is not bool")));
+            return Err(crate::reject(id, source, "guard is not bool"));
         }
         Ok(condition)
     }
@@ -188,7 +183,7 @@ impl Program<'_> {
         let subject = self.expression(id, slots, pattern.subject, None)?;
         let record = self
             .opened(id, subject.result, Access::Read)?
-            .ok_or_else(|| refuse_at(id, Unserved::Transition("destructuring pattern")))?;
+            .ok_or_else(|| crate::reject(id, source, "destructuring pattern"))?;
         let domain = self.names_domain(&pattern.pattern);
         if !domain && self.names_case(pattern) {
             let selector =
@@ -201,7 +196,7 @@ impl Program<'_> {
             ));
         }
         if !domain && !self.data_type(id, record.record())?.cases().is_empty() {
-            return Err(refuse_at(id, Unserved::Transition("destructuring pattern")));
+            return Err(crate::reject(id, source, "destructuring pattern"));
         }
         self.record_arm(id, slots, record, &pattern.pattern, source)
     }
@@ -347,11 +342,16 @@ impl Program<'_> {
                     if pattern.pattern.head.is_valid() && !self.names_domain(&pattern.pattern) =>
                 {
                     let read = self.expression(id, slots, pattern.subject, None)?;
-                    let (ExpressionKind::Slot(_), Some(record)) =
-                        (&read.kind, self.opened(id, read.result, Access::Read)?)
-                    else {
-                        return Err(unserved("case arm whose subject is not a data local"));
+                    let Some(record) = self.opened(id, read.result, Access::Read)? else {
+                        return Err(crate::reject(
+                            id,
+                            SourceOrigin::of(transition.source_span),
+                            "case arm whose subject is not a data local",
+                        ));
                     };
+                    if !matches!(read.kind, ExpressionKind::Slot(_)) {
+                        return Err(foreign(id, "case arm whose subject is not a data local"));
+                    }
                     match &subject {
                         Some(known) if !same_computation(known, &read) => break,
                         Some(_) => {}
@@ -386,7 +386,7 @@ impl Program<'_> {
                             .as_deref()
                             .is_some_and(|condition| same_computation(&guard, condition))
                     {
-                        return Err(unserved("case arm guard and pattern condition differ"));
+                        return Err(foreign(id, "case arm guard and pattern condition differ"));
                     }
                     // Skip arms whose case is proved empty by the subject's
                     // default domain (or reflected coverage) before reading
@@ -485,7 +485,7 @@ impl Program<'_> {
                 }
             }
         }
-        let subject = subject.ok_or_else(|| unserved("dispatch without a case arm"))?;
+        let subject = subject.ok_or_else(|| foreign(id, "dispatch without a case arm"))?;
         Ok((
             Statement::Dispatch {
                 subject,
@@ -509,7 +509,6 @@ impl Program<'_> {
         id: MachineId,
         pattern: &crate::source_state::statement::TransitionPattern,
     ) -> Checked<ExpressionHandle> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Transition(what)));
         let destructure = &pattern.pattern;
         if pattern.is_structural
             || destructure.head.is_valid()
@@ -517,7 +516,7 @@ impl Program<'_> {
             || destructure.application_type.is_valid()
             || !destructure.proof_selectors.is_empty()
         {
-            return unserved("destructuring pattern");
+            return Err(foreign(id, "destructuring pattern"));
         }
         // Stage 03 stores the value test as both the pattern's guard and its
         // condition, one handle.
@@ -528,8 +527,8 @@ impl Program<'_> {
             (true, false) => Ok(destructure.guard),
             (false, true) => Ok(destructure.condition),
             (true, true) if destructure.guard == destructure.condition => Ok(destructure.condition),
-            (true, true) => unserved("pattern with a separate guard and condition"),
-            (false, false) => unserved("pattern without a condition"),
+            (true, true) => Err(foreign(id, "pattern with a separate guard and condition")),
+            (false, false) => Err(foreign(id, "pattern without a condition")),
         }
     }
 
@@ -543,21 +542,19 @@ impl Program<'_> {
         let typed = self.typed;
         let StatementNode::Transition(transition) = typed.statement_table.statement(statement)
         else {
-            return Err(refuse_at(
-                id,
-                Unserved::Transition("target has no exact transition statement"),
-            ));
+            return Err(foreign(id, "target has no exact transition statement"));
         };
         let handle = transition.target;
         if !typed.statement_table.transition_target_is_valid(handle) {
-            return Err(refuse_at(id, Unserved::Transition("missing target")));
+            return Err(foreign(id, "missing target"));
         }
         let mut target = match typed.statement_table.transition_target(handle) {
             TransitionTargetNode::Terminal => {
                 if result.is_some() {
-                    return Err(refuse_at(
+                    return Err(crate::reject(
                         id,
-                        Unserved::Typing("Unit arm in a value machine"),
+                        SourceOrigin::of(transition.source_span),
+                        "Unit arm in a value machine",
                     ));
                 }
                 return Ok(Target::Unit);
@@ -667,14 +664,13 @@ impl Program<'_> {
         id: MachineId,
         handle: crate::source_state::statement::TransitionTargetHandle,
     ) -> Checked<()> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Transition(what)));
         if !handle.is_valid() {
-            return unserved("crash without a target");
+            return Err(foreign(id, "crash without a target"));
         }
         match self.typed.statement_table.transition_target(handle) {
             TransitionTargetNode::Terminal => Ok(()),
             TransitionTargetNode::Value(_) | TransitionTargetNode::Named { .. } => {
-                unserved("crash with a value or call target")
+                Err(foreign(id, "crash with a value or call target"))
             }
         }
     }

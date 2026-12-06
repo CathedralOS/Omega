@@ -1,3 +1,4 @@
+use crate::publication::identity as foreign;
 use crate::read::refuse_at;
 /*
 The statement family of the reader: local bindings, locals declared without
@@ -115,9 +116,9 @@ impl Program<'_> {
         handle: StatementHandle,
     ) -> Checked<crate::body::Expression> {
         let StatementNode::Call(call) = self.typed.statement_table.statement(handle) else {
-            return Err(refuse_at(
+            return Err(foreign(
                 id,
-                Unserved::Statement("call occurrence does not name a call statement"),
+                "call occurrence does not name a call statement",
             ));
         };
         if call.runtime_call.is_none() {
@@ -188,6 +189,7 @@ impl Program<'_> {
         id: MachineId,
         slots: &[Slot],
         index: usize,
+        source: SourceOrigin,
     ) -> Checked<()> {
         if slots[index].borrowed.is_some()
             && !slots[index].homed
@@ -197,10 +199,7 @@ impl Program<'_> {
                 .and_then(|signature| signature.borrowed(index))
                 .is_some_and(|borrowed| borrowed.referent == crate::body::BorrowedReferent::Value)
         {
-            return Err(refuse_at(
-                id,
-                Unserved::Statement("whole assignment through a reference"),
-            ));
+            return Err(reject(id, source, "whole assignment through a reference"));
         }
         Ok(())
     }
@@ -211,8 +210,6 @@ impl Program<'_> {
         slots: &[Slot],
         assignment: &TableAssignment,
     ) -> Checked<Statement> {
-        let unserved = |what| refuse_at(id, Unserved::Statement(what));
-        let typing = || refuse_at(id, Unserved::Typing("assigned value type"));
         let assigned = |program: &Self, value: &crate::Expression, place: ValueType| {
             program.mistyped(
                 id,
@@ -235,7 +232,7 @@ impl Program<'_> {
         {
             return self.atomic_store(id, slots, assignment.target, atomic, source);
         }
-        let write_refusal = |slot: &Slot, unsupported| {
+        let write_refusal = |slot: &Slot, reason| {
             // A borrowed formal's slot names its referent directly, so the
             // path has no explicit descriptor crossing to check its access.
             match (slot.erased, slot.borrowed) {
@@ -252,7 +249,7 @@ impl Program<'_> {
                     source,
                     "writing to an immutable owned binding requires `mutable`",
                 ),
-                _ => unserved(unsupported),
+                _ => reject(id, source, reason),
             }
         };
         match self.node(id, assignment.target)? {
@@ -354,7 +351,7 @@ impl Program<'_> {
                             self.plain_scalar_storage(id, scalar)?
                         }
                         (Some(reference), _) => self.storage_type(id, reference, value_type)?,
-                        _ => return Err(typing()),
+                        _ => return Err(foreign(id, "assigned value type")),
                     };
                     Some(self.data_type(id, storage)?.identity.clone())
                 } else {
@@ -395,10 +392,10 @@ impl Program<'_> {
                 // the replacement's exact loans."
                 let place = self.place(id, slots, assignment.target, None, Access::Replace)?;
                 if let ExpressionKind::Slot(slot) = place.kind {
-                    self.require_whole_replacement(id, slots, slot)?;
+                    self.require_whole_replacement(id, slots, slot, source)?;
                 }
                 let Some(stored) = place.result else {
-                    return Err(typing());
+                    return Err(reject(id, source, "assigned value type"));
                 };
                 if let Some(accessor) = self.accessor_leaf_info(stored).cloned() {
                     self.require_mutable_access_view_place(
@@ -425,7 +422,7 @@ impl Program<'_> {
                 // descriptor. Keep the read expression out of the place walk.
                 let storage = if let ExpressionKind::ByteElement { base, .. } = &place.kind {
                     let Some(value_type @ ValueType::Record(record, _, _)) = base.result else {
-                        return Err(typing());
+                        return Err(foreign(id, "assigned value type"));
                     };
                     use crate::StorageShape::ByteSequence;
                     use terminal_psi::{ByteSequenceCarrier::BorrowedView, StructuralAccess};
@@ -468,7 +465,11 @@ impl Program<'_> {
                                 StructuralAccess::SharedBorrow,
                             ));
                         }
-                        return Err(unserved("store through a byte view without mutable access"));
+                        return Err(reject(
+                            id,
+                            source,
+                            "store through a byte view without mutable access",
+                        ));
                     }
                     self.authorized(id, value_type, Access::Write)?;
                     base.as_ref()
@@ -478,14 +479,14 @@ impl Program<'_> {
                 let byte_store = matches!(place.kind, ExpressionKind::ByteElement { .. });
                 let root = crate::read::storage_path::walk(
                     storage,
-                    |_| Err(unserved("store into a value that is not a local")),
+                    |_| Err(reject(id, source, "store into a value that is not a local")),
                     // The captured path retains a payload's exact case and
                     // field. Storage checking proves that case at the store;
                     // ancestry itself grants no membership or write authority.
                     |_, _| Ok(()),
                 )?;
                 let ExpressionKind::Slot(slot) = root.kind else {
-                    return Err(unserved("store into a value that is not a local"));
+                    return Err(reject(id, source, "store into a value that is not a local"));
                 };
                 let crossed = self.reference_place_access(
                     id,
@@ -502,7 +503,11 @@ impl Program<'_> {
                 if byte_store
                     && slots[slot].borrowed == Some(language_core::ReferenceAccess::Shared)
                 {
-                    return Err(unserved("store through shared descriptor storage"));
+                    return Err(reject(
+                        id,
+                        source,
+                        "store through shared descriptor storage",
+                    ));
                 }
                 self.written_through(id, storage)?;
                 let value = self.initializer(id, slots, assignment.value, Some(stored), true)?;
@@ -536,7 +541,9 @@ impl Program<'_> {
             | ExpressionNode::StructLiteral(_)
             | ExpressionNode::String(_)
             | ExpressionNode::Unary(_)
-            | ExpressionNode::ZeroValue(_) => Err(unserved("assignment to a projected place")),
+            | ExpressionNode::ZeroValue(_) => {
+                Err(reject(id, source, "assignment to a projected place"))
+            }
         }
     }
 
@@ -547,12 +554,13 @@ impl Program<'_> {
         local: &TableLocalData,
     ) -> Checked<(Slot, Statement)> {
         let unserved = |what| Err(refuse_at(id, Unserved::Statement(what)));
+        let fault = |what| Err(foreign(id, what));
         match local.role {
             language_core::LocalBindingRole::Value
             | language_core::LocalBindingRole::DispatchSubject => {}
             language_core::LocalBindingRole::AssemblyRegister => {
                 if local.initial_value.is_valid() || !local.is_mutable {
-                    return unserved("assembly register with an implicit initial value");
+                    return fault("assembly register with an implicit initial value");
                 }
                 return Ok((
                     Slot {
@@ -570,20 +578,20 @@ impl Program<'_> {
                 ));
             }
             language_core::LocalBindingRole::AtomicObservedResult => {
-                return unserved("atomic observed result");
+                return fault("atomic observed result");
             }
             // A pattern's marker binds no value: the body driver reads it
             // with `record_pattern` and never as a local.
             language_core::LocalBindingRole::RecordPattern => {
-                return unserved("record pattern binding");
+                return fault("record pattern binding");
             }
-            language_core::LocalBindingRole::ArmPattern => return unserved("arm pattern binding"),
+            language_core::LocalBindingRole::ArmPattern => return fault("arm pattern binding"),
             language_core::LocalBindingRole::DispatchObservation => {
-                return unserved("dispatch observation");
+                return fault("dispatch observation");
             }
         }
         if !local.symbol.is_valid() {
-            return Err(refuse_at(id, Unserved::Spelling("local without a symbol")));
+            return fault("local without a symbol");
         }
         if local.reflected_query_origin.is_some() {
             return unserved("reflected query");
@@ -597,7 +605,7 @@ impl Program<'_> {
                 || local.is_mutable
                 || local.relevance != language_core::BindingRelevance::Relevant
             {
-                return unserved("operand capture without its immutable value binding");
+                return fault("operand capture without its immutable value binding");
             }
             if !self
                 .typed
@@ -608,7 +616,7 @@ impl Program<'_> {
                     .type_reference_table
                     .contains_type_reference(local.type_reference)
             {
-                return unserved("operand capture without its retained initializer and type");
+                return fault("operand capture without its retained initializer and type");
             }
         }
         // Dispatch subjects and saved operands may retain an incoming
@@ -625,7 +633,7 @@ impl Program<'_> {
             && self.view_type(id, local.type_reference)?.is_none()
         {
             if local.is_mutable || local.relevance != language_core::BindingRelevance::Relevant {
-                return unserved("reference capture without an immutable relevant binding");
+                return fault("reference capture without an immutable relevant binding");
             }
             // The binding's type is read as a local's annotation is
             // (`local_type`): an elided lifetime there is a region variable
@@ -641,13 +649,19 @@ impl Program<'_> {
                 ExpressionNode::Name(path) => {
                     let original = self.slot_of(id, slots, path)?;
                     if slots[original].erased {
-                        return unserved("reference capture of an erased binding");
+                        return Err(reject(
+                            id,
+                            SourceOrigin::of(
+                                self.typed.expression_table.source_span(local.initial_value),
+                            ),
+                            "reference capture of an erased binding",
+                        ));
                     }
                     let value_type = slots[original].value_type;
                     if slots[original].borrowed != Some(*access)
                         || !self.same_type(Some(value_type), declared)
                     {
-                        return unserved("reference capture without matching storage and access");
+                        return fault("reference capture without matching storage and access");
                     }
                     return Ok((
                         Slot {
@@ -667,14 +681,14 @@ impl Program<'_> {
                 }
                 ExpressionNode::Borrow(borrow) => {
                     if borrow.access != *access {
-                        return unserved("reference capture without matching storage and access");
+                        return fault("reference capture without matching storage and access");
                     }
                     let value = self.expression(id, slots, borrow.target, Some(declared))?;
                     let Some(value_type) = value.result else {
-                        return unserved("reference capture without matching storage and access");
+                        return fault("reference capture without matching storage and access");
                     };
                     if !self.same_type(Some(value_type), declared) {
-                        return unserved("reference capture without matching storage and access");
+                        return fault("reference capture without matching storage and access");
                     }
                     if !matches!(value_type, ValueType::Record(..)) {
                         return unserved("reference capture of a non-record borrow");
@@ -682,10 +696,14 @@ impl Program<'_> {
                     let Some(root) =
                         crate::read::storage_path::root_slot(id, &value, &self.captures)?
                     else {
-                        return unserved("reference capture without a storage root");
+                        return fault("reference capture without a storage root");
                     };
                     if slots[root].erased {
-                        return unserved("reference capture of an erased binding");
+                        return Err(reject(
+                            id,
+                            value.source,
+                            "reference capture of an erased binding",
+                        ));
                     }
                     let permitted = match *access {
                         language_core::ReferenceAccess::Shared => true,
@@ -694,7 +712,11 @@ impl Program<'_> {
                                 || (slots[root].borrowed.is_none() && slots[root].assignable)
                         }
                         language_core::ReferenceAccess::WriteOnly => {
-                            return unserved("reference capture of a write-only borrow");
+                            return Err(reject(
+                                id,
+                                value.source,
+                                "reference capture of a write-only borrow",
+                            ));
                         }
                     };
                     if !permitted {
@@ -732,10 +754,6 @@ impl Program<'_> {
             // records that actual initializer, and the checker proves its
             // default-domain obligations before observation. This is not an
             // assumed zero for genuinely uninitialized storage.
-            if !local.type_reference.is_valid() {
-                return unserved("uninitialized local without a declared type");
-            }
-            let value_type = self.local_type(id, local.type_reference)?;
             let source = self
                 .typed
                 .symbols
@@ -744,8 +762,16 @@ impl Program<'_> {
                     SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                     SourceOrigin::of,
                 );
+            if !local.type_reference.is_valid() {
+                return Err(reject(
+                    id,
+                    source,
+                    "uninitialized local without a declared type",
+                ));
+            }
+            let value_type = self.local_type(id, local.type_reference)?;
             if matches!(value_type, ValueType::Rigid(_)) {
-                return unserved("local of a rigid type");
+                return Err(reject(id, source, "local of a rigid type"));
             }
             if self.zero_needs_field_construction(id, value_type)? {
                 let value = self.zero_value(id, value_type, None, source)?;
@@ -768,7 +794,7 @@ impl Program<'_> {
             }
             self.zero_established(id, value_type, None, source)?;
             let home = match value_type {
-                ValueType::Rigid(_) => return unserved("local of a rigid type"),
+                ValueType::Rigid(_) => return Err(reject(id, source, "local of a rigid type")),
                 // A policy changes arithmetic, but never excludes zero.
                 // Named domains still need their own storage predicates.
                 ValueType::Scalar(_, qualification)
@@ -783,9 +809,7 @@ impl Program<'_> {
                 )
                 .filter(|identity| !identity.is_empty())
                 .map(Some)
-                .ok_or_else(|| {
-                    refuse_at(id, Unserved::Spelling("local type without an identity"))
-                })?,
+                .ok_or_else(|| foreign(id, "local type without an identity"))?,
             };
             let slot = Slot {
                 symbol: local.symbol,
@@ -842,10 +866,7 @@ impl Program<'_> {
             .result
             .or_else(|| value.diverges().then_some(declared).flatten())
         else {
-            return Err(refuse_at(
-                id,
-                Unserved::Typing("local bound to a Unit call"),
-            ));
+            return Err(reject(id, value.source, "local bound to a Unit call"));
         };
         // A borrowed formal already addresses its referent, so reading `$v`
         // lowers to the same slot. An inferred binding may copy that value.
@@ -1005,11 +1026,10 @@ impl Program<'_> {
         expected: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<crate::Expression> {
-        let unserved = |what| refuse_at(id, Unserved::Statement(what));
         if slots.len() < self.block_slot_base
             || slots.len() - self.block_slot_base > self.block_slots.len()
         {
-            return Err(unserved("a block value outside a body statement"));
+            return Err(foreign(id, "a block value outside a body statement"));
         }
         let mut scope = slots.to_vec();
         self.adopt_block_slots(&mut scope);
@@ -1045,7 +1065,7 @@ impl Program<'_> {
         while let Some(statement) = block_statements.get(position) {
             let handle = block.statements.handle_at(
                 u32::try_from(position)
-                    .map_err(|_| unserved("statement position exceeds its source arena"))?,
+                    .map_err(|_| foreign(id, "statement position exceeds its source arena"))?,
             );
             if statically_completed && let StatementNode::Transition(transition) = statement {
                 let read = match transition.guard {
@@ -1071,10 +1091,7 @@ impl Program<'_> {
             }
             if completed {
                 self.static_truths.truncate(static_truths_len);
-                return Err(refuse_at(
-                    id,
-                    Unserved::Completion("statement after an unconditional arm"),
-                ));
+                return Err(reject(id, source, "statement after an unconditional arm"));
             }
             let read = match statement {
                 StatementNode::Assignment(assignment) => self.assignment(id, scope, assignment)?,
@@ -1190,10 +1207,7 @@ impl Program<'_> {
         let value = if self.typed.expression_table.expression_is_valid(block.tail) {
             if completed {
                 self.static_truths.truncate(static_truths_len);
-                return Err(refuse_at(
-                    id,
-                    Unserved::Completion("statement after an unconditional arm"),
-                ));
+                return Err(reject(id, source, "statement after an unconditional arm"));
             }
             Some(Box::new(self.expression(id, scope, block.tail, expected)?))
         } else {
@@ -1219,7 +1233,11 @@ impl Program<'_> {
     ) -> Checked<(Slot, Statement)> {
         let unserved = |what| Err(refuse_at(id, Unserved::Statement(what)));
         if !local.initial_value.is_valid() {
-            return unserved("erased local without an initializer");
+            return Err(reject(
+                id,
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "erased local without an initializer",
+            ));
         }
         // An erased local of data indexed by values is evidence. Its
         // initializer is the mathematical signature's to read; here the
@@ -1272,7 +1290,7 @@ impl Program<'_> {
             return unserved("erased local of a data type");
         };
         if declared.is_some_and(|declared| declared != value_type) {
-            return Err(refuse_at(id, Unserved::Typing("local initializer type")));
+            return Err(reject(id, term.source, "local initializer type"));
         }
         let slot = Slot {
             symbol: local.symbol,
