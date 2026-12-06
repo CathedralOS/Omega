@@ -11880,7 +11880,47 @@ machine check_byte_obs_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
             cs.val_known[a0] != 1 || bty != |fir|::TY_SLICE || view_element(ir, a0, idx) != |fir|::TY_U8 -> reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             literal <= 1 -> set_val_bounds(dst, SmInt { neg: 0, mag: literal }, SmInt { neg: 0, mag: literal }, cs),
             known <= 1 -> set_val_bounds(dst, SmInt { neg: 0, mag: known }, SmInt { neg: 0, mag: known }, cs),
+            subview_fact(ir, cs, a0, ins.imm, idx) -> set_val_bounds(dst, SmInt { neg: 0, mag: 1 }, SmInt { neg: 0, mag: 1 }, cs),
             _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 1 }, cs)
+        }
+    }
+
+    // A whole-view fact remains true on a checked subrange for the two
+    // bytewise universal predicates. UTF-8 and nonemptiness need their own evidence.
+    machine subview_fact(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, value: u64, bit: u64, at: u64) -> bool terminates? {
+        let first: u64 = |fir|::block_start(ir, at, 1);
+        let def: u64 = |fir|::view_producer(ir, value, first, at);
+        transition def > 0 && def < |fir|::MAX_INSTS {
+            true -> seek(ir, cs, first, at, ir.insts[def], def, bit), _ -> false
+        }
+        machine seek(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, first: u64, before: u64, child: |fir|::Inst, def: u64, bit: u64) -> bool terminates? {
+            transition first > 0 && before > first && before <= |fir|::MAX_INSTS && child.arg0 > 0 && child.arg0 < |fir|::MAX_PLACES {
+                true -> inspect(ir, cs, first, before - 1, child, def, bit), _ -> false
+            }
+        }
+        machine inspect(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, first: u64, i: u64, child: |fir|::Inst, def: u64, bit: u64) -> bool
+        requires i < |fir|::MAX_INSTS, child.arg0 < |fir|::MAX_PLACES terminates? {
+            let op: |fir|::Inst = ir.insts[i];
+            let v: u64 = op.dst;
+            let observed: bool = op.op == |fir|::OP_BYTE_OBS && op.imm == bit && v > 0 && v < |fir|::MAX_VALS
+                && cs.val_known[v] == 1 && cs.val_lo[v] == 1 && cs.val_hi[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0;
+            let parent: u64 = match observed { true -> |fir|::view_producer(ir, op.arg0, first, i), _ -> 0 };
+            let whole: bool = parent > 0 && parent < |fir|::MAX_INSTS && ir.insts[parent].op == |fir|::OP_MAKE_SLICE
+                && ir.insts[parent].arg0 == child.arg0 && ir.insts[parent].imm == ir.places[child.arg0].field_count;
+            let earliest: u64 = match parent < def { true -> parent, _ -> def };
+            let stable: bool = whole && stable_to(ir, child.arg0, earliest, i);
+            transition {
+                stable && (bit == 1 || bit == 4 || (child.op == |fir|::OP_MAKE_SLICE && child.imm == ir.places[child.arg0].field_count)) -> true,
+                |fir|::byte_contents_unchanged(ir, child.arg0, i) -> seek(ir, cs, first, i, child, def, bit),
+                _ -> false
+            }
+        }
+        machine stable_to(ir: @|fir|::FlatIR, backing: u64, i: u64, end: u64) -> bool terminates? {
+            transition {
+                i == end -> true,
+                i < end && i < |fir|::MAX_INSTS && |fir|::byte_contents_unchanged(ir, backing, i) -> stable_to(ir, backing, i + 1, end),
+                _ -> false
+            }
         }
     }
 
