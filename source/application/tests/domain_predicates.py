@@ -97,6 +97,13 @@ def guarded_contracts(compilers, directory):
         check(compilers, directory, "main.omg", f"{condition} at {value}", accepted,
               ("cannot prove requires contract for call inspect", "callee requires precondition not proved"))
 
+    for condition in ("10u16 / v > 0", "v == 0 && 10u16 / v > 0"):
+        (directory / "main.omg").write_text(
+            f"machine inspect(v: u16) requires {condition} {{}} machine main() {{ inspect(0u16); }}"
+        )
+        check(compilers, directory, "main.omg", condition, False,
+              ("contract arithmetic is not proved total", "division or remainder by zero not ruled out"))
+
 
 def executable_membership(compilers, samples, directory):
     check(compilers, samples / "local", "main.omg", "branch carries its predicate", True)
