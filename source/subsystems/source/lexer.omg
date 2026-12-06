@@ -1126,10 +1126,49 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         }
     }
 
+    machine is_in_use_path(ts: @mutable TokenStream) -> bool terminates? {
+        let n: u64 = ts.count;
+        transition n > 0 && n < 4096 {
+            true -> check_prev(ts, n),
+            _ -> false
+        }
+        machine check_prev(ts: @mutable TokenStream, n: u64) -> bool
+        requires n > 0, n < 4096 terminates? {
+            let k: u16 = ts.tokens[n].kind;
+            transition {
+                k == TOK_USE -> true,
+                k == TOK_SLASH || k == TOK_MINUS -> walk(ts, n - 1),
+                _ -> false
+            }
+        }
+        machine walk(ts: @mutable TokenStream, i: u64) -> bool
+        requires i < 4096 terminates? {
+            transition i > 0 {
+                true -> step(ts, i),
+                _ -> false
+            }
+        }
+        machine step(ts: @mutable TokenStream, i: u64) -> bool
+        requires i > 0, i < 4096 terminates? {
+            let k: u16 = ts.tokens[i].kind;
+            let is_path_tok: bool = k == TOK_IDENT || k == TOK_INT
+                || (k >= 10 && k <= 39 && k != TOK_AS)
+                || k == TOK_SLASH || k == TOK_MINUS || k == TOK_DOT
+                || k == TOK_LBRACE || k == TOK_RBRACE;
+            transition {
+                k == TOK_USE -> true,
+                is_path_tok -> walk(ts, i - 1),
+                _ -> false
+            }
+        }
+    }
+
     machine start_int(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx < src.length terminates? {
-        transition idx + 1 < src.length {
-            true -> check_int(src, idx, idx + 1, ts, tbl),
+        let in_use: bool = is_in_use_path(ts);
+        transition {
+            in_use -> start_ident(src, idx, ts, tbl),
+            idx + 1 < src.length -> check_int(src, idx, idx + 1, ts, tbl),
             _ -> push_and_go(src, idx, idx + 1, TOK_INT, ts, tbl)
         }
     }
