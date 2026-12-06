@@ -75,6 +75,8 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         mul.int_mul_le_mono_left,
         mul.int_mul_monotone_pos,
         mul.int_mul_antitone_neg,
+        mul.int_mul_neg_left,
+        mul.int_mul_assoc,
         pow2.int_pow2,
         pow2.int_pow2_zero,
         pow2.int_pow2_succ,
@@ -136,6 +138,8 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         div_laws.int_quot_bound_pos_lower,
         div_laws.int_quot_bound_neg_upper,
         div_laws.int_quot_bound_neg_lower,
+        div_laws.int_rem_mul_zero_pos,
+        div_laws.int_rem_mul_zero_neg,
     ];
     for decl in key_theorems {
         let term = arena.insert(Term::Constant {

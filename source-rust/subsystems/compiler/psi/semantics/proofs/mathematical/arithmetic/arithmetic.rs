@@ -145,6 +145,8 @@ pub struct IntegerMulLaws {
     pub int_mul_le_mono_left: u32,
     pub int_mul_monotone_pos: u32,
     pub int_mul_antitone_neg: u32,
+    pub int_mul_neg_left: u32,
+    pub int_mul_assoc: u32,
 }
 
 /// Declaration indices of checked `pow2` definitions and theorems.
@@ -251,6 +253,8 @@ pub struct IntegerDivLaws {
     pub int_quot_bound_pos_lower: u32,
     pub int_quot_bound_neg_upper: u32,
     pub int_quot_bound_neg_lower: u32,
+    pub int_rem_mul_zero_pos: u32,
+    pub int_rem_mul_zero_neg: u32,
 }
 
 /// Lazily-emitted checked integer theory in a caller's `(TermArena, Vec<Declaration>)`.

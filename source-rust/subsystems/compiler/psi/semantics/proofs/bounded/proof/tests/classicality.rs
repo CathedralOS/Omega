@@ -95,7 +95,6 @@ fn only_rules_admitted_as_provisional_are_marked_so() {
             matches!(
                 rule,
                 AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix
-                    | AcceptedProofRule::IntegerMultipleRemainder
                     | AcceptedProofRule::IeeeFloatOrderChain
                     | AcceptedProofRule::FloatMeaningNormalization
                     | AcceptedProofRule::FloatIntegerConversion

@@ -72,7 +72,6 @@ impl AcceptedProofRule {
         matches!(
             self,
             Self::IntegerBitwiseLiteralWithinPrefix
-                | Self::IntegerMultipleRemainder
                 | Self::IeeeFloatOrderChain
                 | Self::FloatMeaningNormalization
                 | Self::FloatIntegerConversion
