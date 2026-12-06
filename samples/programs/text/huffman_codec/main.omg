@@ -277,14 +277,16 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine take_first_candidate(main: @mutable Main, w: u32 in |numeric_policy|::Wrapping) blocks? terminates? {
+    machine take_first_candidate(main: @mutable Main, w: u32 in |numeric_policy|::Wrapping)
+    requires main.scan < 9 blocks? terminates? {
         main.first_min = main.scan;
         main.best_weight = w;
         main.scan = main.scan + 1;
         transition { _ -> blocks? find_first_loop(main) }
     }
 
-    machine next_first_candidate(main: @mutable Main) blocks? terminates? {
+    machine next_first_candidate(main: @mutable Main)
+    requires main.scan < 9 blocks? terminates? {
         main.scan = main.scan + 1;
         transition { _ -> blocks? find_first_loop(main) }
     }
@@ -323,14 +325,16 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine take_second_candidate(main: @mutable Main, w: u32 in |numeric_policy|::Wrapping) blocks? terminates? {
+    machine take_second_candidate(main: @mutable Main, w: u32 in |numeric_policy|::Wrapping)
+    requires main.scan < 9 blocks? terminates? {
         main.second_min = main.scan;
         main.best_weight = w;
         main.scan = main.scan + 1;
         transition { _ -> blocks? find_second_loop(main) }
     }
 
-    machine next_second_candidate(main: @mutable Main) blocks? terminates? {
+    machine next_second_candidate(main: @mutable Main)
+    requires main.scan < 9 blocks? terminates? {
         main.scan = main.scan + 1;
         transition { _ -> blocks? find_second_loop(main) }
     }
@@ -672,7 +676,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine next_length_check(main: @mutable Main) blocks? terminates? {
+    machine next_length_check(main: @mutable Main)
+    requires main.cursor < 5 blocks? terminates? {
         main.cursor = main.cursor + 1;
         transition { _ -> blocks? verify_lengths_loop(main) }
     }
@@ -697,7 +702,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine next_packed_check(main: @mutable Main) blocks? terminates? {
+    machine next_packed_check(main: @mutable Main)
+    requires main.cursor < 4 blocks? terminates? {
         main.cursor = main.cursor + 1;
         transition { _ -> blocks? verify_packed_loop(main) }
     }
@@ -722,7 +728,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine next_decoded_check(main: @mutable Main) blocks? terminates? {
+    machine next_decoded_check(main: @mutable Main)
+    requires main.cursor < 16 blocks? terminates? {
         main.cursor = main.cursor + 1;
         transition { _ -> blocks? verify_roundtrip_loop(main) }
     }
