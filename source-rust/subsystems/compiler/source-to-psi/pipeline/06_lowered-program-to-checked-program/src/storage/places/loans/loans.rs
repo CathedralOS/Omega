@@ -63,6 +63,8 @@ mod conflicts;
 mod projected_callables;
 mod site_effects;
 mod sources;
+#[cfg(test)]
+mod tests;
 use language_core::ReferenceAccess;
 use semantic_vocabulary::{EdgeId, MachineId, ObligationId, PlaceId};
 use site_effects::{ActiveLoanIndex, PostRetentionLoanIndex, PreparedSiteEffects, holds};
@@ -215,7 +217,15 @@ impl Formed {
     /// exactly the same backing. If neither loan survives at the other's
     /// formation, they cannot govern the same execution of the joined use.
     fn can_govern_same_use(&self, storage: &Storage, parent: &Self) -> bool {
-        if let (LoanRegion::Storage(a), LoanRegion::Storage(b)) = (&self.lineage, &parent.lineage)
+        fn storage_of(region: &LoanRegion) -> Option<&Backing> {
+            match region {
+                LoanRegion::Storage(backing) | LoanRegion::ProviderAndStorage(_, backing) => {
+                    Some(backing)
+                }
+                LoanRegion::ImmutableImageBytes(_) | LoanRegion::Provider(_) => None,
+            }
+        }
+        if let (Some(a), Some(b)) = (storage_of(&self.lineage), storage_of(&parent.lineage))
             && !crate::places::overlap(&storage.field_overlaps, a, b)
         {
             return false;
@@ -286,6 +296,9 @@ enum LoanRegion {
     /// An admitted provider establishes a stable reference permission. Its input
     /// loans are retained separately; its address remains unavailable.
     Provider(StructuralAccess),
+    /// A view joined across a provider permission and storage backing. Conflicts
+    /// are checked against both halves conservatively.
+    ProviderAndStorage(StructuralAccess, Backing),
 }
 
 struct PayloadCapture {
@@ -301,13 +314,24 @@ impl LoanRegion {
             (Self::ImmutableImageBytes(child), Self::ImmutableImageBytes(parent)) => child
                 .iter()
                 .all(|origin| parent.binary_search(origin).is_ok()),
-            (Self::Storage(child), Self::Storage(parent)) => parent.contains_reborrow(child),
+            (Self::Storage(child), Self::Storage(parent))
+            | (Self::Storage(child), Self::ProviderAndStorage(_, parent)) => {
+                parent.contains_reborrow(child)
+            }
             // Exact parent identity was already checked through descriptor
             // flow. This adds no assertion about where its bytes reside.
-            (Self::Provider(child), Self::Provider(parent)) => {
+            (Self::Provider(child), Self::Provider(parent))
+            | (Self::Provider(child), Self::ProviderAndStorage(parent, _)) => {
                 child == parent
                     || (*parent == StructuralAccess::MutableBorrow
                         && *child == StructuralAccess::SharedBorrow)
+            }
+            (
+                Self::ProviderAndStorage(child_access, child_storage),
+                Self::ProviderAndStorage(parent_access, parent_storage),
+            ) => {
+                Self::Provider(*child_access).respects_parent(&Self::Provider(*parent_access))
+                    && parent_storage.contains_reborrow(child_storage)
             }
             _ => false,
         }
@@ -339,6 +363,26 @@ fn competing_borrows(
     right: ReferenceAccess,
     right_place: &LoanRegion,
 ) -> Option<LoanConflict> {
+    if let LoanRegion::ProviderAndStorage(provider, backing) = left_place {
+        return competing_borrows(
+            storage,
+            left,
+            &LoanRegion::Provider(*provider),
+            right,
+            right_place,
+        )
+        .or_else(|| competing_storage_or_provider(storage, left, backing, right, right_place));
+    }
+    if let LoanRegion::ProviderAndStorage(provider, backing) = right_place {
+        return competing_borrows(
+            storage,
+            left,
+            left_place,
+            right,
+            &LoanRegion::Provider(*provider),
+        )
+        .or_else(|| competing_storage_or_provider(storage, right, backing, left, left_place));
+    }
     // The boundary contract establishes permission and stability, not a
     // physical region covering the caller. Conflicts with its inputs are
     // checked through the original loans kept alive by the complete result
@@ -371,6 +415,37 @@ fn competing_borrows(
     else {
         return None;
     };
+    competing_backing(storage, left, left_place, right, right_place)
+}
+
+fn competing_storage_or_provider(
+    storage: &Storage,
+    backing_access: ReferenceAccess,
+    backing: &Backing,
+    other_access: ReferenceAccess,
+    other: &LoanRegion,
+) -> Option<LoanConflict> {
+    match other {
+        LoanRegion::Storage(other_backing) | LoanRegion::ProviderAndStorage(_, other_backing) => {
+            competing_backing(
+                storage,
+                backing_access,
+                backing,
+                other_access,
+                other_backing,
+            )
+        }
+        LoanRegion::ImmutableImageBytes(_) | LoanRegion::Provider(_) => None,
+    }
+}
+
+fn competing_backing(
+    storage: &Storage,
+    left: ReferenceAccess,
+    left_place: &Backing,
+    right: ReferenceAccess,
+    right_place: &Backing,
+) -> Option<LoanConflict> {
     let same_address = left_place
         .native_operand
         .is_some_and(|address| right_place.native_operand == Some(address));
@@ -536,6 +611,34 @@ pub(super) type IndexProof<'p> =
     dyn FnMut(ProgramPoint, IndexRelation, IndexSelector, IndexSelector) -> Checked<bool> + 'p;
 
 impl<'a> super::Storage<'a> {
+    /// Translate an error from `terminal_semantics` loan-source resolution into
+    /// its semantic refusal class: borrow access conflicts, language rule
+    /// violations, malformed-IR defects, or genuinely unserved semantics cases.
+    pub(super) fn loan_source_refusal(&self, concerns: Construct, reason: &str) -> Refusal {
+        match reason {
+            "borrowed successor exceeds its original incoming access" => crate::refusal(
+                RefusalReason::ConflictingLoan(LoanConflict::AccessExceedsParent),
+                self.machine,
+                concerns,
+                reason,
+            ),
+            "owned view backing is not an incoming reference occurrence" => {
+                crate::refusal(RefusalReason::Violation, self.machine, concerns, reason)
+            }
+            "reference descriptor has ambiguous immediate loan occurrences"
+            | "reference descriptor has an unresolved surviving immediate loan occurrence"
+            | "reference descriptor has no complete original loan correspondence"
+            | "reference descriptor has no authenticated formation or incoming loan"
+            | "reference descriptor has no single immediate incoming occurrence"
+            | "returned reference needs the exact loans selected by its producing call"
+            | "a view inside provider storage needs its own original borrow"
+            | "a writable provider borrow needs its exact payload region" => {
+                self.unsupported(concerns, reason)
+            }
+            _ => self.foreign(concerns, reason),
+        }
+    }
+
     /// Use the checked relation between the selected indices or between a
     /// captured window and one element of its backing array.
     pub(super) fn selected_cells_are_disjoint(
@@ -643,70 +746,7 @@ impl<'a> super::Storage<'a> {
         } = self.formed(references, analyses, tables, borrow_ends, prove_index)?;
         let addresses =
             terminal_semantics::plain_affine::borrowed_address_liveness(self.lowered, self.types)
-                .map_err(|error| match error {
-                terminal_semantics::plain_affine::Error::Unavailable(unavailable) => {
-                    let concerns = match unavailable.site {
-                        terminal_semantics::plain_affine::Site::Operation(at) => {
-                            Construct::Operation(at)
-                        }
-                        terminal_semantics::plain_affine::Site::Edge(at) => Construct::Edge(at),
-                    };
-                    crate::refusal(
-                        RefusalReason::Unestablished,
-                        self.machine,
-                        concerns,
-                        unavailable.message(),
-                    )
-                }
-                terminal_semantics::plain_affine::Error::LinearReplacement(operation) => {
-                    crate::refusal(
-                        RefusalReason::Violation,
-                        self.machine,
-                        Construct::Operation(operation),
-                        terminal_semantics::plain_affine::Error::linear_replacement_message(),
-                    )
-                }
-                terminal_semantics::plain_affine::Error::Unconsumed { at_join, site, .. } => {
-                    let concerns = match site {
-                        Some(terminal_semantics::plain_affine::Site::Operation(at)) => {
-                            Construct::Operation(at)
-                        }
-                        Some(terminal_semantics::plain_affine::Site::Edge(at)) => {
-                            Construct::Edge(at)
-                        }
-                        None => Construct::Machine,
-                    };
-                    crate::refusal(
-                        RefusalReason::Violation,
-                        self.machine,
-                        concerns,
-                        terminal_semantics::plain_affine::Error::unconsumed_message(at_join),
-                    )
-                }
-                terminal_semantics::plain_affine::Error::Violation { detail, site } => {
-                    let concerns = match site {
-                        Some(terminal_semantics::plain_affine::Site::Operation(at)) => {
-                            Construct::Operation(at)
-                        }
-                        Some(terminal_semantics::plain_affine::Site::Edge(at)) => {
-                            Construct::Edge(at)
-                        }
-                        None => Construct::Machine,
-                    };
-                    crate::refusal(RefusalReason::Violation, self.machine, concerns, detail)
-                }
-                terminal_semantics::plain_affine::Error::Malformed { detail, .. } => {
-                    self.foreign(Construct::Machine, detail)
-                }
-                terminal_semantics::plain_affine::Error::MissingActiveCase { .. } => self
-                    .unsupported(
-                        Construct::Machine,
-                        terminal_semantics::plain_affine::Error::missing_active_case_message(),
-                    ),
-                terminal_semantics::plain_affine::Error::Unsupported { detail, .. } => {
-                    self.unsupported(Construct::Machine, detail)
-                }
-            })?;
+                .map_err(|error| crate::minted::affine_refusal(self.machine, error))?;
         for loan in &mut formed {
             let Some(lifetime) = &mut loan.lifetime else {
                 continue;
@@ -762,6 +802,23 @@ impl<'a> super::Storage<'a> {
                     block.id,
                     crate::position(block.operations.len(), self.machine)?,
                 );
+                // Only terminators where a retained loan is surviving or
+                // authorized consult cleanup call-flow effects; skip dead or
+                // loan-free terminators so unreachable cleanups never fail.
+                let has_live_loan = formed.iter().any(|loan| {
+                    loan.lifetime.as_ref().is_some_and(|life| {
+                        life.surviving
+                            .get(&position)
+                            .is_some_and(|names| !names.is_empty())
+                            || life
+                                .authorized
+                                .get(&position)
+                                .is_some_and(|names| !names.is_empty())
+                    })
+                });
+                if !has_live_loan {
+                    continue;
+                }
                 for (edge, actions) in block.terminator.cleanup_rosters() {
                     for (ordinal, action) in actions.iter().enumerate() {
                         if matches!(
@@ -778,12 +835,7 @@ impl<'a> super::Storage<'a> {
                                         action_ordinal: ordinal,
                                     },
                                 )
-                                .map_err(|_| {
-                                    self.unsupported(
-                                        Construct::Edge(edge),
-                                        "cleanup has no exact call-flow effects",
-                                    )
-                                })?;
+                                .map_err(|error| graph_refusal(module, error))?;
                             cleanup_flow.insert((edge, ordinal), effect);
                         }
                     }
