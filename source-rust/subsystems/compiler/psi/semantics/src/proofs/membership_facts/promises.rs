@@ -41,6 +41,51 @@ pub(super) fn selected_normal_input(
     bind_result(None, source, &actual)
 }
 
+/// An exact machine may establish provenance on its own whole result. An
+/// issuer identity alone proves no predicate, prerequisite or conserved content.
+fn exact_issuer_establishes_result(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    fact: &Fact,
+) -> bool {
+    use terminal_psi::{StructuralEstablishmentRoute, TerminalMachineResult};
+
+    let routes = match (&machine.result, &fact.subject, fact.domain) {
+        (TerminalMachineResult::Scalar(result), Subject::Value(value), Domain::Scalar(id))
+            if result.id == *value =>
+        {
+            crate::scalar_qualifications::scalar_domain(module, id)
+                .filter(|domain| domain.predicate.is_none() && domain.has_no_required_memberships())
+                .and_then(|domain| domain.establishment_routes.as_deref())
+        }
+        (
+            TerminalMachineResult::Structural(result),
+            Subject::Storage {
+                version: ContentPlaceVersion::Current,
+                location,
+            },
+            Domain::Structural(id),
+        ) if *location == DescriptorLocation::whole(result.place) => module
+            .structural_domain(id)
+            .filter(|domain| {
+                domain.complete_predicate_theory
+                    && domain.predicate.is_none()
+                    && domain.byte_predicate.is_none()
+                    && domain.content_projection.is_none()
+                    && domain.has_no_required_memberships()
+            })
+            .and_then(|domain| domain.establishment_routes.as_deref()),
+        _ => None,
+    };
+    let (Some(routes), Some(declaration)) = (routes, machine.declaration.as_ref()) else {
+        return false;
+    };
+    routes.iter().any(|route| {
+        matches!(route, StructuralEstablishmentRoute::ExactMachine { .. })
+            && crate::domain_issuance::issuer_route_authorizes(module, machine, declaration, route)
+    })
+}
+
 /// Join each published promise to its checked body once. A provider's normal
 /// guarantees are owed even when its implementation omits an explicit clause.
 pub(super) fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, ReturnPromise)>> {
@@ -83,7 +128,10 @@ pub(super) fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId
                 )?
             };
             let fact = binding.membership(module, Some(machine.id), row)?;
-            if result && conserved_into_result(module, machine, &fact) {
+            if result
+                && (conserved_into_result(module, machine, &fact)
+                    || exact_issuer_establishes_result(module, machine, &fact))
+            {
                 continue;
             }
             // Cases, indices and dereferences still owe formation evidence;
