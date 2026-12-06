@@ -408,7 +408,8 @@ impl<'t> Program<'t> {
                 if access.is_exclusive() && lender.borrowed.is_none() && !lender.assignable {
                     return unserved("exclusive loan of an immutable binding");
                 }
-            } else if matches!(root.kind, ExpressionKind::OwnedTemporary { .. }) {
+            } else if crate::read::storage_path::names_storage(&place) {
+                // A match arm borrows its saved subject at the original projection.
                 if !explicit
                     && !(formal.access == ReferenceAccess::Shared
                         && formal.referent == crate::body::BorrowedReferent::Value

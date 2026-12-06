@@ -835,11 +835,7 @@ impl<'a> Analysis<'a> {
             }
             let mut explicit_retirements = IdSet::new();
             for action in supplied {
-                if let TerminalAffineCleanupAction::RetireHome(place) = action
-                    && self
-                        .root(*place)?
-                        .is_some_and(|root| root.owned && !root.affine)
-                {
+                if let TerminalAffineCleanupAction::RetireHome(place) = action {
                     explicit_retirements.insert(*place);
                 }
             }
@@ -861,13 +857,26 @@ impl<'a> Analysis<'a> {
                         .root(place)?
                         .ok_or(Error::malformed("allocated home has no ownership row"))?;
                     let structural_type = root.structural_type;
+                    let explicit = root.owned && explicit_retirements.contains(place);
+                    let pinned = target.is_some_and(|target| {
+                        self.residences.get(raw).is_some_and(|regions| {
+                            regions
+                                .iter()
+                                .any(|region| region.live.contains(&(target, 0)))
+                        })
+                    });
+                    if explicit && pinned {
+                        return Err(Error::Violation {
+                            detail: "a reference outlives the storage it borrows",
+                            site: Some(Site::Edge(edge)),
+                        });
+                    }
                     if !root.affine {
                         let unrestricted =
                             root.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted;
                         // A copied descriptor still keeps its own loan alive.
                         // Retire its dead home at its establishment position,
                         // before an older backing owner can be disposed.
-                        let explicit = explicit_retirements.contains(place);
                         let retired_at_join = !bound_output
                             && owned_there.is_some_and(|there| there.regions[raw].is_none())
                             && unrestricted;
@@ -904,13 +913,6 @@ impl<'a> Analysis<'a> {
                         }
                         continue;
                     }
-                    let pinned = target.is_some_and(|target| {
-                        self.residences.get(raw).is_some_and(|regions| {
-                            regions
-                                .iter()
-                                .any(|region| region.live.contains(&(target, 0)))
-                        })
-                    });
                     let read_there = pinned || needed.is_some_and(|needed| needed.contains(place));
                     let there = owned_there.map(|there| there.regions[raw].as_ref());
                     let still_owed = !read_there
@@ -918,7 +920,10 @@ impl<'a> Analysis<'a> {
                         && self
                             .needs_explicit_disposition(place, region)
                             .map_err(|error| error.at(Site::Edge(edge)))?;
-                    if (read_there || still_owed) && there.is_none_or(|there| there.is_some()) {
+                    if !explicit
+                        && (read_there || still_owed)
+                        && there.is_none_or(|there| there.is_some())
+                    {
                         if let Some(Some(there)) = there
                             && there != region
                         {

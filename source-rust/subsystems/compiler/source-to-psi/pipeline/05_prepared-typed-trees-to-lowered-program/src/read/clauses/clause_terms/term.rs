@@ -1005,7 +1005,12 @@ impl Program<'_> {
                         )
                     }
                     ExpressionNode::Float(literal) => {
-                        let value = self.float_literal(id, literal, expected)?;
+                        let value = self.float_literal(
+                            id,
+                            literal,
+                            expected,
+                            SourceOrigin::of(table.source_span(read)),
+                        )?;
                         (
                             ScalarTerm::IeeeFloatLiteral(value),
                             ValueType::plain(ScalarType::IeeeFloat(value.format())),
@@ -1081,10 +1086,8 @@ impl Program<'_> {
                             self.complete_anonymous_operators(id, owner, &evaluated.operators)?;
                         }
                         (
-                            ScalarTerm::Integer {
-                                scalar_type: evaluated.integer,
-                                value: evaluated.value,
-                            },
+                            ScalarTerm::integer_literal(evaluated.integer, evaluated.value)
+                                .map_err(|_| unavailable("invalid landed integer term"))?,
                             ValueType::plain(ScalarType::Integer(evaluated.integer)),
                         )
                     }
@@ -1352,10 +1355,8 @@ impl Program<'_> {
                                     )?;
                                 }
                                 (
-                                    ScalarTerm::Integer {
-                                        scalar_type: evaluated.integer,
-                                        value: evaluated.value,
-                                    },
+                                    ScalarTerm::integer_literal(evaluated.integer, evaluated.value)
+                                        .map_err(|_| unavailable("invalid landed integer term"))?,
                                     ValueType::plain(ScalarType::Integer(evaluated.integer)),
                                 )
                             }
@@ -1388,7 +1389,12 @@ impl Program<'_> {
                                 after,
                             );
                         }
-                        self.scalar_domain_cast_type(id, cast.result_type, before)?;
+                        self.scalar_domain_cast_type(
+                            id,
+                            cast.result_type,
+                            before,
+                            SourceOrigin::of(table.source_span(read)),
+                        )?;
                         return Err(unavailable(
                             "value cast in a clause changes its qualification",
                         ));
@@ -1809,16 +1815,25 @@ impl Program<'_> {
                             .collect::<Checked<Vec<_>>>()?;
                         (result, parameters)
                     };
+                    let origin = SourceOrigin::of(table.source_span(expression));
                     if expected.is_some_and(|expected| expected != result) {
-                        return Err(unavailable(
-                            "clause application result differs from the written carrier",
+                        return Err(crate::reject(
+                            id,
+                            origin,
+                            "clause application result type differs from the expected carrier",
                         ));
                     }
                     expected = Some(result);
                     let actuals = table.expression_handles(call.arguments);
                     if parameters.len() != actuals.len() {
-                        return Err(unavailable(
-                            "clause application arity differs from its signature",
+                        return Err(crate::reject(
+                            id,
+                            origin,
+                            format!(
+                                "clause application expects {} argument(s), got {}",
+                                parameters.len(),
+                                actuals.len()
+                            ),
                         ));
                     }
                     let mut arguments = Vec::with_capacity(actuals.len());
@@ -1832,12 +1847,20 @@ impl Program<'_> {
                             self.required_machine(id, target, "clause application target")?;
                         let required = self.required_callables(id, callee)?;
                         if required.len() != call.machine_arguments.len() {
-                            return Err(unavailable(
-                                "generic mathematical machine applied to the wrong number of machines",
+                            return Err(crate::reject(
+                                id,
+                                origin,
+                                format!(
+                                    "generic mathematical machine expects {} machine argument(s), got {}",
+                                    required.len(),
+                                    call.machine_arguments.len()
+                                ),
                             ));
                         }
                         for (argument, required) in call.machine_arguments.iter().zip(&required) {
-                            arguments.push(self.machine_argument(id, argument, required, values)?);
+                            arguments.push(
+                                self.machine_argument(id, argument, required, values, origin)?,
+                            );
                         }
                     }
                     for (ty, &actual) in parameters.into_iter().zip(actuals) {
@@ -1975,8 +1998,10 @@ impl Program<'_> {
                         false,
                         |program, callee, body, result, actual_places| {
                             if result != written {
-                                return Err(unavailable(
-                                    "clause application result differs from the written carrier",
+                                return Err(crate::reject(
+                                    id,
+                                    SourceOrigin::of(source),
+                                    "clause application result type differs from the expected carrier",
                                 ));
                             }
                             let body = body.ok_or_else(|| {
@@ -2326,10 +2351,13 @@ impl Program<'_> {
                             "clause application needs an unconditional pure and total operation",
                         ));
                     }
+                    let origin = SourceOrigin::of(table.source_span(expression));
                     let result = self.value_type(id, signature.return_type)?;
                     if expected.is_some_and(|expected| expected != result) {
-                        return Err(unavailable(
-                            "clause application result differs from the written carrier",
+                        return Err(crate::reject(
+                            id,
+                            origin,
+                            "clause application result type differs from the expected carrier",
                         ));
                     }
                     expected = Some(result);
@@ -2339,8 +2367,14 @@ impl Program<'_> {
                         .ok_or_else(|| unavailable("clause application lost its parameters"))?;
                     let actuals = table.expression_handles(call.arguments);
                     if parameters.len() != actuals.len() {
-                        return Err(unavailable(
-                            "clause application arity differs from its signature",
+                        return Err(crate::reject(
+                            id,
+                            origin,
+                            format!(
+                                "clause application expects {} argument(s), got {}",
+                                parameters.len(),
+                                actuals.len()
+                            ),
                         ));
                     }
                     let mut arguments = Vec::with_capacity(actuals.len());

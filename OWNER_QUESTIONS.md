@@ -99,3 +99,33 @@ selectors, canonical user RIP/RSP, safe RFLAGS mask, and kernel-root restore on
 re-entry) while letting freestanding kernels stay 100% Omega source without
 hand-written `.S` entry stubs.
 
+
+### How should a Linux tool obtain its arguments when a Build launches it?
+
+An Omega Build can launch an editor or packer with a single pathname containing
+spaces, or with an empty argument. The [launch contract](wiki/spec/build/program_launch.md#hosted-argument-boundaries-and-encoding)
+preserves those boundaries. The [Linux private root](source-rust/foundation/bounded-process/src/private_root/private_root.rs)
+contains the tool's granted files and private scratch. It has no procfs.
+The [indexed reader](https://github.com/CathedralOS/Omega/pull/9275) read the
+expected bytes from a normal Linux launch. Through `launch_program`, the same
+native executable received `ArgumentRead::Error` for index 1. An Omega child
+that required that exact error and a child that ignored arguments both
+completed through the same grant.
+
+The kernel already supplies argc and argv on the initial stack. The
+[installed entry contract](wiki/spec/build/entry_roots.md#entry-shape-and-arrival-bridge)
+can lend arguments or install a scoped provider. The ordinary hosted entry
+supplies image and initial-storage extents. [Neither identifies the kernel's
+argument table or strings](source/library/system/entry_shapes.omg#L12).
+The [checked Linux view](source/library/system/linux_arguments.omg) takes an
+explicit borrow. The [CLI entry design](wiki/drafts/designs/structured_program_entry.md#how-linux-supplies-the-editors-pathname)
+proposes lending that view at startup. The launch spec settles the byte
+semantics and leaves the stock library interface open.
+
+Should a Linux tool select an argument-bearing entry and pass that view to
+code that needs it, or should the ordinary hosted entry also install a reader
+that a parameterless machine can call under `ProcessArguments`?
+**Recommend the explicit CLI entry.** The startup machine can lend individual
+byte slices to existing application code. A parameterless service would also
+need a specified lifetime and scope for its retained backing. Both choices
+can preserve the launcher's private filesystem.

@@ -91,6 +91,28 @@ impl<'a> Storage<'a> {
                     });
                 }
             }
+            for (edge, arguments) in block.terminator.successor_storage_transfers() {
+                if arguments.is_empty() {
+                    continue;
+                }
+                let at = Construct::Edge(edge);
+                let used = arguments
+                    .iter()
+                    .map(|argument| self.argument(argument, at))
+                    .collect::<Checked<Vec<_>>>()?;
+                touches.push(Touch {
+                    cleanup: None,
+                    at,
+                    block: block.id,
+                    up_to: usize::MAX,
+                    named: used.clone(),
+                    used,
+                    relied: Vec::new(),
+                    how: Touching::Whole,
+                    judged: true,
+                    releases: false,
+                });
+            }
             let (edge, used) = match &block.terminator {
                 Terminator::EliminateEmpty { edge, source, path } => {
                     let at = Construct::Edge(*edge);
@@ -172,12 +194,7 @@ impl<'a> Storage<'a> {
                 // including linear obligations, without cleanup or
                 // discharge claims" (process_exit.md, "Abandonment and
                 // survivors"), so no window has to be closed before it.
-                Terminator::Jump {
-                    edge,
-                    structural_arguments,
-                    ..
-                }
-                | Terminator::ExternalCompletion {
+                Terminator::ExternalCompletion {
                     edge,
                     structural_arguments,
                     ..
@@ -188,36 +205,7 @@ impl<'a> Storage<'a> {
                         .map(|argument| self.argument(argument, Construct::Edge(*edge)))
                         .collect::<Checked<Vec<_>>>()?,
                 ),
-                Terminator::Conditional {
-                    when_true,
-                    when_false,
-                    ..
-                } => {
-                    for successor in [when_true, when_false] {
-                        if successor.structural_arguments.is_empty() {
-                            continue;
-                        }
-                        let at = Construct::Edge(successor.edge);
-                        let used = successor
-                            .structural_arguments
-                            .iter()
-                            .map(|argument| self.argument(argument, at))
-                            .collect::<Checked<Vec<_>>>()?;
-                        touches.push(Touch {
-                            cleanup: None,
-                            at,
-                            block: block.id,
-                            up_to: usize::MAX,
-                            named: used.clone(),
-                            used,
-                            relied: Vec::new(),
-                            how: Touching::Whole,
-                            judged: true,
-                            releases: false,
-                        });
-                    }
-                    continue;
-                }
+                Terminator::Jump { .. } | Terminator::Conditional { .. } => continue,
                 Terminator::Return { edge, .. } | Terminator::ReturnUnit { edge, .. } => {
                     (*edge, Vec::new())
                 }

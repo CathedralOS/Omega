@@ -1334,6 +1334,25 @@ impl<'a> Storage<'a> {
                 if arguments.is_empty() {
                     continue;
                 }
+                // A call that returns a transparent reference or view
+                // (`@mutable T`, `@mutable [T]`, `@mutable [u8]`) has no hidden
+                // completion hook: non-invocation uses (reads, case checks,
+                // copies) cannot mutate the referent, and stores/calls through
+                // the reference already record their own writes in `self.log`.
+                let transparent_reference = operation
+                    .result
+                    .as_structural()
+                    .and_then(|result| self.module.structural_type(result.structural_type))
+                    .is_some_and(|decl| {
+                        matches!(
+                            decl.shape,
+                            StructuralTypeShape::Reference { .. }
+                                | StructuralTypeShape::ByteSequence(
+                                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                                )
+                                | StructuralTypeShape::ElementView { .. }
+                        )
+                    });
                 let concerns = Construct::Operation(operation.id);
                 let reg_pos_u32 = crate::position(reg_pos, self.machine)?;
                 let retained = if let Some(predecessors) = flow_predecessors.as_ref() {
@@ -1382,6 +1401,21 @@ impl<'a> Storage<'a> {
                     else {
                         continue;
                     };
+                    let already_written_at = |block: BlockId, position: usize| {
+                        self.log.iter().any(|row| {
+                            row.block == block
+                                && row.position == position
+                                && backing.address_count() > 0
+                                && (0..backing.address_count()).all(|bi| {
+                                    let target = backing.address(bi);
+                                    (0..row.backing.address_count()).any(|wi| {
+                                        let written = row.backing.address(wi);
+                                        written.root == target.root
+                                            && target.segments.starts_with(&written.segments)
+                                    })
+                                })
+                        })
+                    };
                     for &(live_block, live_pos) in &loan.lifetime.live {
                         if (live_block, live_pos) == (block.id, reg_pos_u32) {
                             continue;
@@ -1392,8 +1426,16 @@ impl<'a> Storage<'a> {
                         };
                         let live_idx = live_pos as usize;
                         if live_idx < target_block.operations.len() {
-                            if !loan.lifetime.live.contains(&(live_block, live_pos + 1)) {
+                            if !loan.lifetime.live.contains(&(live_block, live_pos + 1))
+                                && !already_written_at(live_block, live_idx + 1)
+                            {
                                 let op_at = &target_block.operations[live_idx];
+                                if transparent_reference
+                                    && op_at.kind.declared_invocation().is_none()
+                                    && op_at.kind.callable_invocation().is_none()
+                                {
+                                    continue;
+                                }
                                 writes.push(Logged {
                                     destination: destination.clone(),
                                     backing: backing.clone(),
@@ -1403,7 +1445,9 @@ impl<'a> Storage<'a> {
                                     stored: Stored::MayChange(MutationSource::RetainedMutableLoan),
                                 });
                             }
-                        } else if live_idx == target_block.operations.len()
+                        } else if !transparent_reference
+                            && live_idx == target_block.operations.len()
+                            && !already_written_at(live_block, target_block.operations.len())
                             && flow
                                 .as_ref()
                                 .and_then(|flow| flow.get(&(live_block, live_pos)))
