@@ -208,7 +208,17 @@ fn identity_ring_target(target: &ScalarTerm, root: &ScalarTerm) -> Option<Intege
             left,
             right,
         }
+        | ScalarTerm::WrappingIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        }
         | ScalarTerm::ExactIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::WrappingIntegerRemainder {
             scalar_type,
             left,
             right,
