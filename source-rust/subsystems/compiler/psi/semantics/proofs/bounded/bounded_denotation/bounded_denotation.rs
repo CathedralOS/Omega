@@ -255,13 +255,15 @@ use numerals::NumeralPositions;
 pub use source_theories::{
     SourceContentTheory, SourceIntegerPositions, SourceIntegerTheory, SourceIntegerVocabulary,
 };
+#[cfg(test)]
+use vocabulary::DIV_BOUND_FORMULAS;
 use vocabulary::{
-    ArithKind, ArithPolicy, BinaryOp, CORE_LAW_FORMULAS, CoreLaw, DIV_BOUND_FORMULAS,
-    IntegerOperation, IntegerRelation, MathTermKey, NumeralCtor, QUOT_BOUND_FORMULAS, RelOp,
-    ShiftOp, UnaryOp, affine_carrier_endpoint_equality, affine_root_premise,
-    affine_witness_root_expression, eval_closed_math, integer_parts, integer_value_of,
-    magnitude_bits, math_less_or_equal_sides, math_literal_value, propositions_match,
-    round_trip_endpoints, signed_literal, unbounded_integer,
+    ArithKind, ArithPolicy, BinaryOp, CORE_LAW_FORMULAS, CoreLaw, IntegerOperation,
+    IntegerRelation, MathTermKey, NumeralCtor, QUOT_BOUND_FORMULAS, RelOp, ShiftOp, UnaryOp,
+    affine_carrier_endpoint_equality, affine_root_premise, affine_witness_root_expression,
+    eval_closed_math, integer_parts, integer_value_of, magnitude_bits, math_less_or_equal_sides,
+    math_literal_value, propositions_match, round_trip_endpoints, signed_literal,
+    unbounded_integer,
 };
 
 #[cfg(test)]

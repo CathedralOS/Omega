@@ -229,6 +229,8 @@ enum Meaning {
     LessOrEqual,
     Binary(BinaryOp),
     Pow2,
+    Quot,
+    Rem,
     Constant(i128),
     Numeral(NumeralCtor),
     Operation(IntegerOperation),
@@ -278,6 +280,10 @@ impl<'a> Model<'a> {
         }
         if let Some(pow2) = t.integer_theory.pow2_laws() {
             give(Some(pow2.int_pow2), Meaning::Pow2);
+        }
+        if let Some(div_ops) = t.integer_theory.div_ops() {
+            give(Some(div_ops.int_quot), Meaning::Quot);
+            give(Some(div_ops.int_rem), Meaning::Rem);
         }
         for c in [NumeralCtor::Double, NumeralCtor::Odd, NumeralCtor::Negate] {
             give(t.numeral_ctors[c.slot()], Meaning::Numeral(c));
@@ -456,6 +462,8 @@ impl<'a> Model<'a> {
                             u32::try_from(x).ok().and_then(|s| 1i128.checked_shl(s))
                         }
                     }
+                    (Some(Meaning::Quot), &[l, r]) => (r != 0).then(|| l / r),
+                    (Some(Meaning::Rem), &[l, r]) => (r != 0).then(|| l % r),
                     (Some(Meaning::Numeral(NumeralCtor::Double)), &[x]) => Some(2 * x),
                     (Some(Meaning::Numeral(NumeralCtor::Odd)), &[x]) => Some(2 * x + 1),
                     (Some(Meaning::Numeral(NumeralCtor::Negate)), &[x]) => Some(-x),
@@ -481,7 +489,6 @@ impl<'a> Model<'a> {
                 Some(i128::from(in_carrier(ty, x)? == in_carrier(ty, y)?))
             }
             (IntegerOperation::MathQuot, &[n, d], _) => (d != 0).then(|| n / d),
-            (IntegerOperation::MathRem, &[n, d], _) => (d != 0).then(|| n % d),
             (
                 IntegerOperation::Arith(
                     ArithPolicy::Exact | ArithPolicy::Wrapping | ArithPolicy::Saturating,
@@ -857,9 +864,9 @@ fn premise_free_laws_have_refuted_twins() {
         );
         built.push((
             law,
-            d.build_law_formula(arity, law, None).unwrap(),
+            d.build_law_formula(arity, law).unwrap(),
             twin,
-            d.build_law_formula(arity, twin, None).unwrap(),
+            d.build_law_formula(arity, twin).unwrap(),
         ));
     }
 
@@ -937,7 +944,7 @@ fn a_division_law_with_the_wrong_rounding_fails_at_a_carrier_value() {
         },
     );
     let rounded_up = d
-        .build_law_formula(2, "#0<=0 -> #1<=1 -> 0<=((0/1)*1)", Some(ty))
+        .build_law_formula(2, "#0<=0 -> #1<=1 -> 0<=((0/1)*1)")
         .unwrap();
     let model = Model::new(&d, Arithmetic::Carriers, carrier_values(ty));
     let held = model.evaluate(law);

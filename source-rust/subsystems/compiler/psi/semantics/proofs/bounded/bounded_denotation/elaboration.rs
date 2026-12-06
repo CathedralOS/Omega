@@ -1292,6 +1292,26 @@ impl<'a> Elaboration<'a> {
                     .map(|&i| self.cited_axiom(i))
                     .collect::<Result<Vec<_>, _>>()?;
                 let rb = &root_bound.conclusion;
+                if rule == AcceptedProofRule::IntegerQuotientAtMostDividend {
+                    let ev = self
+                        .denotation
+                        .quotient_at_most_dividend_evidence(rb, root, &defs, &proof.conclusion)?
+                        .ok_or(BoundedDenotationError::Unsupported(
+                            "integer quotient at most dividend",
+                        ))?;
+                    self.rules.insert(rule);
+                    return Ok(ev);
+                }
+                if rule == AcceptedProofRule::IntegerRemainderWithinDividend {
+                    let ev = self
+                        .denotation
+                        .remainder_within_dividend_evidence(rb, root, &defs, &proof.conclusion)?
+                        .ok_or(BoundedDenotationError::Unsupported(
+                            "integer remainder within dividend",
+                        ))?;
+                    self.rules.insert(rule);
+                    return Ok(ev);
+                }
                 let derived = if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
                     false,
                     rb,

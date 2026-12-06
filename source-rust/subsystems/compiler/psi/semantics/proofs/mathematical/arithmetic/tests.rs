@@ -19,6 +19,9 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
     let (_, _, compare_ops, compare) = theory
         .ensure_compare_laws(&mut arena, &mut declarations)
         .expect("emit compare integer theory");
+    let (_, _, _, div_ops, div_laws) = theory
+        .ensure_div_laws(&mut arena, &mut declarations)
+        .expect("emit division integer theory");
 
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
     let signature = check_signature_with_attribution(&mut arena, &declarations, &mut budget)
@@ -108,6 +111,31 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         compare.int_le_to_lt_bool_false,
         compare.int_eq_bool_false_to_ne,
         compare.int_ne_to_eq_bool_false,
+        div_ops.nat_rem,
+        div_ops.nat_div,
+        div_ops.int_abs_nat,
+        div_ops.int_quot,
+        div_ops.int_rem,
+        div_laws.nat_div_rem_spec,
+        div_laws.int_quot_rem_eq,
+        div_laws.int_rem_nonneg,
+        div_laws.int_rem_nonpos,
+        div_laws.nat_rem_le_dividend,
+        div_laws.int_rem_le_upper,
+        div_laws.int_rem_ge_lower,
+        div_laws.nat_div_le_dividend,
+        div_laws.int_quot_le_dividend,
+        div_laws.int_quot_lt_dividend,
+        div_laws.int_div_bound_nonneg,
+        div_laws.int_div_bound_nonpos,
+        div_laws.nat_rem_lt,
+        div_laws.int_rem_lt_pos,
+        div_laws.int_rem_gt_neg_pos,
+        div_laws.int_rem_neg_divisor,
+        div_laws.int_quot_bound_pos_upper,
+        div_laws.int_quot_bound_pos_lower,
+        div_laws.int_quot_bound_neg_upper,
+        div_laws.int_quot_bound_neg_lower,
     ];
     for decl in key_theorems {
         let term = arena.insert(Term::Constant {
