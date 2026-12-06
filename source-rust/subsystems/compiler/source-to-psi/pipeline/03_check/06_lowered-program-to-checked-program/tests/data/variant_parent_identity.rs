@@ -113,6 +113,7 @@ enum Verdict {
     /// product no correct stage 05 issues.
     Refused(Refusal),
     /// The checker does not judge this form and accepts nothing in it.
+    #[allow(dead_code)]
     Unserved(Refusal),
 }
 
@@ -313,10 +314,14 @@ fn a_payload_lent_through_the_other_sums_case_is_refused() {
             }
             retarget(machine);
         });
-        let Verdict::Unserved(refusal) = verdict else {
+        let Verdict::Refused(refusal) = verdict else {
             panic!("the changed loan must be refused: {verdict:?}")
         };
-        assert_eq!(refusal.reason, RefusalReason::Unsupported, "{refusal:?}");
+        assert_eq!(
+            refusal.reason,
+            RefusalReason::ForeignIdentity,
+            "{refusal:?}"
+        );
         assert_eq!(
             refusal.site,
             RefusalSite::Machine(machine.id, Construct::Operation(call))

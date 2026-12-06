@@ -90,21 +90,38 @@ fn a_block_local_that_outlives_its_arm_is_refused() {
 #[test]
 fn a_loan_of_a_block_local_used_after_the_block_is_refused() {
     let fixture = program::prepare_source(program::ESCAPE, &["escape"]);
-    match judged(fixture.lower()) {
-        Verdict::Refused(detail) => assert!(
-            detail.contains("storage is changed while a conflicting reference remains live"),
-            "{detail}"
-        ),
-        other => panic!("the loan outlives its block: {other:?}"),
+    let lowered = fixture.lower_program(&fixture.program);
+    match lowered.closure {
+        Err(refusal) => {
+            assert_eq!(
+                refusal.reason,
+                terminal_check_tables::RefusalReason::Violation,
+                "{refusal:?}"
+            );
+            assert!(
+                refusal
+                    .detail
+                    .contains("arrivals that disagree on a window held by a live reference"),
+                "{refusal:?}"
+            );
+        }
+        Ok(_) => match judged(lowered) {
+            Verdict::Refused(detail) => assert!(
+                detail.contains("storage is changed while a conflicting reference remains live"),
+                "{detail}"
+            ),
+            other => panic!("the loan outlives its block: {other:?}"),
+        },
     }
 }
 
 #[test]
 fn a_block_arm_crash_and_transition_with_valid_contracts_are_accepted() {
     let fixture = program::prepare_source(program::CONTROL_FLOW, &["guarded_crash", "early_exit"]);
+    let verdict = judged(fixture.lower());
     assert!(
-        matches!(judged(fixture.lower()), Verdict::Accepted),
-        "guarded crash and early transition in block arms must pass checking"
+        matches!(verdict, Verdict::Accepted),
+        "guarded crash and early transition in block arms must pass checking: {verdict:?}"
     );
 }
 
