@@ -59,7 +59,7 @@ target instruction definitions in one place.
 /*
 Provenance and custody boundaries:
 
-We consume `AllocatedBody` from native stage 07, including its settled
+We consume `RetainedAllocation` within native stage 07, including its settled
 preservation requirements and register environment. We publish `MachineBody`
 (`representations/post-allocation-machine/published`) for stage 09 frame
 planning, and return `RetainedPostAllocationMachine` separately only when the
@@ -69,8 +69,6 @@ current `PostAllocationMachineProgram`. That form owns physical choices and
 shares the exact unchanged function instruction/contract chunks. It retains no
 selected-program container or allocation callback.
 */
-
-#![forbid(unsafe_code)]
 
 macro_rules! stage_error_display {
     ($error:ty, $stage:literal) => {
@@ -116,15 +114,10 @@ use optimization::{PostAllocationMachineOptimizationError, PostAllocationMachine
 use plan::{PlanSources, compute_post_allocation_machine_plan};
 use plan::{PostAllocationMachineError, ValidatedPostAllocationMachinePlan};
 
-/// Machine lowering takes the allocation issued by the register allocator.
-///
-/// ```compile_fail,E0308
-/// fn bypass(bare: register_homes::AllocatedProgramFacts<'_>) {
-///     let _ = register_homes_to_post_allocation_machine::stage_optimized_post_allocation_machine_plan(bare);
-/// }
-/// ```
-pub fn stage_optimized_post_allocation_machine_plan(
-    allocated: &allocated_body::AllocatedBody,
+/// Lower the admitted allocation into a sealed `MachineBody` directly,
+/// retaining replay evidence only when the body requested independent audit.
+pub(crate) fn stage_optimized_post_allocation_machine_plan(
+    allocated: &crate::allocation::RetainedAllocation,
 ) -> Result<PostAllocationMachineOutput, OptimizedPostAllocationMachinePipelineError> {
     let allocation = allocated.facts();
     let environment = allocation.environment;
@@ -177,12 +170,12 @@ pub fn stage_optimized_post_allocation_machine_plan(
 }
 
 #[derive(Debug)]
-pub struct PostAllocationMachineOutput {
-    pub program: machine_body::MachineBody,
-    pub replay: Option<RetainedPostAllocationMachine>,
+pub(crate) struct PostAllocationMachineOutput {
+    pub(crate) program: machine_body::MachineBody,
+    pub(crate) replay: Option<RetainedPostAllocationMachine>,
 }
 
-/// Optional replay evidence retained by stage 08 when the body requests
+/// Optional replay evidence retained by stage 07 when the body requests
 /// independent verification (`FixedFrameCorrespondence`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetainedPostAllocationMachine {
