@@ -13,7 +13,7 @@ M28 `provider-correspondence` backend verifier
 Fails closed with `CHK_PROVIDER_CORRESP` (204).
 */
 
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as chk;
 
 public const CORR_REASON_OK: u8             = 0;
 public const CORR_REASON_COUNT_MISMATCH: u8 = 1;

@@ -25,6 +25,7 @@ Stack discipline: `CheckState` is allocated only inside leaf `run_proof_groups()
 use {omega_bignum}/bignum.omg as bn;
 use {omega_bignum}/float_bits.omg as fbits;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/bounded_proof.omg as bp;
 use {compiler_psi_to_native}/verify_install.omg as vinst;
 use {compiler_psi_to_native}/verify_provider.omg as vprov;
@@ -117,7 +118,7 @@ machine test_g2_rational_and_float_bits() -> bool terminates? {
 
 // --- G3: Bounded Affine, Remainder & Quotient Proofs ---
 
-machine test_g3_affine_proofs(cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g3_affine_proofs(cs: @mutable |cst|::CheckState) -> bool terminates? {
     |chk|::reset_check_state(cs);
     // Positive: a % d < d, a % d <= a, a / d <= a, a / d < a (for a >= 1, d >= 2)
     let p_rem_d: |bp|::ProofVerdict = |bp|::prove_rem_lt_divisor(cs, 0, 1000, 3, 10);
@@ -150,14 +151,14 @@ machine test_g3_affine_proofs(cs: @mutable |chk|::CheckState) -> bool terminates
     let n_aff: |bp|::ProofVerdict = |bp|::prove_affine_chain(cs, ch_neg);
 
     p_rem_d.proved && p_rem_a.proved && p_q_le.proved && p_q_lt.proved && p_aff.proved
-        && !n_rem.proved && n_rem.err_code == |chk|::CHK_DIV_ZERO
-        && !n_q.proved && n_q.err_code == |chk|::CHK_AFFINE_UNPROVED
-        && !n_aff.proved && n_aff.err_code == |chk|::CHK_AFFINE_UNPROVED
+        && !n_rem.proved && n_rem.err_code == |cst|::CHK_DIV_ZERO
+        && !n_q.proved && n_q.err_code == |cst|::CHK_AFFINE_UNPROVED
+        && !n_aff.proved && n_aff.err_code == |cst|::CHK_AFFINE_UNPROVED
 }
 
 // --- G4: IEEE-754 Order Chains, Exactness & -0.0 Transport Refusal ---
 
-machine test_g4_ieee_float_proofs(cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g4_ieee_float_proofs(cs: @mutable |cst|::CheckState) -> bool terminates? {
     |chk|::reset_check_state(cs);
     // f64 bits: 1.0 = 0x3FF0_0000_0000_0000 (4607182418800017408), 1.5 = 4609434218613702656, 2.0 = 4611686018427387904
     let f_1_0: u64 = 4607182418800017408u64;
@@ -204,16 +205,16 @@ machine test_g4_ieee_float_proofs(cs: @mutable |chk|::CheckState) -> bool termin
     let n_tr: |bp|::ProofVerdict = |bp|::prove_float_eq_transport(cs, 0u64, neg_z64, true, true);
 
     p_oc.proved
-        && !n_empty.proved && n_empty.err_code == |chk|::CHK_FLOAT_ORDER_EMPTY
-        && !n_comp.proved && n_comp.err_code == |chk|::CHK_FLOAT_ORDER_EMPTY
-        && p_i2f32.proved && !n_i2f32.proved && n_i2f32.err_code == |chk|::CHK_FLOAT_EXACTNESS
-        && p_f2i.proved && !n_f2i.proved && n_f2i.err_code == |chk|::CHK_FLOAT_EXACTNESS
-        && p_tr.proved && !n_tr.proved && n_tr.err_code == |chk|::CHK_FLOAT_NEG_ZERO_TRANSP
+        && !n_empty.proved && n_empty.err_code == |cst|::CHK_FLOAT_ORDER_EMPTY
+        && !n_comp.proved && n_comp.err_code == |cst|::CHK_FLOAT_ORDER_EMPTY
+        && p_i2f32.proved && !n_i2f32.proved && n_i2f32.err_code == |cst|::CHK_FLOAT_EXACTNESS
+        && p_f2i.proved && !n_f2i.proved && n_f2i.err_code == |cst|::CHK_FLOAT_EXACTNESS
+        && p_tr.proved && !n_tr.proved && n_tr.err_code == |cst|::CHK_FLOAT_NEG_ZERO_TRANSP
 }
 
 // --- G5: --floor-only, counterexample search & trait default-arg resolution ---
 
-machine test_g5_floor_cex_defaults(cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g5_floor_cex_defaults(cs: @mutable |cst|::CheckState) -> bool terminates? {
     |chk|::reset_check_state(cs);
     // CLI parse of `--floor-only` wired to CheckState
     mutable argv: |cspec|::CliArgv;
@@ -237,7 +238,7 @@ machine test_g5_floor_cex_defaults(cs: @mutable |chk|::CheckState) -> bool termi
     let p_floor_rem: |bp|::ProofVerdict = |bp|::prove_rem_lt_divisor(cs, 0, 50, 2, 10);
     let ok_floor: bool = plan.exit_code == 0 && plan.floor_only
         && cs.floor_only_mode == 1
-        && !n_floor.proved && n_floor.err_code == |chk|::CHK_PROOF_FLOOR_ONLY
+        && !n_floor.proved && n_floor.err_code == |cst|::CHK_PROOF_FLOOR_ONLY
         && p_floor_rem.proved;
 
     // Leaf-allocated CexRangeTable counterexample search
@@ -269,25 +270,25 @@ machine test_g5_floor_cex_defaults(cs: @mutable |chk|::CheckState) -> bool termi
     let b_bad: |bp|::TraitBoundArgs = |bp|::bind_default_trait_args(bad_spec, 1, trait_in);
     let ok_def: bool = b_ok.ok && b_ok.bound_count == 3
         && b_ok.args[0] == 99 && b_ok.args[1] == 99 && b_ok.args[2] == 42
-        && !b_bad.ok && b_bad.err_code == |chk|::CHK_DEFAULT_ARG_MISMATCH;
+        && !b_bad.ok && b_bad.err_code == |cst|::CHK_DEFAULT_ARG_MISMATCH;
 
     ok_floor && ok_cex && ok_def
 }
 
 // Leaf frame holding CheckState for G3..G5 so it never overlaps G10 buffers.
 machine run_proof_groups() -> u8 terminates? {
-    mutable cs: |chk|::CheckState;
+    mutable cs: |cst|::CheckState;
     transition test_g3_affine_proofs(@mutable cs) {
         true -> g4(@mutable cs),
         _ -> 3
     }
-    machine g4(cs: @mutable |chk|::CheckState) -> u8 terminates? {
+    machine g4(cs: @mutable |cst|::CheckState) -> u8 terminates? {
         transition test_g4_ieee_float_proofs(cs) {
             true -> g5(cs),
             _ -> 4
         }
     }
-    machine g5(cs: @mutable |chk|::CheckState) -> u8 terminates? {
+    machine g5(cs: @mutable |cst|::CheckState) -> u8 terminates? {
         transition test_g5_floor_cex_defaults(cs) {
             true -> 0,
             _ -> 5
@@ -324,7 +325,7 @@ machine test_g6_verify_install() -> bool terminates? {
     let r_assump: |vinst|::InstallVerifyResult = |vinst|::verify_installation_admission(@tbl);
 
     r_pos.ok
-        && !r_asym.ok && r_asym.err_code == |chk|::CHK_INSTALL_ADMISSION && r_asym.reason == |vinst|::INST_REASON_SIM_ASYMMETRIC
+        && !r_asym.ok && r_asym.err_code == |cst|::CHK_INSTALL_ADMISSION && r_asym.reason == |vinst|::INST_REASON_SIM_ASYMMETRIC
         && !r_reent.ok && r_reent.reason == |vinst|::INST_REASON_NON_REENTRANT
         && !r_assump.ok && r_assump.reason == |vinst|::INST_REASON_ASSUMPTION
 }
@@ -363,7 +364,7 @@ machine test_g7_verify_provider() -> bool terminates? {
     let r_stk: |vprov|::ProviderVerifyResult = |vprov|::verify_provider_admission(@req);
 
     r_pos.ok && r_pos.total_stack_bytes == 1280
-        && !r_seal.ok && r_seal.err_code == |chk|::CHK_PROVIDER_ADMISSION && r_seal.reason == |vprov|::PROV_REASON_BAD_SEAL
+        && !r_seal.ok && r_seal.err_code == |cst|::CHK_PROVIDER_ADMISSION && r_seal.reason == |vprov|::PROV_REASON_BAD_SEAL
         && !r_leaf.ok && r_leaf.reason == |vprov|::PROV_REASON_AUTH_LEAF
         && !r_stk.ok && r_stk.reason == |vprov|::PROV_REASON_STACK_BUDGET
 }
@@ -401,7 +402,7 @@ machine test_g8_verify_corresp() -> bool terminates? {
     let r_cb: |vcorr|::CorrespVerifyResult = |vcorr|::verify_provider_correspondence(@tbl);
 
     r_pos.ok
-        && !r_abi.ok && r_abi.err_code == |chk|::CHK_PROVIDER_CORRESP && r_abi.reason == |vcorr|::CORR_REASON_ABI_MISMATCH
+        && !r_abi.ok && r_abi.err_code == |cst|::CHK_PROVIDER_CORRESP && r_abi.reason == |vcorr|::CORR_REASON_ABI_MISMATCH
         && !r_cb.ok && r_cb.reason == |vcorr|::CORR_REASON_CB_ARITY
 }
 

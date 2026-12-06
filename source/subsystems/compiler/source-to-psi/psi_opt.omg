@@ -32,6 +32,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 
 // --- Canonical Psi Optimization Pass Bitmask ---
 
@@ -86,8 +87,8 @@ public machine empty_opt_stats() -> PsiOptStats terminates? {
 
 public machine validate_opt_mask(req_mask: u32) -> u8 terminates? {
     transition (req_mask & (~63u32)) != 0 {
-        true -> |chk|::CHK_OPT_UNSUPPORTED,
-        _ -> |chk|::CHK_OK
+        true -> |cst|::CHK_OPT_UNSUPPORTED,
+        _ -> |cst|::CHK_OK
     }
 }
 
@@ -992,24 +993,24 @@ machine opt_pass_dead_pure_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
 
 // --- Pass (5): ProofCheckElision ---
 
-public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats) terminates? {
+public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats) terminates? {
     transition cs.ok {
         true -> walk_i(ir, cs, stats, 1),
         _ -> {}
     }
-    machine walk_i(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64) terminates? {
+    machine walk_i(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats, idx: u64) terminates? {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, cs, stats, idx),
             _ -> {}
         }
     }
-    machine step_i(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64)
+    machine step_i(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats, idx: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         try_elide(ir, cs, stats, idx, ins);
         transition { _ -> walk_i(ir, cs, stats, idx + 1) }
     }
-    machine try_elide(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    machine try_elide(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS terminates? {
         transition {
             (ins.op == |fir|::OP_ASSERT_REQ || ins.op == |fir|::OP_ASSERT_ENS || ins.op == |fir|::OP_DOMAIN_ASSERT) && ins.arg0 > 0 && ins.arg0 < 512 -> elide_assert(ir, cs, stats, idx, ins.arg0),
@@ -1017,7 +1018,7 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|chk|::Ch
             _ -> {}
         }
     }
-    machine elide_assert(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64, pred_v: u64)
+    machine elide_assert(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats, idx: u64, pred_v: u64)
     requires idx < |fir|::MAX_INSTS, pred_v < 1024 terminates? {
         match cs.val_known[pred_v] == 1 && cs.val_lo[pred_v] == 1 && cs.val_hi[pred_v] == 1 && cs.val_lo_neg[pred_v] == 0 && cs.val_hi_neg[pred_v] == 0 {
             true -> {
@@ -1027,7 +1028,7 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|chk|::Ch
             _ -> {}
         };
     }
-    machine elide_crash(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64, guard_v: u64)
+    machine elide_crash(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats, idx: u64, guard_v: u64)
     requires idx < |fir|::MAX_INSTS, guard_v < 1024 terminates? {
         match cs.val_known[guard_v] == 1 && cs.val_lo[guard_v] == 0 && cs.val_hi[guard_v] == 0 && cs.val_lo_neg[guard_v] == 0 && cs.val_hi_neg[guard_v] == 0 {
             true -> {
@@ -1455,23 +1456,23 @@ public machine psi_opt_effective_mask(req_mask: u32, disable_mask: u64) -> u32 t
 
 // --- Canonical Pipeline: Check(unopt) -> PreOptHistory -> PsiPasses(0..5) -> Check(opt) ---
 
-public machine recheck_opt_ir(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u8 terminates? {
+public machine recheck_opt_ir(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u8 terminates? {
     transition |chk|::check_machine(prog, ir, cs) {
-        true -> |chk|::CHK_OK,
-        _ -> |chk|::CHK_OPT_DEFECT
+        true -> |cst|::CHK_OK,
+        _ -> |cst|::CHK_OPT_DEFECT
     }
 }
 
 public machine run_psi_opt_pipeline_with_mask(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     req_mask: u32,
     disable_mask: u64
 ) -> PsiOptStats terminates? {
     mutable st: PsiOptStats = empty_opt_stats();
     let v_err: u8 = validate_opt_mask(req_mask);
-    transition v_err != |chk|::CHK_OK {
+    transition v_err != |cst|::CHK_OK {
         true -> fail_st(@mutable st, v_err),
         _ -> check_unopt(prog, ir, cs, req_mask, disable_mask, @mutable st)
     }
@@ -1487,14 +1488,14 @@ public machine run_psi_opt_pipeline_with_mask(
         }
     }
 
-    machine check_unopt(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, req_mask: u32, disable_mask: u64, st: @mutable PsiOptStats) -> PsiOptStats terminates? {
+    machine check_unopt(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, req_mask: u32, disable_mask: u64, st: @mutable PsiOptStats) -> PsiOptStats terminates? {
         transition |chk|::check_machine(prog, ir, cs) {
             true -> record_and_run(prog, ir, cs, req_mask, disable_mask, st),
             _ -> fail_st(st, cs.err_kind)
         }
     }
 
-    machine record_and_run(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, req_mask: u32, disable_mask: u64, st: @mutable PsiOptStats) -> PsiOptStats terminates? {
+    machine record_and_run(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, req_mask: u32, disable_mask: u64, st: @mutable PsiOptStats) -> PsiOptStats terminates? {
         let eff_mask: u32 = psi_opt_effective_mask(req_mask, disable_mask);
         let did16: u16 = (ir.decl_id & 65535) as u16;
         st.preopt_slot = |arena|::push_preopt_summary(prog, did16, cs.derived_crashes, cs.derived_reaches, 0, eff_mask, 1);
@@ -1507,7 +1508,7 @@ public machine run_psi_opt_pipeline_with_mask(
 
     machine finish_identity(rolled: bool, st: @mutable PsiOptStats) -> PsiOptStats terminates? {
         st.ok = true;
-        st.err_code = |chk|::CHK_OK;
+        st.err_code = |cst|::CHK_OK;
         st.rolled_back = rolled;
         PsiOptStats {
             ok: st.ok, err_code: st.err_code, rolled_back: st.rolled_back,
@@ -1517,7 +1518,7 @@ public machine run_psi_opt_pipeline_with_mask(
         }
     }
 
-    machine run_passes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, req_mask: u32, eff_mask: u32, disable_mask: u64, st: @mutable PsiOptStats) -> PsiOptStats terminates? {
+    machine run_passes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, req_mask: u32, eff_mask: u32, disable_mask: u64, st: @mutable PsiOptStats) -> PsiOptStats terminates? {
         let simd_disabled: bool = (disable_mask & OPT_SIMD_FUSION) != 0;
         st.rolled_back = (eff_mask != req_mask) || simd_disabled;
         match (eff_mask & OPT_CFG_CLEANUP) != 0 {
@@ -1572,9 +1573,9 @@ public machine run_psi_opt_pipeline_with_mask(
         let need_recheck: bool = (st.cfg_cleaned | st.sccp_folded | st.copies_propagated | st.gvn_eliminated) != 0;
         let rc: u8 = match need_recheck {
             true -> recheck_opt_ir(prog, ir, cs),
-            _ -> |chk|::CHK_OK
+            _ -> |cst|::CHK_OK
         };
-        st.ok = rc == |chk|::CHK_OK;
+        st.ok = rc == |cst|::CHK_OK;
         st.err_code = rc;
         PsiOptStats {
             ok: st.ok, err_code: st.err_code, rolled_back: st.rolled_back,
@@ -1588,7 +1589,7 @@ public machine run_psi_opt_pipeline_with_mask(
 public machine psi_opt_run_with_mask(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     disable_mask: u64
 ) -> PsiOptStats terminates? {
     run_psi_opt_pipeline_with_mask(prog, ir, cs, OPT_ALL_CORE, disable_mask)
@@ -1597,7 +1598,7 @@ public machine psi_opt_run_with_mask(
 public machine run_psi_opt_pipeline(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     req_mask: u32,
     disable_opt: bool
 ) -> PsiOptStats terminates? {

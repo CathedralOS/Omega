@@ -21,7 +21,7 @@ Reads ONLY an immutable `@[u8]` byte slice and its active byte length (<= 1 GiB)
 Allocates zero heap memory and tiny fixed-size local range arrays (< 512 B).
 */
 
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as chk;
 use verify_install.omg as vinst;
 use verify_provider.omg as vprov;
 use verify_corresp.omg as vcorr;

@@ -1,0 +1,297 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+End-to-end source-to-image convenience helpers that compose `omega_source`,
+`compiler_source_to_psi`, and `compiler_psi_to_native` for the application
+self-test suite (`pe64_test.omg`, `m21_test.omg`).
+
+Lives in `source/application/` so `compiler_psi_to_native` (`pe64.omg`,
+`elf64.omg`) remains strictly source-free and never imports `omega_source` or
+`compiler_source_to_psi`.
+*/
+
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_source_to_psi}/index.omg as index;
+use {compiler_source_to_psi}/mono.omg as mono;
+use {compiler_source_to_psi}/lower.omg as lower;
+use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_psi_to_native}/emit.omg as emit;
+use {compiler_psi_to_native}/pe64.omg as pe64;
+use {compiler_psi_to_native}/elf64.omg as elf64;
+
+machine is_main_name(src: @[u8], s: u64, l: u64) -> bool terminates? {
+    let want: [u8; 4] = "main";
+    transition l == 4 && s <= 1000000000 && s <= src.length && 4 <= src.length - s {
+        true -> cmp(src, @want[..], s, 0),
+        _ -> false
+    }
+    machine cmp(src: @[u8], want: @[u8], s: u64, i: u64) -> bool
+    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4 terminates? {
+        transition i < 4 {
+            true -> step(src, want, s, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], want: @[u8], s: u64, i: u64) -> bool
+    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4, i < 4 terminates? {
+        transition src[s + i] == want[i] {
+            true -> cmp(src, want, s, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine parent_is_template(prog: @|arena|::ProgramArena, parent_did: u64) -> bool terminates? {
+    transition parent_did > 0 && parent_did <= prog.decl_count && parent_did < 512 {
+        true -> check_p(prog, parent_did),
+        _ -> false
+    }
+    machine check_p(prog: @|arena|::ProgramArena, parent_did: u64) -> bool
+    requires parent_did < 512 terminates? {
+        let pd: |arena|::Decl = prog.decls[parent_did];
+        (pd.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0
+            || pd.kind == |arena|::DECL_TRAIT
+            || pd.kind == |arena|::DECL_BOUNDARY
+    }
+}
+
+// --- Full multi-machine program driver: source -> ELF64 executable ---
+
+public machine compile_program_to_elf64(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |elf64|::Elf64Image
+) -> bool terminates? {
+    |emit|::reset_output(out);
+    img.len = 0;
+    img.ok = false;
+    transition |index|::scan_file(src, ts, prog) {
+        true -> emit_all(src, ts, prog, 1, 0, ir, cs, out, img),
+        _ -> false
+    }
+    machine emit_all(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |elf64|::Elf64Image) -> bool terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step_decl(src, ts, prog, did, main_id, ir, cs, out, img),
+            _ -> finish(main_id, out, img)
+        }
+    }
+    machine step_decl(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |elf64|::Elf64Image) -> bool
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        transition d.kind == |arena|::DECL_MACHINE {
+            true -> compile_one(src, ts, prog, did, d, main_id, ir, cs, out, img),
+            _ -> emit_all(src, ts, prog, did + 1, main_id, ir, cs, out, img)
+        }
+    }
+    machine compile_one(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, d: |arena|::Decl, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |elf64|::Elf64Image) -> bool
+    requires did < 512 terminates? {
+        let next_main: u64 = match is_main_name(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
+        let ok: bool = |lower|::lower_machine(src, prog, did, ts, ir)
+            && |chk|::check_machine(prog, ir, cs)
+            && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out);
+        transition ok {
+            true -> emit_all(src, ts, prog, did + 1, next_main, ir, cs, out, img),
+            _ -> false
+        }
+    }
+    machine finish(main_id: u64, out: @mutable |emit|::OutputBuffer, img: @mutable |elf64|::Elf64Image) -> bool terminates? {
+        transition main_id > 0 && |emit|::patch_call_fixups(out) {
+            true -> |elf64|::emit_elf64(out, main_id, img),
+            _ -> false
+        }
+    }
+}
+
+public machine elf64_lifecycle_example() -> bool terminates? {
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |cst|::CheckState;
+    mutable out: |emit|::OutputBuffer;
+    mutable img: |elf64|::Elf64Image;
+    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    let ok: bool = |index|::scan_file(@src[..], @mutable ts, @mutable prog)
+        && |lower|::lower_machine(@src[..], @mutable prog, 1, @mutable ts, @mutable ir)
+        && |chk|::check_machine(@mutable prog, @ir, @mutable cs)
+        && |emit|::emit_x64(@prog, @ir, @cs, |emit|::ABI_SYSV64, @mutable out)
+        && |elf64|::emit_elf64(@out, 1, @mutable img);
+    ok && img.ok && out.len > 0 && out.len < 32 && img.len == 134 + out.len && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[132] == 15 && img.bytes[133] == 5
+}
+
+// --- Full multi-machine program driver: source -> PE32+ executable ---
+
+public machine compile_indexed_to_pe64_prov(
+    src: @[u8],
+    prov: @|arena|::ProviderTable,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool terminates? {
+    |emit|::reset_output(out);
+    |mono|::reset_mono(mono);
+    img.len = 0;
+    img.ok = false;
+    let init_decls: u64 = prog.decl_count;
+    let start_main: u64 = prov.entry_decl;
+    transition prog.ok {
+        true -> emit_all(src, prov, ts, prog, mono, 1, init_decls, start_main, ir, cs, out, img),
+        _ -> false
+    }
+
+    machine emit_all(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool terminates? {
+        transition did <= init_decls && did < 512 {
+            true -> step_decl(src, prov, ts, prog, mono, did, init_decls, main_id, ir, cs, out, img),
+            _ -> drain_mono(src, prov, ts, prog, mono, main_id, ir, cs, out, img)
+        }
+    }
+
+    machine step_decl(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_concrete_m: bool = d.kind == |arena|::DECL_MACHINE
+            && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0
+            && (d.flags & |arena|::FLAG_HAS_BODY) != 0
+            && d.mono_origin_decl == 0
+            && !parent_is_template(prog, d.parent_decl);
+        transition is_concrete_m {
+            true -> compile_one(src, prov, ts, prog, mono, did, d, init_decls, main_id, ir, cs, out, img),
+            _ -> emit_all(src, prov, ts, prog, mono, did + 1, init_decls, main_id, ir, cs, out, img)
+        }
+    }
+
+    machine compile_one(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, d: |arena|::Decl, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool
+    requires did < 512 terminates? {
+        let next_main: u64 = match main_id == 0 && d.parent_decl == 0 && is_main_name(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
+        let empty_s: |mono|::TypeSubst = |mono|::empty_subst();
+        let ok: bool = |lower|::lower_machine_mono_prov(src, prog, mono, prov, did, @empty_s, 0, ts, ir)
+            && |chk|::check_machine_prov(prog, prov, ir, cs)
+            && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
+        transition ok {
+            true -> emit_all(src, prov, ts, prog, mono, did + 1, init_decls, next_main, ir, cs, out, img),
+            _ -> false
+        }
+    }
+
+    // 2-state monomorphization worklist draining `mono.work_head ..= mono.mono_count`.
+    machine drain_mono(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool terminates? {
+        let mid: u64 = mono.work_head;
+        transition mid > 0 && mid <= mono.mono_count && mid < 128 {
+            true -> step_mono(src, prov, ts, prog, mono, mid, main_id, ir, cs, out, img),
+            _ -> finish(prog, cs, main_id, out, img)
+        }
+    }
+
+    machine step_mono(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool
+    requires mid < 128 terminates? {
+        mono.work_head = mid + 1;
+        let st: u8 = mono.state[mid];
+        let cdid: u64 = mono.concrete_decl[mid];
+        let dep: u64 = mono.depth[mid] as u64;
+        let sub: |mono|::TypeSubst = |mono|::load_subst(mono, mid);
+        let ok: bool = match st == |mono|::MONO_PENDING {
+            true -> (|lower|::lower_machine_mono_prov(src, prog, mono, prov, cdid, @sub, dep, ts, ir)
+                && |chk|::check_machine_prov(prog, prov, ir, cs)
+                && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)),
+            _ -> true
+        };
+        mono.state[mid] = |mono|::MONO_DONE;
+        transition ok {
+            true -> drain_mono(src, prov, ts, prog, mono, main_id, ir, cs, out, img),
+            _ -> false
+        }
+    }
+
+    machine finish(prog: @mutable |arena|::ProgramArena, cs: @mutable |cst|::CheckState, main_id: u64, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool terminates? {
+        transition main_id > 0 && |chk|::verify_program_termination(prog, cs) && |emit|::patch_call_fixups(out) {
+            true -> |pe64|::emit_pe64(out, main_id, img),
+            _ -> false
+        }
+    }
+}
+
+public machine compile_indexed_to_pe64_mono(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool terminates? {
+    mutable prov: |arena|::ProviderTable;
+    |arena|::reset_providers(@mutable prov, |emit|::ABI_WIN64);
+    compile_indexed_to_pe64_prov(src, @prov, ts, prog, mono, ir, cs, out, img)
+}
+
+public machine compile_indexed_to_pe64(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool terminates? {
+    mutable mono: |mono|::MonoTable;
+    compile_indexed_to_pe64_mono(src, ts, prog, @mutable mono, ir, cs, out, img)
+}
+
+public machine compile_program_to_pe64_mono(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool terminates? {
+    transition |index|::scan_file(src, ts, prog) {
+        true -> compile_indexed_to_pe64_mono(src, ts, prog, mono, ir, cs, out, img),
+        _ -> fail_clean(out, img)
+    }
+    machine fail_clean(out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool terminates? {
+        |emit|::reset_output(out);
+        img.len = 0;
+        img.ok = false;
+        false
+    }
+}
+
+public machine compile_program_to_pe64(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool terminates? {
+    mutable mono: |mono|::MonoTable;
+    compile_program_to_pe64_mono(src, ts, prog, @mutable mono, ir, cs, out, img)
+}
+
+public machine pe64_lifecycle_example() -> bool terminates? {
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |cst|::CheckState;
+    mutable out: |emit|::OutputBuffer;
+    mutable img: |pe64|::Pe64Image;
+    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    compile_program_to_pe64(@src[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out, @mutable img)
+        && img.ok && img.len == |pe64|::PE64_IMAGE_SIZE && img.bytes[0] == 77 && img.bytes[1] == 90
+}
