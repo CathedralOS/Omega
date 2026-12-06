@@ -79,7 +79,7 @@ def check_process_arguments_target(compiler, root):
             image = output.read_bytes()
             assert image.startswith(b"MZ") and b"GetCommandLineA" in image
         else:
-            assert result.returncode == 1, (target, result)
+            assert result.returncode == 1 and b"stage=emit" in result.stderr, (target, result)
             assert not output.exists(), target
 
 
