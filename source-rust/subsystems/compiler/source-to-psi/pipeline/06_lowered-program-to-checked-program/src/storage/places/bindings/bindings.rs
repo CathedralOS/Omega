@@ -606,6 +606,8 @@ impl<'a> Storage<'a> {
             return Ok(false);
         }
         let mut names = Named {
+            machine: self.machine,
+            concerns,
             place: &owner.place,
             found: Vec::new(),
         };
