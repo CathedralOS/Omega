@@ -152,15 +152,15 @@ impl<'a> MathematicalAddressContext<'a> {
             Self::Ordinary => {
                 Ok(semantic_vocabulary::ClosedIntegerType::supported_address_representation())
             }
-            Self::Binding(model) => model
-                .filter(|model| model.is_mathematical())
-                .map(|model| model.carrier)
-                .ok_or_else(|| {
-                    refuse_at(
-                        machine,
-                        Unserved::Type("address without its binding's mathematical model"),
-                    )
-                }),
+            Self::Binding(Some(model)) if model.is_mathematical() => Ok(model.carrier),
+            Self::Binding(Some(_)) => Err(identity(
+                machine,
+                "address without its binding's mathematical model",
+            )),
+            Self::Binding(None) => Err(refuse_at(
+                machine,
+                Unserved::Type("address without its binding's mathematical model"),
+            )),
         }
     }
 }
@@ -877,10 +877,24 @@ pub(in crate::read) fn scalar_type(
             "mathematical input carrier has no exact declaration",
         ));
     }
-    let atom = typed
-        .symbols
-        .builtin_type_atom(*symbol)
-        .ok_or_else(|| refuse_at(machine, Unserved::Type("non-builtin mathematical formal")))?;
+    let Some(atom) = typed.symbols.builtin_type_atom(*symbol) else {
+        return Err(
+            if matches!(
+                typed.symbols.get(*symbol).kind,
+                symbols::SymbolKind::Data
+                    | symbols::SymbolKind::TypeAlias
+                    | symbols::SymbolKind::TypeParameter
+                    | symbols::SymbolKind::Trait
+            ) {
+                refuse_at(machine, Unserved::Type("non-builtin mathematical formal"))
+            } else {
+                identity(
+                    machine,
+                    "mathematical input carrier has no exact declaration",
+                )
+            },
+        );
+    };
     if atom == symbols::BuiltinTypeAtom::Address {
         return Ok(ScalarType::Integer(address.carrier(machine)?.as_checking()));
     }
@@ -1128,6 +1142,15 @@ impl Inputs {
                         subject,
                         reference: observed_through,
                     });
+                    if !typed
+                        .type_reference_table
+                        .contains_type_reference(definition.target_type)
+                    {
+                        return Err(identity(
+                            machine,
+                            "logical domain carrier has an invalid type reference handle",
+                        ));
+                    }
                     let TypeReferenceNode::Named { symbol, .. } = typed
                         .type_reference_table
                         .type_reference(definition.target_type)
@@ -1139,15 +1162,27 @@ impl Inputs {
                             ),
                         ));
                     };
+                    if !typed.symbols.symbols().nodes().is_valid(*symbol) {
+                        return Err(identity(
+                            machine,
+                            "logical domain carrier names an unresolved declaration",
+                        ));
+                    }
                     if typed.symbols.builtin_type_atom(*symbol).is_none()
                         && typed.data_definition_by_symbol(*symbol).is_none()
                     {
-                        return Err(refuse_at(
-                            machine,
-                            Unserved::Contract(
-                                "logical domain carrier needs its alias constraints",
-                            ),
-                        ));
+                        return Err(
+                            if typed.symbols.get(*symbol).kind == symbols::SymbolKind::TypeAlias {
+                                refuse_at(
+                                    machine,
+                                    Unserved::Contract(
+                                        "logical domain carrier needs its alias constraints",
+                                    ),
+                                )
+                            } else {
+                                identity(machine, "logical domain carrier lost its declaration")
+                            },
+                        );
                     }
                     self.theory.push(Theory {
                         subject,
@@ -1194,12 +1229,23 @@ impl Inputs {
                 observed_through
             }
             TypeReferenceNode::Named { symbol, .. } => {
-                let declaration = typed.data_definition_by_symbol(*symbol).ok_or_else(|| {
-                    refuse_at(
-                        machine,
-                        Unserved::Type("logical input without a data declaration"),
-                    )
-                })?;
+                let Some(declaration) = typed.data_definition_by_symbol(*symbol) else {
+                    return Err(
+                        if matches!(
+                            typed.symbols.get(*symbol).kind,
+                            symbols::SymbolKind::TypeAlias
+                                | symbols::SymbolKind::TypeParameter
+                                | symbols::SymbolKind::Trait
+                        ) {
+                            refuse_at(
+                                machine,
+                                Unserved::Type("logical input without a data declaration"),
+                            )
+                        } else {
+                            identity(machine, "logical input lost its data declaration")
+                        },
+                    );
+                };
                 if expanding.contains(symbol)
                     || declaration.quotient.is_some()
                     || !declaration.type_parameters.is_empty()
@@ -1296,6 +1342,16 @@ impl Inputs {
         atoms: &[NominalKey],
     ) -> Checked<(Proposition, crate::ClauseText)> {
         let unserved = |what| refuse_at(machine, Unserved::Contract(what));
+        if !program
+            .typed
+            .expression_table
+            .expression_is_valid(fact.value)
+        {
+            return Err(identity(
+                machine,
+                "logical membership has an invalid subject expression",
+            ));
+        }
         let mut suffix = Vec::new();
         let root = source_fields(program.typed, fact.value, &mut suffix)
             .ok_or_else(|| unserved("logical membership without an exact input path"))?;
@@ -1980,5 +2036,159 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(missing_atom.reason, ForeignIdentity);
+    }
+
+    #[test]
+    fn logical_address_model_and_carrier_handoffs_classify_foreign_identity_vs_unsupported() {
+        let machine = MachineId::new(1).unwrap();
+        let valid_model = CallableAddressModel {
+            target: "test".to_owned(),
+            carrier: semantic_vocabulary::ClosedIntegerType::address(64).unwrap(),
+            semantics_version: 1,
+            commitment: [1; 32],
+        };
+        let malformed_model = CallableAddressModel {
+            semantics_version: 0,
+            ..valid_model.clone()
+        };
+        assert_eq!(
+            MathematicalAddressContext::Binding(Some(&valid_model)).carrier(machine),
+            Ok(valid_model.carrier)
+        );
+        assert_eq!(
+            MathematicalAddressContext::Binding(Some(&malformed_model))
+                .carrier(machine)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            MathematicalAddressContext::Binding(None)
+                .carrier(machine)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+
+        let mut builder = SymbolTableBuilder::default();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let mut children = builder
+            .insert_children(
+                root,
+                [
+                    (SymbolKind::Data, SymbolNameRef::Static("MissingData")),
+                    (SymbolKind::TypeAlias, SymbolNameRef::Static("Alias")),
+                    (SymbolKind::Machine, SymbolNameRef::Static("NotAType")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("p")),
+                ],
+            )
+            .handles();
+        let missing_data = children.next().unwrap();
+        let alias_sym = children.next().unwrap();
+        let machine_sym = children.next().unwrap();
+        let param_p = children.next().unwrap();
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let data_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: missing_data,
+            name: Identifier::generated("MissingData"),
+        });
+        let alias_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: alias_sym,
+            name: Identifier::generated("Alias"),
+        });
+        let machine_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: machine_sym,
+            name: Identifier::generated("NotAType"),
+        });
+
+        // `scalar_type`: non-builtin Data stays Unsupported; non-type Machine reports ForeignIdentity.
+        assert_eq!(
+            scalar_type(
+                &typed,
+                machine,
+                data_ref,
+                MathematicalAddressContext::Ordinary
+            )
+            .unwrap_err()
+            .reason,
+            Unsupported
+        );
+        assert_eq!(
+            scalar_type(
+                &typed,
+                machine,
+                machine_ref,
+                MathematicalAddressContext::Ordinary
+            )
+            .unwrap_err()
+            .reason,
+            ForeignIdentity
+        );
+
+        // `Inputs::input_type`: TypeAlias stays Unsupported; Data missing its DataDefinition reports ForeignIdentity.
+        let subject = SymbolPath {
+            root: param_p,
+            members: HandleSpan::empty(),
+        };
+        let mut member_arena = Arena::new();
+        for (reference, expected) in [(alias_ref, Unsupported), (data_ref, ForeignIdentity)] {
+            let mut inputs = Inputs::default();
+            let refusal = inputs
+                .input_type(
+                    &typed,
+                    machine,
+                    reference,
+                    subject,
+                    0,
+                    None,
+                    None,
+                    &mut member_arena,
+                    &mut Vec::new(),
+                )
+                .unwrap_err();
+            assert_eq!(refusal.reason, expected);
+        }
+
+        // `Inputs::membership_clause`: invalid expression handle reports ForeignIdentity.
+        let inputs = Inputs::default();
+        let logical = LogicalScope {
+            type_arguments: &[],
+            carrier_arguments: &[],
+            abstract_values: &[],
+            inputs: &inputs,
+            members: &member_arena,
+            subject: None,
+            address: MathematicalAddressContext::Ordinary,
+            expanding: &[],
+            machine,
+            observation: ContentPlaceVersion::Entry,
+            atoms: &[],
+        };
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: root,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: false,
+            logical: Some(logical),
+        };
+        let mut program = Program::new(&typed, false);
+        let bad_fact = ProofMembershipFact {
+            value: ExpressionHandle::invalid(),
+            ..ProofMembershipFact::default()
+        };
+        assert_eq!(
+            logical
+                .membership_clause(&mut program, &scope, &bad_fact)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
     }
 }

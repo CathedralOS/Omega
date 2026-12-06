@@ -202,6 +202,12 @@ impl Program<'_> {
             }
             _ => (ContentPlaceVersion::Current, *subject),
         };
+        if !table.expression_is_valid(borrow_expr) {
+            return Err(crate::publication::identity(
+                id,
+                "content projection has an invalid subject handle",
+            ));
+        }
         let ExpressionNode::Borrow(borrow) = table.expression(borrow_expr) else {
             return Err(crate::reject(
                 id,
@@ -221,6 +227,12 @@ impl Program<'_> {
             formal_fields: true,
             ..*scope
         };
+        if !table.expression_is_valid(borrow.target) {
+            return Err(crate::publication::identity(
+                id,
+                "content observation has an invalid borrow target",
+            ));
+        }
         let Some((root, path, actual @ ValueType::Record(carrier, ..))) =
             self.projected(id, &place_scope, borrow.target)?
         else {
@@ -355,6 +367,12 @@ impl Program<'_> {
                     names.push(ContentPlaceSegment::FixedIndex(*index));
                     carrier = element;
                 }
+                Step::Referent => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract("content observation through a stored reference"),
+                    ));
+                }
                 _ => return Ok(None),
             }
         }
@@ -393,8 +411,13 @@ impl Program<'_> {
 mod tests {
     use super::*;
     use crate::source_state::TypedTrees;
+    use crate::source_state::expression::TableCallExpression;
+    use crate::source_symbols::{
+        SymbolTableBuilder, builtin_function_symbols, builtin_type_symbols,
+    };
     use numeric_literals::IntegerLiteral;
-    use terminal_check_tables::RefusalReason::Violation;
+    use symbols::{BuiltinFunction, SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
 
     #[test]
     fn content_term_rejects_non_call_operand_as_violation() {
@@ -421,6 +444,172 @@ mod tests {
         assert_eq!(
             refusal.detail,
             "content equation requires an owner projection or separation"
+        );
+    }
+
+    #[test]
+    fn content_term_and_content_path_classify_violation_unsupported_and_foreign_identity() {
+        let id = MachineId::new(1).unwrap();
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            builtin_type_symbols()
+                .into_iter()
+                .chain(builtin_function_symbols())
+                .chain([(SymbolKind::Machine, SymbolNameRef::Static("project"))]),
+        );
+        let project_sym = children.handles().last().unwrap();
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let state_span = typed
+            .machine_states
+            .insert_many([crate::source_state::state::State {
+                symbol: project_sym,
+                name: crate::source_state::name::Identifier::generated("project"),
+                ..Default::default()
+            }]);
+        typed.push_machine(crate::source_state::machine::Machine {
+            symbol: project_sym,
+            name: crate::source_state::name::Identifier::generated("project"),
+            states: state_span,
+            ..Default::default()
+        });
+        let separate_sym = typed
+            .symbols
+            .builtin_function_symbol(BuiltinFunction::ContentSeparate)
+            .unwrap();
+        let residual_sym = typed
+            .symbols
+            .builtin_function_symbol(BuiltinFunction::ContentResidual)
+            .unwrap();
+
+        let lit_true = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let single_arg = typed.expression_table.insert_expression_handles([lit_true]);
+        let two_args = typed
+            .expression_table
+            .insert_expression_handles([lit_true, lit_true]);
+
+        let separate_one_arg =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Call(TableCallExpression {
+                    target_symbol: separate_sym,
+                    arguments: single_arg,
+                    ..TableCallExpression::default()
+                }));
+        let nested_residual =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Call(TableCallExpression {
+                    target_symbol: residual_sym,
+                    arguments: two_args,
+                    ..TableCallExpression::default()
+                }));
+        let proj_zero_args =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Call(TableCallExpression {
+                    target_symbol: project_sym,
+                    ..TableCallExpression::default()
+                }));
+        let proj_two_args =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Call(TableCallExpression {
+                    target_symbol: project_sym,
+                    arguments: two_args,
+                    ..TableCallExpression::default()
+                }));
+
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: root,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+        let mut program = Program::new(&typed, false);
+
+        // `separate` with fewer than two operands is a Violation.
+        assert_eq!(
+            program
+                .content_term(id, &scope, "IntervalSet<Nat>", separate_one_arg)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        // Nested `residual(...)` inside a content expression stays Unsupported.
+        assert_eq!(
+            program
+                .content_term(id, &scope, "IntervalSet<Nat>", nested_residual)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+        // Owner projection with 0 or 2 arguments is a Violation.
+        assert_eq!(
+            program
+                .content_term(id, &scope, "IntervalSet<Nat>", proj_zero_args)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .content_term(id, &scope, "IntervalSet<Nat>", proj_two_args)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // `content_path`: empty path succeeds, `Step::Referent` stays Unsupported,
+        // and unknown structural carrier/field lookups fail cleanly.
+        let carrier = program.records.push(crate::body::RecordType {
+            identity: "Box".to_owned(),
+            multiplicity: terminal_psi::StructuralMultiplicity::Linear,
+            cleanup: None,
+            shape: StorageShape::Record(Vec::new()),
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        });
+        assert_eq!(
+            program.content_path(id, carrier, &[]).unwrap(),
+            Some((carrier, Vec::new()))
+        );
+        assert_eq!(
+            program
+                .content_path(id, carrier, &[Step::Referent])
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+        assert_eq!(
+            program
+                .content_path(
+                    id,
+                    carrier,
+                    &[Step::Field(
+                        semantic_vocabulary::StructuralFieldId::new(1).unwrap()
+                    )]
+                )
+                .unwrap(),
+            None
+        );
+        let missing = StructuralTypeId::new(99).unwrap();
+        assert_eq!(
+            program
+                .content_path(id, missing, &[Step::Referent])
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
         );
     }
 }
