@@ -388,8 +388,8 @@ fn posix_enumeration_filters_real_names_within_each_returned_batch() {
     // Both injected host errors are EACCES. Error translation is exercised
     // separately in the target-provider tests.
     adapter.push_str(r#"
-machine posix_filesystem_last_error_i32(filesystem: @mutable PosixFilesystem, result: i32) -> |filesystem|::ErrorKind { |filesystem|::ErrorKind::PermissionDenied }
-machine posix_filesystem_last_error_i64(filesystem: @mutable PosixFilesystem, result: i64) -> |filesystem|::ErrorKind { |filesystem|::ErrorKind::PermissionDenied }
+machine posix_filesystem_error_i32(result: i32) -> |filesystem|::ErrorKind { |filesystem|::ErrorKind::PermissionDenied }
+machine posix_filesystem_error_i64(result: i64) -> |filesystem|::ErrorKind { |filesystem|::ErrorKind::PermissionDenied }
 "#);
     project.write("posix_filesystem_adapter.omg", &adapter);
     let mut settings = String::from(

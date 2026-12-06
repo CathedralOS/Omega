@@ -30,23 +30,6 @@ public data ErrorKind [copy] {
     case Interrupted;
 }
 
-machine error_kind_reconstruct(error_kind: @ErrorKind) -> ErrorKind {
-    transition error_kind {
-        ErrorKind::Other -> ErrorKind::Other,
-        ErrorKind::NotFound -> ErrorKind::NotFound,
-        ErrorKind::PermissionDenied -> ErrorKind::PermissionDenied,
-        ErrorKind::AlreadyExists -> ErrorKind::AlreadyExists,
-        ErrorKind::BadDescriptor -> ErrorKind::BadDescriptor,
-        ErrorKind::IsADirectory -> ErrorKind::IsADirectory,
-        ErrorKind::WouldBlock -> ErrorKind::WouldBlock,
-        ErrorKind::Unsupported -> ErrorKind::Unsupported,
-        ErrorKind::InvalidInput -> ErrorKind::InvalidInput,
-        ErrorKind::WriteZero -> ErrorKind::WriteZero,
-        ErrorKind::BrokenPipe -> ErrorKind::BrokenPipe,
-        ErrorKind::Interrupted -> ErrorKind::Interrupted
-    }
-}
-
 public data OpenResult {
     case Error(kind: ErrorKind);
     case Ok(file: File);

@@ -143,9 +143,9 @@ machine linux_x86_64_posix_directory_descent_flags() -> i32
 // The PosixCanonicalLibc requirements are bound in system's Build machine.
 
 // Error numbers belong to this OS, not to a synthetic shared POSIX catalog.
-machine linux_x86_64_posix_kind_of_stored_error_code(filesystem: @mutable |adapter|::PosixFilesystem) -> |filesystem|::ErrorKind
-    satisfies |raw_fs|::PosixFilesystemTarget::kind_of_stored_error_code {
-    filesystem.err_kind = match filesystem.err_code {
+machine linux_x86_64_posix_error_kind(code: i32) -> |filesystem|::ErrorKind
+    satisfies |raw_fs|::PosixFilesystemTarget::error_kind {
+    transition code {
         2 -> |filesystem|::ErrorKind::NotFound,
         4 -> |filesystem|::ErrorKind::Interrupted,
         13 -> |filesystem|::ErrorKind::PermissionDenied,
@@ -162,8 +162,7 @@ machine linux_x86_64_posix_kind_of_stored_error_code(filesystem: @mutable |adapt
         38 -> |filesystem|::ErrorKind::Unsupported,
         95 -> |filesystem|::ErrorKind::Unsupported,
         _ -> |filesystem|::ErrorKind::Other
-    };
-    |filesystem|::error_kind_reconstruct(@filesystem.err_kind)
+    }
 }
 
 machine linux_x86_64_posix_would_block_error() -> i32
@@ -181,6 +180,6 @@ LinuxX8664PosixFilesystemTarget satisfies |raw_fs|::PosixFilesystemTarget {
     |raw_fs|::PosixFilesystemTarget::remove_directory_flag = linux_x86_64_posix_remove_directory_flag;
     |raw_fs|::PosixFilesystemTarget::directory_open_flags = linux_x86_64_posix_directory_open_flags;
     |raw_fs|::PosixFilesystemTarget::directory_descent_flags = linux_x86_64_posix_directory_descent_flags;
-    |raw_fs|::PosixFilesystemTarget::kind_of_stored_error_code = linux_x86_64_posix_kind_of_stored_error_code;
+    |raw_fs|::PosixFilesystemTarget::error_kind = linux_x86_64_posix_error_kind;
     |raw_fs|::PosixFilesystemTarget::would_block_error = linux_x86_64_posix_would_block_error;
 }

@@ -147,9 +147,9 @@ machine linux_arm64_posix_would_block_error() -> i32
 
 // The PosixCanonicalLibc requirements are bound in system's Build machine.
 
-machine linux_arm64_posix_kind_of_stored_error_code(filesystem: @mutable |adapter|::PosixFilesystem) -> |filesystem|::ErrorKind
-    satisfies |raw_fs|::PosixFilesystemTarget::kind_of_stored_error_code {
-    filesystem.err_kind = match filesystem.err_code {
+machine linux_arm64_posix_error_kind(code: i32) -> |filesystem|::ErrorKind
+    satisfies |raw_fs|::PosixFilesystemTarget::error_kind {
+    transition code {
         2 -> |filesystem|::ErrorKind::NotFound,
         4 -> |filesystem|::ErrorKind::Interrupted,
         13 -> |filesystem|::ErrorKind::PermissionDenied,
@@ -166,8 +166,7 @@ machine linux_arm64_posix_kind_of_stored_error_code(filesystem: @mutable |adapte
         38 -> |filesystem|::ErrorKind::Unsupported,
         95 -> |filesystem|::ErrorKind::Unsupported,
         _ -> |filesystem|::ErrorKind::Other
-    };
-    |filesystem|::error_kind_reconstruct(@filesystem.err_kind)
+    }
 }
 
 // The linux_arm64 record layouts and constants. system's Build selects them for linux_arm64.
@@ -183,5 +182,5 @@ LinuxArm64PosixFilesystemTarget satisfies |raw_fs|::PosixFilesystemTarget {
     |raw_fs|::PosixFilesystemTarget::directory_open_flags = linux_arm64_posix_directory_open_flags;
     |raw_fs|::PosixFilesystemTarget::directory_descent_flags = linux_arm64_posix_directory_descent_flags;
     |raw_fs|::PosixFilesystemTarget::would_block_error = linux_arm64_posix_would_block_error;
-    |raw_fs|::PosixFilesystemTarget::kind_of_stored_error_code = linux_arm64_posix_kind_of_stored_error_code;
+    |raw_fs|::PosixFilesystemTarget::error_kind = linux_arm64_posix_error_kind;
 }

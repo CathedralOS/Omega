@@ -188,8 +188,8 @@ boundary trait PosixFilesystemTarget {
     machine directory_open_flags() -> i32 reaches none;
     // `open` flags for descending into a directory without following symlinks.
     machine directory_descent_flags() -> i32 reaches none;
-    // Map the stored `errno` code to a portable `ErrorKind`.
-    machine kind_of_stored_error_code(filesystem: @mutable |adapter|::PosixFilesystem) -> |filesystem|::ErrorKind reaches none;
+    // Map the positive native errno to its portable error kind.
+    machine error_kind(code: i32) -> |filesystem|::ErrorKind reaches none;
     // `EWOULDBLOCK`.
     machine would_block_error() -> i32 reaches none;
 }
