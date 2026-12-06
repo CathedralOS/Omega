@@ -1,1 +1,1 @@
-storage is changed while a conflicting reference remains live
+mutates `original` while local borrow `child` is still active (conflicting loans)

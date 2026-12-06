@@ -3,6 +3,6 @@
   "entry": "main.omg",
   "rejection_contains": [
     "reaches `none` but its call of",
-    "main.omg::Lettering"
+    "contributes `Lettering`, which adds `Lettering` (service reach)"
   ]
 }
