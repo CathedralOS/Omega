@@ -8,12 +8,9 @@ pub(crate) mod operator_spellings {
     use crate::source_state::TypedTrees;
     use crate::source_state::domain::DomainDefinition;
     use crate::source_state::operator::OperatorDefinition;
-    use crate::source_state::spelled_declarations::{DeclarationStorageIdentity, roster_offset};
-    use arena::{Handle, HandleSpan};
+    use crate::source_state::spelled_declarations::roster_offset;
+    use arena::Handle;
     use language_core::OperatorSpelling;
-
-    pub(crate) type DomainDeclarationScope =
-        (DeclarationStorageIdentity, HandleSpan<DomainDefinition>);
 
     #[derive(Clone, Copy)]
     pub(crate) enum OperatorSpellingRow {
@@ -25,13 +22,6 @@ pub(crate) mod operator_spellings {
     }
 
     impl TypedTrees {
-        pub(crate) fn domain_declaration_scope(&self) -> DomainDeclarationScope {
-            (
-                self.tables.domain_definitions.storage_identity(),
-                self.roots.domain_definitions,
-            )
-        }
-
         pub(crate) fn operator_spelling_rows(
             &self,
             spelling: OperatorSpelling,
@@ -96,7 +86,6 @@ pub(crate) mod operator_spellings {
         }
     }
 }
-use operator_spellings::DomainDeclarationScope;
 pub(crate) use operator_spellings::OperatorSpellingRow;
 pub(crate) mod relationships {
 
@@ -1178,8 +1167,6 @@ pub(crate) mod tests {
     }
 }
 
-use arena::HandleKeyMap as HashMap;
-
 type StatePositionIndex = SymbolRows<(u32, u32)>;
 
 /// Every input the call-target index reads: each arena's freshness stamp and the
@@ -1202,12 +1189,6 @@ pub struct CallTargetIndex {
     pub trait_by_symbol: arena::HandleKeyMap<SymbolHandle, u32>,
     pub trait_signature: arena::HandleKeyMap<SymbolHandle, (u32, u32)>,
     pub parameter_contract: arena::HandleKeyMap<SymbolHandle, Handle<data::TypeParameter>>,
-}
-
-#[derive(Clone, Default)]
-pub struct DomainCandidateIndex {
-    pub by_qualified: HashMap<Box<str>, Vec<u32>>,
-    pub by_relative: HashMap<Box<str>, Vec<u32>>,
 }
 
 /// Frozen trees and their unchanged projections share each lookup table.
@@ -1240,7 +1221,6 @@ pub struct DeclarationIndexes {
     pub(crate) state_declarations: OwnedIndex<StateDeclarationIndex, BindingScope>,
     data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
     call_targets: OwnedIndex<CallTargetIndex, CallTargetScope>,
-    domain_candidates: OwnedIndex<DomainCandidateIndex, DomainDeclarationScope>,
 }
 
 impl PartialEq for DeclarationIndexes {
@@ -1657,19 +1637,15 @@ impl crate::source_state::TypedTrees {
         index
     }
 
-    pub fn with_domain_candidate_index<R>(
-        &self,
-        build: impl FnOnce(&mut DomainCandidateIndex),
-        run: impl FnOnce(&DomainCandidateIndex) -> R,
-    ) -> R {
-        self.declaration_indexes.domain_candidates.with(
-            self.domain_declaration_scope(),
-            || {
-                let mut index = DomainCandidateIndex::default();
-                build(&mut index);
-                index
-            },
-            run,
-        )
+    pub fn domain_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<usize> {
+        self.tables
+            .domain_definitions
+            .positions_for_symbol(self.roots.domain_definitions, symbol)
+    }
+
+    pub fn domain_positions_for_relative_spelling(&self, spelling: &str) -> Vec<usize> {
+        self.tables
+            .domain_definitions
+            .positions_for_relative_spelling(self.roots.domain_definitions, spelling)
     }
 }
