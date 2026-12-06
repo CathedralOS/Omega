@@ -98,30 +98,20 @@ impl<'a> Storage<'a> {
             &'s [terminal_psi::StructuralParameterDeclaration],
             Option<MachineId>,
         ),
-        site: InvocationSite,
+        site: terminal_psi::CallSite,
         concerns: Construct,
     ) -> Checked<AtCall<'s, 'a>> {
-        let (block, before, call_site) = match site {
-            InvocationSite::Operation(operation) => {
+        let (block, before) = match site {
+            terminal_psi::CallSite::Operation(operation) => {
                 let (block, after) = self.graph.locate(ProgramPoint::AfterOperation(operation))?;
                 let before = after
                     .checked_sub(1)
                     .ok_or_else(|| self.foreign(concerns, "a call has no point before it"))?;
-                (block, before, terminal_psi::CallSite::Operation(operation))
+                (block, before)
             }
-            InvocationSite::Cleanup { .. } => {
-                return Err(self.unsupported(
-                    concerns,
-                    "cleanup call requires its exact owner-prestate adapter",
-                ));
-            }
-            InvocationSite::InvokeNoNormal(edge) | InvocationSite::ExternalCompletion(edge) => {
+            terminal_psi::CallSite::Edge(edge) => {
                 let (block, _) = self.graph.locate(ProgramPoint::Edge(edge))?;
-                (
-                    block,
-                    self.block(block)?.operations.len(),
-                    terminal_psi::CallSite::Edge(edge),
-                )
+                (block, self.block(block)?.operations.len())
             }
         };
         let mut places = Vec::new();
@@ -138,7 +128,7 @@ impl<'a> Storage<'a> {
             places,
             callee_formals,
             extent_owner,
-            site: Some(call_site),
+            site: Some(site),
             block,
             up_to: before,
             concerns,
@@ -365,7 +355,7 @@ impl<'a> Storage<'a> {
             tables,
             actuals,
             call.structural_inputs(),
-            InvocationSite::Operation(site),
+            terminal_psi::CallSite::Operation(site),
             concerns,
         )?;
         let result = call.contract.result;
