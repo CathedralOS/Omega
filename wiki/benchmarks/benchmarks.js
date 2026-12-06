@@ -74,7 +74,8 @@
     runtimeHistKey: "lexer_mibs",
   };
 
-  let dragToggle = null; // { panel: "psi" | "native", targetOn: boolean }
+  let dragToggle = null; // { panel: "psi" | "native", targetOn: boolean, lastCol: number, lastRow: number }
+  let suppressOutsideClose = false;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -156,17 +157,20 @@
     ).join("");
   }
 
-  // Build dropdown stage lists once so click-and-drag across items never drops hover state.
+  // Build dropdown stage lists once so click-and-drag across items/columns stays uninterrupted.
   function buildStageDropdown(panel, stages, container) {
+    const rowsPerCol = 8;
     container.innerHTML = stages
-      .map(
-        (st) => `
-        <div class="stage-opt" data-panel="${panel}" data-stage="${esc(st.key)}" role="checkbox" aria-checked="true" tabindex="0">
+      .map((st, idx) => {
+        const col = Math.floor(idx / rowsPerCol);
+        const row = idx % rowsPerCol;
+        return `
+        <div class="stage-opt" data-panel="${panel}" data-stage="${esc(st.key)}" data-idx="${idx}" data-col="${col}" data-row="${row}" role="checkbox" aria-checked="true" tabindex="0">
           <span class="stage-check" aria-hidden="true">✓</span>
           <span class="swatch" style="background:${st.color}"></span>
           <span>${esc(st.label)}</span>
-        </div>`
-      )
+        </div>`;
+      })
       .join("");
 
     container.querySelectorAll(".stage-opt").forEach((el) => {
@@ -176,34 +180,118 @@
         const set = panel === "psi" ? state.enabledPsi : state.enabledNative;
         const key = el.dataset.stage;
         const nextOn = !set.has(key);
-        dragToggle = { panel, targetOn: nextOn };
-        applyStageToggle(panel, key, nextOn);
-      });
-
-      el.addEventListener("pointerenter", () => {
-        if (!dragToggle || dragToggle.panel !== panel) return;
-        applyStageToggle(panel, el.dataset.stage, dragToggle.targetOn);
+        const col = Number(el.dataset.col);
+        const row = Number(el.dataset.row);
+        dragToggle = { panel, targetOn: nextOn, lastCol: col, lastRow: row };
+        document.body.classList.add("stage-dragging");
+        if (setStageSilent(panel, key, nextOn)) {
+          flushStageChange(panel);
+        }
       });
 
       el.addEventListener("keydown", (e) => {
         if (e.key === " " || e.key === "Enter") {
           e.preventDefault();
           const set = panel === "psi" ? state.enabledPsi : state.enabledNative;
-          applyStageToggle(panel, el.dataset.stage, !set.has(el.dataset.stage));
+          if (setStageSilent(panel, el.dataset.stage, !set.has(el.dataset.stage))) {
+            flushStageChange(panel);
+          }
         }
       });
     });
   }
 
-  function applyStageToggle(panel, key, on) {
+  function setStageSilent(panel, key, on) {
     const set = panel === "psi" ? state.enabledPsi : state.enabledNative;
-    const had = set.has(key);
-    if (had === on) return;
+    if (set.has(key) === on) return false;
     if (on) set.add(key);
     else set.delete(key);
+    return true;
+  }
+
+  function flushStageChange(panel) {
     syncStageDropdownUI(panel);
     const host = currentHost();
     if (host) renderFusedPipeline(activeProfileList(host));
+  }
+
+  // Hit-test pointer against stage grid rects so dragging works smoothly across
+  // column gaps (col 2 <-> col 1) and even if the pointer strays outside the popover.
+  function handleStageDragMove(e) {
+    if (!dragToggle) return;
+    if ((e.buttons & 1) === 0) {
+      endStageDrag();
+      return;
+    }
+    const { panel, targetOn } = dragToggle;
+    const grid = $(panel === "psi" ? "psiStageGrid" : "nativeStageGrid");
+    if (!grid) return;
+    const gridRect = grid.getBoundingClientRect();
+    // Allow generous horizontal/vertical slack outside the popover so mousing out never drops drag-select.
+    if (
+      e.clientX < gridRect.left - 120 ||
+      e.clientX > gridRect.right + 120 ||
+      e.clientY < gridRect.top - 48 ||
+      e.clientY > gridRect.bottom + 48
+    ) {
+      return;
+    }
+
+    const opts = Array.from(grid.querySelectorAll(".stage-opt"));
+    if (!opts.length) return;
+
+    // Pick the nearest stage item by clamped coordinates (zero dead-zone between columns/rows).
+    const cx = Math.min(Math.max(e.clientX, gridRect.left), gridRect.right);
+    const cy = Math.min(Math.max(e.clientY, gridRect.top), gridRect.bottom);
+    let best = null;
+    let bestDist = Infinity;
+    for (const el of opts) {
+      const r = el.getBoundingClientRect();
+      const dx = cx < r.left ? r.left - cx : cx > r.right ? cx - r.right : 0;
+      const dy = cy < r.top ? r.top - cy : cy > r.bottom ? cy - r.bottom : 0;
+      const d = dx * dx + dy * dy;
+      if (d < bestDist) {
+        bestDist = d;
+        best = el;
+      }
+    }
+    if (!best) return;
+
+    const curCol = Number(best.dataset.col);
+    const curRow = Number(best.dataset.row);
+    const stages = panel === "psi" ? PSI_STAGES : NATIVE_STAGES;
+    const rowsPerCol = 8;
+    let changed = false;
+
+    if (curCol === dragToggle.lastCol) {
+      const r0 = Math.min(dragToggle.lastRow, curRow);
+      const r1 = Math.max(dragToggle.lastRow, curRow);
+      for (let r = r0; r <= r1; r++) {
+        const idx = curCol * rowsPerCol + r;
+        if (idx < stages.length && setStageSilent(panel, stages[idx].key, targetOn)) {
+          changed = true;
+        }
+      }
+    } else {
+      // Sweeping across columns (e.g. col 2 -> col 1 or col 1 -> col 2):
+      // toggle the entered cell (and interpolate vertically in the destination column if moving fast).
+      const idx = curCol * rowsPerCol + curRow;
+      if (idx < stages.length && setStageSilent(panel, stages[idx].key, targetOn)) {
+        changed = true;
+      }
+    }
+
+    dragToggle.lastCol = curCol;
+    dragToggle.lastRow = curRow;
+    if (changed) flushStageChange(panel);
+  }
+
+  function endStageDrag() {
+    if (!dragToggle) return;
+    dragToggle = null;
+    document.body.classList.remove("stage-dragging");
+    suppressOutsideClose = true;
+    setTimeout(() => { suppressOutsideClose = false; }, 0);
   }
 
   function syncStageDropdownUI(panel) {
@@ -232,8 +320,10 @@
   }
 
   function wireControls() {
-    window.addEventListener("pointerup", () => { dragToggle = null; });
-    window.addEventListener("pointercancel", () => { dragToggle = null; });
+    window.addEventListener("pointermove", handleStageDragMove);
+    window.addEventListener("pointerup", endStageDrag);
+    window.addEventListener("pointercancel", endStageDrag);
+    window.addEventListener("blur", endStageDrag);
 
     $("machineSelect").addEventListener("change", (e) => {
       state.selectedMachine = e.target.value;
@@ -314,8 +404,9 @@
       renderHistory(currentHost());
     });
 
-    // Close dropdown popovers on outside click.
+    // Close dropdown popovers on outside click (but never right after releasing a drag).
     document.addEventListener("click", (e) => {
+      if (suppressOutsideClose) return;
       for (const id of ["compareMenu", "psiStageMenu", "nativeStageMenu"]) {
         const menu = $(id);
         if (menu && menu.open && !menu.contains(e.target)) menu.open = false;

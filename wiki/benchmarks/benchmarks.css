@@ -38,6 +38,10 @@ html, body {
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
 }
+body.stage-dragging, body.stage-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
 
 a { color: var(--clay); text-decoration: none; }
 a:hover { text-decoration: underline; }
