@@ -182,6 +182,7 @@ pub struct IntegerClampLaws {
     pub int_clamp_nonneg_lt_of_lt: u32,
     pub int_clamp_range: u32,
     pub int_clamp_range_def_eq: u32,
+    pub int_clamp_range_id: u32,
     pub int_clamp_range_mono: u32,
     pub int_sub_def_eq: u32,
     pub int_sub_lt_monotone_antitone_left: u32,

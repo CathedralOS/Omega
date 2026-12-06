@@ -757,6 +757,186 @@ pub(super) fn emit_clamp_laws(
         },
     )?;
 
+    // 15. int_clamp_range_id : Π(lo hi x : Int). int_le lo x -> int_le x hi -> Id Int (int_clamp_range lo hi x) x
+    let int_clamp_range_id = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("lo", i, |b| {
+                b.pi("hi", i, |b| {
+                    b.pi("x", i, |b| {
+                        let lo = b.var("lo");
+                        let hi = b.var("hi");
+                        let x = b.var("x");
+                        let clamped = b.apps(b.c0(int_clamp_range), &[lo, hi, x]);
+                        b.arrow(
+                            b.app2(c.int_le, lo, x),
+                            b.arrow(b.app2(c.int_le, x, hi), b.id(i, clamped, x)),
+                        )
+                    })
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("lo", i, |b| {
+                b.lam("hi", i, |b| {
+                    b.lam("x", i, |b| {
+                        let lo = b.var("lo");
+                        let x = b.var("x");
+                        let h_lo_ty = b.app2(c.int_le, lo, x);
+                        b.lam("h_lo", h_lo_ty, |b| {
+                            let hi = b.var("hi");
+                            let x = b.var("x");
+                            let h_hi_ty = b.app2(c.int_le, x, hi);
+                            b.lam("h_hi", h_hi_ty, |b| {
+                                let lo = b.var("lo");
+                                let hi = b.var("hi");
+                                let x = b.var("x");
+                                let h_lo = b.var("h_lo");
+                                let h_hi = b.var("h_hi");
+                                let zero = b.c0(c.int_zero);
+
+                                // 0 <= x - lo => int_clamp_nonneg (x - lo) = x - lo
+                                let lo_refl = b.app1(o.int_le_refl, lo);
+                                let lo_sub_lo = b.app2(c.int_sub, lo, lo);
+                                let x_sub_lo = b.app2(c.int_sub, x, lo);
+                                let lo_sub_lo_le = b.apps(
+                                    b.c0(o.int_sub_monotone_antitone),
+                                    &[lo, x, lo, lo, h_lo, lo_refl],
+                                );
+                                let lo_sub_lo_eq = b.app1(o.int_sub_self_zero, lo);
+                                let z_le_x_lo = b.apps(
+                                    b.c0(o.int_le_subst_left),
+                                    &[lo_sub_lo, zero, x_sub_lo, lo_sub_lo_eq, lo_sub_lo_le],
+                                );
+                                let c1 = b
+                                    .apps(b.c0(int_clamp_nonneg_of_nonneg), &[x_sub_lo, z_le_x_lo]);
+
+                                // lo + int_clamp_nonneg (x - lo) = lo + (x - lo) = (x - lo) + lo = x
+                                let cx_lo = b.app1(int_clamp_nonneg, x_sub_lo);
+                                let lo_plus_cx = b.app2(c.int_add, lo, cx_lo);
+                                let lo_plus_xlo = b.app2(c.int_add, lo, x_sub_lo);
+                                let xlo_plus_lo = b.app2(c.int_add, x_sub_lo, lo);
+                                let add_lo = b.app1(c.int_add, lo);
+                                let e_lo_1 = b.cong(i, i, add_lo, cx_lo, x_sub_lo, c1);
+                                let e_lo_2 = b.apps(b.c0(o.int_add_comm), &[lo, x_sub_lo]);
+                                let e_lo_3 = b.apps(b.c0(o.int_add_cancel_sub), &[x, lo]);
+                                let e_lo = b.trans_chain(
+                                    i,
+                                    lo_plus_cx,
+                                    &[(lo_plus_xlo, e_lo_1), (xlo_plus_lo, e_lo_2), (x, e_lo_3)],
+                                );
+
+                                // hi - int_clamp_nonneg (hi - lo_plus_cx) = hi - int_clamp_nonneg (hi - x)
+                                let full_lhs = b.apps(b.c0(int_clamp_range), &[lo, hi, x]);
+                                let def_eq = b.apps(b.c0(int_clamp_range_def_eq), &[lo, hi, x]);
+                                let expanded_lhs = b.app2(
+                                    c.int_sub,
+                                    hi,
+                                    b.app1(int_clamp_nonneg, b.app2(c.int_sub, hi, lo_plus_cx)),
+                                );
+                                let hi_sub_x = b.app2(c.int_sub, hi, x);
+                                let c_hi_x = b.app1(int_clamp_nonneg, hi_sub_x);
+                                let mid1 = b.app2(c.int_sub, hi, c_hi_x);
+                                let outer_fn = b.lam("_y", i, |b| {
+                                    let hi = b.var("hi");
+                                    let y = b.var("_y");
+                                    let inner = b.app1(int_clamp_nonneg, b.app2(c.int_sub, hi, y));
+                                    b.app2(c.int_sub, hi, inner)
+                                });
+                                let e_outer_1 = b.cong(i, i, outer_fn, lo_plus_cx, x, e_lo);
+
+                                // 0 <= hi - x => int_clamp_nonneg (hi - x) = hi - x
+                                let x_refl = b.app1(o.int_le_refl, x);
+                                let x_sub_x = b.app2(c.int_sub, x, x);
+                                let x_sub_x_le = b.apps(
+                                    b.c0(o.int_sub_monotone_antitone),
+                                    &[x, hi, x, x, h_hi, x_refl],
+                                );
+                                let x_sub_x_eq = b.app1(o.int_sub_self_zero, x);
+                                let z_le_hi_x = b.apps(
+                                    b.c0(o.int_le_subst_left),
+                                    &[x_sub_x, zero, hi_sub_x, x_sub_x_eq, x_sub_x_le],
+                                );
+                                let c2 = b
+                                    .apps(b.c0(int_clamp_nonneg_of_nonneg), &[hi_sub_x, z_le_hi_x]);
+                                let mid2 = b.app2(c.int_sub, hi, hi_sub_x);
+                                let sub_hi = b.app1(c.int_sub, hi);
+                                let e_outer_2 = b.cong(i, i, sub_hi, c_hi_x, hi_sub_x, c2);
+
+                                // hi - (hi - x) = hi + -(hi + -x) = hi + (-hi + x) = (hi + -hi) + x = 0 + x = x
+                                let neg_x = b.app1(c.int_neg, x);
+                                let neg_hi = b.app1(c.int_neg, hi);
+                                let neg_neg_x = b.app1(c.int_neg, neg_x);
+                                let hi_plus_neg_x = b.app2(c.int_add, hi, neg_x);
+                                let neg_hi_sub_x = b.app1(c.int_neg, hi_plus_neg_x);
+                                let neg_hi_plus_nnx = b.app2(c.int_add, neg_hi, neg_neg_x);
+                                let neg_hi_plus_x = b.app2(c.int_add, neg_hi, x);
+                                let n1 = b.apps(b.c0(o.int_neg_add), &[hi, neg_x]);
+                                let add_neg_hi = b.app1(c.int_add, neg_hi);
+                                let n2 = b.cong(
+                                    i,
+                                    i,
+                                    add_neg_hi,
+                                    neg_neg_x,
+                                    x,
+                                    b.app1(o.int_neg_neg, x),
+                                );
+                                let n12 = b.trans(
+                                    i,
+                                    neg_hi_sub_x,
+                                    neg_hi_plus_nnx,
+                                    neg_hi_plus_x,
+                                    n1,
+                                    n2,
+                                );
+                                let s2 = b.app2(c.int_add, hi, neg_hi_plus_x);
+                                let s3 = b.app2(c.int_add, b.app2(c.int_add, hi, neg_hi), x);
+                                let s4 = b.app2(c.int_add, zero, x);
+                                let add_hi = b.app1(c.int_add, hi);
+                                let p1 = b.cong(i, i, add_hi, neg_hi_sub_x, neg_hi_plus_x, n12);
+                                let assoc = b.apps(b.c0(o.int_add_assoc), &[hi, neg_hi, x]);
+                                let p2 = b.sym(i, s3, s2, assoc);
+                                let add_x_right = b.lam("_y", i, |b| {
+                                    let x = b.var("x");
+                                    let y = b.var("_y");
+                                    b.app2(c.int_add, y, x)
+                                });
+                                let p3 = b.cong(
+                                    i,
+                                    i,
+                                    add_x_right,
+                                    b.app2(c.int_add, hi, neg_hi),
+                                    zero,
+                                    b.app1(o.int_add_neg_right, hi),
+                                );
+                                let p4 = b.app1(o.int_add_zero_left, x);
+                                let e_outer_3 = b.trans_chain(
+                                    i,
+                                    mid2,
+                                    &[(s2, p1), (s3, p2), (s4, p3), (x, p4)],
+                                );
+
+                                b.trans_chain(
+                                    i,
+                                    full_lhs,
+                                    &[
+                                        (expanded_lhs, def_eq),
+                                        (mid1, e_outer_1),
+                                        (mid2, e_outer_2),
+                                        (x, e_outer_3),
+                                    ],
+                                )
+                            })
+                        })
+                    })
+                })
+            })
+        },
+    )?;
+
     Some(IntegerClampLaws {
         int_clamp_nonneg,
         int_clamp_nonneg_nonneg,
@@ -768,6 +948,7 @@ pub(super) fn emit_clamp_laws(
         int_clamp_nonneg_lt_of_lt,
         int_clamp_range,
         int_clamp_range_def_eq,
+        int_clamp_range_id,
         int_clamp_range_mono,
         int_sub_def_eq,
         int_sub_lt_monotone_antitone_left,
