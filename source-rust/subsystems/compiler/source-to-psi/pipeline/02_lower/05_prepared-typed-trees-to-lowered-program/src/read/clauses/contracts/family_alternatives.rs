@@ -241,20 +241,25 @@ impl Program<'_> {
                 })
                 .collect();
             if let Some((existing_position, existing)) = found {
-                let same = *existing_position == position
-                    && existing.len() == alternatives.len()
-                    && existing.iter().all(|left| {
-                        left[position].is_some_and(|left_ref| {
-                            let left_id = self.typed.normalized_type_identity(left_ref);
-                            alternatives.iter().any(|right| {
-                                right[position].is_some_and(|right_ref| {
-                                    self.typed.normalized_type_identity(right_ref) == left_id
+                if *existing_position == position {
+                    let intersected: Vec<_> = existing
+                        .iter()
+                        .filter(|left| {
+                            left[position].is_some_and(|left_ref| {
+                                let left_id = self.typed.normalized_type_identity(left_ref);
+                                alternatives.iter().any(|right| {
+                                    right[position].is_some_and(|right_ref| {
+                                        self.typed.normalized_type_identity(right_ref) == left_id
+                                    })
                                 })
                             })
                         })
-                    });
-                if same {
-                    return Ok(());
+                        .cloned()
+                        .collect();
+                    if !intersected.is_empty() {
+                        *existing = intersected;
+                        return Ok(());
+                    }
                 }
                 return Err(refuse_at(
                     id,
@@ -448,13 +453,24 @@ impl Program<'_> {
         if let Some((partition_pos, mut alternatives)) = found {
             for &(fixed_pos, fixed_ref) in &fixed {
                 if fixed_pos == partition_pos {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Machine("finite family listed by two clauses"),
-                    ));
+                    let fixed_id = self.typed.normalized_type_identity(fixed_ref);
+                    alternatives.retain(|arguments| {
+                        arguments[partition_pos].is_some_and(|candidate| {
+                            self.typed.normalized_type_identity(candidate) == fixed_id
+                        })
+                    });
+                    if alternatives.is_empty() {
+                        let mut single = vec![None; parameters.len()];
+                        single[fixed_pos] = Some(fixed_ref);
+                        alternatives.push(single);
+                    }
                 }
-                for arguments in &mut alternatives {
-                    arguments[fixed_pos] = Some(fixed_ref);
+            }
+            for &(fixed_pos, fixed_ref) in &fixed {
+                if fixed_pos != partition_pos {
+                    for arguments in &mut alternatives {
+                        arguments[fixed_pos] = Some(fixed_ref);
+                    }
                 }
             }
             return Ok(alternatives
