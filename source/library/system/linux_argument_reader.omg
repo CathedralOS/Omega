@@ -1,0 +1,83 @@
+// Linux supplies the argument vector as NUL-terminated byte strings. A read
+// can stop anywhere, including between a word and its terminator. Keep the
+// current word's size across reads even after the caller's output fills.
+use arguments.omg;
+use {omega}/language/core/process_authority.omg as process;
+
+trait ArgumentFile {
+    machine open() -> i32 reaches |process|::ProcessArguments;
+    machine read(fd: i32, bytes: @mutable [u8]) -> i64 reaches |process|::ProcessArguments;
+    machine close(fd: i32) -> i32 reaches none;
+}
+
+data Scan {
+    skip: u64;
+    length: u64;
+    found: bool;
+    overflow: bool;
+}
+
+machine read_argument<const File: ArgumentFile>(index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead
+reaches |process|::ProcessArguments {
+    let descriptor: i32 = File::open();
+    transition descriptor >= 0 {
+        true -> {
+            mutable scan: Scan = Scan { skip: index, length: 0, found: false, overflow: false };
+            // A procfs file offset is a signed 64-bit integer. Each successful
+            // nonempty read advances it by at least one byte.
+            let answer: |arguments|::ArgumentRead = read_chunks::<File>(descriptor, output, @mutable scan, 9223372036854775807);
+            _ = File::close(descriptor);
+            answer
+        },
+        false -> |arguments|::ArgumentRead::Error
+    }
+}
+
+machine read_chunks<const File: ArgumentFile>(fd: i32, output: @mutable [u8], scan: @mutable Scan, remaining: u64) -> |arguments|::ArgumentRead
+reaches |process|::ProcessArguments
+terminates by remaining {
+    mutable chunk: [u8; 1024];
+    let received: i64 = File::read(fd, @mutable chunk[..]);
+    transition {
+        received == 0 && scan.length == 0 -> |arguments|::ArgumentRead::End,
+        received > 0 && received <= 1024 && remaining > 0 -> {
+            let count: u64 = received as u64;
+            consume(@chunk[0..count], output, scan, 0, count);
+            transition {
+                scan.overflow -> |arguments|::ArgumentRead::Error,
+                scan.found && scan.length <= output.length -> |arguments|::ArgumentRead::Ok { length: scan.length },
+                scan.found -> |arguments|::ArgumentRead::InsufficientStorage { required: scan.length },
+                _ -> read_chunks::<File>(fd, output, scan, remaining - 1)
+            }
+        },
+        _ -> |arguments|::ArgumentRead::Error
+    }
+}
+
+machine consume(input: @[u8], output: @mutable [u8], scan: @mutable Scan, pos: u64, remaining: u64)
+terminates by remaining {
+    transition pos < input.length && remaining > 0 {
+        true -> {
+            let byte: u8 = input[pos];
+            let length: u64 = scan.length;
+            let skip: u64 = scan.skip;
+            transition {
+                byte == 0 && skip == 0 -> { scan.found = true; },
+                byte == 0 -> {
+                    scan.skip = skip - 1;
+                    scan.length = 0;
+                    consume(input, output, scan, pos + 1, remaining - 1)
+                },
+                length < 9223372036854775807 -> {
+                    match skip == 0 && length < output.length {
+                        true -> { output[length] = byte; }, false -> {}
+                    };
+                    scan.length = length + 1;
+                    consume(input, output, scan, pos + 1, remaining - 1)
+                },
+                _ -> { scan.overflow = true; }
+            }
+        },
+        false -> {}
+    }
+}
