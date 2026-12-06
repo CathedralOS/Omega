@@ -159,7 +159,6 @@ fn capture_child_inner(
         ),
         "stdout capture",
         &mut child,
-        deadline,
         limits,
     )?;
     gate_worker_spawn(
@@ -173,7 +172,6 @@ fn capture_child_inner(
         ),
         "stderr capture",
         &mut child,
-        deadline,
         limits,
     )?;
     if let Some(child_stdin) = child_stdin {
@@ -181,7 +179,6 @@ fn capture_child_inner(
             spawn_input_transfer(input, child_stdin, &sender),
             "stdin transfer",
             &mut child,
-            deadline,
             limits,
         )?;
     }
@@ -189,7 +186,7 @@ fn capture_child_inner(
 
     macro_rules! fail {
         ($error:expr) => {
-            fail_after_cleanup(&mut child, deadline, limits, $error)
+            fail_after_cleanup(&mut child, limits, $error)
         };
     }
 
@@ -206,7 +203,7 @@ fn capture_child_inner(
         if !status_complete {
             status_complete = match child.try_wait() {
                 Ok(Some(_)) => {
-                    terminate_before(&mut child, deadline, limits)?;
+                    terminate_before(&mut child, limits)?;
                     true
                 }
                 Ok(None) => false,
@@ -409,7 +406,6 @@ fn gate_worker_spawn(
     result: std::io::Result<()>,
     worker: &'static str,
     child: &mut BoundedProcessChild,
-    deadline: Instant,
     limits: BoundedCaptureLimits,
 ) -> Result<(), BoundedProcessRunError> {
     result
@@ -417,16 +413,15 @@ fn gate_worker_spawn(
             worker,
             message: error.to_string(),
         })
-        .or_else(|error| fail_after_cleanup(child, deadline, limits, error))
+        .or_else(|error| fail_after_cleanup(child, limits, error))
 }
 
 fn fail_after_cleanup<T>(
     child: &mut BoundedProcessChild,
-    deadline: Instant,
     limits: BoundedCaptureLimits,
     original: BoundedProcessRunError,
 ) -> Result<T, BoundedProcessRunError> {
-    match terminate_before(child, deadline, limits) {
+    match terminate_before(child, limits) {
         Ok(()) => Err(original),
         Err(cleanup) => Err(cleanup),
     }
@@ -434,13 +429,13 @@ fn fail_after_cleanup<T>(
 
 fn terminate_before(
     child: &mut BoundedProcessChild,
-    deadline: Instant,
     limits: BoundedCaptureLimits,
 ) -> Result<(), BoundedProcessRunError> {
+    // Always grant the full bounded cleanup_timeout to terminate and reap the
+    // process container; OS scheduling jitter or spawn latency near deadline
+    // must not shrink reaping to a few milliseconds and mask a clean timeout.
     let started = Instant::now();
-    let cleanup_budget = limits
-        .cleanup_timeout
-        .min(deadline.saturating_duration_since(started));
+    let cleanup_budget = limits.cleanup_timeout;
     let cleanup_deadline = started.checked_add(cleanup_budget).unwrap_or(started);
     loop {
         match child.terminate() {

@@ -4,11 +4,24 @@ use {system}/program_launch.omg as launch;
 machine main() reaches |authority|::ProgramLaunch blocks? crashes? Trap {
     let args: [@[u8]; 5] = ["notes draft", "", "a\"b", "trail \\", "é😀"];
     let outcome: |launch|::RunResult = blocks? |launch|::ProgramLauncher::launch_program("/tools/reader", @args[..], 0);
-    let ok: bool = match outcome {
+    let plain_ok: bool = match outcome {
         |launch|::RunResult::Exited { status } -> status == 0,
         _ -> false
     };
-    transition ok { true -> passed(), false -> failed() }
+    mutable out_buf: [u8; 16];
+    mutable err_buf: [u8; 16];
+    let captured: |launch|::CapturedRunResult = blocks? |launch|::ProgramLauncher::launch_captured(
+        "/tools/reader",
+        @args[..],
+        0,
+        @mutable out_buf[..],
+        @mutable err_buf[..]
+    );
+    let captured_ok: bool = match captured.outcome {
+        |launch|::RunResult::Exited { status } -> status == 0 && captured.stdout_len == 0 && captured.stderr_len == 0,
+        _ -> false
+    };
+    transition plain_ok && captured_ok { true -> passed(), false -> failed() }
     machine passed() {}
     machine failed() crashes? Trap { crash Trap; }
 }

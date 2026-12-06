@@ -31,13 +31,33 @@ machine main() reaches |process|::ProcessArguments crashes? Trap {
     check_end();
     argument(1, "notes draft");
     argument(2, "");
+    check_empty_zero_slice();
     argument(3, "a\"b");
     argument(4, "trail \\");
     argument(5, "é😀");
+    check_zero_short();
     mutable tiny: [u8; 1];
     let result: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(5, @mutable tiny[..]);
     transition result {
         |arguments|::ArgumentRead::InsufficientStorage { required } -> require(required == 6),
+        _ -> require(false)
+    }
+}
+
+machine check_zero_short() reaches |process|::ProcessArguments crashes? Trap {
+    mutable tiny: [u8; 1];
+    let zero_short: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(5, @mutable tiny[0..0]);
+    transition zero_short {
+        |arguments|::ArgumentRead::InsufficientStorage { required } -> require(required == 6),
+        _ -> require(false)
+    }
+}
+
+machine check_empty_zero_slice() reaches |process|::ProcessArguments crashes? Trap {
+    mutable bytes: [u8; 1];
+    let result: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(2, @mutable bytes[0..0]);
+    transition result {
+        |arguments|::ArgumentRead::Ok { length } -> require(length == 0),
         _ -> require(false)
     }
 }

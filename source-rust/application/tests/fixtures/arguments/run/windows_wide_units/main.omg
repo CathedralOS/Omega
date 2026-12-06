@@ -7,14 +7,35 @@ machine require(condition: bool) crashes? Trap {
 
 machine main() crashes? Trap {
     quoted();
+    backslashes_first();
+    backslashes_second();
+    zero_len_empty();
+    zero_len_short();
+    zero_len_end();
     invalid(55296);
     invalid(56320);
+    invalid_followed_by_ascii();
+    program_name_slot_zero();
+    program_name_slot_one();
+}
+
+machine program_name_slot_zero() crashes? Trap {
     // The backslash before the program name's closing quote stays literal.
     mutable program: [u16; 8] = [34, 97, 32, 98, 92, 34, 32, 99];
     mutable buffer: [u8; 8];
     let name: |arguments|::ArgumentRead = |parser|::read_argument(@mutable program[..], 0, @mutable buffer[..]);
     transition name {
         |arguments|::ArgumentRead::Ok { length } -> require(length == 4 && buffer[0] == 97 && buffer[1] == 32 && buffer[2] == 98 && buffer[3] == 92),
+        _ -> require(false)
+    }
+}
+
+machine program_name_slot_one() crashes? Trap {
+    mutable program: [u16; 8] = [34, 97, 32, 98, 92, 34, 32, 99];
+    mutable buffer: [u8; 8];
+    let tail: |arguments|::ArgumentRead = |parser|::read_argument(@mutable program[..], 1, @mutable buffer[..]);
+    transition tail {
+        |arguments|::ArgumentRead::Ok { length } -> require(length == 1 && buffer[0] == 99),
         _ -> require(false)
     }
 }
@@ -30,12 +51,75 @@ machine quoted() crashes? Trap {
     }
 }
 
+machine backslashes_first() crashes? Trap {
+    // x "a\\b\\" "c\\\"d": trailing \\ halves before quote, internal \\ stays literal.
+    mutable line: [u16; 19] = [120, 32, 34, 97, 92, 92, 98, 92, 92, 34, 32, 34, 99, 92, 92, 92, 34, 100, 34];
+    mutable buf: [u8; 8];
+    let first: |arguments|::ArgumentRead = |parser|::read_argument(@mutable line[..], 1, @mutable buf[..]);
+    transition first {
+        |arguments|::ArgumentRead::Ok { length } -> require(length == 5 && buf[0] == 97 && buf[1] == 92 && buf[2] == 92 && buf[3] == 98 && buf[4] == 92),
+        _ -> require(false)
+    }
+}
+
+machine backslashes_second() crashes? Trap {
+    // x "a\\b\\" "c\\\"d": \\\" yields \".
+    mutable line: [u16; 19] = [120, 32, 34, 97, 92, 92, 98, 92, 92, 34, 32, 34, 99, 92, 92, 92, 34, 100, 34];
+    mutable buf: [u8; 8];
+    let second: |arguments|::ArgumentRead = |parser|::read_argument(@mutable line[..], 2, @mutable buf[..]);
+    transition second {
+        |arguments|::ArgumentRead::Ok { length } -> require(length == 4 && buf[0] == 99 && buf[1] == 92 && buf[2] == 34 && buf[3] == 100),
+        _ -> require(false)
+    }
+}
+
+machine zero_len_empty() crashes? Trap {
+    // x "" y distinguishes empty argument (Ok 0) from short buffer and End.
+    mutable buf: [u8; 1];
+    mutable line: [u16; 6] = [120, 32, 34, 34, 32, 121];
+    let empty_arg: |arguments|::ArgumentRead = |parser|::read_argument(@mutable line[..], 1, @mutable buf[0..0]);
+    transition empty_arg {
+        |arguments|::ArgumentRead::Ok { length } -> require(length == 0),
+        _ -> require(false)
+    }
+}
+
+machine zero_len_short() crashes? Trap {
+    mutable buf: [u8; 1];
+    mutable line: [u16; 6] = [120, 32, 34, 34, 32, 121];
+    let short_arg: |arguments|::ArgumentRead = |parser|::read_argument(@mutable line[..], 2, @mutable buf[0..0]);
+    transition short_arg {
+        |arguments|::ArgumentRead::InsufficientStorage { required } -> require(required == 1),
+        _ -> require(false)
+    }
+}
+
+machine zero_len_end() crashes? Trap {
+    mutable buf: [u8; 1];
+    mutable line: [u16; 6] = [120, 32, 34, 34, 32, 121];
+    let end_arg: |arguments|::ArgumentRead = |parser|::read_argument(@mutable line[..], 3, @mutable buf[0..0]);
+    transition end_arg {
+        |arguments|::ArgumentRead::End -> {},
+        _ -> require(false)
+    }
+}
+
 machine invalid(unit: u16) crashes? Trap {
     mutable line: [u16; 3] = [120, 32, unit];
     mutable buffer: [u8; 1];
     let result: |arguments|::ArgumentRead = |parser|::read_argument(@mutable line[..], 1, @mutable buffer[..]);
     transition result {
         |arguments|::ArgumentRead::InvalidEncoding { index } -> require(index == 1),
+        _ -> require(false)
+    }
+}
+
+machine invalid_followed_by_ascii() crashes? Trap {
+    mutable line: [u16; 6] = [120, 32, 121, 32, 55296, 97];
+    mutable buffer: [u8; 4];
+    let result: |arguments|::ArgumentRead = |parser|::read_argument(@mutable line[..], 2, @mutable buffer[..]);
+    transition result {
+        |arguments|::ArgumentRead::InvalidEncoding { index } -> require(index == 2),
         _ -> require(false)
     }
 }
