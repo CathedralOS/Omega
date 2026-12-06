@@ -164,12 +164,17 @@ twins must fail for their intended reason, not missing imports or stale setup.
 Keep source refusals, unsupported builds, and runtime failures distinct, name
 untested hosts, and check CLI help before combining unfamiliar flags.
 
-Accept packages before starting a frozen capture—writing an ignored `omega.lock`
-touches directory timestamps and fails stability checks. In `sample-gate`, run
-`--accepted-inputs-only` after normal review to disable updates, cleanup, and
-retries while still checking exact inputs and results, keeping the consumed
-locks as replay inputs without weakening change checks or copying locks across
-checkouts.
+For a frozen package replay, finish package review in the selected project
+and keep the lock there. Record its digest. The full Rust sample gate runs
+package update for locked projects and resumes any pending row decisions. To replay the reviewed project, run
+`omega --emit-psi <program.psi> <build.omg>` with the same target and
+`--build-input` arguments used during review. Record the manifest ID printed
+by the producer. After it exits, run `omega run --trusted-artifact <manifest-id>
+<program.psi>` from a separate directory with the original stdin. Compare
+the guest's stdout, stderr and exit with the frozen expectations. Source-mode
+`omega run <build.omg>` executes a staged Build with its own grants. Follow
+the [saved-Psi release procedure](../drafts/reference/rust_compiler_completion.md#integration-and-trust-checks)
+when the consumer needs providers from a reviewed host lock.
 
 A fresh replay project contains only sources, resources, and expectation files
 (no build dirs, caches, binaries, or review state; include a lock only when it
