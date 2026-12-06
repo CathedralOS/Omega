@@ -81,6 +81,7 @@ pub(super) fn semantic_reference_with_plan<'a>(
 pub(super) enum SelectedMachine {
     Unserved(&'static str),
     Rejected(&'static str),
+    Malformed(&'static str),
 }
 
 /// The machine a static machine argument of a record application selects,
@@ -92,7 +93,7 @@ pub(super) fn selected_sampler(
     argument: TypeReferenceHandle,
     signature_scope: &crate::source_state::SourceTypeScope,
 ) -> Result<SymbolHandle, SelectedMachine> {
-    use SelectedMachine::{Rejected, Unserved};
+    use SelectedMachine::{Malformed, Rejected, Unserved};
     let selected = typed
         .static_operand_from_type_reference(argument)
         .map_err(|_| Unserved("record machine argument that names no machine"))?;
@@ -199,7 +200,7 @@ pub(super) fn selected_sampler(
     let clauses = typed.machine_contracts(machine);
     let entry_clauses = typed.state_contracts(entry);
     if clauses.len() != machine.contracts.len() || entry_clauses.len() != entry.contracts.len() {
-        return Err(Unserved("record machine argument lost its contracts"));
+        return Err(Malformed("record machine argument lost its contracts"));
     }
     if clauses.iter().chain(entry_clauses).any(|clause| {
         clause.kind == crate::source_state::signature::SignatureContractKind::Requires
@@ -323,7 +324,7 @@ pub(super) fn check_record_operations(
     }
 }
 
-fn malformed(machine: MachineId, detail: &'static str) -> Refusal {
+fn malformed(machine: MachineId, detail: impl Into<String>) -> Refusal {
     Refusal {
         reason: RefusalReason::ForeignIdentity,
         site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine),
