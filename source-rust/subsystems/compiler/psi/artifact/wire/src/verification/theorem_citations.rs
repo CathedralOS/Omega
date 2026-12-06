@@ -99,6 +99,7 @@ pub fn theorem_citation_actual(
             Ok(ProofTerm::InvocationFormal { position })
         }
         TheoremSource::Named(source) => {
+            let allowance = budget.remaining();
             let supplied = module
                 .machine(source)
                 .ok_or("cited theorem has no independently checked source machine")?;
@@ -109,7 +110,9 @@ pub fn theorem_citation_actual(
                     source,
                     position,
                     supply,
-                    |expected, key| named_supply(module, expected, key, supply, budget),
+                    |expected, key| {
+                        named_supply(module, expected, key, supply, &mut Budget::new(allowance))
+                    },
                 )?;
             }
             let formals = terminal_semantics::theorems::proof_formal_contracts(module, source)?;
@@ -120,7 +123,7 @@ pub fn theorem_citation_actual(
                 &formals,
                 citation.instantiation.len(),
                 &citation.derivations,
-                budget,
+                &mut Budget::new(allowance),
             )?;
             let actual_key = crate::theorem_implication_key(
                 &theorem.denotation.arena,
@@ -185,19 +188,20 @@ pub fn validate_theorem_evidence(
     budget: &mut Budget,
 ) -> Result<(), &'static str> {
     validate_theorem_supply_sites(module)?;
+    let allowance = budget.remaining();
     for citation in &module.proofs.theorem_citations {
         let context = theorem_citation_context(module, citation)?;
         let actual = context
             .actuals
             .get(citation.proof_position as usize)
             .ok_or("call lost an explicit theorem argument")?;
-        if *actual != theorem_citation_actual(module, citation, budget)? {
+        if *actual != theorem_citation_actual(module, citation, &mut Budget::new(allowance))? {
             return Err("theorem argument differs from its checked source derivation");
         }
     }
     for application in &module.proofs.theorem_applications {
         validate_application_supplies(module, application, |expected, key, supply| {
-            named_supply(module, expected, key, supply, budget)
+            named_supply(module, expected, key, supply, &mut Budget::new(allowance))
         })?;
     }
     Ok(())
