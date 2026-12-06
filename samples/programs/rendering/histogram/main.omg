@@ -61,7 +61,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine load_sample(main: @mutable Main) terminates? blocks? {
+    machine load_sample(main: @mutable Main) requires main.k < 8 terminates? blocks? {
         main.v = main.samples[main.k];
         transition {
             _ -> blocks? bounded_tally(main)
@@ -69,21 +69,21 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     // Admit the histogram index only where it is provably in range.
-    machine bounded_tally(main: @mutable Main) terminates? blocks? {
+    machine bounded_tally(main: @mutable Main) requires main.k < 8 terminates? blocks? {
         transition main.v < 4 {
             true -> blocks? bump(main),
             _ -> blocks? advance(main)
         }
     }
 
-    machine bump(main: @mutable Main) terminates? blocks? {
+    machine bump(main: @mutable Main) requires main.v < 4 && main.k < 8 terminates? blocks? {
         main.histogram[main.v] = main.histogram[main.v] + 1;
         transition {
             _ -> blocks? advance(main)
         }
     }
 
-    machine advance(main: @mutable Main) terminates? blocks? {
+    machine advance(main: @mutable Main) requires main.k < 8 terminates? blocks? {
         main.k = main.k + 1;
         transition {
             _ -> blocks? tally_loop(main)
