@@ -216,13 +216,18 @@ impl<'a> Signatures<'a> {
         boundary: BoundaryMachineId,
         caller: MachineId,
     ) -> terminal_check_tables::Checked<semantic_vocabulary::BoundaryCompletion> {
-        self.boundaries.completion(boundary).ok_or_else(|| {
-            crate::refuse(
-                caller,
-                terminal_check_tables::Construct::Machine,
-                crate::Unserved::Call("boundary has no retained completion contract"),
-            )
-        })
+        self.boundaries
+            .completion(boundary)
+            .ok_or_else(|| terminal_check_tables::Refusal {
+                reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+                site: terminal_check_tables::RefusalSite::Machine(
+                    caller,
+                    terminal_check_tables::Construct::Machine,
+                ),
+                source_span: None,
+                detail: "boundary has no retained completion contract".to_owned(),
+                obligation: None,
+            })
     }
 
     pub fn get(
@@ -237,15 +242,19 @@ impl<'a> Signatures<'a> {
                 caller,
                 terminal_check_tables::Construct::Machine,
             ),
-            TargetMachineCallable::Boundary(boundary) => {
-                self.boundaries.signature(boundary).ok_or_else(|| {
-                    crate::refuse(
+            TargetMachineCallable::Boundary(boundary) => self
+                .boundaries
+                .signature(boundary)
+                .ok_or_else(|| terminal_check_tables::Refusal {
+                    reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+                    site: terminal_check_tables::RefusalSite::Machine(
                         caller,
                         terminal_check_tables::Construct::Machine,
-                        crate::Unserved::Call("boundary has no exact retained signature"),
-                    )
-                })
-            }
+                    ),
+                    source_span: None,
+                    detail: "boundary has no exact retained signature".to_owned(),
+                    obligation: None,
+                }),
         }
     }
 }
@@ -553,5 +562,41 @@ impl Signature {
             Axis::Reach => &self.reaches,
             Axis::Entries => &self.invokes,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_boundary_signature_and_completion_report_foreign_identity() {
+        let machines = IdTable::default();
+        let declarations = IdTable::default();
+        let boundaries = crate::declare::boundaries::BoundaryNamespace::default();
+        let signatures = Signatures {
+            theorems: &[],
+            machines: &machines,
+            declarations: &declarations,
+            declaration_aliases: None,
+            binder_crash_relaxations: None,
+            boundaries: &boundaries,
+        };
+        let caller = MachineId::new(1).unwrap();
+        let missing = BoundaryMachineId::new(1).unwrap();
+
+        let completion_err = signatures.completion(missing, caller).unwrap_err();
+        assert_eq!(
+            completion_err.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
+
+        let signature_err = signatures
+            .get(TargetMachineCallable::Boundary(missing), caller)
+            .unwrap_err();
+        assert_eq!(
+            signature_err.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
     }
 }

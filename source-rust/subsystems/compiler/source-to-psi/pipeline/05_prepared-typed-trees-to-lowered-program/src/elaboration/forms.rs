@@ -11,15 +11,15 @@ use crate::Compilation;
 use crate::Elaboration;
 use crate::body::Body;
 use crate::publication::PreparedProgram;
+use crate::read;
 use crate::shared::SharedReading;
 #[cfg(any(test, feature = "test-support"))]
 use crate::shared::shared_reading;
 use crate::source_state::TypedTrees;
-use crate::{Unserved, read, refuse};
 use arena::IdTable;
 use semantic_vocabulary::MachineId;
 use symbols::SymbolHandle;
-use terminal_check_tables::{Checked, Construct, Refusal};
+use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, RefusalSite};
 
 /// Elaborates everything `compilation` is responsible for: its entries, what
 /// the Build's selections name, every declaration of its subject whether or
@@ -79,22 +79,24 @@ pub(crate) fn read_bodies(
             break;
         }
         position += 1;
-        let next = MachineId::new(position as u64).ok_or_else(|| {
-            refuse(
-                diagnostic,
-                Construct::Machine,
-                Unserved::Machine("identity overflow"),
-            )
+        let next = MachineId::new(position as u64).ok_or_else(|| Refusal {
+            reason: RefusalReason::ForeignIdentity,
+            site: RefusalSite::Machine(diagnostic, Construct::Machine),
+            source_span: None,
+            detail: "identity overflow".to_owned(),
+            obligation: None,
         })?;
         // A row whose signature was refused after it reserved the row has
         // no body to read. Its refusal is already kept.
         if !program.row_is_read(next) {
             if program.collected.is_none() {
-                return Err(refuse(
-                    diagnostic,
-                    Construct::Machine,
-                    Unserved::Machine("a body whose signature was not read"),
-                ));
+                return Err(Refusal {
+                    reason: RefusalReason::ForeignIdentity,
+                    site: RefusalSite::Machine(diagnostic, Construct::Machine),
+                    source_span: None,
+                    detail: "a body whose signature was not read".to_owned(),
+                    obligation: None,
+                });
             }
             complete = false;
             continue;
