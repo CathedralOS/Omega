@@ -438,6 +438,22 @@ impl Program<'_> {
                     text.push_text(" }");
                 }
             }
+            ExpressionNode::Block(block) if block.tail.is_valid() => {
+                text.push_text("{ ");
+                for statement in self.typed.statement_table.statements(block.statements) {
+                    if let crate::source_state::statement::StatementNode::LocalData(local) =
+                        statement
+                    {
+                        text.push_text("let ");
+                        text.push_text(local.name.as_str());
+                        text.push_text(" = ");
+                        self.write_clause_text(slots, local.initial_value, text);
+                        text.push_text("; ");
+                    }
+                }
+                self.write_clause_text(slots, block.tail, text);
+                text.push_text(" }");
+            }
             _ => text.push_text(&table.display_name(expression)),
         }
     }
