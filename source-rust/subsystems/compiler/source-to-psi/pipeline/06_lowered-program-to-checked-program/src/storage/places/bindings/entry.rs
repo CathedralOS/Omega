@@ -217,8 +217,8 @@ impl crate::Bindings for AtEntry<'_, '_> {
             .map_err(crate::Unbound::Refused)?
             .and_then(|exact| case_name(&self.storage.boundaries.entry_cases, exact, case))
             .map(crate::CaseAnswer::Named)
-            .ok_or(crate::Unbound::Unsupported(
-                "an entry clause tests the case of storage that has no entry name",
+            .ok_or(crate::Unbound::Unproved(
+                "no operation names the sum, so its entry case has no value identity",
             ))
     }
 }
