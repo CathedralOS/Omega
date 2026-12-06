@@ -21,8 +21,13 @@ extern crate selected_instruction_analyses;
 
 #[path = "src/allocation/mod.rs"]
 mod allocation;
+#[path = "src/post_allocation/mod.rs"]
+mod post_allocation;
 
 pub use allocation::{AllocationResult, RetainedAllocation};
+pub use post_allocation::{
+    OptimizedPostAllocationMachinePipelineError, RetainedPostAllocationMachine,
+};
 
 use crate::allocation::{
     OptimizedFixedPrecoloredSegmentHomeCustodyError, OptimizedFixedViewCopyCustodyError,
@@ -87,9 +92,12 @@ pub fn stage_register_allocation(
             availability,
         } => recover_without_candidate_views(ranges, availability)?,
     };
-    RetainedAllocation::admit(staged, recovery.map(|entry| entry.optimization()), body)
-        .map(RetainedAllocation::publish)
-        .map_err(RegisterAllocationError::Admission)
+    let retained =
+        RetainedAllocation::admit(staged, recovery.map(|entry| entry.optimization()), body)
+            .map_err(RegisterAllocationError::Admission)?;
+    retained
+        .publish()
+        .map_err(RegisterAllocationError::PostAllocationMachine)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +112,18 @@ pub enum RegisterAllocationError {
     Legality(OptimizedAllocationLegalityCustodyError),
     Homes(OptimizedRegisterHomeCustodyError),
     Admission(AllocationAdmissionError),
+    PostAllocationMachine(OptimizedPostAllocationMachinePipelineError),
+}
+
+impl RegisterAllocationError {
+    /// The selected optimization that this target has no implementation of, when that is
+    /// why staging failed.
+    pub fn unimplemented_optimization(&self) -> Option<optimization_core::Optimization> {
+        match self {
+            Self::PostAllocationMachine(error) => error.unimplemented_optimization(),
+            _ => None,
+        }
+    }
 }
 
 failed_display!(RegisterAllocationError, "register allocation failed");

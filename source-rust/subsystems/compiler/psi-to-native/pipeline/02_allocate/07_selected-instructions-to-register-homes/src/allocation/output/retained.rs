@@ -12,32 +12,44 @@ pub struct RetainedAllocation {
 }
 
 impl RetainedAllocation {
-    /// Publish only the facts consumed by machine lowering. Retain producer
-    /// state separately, and only when this compilation requested replay.
-    pub(crate) fn publish(self) -> AllocationResult {
+    pub(crate) fn body_facts(&self) -> &Arc<physical_program::NativeBodyFacts> {
+        &self.body
+    }
+
+    pub(crate) fn facts(&self) -> register_homes::AllocatedProgramFacts<'_> {
         use selected_instruction_analyses::SelectedProgramView;
         let current = &self.current;
         let selected = current.selected.current_program();
-        let program = allocated_body::AllocatedBody::new(
-            allocated_body_issuer::ALLOCATION,
-            allocated_body::AllocationParts {
-                body: Arc::clone(&self.body),
-                selected: selected_instructions::SelectedProgram {
-                    plan: Arc::clone(&current.program.selected),
-                    optimization_unit: selected.optimization_unit,
-                    work_schedule: selected.work_schedule,
-                },
-                publication: Arc::clone(&current.publication),
-                preservation: Arc::clone(self.requirements.retained()),
-                environment: current.environment.clone(),
-                effects: Arc::clone(&current.effects),
-                ranges: current.ranges.shared_plan(),
-                legality: current.legality.shared_plan(),
-                homes: Arc::clone(&current.program.homes),
+        register_homes::AllocatedProgramFacts {
+            publication: &current.publication,
+            preservation: self.requirements.retained(),
+            environment: &current.environment,
+            selected: selected_instructions::CurrentSelectedProgram {
+                plan: &current.program.selected,
+                optimization_unit: selected.optimization_unit,
+                work_schedule: selected.work_schedule,
             },
-        );
+            effects: &current.effects,
+            ranges: current.ranges.plan(),
+            legality: current.legality.plan(),
+            homes: &current.program.homes,
+        }
+    }
+
+    /// Lower the admitted allocation into a sealed `MachineBody` directly,
+    /// retaining allocation and post-allocation replay evidence only when
+    /// this compilation requested explicit verification.
+    pub(crate) fn publish(
+        self,
+    ) -> Result<AllocationResult, crate::post_allocation::OptimizedPostAllocationMachinePipelineError>
+    {
+        let machine = crate::post_allocation::stage_optimized_post_allocation_machine_plan(&self)?;
         let replay = self.body.retains_stage_inputs().then_some(self);
-        AllocationResult { program, replay }
+        Ok(AllocationResult {
+            program: machine.program,
+            replay,
+            machine_replay: machine.replay,
+        })
     }
 
     pub fn program(&self) -> &register_homes::AllocatedProgram {

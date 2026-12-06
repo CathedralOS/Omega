@@ -335,7 +335,7 @@ pub fn forbidden_rules() -> Vec<Rule> {
     });
     rules.extend(native_stages::rules());
     rules.push(rule(
-        NATIVE_STAGES[3..=7].to_vec(),
+        NATIVE_STAGES[3..=6].to_vec(),
         vec![EARLIER_PROGRAM_FORMS, SEALED_TERMINAL_MODULE],
         "physical planning reads the retained target operations",
     ));
@@ -493,7 +493,6 @@ const AFTER_PREPARATION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection",
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/representations/register-homes/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
@@ -503,7 +502,6 @@ const AFTER_PREPARATION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/08_register-homes-to-post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
@@ -528,7 +526,6 @@ const AFTER_SELECTION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection",
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/representations/register-homes/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
@@ -536,7 +533,6 @@ const AFTER_SELECTION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/08_register-homes-to-post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     INSTALLATION_BINDING,
     PROGRAM_ENTRY_CONTRACTS,
@@ -581,7 +577,6 @@ const SELECTION_REPRESENTATIONS: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection",
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/representations/register-homes/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
@@ -591,7 +586,6 @@ const SELECTION_REPRESENTATIONS: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/08_register-homes-to-post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
@@ -1785,9 +1779,9 @@ mod tests {
             workspace_root: "/repo".into(),
             packages: vec![
                 pkg("entry-planning", INSTALLATION_BINDING, &key),
-                pkg("frame-planning", linear_pipeline::NATIVE_STAGES[7], &key),
+                pkg("frame-planning", linear_pipeline::NATIVE_STAGES[6], &key),
                 pkg("bound-framed-machine", BOUND_FRAMED_MACHINE, &key),
-                pkg("native-encoding", linear_pipeline::NATIVE_STAGES[8], &key),
+                pkg("native-encoding", linear_pipeline::NATIVE_STAGES[7], &key),
             ],
         };
         let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
@@ -1943,12 +1937,12 @@ mod tests {
 
     #[test]
     fn only_the_native_driver_runs_omega_stages() {
-        let library = linear_pipeline::NATIVE_STAGES[10];
+        let library = linear_pipeline::NATIVE_STAGES[9];
         let stages = linear_pipeline::NATIVE_STAGES;
         for (owner, dependency, kind, permitted) in [
             (native_stages::DRIVER, stages[5], None, true),
-            (stages[11], stages[9], None, false),
-            (stages[12], stages[9], None, false),
+            (stages[10], stages[8], None, false),
+            (stages[11], stages[8], None, false),
             (
                 linear_pipeline::PSI_STAGES[7],
                 SOURCE_PROVIDER_PUBLICATION,

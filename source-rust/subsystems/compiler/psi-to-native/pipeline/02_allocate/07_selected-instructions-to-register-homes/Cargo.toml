@@ -11,8 +11,9 @@ path = "allocate_registers.rs"
 rayon = "1.11"
 worker-budget = { path = "../../../../foundation/worker-budget" }
 selected-body = { path = "../../../representations/selected-instructions/published" }
-allocated-body = { path = "../../../representations/register-homes/published" }
-allocated-body-issuer = { path = "../../../representations/register-homes/published/issuer" }
+post-allocation-machine = { path = "../../../representations/post-allocation-machine" }
+machine-body = { path = "../../../representations/post-allocation-machine/published" }
+machine-body-issuer = { path = "../../../representations/post-allocation-machine/published/issuer" }
 operation-evidence = { path = "../../../representations/operation-evidence" }
 physical-program = { path = "../../../representations/post-allocation-machine/body-facts" }
 optimization-core = { path = "../../../representations/optimization-records" }
@@ -28,3 +29,4 @@ selected-instruction-analyses = { path = "../../../representations/selected-inst
 [dev-dependencies]
 operation-operands = { path = "../../../representations/operation-operands" }
 target-vocabulary = { path = "../../../representations/target-operations/target-vocabulary" }
+target-x86_64 = { path = "../../../targets/target-x86_64" }
