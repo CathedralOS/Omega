@@ -197,12 +197,19 @@ impl Program<'_> {
                 )))
             }
             TypeReferenceNode::ConstExpression(_) => unserved("const expression"),
-            TypeReferenceNode::Callable { contract } => self
-                .callables
-                .source_contract(*contract)
-                .map_err(|reason| foreign_at(id, reason))?
-                .map(ScalarType::Callable)
-                .ok_or_else(|| refuse_at(id, Unserved::Type("unprepared runtime callable"))),
+            TypeReferenceNode::Callable { contract } => {
+                if !typed.runtime_callable_contracts.is_valid(*contract) {
+                    return Err(foreign_at(
+                        id,
+                        "scalar callable type references an invalid runtime contract handle",
+                    ));
+                }
+                self.callables
+                    .source_contract(*contract)
+                    .map_err(|reason| foreign_at(id, reason))?
+                    .map(ScalarType::Callable)
+                    .ok_or_else(|| refuse_at(id, Unserved::Type("unprepared runtime callable")))
+            }
             TypeReferenceNode::Unit => unserved("unit as a value"),
         }
     }
