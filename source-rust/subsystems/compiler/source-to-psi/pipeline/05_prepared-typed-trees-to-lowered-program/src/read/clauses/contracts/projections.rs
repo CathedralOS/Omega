@@ -34,9 +34,10 @@ impl Program<'_> {
         operand: ExpressionHandle,
     ) -> Checked<(PlaceId, Vec<ScalarReadProjection>)> {
         let invalid = || {
-            refuse_at(
+            reject(
                 id,
-                Unserved::Contract("location alignment requires accessible storage in this clause"),
+                SourceOrigin::of(self.typed.expression_table.source_span(operand)),
+                "location alignment requires accessible storage in this clause",
             )
         };
         let (root, mut path, value_type) = self
@@ -76,10 +77,10 @@ impl Program<'_> {
         {
             return Ok(None);
         }
-        let spelling = |what| refuse_at(id, Unserved::Spelling(what));
         if !expression.is_valid() {
             return Ok(None);
         }
+        let origin = || SourceOrigin::of(self.typed.expression_table.source_span(expression));
         let (root, base, record, regions, symbol) = match self
             .typed
             .expression_table
@@ -102,7 +103,7 @@ impl Program<'_> {
                     });
                 }
                 if !path.symbol.is_valid() {
-                    return Err(spelling("clause name without a symbol"));
+                    return Err(foreign_identity(id, "clause name without a symbol"));
                 }
                 // A parameter of a named proposition being read is the
                 // argument written for it where it was applied, so its
@@ -138,9 +139,10 @@ impl Program<'_> {
                     let value_type = formal.value_type;
                     if location_query.is_some() && formal.borrowed.is_some() {
                         if formal.borrowed == Some(language_core::ReferenceAccess::WriteOnly) {
-                            return Err(refuse_at(
+                            return Err(reject(
                                 id,
-                                Unserved::Contract("location alignment requires a readable borrow"),
+                                origin(),
+                                "location alignment requires a readable borrow",
                             ));
                         }
                         self.authorized(id, value_type, Access::Read)?;
@@ -179,14 +181,8 @@ impl Program<'_> {
             }
             ExpressionNode::Member(member) => {
                 if !member.selection.field_symbol().is_valid() {
-                    return Err(spelling("clause member without a field symbol"));
+                    return Err(foreign_identity(id, "clause member without a field symbol"));
                 }
-                let not_data = || {
-                    refuse_at(
-                        id,
-                        Unserved::Contract("member of something that is not data"),
-                    )
-                };
                 let Some((root, mut base, receiver)) =
                     self.read_projection(id, scope, member.receiver, location_query)?
                 else {
@@ -194,7 +190,7 @@ impl Program<'_> {
                     return Ok(None);
                 };
                 let Some(record) = self.opened(id, Some(receiver), Access::Read)? else {
-                    return Err(not_data());
+                    return Err(reject(id, origin(), "member of something that is not data"));
                 };
                 let regions = match receiver {
                     ValueType::Record(_, _, regions) => regions,
@@ -220,7 +216,11 @@ impl Program<'_> {
                     return Err(unavailable("index of something that is not storage"));
                 };
                 let Some(array) = self.opened(id, Some(receiver), Access::Read)? else {
-                    return Err(unavailable("index of something that is not an array"));
+                    return Err(reject(
+                        id,
+                        origin(),
+                        "index of something that is not an array",
+                    ));
                 };
                 let regions = match receiver {
                     ValueType::Record(_, _, regions) => regions,
@@ -280,7 +280,7 @@ impl Program<'_> {
                             .scalar(id)?;
                         ScalarReadProjection::Index(Box::new(index))
                     }
-                    _ => {
+                    (terminal_semantics::CollectionExtent::LiveLength { .. }, _) => {
                         return Err(unavailable(
                             "contract index needs the actual collection extent",
                         ));
@@ -318,7 +318,9 @@ impl Program<'_> {
                     ));
                 };
                 let ValueType::Record(carrier, _, _) = carrier else {
-                    return Err(unavailable(
+                    return Err(reject(
+                        id,
+                        origin(),
                         "dereference of a value that is not a stored reference",
                     ));
                 };
@@ -327,11 +329,35 @@ impl Program<'_> {
                         referent,
                         access: terminal_psi::StructuralAccess::SharedBorrow,
                     } => referent,
-                    StorageShape::Reference { .. } => {
+                    StorageShape::Reference {
+                        access: terminal_psi::StructuralAccess::WriteOnlyBorrow,
+                        ..
+                    } => {
+                        return Err(reject(
+                            id,
+                            origin(),
+                            "clause through a write-only stored reference",
+                        ));
+                    }
+                    StorageShape::Reference {
+                        access: terminal_psi::StructuralAccess::MutableBorrow,
+                        ..
+                    } => {
                         return Err(unavailable("clause through an exclusive stored reference"));
                     }
+                    StorageShape::Reference {
+                        access: terminal_psi::StructuralAccess::Owned,
+                        ..
+                    } => {
+                        return Err(foreign_identity(
+                            id,
+                            "stored reference carries owned access",
+                        ));
+                    }
                     _ => {
-                        return Err(unavailable(
+                        return Err(reject(
+                            id,
+                            origin(),
                             "dereference of a value that is not a stored reference",
                         ));
                     }
@@ -372,7 +398,7 @@ impl Program<'_> {
             let erased = data
                 .erased
                 .get(position)
-                .ok_or_else(|| refuse_at(id, Unserved::Typing("erased field position")))?;
+                .ok_or_else(|| foreign_identity(id, "erased field position"))?;
             if erased.evidence || erased.value_type.scalar().is_none() {
                 return Err(refuse_at(
                     id,
@@ -459,14 +485,30 @@ impl Program<'_> {
                         )),
                         Access::Read,
                     )?
-                    .ok_or_else(|| {
-                        refuse_at(id, Unserved::Contract("referent that is not data"))
-                    })?;
+                    .expect("ValueType::Record always opens when authorized");
                 Ok((opened, inner_regions))
             }
-            StorageShape::Reference { .. } => Err(refuse_at(
+            StorageShape::Reference {
+                access: terminal_psi::StructuralAccess::WriteOnlyBorrow,
+                ..
+            } => Err(reject(
+                id,
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "clause through a write-only stored reference",
+            )),
+            StorageShape::Reference {
+                access: terminal_psi::StructuralAccess::MutableBorrow,
+                ..
+            } => Err(refuse_at(
                 id,
                 Unserved::Contract("clause through an exclusive stored reference"),
+            )),
+            StorageShape::Reference {
+                access: terminal_psi::StructuralAccess::Owned,
+                ..
+            } => Err(foreign_identity(
+                id,
+                "stored reference carries owned access",
             )),
             _ => Ok((record, regions)),
         }
@@ -498,4 +540,282 @@ pub(in crate::read) fn static_read_path(
     path.iter()
         .map(ScalarReadProjection::static_segment)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::RecordType;
+    use crate::read::places::RecordSource;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::expression::{
+        TableIndexedExpression, TableMemberExpression, TableNamePath, TableUnaryExpression,
+    };
+    use crate::source_state::name::Identifier;
+    use semantic_vocabulary::{IntegerSign, IntegerType, StructuralTypeId};
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
+    use terminal_psi::{StructuralAccess, StructuralMultiplicity};
+
+    fn record_with_shape(identity: &str, shape: StorageShape) -> RecordType {
+        RecordType {
+            multiplicity: StructuralMultiplicity::Affine,
+            cleanup: None,
+            identity: String::from(identity),
+            shape,
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn through_shared_referent_distinguishes_shared_write_only_mutable_and_owned() {
+        let typed = TypedTrees::default();
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).unwrap();
+        let target = program.push_record_row(
+            record_with_shape("Inner", StorageShape::Record(Vec::new())),
+            RecordSource::default(),
+        );
+        let ref_of = |program: &mut Program<'_>, name: &str, access: StructuralAccess| {
+            program.push_record_row(
+                record_with_shape(
+                    name,
+                    StorageShape::Reference {
+                        referent: target,
+                        access,
+                    },
+                ),
+                RecordSource::default(),
+            )
+        };
+        let shared = ref_of(&mut program, "Shared", StructuralAccess::SharedBorrow);
+        let mutable = ref_of(&mut program, "Mutable", StructuralAccess::MutableBorrow);
+        let write_only = ref_of(&mut program, "Write", StructuralAccess::WriteOnlyBorrow);
+        let owned = ref_of(&mut program, "Owned", StructuralAccess::Owned);
+
+        let open = |program: &Program<'_>, row: StructuralTypeId| {
+            program
+                .opened(id, Some(ValueType::record(row)), Access::Read)
+                .unwrap()
+                .unwrap()
+        };
+
+        let mut path = Vec::new();
+        let opened_shared = open(&program, shared);
+        let (crossed, _) = program
+            .through_shared_referent(id, &mut path, opened_shared, crate::body::Regions::NONE)
+            .unwrap();
+        assert_eq!(crossed.record(), target);
+        assert_eq!(path, vec![ScalarReadProjection::Referent]);
+
+        let mut path = Vec::new();
+        let opened_write = open(&program, write_only);
+        assert_eq!(
+            program
+                .through_shared_referent(id, &mut path, opened_write, crate::body::Regions::NONE)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        let mut path = Vec::new();
+        let opened_mut = open(&program, mutable);
+        assert_eq!(
+            program
+                .through_shared_referent(id, &mut path, opened_mut, crate::body::Regions::NONE)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+
+        let mut path = Vec::new();
+        let opened_owned = open(&program, owned);
+        assert_eq!(
+            program
+                .through_shared_referent(id, &mut path, opened_owned, crate::body::Regions::NONE)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+    }
+
+    #[test]
+    fn read_projection_and_alignment_classify_violations_foreign_identity_and_unserved() {
+        let mut typed = TypedTrees::default();
+        let scalar_sym = SymbolHandle::from_arena_index(10);
+        let write_sym = SymbolHandle::from_arena_index(11);
+        let erased_sym = SymbolHandle::from_arena_index(12);
+        let field_sym = SymbolHandle::from_arena_index(13);
+
+        let mut named = |sym: SymbolHandle, name: &str| {
+            let mut members = arena::HandleSpan::empty();
+            typed
+                .expression_table
+                .push_name_path_member(&mut members, Identifier::generated(name));
+            typed
+                .expression_table
+                .insert(ExpressionNode::Name(TableNamePath {
+                    members,
+                    symbol: sym,
+                    ..TableNamePath::default()
+                }))
+        };
+        let invalid_name = named(SymbolHandle::invalid(), "bad");
+        let scalar_name = named(scalar_sym, "n");
+        let write_name = named(write_sym, "w");
+        let erased_name = named(erased_sym, "e");
+        let lit_true = typed.expression_table.insert(ExpressionNode::Boolean(true));
+
+        let invalid_member =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Member(TableMemberExpression {
+                    receiver: scalar_name,
+                    selection: crate::source_state::expression::MemberSelection::Unresolved,
+                    member: Identifier::generated("bad"),
+                    case_variant: None,
+                }));
+        let scalar_member =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Member(TableMemberExpression {
+                    receiver: scalar_name,
+                    selection: crate::source_state::expression::MemberSelection::Field(field_sym),
+                    member: Identifier::generated("f"),
+                    case_variant: None,
+                }));
+        let scalar_index =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Indexed(TableIndexedExpression {
+                    collection: scalar_name,
+                    index: lit_true,
+                }));
+        let deref_scalar_member =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Unary(TableUnaryExpression {
+                    operator: UnaryOperator::Dereference,
+                    operand: scalar_member,
+                }));
+
+        let u32_ty = ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+        ));
+        let slots = [
+            Slot {
+                symbol: scalar_sym,
+                value_type: u32_ty,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: Some(language_core::ReferenceAccess::Shared),
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+            Slot {
+                symbol: write_sym,
+                value_type: u32_ty,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: Some(language_core::ReferenceAccess::WriteOnly),
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+            Slot {
+                symbol: erased_sym,
+                value_type: u32_ty,
+                assignable: false,
+                homed: false,
+                erased: true,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+        ];
+        let scope = ClauseScope {
+            slots: &slots,
+            values: &[None, None, None],
+            bound: &[],
+            owner: SymbolHandle::from_arena_index(1),
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+        let id = MachineId::new(1).unwrap();
+        let mut program = Program::new(&typed, false);
+
+        assert_eq!(
+            program
+                .read_projection(id, &scope, invalid_name, None)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .read_projection(id, &scope, invalid_member, None)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .alignment_observation(id, &scope, lit_true)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .alignment_observation(id, &scope, write_name)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .read_projection(id, &scope, erased_name, None)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+        assert_eq!(
+            program
+                .read_projection(
+                    id,
+                    &scope,
+                    scalar_member,
+                    Some(terminal_psi::StorageLocationQuery::Alignment),
+                )
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .read_projection(
+                    id,
+                    &scope,
+                    scalar_index,
+                    Some(terminal_psi::StorageLocationQuery::Alignment),
+                )
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .read_projection(
+                    id,
+                    &scope,
+                    deref_scalar_member,
+                    Some(terminal_psi::StorageLocationQuery::Alignment),
+                )
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+    }
 }

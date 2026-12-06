@@ -26,6 +26,7 @@ use terminal_check_tables::{Checked, Construct};
 use crate::StorageShape;
 use crate::body::ValueType;
 use crate::canonical;
+use crate::publication::identity as foreign_identity;
 use crate::read::authority::Access;
 use crate::read::clause_terms::{ClauseTerm, ClauseUse};
 use crate::read::places::Member;
@@ -319,14 +320,11 @@ impl Program<'_> {
         let declared = self
             .typed
             .executable_callable_template(scope.owner)
-            .map_err(|what| refuse_at(id, Unserved::Contract(what)))?;
+            .map_err(|what| foreign_identity(id, what))?;
         if declared == Some(owner) {
             Ok(())
         } else {
-            Err(refuse_at(
-                id,
-                Unserved::Contract("result of another callable"),
-            ))
+            Err(foreign_identity(id, "contract result of another callable"))
         }
     }
 }
@@ -358,7 +356,7 @@ pub(in crate::read) fn formal_place(
     }
     let earlier = slots
         .get(..slot)
-        .ok_or_else(|| refuse_at(id, Unserved::Contract("formal place identity")))?
+        .ok_or_else(|| foreign_identity(id, "formal place identity"))?
         .iter()
         .filter(|formal| {
             crate::body::formal_is_place(
@@ -368,8 +366,7 @@ pub(in crate::read) fn formal_place(
             )
         })
         .count();
-    PlaceId::new(earlier as u64 + 1)
-        .ok_or_else(|| refuse_at(id, Unserved::Contract("formal place identity")))
+    Ok(PlaceId::new(earlier as u64 + 1).expect("formal place id is nonzero"))
 }
 
 mod bytes_and_comparisons;
@@ -380,3 +377,121 @@ mod reading;
 
 use bytes_and_comparisons::mathematical_relation;
 pub(in crate::read) use projections::{static_read_path, stored_referent_read};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_symbols::SymbolTableBuilder;
+    use semantic_vocabulary::{IntegerSign, IntegerType, StructuralTypeId};
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported};
+
+    fn test_machine() -> MachineId {
+        MachineId::new(1).unwrap()
+    }
+
+    fn test_slot(
+        symbol: SymbolHandle,
+        value_type: ValueType,
+        borrowed: Option<language_core::ReferenceAccess>,
+        erased: bool,
+    ) -> Slot {
+        Slot {
+            symbol,
+            value_type,
+            assignable: false,
+            homed: false,
+            erased,
+            borrowed,
+            borrowed_regions: crate::body::Regions::NONE,
+        }
+    }
+
+    #[test]
+    fn require_result_owner_classifies_foreign_and_invalid_owners_as_foreign_identity() {
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let mut children = symbols
+            .insert_children(
+                root,
+                [
+                    (SymbolKind::State, SymbolNameRef::Static("owner")),
+                    (SymbolKind::State, SymbolNameRef::Static("other")),
+                ],
+            )
+            .handles();
+        let owner = children.next().unwrap();
+        let other = children.next().unwrap();
+        let typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let program = Program::new(&typed, false);
+        let id = test_machine();
+
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+        assert!(program.require_result_owner(id, &scope, owner).is_ok());
+
+        let foreign_result = program.require_result_owner(id, &scope, other).unwrap_err();
+        assert_eq!(foreign_result.reason, ForeignIdentity);
+        assert_eq!(foreign_result.detail, "contract result of another callable");
+
+        let invalid_scope = ClauseScope {
+            owner: SymbolHandle::invalid(),
+            ..scope
+        };
+        let invalid_owner = program
+            .require_result_owner(id, &invalid_scope, other)
+            .unwrap_err();
+        assert_eq!(invalid_owner.reason, ForeignIdentity);
+    }
+
+    #[test]
+    fn formal_place_distinguishes_valid_places_out_of_bounds_and_erased_formals() {
+        let id = test_machine();
+        let u32_ty = ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+        ));
+        let rec_ty = ValueType::record(StructuralTypeId::new(1).unwrap());
+        let slots = [
+            test_slot(SymbolHandle::from_arena_index(1), u32_ty, None, false),
+            test_slot(SymbolHandle::from_arena_index(2), rec_ty, None, false),
+            test_slot(
+                SymbolHandle::from_arena_index(3),
+                u32_ty,
+                Some(language_core::ReferenceAccess::Shared),
+                false,
+            ),
+            test_slot(SymbolHandle::from_arena_index(4), rec_ty, None, true),
+            test_slot(
+                SymbolHandle::from_arena_index(5),
+                u32_ty,
+                Some(language_core::ReferenceAccess::Shared),
+                true,
+            ),
+        ];
+
+        assert_eq!(formal_place(id, &slots, 1).unwrap().get(), 1);
+        assert_eq!(formal_place(id, &slots, 2).unwrap().get(), 2);
+        // Result place sits immediately after the last place-bearing formal.
+        assert_eq!(formal_place(id, &slots, slots.len()).unwrap().get(), 3);
+
+        let erased_value = formal_place(id, &slots, 3).unwrap_err();
+        assert_eq!(erased_value.reason, Unsupported);
+        let erased_ref = formal_place(id, &slots, 4).unwrap_err();
+        assert_eq!(erased_ref.reason, Unsupported);
+
+        let oob = formal_place(id, &slots, slots.len() + 1).unwrap_err();
+        assert_eq!(oob.reason, ForeignIdentity);
+    }
+}
