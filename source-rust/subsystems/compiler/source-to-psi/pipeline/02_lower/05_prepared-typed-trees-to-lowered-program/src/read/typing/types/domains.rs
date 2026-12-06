@@ -547,8 +547,18 @@ impl Program<'_> {
                 .with(instance)
                 .ok_or_else(|| refuse_at(id, Unserved::Type("more than four declared domains")))?;
         }
-        if required.policy.is_some() {
-            return unserved("a domain declared on an arithmetic-policy-qualified carrier");
+        if let Some(policy) = required.policy
+            && carrier.qualification().policy != Some(policy)
+        {
+            return Err(crate::reject(
+                id,
+                at,
+                format!(
+                    "the carrier of domain {} requires the `{}` arithmetic policy",
+                    self.domain_named(domain),
+                    crate::body::Policy::domain(Some(policy)).name(),
+                ),
+            ));
         }
         if subject.qualified(Qualification::NONE) != Some(plain)
             && !self.represented_domain_carrier(id, plain, subject, definition)?
