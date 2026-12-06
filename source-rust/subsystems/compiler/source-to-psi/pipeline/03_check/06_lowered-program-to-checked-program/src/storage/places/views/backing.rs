@@ -1,0 +1,2182 @@
+//! Keep the value a block names separate from the storage it may borrow.
+//! A complete list of possible addresses supports overlap checks, but does
+//! not prove that two independently selected references choose the same one.
+
+use super::super::*;
+use terminal_semantics::borrowed_storage::Projection;
+use terminal_semantics::descriptor_results::DescriptorCallOrigin;
+use terminal_semantics::plain_affine::IndexSelector;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ViewWindow {
+    projection: Projection,
+    /// A direct subslice of the whole source collection counts its elements.
+    /// Offsets from a representation view can have different units.
+    collection_formation: Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CapturedRegion {
+    place: Lineage,
+    /// A captured window's enclosing place bounds overlap. A write through
+    /// the window does not initialize that entire place.
+    place_is_exact: bool,
+    /// An opaque native reference names bytes outside its descriptor home.
+    native_storage: bool,
+    // Keep the complete formation address, rather than only its flattened
+    // path. Different capture events are not the same selected reference.
+    origin: Option<DescriptorCallOrigin>,
+    /// Retained subslice window projection from a view payload or narrowed
+    /// view loan, used to prove non-overlapping windows on the same base.
+    window_projection: Option<ViewWindow>,
+    /// A later execution of this capture can select a different cell.
+    index_can_change_on_reentry: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Backing {
+    // One address can keep the existing canonical value lookup. Otherwise
+    // the block's logical subject stays intact for predecessor substitution.
+    pub(in crate::storage::places) place: Lineage,
+    regions: Vec<CapturedRegion>,
+    /// Two raw loans starting at the same SSA address have a known overlap,
+    /// even if their result descriptors have different roots and types.
+    pub(in crate::storage::places) native_operand: Option<ValueId>,
+    subject: Option<(BlockId, Lineage)>,
+}
+
+#[derive(Clone, Copy)]
+enum CaptureComparison {
+    Independent,
+    /// Descriptor lifetime checking identified the active parent of this reborrow.
+    CheckedReborrow,
+}
+
+impl Backing {
+    pub(in crate::storage::places) fn single_inline_pair<'l, 'r>(
+        &'l self,
+        other: &'r Self,
+    ) -> Option<(&'l Lineage, &'r Lineage)> {
+        let ([a], [b]) = (self.regions.as_slice(), other.regions.as_slice()) else {
+            return None;
+        };
+        if !a.place_is_exact
+            || !b.place_is_exact
+            || a.place.root != b.place.root
+            || a.origin != b.origin
+            || a.place.segments.contains(&Segment::Referent)
+            || b.place.segments.contains(&Segment::Referent)
+        {
+            return None;
+        }
+        Some((&a.place, &b.place))
+    }
+
+    /// Two exact addresses in the same storage can differ at a captured
+    /// element index. A later dereference could alias again, so compare
+    /// only the element itself and its inline fields.
+    pub(in crate::storage::places) fn competing_indices(
+        &self,
+        other: &Self,
+    ) -> Option<(
+        terminal_semantics::plain_affine::IndexSelector,
+        terminal_semantics::plain_affine::IndexSelector,
+    )> {
+        let ([a], [b]) = (self.regions.as_slice(), other.regions.as_slice()) else {
+            return None;
+        };
+        if !a.place_is_exact
+            || !b.place_is_exact
+            || a.native_storage
+            || b.native_storage
+            || a.index_can_change_on_reentry
+            || b.index_can_change_on_reentry
+            || a.place.root != b.place.root
+            || self.native_operand.is_some()
+            || other.native_operand.is_some()
+        {
+            return None;
+        }
+        let i = a
+            .place
+            .segments
+            .iter()
+            .zip(&b.place.segments)
+            .position(|(a, b)| a != b)?;
+        // A reference or a window before the indices may select different
+        // bases at the two captures. Inline fields of one root are stable.
+        if !a.place.segments[..i]
+            .iter()
+            .all(|s| matches!(s, Segment::Field(_) | Segment::FixedIndex(_)))
+            || !a.place.segments[i + 1..]
+                .iter()
+                .chain(&b.place.segments[i + 1..])
+                .all(|s| matches!(s, Segment::Field(_)))
+        {
+            return None;
+        }
+        Some((
+            backing_index_selector(&a.place.segments[i])?,
+            backing_index_selector(&b.place.segments[i])?,
+        ))
+    }
+
+    /// Two captured windows from the same base storage whose half-open ranges
+    /// can be proved disjoint (`left.end <= right.start || right.end <= left.start`),
+    /// along with the captured positions of the two windows.
+    #[allow(clippy::type_complexity)]
+    pub(in crate::storage::places) fn competing_windows(
+        &self,
+        other: &Self,
+    ) -> Option<(
+        (ValueId, ValueId),
+        (ValueId, ValueId),
+        [Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>; 2],
+    )> {
+        let ([a], [b]) = (self.regions.as_slice(), other.regions.as_slice()) else {
+            return None;
+        };
+        if a.native_storage
+            || b.native_storage
+            || a.index_can_change_on_reentry
+            || b.index_can_change_on_reentry
+            || a.place.root != b.place.root
+            || self.native_operand.is_some()
+            || other.native_operand.is_some()
+            || a.place.segments.contains(&Segment::Referent)
+            || b.place.segments.contains(&Segment::Referent)
+        {
+            return None;
+        }
+        fn projection_of(
+            region: &CapturedRegion,
+        ) -> Option<&terminal_semantics::borrowed_storage::Projection> {
+            region
+                .window_projection
+                .as_ref()
+                .map(|window| &window.projection)
+                .or(match &region.origin {
+                    Some(DescriptorCallOrigin::Argument { projection, .. }) => Some(projection),
+                    _ => None,
+                })
+        }
+        let left = projection_of(a)?;
+        let right = projection_of(b)?;
+        let (left_range, right_range) = left.competing_windows(right)?;
+        Some((
+            left_range,
+            right_range,
+            [left.captured_at, right.captured_at],
+        ))
+    }
+
+    pub(in crate::storage::places) fn with_window_projection(
+        mut self,
+        projection: terminal_semantics::borrowed_storage::Projection,
+    ) -> Self {
+        for region in &mut self.regions {
+            region.window_projection = Some(ViewWindow {
+                projection: projection.clone(),
+                collection_formation: None,
+            });
+        }
+        self
+    }
+
+    pub(in crate::storage::places) fn narrow_window(
+        &mut self,
+        start: ValueId,
+        end: ValueId,
+        position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        collection: Option<(
+            &Lineage,
+            terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        )>,
+    ) {
+        for region in &mut self.regions {
+            let collection_formation = collection.and_then(|(source, at)| {
+                (region.place_is_exact
+                    && source == &region.place
+                    && region.window_projection.is_none())
+                .then_some(at)
+            });
+            let base = region
+                .window_projection
+                .take()
+                .map(|window| window.projection)
+                .or_else(|| match &region.origin {
+                    Some(DescriptorCallOrigin::Argument { projection, .. }) => {
+                        Some(projection.clone())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| terminal_semantics::borrowed_storage::Projection::new(&[]));
+            region.window_projection = Some(ViewWindow {
+                projection: base.with_window(start, end, position),
+                collection_formation,
+            });
+        }
+    }
+
+    pub(in crate::storage::places) fn has_runtime_index(&self) -> bool {
+        self.regions.iter().any(|region| {
+            region
+                .place
+                .segments
+                .iter()
+                .any(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
+        })
+    }
+
+    /// The incoming places whose payload every captured region of this
+    /// backing selects directly, when there is at least one region and each
+    /// is such a selection.
+    pub(in crate::storage::places) fn captured_arguments(
+        &self,
+    ) -> Option<Vec<(PlaceId, &terminal_semantics::borrowed_storage::Projection)>> {
+        if self.regions.is_empty() {
+            return None;
+        }
+        self.regions
+            .iter()
+            .map(|region| match &region.origin {
+                Some(DescriptorCallOrigin::Argument { source, projection })
+                    if !projection.indirect =>
+                {
+                    Some((*source, projection))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(in crate::storage::places) fn direct(place: Lineage) -> Self {
+        Self {
+            place: place.clone(),
+            regions: vec![CapturedRegion {
+                place,
+                place_is_exact: true,
+                native_storage: false,
+                origin: None,
+                window_projection: None,
+                index_can_change_on_reentry: false,
+            }],
+            native_operand: None,
+            subject: None,
+        }
+    }
+
+    pub(in crate::storage::places) fn enclosing_allocation(mut self) -> Self {
+        for region in &mut self.regions {
+            // The nearest referent boundary begins a distinct allocation.
+            // A computed native offset can select another field of that
+            // allocation, without reaching the storage holding its descriptor.
+            let boundary = region
+                .place
+                .segments
+                .iter()
+                .rposition(|step| *step == Segment::Referent)
+                .map_or(0, |index| index + 1);
+            region.place.segments.truncate(boundary);
+            region.place_is_exact = false;
+        }
+        self
+    }
+
+    /// A native address can have several incoming storage origins. Offset
+    /// arithmetic preserves conflicts with that storage without identifying
+    /// the resulting byte as an exact field for value or fact lookup.
+    pub(in crate::storage::places) fn native_address(
+        address: ValueId,
+        descriptor: &Lineage,
+        sources: Vec<Self>,
+        exact: bool,
+    ) -> Self {
+        let regions = sources
+            .into_iter()
+            .flat_map(|source| if exact { source } else { source.enclosing_allocation() }.regions)
+            .collect::<Vec<_>>();
+        if regions.is_empty() {
+            let mut referent = descriptor.clone();
+            referent.segments.push(Segment::Referent);
+            let mut backing = Self::direct(referent);
+            backing.regions[0].native_storage = true;
+            backing.native_operand = Some(address);
+            return backing;
+        }
+        let mut backing =
+            Self::captured(descriptor, regions, None).expect("known native address origins");
+        backing.native_operand = Some(address);
+        backing
+    }
+
+    fn captured(
+        subject: &Lineage,
+        mut regions: Vec<CapturedRegion>,
+        owner: Option<BlockId>,
+    ) -> Result<Self, &'static str> {
+        regions.sort_by(|left, right| {
+            (left.place.root, left.native_storage, &left.place.segments).cmp(&(
+                right.place.root,
+                right.native_storage,
+                &right.place.segments,
+            ))
+        });
+        let first = regions
+            .first()
+            .ok_or("captured storage has no actual address")?;
+        let place = if regions.len() == 1 && first.place_is_exact {
+            first.place.clone()
+        } else {
+            subject.clone()
+        };
+        Ok(Self {
+            place,
+            regions,
+            native_operand: None,
+            subject: owner.map(|owner| (owner, subject.clone())),
+        })
+    }
+
+    /// Combines the possible storage backings of one joined view or reference.
+    /// Every alternative stays in the resulting region family for overlap and
+    /// conflict checks, without claiming that one address is always chosen.
+    pub(in crate::storage::places) fn union(
+        subject: &Lineage,
+        mut parts: Vec<Self>,
+    ) -> Result<Self, &'static str> {
+        let Some(first) = parts.first() else {
+            return Err("captured storage has no actual address");
+        };
+        if parts.len() == 1 {
+            return Ok(parts.pop().expect("single backing"));
+        }
+        if parts
+            .iter()
+            .skip(1)
+            .all(|other| first.same_single_region(other))
+        {
+            return Ok(parts.swap_remove(0));
+        }
+        let shared_native_operand = first.native_operand.filter(|address| {
+            parts
+                .iter()
+                .all(|part| part.native_operand == Some(*address))
+        });
+        let total = parts.iter().map(|part| part.regions.len()).sum();
+        let mut regions = Vec::with_capacity(total);
+        for part in parts {
+            regions.extend(part.regions);
+        }
+        regions.sort_by(|left, right| {
+            (
+                left.place.root,
+                left.native_storage,
+                &left.place.segments,
+                left.place_is_exact,
+                left.index_can_change_on_reentry,
+                &left.origin,
+            )
+                .cmp(&(
+                    right.place.root,
+                    right.native_storage,
+                    &right.place.segments,
+                    right.place_is_exact,
+                    right.index_can_change_on_reentry,
+                    &right.origin,
+                ))
+        });
+        regions.dedup();
+        let mut backing = Self::captured(subject, regions, None)?;
+        backing.native_operand = shared_native_operand;
+        Ok(backing)
+    }
+
+    /// Only an inline path retains the block input's own storage permission.
+    /// Following a stored reference can reach a different input's referent.
+    pub(in crate::storage::places) fn inline_borrowed_input(
+        &self,
+        actual: &Lineage,
+    ) -> Option<BlockId> {
+        let (block, subject) = self.subject.as_ref()?;
+        (subject == actual && !subject.segments.contains(&Segment::Referent)).then_some(*block)
+    }
+
+    /// The same borrowed block input keeps its selected address during this
+    /// entry. Crossing that entry or a captured selector retires this shortcut.
+    pub(in crate::storage::places) fn current_subject_contains(
+        &self,
+        other: &Self,
+        crossed_entries: &[bool],
+    ) -> bool {
+        let (Some((owner, parent)), Some((other_owner, child))) = (&self.subject, &other.subject)
+        else {
+            return false;
+        };
+        let parent_rest = parent
+            .segments
+            .strip_prefix(&[Segment::Referent])
+            .unwrap_or(&parent.segments);
+        let child_rest = child
+            .segments
+            .strip_prefix(&[Segment::Referent])
+            .unwrap_or(&child.segments);
+        owner == other_owner
+            && crossed_entries.get(index(owner.get())) == Some(&false)
+            && parent.root == child.root
+            && child.segments.starts_with(&parent.segments)
+            && parent_rest
+                .iter()
+                .chain(child_rest)
+                .all(|segment| !matches!(segment, Segment::RuntimeIndex { .. } | Segment::Referent))
+    }
+
+    /// Independently observed references must each name one address. A
+    /// recurring instruction can select a new element on its next execution.
+    pub(in crate::storage::places) fn same_single_region(&self, other: &Self) -> bool {
+        match (self.regions.as_slice(), other.regions.as_slice()) {
+            ([left], [right]) if left.place_is_exact && right.place_is_exact => {
+                left.native_storage == right.native_storage
+                    && left.place == right.place
+                    && (left
+                        .place
+                        .segments
+                        .iter()
+                        .all(|segment| !matches!(segment, Segment::RuntimeIndex { .. }))
+                        || (left.origin == right.origin
+                            && Self::region_contains(left, right, CaptureComparison::Independent)))
+            }
+            _ => false,
+        }
+    }
+
+    pub(in crate::storage::places) fn single_place(&self) -> Option<&Lineage> {
+        match self.regions.as_slice() {
+            [region] if region.place_is_exact => Some(&region.place),
+            _ => None,
+        }
+    }
+
+    pub(in crate::storage::places) fn supports_whole_storage_walk(&self) -> bool {
+        !self.regions.is_empty() && self.regions.iter().all(|region| !region.native_storage)
+    }
+
+    pub(in crate::storage::places) fn region_roots(&self) -> impl Iterator<Item = PlaceId> + '_ {
+        self.regions.iter().map(|region| region.place.root)
+    }
+
+    /// Every possible destination must cover every possible selected place.
+    /// A captured runtime selector in a family needs a separate correlation
+    /// proof; matching selector IDs alone cannot supply that proof.
+    pub(in crate::storage::places) fn definitely_contains(&self, selected: &Self) -> bool {
+        self.contains_regions(selected, CaptureComparison::Independent)
+    }
+
+    /// Every possible destination in `self` is an exact, index-free prefix of
+    /// every possible region in `selected`. A whole-storage write (`Zeroed`,
+    /// `Established`, or whole `Moved`) to `self` therefore covers every
+    /// element of `selected`, even when `selected` names a dynamic index or
+    /// window beneath `self`.
+    pub(in crate::storage::places) fn covers_whole_storage(&self, selected: &Self) -> bool {
+        if self.definitely_contains(selected) {
+            return true;
+        }
+        !self.regions.is_empty()
+            && !selected.regions.is_empty()
+            && self.regions.iter().all(|parent| {
+                parent.place_is_exact
+                    && !parent.native_storage
+                    && parent.place.segments.iter().all(|segment| {
+                        !matches!(segment, Segment::RuntimeIndex { .. } | Segment::Referent)
+                    })
+                    && selected.regions.iter().all(|child| {
+                        !child.native_storage
+                            && child.place.root == parent.place.root
+                            && child.place.segments.starts_with(&parent.place.segments)
+                    })
+            })
+    }
+
+    fn contains_regions(&self, selected: &Self, comparison: CaptureComparison) -> bool {
+        if self
+            .regions
+            .iter()
+            .chain(&selected.regions)
+            .any(|region| !region.place_is_exact)
+        {
+            return matches!(comparison, CaptureComparison::CheckedReborrow)
+                && self.regions.iter().all(|parent| {
+                    selected
+                        .regions
+                        .iter()
+                        .all(|child| Self::region_contains(parent, child, comparison))
+                });
+        }
+        let Some(deepest) = self
+            .regions
+            .iter()
+            .max_by_key(|region| region.place.segments.len())
+        else {
+            return false;
+        };
+        let families = self.regions.len() > 1 || selected.regions.len() > 1;
+        if !self.regions.iter().all(|parent| {
+            parent.native_storage == deepest.native_storage
+                && parent.place.root == deepest.place.root
+                && deepest.place.segments.starts_with(&parent.place.segments)
+                && (!families
+                    || parent
+                        .place
+                        .segments
+                        .iter()
+                        .all(|segment| !matches!(segment, Segment::RuntimeIndex { .. })))
+        }) || !selected.regions.iter().all(|child| {
+            deepest.native_storage == child.native_storage
+                && deepest.place.root == child.place.root
+                && child.place.segments.starts_with(&deepest.place.segments)
+        }) {
+            return false;
+        }
+        if !deepest
+            .place
+            .segments
+            .iter()
+            .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+        {
+            return true;
+        }
+        let ([parent], [child]) = (self.regions.as_slice(), selected.regions.as_slice()) else {
+            return false;
+        };
+        Self::region_contains(parent, child, comparison)
+    }
+
+    /// Check the physical projections after the descriptor flow has proved
+    /// which lenders the value can carry. Every lender and every projected
+    /// region must occur in that correspondence.
+    pub(in crate::storage::places) fn projections_from<'a>(
+        &self,
+        owners: impl Clone + Iterator<Item = &'a Self>,
+    ) -> bool {
+        let projects = |owner: &Self, child: &CapturedRegion| {
+            owner.regions.iter().any(|parent| {
+                Self::region_contains(parent, child, CaptureComparison::CheckedReborrow)
+            })
+        };
+        self.regions
+            .iter()
+            .all(|child| owners.clone().any(|owner| projects(owner, child)))
+            && owners
+                .clone()
+                .all(|owner| self.regions.iter().any(|child| projects(owner, child)))
+    }
+
+    pub(in crate::storage::places) fn contains_reborrow(&self, child: &Self) -> bool {
+        self.contains_regions(child, CaptureComparison::CheckedReborrow)
+            || self.contains_expanded_indexed_reborrow(child)
+            || (self.regions.len() > 1 && child.projections_from(std::iter::once(self)))
+    }
+
+    /// A callee returning an element of a fixed-size array expands to the
+    /// complete element family `a[0..N]`, while a windowed view reborrowed
+    /// from that element records the enclosing array `a`. Accept each child
+    /// region that is either directly contained in `self` or is a non-empty
+    /// fixed array whose every element `0..N` is an exact region of `self`.
+    pub(in crate::storage::places) fn covers_complete_fixed_array_reborrow<E>(
+        &self,
+        child: &Self,
+        mut fixed_array_length: impl FnMut(&Lineage) -> Result<Option<u64>, E>,
+    ) -> Result<bool, E> {
+        if self.regions.is_empty() || child.regions.is_empty() {
+            return Ok(false);
+        }
+        for region in &child.regions {
+            if self.regions.iter().any(|parent| {
+                Self::region_contains(parent, region, CaptureComparison::CheckedReborrow)
+            }) {
+                continue;
+            }
+            if region
+                .place
+                .segments
+                .iter()
+                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+            {
+                return Ok(false);
+            }
+            let Some(length) = fixed_array_length(&region.place)? else {
+                return Ok(false);
+            };
+            let Ok(count) = usize::try_from(length) else {
+                return Ok(false);
+            };
+            if count == 0 || self.regions.len() < count {
+                return Ok(false);
+            }
+            let prefix_len = region.place.segments.len();
+            let mut covered = vec![false; count];
+            for parent in &self.regions {
+                if parent.place_is_exact
+                    && parent.native_storage == region.native_storage
+                    && parent.place.root == region.place.root
+                    && parent.place.segments.len() == prefix_len + 1
+                    && parent.place.segments[..prefix_len] == region.place.segments[..]
+                    && let Segment::FixedIndex(index) = parent.place.segments[prefix_len]
+                    && let Ok(slot) = usize::try_from(index)
+                    && let Some(seen) = covered.get_mut(slot)
+                {
+                    *seen = true;
+                }
+            }
+            if !covered.into_iter().all(|seen| seen) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Descriptor analysis widens a dynamically-indexed fixed-array element
+    /// (`arr[idx]`) into its finite family of fixed-index cells (`arr[0..N]`)
+    /// across callees and reborrows, and widens an incoming view-element query
+    /// (`views[idx].field`) to `AnyElement` while a derived view keeps its
+    /// captured `RuntimeIndex` selector. When descriptor flow already proved
+    /// that `child` reborrows `self`, accept each cell that matches `self`
+    /// everywhere except refining `RuntimeIndex` to `FixedIndex` or
+    /// `AnyElement` to `RuntimeIndex`/`FixedIndex`.
+    fn contains_expanded_indexed_reborrow(&self, child: &Self) -> bool {
+        let [parent] = self.regions.as_slice() else {
+            return false;
+        };
+        if !parent.place_is_exact
+            || child.regions.is_empty()
+            || !parent
+                .place
+                .segments
+                .iter()
+                .any(|step| matches!(step, Segment::RuntimeIndex { .. } | Segment::AnyElement))
+        {
+            return false;
+        }
+        child.regions.iter().all(|region| {
+            region.native_storage == parent.native_storage
+                && region.place.root == parent.place.root
+                && region.place.segments.len() >= parent.place.segments.len()
+                && parent
+                    .place
+                    .segments
+                    .iter()
+                    .zip(&region.place.segments)
+                    .all(|(p_seg, c_seg)| {
+                        p_seg == c_seg
+                            || matches!(
+                                (p_seg, c_seg),
+                                (Segment::RuntimeIndex { .. }, Segment::FixedIndex(_))
+                                    | (
+                                        Segment::AnyElement,
+                                        Segment::RuntimeIndex { .. } | Segment::FixedIndex(_)
+                                    )
+                            )
+                    })
+        })
+    }
+
+    pub(in crate::storage::places) fn is_access_formation_of(
+        &self,
+        machine: MachineId,
+        operation: OperationId,
+    ) -> bool {
+        !self.regions.is_empty()
+            && self.regions.iter().all(|region| {
+                matches!(
+                    &region.origin,
+                    Some(DescriptorCallOrigin::AccessFormation {
+                        machine: origin_machine,
+                        operation: origin_operation,
+                        ..
+                    }) if *origin_machine == machine && *origin_operation == operation
+                )
+            })
+    }
+
+    fn region_contains(
+        parent: &CapturedRegion,
+        child: &CapturedRegion,
+        comparison: CaptureComparison,
+    ) -> bool {
+        if !parent.place_is_exact {
+            return matches!(comparison, CaptureComparison::CheckedReborrow)
+                && !child.place_is_exact
+                && child.native_storage == parent.native_storage
+                && child.place == parent.place
+                && parent.origin.is_some()
+                && parent.origin == child.origin;
+        }
+        if (!child.place_is_exact && matches!(comparison, CaptureComparison::Independent))
+            || child.native_storage != parent.native_storage
+            || child.place.root != parent.place.root
+            || !child.place.segments.starts_with(&parent.place.segments)
+        {
+            return false;
+        }
+        if !parent
+            .place
+            .segments
+            .iter()
+            .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+        {
+            return true;
+        }
+        if parent.index_can_change_on_reentry
+            && matches!(comparison, CaptureComparison::Independent)
+        {
+            return false;
+        }
+        if matches!(comparison, CaptureComparison::CheckedReborrow)
+            && parent.origin.is_none()
+            && child.origin.is_none()
+        {
+            return true;
+        }
+        let (
+            Some(DescriptorCallOrigin::Argument {
+                source: a,
+                projection: left,
+            }),
+            Some(DescriptorCallOrigin::Argument {
+                source: b,
+                projection: right,
+            }),
+        ) = (&parent.origin, &child.origin)
+        else {
+            return false;
+        };
+        let Some(address) = left.captured_address_path().ok() else {
+            return false;
+        };
+        // A suffix added after the replay query has no capture account yet.
+        // It cannot borrow authority from the prefix's different capture.
+        let retained = address
+            .iter()
+            .filter_map(|step| step.runtime_index().map(|(index, _)| index));
+        let physical = parent.place.segments.iter().filter_map(|step| {
+            if let Segment::RuntimeIndex { selector } = step {
+                Some(*selector)
+            } else {
+                None
+            }
+        });
+        a == b && retained.eq(physical) && left.captured_address_is_prefix_of(right)
+    }
+
+    pub(in crate::storage::places) fn strictly_contains(&self, selected: &Self) -> bool {
+        self.definitely_contains(selected)
+            && self
+                .regions
+                .iter()
+                .map(|region| region.place.segments.len())
+                .max()
+                < selected
+                    .regions
+                    .iter()
+                    .map(|region| region.place.segments.len())
+                    .min()
+    }
+
+    pub(in crate::storage::places) fn current_subject_strictly_contains(
+        &self,
+        selected: &Self,
+        crossed: &[bool],
+    ) -> bool {
+        self.current_subject_contains(selected, crossed)
+            && matches!((&self.subject, &selected.subject), (Some((_, a)), Some((_, b)))
+                if a.segments.len() < b.segments.len())
+    }
+
+    pub(in crate::storage::places) fn relative_suffix<'s>(
+        &'s self,
+        selected: &'s Self,
+        crossed: &[bool],
+    ) -> Option<&'s [Segment]> {
+        if self.current_subject_contains(selected, crossed) {
+            let (Some((_, parent)), Some((_, child))) = (&self.subject, &selected.subject) else {
+                return None;
+            };
+            return child.segments.strip_prefix(parent.segments.as_slice());
+        }
+        if !self.definitely_contains(selected) {
+            return None;
+        }
+        let ([parent], [child]) = (self.regions.as_slice(), selected.regions.as_slice()) else {
+            return None;
+        };
+        child
+            .place
+            .segments
+            .strip_prefix(parent.place.segments.as_slice())
+    }
+
+    /// Split window alternatives can share one logical name and different
+    /// captured addresses. Keep their reaching equations distinct.
+    pub(in crate::storage::places) fn single_window(&self) -> Option<&DescriptorCallOrigin> {
+        match self.regions.as_slice() {
+            [region] if !region.place_is_exact => region.origin.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(in crate::storage::places) fn has_alternatives(&self) -> bool {
+        self.regions.len() > 1
+    }
+
+    /// Possible effect footprints only; this iterator proves no selected identity.
+    /// Each address keeps its capture while an earlier storage version is
+    /// checked. The joined descriptor may not yet exist at that point.
+    pub(in crate::storage::places) fn captured_regions(&self) -> impl Iterator<Item = Self> + '_ {
+        self.regions.iter().map(|region| Self {
+            place: if region.place_is_exact {
+                region.place.clone()
+            } else {
+                self.place.clone()
+            },
+            regions: vec![region.clone()],
+            native_operand: self.native_operand,
+            subject: None,
+        })
+    }
+
+    /// Whether every overlapping pair between `self` and `watched` has `self`
+    /// strictly above a `Segment::Referent` in `watched`. Moving or vacating
+    /// a reference carrier slot changes that slot, never the remote storage
+    /// reached across `Segment::Referent`.
+    pub(in crate::storage::places) fn only_carrier_above_referent(
+        &self,
+        storage: &Storage,
+        watched: &Self,
+    ) -> bool {
+        let mut any_overlap = false;
+        for carrier in self.possible_regions() {
+            for target in watched.possible_regions() {
+                if !crate::places::overlap(&storage.field_overlaps, carrier, target) {
+                    continue;
+                }
+                any_overlap = true;
+                if carrier
+                    .segments
+                    .iter()
+                    .any(|step| matches!(step, Segment::RepresentationView { .. }))
+                    || carrier.segments.len() >= target.segments.len()
+                    || !target.segments[carrier.segments.len()..].contains(&Segment::Referent)
+                {
+                    return false;
+                }
+            }
+        }
+        any_overlap
+    }
+
+    pub(in crate::storage::places) fn possible_regions(&self) -> impl Iterator<Item = &Lineage> {
+        self.regions.iter().map(|region| &region.place)
+    }
+
+    pub(in crate::storage::places) fn all_roots(
+        &self,
+        mut predicate: impl FnMut(PlaceId) -> bool,
+    ) -> bool {
+        self.regions
+            .iter()
+            .all(|region| predicate(region.place.root))
+    }
+}
+
+impl StorageAddresses for Backing {
+    fn native_storage(&self, index: usize) -> bool {
+        self.regions[index].native_storage
+    }
+
+    fn address_count(&self) -> usize {
+        self.regions.len()
+    }
+
+    fn address(&self, index: usize) -> &Lineage {
+        &self.regions[index].place
+    }
+}
+
+impl<'a> Storage<'a> {
+    /// Retain only ancestors below the same typed borrowed arrival, using
+    /// the current copy operand and a complete single original address.
+    /// This caps solved depth; it gives no new value or selection identity.
+    pub(in crate::storage::places) fn borrowed_transfer_depth(
+        &self,
+        tables: &MachineTables,
+        original: &Lineage,
+        backing: &Backing,
+        copied: &Lineage,
+        destination: &Lineage,
+        (block, before): (BlockId, usize),
+        concerns: Construct,
+    ) -> Checked<usize> {
+        let (Some((owner, subject)), [region]) = (&backing.subject, backing.regions.as_slice())
+        else {
+            return Ok(0);
+        };
+        let readable =
+            terminal_semantics::structural_argument_source(self.lowered, original.root, 0)
+                .is_some_and(|parameter| {
+                    matches!(
+                        parameter.access,
+                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                    )
+                });
+        if !region.place_is_exact
+            || *owner != block
+            || subject != original
+            || !readable
+            || original == &backing.place
+            || !matches!(
+                &region.origin,
+                Some(DescriptorCallOrigin::Argument { source, projection })
+                    if *source == region.place.root && !projection.indirect && projection.window.is_none()
+            )
+        {
+            return Ok(0);
+        }
+        if !matches!(
+            (self.shape(copied, concerns)?, self.shape(destination, concerns)?),
+            (Shape::Typed(source), Shape::Typed(result)) if source == result
+        ) {
+            return Ok(0);
+        }
+        let Some(prefix) = region
+            .place
+            .segments
+            .strip_suffix(original.segments.as_slice())
+        else {
+            return Ok(0);
+        };
+        if !prefix.iter().all(|step| {
+            matches!(
+                step,
+                Segment::Field(_) | Segment::Case(_) | Segment::FixedIndex(_)
+            )
+        }) {
+            return Ok(0);
+        }
+        let physical_owner = Lineage {
+            root: region.place.root,
+            segments: prefix.to_vec(),
+        };
+        let logical_owner = Lineage {
+            root: original.root,
+            segments: Vec::new(),
+        };
+        if !matches!(
+            (self.shape(&logical_owner, concerns)?, self.shape(&physical_owner, concerns)?),
+            (Shape::Typed(logical), Shape::Typed(physical)) if logical == physical
+        ) {
+            return Ok(0);
+        }
+
+        let leaf = self.shape_with(
+            original.root,
+            &original.segments,
+            concerns,
+            |shape, step| match step {
+                Segment::Field(_) | Segment::Case(_) => Ok(true),
+                Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } => {
+                    let Shape::Typed(ty) = shape else {
+                        return Ok(false);
+                    };
+                    Ok(matches!(
+                        self.declaration(*ty, concerns)?.shape,
+                        StructuralTypeShape::FixedArray { .. }
+                    ))
+                }
+                _ => Ok(false),
+            },
+        )?;
+        if !matches!(leaf, Some(Shape::Scalar(_))) {
+            return Ok(0);
+        }
+        // These selectors are evaluated for this transfer, not compared
+        // with selectors at another point in the reaching walk.
+        for step in &original.segments {
+            let Segment::RuntimeIndex { selector } = step else {
+                continue;
+            };
+            let current = match tables
+                .values
+                .checked(*selector, self.machine, concerns)?
+                .origin
+            {
+                ValueOrigin::MachineParameter { .. } => true,
+                ValueOrigin::BlockParameter { block: defined, .. } => defined == block,
+                ValueOrigin::Operation(operation) => {
+                    let (defined, position) =
+                        self.graph.locate(ProgramPoint::AfterOperation(operation))?;
+                    defined == block && position <= before
+                }
+                ValueOrigin::MachineResult
+                | ValueOrigin::StorageContent { .. }
+                | ValueOrigin::StorageCase { .. } => false,
+            };
+            if !current {
+                return Ok(0);
+            }
+        }
+        Ok(original.segments.len())
+    }
+
+    /// A whole same-typed sum replacement can only hit this fixed-array
+    /// payload's cell or miss it. Different selectors need no equality proof
+    /// here: this relation supplies neither an address nor a scalar identity.
+    pub(in crate::storage::places) fn selected_payload_cell_family(
+        &self,
+        write: &Backing,
+        selected: &Backing,
+        case: StructuralCaseId,
+        concerns: Construct,
+    ) -> Checked<Option<StructuralTypeId>> {
+        let ([parent], [child]) = (write.regions.as_slice(), selected.regions.as_slice()) else {
+            return Ok(None);
+        };
+        if !parent.place_is_exact || !child.place_is_exact {
+            return Ok(None);
+        }
+        let Some((Segment::Field(field), payload)) = child.place.segments.split_last() else {
+            return Ok(None);
+        };
+        let Some((Segment::Case(selected_case), cell)) = payload.split_last() else {
+            return Ok(None);
+        };
+        if *selected_case != case
+            || parent.place.root != child.place.root
+            || parent.place.segments.len() != cell.len()
+        {
+            return Ok(None);
+        }
+        match (&parent.origin, &child.origin) {
+            (None, None) => {}
+            (
+                Some(DescriptorCallOrigin::Argument {
+                    source: a,
+                    projection: left,
+                }),
+                Some(DescriptorCallOrigin::Argument {
+                    source: b,
+                    projection: right,
+                }),
+            ) if a == b
+                && *a == parent.place.root
+                && !left.indirect
+                && !right.indirect
+                && left.window.is_none()
+                && right.window.is_none() =>
+            {
+                let (Ok(left), Ok(right)) =
+                    (left.captured_address_path(), right.captured_address_path())
+                else {
+                    return Ok(None);
+                };
+                if left != right
+                    || !left.iter().all(|step| {
+                        matches!(
+                            step,
+                            StructuralPathSegment::Field(_)
+                                | StructuralPathSegment::Case(_)
+                                | StructuralPathSegment::FixedIndex(_)
+                        )
+                    })
+                {
+                    return Ok(None);
+                }
+            }
+            _ => return Ok(None),
+        }
+        let mut indexed = false;
+        for (written, observed) in parent.place.segments.iter().zip(cell) {
+            match (written, observed) {
+                (Segment::Field(left), Segment::Field(right)) if left == right => {}
+                (Segment::Case(left), Segment::Case(right)) if left == right => {}
+                (
+                    Segment::FixedIndex(_) | Segment::RuntimeIndex { .. },
+                    Segment::FixedIndex(_) | Segment::RuntimeIndex { .. },
+                ) => indexed = true,
+                _ => return Ok(None),
+            }
+        }
+        if !indexed {
+            return Ok(None);
+        }
+        let shape_at = |root, path: &[Segment]| {
+            self.shape_with(root, path, concerns, |shape, segment| match segment {
+                Segment::Field(_) | Segment::Case(_) => Ok(true),
+                Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } => {
+                    let Shape::Typed(ty) = shape else {
+                        return Ok(false);
+                    };
+                    Ok(matches!(
+                        self.declaration(*ty, concerns)?.shape,
+                        StructuralTypeShape::FixedArray { .. }
+                    ))
+                }
+                _ => Ok(false),
+            })
+        };
+        let (Some(Shape::Typed(sum)), Some(Shape::Typed(other))) = (
+            shape_at(parent.place.root, &parent.place.segments)?,
+            shape_at(child.place.root, cell)?,
+        ) else {
+            return Ok(None);
+        };
+        if sum != other {
+            return Ok(None);
+        }
+        let Some(cases) = self.declaration(sum, concerns)?.shape.sum_cases() else {
+            return Ok(None);
+        };
+        Ok(cases
+            .iter()
+            .any(|selected| {
+                selected.id == case
+                    && selected.fields.iter().any(|member| {
+                        member.id == *field && member.field_type.as_scalar().is_some()
+                    })
+            })
+            .then_some(sum))
+    }
+
+    /// A store and read with the same current index value reach the same
+    /// scalar. This supplies its value without proving physical containment,
+    /// case membership, establishment or loan authority.
+    pub(in crate::storage::places) fn stored_scalar_suffix<'b>(
+        &self,
+        tables: &MachineTables,
+        row: &'b Logged,
+        selected: &'b Backing,
+        trace: &mut Reaching,
+        concerns: Construct,
+    ) -> Checked<Option<&'b [Segment]>> {
+        if !matches!(row.stored, Stored::Value(_)) {
+            return Ok(None);
+        }
+        let ([parent], [child]) = (row.backing.regions.as_slice(), selected.regions.as_slice())
+        else {
+            return Ok(None);
+        };
+        if !parent.place_is_exact
+            || !child.place_is_exact
+            || parent.place.root != child.place.root
+            || !child.place.segments.starts_with(&parent.place.segments)
+            || !parent
+                .place
+                .segments
+                .iter()
+                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+        {
+            return Ok(None);
+        }
+        match (&parent.origin, &child.origin) {
+            (None, None)
+                if !parent.place.segments.contains(&Segment::Referent)
+                    && !child.place.segments.contains(&Segment::Referent) => {}
+            (
+                Some(DescriptorCallOrigin::Argument {
+                    source: a,
+                    projection: left,
+                }),
+                Some(DescriptorCallOrigin::Argument {
+                    source: b,
+                    projection: right,
+                }),
+            ) if a == b
+                && !parent.index_can_change_on_reentry
+                && left.captured_address_is_prefix_of(right) => {}
+            (Some(DescriptorCallOrigin::Argument { source, projection }), None)
+            | (None, Some(DescriptorCallOrigin::Argument { source, projection }))
+                if *source == parent.place.root
+                    && !projection.indirect
+                    && projection.window.is_none()
+                    && child.place.segments.iter().all(|step| {
+                        matches!(
+                            step,
+                            Segment::Field(_)
+                                | Segment::Case(_)
+                                | Segment::FixedIndex(_)
+                                | Segment::RuntimeIndex { .. }
+                        )
+                    }) => {}
+            _ => return Ok(None),
+        }
+        // Initialization and unscoped queries do not identify a current
+        // selector evaluation. Keep their existing conservative supply.
+        let Some(used) = trace.used else {
+            return Ok(None);
+        };
+        let before = row.position.checked_sub(1).ok_or_else(|| {
+            self.foreign(
+                concerns,
+                "a current storage selection has no store prestate",
+            )
+        })?;
+        let stored = if let Some(previous) = before.checked_sub(1) {
+            let operation = self
+                .block(row.block)?
+                .operations
+                .get(previous)
+                .ok_or_else(|| {
+                    self.foreign(concerns, "a current storage selection is past its block")
+                })?;
+            ProgramPoint::AfterOperation(operation.id)
+        } else {
+            ProgramPoint::BlockEntry(row.block)
+        };
+        let mut entries = Vec::new();
+        // A block's structural actual, or an operation's fresh storage, is
+        // rebound as well as its scalar selectors when its entry is crossed.
+        let root_definition = match self.root_kind(parent.place.root, concerns)? {
+            StructuralPlaceKind::BlockParameter { block, .. } => {
+                Some(ProgramPoint::BlockEntry(block))
+            }
+            StructuralPlaceKind::OperationResult { producer, .. } => {
+                Some(ProgramPoint::AfterOperation(producer))
+            }
+            _ => None,
+        };
+        if let Some(definition) = root_definition {
+            if !self.graph.dominates(definition, stored)?
+                || !self.graph.dominates(definition, used)?
+            {
+                return Ok(None);
+            }
+            entries.push(self.graph.locate(definition)?.0);
+        }
+        for step in parent.place.segments.iter().chain(&child.place.segments) {
+            let Segment::RuntimeIndex { selector } = step else {
+                continue;
+            };
+            let origin = tables
+                .values
+                .checked(*selector, self.machine, concerns)?
+                .origin;
+            let definition = match origin {
+                ValueOrigin::MachineParameter { .. } => continue,
+                ValueOrigin::BlockParameter { block, .. } => ProgramPoint::BlockEntry(block),
+                ValueOrigin::Operation(operation) => ProgramPoint::AfterOperation(operation),
+                ValueOrigin::MachineResult
+                | ValueOrigin::StorageContent { .. }
+                | ValueOrigin::StorageCase { .. } => return Ok(None),
+            };
+            if !self.graph.dominates(definition, stored)?
+                || !self.graph.dominates(definition, used)?
+            {
+                return Ok(None);
+            }
+            entries.push(self.graph.locate(definition)?.0);
+        }
+        entries.sort_unstable();
+        entries.dedup();
+        // A capture may predate the store or read at the ends of this
+        // walk. Comparing it to a fresh selection is sound when the root
+        // and selectors each have one evaluation per invocation.
+        let compares_capture_to_direct = parent.origin.is_some() != child.origin.is_some();
+        for owner in &entries {
+            if trace.crossed_entries.get(index(owner.get())) != Some(&false)
+                || (compares_capture_to_direct && self.graph.in_cycle(*owner)?)
+            {
+                return Ok(None);
+            }
+        }
+        trace.selector_entries.extend(entries);
+        trace.selector_entries.sort_unstable();
+        trace.selector_entries.dedup();
+        Ok(child
+            .place
+            .segments
+            .strip_prefix(parent.place.segments.as_slice()))
+    }
+
+    /// Capture every complete storage address at the actual use. Unknown
+    /// correspondence remains an error; it never becomes a new local root.
+    pub(in crate::storage::places) fn backing(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        place: &Lineage,
+        block: BlockId,
+        before: usize,
+        concerns: Construct,
+    ) -> Checked<Backing> {
+        self.optional_backing(references, place, block, before, concerns, false)?
+            .ok_or_else(|| {
+                refusal(
+                    RefusalReason::Unestablished,
+                    self.machine,
+                    concerns,
+                    "captured storage family is empty",
+                )
+            })
+    }
+
+    /// Use a native formation as a symbolic name for its referent when the
+    /// address has no known guest storage. A foreign formation has no local
+    /// place ID. Its current descriptor bounds uses without supplying an
+    /// exact place for predecessor substitution or a fact about guest storage.
+    pub(in crate::storage::places) fn native_referent_backing(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        subject: &Lineage,
+        at: (BlockId, u32),
+        concerns: Construct,
+    ) -> Checked<Option<Backing>> {
+        use terminal_semantics::descriptor_results::DescriptorSourceOrigin;
+        let Ok(Some((_, _, descriptor))) = self.reference_parent(subject, concerns) else {
+            return Ok(None);
+        };
+        let Some(origins) = references.symbolic_source_origins(self.machine, at, &descriptor)
+        else {
+            return Ok(None);
+        };
+        if !origins.iter().any(|origin| {
+            matches!(
+                origin,
+                DescriptorSourceOrigin::Backing(
+                    DescriptorCallOrigin::NativeAddress { .. }
+                        | DescriptorCallOrigin::AccessFormation { .. }
+                )
+            )
+        }) {
+            return Ok(None);
+        }
+        let crossing = subject
+            .segments
+            .iter()
+            .rposition(|step| *step == Segment::Referent)
+            .ok_or_else(|| self.foreign(concerns, "native borrow has no referent crossing"))?;
+        let suffix = &subject.segments[crossing + 1..];
+        let mut regions = Vec::with_capacity(origins.len());
+        for source in origins {
+            if matches!(
+                source,
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty)
+            ) {
+                continue;
+            }
+            let DescriptorSourceOrigin::Backing(origin) = source else {
+                return Ok(None);
+            };
+            if let DescriptorCallOrigin::Argument { projection, .. } = &origin {
+                // Offset or retyped addresses may touch the enclosing allocation.
+                // A field of the new type is not a field of this storage.
+                let enclosing = projection.is_native_enclosing_storage();
+                let mut backing = self.captured_backing(
+                    subject,
+                    if enclosing { &[] } else { suffix },
+                    vec![origin],
+                    None,
+                    concerns,
+                )?;
+                for region in &mut backing.regions {
+                    region.place_is_exact &= !enclosing;
+                }
+                regions.extend(backing.regions);
+                continue;
+            }
+            if let DescriptorCallOrigin::AccessFormation {
+                machine, operation, ..
+            } = &origin
+                && *machine == self.machine
+                && let Some((est_block, est_pos, source_arg)) =
+                    self.lowered.blocks.iter().find_map(|block| {
+                        block
+                            .operations
+                            .iter()
+                            .enumerate()
+                            .find_map(|(pos, op)| match &op.kind {
+                                // A local access view (`resident: None`) aliases the guest
+                                // source place's own storage, so writes through it invalidate
+                                // facts on that source. A resident access view (`resident: Some(_)`)
+                                // addresses the remote memory described by an `Extent`, leaving
+                                // the `Extent` descriptor's `base`/`length` fields intact (while
+                                // loan formation still retains the borrow on the `Extent`).
+                                terminal_psi::OperationKind::EstablishAccessReference {
+                                    source,
+                                    resident: None,
+                                } if op.id == *operation => Some((block.id, pos, source)),
+                                _ => None,
+                            })
+                    })
+            {
+                let source_lineage =
+                    self.stored_at(source_arg.place, &source_arg.path, concerns)?;
+                if let Some(mut source_backing) = self.optional_backing(
+                    references,
+                    &source_lineage,
+                    est_block,
+                    est_pos,
+                    concerns,
+                    false,
+                )? {
+                    if !suffix.is_empty() {
+                        for region in &mut source_backing.regions {
+                            region.place_is_exact = false;
+                        }
+                    }
+                    regions.extend(source_backing.regions);
+                    continue;
+                }
+            }
+            let (DescriptorCallOrigin::NativeAddress {
+                machine,
+                place,
+                projection,
+                ..
+            }
+            | DescriptorCallOrigin::AccessFormation {
+                machine,
+                place,
+                projection,
+                ..
+            }) = &origin
+            else {
+                return Ok(None);
+            };
+            let local = *machine == self.machine
+                && self
+                    .lowered
+                    .structural_place_type(*place)
+                    .and_then(|ty| self.declaration(ty, concerns).ok())
+                    .is_some_and(|decl| {
+                        matches!(decl.shape, StructuralTypeShape::Reference { .. })
+                    });
+            let (storage, exact) = if local
+                && let Some(path) = projection
+                    .validate_captured_storage_address(|_| true)
+                    .map_err(|detail| self.foreign(concerns, detail))?
+            {
+                let mut path_to_value = vec![StructuralPathSegment::Referent];
+                path_to_value.extend(path);
+                (
+                    self.stored_beneath(*place, &path_to_value, suffix, concerns)?,
+                    true,
+                )
+            } else {
+                (subject.clone(), false)
+            };
+            regions.push(CapturedRegion {
+                place: storage,
+                place_is_exact: exact,
+                native_storage: true,
+                origin: Some(origin),
+                window_projection: None,
+                index_can_change_on_reentry: true,
+            });
+        }
+        if regions.is_empty() {
+            return Ok(None);
+        }
+        Backing::captured(subject, regions, None)
+            .map(Some)
+            .map_err(|detail| self.foreign(concerns, detail))
+    }
+
+    /// Like `backing`, returning `Ok(None)` when a conservative call write
+    /// names a reference slot that is inactive on every arrival.
+    pub(in crate::storage::places) fn optional_backing(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        place: &Lineage,
+        block: BlockId,
+        before: usize,
+        concerns: Construct,
+        call_write: bool,
+    ) -> Checked<Option<Backing>> {
+        let borrowed_arrival = self.is_borrowed_arrival(place.root, concerns)?;
+        if !borrowed_arrival && !place.segments.contains(&Segment::Referent) {
+            return Ok(Some(Backing::direct(place.clone())));
+        }
+        let requested = before;
+        let before = crate::position(
+            before.min(self.block(block)?.operations.len()),
+            self.machine,
+        )?;
+        let split = place
+            .segments
+            .iter()
+            .position(|segment| matches!(segment, Segment::RuntimeIndex { .. } | Segment::Extent))
+            .unwrap_or(place.segments.len());
+        let (prefix, suffix) = place.segments.split_at(split);
+        if suffix.contains(&Segment::Referent) {
+            // `values[index].*` reads a reference the selector picks from a
+            // fixed array. Its storage is any element's referent, so the
+            // backing keeps every element's referent as a possible address.
+            if let Some(elements) = self.selected_reference_elements(place, split, concerns)? {
+                let mut parts = Vec::with_capacity(elements.len());
+                for element in &elements {
+                    let Some(backing) = self.optional_backing(
+                        references, element, block, requested, concerns, call_write,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    parts.push(backing);
+                }
+                return Backing::union(place, parts)
+                    .map(Some)
+                    .map_err(|detail| self.foreign(concerns, detail));
+            }
+            return Err(self.unsupported(
+                concerns,
+                "reference backing crosses a permission beneath an unresolved selector",
+            ));
+        }
+        let location = Lineage {
+            root: place.root,
+            segments: prefix.to_vec(),
+        }
+        .descriptor_location()
+        .ok_or_else(|| {
+            self.foreign(
+                concerns,
+                "reference backing has no complete descriptor coordinate",
+            )
+        })?;
+        let at = (block, before);
+        let addresses = match references.observed_storage_family(self.lowered, at, &location) {
+            Ok(Some(addresses))
+                if addresses.iter().any(|source| {
+                    matches!(
+                        source,
+                        DescriptorCallOrigin::NativeAddress { .. }
+                            | DescriptorCallOrigin::AccessFormation { .. }
+                    )
+                }) =>
+            {
+                return self
+                    .native_referent_backing(references, place, at, concerns)?
+                    .map(Some)
+                    .ok_or_else(|| {
+                        self.foreign(concerns, "native reference has no current typed referent")
+                    });
+            }
+            Ok(Some(addresses)) => addresses,
+            Ok(None) => return Ok(None),
+            Err(detail) => {
+                if call_write
+                    && let Some(addresses) = terminal_semantics::packages::local_call_write_origins(
+                        self.module,
+                        self.lowered,
+                        at,
+                        references,
+                        &location,
+                    )
+                {
+                    addresses
+                } else if call_write
+                    && let Some(descriptor) = location
+                        .path
+                        .split_last()
+                        .filter(|(last, _)| **last == terminal_semantics::descriptor_lifetimes::DescriptorPathSegment::Referent)
+                        .map(|(_, carrier)| terminal_semantics::descriptor_lifetimes::DescriptorLocation {
+                            root: location.root,
+                            path: carrier.to_vec(),
+                        })
+                    && let Some(addresses) = terminal_semantics::provider_write_footprint(
+                        self.module,
+                        self.lowered,
+                        references,
+                        at,
+                        &descriptor,
+                    )
+                {
+                    // A call can write caller storage through a reference a
+                    // provider stored only where that reference's old referent
+                    // was: provider-owned storage is outside this machine.
+                    addresses
+                } else {
+                    return self
+                        .native_referent_backing(references, place, at, concerns)?
+                        .map(Some)
+                        .ok_or_else(|| {
+                            crate::refusal(
+                                crate::storage::owned_cleanup::storage_family_refusal_reason(
+                                    detail,
+                                ),
+                                self.machine,
+                                concerns,
+                                detail,
+                            )
+                        });
+                }
+            }
+        };
+        let leading_referent_only = matches!(place.segments.first(), Some(Segment::Referent))
+            && !place.segments[1..].contains(&Segment::Referent);
+        let owner = if borrowed_arrival && !place.segments.contains(&Segment::Referent) {
+            match self.root_kind(place.root, concerns)? {
+                StructuralPlaceKind::BlockParameter { block, .. } => Some(block),
+                _ => None,
+            }
+        } else if leading_referent_only
+            && !self.log.iter().any(|row| {
+                row.block == at.0
+                    && row.destination.root == place.root
+                    && row.destination.segments.is_empty()
+            })
+        {
+            Some(at.0)
+        } else {
+            None
+        };
+        self.captured_backing(place, suffix, addresses, owner, concerns)
+            .map(Some)
+    }
+
+    /// Expands any `RuntimeIndex` into a fixed array of literal length (`<= 64`)
+    /// into its finite list of concrete descriptor locations, returning `Ok(None)`
+    /// if an unexpandable segment remains or the expansion exceeds 64 slots.
+    pub(super) fn descriptor_locations(
+        &self,
+        place: &Lineage,
+        concerns: Construct,
+    ) -> Checked<Option<Vec<terminal_semantics::descriptor_lifetimes::DescriptorLocation>>> {
+        const MAX_EXPANDED_LOCATIONS: usize = 64;
+        if let Some(location) = place.descriptor_location() {
+            return Ok(Some(vec![location]));
+        }
+        let mut expanded = Vec::new();
+        let mut pending = vec![place.clone()];
+        while let Some(current) = pending.pop() {
+            if let Some(location) = current.descriptor_location() {
+                if expanded.len() >= MAX_EXPANDED_LOCATIONS {
+                    return Ok(None);
+                }
+                expanded.push(location);
+                continue;
+            }
+            let Some(split) = current
+                .segments
+                .iter()
+                .position(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
+            else {
+                return Ok(None);
+            };
+            let Some(elements) = self.selected_reference_elements(&current, split, concerns)?
+            else {
+                return Ok(None);
+            };
+            if expanded.len() + pending.len() + elements.len() > MAX_EXPANDED_LOCATIONS {
+                return Ok(None);
+            }
+            pending.extend(elements);
+        }
+        Ok((!expanded.is_empty()).then_some(expanded))
+    }
+
+    /// The places a runtime selector at `segments[split]` may name when it
+    /// indexes a fixed array of literal length: one lineage per element,
+    /// with the selector replaced by that element's fixed index.
+    fn selected_reference_elements(
+        &self,
+        place: &Lineage,
+        split: usize,
+        concerns: Construct,
+    ) -> Checked<Option<Vec<Lineage>>> {
+        if !matches!(
+            place.segments.get(split),
+            Some(Segment::RuntimeIndex { .. })
+        ) {
+            return Ok(None);
+        }
+        let array = Lineage {
+            root: place.root,
+            segments: place.segments[..split].to_vec(),
+        };
+        let Some(array_type) = self.projection_type(&array, concerns) else {
+            return Ok(None);
+        };
+        let StructuralTypeShape::FixedArray {
+            length: terminal_psi::ArrayExtent::Literal(length),
+            ..
+        } = self.declaration(array_type, concerns)?.shape
+        else {
+            return Ok(None);
+        };
+        // Each element adds one possible address; a large array would
+        // multiply every later conflict check, so it stays unsupported.
+        const MAX_SELECTED_REFERENCES: u64 = 64;
+        if length == 0 || length > MAX_SELECTED_REFERENCES {
+            return Ok(None);
+        }
+        Ok(Some(
+            (0..length)
+                .map(|position| {
+                    let mut element = place.clone();
+                    element.segments[split] = Segment::FixedIndex(position);
+                    element
+                })
+                .collect(),
+        ))
+    }
+
+    /// A borrowed element and a read or write through a view can select the
+    /// same inline array cell. Resolve the original selection only when every
+    /// offset has one fixed value in this machine.
+    pub(in crate::storage::places) fn fixed_array_cell(
+        &self,
+        source: PlaceId,
+        projection: &terminal_semantics::borrowed_storage::Projection,
+        concerns: Construct,
+    ) -> Checked<Option<(Lineage, StructuralTypeId)>> {
+        if projection.is_native_enclosing_storage() {
+            return Ok(None);
+        }
+        let Some(path) = projection.fixed_storage_path_with(|at, value| {
+            let (block, position) = at;
+            if usize::try_from(position).ok()? > self.block(block).ok()?.operations.len() {
+                return None;
+            }
+            let expressions = self.read_selectors.get_or_init(|| {
+                terminal_semantics::descriptor_results::TerminalScalarExpressions::new(self.lowered)
+            });
+            let (_, literal) = expressions.expression(value)?.integer_value()?;
+            super::super::reads::read_selectors::fixed_index(literal)
+        }) else {
+            return Ok(None);
+        };
+        let Some((StructuralPathSegment::FixedIndex(position), prefix)) = path.split_last() else {
+            return Ok(None);
+        };
+        if !prefix.iter().all(|step| {
+            matches!(
+                step,
+                StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::FixedIndex(_)
+            )
+        }) {
+            return Ok(None);
+        }
+        let mut array = self.stored_at(source, prefix, concerns)?;
+        let Some(array_type) = self.projection_type(&array, concerns) else {
+            return Ok(None);
+        };
+        let StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(length),
+        } = self.declaration(array_type, concerns)?.shape
+        else {
+            return Ok(None);
+        };
+        if *position >= length {
+            return Ok(None);
+        }
+        array.segments.push(Segment::FixedIndex(*position));
+        Ok(Some((array, element)))
+    }
+
+    /// Compare offsets only when the range and the selected element use the
+    /// same array and units. A second reference crossing can leave the window.
+    pub(in crate::storage::places) fn array_window_and_element(
+        &self,
+        written: &Backing,
+        watched: &Backing,
+        point: ProgramPoint,
+        concerns: Construct,
+    ) -> Checked<Option<(ProgramPoint, IndexSelector, IndexSelector, IndexSelector)>> {
+        let ([region], [cell]) = (written.regions.as_slice(), watched.regions.as_slice()) else {
+            return Ok(None);
+        };
+        if written.native_operand.is_some()
+            || watched.native_operand.is_some()
+            || region.native_storage
+            || cell.native_storage
+            || !cell.place_is_exact
+            || region.index_can_change_on_reentry
+            || cell.index_can_change_on_reentry
+            || written
+                .place
+                .segments
+                .iter()
+                .filter(|step| **step == Segment::Referent)
+                .count()
+                > 1
+        {
+            return Ok(None);
+        }
+        let Some((index, prefix)) = cell.place.segments.split_last() else {
+            return Ok(None);
+        };
+        let Some(element) = backing_index_selector(index) else {
+            return Ok(None);
+        };
+        if !prefix.iter().all(|step| {
+            matches!(
+                step,
+                Segment::Field(_) | Segment::FixedIndex(_) | Segment::Case(_)
+            )
+        }) {
+            return Ok(None);
+        }
+        let (bounds, captured, comparison) = if let Some(window) = &region.window_projection
+            && let Some(formation) = window.collection_formation
+        {
+            if region.place.root != cell.place.root || region.place.segments != prefix {
+                return Ok(None);
+            }
+            let (Some(bounds), Some(captured)) =
+                (window.projection.window, window.projection.captured_at)
+            else {
+                return Ok(None);
+            };
+            // The whole view has no use before its one subslice except length
+            // and scalar arithmetic. At formation its endpoints may still be
+            // ahead of us, so compare after that arithmetic has produced them.
+            let comparison = if self.block_point(formation.0, formation.1 as usize)? == point {
+                self.block_point(captured.0, captured.1 as usize)?
+            } else {
+                point
+            };
+            (bounds, captured, comparison)
+        } else {
+            let Some(DescriptorCallOrigin::Argument { source, projection }) =
+                written.single_window()
+            else {
+                return Ok(None);
+            };
+            if *source != cell.place.root {
+                return Ok(None);
+            }
+            let root = self.root_type(*source, concerns)?;
+            let Some(window) =
+                projection.captured_array_window(self.types.iter(), root, |(block, index)| {
+                    self.block(block)
+                        .is_ok_and(|block| (index as usize) < block.operations.len())
+                })
+            else {
+                return Ok(None);
+            };
+            let array = self.stored_at(*source, window.backing(), concerns)?;
+            if array.segments != prefix {
+                return Ok(None);
+            }
+            let (Some(bounds), Some(captured)) = (window.element_offsets, projection.captured_at)
+            else {
+                return Ok(None);
+            };
+            (bounds, captured, point)
+        };
+        // A different loop arrival can renew an endpoint without executing
+        // the subslice. Its current value cannot justify the old address.
+        if self.graph.in_cycle(captured.0)?
+            && !self.graph.dominates(
+                self.block_point(captured.0, captured.1 as usize)?,
+                comparison,
+            )?
+        {
+            return Ok(None);
+        }
+        let (start, end) = bounds;
+        Ok(Some((
+            comparison,
+            IndexSelector::Runtime(start),
+            IndexSelector::Runtime(end),
+            element,
+        )))
+    }
+
+    /// Ordinary uses and cleanup actions interpret the same authenticated
+    /// addresses; only the replay point that supplies them differs.
+    pub(in crate::storage::places) fn captured_backing(
+        &self,
+        subject: &Lineage,
+        suffix: &[Segment],
+        addresses: Vec<DescriptorCallOrigin>,
+        owner: Option<BlockId>,
+        concerns: Construct,
+    ) -> Checked<Backing> {
+        let mut regions = Vec::with_capacity(addresses.len());
+        for origin in addresses {
+            let DescriptorCallOrigin::Argument { source, projection } = &origin else {
+                return Err(self.foreign(
+                    concerns,
+                    "reference backing is not an original storage address",
+                ));
+            };
+            let retained = match projection.validate_captured_storage_address(|_| true) {
+                Ok(path) => path,
+                Err(_)
+                    if projection.stripped_reference_origin_path().is_some()
+                        || projection.is_within_region_enclosing_storage() =>
+                {
+                    None
+                }
+                Err(detail) => return Err(self.foreign(concerns, detail)),
+            };
+            let cell = if retained.is_none() || projection.index_captures().next().is_some() {
+                self.fixed_array_cell(*source, projection, concerns)?
+            } else {
+                None
+            };
+            let (resolved, place_is_exact) = if let Some((mut cell, _)) = cell {
+                cell.segments.extend_from_slice(suffix);
+                self.shape(&cell, concerns)?;
+                (cell, true)
+            } else if let Some(path) = retained {
+                (self.stored_beneath(*source, &path, suffix, concerns)?, true)
+            } else if let Some(owner) = projection.enclosing_storage() {
+                (
+                    self.stored_beneath(*source, &owner.path, &[], concerns)?,
+                    false,
+                )
+            } else if projection.stripped_reference_origin_path().is_some() {
+                (self.stored_beneath(*source, &[], &[], concerns)?, false)
+            } else {
+                return Err(
+                    self.foreign(concerns, "captured borrow scope has no enclosing storage")
+                );
+            };
+            let mut index_can_change_on_reentry = false;
+            for (selector, (block, _)) in projection.index_captures() {
+                if self.graph.in_cycle(block)?
+                    && !self
+                        .lowered
+                        .parameters
+                        .iter()
+                        .any(|param| param.id == selector)
+                {
+                    index_can_change_on_reentry = true;
+                    break;
+                }
+            }
+            regions.push(CapturedRegion {
+                place: resolved,
+                place_is_exact,
+                native_storage: false,
+                origin: Some(origin),
+                window_projection: None,
+                index_can_change_on_reentry,
+            });
+        }
+        Backing::captured(subject, regions, owner).map_err(|detail| self.foreign(concerns, detail))
+    }
+}
+
+#[cfg(test)]
+mod address_comparison_tests {
+    use super::*;
+
+    #[test]
+    fn a_window_overlaps_its_owner_without_becoming_the_whole_place() {
+        use terminal_semantics::borrowed_storage::Projection;
+
+        let root = PlaceId::new(1).unwrap();
+        let bounds = Lineage {
+            root,
+            segments: Vec::new(),
+        };
+        let subject = Lineage {
+            root: PlaceId::new(4).unwrap(),
+            segments: Vec::new(),
+        };
+        let capture = DescriptorCallOrigin::Argument {
+            source: root,
+            projection: Projection::window(
+                ValueId::new(1).unwrap(),
+                ValueId::new(2).unwrap(),
+                (BlockId::new(1).unwrap(), 0),
+            ),
+        };
+        let window = Backing::captured(
+            &subject,
+            vec![CapturedRegion {
+                place: bounds.clone(),
+                place_is_exact: false,
+                native_storage: false,
+                origin: Some(capture.clone()),
+                window_projection: None,
+                index_can_change_on_reentry: true,
+            }],
+            None,
+        )
+        .unwrap();
+        let whole = Backing::direct(bounds);
+        assert!(overlap(&Default::default(), &window, &whole));
+        assert_eq!(window.place, subject);
+        assert_eq!(window.single_place(), None);
+        assert_eq!(window.single_window(), Some(&capture));
+        assert!(!window.has_alternatives());
+        assert!(!window.same_single_region(&whole));
+        assert!(!window.definitely_contains(&whole));
+        assert!(!whole.definitely_contains(&window));
+        assert!(whole.contains_reborrow(&window));
+        assert_eq!(window.relative_suffix(&whole, &[]), None);
+    }
+
+    #[test]
+    fn complete_address_families_share_the_single_place_overlap_policy() {
+        let root = |id| PlaceId::new(id).unwrap();
+        let field = |id| Segment::Field(semantic_vocabulary::StructuralFieldId::new(id).unwrap());
+        let place = |root, segments| Lineage { root, segments };
+        let family = |addresses: Vec<Lineage>| {
+            let subject = addresses[0].clone();
+            Backing::captured(
+                &subject,
+                addresses
+                    .into_iter()
+                    .map(|place| CapturedRegion {
+                        place,
+                        place_is_exact: true,
+                        native_storage: false,
+                        origin: None,
+                        window_projection: None,
+                        index_can_change_on_reentry: false,
+                    })
+                    .collect(),
+                None,
+            )
+            .unwrap()
+        };
+        let left = family(vec![
+            place(root(1), vec![field(1)]),
+            place(root(2), vec![field(1)]),
+        ]);
+        let disjoint = family(vec![
+            place(root(1), vec![field(2)]),
+            place(root(3), vec![field(1)]),
+        ]);
+        assert!(!overlap(&Default::default(), &left, &disjoint));
+        assert!(!overlap(&Default::default(), &disjoint, &left));
+        let descendant = family(vec![
+            place(root(1), vec![field(1), field(2)]),
+            place(root(3), vec![field(2)]),
+        ]);
+        assert!(overlap(&Default::default(), &left, &descendant));
+        let runtime = family(vec![
+            place(
+                root(1),
+                vec![Segment::RuntimeIndex {
+                    selector: ValueId::new(1).unwrap(),
+                }],
+            ),
+            place(root(2), vec![field(1)]),
+        ]);
+        let fixed = family(vec![
+            place(root(1), vec![Segment::FixedIndex(0)]),
+            place(root(3), vec![field(2)]),
+        ]);
+        assert!(overlap(&Default::default(), &runtime, &fixed));
+        let singleton = place(root(1), vec![field(1), field(3)]);
+        assert!(overlap(&Default::default(), &singleton, &left));
+        assert!(overlap(&Default::default(), &left, &singleton));
+        let other_root = place(root(4), vec![field(1)]);
+        assert!(!overlap(&Default::default(), &other_root, &left));
+        assert!(!overlap(&Default::default(), &left, &other_root));
+    }
+
+    #[test]
+    fn whole_storage_and_indexed_reborrow_relations_preserve_soundness_boundaries() {
+        let root = |id| PlaceId::new(id).unwrap();
+        let field = |id| Segment::Field(semantic_vocabulary::StructuralFieldId::new(id).unwrap());
+        let runtime = |id| Segment::RuntimeIndex {
+            selector: ValueId::new(id).unwrap(),
+        };
+        let place = |root, segments| Lineage { root, segments };
+        let exact = |p: Lineage| CapturedRegion {
+            place: p,
+            place_is_exact: true,
+            native_storage: false,
+            origin: None,
+            window_projection: None,
+            index_can_change_on_reentry: false,
+        };
+        let family = |regions: Vec<CapturedRegion>| {
+            let subject = regions[0].place.clone();
+            Backing::captured(&subject, regions, None).unwrap()
+        };
+
+        // `covers_whole_storage` accepts dynamic/windowed children beneath an exact index-free prefix,
+        // and rejects runtime-indexed or non-exact parents and unrelated roots.
+        let array = Backing::direct(place(root(1), vec![field(3)]));
+        let dynamic_elem = Backing::direct(place(root(1), vec![field(3), runtime(1)]));
+        let other_root = Backing::direct(place(root(2), vec![field(3), runtime(1)]));
+        assert!(array.covers_whole_storage(&dynamic_elem));
+        assert!(!dynamic_elem.covers_whole_storage(&array));
+        assert!(!array.covers_whole_storage(&other_root));
+
+        // `contains_reborrow` accepts `RuntimeIndex -> FixedIndex(0..N)` expansion and
+        // rejects mismatches in root or field.
+        let runtime_elem = Backing::direct(place(root(1), vec![field(3), runtime(1)]));
+        let expanded = family(vec![
+            exact(place(
+                root(1),
+                vec![field(3), Segment::FixedIndex(0), field(9)],
+            )),
+            exact(place(
+                root(1),
+                vec![field(3), Segment::FixedIndex(1), field(9)],
+            )),
+        ]);
+        let wrong_field = family(vec![exact(place(
+            root(1),
+            vec![field(4), Segment::FixedIndex(0)],
+        ))]);
+        assert!(runtime_elem.contains_reborrow(&expanded));
+        assert!(!runtime_elem.contains_reborrow(&wrong_field));
+
+        // `covers_complete_fixed_array_reborrow` accepts an enclosing fixed array only when
+        // every index 0..N is covered as an exact element region of the parent.
+        let complete = family(vec![
+            exact(place(root(1), vec![field(3), Segment::FixedIndex(0)])),
+            exact(place(root(1), vec![field(3), Segment::FixedIndex(1)])),
+            exact(place(root(1), vec![field(3), Segment::FixedIndex(2)])),
+        ]);
+        let partial = family(vec![
+            exact(place(root(1), vec![field(3), Segment::FixedIndex(0)])),
+            exact(place(root(1), vec![field(3), Segment::FixedIndex(1)])),
+        ]);
+        let subfield_only = family(vec![
+            exact(place(
+                root(1),
+                vec![field(3), Segment::FixedIndex(0), field(9)],
+            )),
+            exact(place(
+                root(1),
+                vec![field(3), Segment::FixedIndex(1), field(9)],
+            )),
+            exact(place(
+                root(1),
+                vec![field(3), Segment::FixedIndex(2), field(9)],
+            )),
+        ]);
+        let len_of = |p: &Lineage| -> Result<Option<u64>, ()> {
+            Ok((p.segments == [field(3)]).then_some(3))
+        };
+        assert!(
+            complete
+                .covers_complete_fixed_array_reborrow(&array, len_of)
+                .unwrap()
+        );
+        assert!(
+            !partial
+                .covers_complete_fixed_array_reborrow(&array, len_of)
+                .unwrap()
+        );
+        assert!(
+            !subfield_only
+                .covers_complete_fixed_array_reborrow(&array, len_of)
+                .unwrap()
+        );
+        let wrong_array = Backing::direct(place(root(1), vec![field(4)]));
+        assert!(
+            !complete
+                .covers_complete_fixed_array_reborrow(&wrong_array, len_of)
+                .unwrap()
+        );
+        let other_root_array = Backing::direct(place(root(2), vec![field(3)]));
+        assert!(
+            !complete
+                .covers_complete_fixed_array_reborrow(&other_root_array, len_of)
+                .unwrap()
+        );
+    }
+}

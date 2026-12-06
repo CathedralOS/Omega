@@ -186,6 +186,18 @@ pub(super) fn validate_encoded_memory_and_stack(
             && encoded.external_operand_writes.is_empty()
             && encoded.control == MachineEncodedControlEffect::FallThroughV1 => {}
         (
+            MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 0,
+                byte_count: 512,
+            },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if declaration.semantic == MachineSemanticKind::FxStateRestore
+            && declaration.memory == crate::MachineMemoryEffect::ReadPointerV1
+            && encoded.external_operand_reads == [0]
+            && encoded.external_operand_writes.is_empty()
+            && encoded.control == MachineEncodedControlEffect::FallThroughV1 => {}
+        (
             MachineEncodedMemoryEffect::SegmentDescriptorReloadV1 {
                 table_pointer_operand: 0,
                 selector_operand: 1,
@@ -287,6 +299,18 @@ pub(super) fn validate_encoded_memory_and_stack(
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
         ) if declaration.semantic == MachineSemanticKind::GlobalDescriptorTableStore
+            && declaration.memory == WritePointerV1
+            && encoded.external_operand_reads == [0]
+            && encoded.external_operand_writes.is_empty()
+            && encoded.control == MachineEncodedControlEffect::FallThroughV1 => {}
+        (
+            MachineEncodedMemoryEffect::WriteFixedPointerV1 {
+                pointer_operand: 0,
+                byte_count: 512,
+            },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if declaration.semantic == MachineSemanticKind::FxStateSave
             && declaration.memory == WritePointerV1
             && encoded.external_operand_reads == [0]
             && encoded.external_operand_writes.is_empty()

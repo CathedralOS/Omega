@@ -1,0 +1,822 @@
+//! Single-closure checking (affine check, proof checking, and verdict assembly).
+
+use semantic_vocabulary::{MachineId, ObligationId};
+use terminal_check_tables::RootPurpose;
+use terminal_check_tables::obligations::ObligationKind;
+use terminal_check_tables::program::{Elaboration, SourceOrigin};
+use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, UnprovedCause};
+use terminal_semantics::synchronization::ProgressScope;
+
+use super::accepted::accept_proof_callables;
+use super::affine::{check_affine, no_shared_analyses};
+use super::diagnostics::{
+    ConflictingUse, ConsumptionSite, ObligationSource, Roster, UnestablishedUse,
+    UnprovedObligation, conflict_statement, exceeded_reach, fall_back_or_defect, site_of,
+    source_of, without_restated_clauses,
+};
+use super::witnesses::Unsupported;
+use super::{AcceptedClosure, AppliedContracts, RouteVerdict};
+use crate::{Discharge, describe, refusal};
+
+/// A lowered and proof-checked closure before building its verdict.
+pub(super) struct Examined {
+    pub(super) elaboration: Elaboration,
+    opaque_storage: terminal_psi::OpaqueStorageShapes,
+    pub(super) discharged: Discharge,
+    /// Uses of owned storage after move or consumption, found by the affine
+    /// check before proof checking.
+    affine_unestablished: Vec<UnestablishedUse>,
+}
+
+/// Runs the affine check and proof checker on one closure. Returns `Err`
+/// with an early verdict when elaboration failed, generic machines remain,
+/// or proof checking fails outright. `carried` lists specialized machines
+/// whose generic check form is already proved (`discharge_carrying`).
+///
+/// Appends any additional unsupported machines to `further` in machine order.
+pub(super) fn examine(
+    elaborated: Checked<Elaboration>,
+    carried: &[crate::Carried<'_>],
+    laws: &[crate::laws::LawJudgment],
+    identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
+    activity: &mut crate::ProofSearchActivity,
+    further: &mut Vec<Refusal>,
+) -> Result<Examined, Checked<RouteVerdict>> {
+    let mut elaboration = match elaborated {
+        Ok(elaboration) => elaboration,
+        Err(refused) => return Err(fall_back_or_defect(refused)),
+    };
+    let opaque_storage = elaboration
+        .module
+        .take_opaque_storage_shapes()
+        .map_err(|reason| {
+            Err(refusal(
+                RefusalReason::ForeignIdentity,
+                MachineId::new(1).expect("1 is nonzero"),
+                Construct::Machine,
+                reason,
+            ))
+        })?;
+    // Diagnose a bad reference recast before descriptor replay reports a downstream use.
+    for machine in &elaboration.module.machines {
+        for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
+            let terminal_psi::OperationKind::EstablishReference {
+                storage: Some(storage),
+                ..
+            } = &operation.kind
+            else {
+                continue;
+            };
+            let Some(result) = operation.result.as_structural() else {
+                continue;
+            };
+            let reference = result.structural_type;
+            let Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) = elaboration
+                .module
+                .structural_type(reference)
+                .map(|row| &row.shape)
+            else {
+                continue;
+            };
+            if elaboration
+                .module
+                .structural_type(*referent)
+                .is_some_and(|row| {
+                    matches!(
+                        row.shape,
+                        terminal_psi::StructuralTypeShape::TargetSum { .. }
+                    )
+                })
+            {
+                terminal_semantics::validate_reference_view_target(
+                    &elaboration.module,
+                    reference,
+                    storage.stored_scalar,
+                )
+                .map_err(|detail| {
+                    let reason = if detail.contains("lost its declaration") {
+                        RefusalReason::ForeignIdentity
+                    } else {
+                        RefusalReason::Violation
+                    };
+                    fall_back_or_defect(Roster::of(&elaboration).locate(refusal(
+                        reason,
+                        machine.id,
+                        Construct::Operation(operation.id),
+                        detail,
+                    )))
+                })?;
+            }
+        }
+    }
+    // Generic machines are checked as their own check forms
+    // (`judge_compilation`). A closure arriving here with unseparated templates
+    // violates the stage 05 -> 06 handoff contract.
+    if !elaboration.generic_templates.is_empty() {
+        let first = MachineId::new(1).expect("1 is nonzero");
+        return Err(Err(refusal(
+            RefusalReason::ForeignIdentity,
+            first,
+            Construct::Machine,
+            "machine generic machines not judged as their own check forms",
+        )));
+    }
+    // Implementation rows must likewise be separated into refinement proofs
+    // before entering `examine`.
+    if !elaboration.conformance_witnesses.is_empty() {
+        let first = MachineId::new(1).expect("1 is nonzero");
+        return Err(Err(refusal(
+            RefusalReason::ForeignIdentity,
+            first,
+            Construct::Machine,
+            "implementation rows without their refinement witnesses",
+        )));
+    }
+    crate::generic_storage::declared(&elaboration).map_err(fall_back_or_defect)?;
+    crate::nominal_calls::validate(&elaboration).map_err(fall_back_or_defect)?;
+    crate::static_reach::validate(&elaboration).map_err(fall_back_or_defect)?;
+    crate::effects::fx_control::validate(&elaboration).map_err(fall_back_or_defect)?;
+    crate::owned_cleanup::materialize(&mut elaboration).map_err(fall_back_or_defect)?;
+    let mut prepared = match crate::prepare_discharge(&mut elaboration, laws, identities, activity)
+    {
+        Ok(prepared) => prepared,
+        Err(refused) => {
+            let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
+                .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
+                .map_err(|error| no_shared_analyses(&elaboration, error))?;
+            let (unavailable, _) = check_affine(&elaboration, &analyses, further)?;
+            return Err(discharge_refusal(&elaboration, refused, unavailable));
+        }
+    };
+    // `prepare_discharge` made the last module edit before publishing rankings.
+    // Rebind the cached analyses from inference so affine and machine checks
+    // reuse unchanged descriptor rows, call fences, and callee summaries.
+    let analyses = prepared
+        .take_analyses(&elaboration.module, &elaboration.nominal_calls)
+        .map_err(|error| no_shared_analyses(&elaboration, error))?;
+    let (affine_unestablished, verified) = check_affine(&elaboration, &analyses, further)?;
+    let finished = crate::finish_discharge(
+        crate::ElaborationView {
+            module: &elaboration.module,
+            sources: &elaboration.sources,
+            requirements: &elaboration.requirements,
+            nominal_calls: &elaboration.nominal_calls,
+            schemas: &elaboration.static_schemas,
+        },
+        &mut elaboration.tables,
+        prepared,
+        carried,
+        Some(&verified),
+        &analyses,
+        activity,
+    );
+    drop(analyses);
+    match finished.and_then(|discharged| {
+        crate::publish_rankings(&mut elaboration.module, &discharged.machines)?;
+        Ok(discharged)
+    }) {
+        Ok(discharged) => Ok(Examined {
+            elaboration,
+            opaque_storage,
+            discharged,
+            affine_unestablished,
+        }),
+        Err(refused) => Err(discharge_refusal(
+            &elaboration,
+            refused,
+            affine_unestablished,
+        )),
+    }
+}
+
+/// Proof checking can stop at a cast whose operand was already consumed.
+/// Preserve the ownership check's located errors alongside the proof refusal.
+fn discharge_refusal(
+    elaboration: &Elaboration,
+    refused: Refusal,
+    unavailable: Vec<UnestablishedUse>,
+) -> Checked<RouteVerdict> {
+    let mut verdict = located_discharge_refusal(elaboration, refused)?;
+    if let RouteVerdict::Rejected { unestablished, .. } = &mut verdict {
+        unestablished.extend(unavailable);
+    }
+    Ok(verdict)
+}
+
+/// Content replay can reject a published guarantee before machine verdicts
+/// exist. Resolve its contract coordinate against this machine's minted row.
+fn located_discharge_refusal(elaboration: &Elaboration, refused: Refusal) -> Checked<RouteVerdict> {
+    if refused.reason == RefusalReason::Unproved(UnprovedCause::NoDerivation)
+        && let terminal_check_tables::RefusalSite::Machine(machine, Construct::Obligation(id)) =
+            refused.site
+        && let Some(tables) = elaboration.tables.machines.get(machine)
+        && let Some(row) = tables.obligations.get(id)
+        && let ObligationKind::PublishedGuarantee { clause } = row.kind
+        && let Some(guarantee) = elaboration
+            .module
+            .machine(machine)
+            .and_then(|body| body.ensures.get(clause as usize))
+        && guarantee.obligation == id
+        && matches!(
+            guarantee.proposition,
+            semantic_vocabulary::Proposition::ContentConservation(_)
+        )
+    {
+        let sources =
+            terminal_check_tables::row(&elaboration.sources, machine, machine, Construct::Machine)?;
+        let site = source_of(sources, machine, Construct::Obligation(id))?;
+        return Ok(RouteVerdict::Rejected {
+            formations: Vec::new(),
+            violations: Vec::new(),
+            unproved: vec![UnprovedObligation {
+                machine,
+                source: ObligationSource::Lowered(id),
+                kind: row.kind,
+                site,
+                cause: UnprovedCause::NoDerivation,
+                detail: refused.detail,
+                statement: describe::unproved(elaboration, machine, tables, id, row.kind, site),
+                consumed: None,
+            }],
+            unestablished: Vec::new(),
+            conflicts: Vec::new(),
+            exceeded: Vec::new(),
+        });
+    }
+    fall_back_or_defect(Roster::of(elaboration).locate(refused))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum JudgmentSubject {
+    SelectedClosure(RootPurpose),
+    GenericFormOrWitness,
+}
+
+/// Builds the verdict for an examined closure. Returns `FallBack` on the
+/// first unsupported proof check and records later ones in `further`.
+pub(super) fn conclude(
+    examined: Examined,
+    applied: AppliedContracts,
+    subject: JudgmentSubject,
+    further: &mut Vec<Refusal>,
+) -> Checked<RouteVerdict> {
+    let Examined {
+        mut elaboration,
+        opaque_storage,
+        discharged,
+        affine_unestablished,
+    } = examined;
+    let mut unsupported = Unsupported::default();
+    let mut unproved = Vec::new();
+    let mut unestablished = affine_unestablished;
+    let mut conflicts = Vec::new();
+    for (machine, result) in discharged.machines.iter() {
+        if applied == AppliedContracts::OwnCheckForms && elaboration.requirements.contains(&machine)
+        {
+            continue;
+        }
+        let tables = terminal_check_tables::row(
+            &elaboration.tables.machines,
+            machine,
+            machine,
+            Construct::Machine,
+        )?;
+        let sources = elaboration.sources.get(machine).ok_or_else(|| {
+            refusal(
+                RefusalReason::ForeignIdentity,
+                machine,
+                Construct::Machine,
+                "machine has no source correspondence",
+            )
+        })?;
+        if result.verdicts.len() != tables.obligations.len() {
+            return Err(refusal(
+                RefusalReason::ForeignIdentity,
+                machine,
+                Construct::Machine,
+                "verdicts do not cover the machine's obligations one to one",
+            ));
+        }
+        for (obligation, verdict) in result.verdicts.iter() {
+            let Err(refused) = verdict else {
+                continue;
+            };
+            // Borrow conflicts are listed with their conflicting sites below.
+            if refused.reason == RefusalReason::Conflict
+                && result
+                    .conflicts
+                    .iter()
+                    .any(|conflict| conflict.loan == obligation)
+            {
+                continue;
+            }
+            let RefusalReason::Unproved(cause) = refused.reason else {
+                if refused.reason == RefusalReason::Unsupported {
+                    unsupported.note(machine, refused.clone());
+                    continue;
+                }
+                return fall_back_or_defect(Roster::of(&elaboration).locate(refused.clone()));
+            };
+            let concerns = Construct::Obligation(obligation);
+            let row =
+                terminal_check_tables::row(&tables.obligations, obligation, machine, concerns)?;
+            let site =
+                *terminal_check_tables::row(&sources.obligations, obligation, machine, concerns)?;
+            // The return edge identifies the failing path. The authored
+            // equality identifies the exact claim to underline on that path.
+            let claim_site = match row.kind {
+                ObligationKind::NormalGuarantee { clause, .. }
+                    if elaboration
+                        .module
+                        .machine(machine)
+                        .and_then(|body| body.ensures.get(clause as usize))
+                        .is_some_and(|row| {
+                            matches!(
+                                row.proposition,
+                                semantic_vocabulary::Proposition::DeclarationIdentity(_)
+                            )
+                        }) =>
+                {
+                    elaboration
+                        .names
+                        .get(machine)
+                        .and_then(|names| names.ensures.get(clause as usize))
+                        .and_then(|text| text.source)
+                        .map(SourceOrigin::Authored)
+                }
+                _ => None,
+            };
+            let detail = match result
+                .counterexamples
+                .iter()
+                .find(|(id, _)| *id == obligation)
+            {
+                Some((_, counterexample))
+                    if refused
+                        .detail
+                        .starts_with("does not follow from the premises in scope") =>
+                {
+                    format!(
+                        "does not follow from the premises in scope (counterexample: {})",
+                        describe::counterexample(
+                            &elaboration,
+                            machine,
+                            tables,
+                            row.kind,
+                            site,
+                            counterexample
+                        )
+                    )
+                }
+                _ => refused.detail.clone(),
+            };
+            unproved.push(UnprovedObligation {
+                machine,
+                source: ObligationSource::Lowered(obligation),
+                kind: row.kind,
+                site: claim_site.unwrap_or(site),
+                cause,
+                detail,
+                statement: describe::unproved(
+                    &elaboration,
+                    machine,
+                    tables,
+                    obligation,
+                    row.kind,
+                    site,
+                ),
+                consumed: None,
+            });
+        }
+        // Report each unclosed invariant window once, at the first consumption
+        // point in program order where the clause is not re-proved ("the
+        // failing consumption point"). Later points still have verdicts in
+        // `MachineDischarge::windows`. Zero-init windows report with their use below.
+        let mut reported: Vec<ObligationId> = Vec::new();
+        for consumed in &result.windows {
+            let Err(refused) = &consumed.verdict else {
+                continue;
+            };
+            let cause = match refused.reason {
+                RefusalReason::Unproved(_) if reported.contains(&consumed.opened_by) => continue,
+                RefusalReason::Unproved(cause) => {
+                    reported.push(consumed.opened_by);
+                    cause
+                }
+                RefusalReason::Unestablished => continue,
+                RefusalReason::Unsupported => {
+                    unsupported.note(machine, refused.clone());
+                    continue;
+                }
+                RefusalReason::NotConserved
+                | RefusalReason::Conflict
+                | RefusalReason::ConflictingLoan(_)
+                | RefusalReason::Violation
+                | RefusalReason::ExceededCeiling(_)
+                | RefusalReason::ForeignIdentity => {
+                    return fall_back_or_defect(Roster::of(&elaboration).locate(refused.clone()));
+                }
+            };
+            let concerns = Construct::Obligation(consumed.opened_by);
+            let row = terminal_check_tables::row(
+                &tables.obligations,
+                consumed.opened_by,
+                machine,
+                concerns,
+            )?;
+            let site = *terminal_check_tables::row(
+                &sources.obligations,
+                consumed.opened_by,
+                machine,
+                concerns,
+            )?;
+            unproved.push(UnprovedObligation {
+                machine,
+                source: ObligationSource::Lowered(consumed.opened_by),
+                kind: row.kind,
+                site,
+                cause,
+                detail: refused.detail.clone(),
+                statement: describe::unproved(
+                    &elaboration,
+                    machine,
+                    tables,
+                    consumed.opened_by,
+                    row.kind,
+                    site,
+                ),
+                consumed: Some(ConsumptionSite {
+                    at: consumed.at,
+                    site: source_of(sources, machine, consumed.at)?,
+                }),
+            });
+        }
+        for conflict in &result.conflicts {
+            let site = match conflict.at {
+                Construct::Obligation(_) => *terminal_check_tables::row(
+                    &sources.obligations,
+                    conflict.loan,
+                    machine,
+                    conflict.at,
+                )?,
+                at => source_of(sources, machine, at)?,
+            };
+            conflicts.push(ConflictingUse {
+                machine,
+                loan: Some(conflict.loan),
+                conflict: conflict.conflict,
+                site,
+                statement: conflict_statement(&elaboration, machine, tables, site, conflict),
+            });
+        }
+        for used in &result.uses {
+            let Err(refused) = &used.verdict else {
+                continue;
+            };
+            if refused.reason == RefusalReason::Unsupported {
+                unsupported.note(machine, refused.clone());
+                continue;
+            }
+            if refused.reason != RefusalReason::Unestablished {
+                return fall_back_or_defect(Roster::of(&elaboration).locate(refused.clone()));
+            }
+            let declared = refused
+                .obligation
+                .map(|opening| {
+                    terminal_check_tables::row(
+                        &sources.obligations,
+                        opening,
+                        machine,
+                        Construct::Obligation(opening),
+                    )
+                    .copied()
+                })
+                .transpose()?;
+            unestablished.push(UnestablishedUse {
+                machine,
+                at: used.at,
+                site: Some(source_of(sources, machine, used.at)?),
+                detail: refused.detail.clone(),
+                declared,
+            });
+        }
+    }
+    if let Some(first) = unsupported.verdict(Roster::of(&elaboration), further) {
+        return Ok(RouteVerdict::FallBack(first));
+    }
+    let exceeded = match crate::ceilings::judge(&elaboration) {
+        Ok(found) => found
+            .into_iter()
+            .map(|excess| exceeded_reach(&elaboration, excess))
+            .collect::<Checked<Vec<_>>>()?,
+        Err(refused) => return fall_back_or_defect(Roster::of(&elaboration).locate(refused)),
+    };
+    if !unestablished.is_empty() || !conflicts.is_empty() || !exceeded.is_empty() {
+        return Ok(RouteVerdict::Rejected {
+            formations: Vec::new(),
+            violations: Vec::new(),
+            unproved: without_restated_clauses(unproved),
+            unestablished,
+            conflicts,
+            exceeded,
+        });
+    }
+    let synchronization_failure = if let JudgmentSubject::SelectedClosure(purpose) = subject {
+        let boundary = |slot| {
+            elaboration
+                .module
+                .boundary_machine(slot)
+                .and_then(|row| row.declaration.as_ref())
+                .is_some_and(|decl| {
+                    decl.execution == terminal_psi::CheckedBoundaryExecution::Provider
+                })
+                .then_some(terminal_semantics::synchronization::SelectedCall::PendingProvider)
+        };
+        if let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = elaboration.module.entry
+        {
+            terminal_semantics::synchronization::private_wait_failure(
+                &elaboration.module,
+                entry,
+                match purpose {
+                    RootPurpose::Execution => ProgressScope::Executable,
+                    RootPurpose::Inspection => ProgressScope::OpenInterface,
+                },
+                boundary,
+            )
+        } else {
+            terminal_semantics::synchronization::check_installed_interrupts(
+                &elaboration.module,
+                boundary,
+            )
+        }
+    } else {
+        None
+    };
+    if let Some(failure) = synchronization_failure {
+        use terminal_semantics::synchronization::ProgressFailure;
+        let machine = failure.machine;
+        let at = Construct::Operation(failure.operation);
+        match failure.cause {
+            ProgressFailure::Deadlock => {
+                let violation = refusal(
+                    RefusalReason::Violation,
+                    machine,
+                    at,
+                    &format!("synchronization deadlock: {}", failure.cause.detail()),
+                );
+                return fall_back_or_defect(Roster::of(&elaboration).locate(violation));
+            }
+            ProgressFailure::Unproved
+            | ProgressFailure::UnprovedExternal
+            | ProgressFailure::UnprovedImport
+            | ProgressFailure::UnprovedContinuation
+            | ProgressFailure::LockOrderCycle
+            | ProgressFailure::CircularCompletion
+            | ProgressFailure::CapacityExhausted => {
+                let sources =
+                    terminal_check_tables::row(&elaboration.sources, machine, machine, at)?;
+                let site = site_of(sources, at)
+                    .or_else(|| site_of(sources, Construct::Machine))
+                    .unwrap_or(SourceOrigin::Unpositioned(
+                        terminal_check_tables::program::Unpositioned::SpanAbsent,
+                    ));
+                unproved.push(UnprovedObligation {
+                    machine,
+                    source: ObligationSource::SynchronizationProgress(failure.operation),
+                    kind: ObligationKind::OperationSafety {
+                        site: terminal_psi::ExecutionSite::Operation(failure.operation),
+                    },
+                    site,
+                    cause: UnprovedCause::NoDerivation,
+                    detail: failure.cause.detail().into(),
+                    statement: "cannot prove synchronization progress at this wait".into(),
+                    consumed: None,
+                });
+            }
+        }
+    }
+    if !unproved.is_empty() {
+        // Classify after dropping restated clauses: a published clause fails as
+        // `ReturnDoesNotEstablish` even when its return goal lacked a rule, so
+        // keeping it would wrongly turn `Incomplete` into `Reject`.
+        let unproved = without_restated_clauses(unproved);
+        return Ok(
+            if unproved.iter().all(|entry| entry.cause.is_incomplete()) {
+                RouteVerdict::Incomplete(unproved)
+            } else {
+                RouteVerdict::Rejected {
+                    formations: Vec::new(),
+                    violations: Vec::new(),
+                    unproved,
+                    unestablished: Vec::new(),
+                    conflicts: Vec::new(),
+                    exceeded: Vec::new(),
+                }
+            },
+        );
+    }
+    if let Err(refused) = crate::external_providers::publish(&mut elaboration) {
+        return fall_back_or_defect(refused);
+    }
+    if let Err(refused) = crate::static_contracts::publish(&mut elaboration) {
+        return fall_back_or_defect(Roster::of(&elaboration).locate(refused));
+    }
+    let applications = &mut elaboration.module.scalars.scalar_applications;
+    let mut pending = Vec::new();
+    for (machine, result) in discharged.machines.iter() {
+        for (obligation, verdict) in result.verdicts.iter() {
+            let Ok(crate::Discharged::TargetCondition(condition)) = verdict else {
+                continue;
+            };
+            let owner = match condition.as_ref() {
+                crate::TargetCondition::Predicate(condition) => {
+                    let terminal_psi::ScalarConditionSubject::Declaration(owner) =
+                        condition.subject
+                    else {
+                        return fall_back_or_defect(refusal(
+                            RefusalReason::ForeignIdentity,
+                            machine,
+                            Construct::Obligation(obligation),
+                            "ground predicate lost its declaration owner",
+                        ));
+                    };
+                    applications.conditions.insert_predicate(condition.clone());
+                    owner
+                }
+                crate::TargetCondition::Range(range) => {
+                    if let Err(detail) = range.retain(&mut applications.conditions) {
+                        return fall_back_or_defect(refusal(
+                            RefusalReason::ForeignIdentity,
+                            machine,
+                            Construct::Obligation(obligation),
+                            detail,
+                        ));
+                    }
+                    range.owner
+                }
+            };
+            pending.push(owner);
+        }
+    }
+    let mut array_extent_conditions = Vec::new();
+    // Rebuild module analyses after the edits above so all machines share one
+    // snapshot. If rebuilding fails (e.g. duplicate machine), fall back to
+    // per-machine queries.
+    let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
+        .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
+        .ok();
+    for machine in &elaboration.module.machines {
+        let conditions = match &analyses {
+            Some(analyses) => {
+                terminal_semantics::array_extent_literal_conditions_in(analyses, machine)
+            }
+            None => {
+                terminal_semantics::array_extent_literal_conditions(&elaboration.module, machine)
+            }
+        };
+        let machine_conditions = match conditions {
+            Ok(conditions) => conditions,
+            Err(detail) => {
+                return fall_back_or_defect(refusal(
+                    RefusalReason::ForeignIdentity,
+                    machine.id,
+                    Construct::Machine,
+                    detail,
+                ));
+            }
+        };
+        for condition in machine_conditions {
+            let terminal_psi::ScalarConditionSubject::Declaration(owner) = condition.subject else {
+                return fall_back_or_defect(refusal(
+                    RefusalReason::ForeignIdentity,
+                    machine.id,
+                    Construct::Machine,
+                    "array extent literal condition lost its declaration owner",
+                ));
+            };
+            array_extent_conditions.push((owner, condition));
+        }
+    }
+    drop(analyses);
+    let applications = &mut elaboration.module.scalars.scalar_applications;
+    for (owner, condition) in array_extent_conditions {
+        if !applications.conditions.predicates().contains(&condition) {
+            applications.conditions.insert_predicate(condition);
+        }
+        pending.push(owner);
+    }
+    pending.sort_unstable();
+    pending.dedup();
+    applications
+        .proof_scope
+        .pending_evaluation_conditions
+        .insert_many(pending);
+    if let Err(refused) = accept_proof_callables(&mut elaboration, &discharged) {
+        return fall_back_or_defect(Roster::of(&elaboration).locate(refused));
+    }
+    // Only published closures carry operation proof seals. Generic check forms
+    // and conformance proofs are never published (`publication/publication.rs`
+    // keeps only their elaboration and proof results for advisories).
+    let seals = if matches!(subject, JudgmentSubject::SelectedClosure(_))
+        && elaboration.generic_binders.is_empty()
+    {
+        match discharged.operation_seals(&elaboration) {
+            Ok(seals) => seals,
+            Err(refused) => return fall_back_or_defect(Roster::of(&elaboration).locate(refused)),
+        }
+    } else {
+        Vec::new()
+    };
+    opaque_storage
+        .restore(&mut elaboration.module)
+        .map_err(|reason| {
+            refusal(
+                RefusalReason::ForeignIdentity,
+                MachineId::new(1).expect("1 is nonzero"),
+                Construct::Machine,
+                reason,
+            )
+        })?;
+    Ok(RouteVerdict::Accepted(Box::new(AcceptedClosure {
+        elaboration,
+        discharge: discharged,
+        seals,
+        optimization: None,
+    })))
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    fn minimal_elaboration() -> Elaboration {
+        let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(
+            "machine entry() {}",
+        ));
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("fixture must lower")
+        .program;
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+        else {
+            panic!("expected prepared compilation");
+        };
+        prepared.closure.expect("fixture closure must elaborate")
+    }
+
+    #[test]
+    fn unseparated_generic_templates_or_witnesses_refuse_as_foreign_identity() {
+        let base = minimal_elaboration();
+        let sym = *base.machines.values().next().expect("entry machine symbol");
+
+        let mut with_template = base.clone();
+        with_template.generic_templates.push(sym);
+        let err = examine(
+            Ok(with_template),
+            &[],
+            &[],
+            None,
+            &mut crate::ProofSearchActivity::default(),
+            &mut Vec::new(),
+        )
+        .err()
+        .expect("unseparated generic template must stop examine")
+        .expect_err("unseparated generic template is a handoff defect, not FallBack");
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        let mut with_witness = base;
+        with_witness.conformance_witnesses.push(
+            terminal_check_tables::program::ConformanceWitness {
+                declaring_trait: sym,
+                requirement: sym,
+                implementation: sym,
+                value_arguments: Vec::new(),
+            },
+        );
+        let err = examine(
+            Ok(with_witness),
+            &[],
+            &[],
+            None,
+            &mut crate::ProofSearchActivity::default(),
+            &mut Vec::new(),
+        )
+        .err()
+        .expect("unseparated conformance witness must stop examine")
+        .expect_err("unseparated conformance witness is a handoff defect, not FallBack");
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+    }
+}

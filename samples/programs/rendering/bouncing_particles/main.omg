@@ -78,7 +78,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine clear_loop(main: @mutable Main) terminates? blocks? {
         transition main.k >= 0 && main.k < 200 { true -> blocks? clear_cell(main), _ -> blocks? plot_init(main) }
     }
-    machine clear_cell(main: @mutable Main) terminates? blocks? {
+    machine clear_cell(main: @mutable Main) requires main.k < 200 terminates? blocks? {
         main.grid[main.k] = 0 as + |numeric_policy|::Wrapping;
         main.k = main.k + 1;
         transition { _ -> blocks? clear_loop(main) }
@@ -92,7 +92,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine plot_loop(main: @mutable Main) terminates? blocks? {
         transition main.pi >= 0 && main.pi < 4 { true -> blocks? plot_cell(main), _ -> blocks? render_init(main) }
     }
-    machine plot_cell(main: @mutable Main) terminates? blocks? {
+    machine plot_cell(main: @mutable Main) requires main.pi < 4 terminates? blocks? {
         main.a = main.ps[main.pi].x;
         main.b = main.ps[main.pi].y;
         let idx: i32 = (main.b * 20 + main.a) as - |numeric_policy|::Wrapping;
@@ -144,7 +144,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         |console|::Console::write_line(@main.line[..]);
         transition main.ry >= 0 && main.ry < 10 { true -> blocks? row_advance(main), _ -> blocks? after_render(main) }
     }
-    machine row_advance(main: @mutable Main) terminates? blocks? {
+    machine row_advance(main: @mutable Main) requires main.ry < 10 terminates? blocks? {
         main.ry = main.ry + 1;
         transition { _ -> blocks? render_row(main) }
     }
@@ -161,7 +161,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine update_loop(main: @mutable Main) terminates? blocks? {
         transition main.pi >= 0 && main.pi < 4 { true -> blocks? integ_x(main), _ -> blocks? frame_next(main) }
     }
-    machine integ_x(main: @mutable Main) terminates? blocks? {
+    machine integ_x(main: @mutable Main) requires main.pi < 4 terminates? blocks? {
         main.a = main.ps[main.pi].x;
         main.b = main.ps[main.pi].vx;
         main.n = main.a + main.b;
@@ -183,12 +183,12 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine store_x(main: @mutable Main) terminates? blocks? {
         transition main.pi >= 0 && main.pi < 4 { true -> blocks? do_store_x(main), _ -> blocks? bad(main) }
     }
-    machine do_store_x(main: @mutable Main) terminates? blocks? {
+    machine do_store_x(main: @mutable Main) requires main.pi < 4 terminates? blocks? {
         main.ps[main.pi].x = main.n;
         main.ps[main.pi].vx = main.b;
         transition { _ -> blocks? integ_y(main) }
     }
-    machine integ_y(main: @mutable Main) terminates? blocks? {
+    machine integ_y(main: @mutable Main) requires main.pi < 4 terminates? blocks? {
         main.a = main.ps[main.pi].y;
         main.b = main.ps[main.pi].vy;
         main.n = main.a + main.b;
@@ -210,7 +210,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine store_y(main: @mutable Main) terminates? blocks? {
         transition main.pi >= 0 && main.pi < 4 { true -> blocks? do_store_y(main), _ -> blocks? bad(main) }
     }
-    machine do_store_y(main: @mutable Main) terminates? blocks? {
+    machine do_store_y(main: @mutable Main) requires main.pi < 4 terminates? blocks? {
         main.ps[main.pi].y = main.n;
         main.ps[main.pi].vy = main.b;
         main.pi = main.pi + 1;
@@ -219,7 +219,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine frame_next(main: @mutable Main) terminates? blocks? {
         transition main.gen >= 0 && main.gen < 60 { true -> blocks? frame_advance(main), _ -> blocks? finish(main) }
     }
-    machine frame_advance(main: @mutable Main) terminates? blocks? {
+    machine frame_advance(main: @mutable Main) requires main.gen < 60 terminates? blocks? {
         main.gen = main.gen + 1;
         transition { _ -> blocks? frame_loop(main) }
     }

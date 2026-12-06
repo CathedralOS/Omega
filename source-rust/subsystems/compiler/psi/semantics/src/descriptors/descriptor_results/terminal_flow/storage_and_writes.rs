@@ -511,6 +511,10 @@ impl FlowAdapter<'_> {
                 operation: terminal_psi::GlobalDescriptorTableOperation::Store,
                 source,
                 ..
+            }
+            | OperationKind::FxState {
+                operation: terminal_psi::FxStateOperation::Save,
+                source,
             } => {
                 payload_writes.push(self.payload_query(source.place, &source.path, None));
             }
@@ -632,6 +636,10 @@ impl FlowAdapter<'_> {
             | OperationKind::ReadTaskRegister { .. }
             | OperationKind::GlobalDescriptorTable {
                 operation: terminal_psi::GlobalDescriptorTableOperation::Load,
+                ..
+            }
+            | OperationKind::FxState {
+                operation: terminal_psi::FxStateOperation::Restore,
                 ..
             }
             | OperationKind::ReadScalarApplication { .. }

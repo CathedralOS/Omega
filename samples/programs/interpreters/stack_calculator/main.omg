@@ -43,31 +43,31 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         _ -> blocks? bad(main)
     }
 
-    machine push_three(main: @mutable Main) terminates? blocks? {
+    machine push_three(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
         main.stack[main.sp] = 3i32 as + |numeric_policy|::Wrapping;
         main.sp = main.sp + 1;
         transition main.sp >= 0 && main.sp < 8 { true -> blocks? push_four(main), _ -> blocks? bad(main) }
     }
 
-    machine push_four(main: @mutable Main) terminates? blocks? {
+    machine push_four(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
         main.stack[main.sp] = 4i32 as + |numeric_policy|::Wrapping;
         main.sp = main.sp + 1;
         transition main.sp >= 2 && main.sp <= 8 { true -> blocks? add_pop_b(main), _ -> blocks? bad(main) }
     }
 
-    machine add_pop_b(main: @mutable Main) terminates? blocks? {
+    machine add_pop_b(main: @mutable Main) requires main.sp >= 2 terminates? blocks? {
         main.sp = main.sp - 1;
         transition main.sp >= 0 && main.sp < 8 { true -> blocks? add_read_b(main), _ -> blocks? bad(main) }
     }
-    machine add_read_b(main: @mutable Main) terminates? blocks? {
+    machine add_read_b(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
         main.b = main.stack[main.sp];
         transition main.sp >= 1 && main.sp <= 8 { true -> blocks? add_pop_a(main), _ -> blocks? bad(main) }
     }
-    machine add_pop_a(main: @mutable Main) terminates? blocks? {
+    machine add_pop_a(main: @mutable Main) requires main.sp >= 1 terminates? blocks? {
         main.sp = main.sp - 1;
         transition main.sp >= 0 && main.sp < 8 { true -> blocks? add_read_a(main), _ -> blocks? bad(main) }
     }
-    machine add_read_a(main: @mutable Main) terminates? blocks? {
+    machine add_read_a(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
         main.a = main.stack[main.sp];
         main.acc = main.a + main.b;              // compute into a temp (a binary value
         main.stack[main.sp] = main.acc;          // into an indexed target is unsupported)
@@ -75,25 +75,25 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         transition main.sp >= 0 && main.sp < 8 { true -> blocks? push_five(main), _ -> blocks? bad(main) }
     }
 
-    machine push_five(main: @mutable Main) terminates? blocks? {
+    machine push_five(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
         main.stack[main.sp] = 5i32 as + |numeric_policy|::Wrapping;
         main.sp = main.sp + 1;
         transition main.sp >= 2 && main.sp <= 8 { true -> blocks? mul_pop_b(main), _ -> blocks? bad(main) }
     }
 
-    machine mul_pop_b(main: @mutable Main) terminates? blocks? {
+    machine mul_pop_b(main: @mutable Main) requires main.sp >= 2 terminates? blocks? {
         main.sp = main.sp - 1;
         transition main.sp >= 0 && main.sp < 8 { true -> blocks? mul_read_b(main), _ -> blocks? bad(main) }
     }
-    machine mul_read_b(main: @mutable Main) terminates? blocks? {
+    machine mul_read_b(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
         main.b = main.stack[main.sp];
         transition main.sp >= 1 && main.sp <= 8 { true -> blocks? mul_pop_a(main), _ -> blocks? bad(main) }
     }
-    machine mul_pop_a(main: @mutable Main) terminates? blocks? {
+    machine mul_pop_a(main: @mutable Main) requires main.sp >= 1 terminates? blocks? {
         main.sp = main.sp - 1;
         transition main.sp >= 0 && main.sp < 8 { true -> blocks? mul_read_a(main), _ -> blocks? bad(main) }
     }
-    machine mul_read_a(main: @mutable Main) terminates? blocks? {
+    machine mul_read_a(main: @mutable Main) requires main.sp < 8 terminates? blocks? {
         main.a = main.stack[main.sp];
         main.acc = main.a * main.b;              // compute into a temp, then push
         main.stack[main.sp] = main.acc;

@@ -1,7 +1,7 @@
 use {omega}/build/program.omg;
 
 machine build(plan: @mutable BuildPlan) blocks? {
-    let args: [@[u8]; 5] = ["notes draft", "", "a\"b", "trail \\", "é😀"];
+    let args: [@[u8]; 6] = ["notes draft", "", "a\"b", "trail \\", "é😀", ""];
     let outcome: |program|::RunResult = blocks? |program|::launch_program("/tools/reader", @args[..]);
     let ok: bool = match outcome {
         |program|::RunResult::Exited { status } -> status == 0,

@@ -17,7 +17,7 @@ mod support;
 use std::path::PathBuf;
 use std::process::Output;
 
-const CHECKER_FIXTURES: &str = "source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/tests/fixtures";
+const CHECKER_FIXTURES: &str = "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/tests/fixtures";
 const UNPROVED: &str = "no available equality proves the stated Identity";
 
 fn check(fixture: &str) -> (Output, String) {
@@ -623,7 +623,7 @@ machine build(builder: @mutable BuildPlan) {
             BOUND,
             "",
             "at",
-            Some("removing strict rank edges leaves a control cycle"),
+            Some("a complete cycle preserves the measure on every edge"),
         ),
         (
             "",

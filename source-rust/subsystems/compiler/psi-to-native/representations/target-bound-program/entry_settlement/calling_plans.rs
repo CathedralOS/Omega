@@ -75,7 +75,8 @@ pub(crate) fn validate_paired_calling_plans(
         .map(|placement| placement.shape)
         .collect::<Vec<_>>();
     let semantic_source_pairing = match slot.schema {
-        target::ProgramEntrySchema::ProgramStorageApplication => {
+        target::ProgramEntrySchema::ProgramStorageApplication
+        | target::ProgramEntrySchema::LinuxCliApplication => {
             source.declared_type_signature()? == semantic_method.declared_type_signature
                 && semantic_shapes
                     == source

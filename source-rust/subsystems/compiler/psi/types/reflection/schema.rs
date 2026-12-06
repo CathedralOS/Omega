@@ -119,12 +119,18 @@ impl SemanticSchemaGraph {
             if symbols::PrimitiveType::from_builtin_atom(atom).is_none() {
                 return Err("primitive schema names a non-scalar carrier".into());
             }
+            let carrier = declaration
+                .application_identity
+                .as_deref()
+                .and_then(|selected| {
+                    application_identity::type_identity::source_type_carrier(selected).ok()
+                });
             if declaration.owner_identity != identity
-                || declaration.application_identity.as_deref() != Some(application.as_str())
+                || carrier != Some(application.as_str())
                 || !declaration.identity_is_hermetic
             {
                 return Err(format!(
-                    "primitive schema changes its exact scalar identity: owner {:?}, type {:?}; expected {:?} and {:?}",
+                    "primitive schema changes its exact scalar identity: owner {:?}, type {:?}; expected owner {:?} and carrier {:?}",
                     declaration.owner_identity,
                     declaration.application_identity,
                     identity,

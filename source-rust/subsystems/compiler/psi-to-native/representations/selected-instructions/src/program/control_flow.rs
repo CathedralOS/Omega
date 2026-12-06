@@ -274,6 +274,11 @@ pub enum SelectedTerminator {
         site_guard: Vec<terminal_psi::CrashPredicateTerm>,
         frontier_lower_bound: Vec<semantic_vocabulary::ClaimId>,
     },
+    PrivilegeExit {
+        instruction: SelectedInstruction,
+        psi_edge: EdgeId,
+        kind: terminal_psi::PrivilegeExitKind,
+    },
     HostedExitProcess {
         instruction: SelectedInstruction,
         completion_edge: EdgeId,
@@ -400,6 +405,7 @@ macro_rules! terminator_instruction_match {
             | SelectedTerminator::Jump { instruction, .. }
             | SelectedTerminator::Return { instruction, .. }
             | SelectedTerminator::Crash { instruction, .. }
+            | SelectedTerminator::PrivilegeExit { instruction, .. }
             | SelectedTerminator::OperationTrap { instruction, .. }
             | SelectedTerminator::HostedExitProcess { instruction, .. } => instruction,
         }
@@ -447,6 +453,7 @@ macro_rules! terminator_successors_match {
             | SelectedTerminator::OperationInvokeNoNormal { .. }
             | SelectedTerminator::Return { .. }
             | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
             | SelectedTerminator::OperationTrap { .. }
             | SelectedTerminator::HostedExitProcess { .. } => Vec::new(),
         }
@@ -470,6 +477,7 @@ macro_rules! terminator_no_successor_pattern {
             | $crate::SelectedTerminator::InvokeNoNormal { $($fields)* }
             | $crate::SelectedTerminator::OperationInvokeNoNormal { $($fields)* }
             | $crate::SelectedTerminator::Crash { $($fields)* }
+            | $crate::SelectedTerminator::PrivilegeExit { $($fields)* }
             | $crate::SelectedTerminator::OperationTrap { $($fields)* }
             | $crate::SelectedTerminator::HostedExitProcess { $($fields)* }
             | $crate::SelectedTerminator::Return { $($fields)* }

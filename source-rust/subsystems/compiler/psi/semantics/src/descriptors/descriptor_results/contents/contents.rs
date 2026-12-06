@@ -751,7 +751,7 @@ impl DescriptorContentsQuery {
         if let Some(exact) = self.projected(types, root_type, projection, through_contents) {
             return Some(exact);
         }
-        let input = projection.captured_window_input_path(position_exists)?;
+        let input = projection.enclosing_window_input_path(position_exists)?;
         let array = self.projected(types, root_type, &Projection::new(input), through_contents)?;
         let ty = array.selected_type(types, root_type)??;
         matches!(
@@ -913,7 +913,13 @@ pub(crate) fn descriptor_storage_use_source(
         query
             .access_byte_carrier(types, root_type)
             .is_some_and(|bytes| {
-                bytes.is_none() || ByteSequenceAccess::for_operation(operation).is_some()
+                bytes.is_none_or(|carrier| {
+                    ByteSequenceAccess::for_operation(operation).is_some()
+                        // Copying a shared view reads its descriptor. A later
+                        // byte access still resolves and checks the backing.
+                        || (matches!(operation, terminal_psi::OperationKind::StructuralLeafCopy { .. })
+                            && carrier.is_shared_readable_view())
+                })
             })
     });
     DescriptorFlowSource::from_query(root, query)

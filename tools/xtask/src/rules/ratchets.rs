@@ -34,9 +34,9 @@ const PLACE_TRANSPORT_ROOTS: &[&str] = &[
     :CheckingInteriorState
 */
 pub(super) const CHECKING_STATE_ROOTS: &[&str] = &[
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/04_typed-trees-to-prepared-typed-trees",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
 ];
 const CHECKING_STATE_FORBIDDEN: &[&str] = &["thread_local!", "RefCell"];
 
@@ -771,7 +771,7 @@ fn count_cache_state(text: &str) -> usize {
 
 // --- Ratchet runner ---
 
-const CLAUSE_READER_ROOT: &str = "source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read";
+const CLAUSE_READER_ROOT: &str = "source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read";
 
 /// Count term-producing functions by their return type so a new reader also
 /// counts when it lives in a new file or has a different name.

@@ -562,6 +562,10 @@ fn catalog_declares_alias_safe_subtraction_and_control_barriers() {
             | Semantic::ControlRegisterWrite
             | Semantic::GlobalDescriptorTableLoad
             | Semantic::GlobalDescriptorTableStore
+            | Semantic::FxStateSave
+            | Semantic::FxStateRestore
+            | Semantic::PrivilegeInterruptReturn
+            | Semantic::PrivilegeSystemReturn
             | Semantic::TaskRegisterActivate
             | Semantic::TaskRegisterRead
             | Semantic::CodeSegmentReload

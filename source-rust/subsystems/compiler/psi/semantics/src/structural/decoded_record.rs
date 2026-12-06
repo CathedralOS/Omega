@@ -116,4 +116,215 @@ impl<Row, Literal: FnMut(&Row) -> Option<ScalarTerm>> ClauseBindings
     ) -> Result<crate::substitution::clauses::CaseAnswer, Self::Error> {
         Err("the decoded scalar record has no sum case")
     }
+
+    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
+        matches!(source, ScalarTerm::IeeeFloatLiteral(_))
+            .then_some(())
+            .ok_or("the decoded record requirement needs a decoded float literal")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        FloatIntegerConversion, IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue,
+        IntegerSign, IntegerType, StructuralCaseSubject,
+    };
+
+    fn field_id(raw: u64) -> StructuralFieldId {
+        StructuralFieldId::new(raw).unwrap()
+    }
+
+    fn u32_ty() -> IntegerType {
+        IntegerType::new(IntegerSign::Unsigned, 32).unwrap()
+    }
+
+    fn u32_lit(value: u128) -> ScalarTerm {
+        ScalarTerm::integer(u32_ty(), semantic_vocabulary::IntegerValue::Unsigned(value)).unwrap()
+    }
+
+    fn field_term(raw: u64, ty: IntegerType) -> ScalarTerm {
+        ScalarTerm::IntegerField {
+            version: ContentPlaceVersion::Current,
+            root: PlaceId::new(1).unwrap(),
+            path: vec![CanonicalStructuralPathSegment::Field(field_id(raw))],
+            scalar_type: ty,
+        }
+    }
+
+    #[test]
+    fn decoded_record_judges_satisfied_and_violated_scalar_requirements() {
+        let requirement = Proposition::LessThan(field_term(1, u32_ty()), field_term(2, u32_ty()));
+        let mut valid = [(field_id(2), u32_lit(9)), (field_id(1), u32_lit(3))];
+        assert_eq!(
+            check_decoded_record_requirements(
+                std::slice::from_ref(&requirement),
+                &mut valid,
+                |(id, _)| *id,
+                |(_, value)| Some(value.clone()),
+            ),
+            Ok(())
+        );
+        let mut violated = [(field_id(1), u32_lit(9)), (field_id(2), u32_lit(3))];
+        assert_eq!(
+            check_decoded_record_requirements(
+                &[requirement],
+                &mut violated,
+                |(id, _)| *id,
+                |(_, value)| Some(value.clone()),
+            ),
+            Err(DecodedRecordError::Violated)
+        );
+    }
+
+    #[test]
+    fn decoded_record_judges_float_comparison_and_float_integer_conversion() {
+        let float_field = ScalarTerm::IeeeFloatField {
+            version: ContentPlaceVersion::Current,
+            root: PlaceId::new(1).unwrap(),
+            path: vec![CanonicalStructuralPathSegment::Field(field_id(1))],
+            format: IeeeFloatFormat::Binary32,
+        };
+        let comparison = Proposition::ScalarIeeeFloatComparison {
+            kind: IeeeFloatComparisonKind::LessThan,
+            format: IeeeFloatFormat::Binary32,
+            left: float_field.clone(),
+            right: ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(10.0f32.to_bits())),
+        };
+        let conversion = Proposition::FloatIntegerConversion(Box::new(
+            FloatIntegerConversion::new(
+                float_field,
+                ScalarTerm::integer(
+                    IntegerType::new(IntegerSign::Signed, 32).unwrap(),
+                    semantic_vocabulary::IntegerValue::Signed(3),
+                )
+                .unwrap(),
+                numerics::float_semantics::FloatSemanticOperation::from_source_identity(
+                    "FloatSemantics",
+                    "to_i32",
+                    &[numerics::float_semantics::FloatSemanticValueKind::Meaning],
+                    numerics::float_semantics::FloatSemanticValueKind::Integer(
+                        numerics::integer_carrier::FixedInteger::signed(32),
+                    ),
+                )
+                .unwrap()
+                .contract_identity(),
+            )
+            .unwrap(),
+        ));
+        let mut good = [(
+            field_id(1),
+            ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(3.5f32.to_bits())),
+        )];
+        assert_eq!(
+            check_decoded_record_requirements(
+                &[comparison.clone(), conversion.clone()],
+                &mut good,
+                |(id, _)| *id,
+                |(_, value)| Some(value.clone()),
+            ),
+            Ok(())
+        );
+        let mut bad = [(
+            field_id(1),
+            ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(4.5f32.to_bits())),
+        )];
+        assert_eq!(
+            check_decoded_record_requirements(
+                &[comparison, conversion],
+                &mut bad,
+                |(id, _)| *id,
+                |(_, value)| Some(value.clone()),
+            ),
+            Err(DecodedRecordError::Violated)
+        );
+    }
+
+    #[test]
+    fn decoded_record_refuses_duplicate_fields_malformed_subjects_and_undecided_clauses() {
+        let requirement = Proposition::Equal(field_term(1, u32_ty()), u32_lit(1));
+        let mut duplicate = [(field_id(1), u32_lit(1)), (field_id(1), u32_lit(1))];
+        assert_eq!(
+            check_decoded_record_requirements(
+                std::slice::from_ref(&requirement),
+                &mut duplicate,
+                |(id, _)| *id,
+                |(_, value)| Some(value.clone()),
+            ),
+            Err(DecodedRecordError::Unsupported(
+                "decoded record repeats a field"
+            ))
+        );
+
+        let mut rows = [(field_id(1), u32_lit(1))];
+        let nested = Proposition::Equal(
+            ScalarTerm::IntegerField {
+                version: ContentPlaceVersion::Current,
+                root: PlaceId::new(1).unwrap(),
+                path: vec![
+                    CanonicalStructuralPathSegment::Field(field_id(1)),
+                    CanonicalStructuralPathSegment::Field(field_id(2)),
+                ],
+                scalar_type: u32_ty(),
+            },
+            u32_lit(1),
+        );
+        assert_eq!(
+            check_decoded_record_requirements(
+                &[nested],
+                &mut rows,
+                |(id, _)| *id,
+                |(_, value)| Some(value.clone()),
+            ),
+            Err(DecodedRecordError::Unsupported(
+                "the decoded record requirement needs a direct scalar field"
+            ))
+        );
+
+        let external = Proposition::Equal(
+            ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u32_ty())),
+            u32_lit(1),
+        );
+        assert_eq!(
+            check_decoded_record_requirements(
+                &[external],
+                &mut rows,
+                |(id, _)| *id,
+                |(_, value)| Some(value.clone()),
+            ),
+            Err(DecodedRecordError::Unsupported(
+                "the decoded record requirement observes an external scalar"
+            ))
+        );
+
+        let sum_case = Proposition::StructuralCaseMembership {
+            subject: StructuralCaseSubject::new(PlaceId::new(1).unwrap(), Vec::new()),
+            case: StructuralCaseId::new(1).unwrap(),
+        };
+        assert_eq!(
+            check_decoded_record_requirements(
+                &[sum_case],
+                &mut rows,
+                |(id, _)| *id,
+                |(_, value)| Some(value.clone()),
+            ),
+            Err(DecodedRecordError::Unsupported(
+                "the decoded scalar record has no sum case"
+            ))
+        );
+
+        let undecided = Proposition::Atom(semantic_vocabulary::PropositionId::new(1).unwrap());
+        assert_eq!(
+            check_decoded_record_requirements(
+                &[undecided],
+                &mut rows,
+                |(id, _)| *id,
+                |(_, value)| Some(value.clone()),
+            ),
+            Err(DecodedRecordError::Unsupported(
+                "the decoded fields do not establish the record requirement"
+            ))
+        );
+    }
 }

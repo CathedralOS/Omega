@@ -1,0 +1,237 @@
+// Indexed declarations keep byte spans into their source window. Own the spans
+// used by the kernel before a streaming reader reuses that storage.
+use {compiler_foundation}/program.omg as arena;
+use {compiler_math_kernel}/certificate.omg as kernel;
+use {compiler_math_kernel}/levels.omg as levels;
+
+public data DeclarationProofs {
+    source: [u8; 262144];
+    length: u64;
+    declarations: [|kernel|::MathDeclDesc; 64];
+    count: u64;
+    parameters: [|kernel|::MathParameter; 1024];
+    parameter_count: u64;
+    aliases: [|kernel|::MathImport; 128];
+    alias_count: u64;
+}
+
+public machine reset(proofs: @mutable DeclarationProofs) {
+    proofs.length = 0;
+    proofs.count = 0;
+    proofs.parameter_count = 0;
+    proofs.alias_count = 0;
+}
+
+machine bytes_equal(left: @[u8], right: @[u8]) -> bool terminates? {
+    left.length == right.length && walk(left, right, 0)
+    machine walk(left: @[u8], right: @[u8], i: u64) -> bool terminates? {
+        transition i < left.length && i < right.length {
+            true -> match left[i] == right[i] { true -> walk(left, right, i + 1), false -> false },
+            false -> (i == left.length && i == right.length)
+        }
+    }
+}
+
+const INVALID: u32 = 262145;
+machine retain(proofs: @mutable DeclarationProofs, source: @[u8], start: u64, size: u64) -> u32 terminates? {
+    let base: u64 = proofs.length;
+    transition start <= source.length && size <= source.length - start && base <= 262144 && size <= 262144 - base {
+        true -> {
+            copy(@mutable proofs.source[base..base + size], @source[start..start + size], 0);
+            proofs.length = base + size;
+            base as u32
+        },
+        false -> INVALID
+    }
+    machine copy(to: @mutable [u8], from: @[u8], i: u64) terminates? {
+        transition i < to.length && i < from.length {
+            true -> { to[i] = from[i]; copy(to, from, i + 1) },
+            false -> {}
+        }
+    }
+}
+
+machine retain_parameters(proofs: @mutable DeclarationProofs, source: @[u8], program: @|arena|::ProgramArena, i: u64, end: u64) -> bool terminates? {
+    let out: u64 = proofs.parameter_count;
+    transition {
+        i == end -> true,
+        i < end && i < 1024 && out < 1024 -> {
+            let p: |arena|::Param = program.params[i];
+            let name: u32 = retain(proofs, source, p.name_start, p.name_len);
+            let ty: u32 = retain(proofs, source, p.type_start, p.type_len);
+            match name < INVALID && ty < INVALID && p.name_len <= 262144 && p.type_len <= 262144 {
+                true -> {
+                    proofs.parameters[out] = |kernel|::MathParameter { name_start: name, name_len: p.name_len as u32,
+                        type_start: ty, type_len: p.type_len as u32 };
+                    proofs.parameter_count = out + 1;
+                    retain_parameters(proofs, source, program, i + 1, end)
+                }, false -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine retain_definition(proofs: @mutable DeclarationProofs, source: @[u8], program: @|arena|::ProgramArena, did: u64, owner: u64) -> bool
+requires did < 512 terminates? {
+    let d: |arena|::Decl = program.decls[did];
+    let out: u64 = proofs.count;
+    let first: u64 = proofs.parameter_count;
+    let name: u32 = retain(proofs, source, d.name_start, d.name_len);
+    let ty: u32 = retain(proofs, source, d.ret_type_start, d.ret_type_len);
+    let body: u32 = retain(proofs, source, d.body_start, d.body_len);
+    let axiom: bool = (program.decl_proof_flags[did] & |arena|::FLAG_IS_AXIOM) != 0;
+    transition out < 64 && name < INVALID && ty < INVALID && body < INVALID
+        && d.name_len <= 262144 && d.ret_type_len <= 262144 && d.body_len <= 262144
+        && d.first_param <= 1024 && d.param_count <= 1024 - d.first_param
+        && retain_parameters(proofs, source, program, d.first_param, d.first_param + d.param_count) {
+        true -> {
+            mutable decl: |kernel|::MathDeclDesc = match axiom {
+                true -> |kernel|::math_decl_axiom(name, d.name_len as u32, ty, d.ret_type_len as u32),
+                false -> |kernel|::math_decl_theorem(name, d.name_len as u32, ty, d.ret_type_len as u32, body, d.body_len as u32)
+            };
+            decl.authored = true;
+            decl.exported = (d.flags & |arena|::FLAG_PUBLIC) != 0;
+            decl.file_id = match owner > 0 { true -> owner, false -> d.file_id };
+            decl.first_parameter = first;
+            decl.parameter_count = d.param_count;
+            proofs.declarations[out] = decl;
+            proofs.count = out + 1;
+            true
+        }, false -> false
+    }
+}
+
+machine retain_quotients(proofs: @mutable DeclarationProofs, source: @[u8], program: @|arena|::ProgramArena, i: u64) -> bool terminates? {
+    let out: u64 = proofs.count;
+    transition {
+        i > program.quotients.count -> true,
+        i < 16 && out < 64 -> {
+            let did: u64 = program.quotients.decl_id[i] as u64;
+            match did > 0 && did < 512 {
+                true -> append(proofs, source, program, i, out, did),
+                false -> false
+            }
+        }, _ -> false
+    }
+    machine append(proofs: @mutable DeclarationProofs, source: @[u8], program: @|arena|::ProgramArena,
+        i: u64, out: u64, did: u64) -> bool
+    requires i < 16, out < 64, did < 512 terminates? {
+        let d: |arena|::Decl = program.decls[did];
+        let name: u32 = retain(proofs, source, d.name_start, d.name_len);
+        transition name < INVALID && d.name_len <= 262144 {
+            true -> {
+                let decl: |kernel|::MathDeclDesc = |kernel|::math_decl_quotient(name, d.name_len as u32, program.quotients.flags[i], 0, 0);
+                proofs.declarations[out] = decl;
+                proofs.count = out + 1;
+                retain_quotients(proofs, source, program, i + 1)
+            },
+            false -> false
+        }
+    }
+}
+
+// File identities refer to the index the caller is admitting. Zero means
+// that the ordinary loader has no source file for this import.
+public data ResolvedImports {
+    files: [u64; 128];
+    public_only: [bool; 128];
+}
+
+public machine resolve_indexed_imports(source: @[u8], program: @|arena|::ProgramArena, targets: @mutable ResolvedImports) terminates? {
+    walk(source, program, targets, 1)
+    machine walk(source: @[u8], program: @|arena|::ProgramArena, targets: @mutable ResolvedImports, i: u64) terminates? {
+        transition i <= program.import_count && i < 128 {
+            true -> {
+                let owner: u64 = program.imports[i].file_id;
+                let file: u64 = |arena|::resolve_file_alias(source, program, owner, program.mods.imp_eff_alias_start[i], program.mods.imp_eff_alias_len[i]);
+                targets.files[i] = file;
+                targets.public_only[i] = owner < 64 && file < 64 && program.mods.file_pkg_id[owner] != program.mods.file_pkg_id[file];
+                walk(source, program, targets, i + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine remember_alias(proofs: @mutable DeclarationProofs, name: @[u8], file: u64, target_file: u64, public_only: bool, i: u64) -> bool terminates? {
+    transition {
+        i < proofs.alias_count && i < 128 -> {
+            let row: |kernel|::MathImport = proofs.aliases[i];
+            let start: u64 = row.name_start as u64;
+            let size: u64 = row.name_len as u64;
+            let found: bool = row.file_id == file && start <= 262144 && size <= 262144 - start
+                && bytes_equal(@proofs.source[start..start + size], name);
+            match found { true -> (row.target_file == target_file && row.public_only == public_only), false -> remember_alias(proofs, name, file, target_file, public_only, i + 1) }
+        },
+        i == proofs.alias_count && i < 128 && name.length <= 262144 -> {
+            let start: u32 = retain(proofs, name, 0, name.length);
+            match start < INVALID {
+                true -> {
+                    proofs.aliases[i] = |kernel|::MathImport { file_id: file, name_start: start, name_len: name.length as u32, target_file: target_file, public_only: public_only };
+                    proofs.alias_count = i + 1;
+                    true
+                }, false -> false
+            }
+        }, _ -> false
+    }
+}
+
+machine retain_imports(proofs: @mutable DeclarationProofs, source: @[u8], program: @|arena|::ProgramArena, targets: @ResolvedImports, owner: u64, i: u64) -> bool terminates? {
+    transition {
+        i > program.import_count -> true,
+        i < 128 -> {
+            let rs: u64 = program.mods.imp_root_start[i];
+            let rel: u64 = program.mods.imp_rel_start[i];
+            let len: u64 = program.mods.imp_rel_len[i];
+            let foundation: bool = program.mods.imp_root_len[i] == 5 && rs <= source.length && 5 <= source.length - rs
+                && bytes_equal(@source[rs..rs + 5], "omega") && rel <= source.length && len <= source.length - rel
+                && bytes_equal(@source[rel..rel + len], "language/core/foundation.omg");
+            let start: u64 = program.mods.imp_eff_alias_start[i];
+            let size: u64 = program.mods.imp_eff_alias_len[i];
+            let file: u64 = match owner > 0 { true -> owner, false -> program.imports[i].file_id };
+            let linked: u64 = targets.files[i];
+            let target_file: u64 = match foundation { true -> |kernel|::FOUNDATION_FILE, false -> linked };
+            let public_only: bool = !foundation && targets.public_only[i];
+            let required: bool = foundation || (linked > 0 && owns_definition(proofs, file, 0));
+            let ok: bool = !required || (size > 0 && start <= source.length && size <= source.length - start
+                && remember_alias(proofs, @source[start..start + size], file, target_file, public_only, 0));
+            match ok { true -> retain_imports(proofs, source, program, targets, owner, i + 1), false -> false }
+        }, _ -> false
+    }
+}
+
+machine owns_definition(proofs: @DeclarationProofs, file: u64, i: u64) -> bool terminates? {
+    transition i < proofs.count && i < 64 {
+        true -> match proofs.declarations[i].authored && proofs.declarations[i].file_id == file {
+            true -> true, false -> owns_definition(proofs, file, i + 1)
+        },
+        false -> false
+    }
+}
+
+// Streaming batches have one project file identity. A contiguous index already
+// carries the original file identity for each individual declaration and import.
+public machine collect(proofs: @mutable DeclarationProofs, source: @[u8], program: @|arena|::ProgramArena, file: u64, targets: @ResolvedImports) -> bool terminates? {
+    declarations(proofs, source, program, file, 1) && retain_imports(proofs, source, program, targets, file, 1)
+        && retain_quotients(proofs, source, program, 1)
+    machine declarations(proofs: @mutable DeclarationProofs, source: @[u8], program: @|arena|::ProgramArena, file: u64, did: u64) -> bool terminates? {
+        transition {
+            did > program.decl_count -> true,
+            did < 512 -> match program.decls[did].kind != |arena|::DECL_MATH_DEF || retain_definition(proofs, source, program, did, file) {
+                true -> declarations(proofs, source, program, file, did + 1), false -> false
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine verify(proofs: @DeclarationProofs) -> bool terminates? {
+    let end: u64 = proofs.length;
+    let count: u64 = proofs.count;
+    let aliases: u64 = proofs.alias_count;
+    let parameters: u64 = proofs.parameter_count;
+    count == 0 || (end <= 262144 && count <= 64 && aliases <= 128 && parameters <= 1024
+        && |kernel|::verify_program_math_decls(@proofs.source[0..end], @proofs.declarations[0..count],
+            @proofs.aliases[0..aliases], @proofs.parameters[0..parameters]) == |levels|::ERR_OK)
+}

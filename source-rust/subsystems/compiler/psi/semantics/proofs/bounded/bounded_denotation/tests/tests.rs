@@ -306,10 +306,11 @@ fn address_order_substitution_restates_the_bound_on_its_numeric_embedding() {
 }
 
 #[test]
-fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only_premise() {
+fn exact_source_order_projection_uses_checked_correspondence() {
     let small = u8_ty();
     let context = ctx_int(&[1, 2], small);
     let x = || Box::new(val(2, small));
+    let one = || Box::new(u(small, 1));
     let two = || Box::new(u(small, 2));
     for expression in [
         ScalarTerm::IntegerWiden {
@@ -327,7 +328,27 @@ fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only
             left: x(),
             right: two(),
         },
+        ScalarTerm::WrappingIntegerDivide {
+            scalar_type: small,
+            left: x(),
+            right: two(),
+        },
+        ScalarTerm::SaturatingIntegerDivide {
+            scalar_type: small,
+            left: x(),
+            right: two(),
+        },
         ScalarTerm::ExactIntegerRemainder {
+            scalar_type: small,
+            left: x(),
+            right: two(),
+        },
+        ScalarTerm::WrappingIntegerRemainder {
+            scalar_type: small,
+            left: x(),
+            right: two(),
+        },
+        ScalarTerm::SaturatingIntegerRemainder {
             scalar_type: small,
             left: x(),
             right: two(),
@@ -337,6 +358,21 @@ fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only
             count_type: small,
             value: x(),
             count: two(),
+        },
+        ScalarTerm::ExactIntegerShiftLeft {
+            value_type: small,
+            count_type: small,
+            value: one(),
+            count: x(),
+        },
+        ScalarTerm::IntegerWiden {
+            source_type: small,
+            target_type: u16_ty(),
+            operand: Box::new(ScalarTerm::ExactIntegerDivide {
+                scalar_type: small,
+                left: x(),
+                right: two(),
+            }),
         },
     ] {
         let carrier = expression.scalar_type().as_integer().unwrap();
@@ -358,14 +394,7 @@ fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only
             },
         );
         let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
-        let Term::Apply { function, argument } = checked.arena.get(checked.certificate.term) else {
-            panic!("expected the exact-source projection");
-        };
-        assert_order_theorem_application(&checked, argument);
-        let Term::Constant { declaration, .. } = checked.arena.get(function) else {
-            panic!("the projection takes only the proved mathematical order");
-        };
-        assert!(checked.certificate.signature[declaration as usize].is_assumption());
+        assert_order_theorem_application(&checked, checked.certificate.term);
         let wrong = le(u(carrier, 1), expression);
         expect_err(
             &context,
@@ -375,6 +404,34 @@ fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only
             &node(wrong.clone(), proof.rule),
         );
     }
+
+    // Negative controls: signed wrapping division and mismatched operands must be refused.
+    let signed = i8_ty();
+    let signed_ctx = ctx_int(&[1, 2], signed);
+    let signed_wrap_div = ScalarTerm::WrappingIntegerDivide {
+        scalar_type: signed,
+        left: Box::new(val(2, signed)),
+        right: Box::new(s(signed, 2)),
+    };
+    let signed_goal = le(s(signed, 0), signed_wrap_div);
+    let signed_math_quot =
+        IntegerMathTerm::Quotient(Box::new(mvar(2, signed)), Box::new(mlit_u(2)));
+    let signed_order = mle(mvar(1, signed), signed_math_quot);
+    let signed_eq = meq(mlit_u(0), mvar(1, signed));
+    expect_err(
+        &signed_ctx,
+        &signed_goal,
+        &[signed_order.clone(), signed_eq.clone()],
+        &[],
+        &node(
+            signed_goal.clone(),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(assume(0, signed_order)),
+                equality: Box::new(assume(1, signed_eq)),
+                endpoint: 0,
+            },
+        ),
+    );
 }
 
 #[test]
@@ -818,6 +875,20 @@ fn boolean_case_exhaustion_uses_only_the_scrutinee() {
             &node(wrong.clone(), ProofRule::StructuralCaseExhaustion),
         );
     }
+}
+
+#[test]
+fn boolean_cases_cover_a_computed_integer_comparison() {
+    let ty = u8_ty();
+    let ctx = ctx_int(&[0, 1], ty);
+    let comparison = ScalarTerm::integer_less_than(ty, val(0, ty), val(1, ty)).unwrap();
+    let cases = Proposition::Disjunction(
+        [false, true]
+            .map(|literal| eq(comparison.clone(), ScalarTerm::Boolean(literal)))
+            .into(),
+    );
+    let proof = node(cases.clone(), ProofRule::StructuralCaseExhaustion);
+    verify_and_forge(&ctx, &cases, &[], &[], &proof);
 }
 
 #[test]
@@ -3093,5 +3164,186 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
     assert_eq!(
         certificate_assumption_closure(&d_sub.arena, &d_sub.certificate).len(),
         3
+    );
+}
+
+#[test]
+fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
+    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let v = |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(u32_ty));
+    let (s, l, m1, m2, b1, b2) = (v(1), v(2), v(3), v(4), v(5), v(6));
+    let ctx = PropositionContext::from_value_types(
+        (1..=6).map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(u32_ty))),
+    )
+    .unwrap();
+    let sat_sub = |left: &ScalarTerm, right: &ScalarTerm| ScalarTerm::SaturatingIntegerSubtract {
+        scalar_type: u32_ty,
+        left: Box::new(left.clone()),
+        right: Box::new(right.clone()),
+    };
+    let exact_sub = |left: &ScalarTerm, right: &ScalarTerm| ScalarTerm::ExactIntegerSubtract {
+        scalar_type: u32_ty,
+        left: Box::new(left.clone()),
+        right: Box::new(right.clone()),
+    };
+    let sat_after = eq(s.clone(), sat_sub(&m1, &b1));
+    let sat_before = eq(l.clone(), sat_sub(&m2, &b2));
+    let exact_after = eq(s.clone(), exact_sub(&m1, &b1));
+    let exact_before = eq(l.clone(), exact_sub(&m2, &b2));
+
+    // 1. (sat, sat) non-strict: m1 <= m2 && b2 <= b1 |- s <= l
+    let ord_le =
+        Proposition::Conjunction(vec![le(m1.clone(), m2.clone()), le(b2.clone(), b1.clone())]);
+    let d_sat_le = verify_and_forge(
+        &ctx,
+        &le(s.clone(), l.clone()),
+        &[sat_after.clone(), sat_before.clone(), ord_le.clone()],
+        &[],
+        &node(
+            le(s.clone(), l.clone()),
+            ProofRule::IntegerSubtractAntitone {
+                smaller: Box::new(assume(0, sat_after.clone())),
+                larger: Box::new(assume(1, sat_before.clone())),
+                order: Box::new(assume(2, ord_le.clone())),
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&d_sat_le.arena, &d_sat_le.certificate).len(),
+        6,
+        "sat/sat <= must depend only on the 6 integer variables"
+    );
+
+    // 2. (sat, sat) strict via strict minuend: m1 < m2 && b2 <= b1 && b2 < m2 |- s < l
+    let ord_lt_m = Proposition::Conjunction(vec![
+        lt(m1.clone(), m2.clone()),
+        le(b2.clone(), b1.clone()),
+        lt(b2.clone(), m2.clone()),
+    ]);
+    let d_sat_lt_m = verify_and_forge(
+        &ctx,
+        &lt(s.clone(), l.clone()),
+        &[sat_after.clone(), sat_before.clone(), ord_lt_m.clone()],
+        &[],
+        &node(
+            lt(s.clone(), l.clone()),
+            ProofRule::IntegerSubtractAntitone {
+                smaller: Box::new(assume(0, sat_after.clone())),
+                larger: Box::new(assume(1, sat_before.clone())),
+                order: Box::new(assume(2, ord_lt_m)),
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&d_sat_lt_m.arena, &d_sat_lt_m.certificate).len(),
+        6
+    );
+
+    // 3. (sat, sat) strict via strict subtrahend: m1 <= m2 && b2 < b1 && b2 < m2 |- s < l
+    let ord_lt_b = Proposition::Conjunction(vec![
+        le(m1.clone(), m2.clone()),
+        lt(b2.clone(), b1.clone()),
+        lt(b2.clone(), m2.clone()),
+    ]);
+    let d_sat_lt_b = verify_and_forge(
+        &ctx,
+        &lt(s.clone(), l.clone()),
+        &[sat_after.clone(), sat_before.clone(), ord_lt_b.clone()],
+        &[],
+        &node(
+            lt(s.clone(), l.clone()),
+            ProofRule::IntegerSubtractAntitone {
+                smaller: Box::new(assume(0, sat_after.clone())),
+                larger: Box::new(assume(1, sat_before.clone())),
+                order: Box::new(assume(2, ord_lt_b)),
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&d_sat_lt_b.arena, &d_sat_lt_b.certificate).len(),
+        6
+    );
+
+    // 4. (sat, exact) and (exact, sat) non-strict.
+    verify_and_forge(
+        &ctx,
+        &le(s.clone(), l.clone()),
+        &[sat_after.clone(), exact_before.clone(), ord_le.clone()],
+        &[],
+        &node(
+            le(s.clone(), l.clone()),
+            ProofRule::IntegerSubtractAntitone {
+                smaller: Box::new(assume(0, sat_after.clone())),
+                larger: Box::new(assume(1, exact_before)),
+                order: Box::new(assume(2, ord_le.clone())),
+            },
+        ),
+    );
+    verify_and_forge(
+        &ctx,
+        &le(s.clone(), l.clone()),
+        &[exact_after.clone(), sat_before.clone(), ord_le.clone()],
+        &[],
+        &node(
+            le(s.clone(), l.clone()),
+            ProofRule::IntegerSubtractAntitone {
+                smaller: Box::new(assume(0, exact_after)),
+                larger: Box::new(assume(1, sat_before.clone())),
+                order: Box::new(assume(2, ord_le.clone())),
+            },
+        ),
+    );
+
+    // 5. (sat, reflexive): s = m1 -_sat b1, m2 = m2, m1 <= m2 && 0 <= b1 |- s <= m2
+    let zero_u32 = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(0)).unwrap();
+    let refl_m2 = eq(m2.clone(), m2.clone());
+    let ord_refl =
+        Proposition::Conjunction(vec![le(m1.clone(), m2.clone()), le(zero_u32, b1.clone())]);
+    verify_and_forge(
+        &ctx,
+        &le(s.clone(), m2.clone()),
+        &[sat_after.clone(), refl_m2.clone(), ord_refl.clone()],
+        &[],
+        &node(
+            le(s.clone(), m2.clone()),
+            ProofRule::IntegerSubtractAntitone {
+                smaller: Box::new(assume(0, sat_after.clone())),
+                larger: Box::new(assume(1, refl_m2)),
+                order: Box::new(assume(2, ord_refl)),
+            },
+        ),
+    );
+
+    // 6. Negative twin: strict `<` without `b2 < m2` (zero plateau) is rejected.
+    let ord_no_pos = Proposition::Conjunction(vec![lt(m1, m2), le(b2, b1)]);
+    expect_err(
+        &ctx,
+        &lt(s.clone(), l.clone()),
+        &[sat_after.clone(), sat_before.clone(), ord_no_pos.clone()],
+        &[],
+        &node(
+            lt(s.clone(), l.clone()),
+            ProofRule::IntegerSubtractAntitone {
+                smaller: Box::new(assume(0, sat_after.clone())),
+                larger: Box::new(assume(1, sat_before.clone())),
+                order: Box::new(assume(2, ord_no_pos)),
+            },
+        ),
+    );
+
+    // 7. Negative twin: reversed conclusion `l <= s` is rejected.
+    expect_err(
+        &ctx,
+        &le(l.clone(), s.clone()),
+        &[sat_after.clone(), sat_before.clone(), ord_le.clone()],
+        &[],
+        &node(
+            le(l, s),
+            ProofRule::IntegerSubtractAntitone {
+                smaller: Box::new(assume(0, sat_after)),
+                larger: Box::new(assume(1, sat_before)),
+                order: Box::new(assume(2, ord_le)),
+            },
+        ),
     );
 }

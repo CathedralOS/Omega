@@ -470,7 +470,32 @@ impl PolicySource<'_> {
         scope: ContractScope<'_>,
         depth: usize,
     ) -> Result<PackageReviewContractExpression, Vec<Diagnostic>> {
-        self.scoped_expression_in(expression, scope, &[], depth)
+        self.scoped_expression_in(
+            expression,
+            scope,
+            review_evidence::record::PackageReviewSemanticDependencyExposure::PublicInterface,
+            &[],
+            depth,
+        )
+    }
+
+    /// Encodes a target-dependent constant's initializer expression. The
+    /// constant's declared type is checked separately as public interface;
+    /// types named only inside its initializer (such as `size_of::<Main>()`)
+    /// are private implementation dependencies of the constant's value.
+    pub(in crate::planning::package_review) fn scoped_const_initializer(
+        &self,
+        expression: ExpressionHandle,
+        scope: ContractScope<'_>,
+        depth: usize,
+    ) -> Result<PackageReviewContractExpression, Vec<Diagnostic>> {
+        self.scoped_expression_in(
+            expression,
+            scope,
+            review_evidence::record::PackageReviewSemanticDependencyExposure::PrivateImplementation,
+            &[],
+            depth,
+        )
     }
 
     fn match_pattern_head(
@@ -509,6 +534,7 @@ impl PolicySource<'_> {
         &self,
         expression: ExpressionHandle,
         scope: ContractScope<'_>,
+        exposure: review_evidence::record::PackageReviewSemanticDependencyExposure,
         match_subjects: &[arena::Handle<CompletedValueCapture>],
         depth: usize,
     ) -> Result<PackageReviewContractExpression, Vec<Diagnostic>> {
@@ -565,7 +591,13 @@ impl PolicySource<'_> {
                     .expression_handles(*values)
                     .iter()
                     .map(|value| {
-                        self.scoped_expression_in(*value, scope, match_subjects, depth + 1)
+                        self.scoped_expression_in(
+                            *value,
+                            scope,
+                            exposure,
+                            match_subjects,
+                            depth + 1,
+                        )
                     })
                     .collect::<Result<_, _>>()?,
             ),
@@ -574,8 +606,14 @@ impl PolicySource<'_> {
                     value
                         .is_valid()
                         .then(|| {
-                            self.scoped_expression_in(value, scope, match_subjects, depth + 1)
-                                .map(Box::new)
+                            self.scoped_expression_in(
+                                value,
+                                scope,
+                                exposure,
+                                match_subjects,
+                                depth + 1,
+                            )
+                            .map(Box::new)
                         })
                         .transpose()
                 };
@@ -590,6 +628,7 @@ impl PolicySource<'_> {
                 target: Box::new(self.scoped_expression_in(
                     borrow.target,
                     scope,
+                    exposure,
                     match_subjects,
                     depth + 1,
                 )?),
@@ -625,10 +664,11 @@ impl PolicySource<'_> {
                     value: Box::new(self.scoped_expression_in(
                         cast.value,
                         scope,
+                        exposure,
                         match_subjects,
                         depth + 1,
                     )?),
-                    target: self.declared_type(scope.owner, target)?,
+                    target: self.declared_type_with_exposure(scope.owner, target, exposure)?,
                     arithmetic_domain: review_arithmetic_domain(cast.domain),
                     semantic_domain,
                     semantic_domain_arguments: self
@@ -636,7 +676,7 @@ impl PolicySource<'_> {
                         .type_reference_table
                         .type_reference_handles(cast.semantic_domain_arguments)
                         .iter()
-                        .map(|r| self.declared_type(scope.owner, *r))
+                        .map(|r| self.declared_type_with_exposure(scope.owner, *r, exposure))
                         .collect::<Result<_, _>>()?,
                     form,
                 }
@@ -701,12 +741,14 @@ impl PolicySource<'_> {
                     collection: Box::new(self.scoped_expression_in(
                         indexed.collection,
                         scope,
+                        exposure,
                         match_subjects,
                         depth + 1,
                     )?),
                     index: Box::new(self.scoped_expression_in(
                         indexed.index,
                         scope,
+                        exposure,
                         match_subjects,
                         depth + 1,
                     )?),
@@ -724,6 +766,7 @@ impl PolicySource<'_> {
                     operand: Box::new(self.scoped_expression_in(
                         unary.operand,
                         scope,
+                        exposure,
                         match_subjects,
                         depth + 1,
                     )?),
@@ -745,6 +788,7 @@ impl PolicySource<'_> {
                     subject: Box::new(self.scoped_expression_in(
                         binary.left,
                         scope,
+                        exposure,
                         match_subjects,
                         depth + 1,
                     )?),
@@ -767,7 +811,13 @@ impl PolicySource<'_> {
                     .expression_handles(call.arguments)
                     .iter()
                     .map(|&argument| {
-                        self.scoped_expression_in(argument, scope, match_subjects, depth + 1)
+                        self.scoped_expression_in(
+                            argument,
+                            scope,
+                            exposure,
+                            match_subjects,
+                            depth + 1,
+                        )
                     })
                     .collect::<Result<_, _>>()?;
                 Expression::CallbackResultRelation {
@@ -801,7 +851,11 @@ impl PolicySource<'_> {
                         DataLayoutQueryKind::Size => PackageReviewLayoutQueryKind::Size,
                         DataLayoutQueryKind::Alignment => PackageReviewLayoutQueryKind::Alignment,
                     },
-                    operand: self.declared_type(scope.owner, operand.type_reference)?,
+                    operand: self.declared_type_with_exposure(
+                        scope.owner,
+                        operand.type_reference,
+                        exposure,
+                    )?,
                 }
             }
             ExpressionNode::Call(call) => {
@@ -912,7 +966,11 @@ impl PolicySource<'_> {
                     }
                     static_arguments.push(
                         review_evidence::record::PackageReviewContractStaticArgument::Type(
-                            self.declared_type(scope.owner, argument.type_reference)?,
+                            self.declared_type_with_exposure(
+                                scope.owner,
+                                argument.type_reference,
+                                exposure,
+                            )?,
                         ),
                     );
                     PackageReviewContractCallTarget::ProofView {
@@ -970,7 +1028,11 @@ impl PolicySource<'_> {
                         for &reference in types {
                             static_arguments.push(
                                 review_evidence::record::PackageReviewContractStaticArgument::Type(
-                                    self.declared_type(scope.owner, reference)?,
+                                    self.declared_type_with_exposure(
+                                        scope.owner,
+                                        reference,
+                                        exposure,
+                                    )?,
                                 ),
                             );
                         }
@@ -1026,8 +1088,14 @@ impl PolicySource<'_> {
                     .receiver
                     .is_valid()
                     .then(|| {
-                        self.scoped_expression_in(call.receiver, scope, match_subjects, depth + 1)
-                            .map(Box::new)
+                        self.scoped_expression_in(
+                            call.receiver,
+                            scope,
+                            exposure,
+                            match_subjects,
+                            depth + 1,
+                        )
+                        .map(Box::new)
                     })
                     .transpose()?;
                 let formals = operator_machine
@@ -1051,7 +1119,7 @@ impl PolicySource<'_> {
                                 literal,
                             );
                         }
-                        self.scoped_expression_in(*a, scope, match_subjects, depth + 1)
+                        self.scoped_expression_in(*a, scope, exposure, match_subjects, depth + 1)
                     })
                     .collect::<Result<_, _>>()?;
                 Expression::Call {
@@ -1066,6 +1134,7 @@ impl PolicySource<'_> {
                 let receiver = Box::new(self.scoped_expression_in(
                     member.receiver,
                     scope,
+                    exposure,
                     match_subjects,
                     depth + 1,
                 )?);
@@ -1105,12 +1174,14 @@ impl PolicySource<'_> {
                 let left = Box::new(self.scoped_expression_in(
                     binary.left,
                     scope,
+                    exposure,
                     match_subjects,
                     depth + 1,
                 )?);
                 let right = Box::new(self.scoped_expression_in(
                     binary.right,
                     scope,
+                    exposure,
                     match_subjects,
                     depth + 1,
                 )?);
@@ -1169,6 +1240,7 @@ impl PolicySource<'_> {
                     subjects.push(self.scoped_expression_in(
                         completed.subject,
                         scope,
+                        exposure,
                         match_subjects,
                         depth + 1,
                     )?);
@@ -1198,6 +1270,7 @@ impl PolicySource<'_> {
                                             self.scoped_expression_in(
                                                 *value,
                                                 scope,
+                                                exposure,
                                                 &nested,
                                                 depth + 1,
                                             )?,
@@ -1217,9 +1290,10 @@ impl PolicySource<'_> {
                                             .application_type
                                             .is_valid()
                                             .then(|| {
-                                                self.declared_type(
+                                                self.declared_type_with_exposure(
                                                     scope.owner,
                                                     pattern.application_type,
+                                                    exposure,
                                                 )
                                             })
                                             .transpose()?;
@@ -1241,6 +1315,7 @@ impl PolicySource<'_> {
                                                             self.scoped_expression_in(
                                                                 *value,
                                                                 scope,
+                                                                exposure,
                                                                 &nested,
                                                                 depth + 1,
                                                             )?,
@@ -1265,6 +1340,7 @@ impl PolicySource<'_> {
                                                 self.scoped_expression_in(
                                                     pattern.guard,
                                                     scope,
+                                                    exposure,
                                                     &nested,
                                                     depth + 1,
                                                 )
@@ -1286,11 +1362,22 @@ impl PolicySource<'_> {
                             .guard
                             .is_valid()
                             .then(|| {
-                                self.scoped_expression_in(arm.guard, scope, &nested, depth + 1)
+                                self.scoped_expression_in(
+                                    arm.guard,
+                                    scope,
+                                    exposure,
+                                    &nested,
+                                    depth + 1,
+                                )
                             })
                             .transpose()?;
-                        let value =
-                            self.scoped_expression_in(arm.value, scope, &nested, depth + 1)?;
+                        let value = self.scoped_expression_in(
+                            arm.value,
+                            scope,
+                            exposure,
+                            &nested,
+                            depth + 1,
+                        )?;
                         Ok(PackageReviewMatchArm {
                             patterns,
                             guard,

@@ -413,6 +413,10 @@ fn encoded_effects(
         | Semantic::SegmentSelectorRead
         | Semantic::GlobalDescriptorTableLoad
         | Semantic::GlobalDescriptorTableStore
+        | Semantic::FxStateSave
+        | Semantic::FxStateRestore
+        | Semantic::PrivilegeInterruptReturn
+        | Semantic::PrivilegeSystemReturn
         | Semantic::SystemRegisterRead
         | Semantic::SystemRegisterWrite => {
             let operation = crate::form_effects::register_access::operation(semantic)
@@ -680,6 +684,10 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::ControlRegisterRead
         | Semantic::GlobalDescriptorTableLoad
         | Semantic::GlobalDescriptorTableStore
+        | Semantic::FxStateSave
+        | Semantic::FxStateRestore
+        | Semantic::PrivilegeInterruptReturn
+        | Semantic::PrivilegeSystemReturn
         | Semantic::ControlRegisterWrite => crate::encoder_resolved(1, Some(40)),
         Semantic::TaskRegisterActivate => crate::encoder_resolved(1, Some(512)),
         Semantic::TaskRegisterRead => crate::encoder_resolved(1, Some(8)),

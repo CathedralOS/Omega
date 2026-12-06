@@ -1,0 +1,588 @@
+use super::*;
+use crate::publication::identity as foreign;
+
+impl<'t> Program<'t> {
+    /// The member's body contract is an independent obligation of the
+    /// refinement witness. Its identity is excluded from named-call lookup,
+    /// so a recursive call cannot discover an unadvertised direct entry.
+    pub fn implementation(
+        &mut self,
+        symbol: SymbolHandle,
+        declaring_trait: SymbolHandle,
+        requirement: SymbolHandle,
+    ) -> Checked<MachineId> {
+        self.requirement_body(
+            symbol,
+            declaring_trait,
+            requirement,
+            Reading::Implementation,
+        )
+    }
+
+    /// Root the machine identified by an exact supply. An owning boundary
+    /// conformer exposes its required entry. A row selecting a plain machine
+    /// uses its own entry and owes a separate refinement witness.
+    pub fn provider(
+        &mut self,
+        symbol: SymbolHandle,
+        declaring_trait: SymbolHandle,
+        requirement: SymbolHandle,
+    ) -> Checked<MachineId> {
+        self.requirement_body(symbol, declaring_trait, requirement, Reading::Provider)
+    }
+
+    pub(super) fn requirement_body(
+        &mut self,
+        symbol: SymbolHandle,
+        declaring_trait: SymbolHandle,
+        requirement: SymbolHandle,
+        reading: Reading,
+    ) -> Checked<MachineId> {
+        let id = self.next_identity()?;
+        if self.type_purpose == crate::read::storage_metadata::TypePurpose::StorageDescription {
+            return Err(foreign(id, "machine admission after storage metadata"));
+        }
+        let (machine, _) = self.declaration(id, symbol)?;
+        let bound = self
+            .conformer_requirement(id, machine)?
+            .map(|(owner, required)| (owner, required.symbol));
+        if let Some((owner, required)) = bound
+            && (owner != declaring_trait || !self.applies_requirement(required, requirement))
+        {
+            return Err(foreign(
+                id,
+                "conformance witness cannot rebind a declared requirement",
+            ));
+        }
+        if bound.is_some() {
+            if matches!(reading, Reading::Provider)
+                && symbol.is_valid()
+                && let Some(&known) = self
+                    .machines_by_symbol
+                    .get(&(symbol.arena_index() as usize))
+                    .and_then(|candidates| {
+                        candidates.iter().find(|&&known| {
+                            Some(known) != self.implementation_body
+                                && self.symbols.get(known) == Some(&symbol)
+                                && self.row_is_read(known)
+                        })
+                    })
+            {
+                return Ok(known);
+            }
+            let own_witness = matches!(reading, Reading::Implementation);
+            let id = self.read_machine(id, symbol, reading)?;
+            if own_witness {
+                self.implementation_body = Some(id);
+            }
+            Ok(id)
+        } else if self.rigid && matches!(reading, Reading::Implementation) {
+            let id = self.read_machine(id, symbol, reading)?;
+            self.implementation_body = Some(id);
+            Ok(id)
+        } else {
+            self.machine(symbol)
+        }
+    }
+
+    /// Reads the signature of `symbol` as a new machine and records it,
+    /// returning its identity; `diagnostic` locates a refusal made before
+    /// the identity is reserved. The scope of whichever machine was being
+    /// read is put back afterwards: a callee is discovered in the middle of
+    /// its caller's body.
+    pub(super) fn read_machine(
+        &mut self,
+        diagnostic: MachineId,
+        symbol: SymbolHandle,
+        reading: Reading,
+    ) -> Checked<MachineId> {
+        if self.type_purpose == crate::read::storage_metadata::TypePurpose::StorageDescription {
+            return Err(foreign(
+                diagnostic,
+                "machine admission after storage metadata",
+            ));
+        }
+        if self.unapplied_type_map_body(symbol)
+            && !matches!(reading, Reading::GenericEntry)
+            && !(self.rigid && matches!(&reading, Reading::Applied(_)))
+            && !(self.rigid && matches!(reading, Reading::Implementation))
+        {
+            return Err(refuse_at(
+                diagnostic,
+                Unserved::Machine("generic map body needs its complete selected application"),
+            ));
+        }
+        let id = self.read_row(symbol, |program, id| {
+            program.machine_row(id, symbol, &reading)
+        })?;
+        if matches!(reading, Reading::GenericEntry | Reading::Alternative(_)) {
+            let (machine, _) = self.declaration(id, symbol)?;
+            let parameters = self.typed.machine_type_parameters(machine);
+            if !parameters.is_empty()
+                && parameters.iter().all(|parameter| {
+                    matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Type
+                            | crate::source_state::data::TypeParameterKind::Const { .. }
+                            | crate::source_state::data::TypeParameterKind::Value { .. }
+                    )
+                })
+            {
+                // The signature scope holds every type slot in declaration order,
+                // including the map arguments inherited by a private helper.
+                let arguments =
+                    terminal_check_tables::row(&self.machine_rows, id, id, Construct::Machine)?
+                        .context
+                        .scope
+                        .iter()
+                        .map(|(_, value)| *value)
+                        .collect();
+                self.register_application(id, arguments, None);
+            }
+        }
+        self.closed_argument_requirements(id, symbol)?;
+        Ok(id)
+    }
+
+    /// Reading a contract can discover another application before the caller
+    /// finishes. Lookups by machine ID require the order of allocation.
+    pub(super) fn register_application(
+        &mut self,
+        machine: MachineId,
+        arguments: Vec<ValueType>,
+        caller: Option<MachineId>,
+    ) {
+        let position = self
+            .applied
+            .partition_point(|(known, _, _)| *known < machine);
+        self.applied.insert(position, (machine, arguments, caller));
+    }
+
+    /// The rows of machine `id`, `symbol` read as `reading`.
+    pub(super) fn machine_row(
+        &mut self,
+        id: MachineId,
+        symbol: SymbolHandle,
+        reading: &Reading,
+    ) -> Checked<MachineRow> {
+        let outer = std::mem::take(&mut self.scope);
+        if self.rigid && matches!(reading, Reading::Applied(_)) {
+            self.scope.extend(
+                outer
+                    .iter()
+                    .copied()
+                    .filter(|(_, value)| matches!(value, ValueType::Rigid(_))),
+            );
+        }
+        let outer_source = self.source_scope.clone();
+        if matches!(
+            reading,
+            Reading::Closed | Reading::Implementation | Reading::Provider
+        ) {
+            self.source_scope = Default::default();
+        }
+        if let Reading::Alternative(_) = reading
+            && let Some(alternative) = &self.alternative
+        {
+            let (machine, _) = self.declaration(id, symbol)?;
+            let bindings = self
+                .typed
+                .machine_type_parameters(machine)
+                .iter()
+                .zip(&alternative.arguments)
+                .filter_map(|(parameter, argument)| match argument {
+                    crate::read::AlternativeArgument::Written(reference)
+                        if crate::source_state::domain::index_argument_is_closed(
+                            self.typed, *reference,
+                        ) =>
+                    {
+                        Some((parameter.symbol, *reference))
+                    }
+                    _ => None,
+                })
+                .collect();
+            self.source_scope = self.extended_source_scope(bindings);
+        }
+        let outer_widths = std::mem::take(&mut self.const_scope);
+        let outer_open_widths = std::mem::take(&mut self.open_widths);
+        let outer_extents = std::mem::take(&mut self.open_extents);
+        let outer_rigid_carriers = std::mem::take(&mut self.rigid_carriers);
+        let outer_open_qualification = std::mem::take(&mut self.open_qualification_params);
+        if matches!(reading, Reading::Applied(_)) && !outer_open_qualification.is_empty() {
+            self.open_qualification_params
+                .clone_from(&outer_open_qualification);
+            let types = &self.typed.type_reference_table;
+            let mut changed = true;
+            while changed {
+                changed = false;
+                let mut current = Some(self.source_scope.as_ref());
+                while let Some(scope_frame) = current {
+                    for &(binder, mut reference) in &scope_frame.substitutions {
+                        if self.open_qualification_params.contains(&binder) {
+                            continue;
+                        }
+                        let target = loop {
+                            if !reference.is_valid() || !types.contains_type_reference(reference) {
+                                break None;
+                            }
+                            match types.type_reference(reference) {
+                                crate::source_state::types::TypeReferenceNode::Constrained {
+                                    base_type,
+                                    ..
+                                } => reference = *base_type,
+                                crate::source_state::types::TypeReferenceNode::Named {
+                                    symbol,
+                                    ..
+                                } => break Some(*symbol),
+                                _ => break None,
+                            }
+                        };
+                        if target.is_some_and(|sym| self.open_qualification_params.contains(&sym)) {
+                            self.open_qualification_params.push(binder);
+                            changed = true;
+                        }
+                    }
+                    current = scope_frame.parent.as_deref();
+                }
+            }
+        }
+        // An elided lifetime in the signature is a fresh parameter of this
+        // machine, which each call instantiates (`regions::Elision`). Reset
+        // any count left by an earlier reading of the same template symbol.
+        let previous_elisions = self
+            .elided_lifetimes
+            .get_mut(&(symbol.arena_index() as usize))
+            .map(|count| std::mem::replace(count, 0));
+        let elision = std::mem::replace(
+            &mut self.elision,
+            crate::read::regions::Elision::Inputs(symbol),
+        );
+        let owner = std::mem::replace(&mut self.lifetime_owner, symbol);
+        let read = self.signature(id, symbol, reading);
+        self.lifetime_owner = owner;
+        self.elision = elision;
+        if let Some(count) = self
+            .elided_lifetimes
+            .get_mut(&(symbol.arena_index() as usize))
+        {
+            *count = (*count).max(previous_elisions.unwrap_or(0));
+        }
+        let scope = std::mem::replace(&mut self.scope, outer);
+        let source_scope = std::mem::replace(&mut self.source_scope, outer_source);
+        let widths = std::mem::replace(&mut self.const_scope, outer_widths);
+        let open_widths = std::mem::replace(&mut self.open_widths, outer_open_widths);
+        let open_extents = std::mem::replace(&mut self.open_extents, outer_extents);
+        let rigid_carriers = std::mem::replace(&mut self.rigid_carriers, outer_rigid_carriers);
+        let open_qualification_params = std::mem::replace(
+            &mut self.open_qualification_params,
+            outer_open_qualification,
+        );
+        let (signature, context) = read.map_err(|refusal| {
+            let refusal = self.read_failure_at(refusal, symbol, "the signature");
+            if self.collected.is_some()
+                && !self
+                    .refused_signatures
+                    .iter()
+                    .any(|(declaration, _)| *declaration == symbol)
+            {
+                self.refused_signatures.push((symbol, refusal.clone()));
+            }
+            refusal
+        })?;
+        self.admitted_declarations.include(symbol);
+        if matches!(
+            reading,
+            Reading::GenericEntry | Reading::Alternative(_) | Reading::Applied(_)
+        ) || (self.rigid && matches!(reading, Reading::Implementation))
+        {
+            let (machine, _) = self.declaration(id, symbol)?;
+            // The signature already retained each logical parameter's contract
+            // and header position. Only unresolved source binders belong here.
+            let callable_parameters = self.typed.machine_callable_parameters(machine);
+            let binders = self
+                .generic_parameters(id, machine)?
+                .into_iter()
+                .chain(callable_parameters.iter())
+                .filter(|parameter| {
+                    !matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Proof { .. }
+                    )
+                })
+                .filter(|parameter| {
+                    // A closed type argument has no free binder in the checked machine.
+                    !(matches!(reading, Reading::Applied(_))
+                        && parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                        && source_scope
+                            .argument_for_parameter(parameter.symbol)
+                            .is_some_and(|actual| {
+                                actual
+                                    .scope
+                                    .argument_is_closed(self.typed, actual.reference)
+                            }))
+                })
+                .map(|parameter| parameter.symbol);
+            let mut known = self
+                .generic_binders
+                .iter()
+                .copied()
+                .map(|binder| (binder, ()))
+                .collect::<arena::HandleKeyMap<SymbolHandle, _>>();
+            for binder in binders {
+                if known.insert(binder, ()).is_none() {
+                    self.generic_binders.push(binder);
+                }
+            }
+        }
+        Ok(MachineRow {
+            signature,
+            context: MachineContext {
+                scope,
+                source_scope,
+                const_scope: widths,
+                rigid_carriers,
+                open_qualification_params,
+                open_widths,
+                open_extents,
+                ..context
+            },
+        })
+    }
+
+    /// Read the generic callee at the actual type tuple. Its body supplies
+    /// inferred effects through the ordinary closure reader, while its
+    /// template remains an independent checking obligation.
+    pub(in crate::read) fn application(
+        &mut self,
+        caller: MachineId,
+        symbol: SymbolHandle,
+        supplied: ApplicationTypes<'_>,
+    ) -> Checked<MachineId> {
+        let (mut arguments, mut bindings, map_arguments) = match supplied {
+            ApplicationTypes::Machine(types, bindings) => (types, bindings, None),
+            ApplicationTypes::SelectedMap(arguments) => (Vec::new(), Vec::new(), arguments),
+        };
+        if let Some(map) = self.typed.enclosing_source_conformance(symbol) {
+            let parameters = self.typed.conformance_type_parameters(map);
+            let mut enclosing = Vec::with_capacity(parameters.len() + arguments.len());
+            if let Some(written) = map_arguments {
+                if !self.rigid || parameters.len() != written.len() {
+                    return Err(foreign(
+                        caller,
+                        "symbolic map argument roster differs from its constructor",
+                    ));
+                }
+                for (parameter, &reference) in parameters.iter().zip(written) {
+                    match parameter.kind {
+                        crate::source_state::data::TypeParameterKind::Type => {
+                            enclosing.push(self.value_type(caller, reference)?);
+                            bindings.push((parameter.symbol, reference));
+                        }
+                        crate::source_state::data::TypeParameterKind::Const { type_reference }
+                        | crate::source_state::data::TypeParameterKind::Value { type_reference }
+                            if self
+                                .typed
+                                .static_record_schema(type_reference, map.symbol)
+                                .is_some() =>
+                        {
+                            bindings.push((parameter.symbol, reference));
+                        }
+                        _ => {}
+                    }
+                }
+            } else {
+                let scope = self
+                    .machine_context(caller)
+                    .map(|row| &row.scope)
+                    .ok_or_else(|| foreign(caller, "map member lost its calling scope"))?;
+                for parameter in parameters {
+                    let (_, value) = scope
+                        .iter()
+                        .find(|(binder, _)| *binder == parameter.symbol)
+                        .ok_or_else(|| {
+                            foreign(
+                                caller,
+                                "map member has no supplied type for its enclosing binder",
+                            )
+                        })?;
+                    enclosing.push(*value);
+                }
+            }
+            enclosing.append(&mut arguments);
+            arguments = enclosing;
+        } else if map_arguments.is_some() {
+            return Err(foreign(caller, "named member lost its supplying map"));
+        }
+        if let Some((id, _, _)) = self.applied.iter().find(|(id, applied, _)| {
+            self.symbols.get(*id) == Some(&symbol) && self.same_type_arguments(applied, &arguments)
+        }) {
+            return Ok(*id);
+        }
+        // Exact recurrence reuses the tuple above. A new tuple cannot revisit
+        // its introducing template: expanding changing-type recursion has no
+        // established finite body closure. Every stored parent is an earlier
+        // machine, so this walk cannot itself follow a cycle.
+        let has_caller = self.symbols.get(caller).is_some();
+        let mut ancestor = has_caller.then_some(caller);
+        while let Some(current) = ancestor {
+            if self.machine_symbol(current)? == symbol
+                && !self
+                    .machine_context(current)
+                    .map(|row| &row.scope)
+                    .is_some_and(|scope| {
+                        let enclosing: Vec<_> = scope.iter().map(|(_, value)| *value).collect();
+                        self.same_type_arguments(&enclosing, &arguments)
+                    })
+            {
+                return Err(refuse_at(
+                    caller,
+                    Unserved::Call("recursive generic type application changes its arguments"),
+                ));
+            }
+            let Ok(position) = self.applied.binary_search_by_key(&current, |row| row.0) else {
+                break;
+            };
+            ancestor = self.applied[position].2;
+            if ancestor.is_some_and(|parent| parent >= current) {
+                return Err(foreign(
+                    caller,
+                    "type application has an invalid caller ancestry",
+                ));
+            }
+        }
+        let diagnostic = self.next_identity()?;
+        let scope = self.extended_source_scope(bindings);
+        let outer = std::mem::replace(&mut self.source_scope, scope);
+        let read = self.read_machine(diagnostic, symbol, Reading::Applied(arguments.clone()));
+        self.source_scope = outer;
+        let id = read?;
+        self.register_application(id, arguments, has_caller.then_some(caller));
+        let inherited = self.typed.machine_by_symbol(symbol).is_some_and(|machine| {
+            self.typed
+                .machine_type_parameters(machine)
+                .iter()
+                .all(|parameter| {
+                    self.typed.symbols.get(parameter.symbol).parent != symbol
+                        && self.generic_binders.contains(&parameter.symbol)
+                })
+        });
+        // A nested helper reached under its owner's rigid binders has no
+        // independent application tuple. The ordinary private-input check
+        // still requires a complete caller set and an omitted entry contract.
+        let lexical_helper = inherited
+            && self.rigid
+            && self
+                .typed
+                .machine_by_symbol(self.typed.symbols.get(symbol).parent)
+                .is_some();
+        if !lexical_helper {
+            // The body is read under its own public input contract. Reading it
+            // for effect inference does not let caller facts narrow that boundary.
+            self.fixed_contracts
+                .push(if self.unapplied_map_body(symbol) {
+                    crate::read::FixedContract::Interface(id)
+                } else {
+                    crate::read::FixedContract::Inputs(id)
+                });
+        }
+        if !inherited {
+            self.applications.push(id);
+        }
+        Ok(id)
+    }
+
+    /// Whether `applied` is `requirement` itself or one closed application
+    /// of it: a generic member's instance (`keep<u8>`) is bound to the
+    /// requirement `keep<T>` it was prepared from.
+    pub(in crate::read) fn applies_requirement(
+        &self,
+        applied: SymbolHandle,
+        requirement: SymbolHandle,
+    ) -> bool {
+        applied == requirement
+            || self
+                .typed
+                .closed_requirement_application(applied)
+                .is_some_and(|closed| closed.template == requirement)
+    }
+
+    /// The requirement `requirement` as `declaring_trait` declares it.
+    pub(in crate::read) fn declared_requirement(
+        &self,
+        id: MachineId,
+        declaring_trait: SymbolHandle,
+        requirement: SymbolHandle,
+    ) -> Checked<&'t StateSignature> {
+        let typed = self.typed;
+        if let Some(closed) = typed.closed_requirement_application(requirement) {
+            if closed.declaring_trait != declaring_trait
+                || !typed
+                    .trait_machine_signature(closed.template)
+                    .is_some_and(|(owner, _)| owner.symbol == declaring_trait)
+            {
+                return Err(foreign(
+                    id,
+                    "the applied requirement belongs to another trait",
+                ));
+            }
+            typed
+                .require_closed_requirement_call_application(requirement, closed.application)
+                .map_err(|reason| foreign(id, reason))?;
+            return Ok(closed.signature);
+        }
+        typed
+            .trait_definition_by_symbol(declaring_trait)
+            .and_then(|declaration| {
+                typed
+                    .trait_machine_signatures(declaration)
+                    .iter()
+                    .find(|signature| signature.symbol == requirement)
+            })
+            .ok_or_else(|| foreign(id, "requirement that its trait does not declare"))
+    }
+
+    /// Both sides of a generic witness read applications in the same source
+    /// binder scope as the machine whose contract they compare.
+    pub(super) fn retain_rigid_scope(&mut self) {
+        let mut source = (*self.source_scope).clone();
+        source
+            .rigid_parameters
+            .extend(self.scope.iter().filter_map(|(binder, value)| {
+                self.logical_parameter(*value).is_some().then_some(*binder)
+            }));
+        self.source_scope = std::sync::Arc::new(source);
+    }
+
+    /// An inherited clause was written against the trait's parameters and operations.
+    /// Read it using the type arguments and members of this implementation's map.
+    pub(super) fn with_member_conformance<T>(
+        &mut self,
+        member: SymbolHandle,
+        read: impl FnOnce(&mut Self) -> Checked<T>,
+    ) -> Checked<T> {
+        let typed = self.typed;
+        let realization = typed.owned_conformance_realization(member);
+        let conformance = realization.map(|(owner, _)| owner.symbol);
+        let outer = std::mem::replace(&mut self.witness_conformance, conformance);
+        // Even an open implementation supplies the trait's arguments. Its
+        // relation may itself be applied at the implementation's type binders.
+        let result = if self.rigid
+            && let Some((_, row)) = realization
+            && let Some(receiver) = typed.owned_conformance_requirement_scope(
+                member,
+                row.declaring_trait,
+                row.requirement,
+            ) {
+            let arguments = typed
+                .trait_type_parameters(receiver.declaration)
+                .iter()
+                .map(|p| (p.symbol, receiver.parameter_argument(typed, p.symbol)))
+                .collect();
+            self.with_conformer_source_scope(arguments, read)
+        } else {
+            read(self)
+        };
+        self.witness_conformance = outer;
+        result
+    }
+}

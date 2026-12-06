@@ -102,3 +102,91 @@ fn mathematical_strict_order_weakens_across_carriers_only_at_its_own_endpoints()
         );
     }
 }
+
+#[test]
+fn cast_bound_with_exact_cast_uses_checked_theorem() {
+    use proof_admission::{IntegerCastChainWitness, Term, denote_bounded_certificate};
+    use semantic_vocabulary::IntegerValue;
+
+    let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let x = value(1, ScalarType::Integer(i8_ty));
+    let y = value(2, ScalarType::Integer(u64_ty));
+    let ctx = PropositionContext::from_value_types([
+        (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
+        (ValueId::new(2).unwrap(), ScalarType::Integer(u64_ty)),
+    ])
+    .unwrap();
+    let def = Proposition::Equal(
+        y.clone(),
+        ScalarTerm::IntegerExactCast {
+            source_type: i8_ty,
+            target_type: u64_ty,
+            operand: Box::new(x.clone()),
+        },
+    );
+    let witness = IntegerCastChainWitness {
+        root: x,
+        target: y.clone(),
+        definition_axioms: vec![0],
+    };
+    let valid_goal = Proposition::LessOrEqual(
+        y.clone(),
+        ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(127)).unwrap(),
+    );
+    let valid_proof = ProofNode {
+        conclusion: valid_goal.clone(),
+        rule: ProofRule::IntegerCastBound {
+            root_bound: Box::new(ProofNode {
+                conclusion: Proposition::Truth,
+                rule: ProofRule::Primitive(proof_admission::PrimitiveJudgment::Truth),
+            }),
+            witness: witness.clone(),
+        },
+    };
+    let denoted = denote_bounded_certificate(
+        &ctx,
+        &valid_goal,
+        &[],
+        std::slice::from_ref(&def),
+        &valid_proof,
+    )
+    .expect("i8 -> u64 exact cast bound must elaborate");
+    let mut head = denoted.certificate.term;
+    while let Term::Apply { function, .. } = denoted.arena.get(head) {
+        head = function;
+    }
+    let Term::Constant { declaration, .. } = denoted.arena.get(head) else {
+        panic!("expected a checked order theorem application");
+    };
+    assert!(
+        !denoted.certificate.signature[declaration as usize].is_assumption(),
+        "cast bound must not fall back to an assumed rule instance"
+    );
+
+    // Negative twin: a tighter bound (126) than i8::MAX (127) must be refused.
+    let invalid_goal = Proposition::LessOrEqual(
+        y,
+        ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(126)).unwrap(),
+    );
+    let invalid_proof = ProofNode {
+        conclusion: invalid_goal.clone(),
+        rule: ProofRule::IntegerCastBound {
+            root_bound: Box::new(ProofNode {
+                conclusion: Proposition::Truth,
+                rule: ProofRule::Primitive(proof_admission::PrimitiveJudgment::Truth),
+            }),
+            witness,
+        },
+    };
+    assert!(
+        denote_bounded_certificate(
+            &ctx,
+            &invalid_goal,
+            &[],
+            std::slice::from_ref(&def),
+            &invalid_proof,
+        )
+        .is_err()
+    );
+}

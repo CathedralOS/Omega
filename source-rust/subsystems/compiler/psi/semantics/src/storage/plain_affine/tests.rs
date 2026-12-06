@@ -728,7 +728,7 @@ fn a_returned_value_settles_its_claim_only_when_the_return_transfers_it() {
         .unwrap();
     assert!(matches!(
         claims.require_empty_return(),
-        Err(Error::Unsupported {
+        Err(Error::Violation {
             detail: "a normal return leaves an untransferred logical claim",
             ..
         })
@@ -763,7 +763,7 @@ fn a_normal_return_cannot_forget_a_transfer_only_value() {
         } else {
             assert!(matches!(
                 planned,
-                Err(Error::Unsupported {
+                Err(Error::Violation {
                     detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
                     ..
                 })
@@ -797,7 +797,7 @@ fn partial_moves_cannot_retire_an_intrinsic_linear_claim_even_after_all_fields_m
         assert!(
             matches!(
                 plan(&machine, &types),
-                Err(Error::Unsupported {
+                Err(Error::Violation {
                     detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
                     ..
                 })
@@ -844,7 +844,7 @@ fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
     retained.set(&[field(2)], false);
     assert!(matches!(
         analysis.dispose(id(1), &retained, 1),
-        Err(Error::Unsupported {
+        Err(Error::Violation {
             detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
             ..
         })
@@ -1108,7 +1108,7 @@ fn successor_values_are_captured_before_source_cleanup_and_destination_binding()
         terminal_psi::StructuralMultiplicity::Unrestricted;
     assert!(matches!(
         plan(&borrowed_source, &types),
-        Err(Error::Unsupported {
+        Err(Error::Violation {
             detail: "owned extraction from borrowed storage",
             ..
         })
@@ -2145,7 +2145,7 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
     let before = borrowed_state.clone();
     assert!(matches!(
         borrowed.operation(&mut borrowed_state, &release, true),
-        Err(Error::Unsupported {
+        Err(Error::Violation {
             detail: "owned extraction from borrowed storage",
             ..
         })
@@ -2289,7 +2289,7 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
     assert!(analysis.reference_ends.is_empty());
     assert!(matches!(
         analysis.operation(&mut state, &release, true),
-        Err(Error::Unsupported {
+        Err(Error::Violation {
             detail: "reference release crosses an intact nominal wrapper",
             ..
         })
@@ -3664,7 +3664,7 @@ fn component_cleanup_transfers_only_the_qualifications_inside_its_owned_subject(
         .protect(Some(vec![Segment::Field(id(2))]));
     assert!(matches!(
         analysis.dispose(id(1), &opened, 2),
-        Err(Error::Unsupported {
+        Err(Error::Violation {
             detail: "component cleanup cannot settle a surviving qualified field",
             ..
         })

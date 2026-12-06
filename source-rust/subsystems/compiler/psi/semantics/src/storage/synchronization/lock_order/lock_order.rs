@@ -14,7 +14,7 @@ mod types;
 
 pub use types::{LockOrderEdge, LockOrderSummary, LockResource, LockSubject};
 pub(in crate::storage::synchronization) use types::{
-    ProtocolEvent, ReturnedGuardLock, ReturnedLockReference,
+    AsyncBackedField, ProtocolEvent, ReturnedGuardLock, ReturnedLockReference,
 };
 
 use analyzer::{Analyzer, GuardBinding, LockBinding, MaskState};
@@ -758,39 +758,37 @@ fn check_installed_interrupts_with_analyzer<
                                 && subjects.iter().all(|subject| {
                                     subject.parameter == 0
                                         && handler_summaries.iter().any(|handler| {
-                                            handler.protocol_events.iter().any(|ev| match ev {
-                                                ProtocolEvent::WriteSignal {
-                                                    subject: w,
-                                                    value,
-                                                    guaranteed,
-                                                } => *guaranteed
-                                                    && w == subject
-                                                    && (!matches!(
+                                            handler.guaranteed_enabling_writes.contains(subject)
+                                                || handler.protocol_events.iter().any(|ev| match ev {
+                                                    ProtocolEvent::WriteSignal {
+                                                        subject: w,
                                                         value,
-                                                        Scalar::Integer {
-                                                            value: semantic_vocabulary::IntegerValue::Unsigned(0)
-                                                                | semantic_vocabulary::IntegerValue::Signed(0),
-                                                            ..
-                                                        } | Scalar::Boolean(false)
-                                                    ) || work
-                                                        .summary
-                                                        .protocol_events
-                                                        .iter()
-                                                        .any(|wev| {
-                                                            matches!(
-                                                                wev,
-                                                                ProtocolEvent::WriteSignal {
-                                                                    subject: ww,
-                                                                    value: wv,
-                                                                    ..
-                                                                } if ww == subject && wv != value
-                                                            )
-                                                        })),
-                                                ProtocolEvent::MayResetSignal { subject: w } => {
-                                                    w == subject
-                                                }
-                                                _ => false,
-                                            })
+                                                        guaranteed,
+                                                    } => *guaranteed
+                                                        && w == subject
+                                                        && (!matches!(
+                                                            value,
+                                                            Scalar::Integer {
+                                                                value: semantic_vocabulary::IntegerValue::Unsigned(0)
+                                                                    | semantic_vocabulary::IntegerValue::Signed(0),
+                                                                ..
+                                                            } | Scalar::Boolean(false)
+                                                        ) || work
+                                                            .summary
+                                                            .protocol_events
+                                                            .iter()
+                                                            .any(|wev| {
+                                                                matches!(
+                                                                    wev,
+                                                                    ProtocolEvent::WriteSignal {
+                                                                        subject: ww,
+                                                                        value: wv,
+                                                                        ..
+                                                                    } if ww == subject && wv != value
+                                                                )
+                                                            })),
+                                                    _ => false,
+                                                })
                                         })
                                 })
                         });

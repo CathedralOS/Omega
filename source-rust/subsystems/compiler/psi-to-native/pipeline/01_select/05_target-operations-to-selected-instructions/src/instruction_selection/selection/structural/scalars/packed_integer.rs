@@ -1,0 +1,1521 @@
+use super::super::*;
+use crate::instruction_selection::native_geometry::NativeFunction;
+use crate::instruction_selection::selection::reference_input;
+use selected_instructions::PackedShuffleFastPattern;
+use semantic_vocabulary::{PackedIntegerBinaryOperation, PackedIntegerUnaryOperation};
+use terminal_psi::StructuralAccess;
+use terminal_semantics::PackedArrayRole;
+
+pub(crate) fn emit(
+    source: &NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    if is_f32x8_op(&row.kind) {
+        return emit_f32x8(source, row, builder);
+    }
+    let geometry = source.geometry();
+    let (result, input_specs, kind, key): (
+        &terminal_psi::StructuralOperationResult,
+        Vec<(&terminal_psi::StructuralArgument, u32)>,
+        SelectedInstructionKind,
+        register_model::RegisterConstraintKey,
+    ) = match &row.kind {
+        LegalizedScalarInstructionKind::PackedIntegerBinary {
+            result,
+            operation,
+            left,
+            right,
+        } => {
+            terminal_semantics::packed_integer_array_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                PackedArrayRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            let (kind, key) = match operation {
+                PackedIntegerBinaryOperation::WrappingAddI16x8 => (
+                    SelectedInstructionKind::PackedAddI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_add_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WrappingSubI16x8 => (
+                    SelectedInstructionKind::PackedSubI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sub_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::ShuffleI16x8 { lanes } => {
+                    if PackedShuffleFastPattern::from_lanes(*lanes).is_some() {
+                        (
+                            SelectedInstructionKind::PackedShuffleI16x8 { lanes: *lanes },
+                            builder
+                                .constraints
+                                .keys
+                                .packed_shuffle_i16x8
+                                .ok_or_else(invalid)?,
+                        )
+                    } else {
+                        (
+                            SelectedInstructionKind::PackedShuffleGeneralI16x8 { lanes: *lanes },
+                            builder
+                                .constraints
+                                .keys
+                                .packed_shuffle_general_i16x8
+                                .ok_or_else(invalid)?,
+                        )
+                    }
+                }
+                PackedIntegerBinaryOperation::WrappingAddU8x16 => (
+                    SelectedInstructionKind::PackedAddU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_add_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MinI16x8 => (
+                    SelectedInstructionKind::PackedMinI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_min_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::CmpGtI16x8 => (
+                    SelectedInstructionKind::PackedCmpGtI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmpgt_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitAndI16x8 => (
+                    SelectedInstructionKind::PackedBitAndI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_and_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitAndNotI16x8 => (
+                    SelectedInstructionKind::PackedBitAndNotI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_andnot_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WrappingAddU32x4 => (
+                    SelectedInstructionKind::PackedAddU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_add_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => (
+                    SelectedInstructionKind::PackedUdotU8x16ToU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_udot_u8x16_to_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitXorU64x2 => (
+                    SelectedInstructionKind::PackedBitXorU64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_xor_u64x2
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::ClmulStepU64x2 => (
+                    SelectedInstructionKind::PackedClmulStepU64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_clmul_step_u64x2
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::AbsDiffI16x8 => (
+                    SelectedInstructionKind::PackedAbsDiffI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_abs_diff_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WrappingMulI16x8 => (
+                    SelectedInstructionKind::PackedMulI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::ShuffleBytesU8x16 => (
+                    SelectedInstructionKind::PackedTblU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_tbl_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitOrU8x16 => (
+                    SelectedInstructionKind::PackedBitOrU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_or_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::CmpEqU8x16 => (
+                    SelectedInstructionKind::PackedCmpEqU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmpeq_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::CmpGtI8x16 => (
+                    SelectedInstructionKind::PackedCmpGtI8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmpgt_i8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitAndU8x16 => (
+                    SelectedInstructionKind::PackedBitAndU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_and_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitAndU32x4 => (
+                    SelectedInstructionKind::PackedBitAndU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_and_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitAndNotU32x4 => (
+                    SelectedInstructionKind::PackedBitAndNotU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_andnot_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitXorU32x4 => (
+                    SelectedInstructionKind::PackedBitXorU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_xor_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitOrU32x4 => (
+                    SelectedInstructionKind::PackedBitOrU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_or_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [0, 1, 8, 9, 2, 3, 10, 11],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [4, 5, 12, 13, 6, 7, 14, 15],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [0, 1, 2, 3, 8, 9, 10, 11],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [4, 5, 6, 7, 12, 13, 14, 15],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WrappingAddI32x4 => (
+                    SelectedInstructionKind::PackedAddU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_add_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WrappingMulI32x4 => (
+                    SelectedInstructionKind::PackedMulI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WrappingSubI32x4 => (
+                    SelectedInstructionKind::PackedSubI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sub_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating => (
+                    SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_pack_i32x4_pair_to_i16x8_saturating
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::ConcatU8x8 => (
+                    SelectedInstructionKind::PackedConcatU8x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_concat_u8x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => (
+                    SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_narrow_pair_i16x8_to_u8x16_saturating
+                        .ok_or_else(invalid)?,
+                ),
+            };
+            let (left_bytes, right_bytes) = match operation {
+                PackedIntegerBinaryOperation::ConcatU8x8 => (8, 8),
+                _ => (16, 16),
+            };
+            (
+                result,
+                vec![(left, left_bytes), (right, right_bytes)],
+                kind,
+                key,
+            )
+        }
+        LegalizedScalarInstructionKind::PackedIntegerUnary {
+            result,
+            operation,
+            source: arg,
+        } => {
+            terminal_semantics::packed_integer_unary_array_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                PackedArrayRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            let (input_bytes, kind, key) = match operation {
+                PackedIntegerUnaryOperation::ShiftRightArithmeticI16x8 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { count: *count },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shift_right_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::WidenU8x8ToI16x8 => (
+                    8,
+                    SelectedInstructionKind::PackedWidenU8x8ToI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_widen_u8x8_to_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::NarrowI16x8ToU8x8Saturating => (
+                    16,
+                    SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_narrow_i16x8_to_u8x8_saturating
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::LoadI16x4ZeroExtend => (
+                    8,
+                    SelectedInstructionKind::PackedLoadI16x4ZeroExtend,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_load_i16x4_zero_extend
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::WidenU8x4ToI16x8 => (
+                    4,
+                    SelectedInstructionKind::PackedWidenU8x4ToI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_widen_u8x4_to_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::NarrowI16x8ToU8x4Saturating => (
+                    16,
+                    SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_narrow_i16x8_to_u8x4_saturating
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::AbsI16x8 => (
+                    16,
+                    SelectedInstructionKind::PackedAbsI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_abs_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { count: *count },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shift_right_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::ShiftLeftU32x4 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedShiftLeftU32x4 { count: *count },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shift_left_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedShiftRightLogicalU32x4 { count: *count },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shift_right_logical_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::WidenI16x4ToI32x4 => (
+                    8,
+                    SelectedInstructionKind::PackedWidenI16x4ToI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_widen_i16x4_to_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::NarrowI32x4ToI16x4Saturating => (
+                    16,
+                    SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_narrow_i32x4_to_i16x4_saturating
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::Deinterleave3U8x16 => (
+                    48,
+                    SelectedInstructionKind::PackedDeinterleave3U8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_deinterleave3_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::Interleave3U8x16 => (
+                    48,
+                    SelectedInstructionKind::PackedInterleave3U8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_interleave3_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::Deinterleave4U8x16 => (
+                    64,
+                    SelectedInstructionKind::PackedDeinterleave4U8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_deinterleave4_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::Interleave4U8x16 => (
+                    64,
+                    SelectedInstructionKind::PackedInterleave4U8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_interleave4_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::Interleave4U8x8 => (
+                    32,
+                    SelectedInstructionKind::PackedInterleave4U8x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_interleave4_u8x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::WidenDupU8x4ToI16x8 => (
+                    4,
+                    SelectedInstructionKind::PackedWidenDupU8x4ToI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_widen_dup_u8x4_to_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 {
+                        count: *count,
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_rounding_shift_right_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::WidenLowI16x8ToI32x4 => (
+                    16,
+                    SelectedInstructionKind::PackedWidenLowI16x8ToI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_widen_low_i16x8_to_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4 => (
+                    16,
+                    SelectedInstructionKind::PackedWidenHighI16x8ToI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_widen_high_i16x8_to_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::MovemaskU8x16 => (
+                    16,
+                    SelectedInstructionKind::PackedMovemaskU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_movemask_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::LoadLeU32x4 => (
+                    16,
+                    SelectedInstructionKind::PackedBitOrU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_or_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+            };
+            let inputs = if matches!(operation, PackedIntegerUnaryOperation::LoadLeU32x4) {
+                vec![(arg, input_bytes), (arg, input_bytes)]
+            } else {
+                vec![(arg, input_bytes)]
+            };
+            (result, inputs, kind, key)
+        }
+        LegalizedScalarInstructionKind::PackedFloatBinary {
+            result,
+            operation,
+            left,
+            right,
+        } => {
+            terminal_semantics::packed_float_binary_operand_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                terminal_semantics::PackedFloatRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            let (kind, key, (left_bytes, right_bytes)) = match operation {
+                semantic_vocabulary::PackedFloatBinaryOperation::AddF32x4 => (
+                    SelectedInstructionKind::PackedAddF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_add_f32x4
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::SubF32x4 => (
+                    SelectedInstructionKind::PackedSubF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sub_f32x4
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::MulF32x4 => (
+                    SelectedInstructionKind::PackedMulF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_f32x4
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::Dot1F32x8 => (
+                    SelectedInstructionKind::PackedDot1F32x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_dot1_f32x8
+                        .ok_or_else(invalid)?,
+                    (32, 32),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::StepUpF32x64 => (
+                    SelectedInstructionKind::PackedStepUpF32x64,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_stepup_f32x64
+                        .ok_or_else(invalid)?,
+                    (260, 8),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8 => {
+                    unreachable!("handled by emit_f32x8")
+                }
+            };
+            (
+                result,
+                vec![(left, left_bytes), (right, right_bytes)],
+                kind,
+                key,
+            )
+        }
+        LegalizedScalarInstructionKind::PackedFloatTernary {
+            result,
+            operation,
+            a,
+            b,
+            c,
+        } => {
+            terminal_semantics::packed_float_ternary_operand_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                terminal_semantics::PackedFloatRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            let (kind, key, inputs) = match operation {
+                semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4 => (
+                    SelectedInstructionKind::PackedFmaF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_fma_f32x4
+                        .ok_or_else(invalid)?,
+                    vec![(a, 16), (b, 16), (c, 16)],
+                ),
+                semantic_vocabulary::PackedFloatTernaryOperation::Dot1F32x64 => (
+                    SelectedInstructionKind::PackedDot1F32x64,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_dot1_f32x64
+                        .ok_or_else(invalid)?,
+                    vec![(a, 256), (b, 512), (c, 8)],
+                ),
+                semantic_vocabulary::PackedFloatTernaryOperation::Dot4F32x1024x2048 => (
+                    SelectedInstructionKind::PackedDot4F32x1024x2048,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_dot4_f32x1024x2048
+                        .ok_or_else(invalid)?,
+                    vec![(a, 4096), (b, 8192), (c, 16)],
+                ),
+                semantic_vocabulary::PackedFloatTernaryOperation::SincDot2F32x8 => (
+                    SelectedInstructionKind::PackedSincDot2F32x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sincdot2_f32x8
+                        .ok_or_else(invalid)?,
+                    vec![(a, 16384), (b, 8224), (c, 8)],
+                ),
+                semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => {
+                    unreachable!("handled by emit_f32x8")
+                }
+            };
+            (result, inputs, kind, key)
+        }
+        _ => return Err(invalid()),
+    };
+
+    let result_shape = geometry
+        .shape(result.structural_type)
+        .map_err(|_| invalid())?;
+    let mut operands = Vec::with_capacity(4);
+    let mut reads = Vec::with_capacity(2);
+    for (index, (argument, expected_bytes)) in input_specs.into_iter().enumerate() {
+        let root = reference_input::root_type(source, argument.place).ok_or_else(invalid)?;
+        let (_, selected) =
+            terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
+                .ok_or_else(invalid)?;
+        match &row.kind {
+            LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
+                let role = if index == 1 {
+                    PackedArrayRole::RightInput
+                } else {
+                    PackedArrayRole::Input
+                };
+                if terminal_semantics::packed_integer_array_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    role,
+                )
+                .is_none()
+                {
+                    return Err(invalid());
+                }
+            }
+            LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => {
+                if terminal_semantics::packed_integer_unary_array_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    PackedArrayRole::Input,
+                )
+                .is_none()
+                {
+                    return Err(invalid());
+                }
+            }
+            LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
+                let role = if index == 0 {
+                    terminal_semantics::PackedFloatRole::FirstInput
+                } else {
+                    terminal_semantics::PackedFloatRole::SecondInput
+                };
+                if terminal_semantics::packed_float_binary_operand_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    role,
+                )
+                .is_none()
+                {
+                    return Err(invalid());
+                }
+            }
+            LegalizedScalarInstructionKind::PackedFloatTernary { operation, .. } => {
+                let role = match index {
+                    0 => terminal_semantics::PackedFloatRole::FirstInput,
+                    1 => terminal_semantics::PackedFloatRole::SecondInput,
+                    _ => terminal_semantics::PackedFloatRole::ThirdInput,
+                };
+                if terminal_semantics::packed_float_ternary_operand_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    role,
+                )
+                .is_none()
+                {
+                    return Err(invalid());
+                }
+            }
+            _ => unreachable!(),
+        }
+        let shape = geometry.shape(selected.id).map_err(|_| invalid())?;
+        if argument.access != StructuralAccess::SharedBorrow
+            || argument.place == result.place
+            || shape.byte_size != expected_bytes
+        {
+            return Err(invalid());
+        }
+        let projected = leaf_copy::project_operand(source, row, builder, argument, &[])?;
+        let pointer = projected.pointer.ok_or_else(invalid)?;
+        let address = if projected.byte_offset == 0 {
+            pointer
+        } else {
+            let address = transport_register(builder, argument.place, projected.byte_offset)?;
+            transport_at_byte_offset(
+                builder,
+                pointer,
+                address,
+                projected.byte_offset,
+                provenance(row),
+            )?
+        };
+        operands.push(address);
+        reads.push((argument.place, projected.byte_offset, expected_bytes));
+    }
+
+    let slot = builder.transport.push_structural_local_slot(
+        row.operation,
+        result.place,
+        result_shape.byte_size,
+        result_shape.alignment,
+    );
+    let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
+    operands.push(destination);
+    let scratch_count = match kind {
+        SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
+        | SelectedInstructionKind::PackedMovemaskU8x16
+        | SelectedInstructionKind::PackedDot1F32x64 => 1,
+        SelectedInstructionKind::PackedSincDot2F32x8 => 2,
+        SelectedInstructionKind::PackedDot4F32x1024x2048 => 3,
+        SelectedInstructionKind::PackedStepUpF32x64 => 4,
+        _ => 0,
+    };
+    for _ in 0..scratch_count {
+        let scratch_operand = operands.len();
+        let instruction = SelectedInstructionId(
+            builder
+                .instructions
+                .len()
+                .try_into()
+                .map_err(|_| invalid())?,
+        );
+        let constraint_row = builder
+            .catalog
+            .catalog()
+            .constraint(key)
+            .ok_or(SelectedInstructionError::MissingConstraint(key))?;
+        let scratch =
+            crate::instruction_selection::selection::construction::scalar_graph::push_scratch(
+                &mut builder.registers,
+                constraint_row.operands[scratch_operand].class,
+                IntegerSign::Unsigned,
+                instruction,
+                scratch_operand as u16,
+            )
+            .ok_or_else(invalid)?;
+        operands.push(scratch);
+    }
+    for (place, offset, bytes) in reads {
+        memory(
+            builder,
+            row,
+            place,
+            offset,
+            bytes,
+            SelectedMemoryAccessRole::ReadPlace,
+        )?;
+    }
+    memory(
+        builder,
+        row,
+        result.place,
+        0,
+        result_shape.byte_size,
+        SelectedMemoryAccessRole::WritePlace,
+    )?;
+    builder.emit(kind, key, &operands, provenance(row))?;
+    builder.transport.pointers.push((result.place, destination));
+    Ok(())
+}
+
+fn is_f32x8_op(kind: &LegalizedScalarInstructionKind) -> bool {
+    matches!(
+        kind,
+        LegalizedScalarInstructionKind::PackedFloatUnary {
+            operation: semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8,
+            ..
+        } | LegalizedScalarInstructionKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8,
+            ..
+        } | LegalizedScalarInstructionKind::PackedFloatTernary {
+            operation: semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8,
+            ..
+        }
+    )
+}
+
+fn push_typed_scratch(
+    builder: &mut Builder<'_>,
+    key: register_model::RegisterConstraintKey,
+    operand_index: usize,
+    scalar_type: semantic_vocabulary::ScalarType,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let instruction = SelectedInstructionId(
+        builder
+            .instructions
+            .len()
+            .try_into()
+            .map_err(|_| invalid())?,
+    );
+    let constraint_row = builder
+        .catalog
+        .catalog()
+        .constraint(key)
+        .ok_or(SelectedInstructionError::MissingConstraint(key))?;
+    let class = constraint_row
+        .operands
+        .get(operand_index)
+        .ok_or_else(invalid)?
+        .class;
+    let id = VirtualRegisterId(builder.registers.len().try_into().map_err(|_| invalid())?);
+    builder
+        .registers
+        .push(selected_instructions::VirtualRegister {
+            id,
+            scalar_type,
+            class,
+            origin: selected_instructions::VirtualRegisterOrigin::InstructionScratch {
+                instruction,
+                operand: operand_index as u16,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    Ok(id)
+}
+
+fn vec_u128_scalar_type() -> semantic_vocabulary::ScalarType {
+    semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 128)
+            .expect("u128 integer type"),
+    )
+}
+
+fn vec_u256_scalar_type() -> semantic_vocabulary::ScalarType {
+    semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 256)
+            .expect("u256 integer type"),
+    )
+}
+
+fn gpr_u64_scalar_type() -> semantic_vocabulary::ScalarType {
+    semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"),
+    )
+}
+
+fn emit_f32x8(
+    source: &NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    use semantic_vocabulary::{
+        PackedFloatBinaryOperation as Bin, PackedFloatTernaryOperation as Tern,
+        PackedFloatUnaryOperation as Un,
+    };
+    use terminal_semantics::PackedFloatRole;
+
+    let geometry = source.geometry();
+    let (result, raw_inputs): (
+        &terminal_psi::StructuralOperationResult,
+        Vec<(&terminal_psi::StructuralArgument, u32, PackedFloatRole)>,
+    ) = match &row.kind {
+        LegalizedScalarInstructionKind::PackedFloatUnary {
+            result,
+            operation,
+            source: arg,
+        } => {
+            terminal_semantics::packed_float_unary_operand_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                PackedFloatRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            let in_bytes = match operation {
+                Un::SplatF32x8 => 4,
+                Un::HsumF32x8 => 32,
+            };
+            (result, vec![(arg, in_bytes, PackedFloatRole::FirstInput)])
+        }
+        LegalizedScalarInstructionKind::PackedFloatBinary {
+            result,
+            operation,
+            left,
+            right,
+        } => {
+            terminal_semantics::packed_float_binary_operand_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                PackedFloatRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            (
+                result,
+                vec![
+                    (left, 32, PackedFloatRole::FirstInput),
+                    (right, 32, PackedFloatRole::SecondInput),
+                ],
+            )
+        }
+        LegalizedScalarInstructionKind::PackedFloatTernary {
+            result,
+            operation,
+            a,
+            b,
+            c,
+        } => {
+            terminal_semantics::packed_float_ternary_operand_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                PackedFloatRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            (
+                result,
+                vec![
+                    (a, 32, PackedFloatRole::FirstInput),
+                    (b, 32, PackedFloatRole::SecondInput),
+                    (c, 32, PackedFloatRole::ThirdInput),
+                ],
+            )
+        }
+        _ => unreachable!(),
+    };
+
+    let result_shape = geometry
+        .shape(result.structural_type)
+        .map_err(|_| invalid())?;
+    let mut input_ptrs: Vec<(VirtualRegisterId, PlaceId, u32, u32)> =
+        Vec::with_capacity(raw_inputs.len());
+    for (argument, expected_bytes, role) in raw_inputs {
+        let root = reference_input::root_type(source, argument.place).ok_or_else(invalid)?;
+        let (_, selected) =
+            terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
+                .ok_or_else(invalid)?;
+        let valid_type = match &row.kind {
+            LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
+                terminal_semantics::packed_float_unary_operand_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    role,
+                )
+                .is_some()
+            }
+            LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
+                terminal_semantics::packed_float_binary_operand_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    role,
+                )
+                .is_some()
+            }
+            LegalizedScalarInstructionKind::PackedFloatTernary { operation, .. } => {
+                terminal_semantics::packed_float_ternary_operand_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    role,
+                )
+                .is_some()
+            }
+            _ => unreachable!(),
+        };
+        let shape = geometry.shape(selected.id).map_err(|_| invalid())?;
+        if !valid_type
+            || argument.access != StructuralAccess::SharedBorrow
+            || argument.place == result.place
+            || shape.byte_size != expected_bytes
+        {
+            return Err(invalid());
+        }
+        let projected = leaf_copy::project_operand(source, row, builder, argument, &[])?;
+        let pointer = projected.pointer.ok_or_else(invalid)?;
+        let address = if projected.byte_offset == 0 {
+            pointer
+        } else {
+            let address = transport_register(builder, argument.place, projected.byte_offset)?;
+            transport_at_byte_offset(
+                builder,
+                pointer,
+                address,
+                projected.byte_offset,
+                provenance(row),
+            )?
+        };
+        input_ptrs.push((
+            address,
+            argument.place,
+            projected.byte_offset,
+            expected_bytes,
+        ));
+    }
+
+    let slot = builder.transport.push_structural_local_slot(
+        row.operation,
+        result.place,
+        result_shape.byte_size,
+        result_shape.alignment,
+    );
+    let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
+    let keys = builder.constraints.keys.clone();
+    let vec_ty = vec_u128_scalar_type();
+    let vec256_ty = vec_u256_scalar_type();
+
+    // x86-64 path: lower directly to 256-bit VECTOR256 AVX2/FMA register instructions.
+    if let (Some(load256), Some(store256)) = (keys.packed_load_256, keys.packed_store_256) {
+        let mut emit_load256 = |idx: usize| -> Result<VirtualRegisterId, SelectedInstructionError> {
+            let (ptr, place, base_off, bytes) = input_ptrs[idx];
+            let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
+            memory(
+                builder,
+                row,
+                place,
+                base_off,
+                bytes,
+                SelectedMemoryAccessRole::ReadPlace,
+            )?;
+            builder.emit(
+                SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+                load256,
+                &[ptr, v],
+                provenance(row),
+            )?;
+            Ok(v)
+        };
+        match &row.kind {
+            LegalizedScalarInstructionKind::PackedFloatUnary {
+                operation: Un::SplatF32x8,
+                ..
+            } => {
+                let load32 = keys.packed_load_32_zero_extend.ok_or_else(invalid)?;
+                let splat_key = keys.packed_splat_f32x8_reg.ok_or_else(invalid)?;
+                let (ptr, place, base_off, bytes) = input_ptrs[0];
+                let v_xmm = push_typed_scratch(builder, load32, 1, vec_ty)?;
+                memory(
+                    builder,
+                    row,
+                    place,
+                    base_off,
+                    bytes,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset: 0 },
+                    load32,
+                    &[ptr, v_xmm],
+                    provenance(row),
+                )?;
+                let v_ymm = push_typed_scratch(builder, splat_key, 1, vec256_ty)?;
+                builder.emit(
+                    SelectedInstructionKind::PackedSplatF32x8Reg,
+                    splat_key,
+                    &[v_xmm, v_ymm],
+                    provenance(row),
+                )?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    0,
+                    32,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                    store256,
+                    &[destination, v_ymm],
+                    provenance(row),
+                )?;
+            }
+            LegalizedScalarInstructionKind::PackedFloatUnary {
+                operation: Un::HsumF32x8,
+                ..
+            } => {
+                let hsum_key = keys.packed_hsum_f32x8_to_f32_reg.ok_or_else(invalid)?;
+                let store32 = keys.packed_store_32.ok_or_else(invalid)?;
+                let v_ymm = emit_load256(0)?;
+                let v_dst = push_typed_scratch(builder, hsum_key, 1, vec_ty)?;
+                builder.emit(
+                    SelectedInstructionKind::PackedHsumF32x8ToF32Reg,
+                    hsum_key,
+                    &[v_ymm, v_dst],
+                    provenance(row),
+                )?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    0,
+                    4,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedStore32 { byte_offset: 0 },
+                    store32,
+                    &[destination, v_dst],
+                    provenance(row),
+                )?;
+            }
+            LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
+                let (reg_kind, reg_key) = match operation {
+                    Bin::AddF32x8 => (
+                        SelectedInstructionKind::PackedAddF32x8Reg,
+                        keys.packed_add_f32x8_reg.ok_or_else(invalid)?,
+                    ),
+                    Bin::SubF32x8 => (
+                        SelectedInstructionKind::PackedSubF32x8Reg,
+                        keys.packed_sub_f32x8_reg.ok_or_else(invalid)?,
+                    ),
+                    Bin::MulF32x8 => (
+                        SelectedInstructionKind::PackedMulF32x8Reg,
+                        keys.packed_mul_f32x8_reg.ok_or_else(invalid)?,
+                    ),
+                    _ => unreachable!(),
+                };
+                let vl = emit_load256(0)?;
+                let vr = emit_load256(1)?;
+                let vout = push_typed_scratch(builder, reg_key, 2, vec256_ty)?;
+                builder.emit(reg_kind, reg_key, &[vl, vr, vout], provenance(row))?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    0,
+                    32,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                    store256,
+                    &[destination, vout],
+                    provenance(row),
+                )?;
+            }
+            LegalizedScalarInstructionKind::PackedFloatTernary {
+                operation: Tern::FmaF32x8,
+                ..
+            } => {
+                let fma_key = keys.packed_fma_f32x8_reg.ok_or_else(invalid)?;
+                let vacc = emit_load256(0)?;
+                let va = emit_load256(1)?;
+                let vb = emit_load256(2)?;
+                let vout = push_typed_scratch(builder, fma_key, 3, vec256_ty)?;
+                builder.emit(
+                    SelectedInstructionKind::PackedFmaF32x8Reg,
+                    fma_key,
+                    &[vacc, va, vb, vout],
+                    provenance(row),
+                )?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    0,
+                    32,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                    store256,
+                    &[destination, vout],
+                    provenance(row),
+                )?;
+            }
+            _ => unreachable!(),
+        }
+        builder.transport.pointers.push((result.place, destination));
+        return Ok(());
+    }
+
+    // Fallback (AArch64 / targets without VECTOR256): lower as 2x 128-bit NEON or scalar tree.
+    let load128 = keys.packed_load_128.ok_or_else(invalid)?;
+    let store128 = keys.packed_store_128.ok_or_else(invalid)?;
+    let load32_gpr = keys.load32.ok_or_else(invalid)?;
+    let gpr_ty = gpr_u64_scalar_type();
+    match &row.kind {
+        LegalizedScalarInstructionKind::PackedFloatUnary {
+            operation: Un::SplatF32x8,
+            ..
+        } => {
+            let (ptr, place, base_off, _) = input_ptrs[0];
+            let val = push_typed_scratch(builder, load32_gpr, 1, gpr_ty)?;
+            memory(
+                builder,
+                row,
+                place,
+                base_off,
+                4,
+                SelectedMemoryAccessRole::ReadPlace,
+            )?;
+            builder.emit(
+                SelectedInstructionKind::Load32 { byte_offset: 0 },
+                load32_gpr,
+                &[ptr, val],
+                provenance(row),
+            )?;
+            for lane in 0u32..8 {
+                let off = lane * 4;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    off,
+                    4,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
+                builder.emit_store(off, 4, destination, val, provenance(row))?;
+            }
+        }
+        LegalizedScalarInstructionKind::PackedFloatUnary {
+            operation: Un::HsumF32x8,
+            ..
+        } => {
+            let (ptr, place, base_off, _) = input_ptrs[0];
+            let mut lanes = [VirtualRegisterId(0); 8];
+            for lane in 0u32..8 {
+                let off = lane * 4;
+                let v = push_typed_scratch(builder, load32_gpr, 1, gpr_ty)?;
+                memory(
+                    builder,
+                    row,
+                    place,
+                    base_off + off,
+                    4,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::Load32 { byte_offset: off },
+                    load32_gpr,
+                    &[ptr, v],
+                    provenance(row),
+                )?;
+                lanes[lane as usize] = v;
+            }
+            let form = selected_instructions::IeeeFloatArithmeticForm {
+                operation: selected_instructions::IeeeFloatArithmeticOperation::Add,
+                format: semantic_vocabulary::IeeeFloatFormat::Binary32,
+            };
+            let add_key = keys
+                .for_semantic(
+                    selected_instructions::MachineSemanticKind::NearestIeeeFloatArithmetic(form),
+                )
+                .ok_or_else(invalid)?;
+            let mut emit_fadd =
+                |l: VirtualRegisterId,
+                 r: VirtualRegisterId|
+                 -> Result<VirtualRegisterId, SelectedInstructionError> {
+                    let dst = push_typed_scratch(builder, add_key, 2, gpr_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
+                        add_key,
+                        &[l, r, dst],
+                        provenance(row),
+                    )?;
+                    Ok(dst)
+                };
+            let s0 = emit_fadd(lanes[0], lanes[4])?;
+            let s1 = emit_fadd(lanes[1], lanes[5])?;
+            let s2 = emit_fadd(lanes[2], lanes[6])?;
+            let s3 = emit_fadd(lanes[3], lanes[7])?;
+            let p0 = emit_fadd(s0, s1)?;
+            let p1 = emit_fadd(s2, s3)?;
+            let total = emit_fadd(p0, p1)?;
+            memory(
+                builder,
+                row,
+                result.place,
+                0,
+                4,
+                SelectedMemoryAccessRole::WritePlace,
+            )?;
+            builder.emit_store(0, 4, destination, total, provenance(row))?;
+        }
+        LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
+            let (reg_kind, reg_key) = match operation {
+                Bin::AddF32x8 => (
+                    SelectedInstructionKind::PackedAddF32x4Reg,
+                    keys.packed_add_f32x4_reg.ok_or_else(invalid)?,
+                ),
+                Bin::SubF32x8 => (
+                    SelectedInstructionKind::PackedSubF32x4Reg,
+                    keys.packed_sub_f32x4_reg.ok_or_else(invalid)?,
+                ),
+                Bin::MulF32x8 => (
+                    SelectedInstructionKind::PackedMulF32x4Reg,
+                    keys.packed_mul_f32x4_reg.ok_or_else(invalid)?,
+                ),
+                _ => unreachable!(),
+            };
+            let (l_ptr, l_place, l_off, _) = input_ptrs[0];
+            let (r_ptr, r_place, r_off, _) = input_ptrs[1];
+            for half in [0u32, 16u32] {
+                let vl = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                memory(
+                    builder,
+                    row,
+                    l_place,
+                    l_off + half,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: half },
+                    load128,
+                    &[l_ptr, vl],
+                    provenance(row),
+                )?;
+                let vr = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                memory(
+                    builder,
+                    row,
+                    r_place,
+                    r_off + half,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: half },
+                    load128,
+                    &[r_ptr, vr],
+                    provenance(row),
+                )?;
+                let vout = push_typed_scratch(builder, reg_key, 2, vec_ty)?;
+                builder.emit(reg_kind, reg_key, &[vl, vr, vout], provenance(row))?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    half,
+                    16,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedStore128 { byte_offset: half },
+                    store128,
+                    &[destination, vout],
+                    provenance(row),
+                )?;
+            }
+        }
+        LegalizedScalarInstructionKind::PackedFloatTernary {
+            operation: Tern::FmaF32x8,
+            ..
+        } => {
+            let fma_key = keys.packed_fma_f32x4_reg.ok_or_else(invalid)?;
+            let (acc_ptr, acc_place, acc_off, _) = input_ptrs[0];
+            let (a_ptr, a_place, a_off, _) = input_ptrs[1];
+            let (b_ptr, b_place, b_off, _) = input_ptrs[2];
+            for half in [0u32, 16u32] {
+                let vacc = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                memory(
+                    builder,
+                    row,
+                    acc_place,
+                    acc_off + half,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: half },
+                    load128,
+                    &[acc_ptr, vacc],
+                    provenance(row),
+                )?;
+                let va = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                memory(
+                    builder,
+                    row,
+                    a_place,
+                    a_off + half,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: half },
+                    load128,
+                    &[a_ptr, va],
+                    provenance(row),
+                )?;
+                let vb = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                memory(
+                    builder,
+                    row,
+                    b_place,
+                    b_off + half,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: half },
+                    load128,
+                    &[b_ptr, vb],
+                    provenance(row),
+                )?;
+                let vout = push_typed_scratch(builder, fma_key, 3, vec_ty)?;
+                builder.emit(
+                    SelectedInstructionKind::PackedFmaF32x4Reg,
+                    fma_key,
+                    &[va, vb, vacc, vout],
+                    provenance(row),
+                )?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    half,
+                    16,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedStore128 { byte_offset: half },
+                    store128,
+                    &[destination, vout],
+                    provenance(row),
+                )?;
+            }
+        }
+        _ => unreachable!(),
+    }
+    builder.transport.pointers.push((result.place, destination));
+    Ok(())
+}

@@ -1,0 +1,374 @@
+//! Every write must preserve the defaults of the actual lent storage, even
+//! when its current descriptor displays fewer domains. Plan these questions
+//! after reference origins and lifetime ends have been published.
+
+use super::identity;
+use crate::{Unserved, refuse};
+use arena::{IdTable, NumericId};
+use semantic_vocabulary::MachineId;
+use terminal_check_tables::obligations::{ObligationKind, ObligationRow};
+use terminal_check_tables::program::MachineSources;
+use terminal_check_tables::{CheckTables, Checked, Construct, ProgramPoint};
+use terminal_psi::TerminalModule;
+use terminal_semantics::ModuleAnalyses;
+use terminal_semantics::descriptor_results::DescriptorSlotKind;
+use terminal_semantics::structural_qualifications::DefaultRequirements;
+
+fn build_defaults<'a>(
+    module: &'a TerminalModule,
+    machine: &'a terminal_psi::TerminalMachine,
+) -> Checked<DefaultRequirements<'a>> {
+    DefaultRequirements::new(
+        &module.types.structural_types,
+        &module.types.structural_domains,
+        machine,
+    )
+    .map_err(|error| {
+        refuse(
+            machine.id,
+            Construct::Machine,
+            Unserved::Machine(error.detail),
+        )
+    })
+}
+
+pub(crate) fn install(
+    module: &TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    tables: &mut CheckTables,
+    sources: &mut IdTable<MachineId, MachineSources>,
+    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
+    dirty: &[usize],
+    parallel: bool,
+) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
+    let defaults = if parallel && module.machines.len() >= 2 {
+        use rayon::prelude::*;
+        module
+            .machines
+            .par_iter()
+            .with_max_len(1)
+            .map(|machine| build_defaults(module, machine))
+            .collect::<Checked<Vec<_>>>()?
+    } else {
+        module
+            .machines
+            .iter()
+            .map(|machine| build_defaults(module, machine))
+            .collect::<Checked<Vec<_>>>()?
+    };
+    let roots = module
+        .machines
+        .iter()
+        .zip(&defaults)
+        .filter(|(_, required)| {
+            required.needs_borrowed_storage() || required.has_borrowed_read_source()
+        })
+        .map(|(machine, _)| machine.id);
+    let no_graph = |error: terminal_semantics::descriptor_results::DescriptorGraphError| {
+        if matches!(
+            error,
+            terminal_semantics::descriptor_results::DescriptorGraphError::MissingOrAmbiguousMachine(
+                _
+            )
+        ) {
+            return crate::publication::identity(
+                error.machine(),
+                format!(
+                    "default restoration has no complete borrowed-storage graph: {}",
+                    error.in_module(module)
+                ),
+            );
+        }
+        let mut refused = refuse(
+            error.machine(),
+            Construct::Machine,
+            Unserved::Machine("default restoration has no complete borrowed-storage graph"),
+        );
+        refused.detail = format!("{}: {}", refused.detail, error.in_module(module));
+        refused
+    };
+    // This pass edits no machine, so one bundle serves every analysis. Each
+    // machine replays from its own analysis over the bundle's rows, and every
+    // analysis takes the callee summaries another one already completed.
+    let analyses = match carried {
+        Some(reusable) => ModuleAnalyses::from_reusable(module, reusable, dirty),
+        None => ModuleAnalyses::new(module),
+    }
+    .map_err(no_graph)?
+    .with_nominal_calls(nominal_calls);
+    let graph = analyses
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, roots)
+        .map_err(no_graph)?;
+    let install_machine =
+        |machine: &terminal_psi::TerminalMachine,
+         required: DefaultRequirements,
+         machine_tables: &mut terminal_check_tables::MachineTables,
+         source: &mut MachineSources,
+         references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>|
+         -> Checked<()> {
+            use crate::lower::places::contents::{
+                append_resolved_storage_contents, interned_place, structural_path_to_segments,
+            };
+            let types = &module.types.structural_types;
+            let resolve_reads = required.has_borrowed_read_source();
+            let mut extra_demands = Vec::new();
+            let mut extra_clauses = Vec::new();
+            let mut existing_contents: Option<Vec<bool>> = None;
+            for block in &machine.blocks {
+                let mut at = ProgramPoint::BlockEntry(block.id);
+                for (position, operation) in block.operations.iter().enumerate() {
+                    let position = u32::try_from(position).map_err(|_| {
+                        identity(
+                            machine.id,
+                            "default restoration position exceeds the descriptor graph",
+                        )
+                    })?;
+                    let origin = *source.operations.get(operation.id).ok_or_else(|| {
+                        identity(machine.id, "default restoration lost its operation source")
+                    })?;
+                    let clauses = required
+                        .operation(module, operation, (block.id, position), references)
+                        .map_err(|error| {
+                            refuse(
+                                machine.id,
+                                Construct::Operation(operation.id),
+                                Unserved::Machine(error.detail),
+                            )
+                            .with_source_span(origin.authored_span())
+                        })?;
+                    if !matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::EstablishZeroedStructural {}
+                    ) {
+                        for item in &clauses {
+                            if let Some(&exact_root) = machine_tables.roots.get(item.root)
+                                && let Some(root_type) = machine.structural_place_type(item.root)
+                                && let Some(segments) =
+                                    structural_path_to_segments(types, root_type, &item.path)
+                                && interned_place(&machine_tables.places, exact_root, &segments)
+                                    .is_none()
+                            {
+                                let clause = required
+                                    .clause(item)
+                                    .map_err(|error| identity(machine.id, error.detail))?;
+                                extra_clauses.push((item.root, segments, item.carrier, clause));
+                            }
+                        }
+                    }
+                    if resolve_reads
+                        && let Some(scalar) = operation.result.scalar_ref()
+                        && let Some((read_root, read_path)) =
+                            referent_read_path(machine, types, &operation.kind)
+                    {
+                        for (backing_root, backing_path) in required.resolved_read_backings(
+                            read_root,
+                            &read_path,
+                            (block.id, position),
+                            references,
+                        ) {
+                            let Some(&exact_root) = machine_tables.roots.get(backing_root) else {
+                                continue;
+                            };
+                            let Some(root_type) = machine.structural_place_type(backing_root)
+                            else {
+                                continue;
+                            };
+                            let Some(segments) =
+                                structural_path_to_segments(types, root_type, &backing_path)
+                            else {
+                                continue;
+                            };
+                            let named = interned_place(
+                                &machine_tables.places,
+                                exact_root,
+                                &segments,
+                            )
+                            .is_some_and(|leaf| {
+                                let present = existing_contents.get_or_insert_with(|| {
+                                    let mut present = vec![false; machine_tables.places.len()];
+                                    for row in machine_tables.values.values() {
+                                        if let terminal_check_tables::values::ValueOrigin::StorageContent {
+                                            place,
+                                            ..
+                                        } = row.origin
+                                            && let Some(slot) = present.get_mut((place.get() - 1) as usize)
+                                        {
+                                            *slot = true;
+                                        }
+                                    }
+                                    present
+                                });
+                                present
+                                    .get((leaf.get() - 1) as usize)
+                                    .copied()
+                                    .unwrap_or(false)
+                            });
+                            if !named {
+                                extra_demands.push((backing_root, segments, scalar.scalar_type));
+                            }
+                        }
+                    }
+                    for clause in 0..clauses.len() {
+                        let clause = u32::try_from(clause).map_err(|_| {
+                            identity(machine.id, "default restoration has too many clauses")
+                        })?;
+                        let obligation = machine_tables.obligations.push(ObligationRow {
+                            kind: ObligationKind::DataDomain {
+                                operation: operation.id,
+                                clause,
+                            },
+                            created_at: at,
+                        });
+                        if source.obligations.push(origin) != obligation {
+                            return Err(identity(
+                                machine.id,
+                                "default restoration question/source identities differ",
+                            ));
+                        }
+                    }
+                    at = ProgramPoint::AfterOperation(operation.id);
+                }
+            }
+            if !extra_demands.is_empty() || !extra_clauses.is_empty() {
+                append_resolved_storage_contents(
+                    module,
+                    machine,
+                    &required,
+                    machine_tables,
+                    &extra_demands,
+                    &extra_clauses,
+                )?;
+            }
+            Ok(())
+        };
+    let aligned = module.machines.len() == tables.machines.len()
+        && module.machines.len() == sources.len()
+        && module
+            .machines
+            .iter()
+            .zip(tables.machines.keys().zip(sources.keys()))
+            .all(|(machine, (table_id, source_id))| {
+                machine.id == table_id && machine.id == source_id
+            });
+    if parallel && aligned && module.machines.len() >= 2 {
+        use rayon::prelude::*;
+        let work: Vec<_> = module
+            .machines
+            .iter()
+            .zip(defaults)
+            .zip(
+                tables
+                    .machines
+                    .iter_mut()
+                    .map(|(_, tables)| tables)
+                    .zip(sources.iter_mut().map(|(_, source)| source)),
+            )
+            .collect();
+        let results: Vec<Checked<()>> = work
+            .into_par_iter()
+            .with_max_len(1)
+            .map(|((machine, required), (machine_tables, source))| {
+                let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+                install_machine(machine, required, machine_tables, source, &mut references)
+            })
+            .collect();
+        for result in results {
+            result?;
+        }
+    } else {
+        let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+        for (machine, required) in module.machines.iter().zip(defaults) {
+            let machine_tables = tables
+                .machines
+                .get_mut(machine.id)
+                .ok_or_else(|| identity(machine.id, "default restoration lost its check tables"))?;
+            let source = sources
+                .get_mut(machine.id)
+                .ok_or_else(|| identity(machine.id, "default restoration lost its source owner"))?;
+            install_machine(machine, required, machine_tables, source, &mut references)?;
+        }
+    }
+    Ok(Some(analyses.into_reusable()))
+}
+
+fn referent_read_path(
+    machine: &terminal_psi::TerminalMachine,
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    kind: &terminal_psi::OperationKind,
+) -> Option<(
+    semantic_vocabulary::PlaceId,
+    Vec<terminal_psi::StructuralPathSegment>,
+)> {
+    use semantic_vocabulary::CanonicalStructuralPathSegment as Canonical;
+    use terminal_check_tables::bindings::Segment;
+    use terminal_psi::{OperationKind, StructuralPathSegment};
+
+    let canonical_to_segment = |step: Canonical| match step {
+        Canonical::Field(field) => Segment::Field(field),
+        Canonical::Case(case) => Segment::Case(case),
+        Canonical::FixedIndex(index) => Segment::FixedIndex(index),
+        Canonical::Referent => Segment::Referent,
+    };
+
+    match kind {
+        OperationKind::PrimitiveScalarRead { source, path }
+        | OperationKind::StructuralLeafCopy { source, path }
+            if path.contains(&StructuralPathSegment::Referent) =>
+        {
+            Some((*source, path.clone()))
+        }
+        OperationKind::ScalarStructuralField {
+            source,
+            path,
+            field,
+        }
+        | OperationKind::BooleanStructuralField {
+            source,
+            path,
+            field,
+        } if path.contains(&Canonical::Referent) => {
+            let root_type = machine.structural_place_type(*source)?;
+            let mut segments: Vec<Segment> =
+                path.iter().copied().map(canonical_to_segment).collect();
+            segments.push(Segment::Field(*field));
+            let resolved = terminal_semantics::descriptor_lifetimes::descriptor_path(
+                types, root_type, &segments,
+            )?;
+            Some((*source, resolved))
+        }
+        OperationKind::StructuralCaseLeafCopy { source, path }
+            if path.contains(&Canonical::Referent) =>
+        {
+            let root_type = machine.structural_place_type(*source)?;
+            let segments: Vec<Segment> = path.iter().copied().map(canonical_to_segment).collect();
+            let resolved = terminal_semantics::descriptor_lifetimes::descriptor_path(
+                types, root_type, &segments,
+            )?;
+            Some((*source, resolved))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn install_rejects_missing_machine_tables_as_foreign_identity() {
+        let machine_id = MachineId::new(1).unwrap();
+        let mut module = TerminalModule::for_entry(machine_id);
+        module
+            .machines
+            .push(super::super::empty_machine(machine_id));
+        let mut tables = CheckTables::default();
+        let mut sources = IdTable::default();
+        let err = match install(&module, &[], &mut tables, &mut sources, None, &[], false) {
+            Ok(_) => panic!("missing machine tables must be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(err.detail, "default restoration lost its check tables");
+    }
+}

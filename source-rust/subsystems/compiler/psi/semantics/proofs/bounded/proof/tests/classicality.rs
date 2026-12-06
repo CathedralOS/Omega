@@ -94,11 +94,7 @@ fn only_rules_admitted_as_provisional_are_marked_so() {
             rule.is_provisional(),
             matches!(
                 rule,
-                AcceptedProofRule::IntegerRemainderWithinDividend
-                    | AcceptedProofRule::IntegerQuotientAtMostDividend
-                    | AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix
-                    | AcceptedProofRule::IntegerMultipleRemainder
-                    | AcceptedProofRule::IeeeFloatOrderChain
+                AcceptedProofRule::IeeeFloatOrderChain
                     | AcceptedProofRule::FloatMeaningNormalization
                     | AcceptedProofRule::FloatIntegerConversion
                     | AcceptedProofRule::IntegerFloatExact

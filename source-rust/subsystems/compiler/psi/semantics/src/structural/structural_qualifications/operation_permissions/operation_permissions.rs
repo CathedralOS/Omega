@@ -29,10 +29,38 @@ struct Subject {
 }
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct PublicInput {
-    contract: semantic_vocabulary::ContractId,
+    contract: PublicRequirement,
     ordinal: usize,
     selected: Vec<StructuralPathSegment>,
 }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum PublicRequirement {
+    Checked(semantic_vocabulary::ContractId),
+    Boundary(semantic_vocabulary::BoundaryMachineId),
+    // Available only while proving the source conformance whose generated
+    // entry forwards the requirement's formal to this implementation.
+    SourceWitness {
+        entry: MachineId,
+        declaration: terminal_psi::TerminalIdentityIndex,
+        callable: terminal_psi::TerminalIdentityIndex,
+    },
+}
+
+impl PublicRequirement {
+    fn formals(
+        self,
+        module: &TerminalModule,
+    ) -> Option<&[terminal_psi::StructuralParameterDeclaration]> {
+        match self {
+            Self::Checked(id) => Some(&module.declaration_contract(id)?.structural_parameters),
+            Self::Boundary(id) => Some(&module.boundary_machine(id)?.structural_parameters),
+            Self::SourceWitness { entry, .. } => {
+                Some(&module.machine(entry)?.structural_parameters)
+            }
+        }
+    }
+}
+
 type Caller = (
     schema_reflection::CallableDescription,
     StructuralEstablishmentRoute,
@@ -40,7 +68,7 @@ type Caller = (
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum PolicyRequirement {
-    Structural(StructuralDomainId, Vec<StructuralPathSegment>),
+    Structural(StructuralDomainId, Vec<StructuralPathSegment>, bool),
     Scalar(semantic_vocabulary::ScalarDomainId),
 }
 
@@ -54,7 +82,7 @@ struct RuleJudgment<'a> {
 
 enum IncomingAccess<'a> {
     Direct(
-        Judged<Option<&'a terminal_psi::MachineContract>>,
+        Judged<Option<PublicRequirement>>,
         DescriptorActualInputs<'a>,
     ),
     Prepared(DescriptorActualInputs<'a>),
@@ -63,6 +91,8 @@ enum IncomingAccess<'a> {
 struct Permissions<'a> {
     module: &'a TerminalModule,
     graph: DescriptorRowView<'a>,
+    // Each public requirement accounts for every selected target body.
+    routed_providers: Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>,
     /// The same rows sorted by machine, for lookup and for checking callers
     /// in a fixed order.
     by_id: Vec<&'a DescriptorMachine>,
@@ -146,7 +176,7 @@ impl<'a> Permissions<'a> {
         machine: MachineId,
         position: DescriptorPosition,
         query: &DescriptorContentsQuery,
-        include_contained_scalars: bool,
+        include_contents: bool,
         requirements: &mut Vec<PolicyRequirement>,
     ) -> Judged<()> {
         if query
@@ -223,12 +253,13 @@ impl<'a> Permissions<'a> {
             &selected,
             &contract.qualifications,
             contract.projected_qualifications.iter(),
+            include_contents,
             requirements,
         )?;
         self.scalar_policy_requirements(
             contract.carrier,
             &selected,
-            include_contained_scalars,
+            include_contents,
             requirements,
         );
         Ok(())
@@ -257,7 +288,7 @@ impl<'a> Permissions<'a> {
         &self,
         carrier: StructuralTypeId,
         selected: &[StructuralPathSegment],
-        include_contained_scalars: bool,
+        include_contents: bool,
         requirements: &mut Vec<PolicyRequirement>,
     ) {
         let types = &self.module.types.structural_types;
@@ -276,7 +307,7 @@ impl<'a> Permissions<'a> {
                         requirements,
                     );
                 }
-                _ if include_contained_scalars => {
+                _ if include_contents => {
                     let mut pending = vec![tip.id];
                     let mut visited = Vec::new();
                     while let Some(ty_id) = pending.pop() {
@@ -340,6 +371,7 @@ impl<'a> Permissions<'a> {
         selected: &[StructuralPathSegment],
         whole: &[StructuralDomainId],
         projected: impl Iterator<Item = &'input StructuralPathQualification>,
+        include_contents: bool,
         requirements: &mut Vec<PolicyRequirement>,
     ) -> Judged<()> {
         let mut add = |id, prefix: &[StructuralPathSegment]| -> Judged<()> {
@@ -353,7 +385,7 @@ impl<'a> Permissions<'a> {
                     .is_some()
             {
                 selected[prefix.len()..].to_vec()
-            } else if StructuralPathQualification::selected_suffix(prefix, selected).is_some() {
+            } else if include_contents && StructuralPathQualification::selected_suffix(prefix, selected).is_some() {
                 // Observing a whole value also observes its governed parts.
                 Vec::new()
             } else {
@@ -368,7 +400,7 @@ impl<'a> Permissions<'a> {
                     "access through a reference stored inside this value has not been checked yet",
                 ));
             }
-            requirements.push(PolicyRequirement::Structural(id, relative));
+            requirements.push(PolicyRequirement::Structural(id, relative, include_contents));
             Ok(())
         };
         for id in whole {
@@ -427,7 +459,7 @@ impl<'a> Permissions<'a> {
 
     fn public_input(
         &self,
-        public: &terminal_psi::MachineContract,
+        public: PublicRequirement,
         callee: MachineId,
         query: &DescriptorContentsQuery,
     ) -> Judged<PublicInput> {
@@ -439,8 +471,8 @@ impl<'a> Permissions<'a> {
             .ok_or_else(|| failure(callee, "the accessed input has no realization formal"))?;
         let realized = &body.structural_parameters[ordinal];
         let formal = public
-            .structural_parameters
-            .get(ordinal)
+            .formals(self.module)
+            .and_then(|formals| formals.get(ordinal))
             .filter(|formal| {
                 formal.position == realized.position
                     && formal.structural_type == realized.structural_type
@@ -460,13 +492,18 @@ impl<'a> Permissions<'a> {
         )
         .ok_or_else(|| failure(callee, "the public input has no exact accessed field"))?;
         Ok(PublicInput {
-            contract: public.id,
+            contract: public,
             ordinal,
             selected,
         })
     }
 
     fn callers(&mut self, subject: &Subject) -> Judged<Vec<Subject>> {
+        // Literal storage has no lending activation. Its declaration can be in
+        // another machine, so its place cannot be looked up in this frame.
+        if matches!(subject.source, DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { .. })) {
+            return Ok(Vec::new());
+        }
         let current = self.descriptor(subject.machine)?;
         // A returning step releases the storage packed into its incoming owner.
         // The owner identifies which caller to follow. Argument substitution
@@ -585,7 +622,65 @@ impl<'a> Permissions<'a> {
             StructuralEstablishmentRoute::ExactMachine { .. } => {
                 return caller_matches_machine(self.module, subject.machine, caller);
             }
-            StructuralEstablishmentRoute::BoundaryRequirement { .. } => return Ok(false),
+            StructuralEstablishmentRoute::BoundaryRequirement {
+                declaration,
+                requirement_identity,
+            } => {
+                let Some(input) = &subject.public_input else {
+                    return Ok(false);
+                };
+                if let PublicRequirement::SourceWitness {
+                    entry,
+                    declaration: issued,
+                    callable,
+                } = input.contract
+                {
+                    if entry != subject.machine
+                        || issued != declaration.identity()
+                        || callable != *requirement_identity
+                        || !description.0
+                        || self.module.identities.text(callable).map(str::as_bytes)
+                            != Some(description.1[1].as_slice())
+                    {
+                        return Ok(false);
+                    }
+                    // A generated witness lends only its own formal. A value
+                    // independently acquired by the implementation has no
+                    // lineage back to that formal.
+                    if matches!(subject.source, DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { .. })) {
+                        return Ok(false);
+                    }
+                    let root = self.query(subject.machine, &subject.source)?.root;
+                    return Ok(boundary_accesses::witness_supplies_root(
+                        self.machine(entry)?,
+                        input.ordinal,
+                        root,
+                    ));
+                }
+                let PublicRequirement::Boundary(id) = input.contract else {
+                    return Ok(false);
+                };
+                let Some(header) = self.module.boundary_machine(id) else {
+                    return Err(failure(
+                        subject.machine,
+                        "the selected boundary requirement is absent",
+                    ));
+                };
+                let Some(checked) = &header.declaration else {
+                    return Ok(false);
+                };
+                if header.identity != *requirement_identity || &checked.source.state != declaration
+                {
+                    return Ok(false);
+                }
+                return self.requirement_caller(
+                    subject,
+                    description,
+                    declaration,
+                    *requirement_identity,
+                    checked.source.semantic_declaration,
+                );
+            }
             StructuralEstablishmentRoute::CheckedRequirement {
                 declaration,
                 requirement_identity,
@@ -596,15 +691,15 @@ impl<'a> Permissions<'a> {
         let Some(input) = &subject.public_input else {
             return Ok(false);
         };
-        let public = self
-            .module
-            .declaration_contract(input.contract)
-            .ok_or_else(|| {
-                failure(
-                    subject.machine,
-                    "the selected caller lost its public contract",
-                )
-            })?;
+        let PublicRequirement::Checked(id) = input.contract else {
+            return Ok(false);
+        };
+        let public = self.module.declaration_contract(id).ok_or_else(|| {
+            failure(
+                subject.machine,
+                "the selected caller lost its public contract",
+            )
+        })?;
         let dispatch = public
             .selected_application
             .as_ref()
@@ -628,6 +723,17 @@ impl<'a> Permissions<'a> {
         {
             return Ok(false);
         }
+        self.requirement_caller(subject, description, owner, callable, semantic)
+    }
+
+    fn requirement_caller(
+        &self,
+        subject: &Subject,
+        description: &schema_reflection::CallableDescription,
+        owner: &terminal_psi::NominalDeclarationIdentity,
+        callable: terminal_psi::TerminalIdentityIndex,
+        semantic: terminal_psi::TerminalIdentityIndex,
+    ) -> Judged<bool> {
         let identities = &self.module.identities;
         if !description.0
             || identities.text(semantic).map(str::as_bytes) != Some(description.1[0].as_slice())
@@ -779,8 +885,8 @@ impl<'a> Permissions<'a> {
                     )
                 });
         for requirement in requirements {
-            let (plan, selected) = match requirement {
-                PolicyRequirement::Structural(id, selected) => {
+            let (plan, selected, include_contents) = match requirement {
+                PolicyRequirement::Structural(id, selected, include_contents) => {
                     // The transferred value carries its own domains, including those on
                     // nested members. Removing it from a governed parent still takes a
                     // strict subpath of that parent's subject and needs its permission.
@@ -793,7 +899,7 @@ impl<'a> Permissions<'a> {
                     let Some(plan) = &declaration.access_policy else {
                         continue;
                     };
-                    (plan, selected)
+                    (plan, selected, include_contents)
                 }
                 PolicyRequirement::Scalar(id) => {
                     if intact_transfer {
@@ -806,12 +912,13 @@ impl<'a> Permissions<'a> {
                     let Some(plan) = &declaration.access_policy else {
                         continue;
                     };
-                    (plan, Vec::new())
+                    (plan, Vec::new(), true)
                 }
             };
             let mut enforce = |path: &[StructuralPathSegment], allowed: &[Caller], denied| {
-                if StructuralPathQualification::selected_suffix(path, &selected).is_none()
-                    && StructuralPathQualification::selected_suffix(&selected, path).is_none()
+                if (path.len() > selected.len() && !include_contents)
+                    || (StructuralPathQualification::selected_suffix(path, &selected).is_none()
+                    && StructuralPathQualification::selected_suffix(&selected, path).is_none())
                 {
                     return Ok(());
                 }
@@ -871,7 +978,7 @@ impl<'a> Permissions<'a> {
         &mut self,
         original: Subject,
         operation: AccessOperation,
-        include_contained_scalars: bool,
+        include_contents: bool,
         requirements: Vec<PolicyRequirement>,
     ) -> Judged<()> {
         // Original displayed qualifications apply to every possible
@@ -898,21 +1005,33 @@ impl<'a> Permissions<'a> {
             let retained = matches!(subject.source, DescriptorSourceOrigin::OwnerBacking(_));
             visited.insert(subject.clone(), !retained);
             let mut requirements = Vec::new();
-            if !retained {
+            if let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { machine, place }) = &subject.source {
+                if operation.reads_and_writes().1 {
+                    return Err(failure(subject.machine, "immutable byte literal storage cannot be modified"));
+                }
+                if !matches!(self.descriptor(*machine)?.place_definition(*place), Some(DescriptorDefinition::Literal)) {
+                    return Err(failure(subject.machine, "the backing has no unique byte literal declaration"));
+                }
+                let contract = terminal_payload_contract(self.machine(*machine)?, *place)
+                    .ok_or_else(|| failure(subject.machine, "the byte literal has no declared access contract"))?;
+                self.policy_requirements(
+                    *machine, &[], &contract.qualifications, contract.projected_qualifications.iter(), include_contents, &mut requirements,
+                )?;
+            } else if !retained {
                 let query = self.query(subject.machine, &subject.source)?;
                 self.requirements(
                     subject.machine,
                     subject.position,
                     &query,
-                    include_contained_scalars,
+                    include_contents,
                     &mut requirements,
                 )?;
             }
             if let Some(input) = &subject.public_input {
-                let formal = self
-                    .module
-                    .declaration_contract(input.contract)
-                    .and_then(|contract| contract.structural_parameters.get(input.ordinal))
+                let formal = input
+                    .contract
+                    .formals(self.module)
+                    .and_then(|formals| formals.get(input.ordinal))
                     .ok_or_else(|| {
                         failure(subject.machine, "the selected access has no public input")
                     })?;
@@ -924,6 +1043,7 @@ impl<'a> Permissions<'a> {
                         .projected_qualifications
                         .iter()
                         .chain(&formal.additional_input_qualifications),
+                    include_contents,
                     &mut requirements,
                 )?;
             }
@@ -944,15 +1064,22 @@ impl<'a> Permissions<'a> {
         }
         Ok(())
     }
-    /// A public operation whose published contract excludes writes cannot
-    /// violate a writer rule. Read and observation requirements need their
-    /// own evidence, even when no writes can occur.
-    fn accesses_through_read_only_calls(
+    fn accesses_through_public_calls(
         &mut self,
         machine: MachineId,
+        check_reads: bool,
     ) -> Judged<Option<Vec<(DescriptorPosition, usize)>>> {
         let descriptor = self.descriptor(machine)?;
+        let body = self.machine(machine)?;
+        let scalars = std::cell::OnceCell::new();
+        let scalar_type = |id| {
+            scalars
+                .get_or_init(|| crate::normal_completion::ReturnSources::new(body).ok())
+                .as_ref()?
+                .scalar_type(id)
+        };
         let mut sites = Vec::new();
+        let mut argument_accesses = Vec::new();
         for (position, call) in descriptor.known_invocations() {
             if call.callee().is_some()
                 || descriptor
@@ -961,36 +1088,25 @@ impl<'a> Permissions<'a> {
             {
                 continue;
             }
-            // A shared argument can still carry writable referents or atomic
-            // storage. Only an observation with no arguments has no such route.
             let operation = self
                 .block(machine, position.0)?
                 .operations
                 .get(position.1 as usize);
-            let observation = operation.is_some_and(|op| {
-                call.owner == terminal_psi::InvocationOwner::Operation(op.id)
-                    && matches!(
-                        &op.kind,
-                        OperationKind::BoundaryCall { arguments, structural_arguments, completion_receipts, .. }
-                        if arguments.is_empty() && structural_arguments.is_empty() && completion_receipts.is_empty()
-                    )
-            });
-            if observation
-                && matches!(
-                    &call.target,
-                    crate::descriptor_results::DescriptorInvocationTarget::Provider {
-                        write_effect: crate::descriptor_results::ProviderWriteEffect::None,
-                        invalidates_contents: false,
-                        effects,
-                        ..
-                    } if effects.is_empty()
-                )
-                && descriptor
-                    .private_storage
-                    .read_only_boundary_calls
-                    .binary_search(position)
-                    .is_ok()
+            if let Some(op) = operation
+                && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
+                && let OperationKind::BoundaryCall { boundary, .. } = &op.kind
+                && boundary_accesses::routed_bodies(&self.routed_providers, *boundary).is_some()
             {
+                // This exact installation's body is itself checked on the public
+                // argument lineage. Its private write frame never becomes the
+                // caller's published frame.
+                sites.push((*position, call.owner));
+                continue;
+            }
+            if let Some(accesses) =
+                operation.and_then(|op| self.closed_argument_accesses(op, call, scalar_type))
+            {
+                argument_accesses.extend(accesses.into_iter().map(|actual| (*position, actual)));
                 sites.push((*position, call.owner));
                 continue;
             }
@@ -1001,13 +1117,26 @@ impl<'a> Permissions<'a> {
                 .and_then(|id| self.module.declaration_contract(id));
             // The public write ceiling belongs to the requirement. A selected
             // implementation's private frame cannot close an unpublished ceiling.
-            if !public.is_some_and(|header| header.published_writes.as_deref() == Some(&[])) {
+            if check_reads
+                || !public.is_some_and(|header| header.published_writes.as_deref() == Some(&[]))
+            {
                 return Ok(None);
             }
             sites.push((*position, call.owner));
         }
         sites.sort_unstable();
         sites.dedup();
+        for (position, actual) in argument_accesses {
+            if check_reads || actual.operation != AccessOperation::Read {
+                self.memory_query(
+                    machine,
+                    position,
+                    actual.operation,
+                    actual.query,
+                    actual.bytes,
+                )?;
+            }
+        }
         self.analysis
             .direct_accesses_outside_checked_calls(machine, &sites)
             .map_err(|detail| failure(machine, detail))
@@ -1035,37 +1164,66 @@ impl<'a> Permissions<'a> {
                 ));
             }
         };
+        let bytes = self
+            .block(machine, position.0)?
+            .operations
+            .get(position.1 as usize)
+            .and_then(|op| ByteSequenceAccess::for_operation(&op.kind));
+        self.memory_query(machine, position, operation, query, bytes)
+    }
+
+    fn memory_query(
+        &mut self,
+        machine: MachineId,
+        position: DescriptorPosition,
+        operation: AccessOperation,
+        query: DescriptorContentsQuery,
+        bytes: Option<ByteSequenceAccess>,
+    ) -> Judged<()> {
         let block = self.block(machine, position.0)?;
-        let instruction = block.operations.get(position.1 as usize);
-        let case_match = instruction.is_none()
-            && position.1 as usize == block.operations.len()
-            && matches!(block.terminator, Terminator::StructuralCase { .. });
-        let include_contained_scalars = !case_match;
+        if position.1 as usize == block.operations.len()
+            && operation == AccessOperation::Read
+            && let Terminator::StructuralCase { source, path, cases } = &block.terminator
+            && query.root == *source
+            && self.descriptor(machine)?.place_types.get(source).and_then(|root_type|
+                contents_membership_path(&self.module.types.structural_types, *root_type, &query.steps)
+            ).as_deref() == Some(path)
+        {
+            // Matching reads the tag and the bound scalar payloads. Passing an
+            // intact structural payload along an edge preserves its own policy.
+            for case in cases {
+                for field in &case.payload_fields {
+                    use crate::descriptor_lifetimes::DescriptorPathSegment;
+                    let mut payload = query.clone();
+                    payload.steps.extend([
+                        DescriptorContentsStep::Address(DescriptorPathSegment::Case(case.case)),
+                        DescriptorContentsStep::Address(DescriptorPathSegment::Field(*field)),
+                    ]);
+                    self.check_query(machine, position, operation, payload, None, true)?;
+                }
+            }
+            return self.check_query(machine, position, operation, query, bytes, false);
+        }
+        self.check_query(machine, position, operation, query, bytes, true)
+    }
+
+    fn check_query(
+        &mut self,
+        machine: MachineId,
+        position: DescriptorPosition,
+        operation: AccessOperation,
+        query: DescriptorContentsQuery,
+        bytes: Option<ByteSequenceAccess>,
+        include_contents: bool,
+    ) -> Judged<()> {
         let mut requirements = Vec::new();
         self.requirements(
             machine,
             position,
             &query,
-            include_contained_scalars,
+            include_contents,
             &mut requirements,
         )?;
-        if case_match
-            && let Terminator::StructuralCase { cases, .. } =
-                &self.block(machine, position.0)?.terminator
-        {
-            let fields: Vec<_> = cases
-                .iter()
-                .flat_map(|case| case.payload_fields.iter().copied())
-                .collect();
-            for field in fields {
-                self.push_scalar_set(
-                    crate::scalar_qualifications::field_qualifications(self.module, field),
-                    &mut requirements,
-                );
-            }
-            requirements.sort();
-            requirements.dedup();
-        }
         let check_source = |checker: &mut Self, source| {
             checker.subject(
                 Subject {
@@ -1076,17 +1234,11 @@ impl<'a> Permissions<'a> {
                     public_input: None,
                 },
                 operation,
-                include_contained_scalars,
+                include_contents,
                 requirements.clone(),
             )
         };
-        let instruction = self
-            .block(machine, position.0)?
-            .operations
-            .get(position.1 as usize);
-        let bytes = if instruction.and_then(|op| ByteSequenceAccess::for_operation(&op.kind))
-            == Some(ByteSequenceAccess::Bytes)
-        {
+        let bytes = if bytes == Some(ByteSequenceAccess::Bytes) {
             let root = self
                 .descriptor(machine)?
                 .place_types
@@ -1219,6 +1371,7 @@ impl<'a> Permissions<'a> {
         Ok(())
     }
 }
+mod boundary_accesses;
 mod isolated_requirement;
 
 fn has_operation_rules(module: &TerminalModule, id: StructuralDomainId) -> bool {
@@ -1294,9 +1447,70 @@ fn type_has_governed_scalar(module: &TerminalModule, root: StructuralTypeId) -> 
     false
 }
 
+// Inlining can leave a body with no remaining invocation. A closed product
+// has its installed entry points; a source conformance witness has its one
+// authenticated forwarding entry. Open declarations keep every caller.
+fn closed_callers(
+    rows: &DescriptorRowSource<'_, '_>,
+    has_routed_providers: bool,
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+) -> Option<Vec<MachineId>> {
+    let module = rows.module();
+    let Some(TargetMachineCallable::Machine(entry)) = module.entry else {
+        return None;
+    };
+    match source_witnesses {
+        [] if has_routed_providers && !module.interfaces.program_entry_contracts.is_empty() => {}
+        [witness] => {
+            boundary_accesses::witnessed_requirement(module, source_witnesses, entry, witness.owner)?;
+        }
+        _ => return None,
+    }
+    if !module.interfaces.provider_exports.is_empty()
+        || !module.interfaces.callback_applications.is_empty()
+        || !module.interfaces.installed_interrupt_registrations.is_empty()
+        || !module.interfaces.boundary_application_candidates.is_empty()
+        || !module.execution.task_activation_demands.is_empty()
+        || !module.execution.suspension_call_sites.is_empty()
+        || !module.execution.suspension_call_plans.is_empty()
+        || !module.execution.packages.openings.is_empty()
+        || module.interfaces.boundary_machines.iter().any(|header| {
+            !header.program_local_root_introductions.is_empty()
+                || header.declaration.as_ref().is_some_and(|declaration| {
+                    matches!(declaration.execution, terminal_psi::CheckedBoundaryExecution::OwnedActivation(_))
+                })
+        })
+    {
+        return None;
+    }
+
+    // Include all candidate bodies, every declared target entry, and every
+    // function available by address, whether or not the current target uses it.
+    let addresses = module.machines.iter().flat_map(|machine| machine.operations()).filter_map(|op| {
+        match op.kind {
+            OperationKind::MachineAddress { machine } => Some(machine),
+            _ => None,
+        }
+    });
+    let roots = std::iter::once(entry)
+        .chain(module.interfaces.program_entry_contracts.iter().map(|row| row.entry))
+        .chain(module.interfaces.provider_candidates.iter().map(|row| row.candidate))
+        .chain(module.execution.callables.descriptors.iter().map(|row| row.machine))
+        .chain(addresses);
+    let values = rows.analyses().ok()?.callable_values().ok()?;
+    let summary = crate::callable_values::reachable_callable_invocations(values, roots).ok()?;
+    if summary.invocations.iter().any(|row| {
+        row.invocation.boundary.is_none() && !row.targets_are_resolved()
+    }) {
+        return None;
+    }
+    Some(summary.reached_machines)
+}
+
 pub(super) fn validate(
     rows: &DescriptorRowSource<'_, '_>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
 ) -> Judged<()> {
     let module = rows.module();
     let has_rules = |id| has_operation_rules(module, id);
@@ -1392,6 +1606,24 @@ pub(super) fn validate(
             "the compiler cannot check access through this public entry yet",
         );
     }
+    let routed_providers = boundary_accesses::routed_provider_bodies(module);
+    if !routed_providers.is_empty() {
+        let bodies: std::collections::BTreeSet<_> =
+            routed_providers.iter().map(|(_, body)| *body).collect();
+        roots.extend(bodies.iter().copied());
+        // Include public dispatches and direct callers even when the caller's
+        // own places have no qualification. Only the former carry authority.
+        roots.extend(module.machines.iter().filter_map(|machine| {
+            (machine.operations().any(|operation| matches!(&operation.kind,
+                OperationKind::BoundaryCall { boundary, .. } if boundary_accesses::routed_bodies(&routed_providers, *boundary).is_some()))
+                || machine.module_invocations().any(|call| bodies.contains(&call.inputs.callee)))
+                .then_some(machine.id)
+        }));
+    }
+    let live = closed_callers(rows, !routed_providers.is_empty(), source_witnesses);
+    if let Some(live) = &live {
+        roots.retain(|id| live.binary_search(id).is_ok());
+    }
     let graph = rows
         .closure(DescriptorSlotKind::BorrowedStorage, roots.iter().copied())
         .map_err(|error| StructuralQualificationError {
@@ -1431,6 +1663,7 @@ pub(super) fn validate(
     }
     let mut permissions = Permissions {
         module,
+        routed_providers,
         graph: graph.view(),
         by_id: by_id.clone(),
         analysis: DescriptorAnalysis::with_borrowed_storage_slots(
@@ -1459,7 +1692,13 @@ pub(super) fn validate(
                         ));
                     }
                     let Some(id) = invocation.required_contract else {
-                        return Ok(None);
+                        let witness = boundary_accesses::witnessed_requirement(
+                            module,
+                            source_witnesses,
+                            caller.id,
+                            callee,
+                        );
+                        return Ok(witness);
                     };
                     let public = module
                         .invocation_machine_contract(callee, Some(id))
@@ -1481,7 +1720,7 @@ pub(super) fn validate(
                         callee,
                     )
                     .map_err(|detail| failure(caller.id, detail))?;
-                    Ok(Some(public))
+                    Ok(Some(PublicRequirement::Checked(public.id)))
                 });
                 permissions.incoming.push((
                     callee,
@@ -1490,6 +1729,26 @@ pub(super) fn validate(
                     call.owner,
                     IncomingAccess::Direct(invocation, call.actual_inputs()),
                 ));
+            } else if let Some(op) = permissions
+                .block(caller.id, position.0)?
+                .operations
+                .get(position.1 as usize)
+                && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
+                && let OperationKind::BoundaryCall { boundary, .. } = &op.kind
+                && let Some(bodies) = boundary_accesses::routed_bodies(&permissions.routed_providers, *boundary)
+            {
+                for &(_, callee) in bodies {
+                    permissions.incoming.push((
+                        callee,
+                        caller.id,
+                        *position,
+                        call.owner,
+                        IncomingAccess::Direct(
+                            Ok(Some(PublicRequirement::Boundary(*boundary))),
+                            call.actual_inputs(),
+                        ),
+                    ));
+                }
             } else if let Some(ActivationAccess::Prepare(worker)) =
                 caller.activation_access(*position, call.owner)
             {
@@ -1519,12 +1778,17 @@ pub(super) fn validate(
             }
         }
     }
+    if let Some(live) = &live {
+        permissions.incoming.retain(|(callee, caller, ..)| {
+            live.binary_search(callee).is_err() || live.binary_search(caller).is_ok()
+        });
+    }
     permissions
         .incoming
         .sort_by_key(|row| (row.0, row.1, row.2, row.3));
     // A dependency used only to recover the worker's eventual result is not
     // an executing helper. Charge the worker's own accesses only when stepped.
-    let only_writer_rules = module
+    let mut policies = module
         .types
         .structural_domains
         .iter()
@@ -1536,12 +1800,11 @@ pub(super) fn validate(
                 .domains
                 .iter()
                 .filter_map(|domain| domain.access_policy.as_ref()),
-        )
-        .all(|policy| {
-            policy.readers.is_empty()
-                && policy.observations.is_empty()
-                && policy.reach.services().len() == 0
-        });
+        );
+    let check_reads = policies.clone().any(|policy| !policy.readers.is_empty());
+    let only_memory_rules =
+        policies.all(|policy| policy.observations.is_empty() && policy.reach.services().len() == 0);
+
     let mut checked = std::collections::BTreeSet::new();
     while let Some(identity) = roots.pop() {
         if !checked.insert(identity) {
@@ -1555,12 +1818,12 @@ pub(super) fn validate(
         {
             Some(frame) => frame.to_vec(),
             None => {
-                let read_only = if only_writer_rules {
-                    permissions.accesses_through_read_only_calls(identity)?
+                let bounded = if only_memory_rules {
+                    permissions.accesses_through_public_calls(identity, check_reads)?
                 } else {
                     None
                 };
-                if let Some(frame) = read_only {
+                if let Some(frame) = bounded {
                     frame
                 } else {
                     // A helper inherits its callers' access rules. Its local proof

@@ -142,6 +142,10 @@ pub struct PublishedProductSource {
 }
 
 impl PublishedProductSource {
+    pub fn artifact(&self) -> &PublishedPsi {
+        &self.artifact
+    }
+
     pub fn for_target(&self, target: &str) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
         if let Some((_, errors)) = self.unavailable.iter().find(|(name, _)| name == target) {
             return Err(errors.clone());

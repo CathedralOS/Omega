@@ -190,7 +190,7 @@ impl TypedTrees {
             proof_output_calls: Vec::new(),
             declaration_indexes: declaration_index::DeclarationIndexes::default(),
             ranking_expression_custody: Default::default(),
-            pending_const_range_endpoints: std::collections::HashSet::new(),
+            pending_const_range_endpoints: crate::storage::HandleSet::new(),
             constant_recipes: arena::RootedArena::new(),
             constant_expression_contexts: arena::RootedArena::new(),
             constant_recipe_closure: constant_recipes::ConstantRecipeClosure::default(),

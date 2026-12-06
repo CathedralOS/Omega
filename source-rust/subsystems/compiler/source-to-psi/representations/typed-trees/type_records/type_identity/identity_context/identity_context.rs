@@ -1398,6 +1398,24 @@ fn normalize_type_identity_other(
             .intern(program)
         }
         TypeReferenceNode::Named { symbol, name } => {
+            if context.formation_source
+                && let Some((family, argument)) = program
+                    .type_reference_table
+                    .integer_family_argument(type_reference)
+            {
+                return generic_type_identity(
+                    program,
+                    family,
+                    program.symbols.name(family),
+                    &[],
+                    &[],
+                    std::iter::once(IdentityPart::Identity(normalize_type_identity(
+                        program, argument, context,
+                    ))),
+                    context,
+                )
+                .intern(program);
+            }
             // A static machine argument in a call resolves to the machine's
             // entry state, while a type application names the machine itself;
             // both denote the same machine for type identity.

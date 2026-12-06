@@ -48,7 +48,8 @@ pub fn capture(
                                 .push(InterruptMaskChange::Enable(instruction.id));
                             continue;
                         }
-                        RegisterOperation::SystemWrite(terminal_psi::SystemRegister::Rflags) => {
+                        RegisterOperation::SystemWrite(terminal_psi::SystemRegister::Rflags)
+                        | RegisterOperation::PrivilegeExit(_) => {
                             result
                                 .unmasks_interrupts
                                 .push(InterruptMaskChange::RestoreUnknownFlags(instruction.id));

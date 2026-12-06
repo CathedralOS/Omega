@@ -1,13 +1,18 @@
 use super::super::{Context, CoreError, box_body_type, inferred_sort};
 use super::JudgmentValue;
 use crate::conversion::{Budget, weak_head_normalize_retaining};
-use crate::substitution::{shift, substitute};
+use crate::signature::Signature;
+use crate::substitution::{instantiate_levels, shift, substitute};
 use crate::term::{Term, TermArena, TermHandle, levels_equal, sorts_equal};
 
 type Retention<'a> = &'a dyn Fn(u32) -> bool;
 
 fn expand_all(_: u32) -> bool {
     false
+}
+
+fn retain_all(_: u32) -> bool {
+    true
 }
 
 #[derive(Clone, Copy)]
@@ -149,6 +154,16 @@ pub(super) enum Work<'a> {
         arguments: Terms,
         retained: Retention<'a>,
     },
+    SpeculativeSpineType {
+        fallback: Query<'a>,
+        remaining: Vec<Terms>,
+    },
+    SpeculativeSpineArg {
+        fallback: Query<'a>,
+        codomain: TermHandle,
+        substitution: TermHandle,
+        remaining: Vec<Terms>,
+    },
     ProjectionType {
         pairs: Terms,
         retained: Retention<'a>,
@@ -230,6 +245,231 @@ fn head(
     retained: Retention<'_>,
 ) -> Result<TermHandle, CoreError> {
     weak_head_normalize_retaining(arena, context.signature(), term, budget, retained)
+}
+
+fn unfold_value_definition(
+    arena: &mut TermArena,
+    signature: &Signature,
+    term: TermHandle,
+    retained: Retention<'_>,
+) -> Option<(u32, TermHandle)> {
+    let Term::Constant {
+        declaration,
+        levels,
+    } = arena.node(term)
+    else {
+        return None;
+    };
+    let index = *declaration;
+    if retained(index) {
+        return None;
+    }
+    let decl = signature.get(index)?;
+    let body = decl.body?;
+    // Only unfold value-shaped definitions (such as binary numeral prefixes),
+    // never function or type definitions that require beta/iota reduction.
+    if !matches!(arena.node(body), Term::Apply { .. } | Term::Constant { .. }) {
+        return None;
+    }
+    if levels.is_empty() || arena.has_level_params(body) == Some(false) {
+        Some((index, body))
+    } else {
+        let levels = levels.clone();
+        instantiate_levels(arena, body, &levels)
+            .ok()
+            .map(|inst| (index, inst))
+    }
+}
+
+fn can_align_with(arena: &TermArena, unfolded: TermHandle, other: TermHandle) -> bool {
+    arena.structurally_equal_dag(unfolded, other)
+        || matches!(arena.node(unfolded), Term::Constant { .. })
+        || matches!(
+            (arena.node(unfolded), arena.node(other)),
+            (Term::Apply { .. }, Term::Apply { .. })
+        )
+}
+
+/// Fast-path congruence under single-step unfolding of non-function definitions.
+///
+/// Comparing `f a` against `f b` where `a` is a named definition whose body is
+/// `b` (for example binary numeral prefixes under `int_pow2`, `int_mul`, or
+/// `int_double`) closes by application congruence and one delta step without
+/// weak-head normalizing `f` into unary `Nat`. Every delta unfold charges
+/// `budget` and respects `retained`; any mismatch returns `Ok(false)` so the
+/// caller falls back to full weak-head normalization.
+fn try_delta_congruent(
+    arena: &mut TermArena,
+    signature: &Signature,
+    left: TermHandle,
+    right: TermHandle,
+    budget: &mut Budget,
+    retained: Retention<'_>,
+) -> Result<bool, CoreError> {
+    let mut stack = vec![(left, right)];
+    while let Some((l, r)) = stack.pop() {
+        if l == r || arena.structurally_equal_dag(l, r) {
+            continue;
+        }
+        match (arena.node(l), arena.node(r)) {
+            (
+                Term::Apply {
+                    function: lf,
+                    argument: la,
+                },
+                Term::Apply {
+                    function: rf,
+                    argument: ra,
+                },
+            ) => {
+                let (lf, la, rf, ra) = (*lf, *la, *rf, *ra);
+                stack.push((la, ra));
+                stack.push((lf, rf));
+            }
+            (
+                Term::Constant {
+                    declaration: ld,
+                    levels: ll,
+                },
+                Term::Constant {
+                    declaration: rd,
+                    levels: rl,
+                },
+            ) if ld == rd => {
+                if ll.len() == rl.len() && ll.iter().zip(rl).all(|(a, b)| levels_equal(a, b)) {
+                    continue;
+                }
+                return Ok(false);
+            }
+            _ => {
+                let lu = unfold_value_definition(arena, signature, l, retained);
+                let ru = unfold_value_definition(arena, signature, r, retained);
+                match (lu, ru) {
+                    (Some((ld, lb)), Some((rd, rb))) => {
+                        budget.consume()?;
+                        if ld >= rd {
+                            stack.push((lb, r));
+                        } else {
+                            stack.push((l, rb));
+                        }
+                    }
+                    (Some((_, lb)), None) if can_align_with(arena, lb, r) => {
+                        budget.consume()?;
+                        stack.push((lb, r));
+                    }
+                    (None, Some((_, rb))) if can_align_with(arena, rb, l) => {
+                        budget.consume()?;
+                        stack.push((l, rb));
+                    }
+                    _ => return Ok(false),
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Collects the matching application spine `c a_1 ... a_k` vs `c b_1 ... b_k`
+/// when `c` is an identical unfoldable constant on both sides, returning
+/// `(c, [(a_k, b_k), ..., (a_1, b_1)])` so popping walks arguments left-to-right.
+fn shared_unfoldable_spine(
+    arena: &TermArena,
+    signature: &Signature,
+    mut left: TermHandle,
+    mut right: TermHandle,
+    retained: Retention<'_>,
+) -> Option<(TermHandle, Vec<Terms>)> {
+    let mut arguments = Vec::new();
+    loop {
+        match (arena.node(left), arena.node(right)) {
+            (
+                Term::Apply {
+                    function: lf,
+                    argument: la,
+                },
+                Term::Apply {
+                    function: rf,
+                    argument: ra,
+                },
+            ) => {
+                arguments.push(terms(*la, *ra));
+                left = *lf;
+                right = *rf;
+            }
+            (
+                Term::Constant {
+                    declaration: ld,
+                    levels: ll,
+                },
+                Term::Constant {
+                    declaration: rd,
+                    levels: rl,
+                },
+            ) if !arguments.is_empty() && ld == rd && !retained(*ld) => {
+                return (signature.get(*ld).is_some_and(|decl| decl.body.is_some())
+                    && ll.len() == rl.len()
+                    && ll.iter().zip(rl).all(|(a, b)| levels_equal(a, b)))
+                .then_some((left, arguments));
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Steps speculative spine arguments left-to-right from the shared head's type.
+/// Because every preceding pair `(a_i, b_i)` is already proved equal before
+/// checking `(a_{i+1}, b_{i+1})`, dependent domains are guaranteed to match.
+fn advance_speculative_spine<'a>(
+    arena: &mut TermArena,
+    context: &mut Context,
+    fallback: Query<'a>,
+    mut head_type: TermHandle,
+    mut remaining: Vec<Terms>,
+    budget: &mut Budget,
+) -> Result<Step<'a>, CoreError> {
+    while let Some(arg) = remaining.pop() {
+        let pi_type = head(arena, context, head_type, budget, fallback.retained)?;
+        let Term::Pi { domain, codomain } = arena.get(pi_type) else {
+            return normalize_and_enter(arena, context, fallback, budget);
+        };
+        if arg.left == arg.right || arena.structurally_equal_dag(arg.left, arg.right) {
+            head_type = substitute(arena, codomain, arg.left);
+            continue;
+        }
+        return Ok(compare(
+            arg.at(domain, fallback.retained),
+            Some(Work::SpeculativeSpineArg {
+                fallback,
+                codomain,
+                substitution: arg.left,
+                remaining,
+            }),
+        ));
+    }
+    Ok(Step::Complete(true))
+}
+
+fn normalize_and_enter<'a>(
+    arena: &mut TermArena,
+    context: &mut Context,
+    query: Query<'a>,
+    budget: &mut Budget,
+) -> Result<Step<'a>, CoreError> {
+    let left = head(arena, context, query.terms.left, budget, query.retained)?;
+    let right = head(arena, context, query.terms.right, budget, query.retained)?;
+    if arena.structurally_equal_dag(left, right) {
+        Ok(Step::Complete(true))
+    } else {
+        enter_heads(
+            arena,
+            context,
+            Query {
+                terms: Terms { left, right },
+                ..query
+            },
+            budget,
+        )
+    }
 }
 
 fn type_comparison(types: Terms, tail: TypeTail, retained: Retention<'_>) -> Step<'_> {
@@ -606,21 +846,76 @@ impl<'a> Work<'a> {
                 {
                     Step::Complete(true)
                 } else {
-                    let left = head(arena, context, query.terms.left, budget, query.retained)?;
-                    let right = head(arena, context, query.terms.right, budget, query.retained)?;
-                    if arena.structurally_equal_dag(left, right) {
-                        Step::Complete(true)
-                    } else {
-                        return enter_heads(
+                    // First reduce head beta/iota/projection redexes without
+                    // unfolding definitions. That closes congruence redexes
+                    // such as `(λx. int_mul a x) b == int_mul a b` in one step
+                    // and avoids paying those reductions twice if full WHNF is
+                    // needed later.
+                    let left = head(arena, context, query.terms.left, budget, &retain_all)?;
+                    let right = head(arena, context, query.terms.right, budget, &retain_all)?;
+                    let reduced = Query {
+                        terms: Terms { left, right },
+                        ..query
+                    };
+                    if arena.structurally_equal_dag(left, right)
+                        || try_delta_congruent(
                             arena,
-                            context,
-                            Query {
-                                terms: Terms { left, right },
-                                ..query
-                            },
+                            context.signature(),
+                            left,
+                            right,
                             budget,
-                        );
+                            query.retained,
+                        )?
+                    {
+                        Step::Complete(true)
+                    } else if let Some((spine_head, remaining)) = shared_unfoldable_spine(
+                        arena,
+                        context.signature(),
+                        left,
+                        right,
+                        query.retained,
+                    ) {
+                        infer(
+                            spine_head,
+                            Self::SpeculativeSpineType {
+                                fallback: reduced,
+                                remaining,
+                            },
+                        )
+                    } else {
+                        return normalize_and_enter(arena, context, reduced, budget);
                     }
+                }
+            }
+            Self::SpeculativeSpineType {
+                fallback,
+                remaining,
+            } => {
+                return advance_speculative_spine(
+                    arena,
+                    context,
+                    fallback,
+                    value.require_inferred(),
+                    remaining,
+                    budget,
+                );
+            }
+            Self::SpeculativeSpineArg {
+                fallback,
+                codomain,
+                substitution,
+                remaining,
+            } => {
+                if !value.require_converted() {
+                    return normalize_and_enter(arena, context, fallback, budget);
+                }
+                if remaining.is_empty() {
+                    Step::Complete(true)
+                } else {
+                    let next_type = substitute(arena, codomain, substitution);
+                    return advance_speculative_spine(
+                        arena, context, fallback, next_type, remaining, budget,
+                    );
                 }
             }
             Self::TypeSort {

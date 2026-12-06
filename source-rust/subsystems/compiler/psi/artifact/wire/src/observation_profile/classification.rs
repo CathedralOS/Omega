@@ -31,6 +31,7 @@ pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
             OperationObservation::Unsupported("EstablishAccessReference")
         }
         GlobalDescriptorTable { .. } => OperationObservation::Unsupported("GlobalDescriptorTable"),
+        FxState { .. } => OperationObservation::Unsupported("FxState"),
         ReadSegmentSelector { .. } => OperationObservation::Unsupported("ReadSegmentSelector"),
         ReadTaskRegister { .. } => OperationObservation::Unsupported("ReadTaskRegister"),
         RegisterAccess { .. } => OperationObservation::Unsupported("RegisterAccess"),

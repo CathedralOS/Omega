@@ -52,7 +52,8 @@ ensures result < 64 terminates?
     transition { _ -> chase(sets, element, element) }
 
     machine chase(sets: @mutable DisjointSet, element: u64, cursor: u64) -> u64
-    requires element < 64 && cursor < 64 terminates?{
+    requires element < 64 && cursor < 64
+    ensures result < 64 terminates?{
         let next: u64 = sets.parent[cursor];
         transition next == cursor {
             true -> compress(sets, element, cursor),
@@ -61,7 +62,8 @@ ensures result < 64 terminates?
     }
 
     machine step(sets: @mutable DisjointSet, element: u64, cursor: u64, next: u64) -> u64
-    requires element < 64 && cursor < 64 terminates?{
+    requires element < 64 && cursor < 64
+    ensures result < 64 terminates?{
         transition next < 64 {
             true -> chase(sets, element, next),
             _ -> done(cursor)
@@ -69,7 +71,8 @@ ensures result < 64 terminates?
     }
 
     machine compress(sets: @mutable DisjointSet, cursor: u64, root: u64) -> u64
-    requires cursor < 64 && root < 64 terminates?{
+    requires cursor < 64 && root < 64
+    ensures result < 64 terminates?{
         transition cursor == root {
             true -> done(root),
             _ -> compress_step(sets, cursor, root)
@@ -77,7 +80,8 @@ ensures result < 64 terminates?
     }
 
     machine compress_step(sets: @mutable DisjointSet, cursor: u64, root: u64) -> u64
-    requires cursor < 64 && root < 64 terminates?{
+    requires cursor < 64 && root < 64
+    ensures result < 64 terminates?{
         let next: u64 = sets.parent[cursor];
         sets.parent[cursor] = root;
         transition next < 64 {
@@ -87,7 +91,8 @@ ensures result < 64 terminates?
     }
 
     machine done(root: u64) -> u64
-    requires root < 64 terminates?{
+    requires root < 64
+    ensures result < 64 terminates?{
         root
     }
 }

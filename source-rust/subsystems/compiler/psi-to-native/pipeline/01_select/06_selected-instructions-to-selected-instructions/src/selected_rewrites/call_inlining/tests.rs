@@ -1,0 +1,2471 @@
+use super::inline_and_simplify;
+use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
+use operation_evidence::provenance::{EffectLink, PsiProvenance, WorkSettlement};
+use register_model::RegisterOperandAccess;
+use selected_instructions::{
+    FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
+    SelectedCallContract, SelectedCallTarget, SelectedFunction, SelectedFunctionContracts,
+    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedInstructionProvenance, SelectedLocalStorageSlot, SelectedOperand, SelectedSuccessor,
+    SelectedSuccessorRole, SelectedTerminator, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin,
+};
+use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, ScalarType, ValueId};
+use std::sync::Arc;
+use target::NativeTarget;
+use target_vocabulary::{
+    CallSiteOwner, LegalizedScalarCall, NativeCallOrigin, NativeCallTarget, TerminalPsiProvenance,
+};
+
+fn i64_type() -> ScalarType {
+    ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 64)
+            .unwrap(),
+    )
+}
+
+/// A caller that passes one scalar to an acyclic callee, which takes the
+/// address of one stack slot and returns its argument.
+pub(crate) struct CallerAndCallee {
+    pub(crate) caller: SelectedFunction,
+    pub(crate) callee: SelectedFunction,
+    pub(crate) caller_op: OperationId,
+    pub(crate) caller_b0: BlockId,
+    pub(crate) caller_b1: BlockId,
+}
+
+pub(crate) fn caller_and_callee(
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+) -> CallerAndCallee {
+    let keys = environment.selected_keys();
+    let gp_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let caller_machine = MachineId::new(1).unwrap();
+    let callee_machine = MachineId::new(2).unwrap();
+    let caller_op = OperationId::new(10).unwrap();
+    let caller_ret_edge = EdgeId::new(100).unwrap();
+    let callee_ret_edge = EdgeId::new(200).unwrap();
+    let caller_b0 = BlockId::new(1).unwrap();
+    let caller_b1 = BlockId::new(2).unwrap();
+    let callee_b0 = BlockId::new(1).unwrap();
+    let callee_op = OperationId::new(20).unwrap();
+
+    let call_row = keys
+        .call_scalar
+        .iter()
+        .filter_map(|key| environment.constraint(*key))
+        .find(|row| {
+            row.operands
+                .iter()
+                .filter(|op| op.access == RegisterOperandAccess::Use)
+                .count()
+                == 1
+                && row
+                    .operands
+                    .iter()
+                    .filter(|op| op.access == RegisterOperandAccess::Def)
+                    .count()
+                    == 1
+        })
+        .unwrap();
+    let arg_view = call_row
+        .operands
+        .iter()
+        .find(|op| op.access == RegisterOperandAccess::Use)
+        .unwrap()
+        .fixed_view
+        .unwrap();
+    let ret_view = call_row
+        .operands
+        .iter()
+        .find(|op| op.access == RegisterOperandAccess::Def)
+        .unwrap()
+        .fixed_view
+        .unwrap();
+
+    let caller_arg = VirtualRegisterId(0);
+    let caller_ret = VirtualRegisterId(1);
+    let call_id = SelectedInstructionId(0);
+    let caller = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            machine: caller_machine,
+            attachment: None,
+            provenance: TerminalPsiProvenance {
+                operations: vec![caller_op],
+                edges: vec![caller_ret_edge, EdgeId::new(101).unwrap()],
+            },
+            structural: None,
+            structural_block_parameters: Vec::new(),
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: vec![SelectedCallContract {
+                instruction: call_id,
+                owner: CallSiteOwner::Operation(caller_op),
+                call: LegalizedScalarCall {
+                    suspension_crossing: None,
+                    source: NativeCallOrigin::Authored,
+                    target: NativeCallTarget::Machine(callee_machine),
+                    arguments: Vec::new(),
+                    result_placement: None,
+                    structural_result: None,
+                    call_plan: evaluate_call_plan(
+                        CallingPolicy::MicrosoftX64,
+                        &CallSignature {
+                            parameters: Vec::new(),
+                            result: None,
+                        },
+                    )
+                    .unwrap(),
+                    descriptor_origins: Vec::new(),
+                    access_bindings: Vec::new(),
+                    claim_transfers: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+                effect: EffectLink {
+                    input: 0,
+                    output: 1,
+                },
+                ownership: Vec::new(),
+                inlined_from_callee: false,
+            }],
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: vec![
+                VirtualRegister {
+                    id: caller_arg,
+                    scalar_type: i64_type(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: Some(arg_view),
+                },
+                VirtualRegister {
+                    id: caller_ret,
+                    scalar_type: i64_type(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: call_id,
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(caller_b0),
+                instructions: vec![SelectedInstruction {
+                    id: call_id,
+                    kind: SelectedInstructionKind::CallScalar {
+                        target: SelectedCallTarget::Machine(callee_machine),
+                    },
+                    constraint: call_row.key,
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: caller_arg,
+                            access: RegisterOperandAccess::Use,
+                            class: gp_class,
+                            fixed_view: Some(arg_view),
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: caller_ret,
+                            access: RegisterOperandAccess::Def,
+                            class: gp_class,
+                            fixed_view: Some(ret_view),
+                            tied_to: None,
+                            early_clobber: true,
+                        },
+                    ],
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            operations: vec![caller_op],
+                            ..Default::default()
+                        },
+                    ),
+                }],
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: keys.jump,
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    successor: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(101).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: caller_b1,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(caller_b1),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::ReturnScalar,
+                        constraint: keys.return_i64,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: caller_ret,
+                            access: RegisterOperandAccess::Use,
+                            class: gp_class,
+                            fixed_view: Some(ret_view),
+                            tied_to: None,
+                            early_clobber: false,
+                        }],
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: caller_ret_edge,
+                },
+            },
+        ]
+        .into(),
+    };
+
+    let callee_slot = LocalStorageSlotId::Boundary {
+        operation: callee_op,
+    };
+    let callee_param = VirtualRegisterId(0);
+    let callee_addr = VirtualRegisterId(1);
+    let callee = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            machine: callee_machine,
+            attachment: None,
+            provenance: TerminalPsiProvenance {
+                operations: vec![callee_op],
+                edges: vec![callee_ret_edge],
+            },
+            structural: None,
+            structural_block_parameters: Vec::new(),
+            local_storage_slots: vec![SelectedLocalStorageSlot {
+                id: callee_slot,
+                byte_size: 8,
+                alignment: 8,
+            }],
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: vec![
+                VirtualRegister {
+                    id: callee_param,
+                    scalar_type: i64_type(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(10).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: Some(arg_view),
+                },
+                VirtualRegister {
+                    id: callee_addr,
+                    scalar_type: i64_type(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(0),
+                        source_value: ValueId::new(11).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(callee_b0),
+                instructions: vec![SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(callee_slot),
+                        byte_offset: 0,
+                    },
+                    constraint: keys.copy_i64,
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: callee_addr,
+                        access: RegisterOperandAccess::Def,
+                        class: gp_class,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    }],
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            operations: vec![callee_op],
+                            ..Default::default()
+                        },
+                    ),
+                }],
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: keys.jump,
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::from_data(
+                            selected_instructions::SelectedInstructionProvenanceData {
+                                edges: vec![EdgeId::new(201).unwrap()],
+                                ..Default::default()
+                            },
+                        ),
+                    },
+                    successor: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(201).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: BlockId::new(2).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: vec![WorkSettlement {
+                            site: PsiProvenance::Edge(EdgeId::new(201).unwrap()),
+                            units: 1,
+                        }],
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::ReturnScalar,
+                        constraint: keys.return_i64,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: callee_param,
+                            access: RegisterOperandAccess::Use,
+                            class: gp_class,
+                            fixed_view: Some(ret_view),
+                            tied_to: None,
+                            early_clobber: false,
+                        }],
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: callee_ret_edge,
+                },
+            },
+        ]
+        .into(),
+    };
+
+    CallerAndCallee {
+        caller,
+        callee,
+        caller_op,
+        caller_b0,
+        caller_b1,
+    }
+}
+
+#[test]
+fn keeps_the_call_at_which_a_parked_parent_resumes() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee {
+        mut caller, callee, ..
+    } = caller_and_callee(&environment);
+    let crossing = semantic_vocabulary::SuspensionCrossingId::new(4).unwrap();
+    let ordinary = caller.calls[0].call.canonical_bytes();
+    caller.calls[0].call.suspension_crossing = Some(crossing);
+    assert_ne!(ordinary, caller.calls[0].call.canonical_bytes());
+    let expected = caller.calls[0].clone();
+    let mut functions = [caller, callee];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert_eq!(functions[0].calls.as_slice(), &[expected]);
+}
+
+#[test]
+fn inlines_acyclic_callee_and_contracts_single_predecessor_fallthrough_blocks() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee {
+        caller,
+        callee,
+        caller_op,
+        caller_b0,
+        caller_b1,
+    } = caller_and_callee(&environment);
+    assert_ne!(caller_b0, caller_b1);
+    let mut with_binding = [caller.clone(), callee.clone()];
+    let SelectedTerminator::Jump { successor, .. } = &mut with_binding[1].blocks[0].terminator
+    else {
+        unreachable!()
+    };
+    let binding = selected_instructions::SelectedValueBinding {
+        semantic: operation_operands::values::ValueBinding {
+            parameter: ValueId::new(3).unwrap(),
+            argument: ValueId::new(1).unwrap(),
+            scalar_type: i64_type(),
+        },
+        transport: selected_instructions::SelectedValueTransport::Unused,
+    };
+    successor.bindings.push(binding.clone());
+    inline_and_simplify(&mut with_binding, &environment, |_| false).unwrap();
+    assert!(with_binding[0].calls.is_empty());
+    assert!(with_binding[0].ids_are_positions());
+
+    // A call that passes an argument on the stack maps outgoing slots to inlined
+    // local storage slots and clears `outgoing_arguments` once inlined.
+    let mut stack_passed = [caller.clone(), callee.clone()];
+    stack_passed[0]
+        .outgoing_arguments
+        .push(selected_instructions::SelectedOutgoingArgumentSlot {
+            id: selected_instructions::OutgoingArgumentSlotId {
+                invocation_site: semantic_vocabulary::InvocationSite::Operation(caller_op),
+                argument_index: 4,
+                role: selected_instructions::OutgoingArgumentSlotRole::ValueCopy,
+            },
+            byte_size: 48,
+            alignment: 16,
+            abi_stack_byte_offset: 32,
+        });
+    inline_and_simplify(&mut stack_passed, &environment, |_| false).unwrap();
+    assert!(stack_passed[0].calls.is_empty());
+    assert!(stack_passed[0].outgoing_arguments.is_empty());
+    assert!(stack_passed[0].ids_are_positions());
+
+    let mut hardware_return = [caller.clone(), callee.clone()];
+    inline_and_simplify(&mut hardware_return, &environment, |machine| {
+        machine == callee.machine
+    })
+    .unwrap();
+    assert_eq!(hardware_return[0].calls.as_slice(), caller.calls.as_slice());
+
+    let mut functions = vec![caller, callee];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+
+    let inlined_caller = &functions[0];
+    assert!(inlined_caller.ids_are_positions());
+    assert!(inlined_caller.calls.is_empty());
+    assert_eq!(inlined_caller.blocks.len(), 1);
+    assert_eq!(
+        inlined_caller.blocks[0].origin,
+        SelectedBlockOrigin::Source(caller_b0)
+    );
+    assert_eq!(
+        inlined_caller.local_storage_slots[0].id,
+        LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        }
+    );
+    assert!(
+        inlined_caller
+            .instructions()
+            .all(|inst| !matches!(inst.kind, SelectedInstructionKind::CallScalar { .. }))
+    );
+    assert!(inlined_caller.instructions().any(|inst| matches!(
+        inst.kind,
+        SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Inlined {
+                call_site: 0,
+                slot_index: 0,
+            }),
+            ..
+        }
+    )));
+}
+
+#[test]
+fn inlines_callee_with_edge_transfer_structural_bindings_and_single_pred_block_param() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let gp_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let CallerAndCallee {
+        caller,
+        mut callee,
+        caller_op,
+        ..
+    } = caller_and_callee(&environment);
+    let _ = caller_op;
+
+    let callee_b0 = BlockId::new(1).unwrap();
+    let callee_b1 = BlockId::new(2).unwrap();
+    let callee_b2 = BlockId::new(3).unwrap();
+    let edge_taken = EdgeId::new(210).unwrap();
+    let edge_fall = EdgeId::new(211).unwrap();
+    let edge_join = EdgeId::new(212).unwrap();
+    let ret_view = callee.blocks[1].terminator.clone();
+    let SelectedTerminator::Return {
+        instruction: ret_inst,
+        psi_return_edge,
+    } = ret_view
+    else {
+        unreachable!()
+    };
+
+    let callee_param = VirtualRegisterId(0);
+    let branch_param = VirtualRegisterId(2);
+    let fall_param = VirtualRegisterId(3);
+    let branch_val = ValueId::new(12).unwrap();
+    let fall_val = ValueId::new(13).unwrap();
+    {
+        let contracts = Arc::make_mut(&mut callee.contracts);
+        contracts.virtual_registers.push(VirtualRegister {
+            id: branch_param,
+            scalar_type: i64_type(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::BlockParameter {
+                source_value: branch_val,
+                block: SelectedBlockId(2),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        contracts.virtual_registers.push(VirtualRegister {
+            id: fall_param,
+            scalar_type: i64_type(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::BlockParameter {
+                source_value: fall_val,
+                block: SelectedBlockId(3),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    }
+
+    let cbr_row = environment.constraint(keys.conditional_branch).unwrap();
+    let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
+    let structural_binding = selected_instructions::SelectedStructuralBinding {
+        semantic: operation_operands::values::AbstractStructuralBinding {
+            parameter: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            argument: terminal_psi::StructuralArgument::whole(
+                semantic_vocabulary::PlaceId::new(2).unwrap(),
+                terminal_psi::StructuralAccess::SharedBorrow,
+            ),
+        },
+        transport: selected_instructions::SelectedStructuralTransport::Unused,
+        source_indices: Vec::new(),
+    };
+    let unused_binding = selected_instructions::SelectedValueBinding {
+        semantic: operation_operands::values::ValueBinding {
+            parameter: ValueId::new(99).unwrap(),
+            argument: ValueId::new(10).unwrap(),
+            scalar_type: i64_type(),
+        },
+        transport: selected_instructions::SelectedValueTransport::Unused,
+    };
+
+    let mut ret_taken = ret_inst.clone();
+    ret_taken.id = SelectedInstructionId(3);
+    ret_taken.operands[0].virtual_register = branch_param;
+    let mut ret_fall = ret_inst;
+    ret_fall.id = SelectedInstructionId(4);
+    ret_fall.operands[0].virtual_register = fall_param;
+
+    callee.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(callee_b0),
+            instructions: vec![
+                callee.blocks[0].instructions[0].clone(),
+                SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::CompareI64Zero,
+                    constraint: cmp_row.key,
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: callee_param,
+                        access: RegisterOperandAccess::Use,
+                        class: gp_class,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    }],
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: cbr_row.key,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                when_nonzero: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(edge_taken),
+                    block: SelectedBlockId(1),
+                    source_target: callee_b1,
+                    bindings: vec![unused_binding.clone()],
+                    structural_bindings: vec![structural_binding],
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+                when_zero: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(edge_fall),
+                    block: SelectedBlockId(3),
+                    source_target: callee_b2,
+                    bindings: vec![selected_instructions::SelectedValueBinding {
+                        semantic: operation_operands::values::ValueBinding {
+                            parameter: fall_val,
+                            argument: ValueId::new(10).unwrap(),
+                            scalar_type: i64_type(),
+                        },
+                        transport: selected_instructions::SelectedValueTransport::Registers {
+                            argument: callee_param,
+                            parameter: fall_param,
+                        },
+                    }],
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::EdgeTransfer {
+                edge: edge_taken,
+                target: callee_b1,
+            },
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(5),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: keys.jump,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    role: SelectedSuccessorRole::EdgeTransferContinuation,
+                    psi_edge: Some(edge_join),
+                    block: SelectedBlockId(2),
+                    source_target: callee_b1,
+                    bindings: vec![
+                        unused_binding,
+                        selected_instructions::SelectedValueBinding {
+                            semantic: operation_operands::values::ValueBinding {
+                                parameter: branch_val,
+                                argument: ValueId::new(10).unwrap(),
+                                scalar_type: i64_type(),
+                            },
+                            transport: selected_instructions::SelectedValueTransport::Registers {
+                                argument: callee_param,
+                                parameter: branch_param,
+                            },
+                        },
+                    ],
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(callee_b1),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Return {
+                instruction: ret_taken,
+                psi_return_edge,
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(callee_b2),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Return {
+                instruction: ret_fall,
+                psi_return_edge,
+            },
+        },
+    ]
+    .into();
+
+    let mut functions = vec![caller, callee];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+
+    let inlined = &functions[0];
+    assert!(inlined.calls.is_empty());
+    assert!(inlined.ids_are_positions());
+    for block in &inlined.blocks {
+        assert!(!matches!(
+            block.origin,
+            SelectedBlockOrigin::EdgeTransfer { .. }
+        ));
+        for succ in selected_instructions::terminator_successors(&block.terminator) {
+            if matches!(
+                succ.role,
+                SelectedSuccessorRole::OperationContinuation { .. }
+            ) {
+                assert!(succ.bindings.is_empty());
+                assert!(succ.structural_bindings.is_empty());
+                assert!(succ.structural_case.is_none());
+                assert!(succ.psi_edge.is_none());
+                assert!(succ.work.is_empty());
+            }
+        }
+    }
+    // Both callee BlockParameters became InstructionResults and EdgeTransfer collapsed.
+    assert!(
+        inlined
+            .virtual_registers
+            .iter()
+            .all(|reg| { !matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. }) })
+    );
+}
+
+#[test]
+fn inlines_multi_level_bottom_up_chain_with_internal_branches() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let gp_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+
+    let CallerAndCallee {
+        mut caller,
+        callee: leaf_base,
+        ..
+    } = caller_and_callee(&environment);
+    let mid_machine = MachineId::new(3).unwrap();
+    let mid_op = OperationId::new(30).unwrap();
+    let leaf_machine = leaf_base.machine;
+
+    // Make leaf have an internal ConditionalBranch + EdgeTransfer + BlockParameter.
+    let mut leaf = leaf_base;
+    let leaf_b0 = BlockId::new(1).unwrap();
+    let leaf_b1 = BlockId::new(2).unwrap();
+    let leaf_b2 = BlockId::new(3).unwrap();
+    let leaf_param = VirtualRegisterId(0);
+    let join_param = VirtualRegisterId(2);
+    let join_val = ValueId::new(14).unwrap();
+    Arc::make_mut(&mut leaf.contracts)
+        .virtual_registers
+        .push(VirtualRegister {
+            id: join_param,
+            scalar_type: i64_type(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::BlockParameter {
+                source_value: join_val,
+                block: SelectedBlockId(2),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    let SelectedTerminator::Return {
+        instruction: ret_inst,
+        psi_return_edge,
+    } = leaf.blocks[1].terminator.clone()
+    else {
+        unreachable!()
+    };
+    let mut ret_b = ret_inst.clone();
+    ret_b.operands[0].virtual_register = join_param;
+    let cbr_row = environment.constraint(keys.conditional_branch).unwrap();
+    let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
+    leaf.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(leaf_b0),
+            instructions: vec![
+                leaf.blocks[0].instructions[0].clone(),
+                SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::CompareI64Zero,
+                    constraint: cmp_row.key,
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: leaf_param,
+                        access: RegisterOperandAccess::Use,
+                        class: gp_class,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    }],
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: cbr_row.key,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                when_nonzero: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(220).unwrap()),
+                    block: SelectedBlockId(1),
+                    source_target: leaf_b1,
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+                when_zero: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(221).unwrap()),
+                    block: SelectedBlockId(3),
+                    source_target: leaf_b2,
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::EdgeTransfer {
+                edge: EdgeId::new(220).unwrap(),
+                target: leaf_b1,
+            },
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: keys.jump,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    role: SelectedSuccessorRole::EdgeTransferContinuation,
+                    psi_edge: Some(EdgeId::new(222).unwrap()),
+                    block: SelectedBlockId(2),
+                    source_target: leaf_b1,
+                    bindings: vec![selected_instructions::SelectedValueBinding {
+                        semantic: operation_operands::values::ValueBinding {
+                            parameter: join_val,
+                            argument: ValueId::new(10).unwrap(),
+                            scalar_type: i64_type(),
+                        },
+                        transport: selected_instructions::SelectedValueTransport::Registers {
+                            argument: leaf_param,
+                            parameter: join_param,
+                        },
+                    }],
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(leaf_b1),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Return {
+                instruction: ret_b.clone(),
+                psi_return_edge,
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(leaf_b2),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Return {
+                instruction: ret_inst,
+                psi_return_edge,
+            },
+        },
+    ]
+    .into();
+
+    // Build `mid` calling `leaf`, and point `caller` at `mid`.
+    let mut mid = caller.clone();
+    {
+        let mid_c = Arc::make_mut(&mut mid.contracts);
+        mid_c.machine = mid_machine;
+        mid_c.calls[0].owner = CallSiteOwner::Operation(mid_op);
+        mid_c.calls[0].call.target = NativeCallTarget::Machine(leaf_machine);
+    }
+    mid.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(leaf_machine),
+    };
+    mid.blocks[0].instructions[0].provenance = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations: vec![mid_op],
+            ..Default::default()
+        },
+    );
+
+    {
+        let caller_c = Arc::make_mut(&mut caller.contracts);
+        caller_c.calls[0].call.target = NativeCallTarget::Machine(mid_machine);
+    }
+    caller.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(mid_machine),
+    };
+
+    // Place caller first so bottom-up order must process leaf -> mid -> caller.
+    let mut functions = vec![caller, mid, leaf];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+
+    assert!(functions[1].calls.is_empty());
+    assert!(functions[0].calls.is_empty());
+    assert!(functions[0].ids_are_positions());
+}
+
+#[test]
+fn inlines_callee_with_case_dispatch_and_structural_case_payload() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let gp_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let CallerAndCallee {
+        caller, mut callee, ..
+    } = caller_and_callee(&environment);
+
+    let callee_slot = callee.local_storage_slots[0].id;
+    let callee_param = VirtualRegisterId(0);
+    let payload_param = VirtualRegisterId(2);
+    let payload_val = ValueId::new(15).unwrap();
+    Arc::make_mut(&mut callee.contracts)
+        .virtual_registers
+        .push(VirtualRegister {
+            id: payload_param,
+            scalar_type: i64_type(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::BlockParameter {
+                source_value: payload_val,
+                block: SelectedBlockId(1),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    let SelectedTerminator::Return {
+        mut instruction,
+        psi_return_edge,
+    } = callee.blocks[1].terminator.clone()
+    else {
+        unreachable!()
+    };
+    instruction.operands[0].virtual_register = payload_param;
+    let target_block = BlockId::new(2).unwrap();
+    let case_edge = selected_instructions::SelectedStructuralCaseEdge {
+        source: selected_instructions::SelectedCaseDispatchSource::Local { slot: callee_slot },
+        case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+        case_tag: 0,
+        payloads: vec![selected_instructions::SelectedCasePayloadBinding {
+            semantic: target_vocabulary::LegalizedStructuralCasePayload {
+                field: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+                field_byte_offset: 0,
+                parameter: target_vocabulary::LegalizedValueDefinition {
+                    value: payload_val,
+                    scalar_type: semantic_vocabulary::ClosedScalarType::Integer(
+                        semantic_vocabulary::ClosedIntegerType::new(
+                            semantic_vocabulary::IntegerSign::Signed,
+                            64,
+                        )
+                        .unwrap(),
+                    ),
+                    definition_site:
+                        operation_evidence::provenance::ValueDefinitionSite::BlockParameter {
+                            block: target_block,
+                            position: 0,
+                        },
+                },
+            },
+            transport: selected_instructions::SelectedCasePayloadTransport::Registers {
+                argument: callee_param,
+                parameter: payload_param,
+            },
+        }],
+        cleanup_actions: Vec::new(),
+    };
+    callee.blocks[0].terminator = SelectedTerminator::Jump {
+        instruction: SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::Jump,
+            constraint: keys.jump,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        successor: SelectedSuccessor {
+            role: SelectedSuccessorRole::CaseDispatchContinuation,
+            psi_edge: Some(EdgeId::new(201).unwrap()),
+            block: SelectedBlockId(1),
+            source_target: target_block,
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: Some(case_edge),
+            work: Vec::new(),
+        },
+    };
+    callee.blocks[1].terminator = SelectedTerminator::Return {
+        instruction,
+        psi_return_edge,
+    };
+
+    let mut functions = vec![caller, callee];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert!(functions[0].calls.is_empty());
+    assert!(functions[0].ids_are_positions());
+    assert!(
+        functions[0]
+            .virtual_registers
+            .iter()
+            .all(|reg| { !matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. }) })
+    );
+}
+
+#[test]
+fn inlines_non_loop_diamond_join_with_block_parameter_and_refuses_loop_header_param() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let gp_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let CallerAndCallee {
+        caller,
+        callee: base_callee,
+        ..
+    } = caller_and_callee(&environment);
+    let cbr_row = environment.constraint(keys.conditional_branch).unwrap();
+    let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
+    let SelectedTerminator::Return {
+        instruction: ret_inst,
+        psi_return_edge,
+    } = base_callee.blocks[1].terminator.clone()
+    else {
+        unreachable!()
+    };
+
+    // 1. Non-loop diamond join: pred_counts[join] == 2, not in cycle.
+    let mut diamond = base_callee.clone();
+    let callee_param = VirtualRegisterId(0);
+    let join_param = VirtualRegisterId(2);
+    let join_val = ValueId::new(16).unwrap();
+    Arc::make_mut(&mut diamond.contracts)
+        .virtual_registers
+        .push(VirtualRegister {
+            id: join_param,
+            scalar_type: i64_type(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::BlockParameter {
+                source_value: join_val,
+                block: SelectedBlockId(3),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    let b0 = BlockId::new(1).unwrap();
+    let b1 = BlockId::new(2).unwrap();
+    let b2 = BlockId::new(3).unwrap();
+    let b3 = BlockId::new(4).unwrap();
+    let mut join_ret = ret_inst.clone();
+    join_ret.operands[0].virtual_register = join_param;
+    let join_binding = selected_instructions::SelectedValueBinding {
+        semantic: operation_operands::values::ValueBinding {
+            parameter: join_val,
+            argument: ValueId::new(10).unwrap(),
+            scalar_type: i64_type(),
+        },
+        transport: selected_instructions::SelectedValueTransport::Registers {
+            argument: callee_param,
+            parameter: join_param,
+        },
+    };
+    diamond.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(b0),
+            instructions: vec![
+                diamond.blocks[0].instructions[0].clone(),
+                SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::CompareI64Zero,
+                    constraint: cmp_row.key,
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: callee_param,
+                        access: RegisterOperandAccess::Use,
+                        class: gp_class,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    }],
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: cbr_row.key,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                when_nonzero: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(230).unwrap()),
+                    block: SelectedBlockId(1),
+                    source_target: b1,
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+                when_zero: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(231).unwrap()),
+                    block: SelectedBlockId(2),
+                    source_target: b2,
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(b1),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: keys.jump,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(232).unwrap()),
+                    block: SelectedBlockId(3),
+                    source_target: b3,
+                    bindings: vec![join_binding.clone()],
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(b2),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(4),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: keys.jump,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(233).unwrap()),
+                    block: SelectedBlockId(3),
+                    source_target: b3,
+                    bindings: vec![join_binding.clone()],
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(b3),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Return {
+                instruction: join_ret,
+                psi_return_edge,
+            },
+        },
+    ]
+    .into();
+
+    // The join adds one eight-byte home to the cloned callee locals.
+    let limit = super::MAX_INLINED_CALLEE_LOCAL_BYTES as u32;
+    for (existing_bytes, should_inline) in [(limit - 8, true), (limit, false)] {
+        let mut framed_diamond = diamond.clone();
+        framed_diamond.local_storage_slots[0].byte_size = existing_bytes;
+        let mut functions = vec![caller.clone(), framed_diamond];
+        inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+        assert_eq!(functions[0].calls.is_empty(), should_inline);
+    }
+
+    let mut diamond_run = vec![caller.clone(), diamond];
+    inline_and_simplify(&mut diamond_run, &environment, |_| false).unwrap();
+    assert!(diamond_run[0].calls.is_empty());
+    assert!(diamond_run[0].ids_are_positions());
+    assert!(
+        diamond_run[0]
+            .instructions()
+            .any(|i| matches!(i.kind, SelectedInstructionKind::Store { byte_size: 8, .. }))
+    );
+    assert!(
+        diamond_run[0]
+            .instructions()
+            .any(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+    );
+
+    // 2. CFG cycle loop header with BlockParameter must be refused (never spilled).
+    let mut loop_callee = base_callee;
+    let loop_param = VirtualRegisterId(2);
+    Arc::make_mut(&mut loop_callee.contracts)
+        .virtual_registers
+        .push(VirtualRegister {
+            id: loop_param,
+            scalar_type: i64_type(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::BlockParameter {
+                source_value: join_val,
+                block: SelectedBlockId(1),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    let mut loop_ret = ret_inst;
+    loop_ret.operands[0].virtual_register = loop_param;
+    let loop_binding = selected_instructions::SelectedValueBinding {
+        semantic: operation_operands::values::ValueBinding {
+            parameter: join_val,
+            argument: ValueId::new(10).unwrap(),
+            scalar_type: i64_type(),
+        },
+        transport: selected_instructions::SelectedValueTransport::Registers {
+            argument: callee_param,
+            parameter: loop_param,
+        },
+    };
+    let back_binding = selected_instructions::SelectedValueBinding {
+        semantic: operation_operands::values::ValueBinding {
+            parameter: join_val,
+            argument: join_val,
+            scalar_type: i64_type(),
+        },
+        transport: selected_instructions::SelectedValueTransport::Registers {
+            argument: loop_param,
+            parameter: loop_param,
+        },
+    };
+    loop_callee.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(b0),
+            instructions: vec![loop_callee.blocks[0].instructions[0].clone()],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: keys.jump,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(240).unwrap()),
+                    block: SelectedBlockId(1),
+                    source_target: b1,
+                    bindings: vec![loop_binding],
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(b1),
+            instructions: vec![SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::CompareI64Zero,
+                constraint: cmp_row.key,
+                operands: vec![SelectedOperand {
+                    operand: 0,
+                    virtual_register: loop_param,
+                    access: RegisterOperandAccess::Use,
+                    class: gp_class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                }],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: cbr_row.key,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                when_nonzero: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(241).unwrap()),
+                    block: SelectedBlockId(1),
+                    source_target: b1,
+                    bindings: vec![back_binding],
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+                when_zero: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(242).unwrap()),
+                    block: SelectedBlockId(2),
+                    source_target: b2,
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(b2),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Return {
+                instruction: loop_ret,
+                psi_return_edge,
+            },
+        },
+    ]
+    .into();
+
+    let mut loop_run = vec![caller.clone(), loop_callee];
+    inline_and_simplify(&mut loop_run, &environment, |_| false).unwrap();
+    assert_eq!(loop_run[0].calls.as_slice(), caller.calls.as_slice());
+}
+
+#[test]
+fn inlines_stack_passed_argument_between_outgoing_and_incoming_and_refuses_unmatched() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let gp_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let CallerAndCallee {
+        mut caller,
+        mut callee,
+        caller_op,
+        ..
+    } = caller_and_callee(&environment);
+
+    let out_id = selected_instructions::OutgoingArgumentSlotId {
+        invocation_site: semantic_vocabulary::InvocationSite::Operation(caller_op),
+        argument_index: 4,
+        role: selected_instructions::OutgoingArgumentSlotRole::Argument,
+    };
+    {
+        let caller_c = Arc::make_mut(&mut caller.contracts);
+        caller_c
+            .outgoing_arguments
+            .push(selected_instructions::SelectedOutgoingArgumentSlot {
+                id: out_id,
+                byte_size: 16,
+                alignment: 8,
+                abi_stack_byte_offset: 32,
+            });
+        caller_c
+            .memory_accesses
+            .push(selected_instructions::SelectedMemoryAccess {
+                instruction: SelectedInstructionId(99),
+                origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(caller_op),
+                place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                byte_offset: 0,
+                byte_count: 16,
+                role: selected_instructions::SelectedMemoryAccessRole::AddressOutgoing {
+                    slot: out_id,
+                },
+            });
+    }
+    let out_addr_vreg = VirtualRegisterId(2);
+    Arc::make_mut(&mut caller.contracts)
+        .virtual_registers
+        .push(VirtualRegister {
+            id: out_addr_vreg,
+            scalar_type: i64_type(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(99),
+                source_value: ValueId::new(88).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    caller.blocks[0].instructions.insert(
+        0,
+        SelectedInstruction {
+            id: SelectedInstructionId(99),
+            kind: SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Outgoing(out_id),
+                byte_offset: 0,
+            },
+            constraint: keys.frame_address.unwrap(),
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: out_addr_vreg,
+                access: RegisterOperandAccess::Def,
+                class: gp_class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+    );
+
+    callee.blocks[0].instructions[0].kind = SelectedInstructionKind::FrameAddress {
+        slot: FrameStorageSlotId::Incoming {
+            parameter_index: 4,
+            abi_stack_byte_offset: 40,
+        },
+        byte_offset: 0,
+    };
+
+    // This site clones eight callee-local bytes and converts a 16-byte outgoing slot.
+    let limit = super::MAX_CALLER_LOCAL_BYTES_AFTER_INLINE as u32;
+    for (available, should_inline) in [(24, true), (16, false)] {
+        let mut framed_caller = caller.clone();
+        framed_caller
+            .local_storage_slots
+            .push(SelectedLocalStorageSlot {
+                id: LocalStorageSlotId::Boundary {
+                    operation: caller_op,
+                },
+                byte_size: limit - available,
+                alignment: 8,
+            });
+        let mut functions = vec![framed_caller, callee.clone()];
+        inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+        assert_eq!(functions[0].calls.is_empty(), should_inline);
+        assert_eq!(functions[0].outgoing_arguments.is_empty(), should_inline);
+    }
+
+    let mut matched = vec![caller.clone(), callee.clone()];
+    inline_and_simplify(&mut matched, &environment, |_| false).unwrap();
+    assert!(matched[0].calls.is_empty());
+    assert!(matched[0].outgoing_arguments.is_empty());
+    assert!(matched[0].instructions().any(|i| {
+        matches!(
+            i.kind,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(LocalStorageSlotId::Inlined { slot_index: 1, .. }),
+                byte_offset: 8,
+            }
+        )
+    }));
+    assert!(matched[0].memory_accesses.iter().any(|m| {
+        matches!(
+            m.role,
+            selected_instructions::SelectedMemoryAccessRole::AddressLocal {
+                slot: LocalStorageSlotId::Inlined { slot_index: 1, .. }
+            }
+        )
+    }));
+
+    // Negative twin: callee Incoming offset has no matching caller Outgoing slot.
+    let mut unmatched_callee = callee;
+    unmatched_callee.blocks[0].instructions[0].kind = SelectedInstructionKind::FrameAddress {
+        slot: FrameStorageSlotId::Incoming {
+            parameter_index: 5,
+            abi_stack_byte_offset: 64,
+        },
+        byte_offset: 0,
+    };
+    let mut unmatched = vec![caller.clone(), unmatched_callee];
+    inline_and_simplify(&mut unmatched, &environment, |_| false).unwrap();
+    assert_eq!(unmatched[0].calls.len(), 1);
+    assert_eq!(unmatched[0].calls[0].owner, caller.calls[0].owner);
+    assert_eq!(unmatched[0].outgoing_arguments.len(), 1);
+}
+
+#[test]
+fn inlines_float32_and_float64_parameter_and_return_via_bit_transfers() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    for (format, to_bits_key) in [
+        (
+            selected_instructions::IeeeFloatFormat::Binary32,
+            keys.float32_to_bits.unwrap(),
+        ),
+        (
+            selected_instructions::IeeeFloatFormat::Binary64,
+            keys.float64_to_bits.unwrap(),
+        ),
+    ] {
+        let float_type = ScalarType::IeeeFloat(format);
+        let float_class = environment.constraint(to_bits_key).unwrap().operands[0].class;
+        let float_call_row = keys
+            .call_scalar
+            .iter()
+            .filter_map(|k| environment.constraint(*k))
+            .find(|row| {
+                row.operands.len() == 2
+                    && row.operands[0].access == RegisterOperandAccess::Use
+                    && row.operands[1].access == RegisterOperandAccess::Def
+                    && row.operands[0].class == float_class
+                    && row.operands[1].class == float_class
+            })
+            .unwrap();
+        let arg_view = float_call_row.operands[0].fixed_view.unwrap();
+        let ret_view = float_call_row.operands[1].fixed_view.unwrap();
+        let ret_float_key = keys
+            .return_float
+            .iter()
+            .copied()
+            .find(|k| {
+                environment.constraint(*k).is_some_and(|r| {
+                    r.operands.len() == 1 && r.operands[0].fixed_view == Some(ret_view)
+                })
+            })
+            .unwrap();
+
+        let CallerAndCallee {
+            mut caller,
+            mut callee,
+            ..
+        } = caller_and_callee(&environment);
+        {
+            let cc = Arc::make_mut(&mut caller.contracts);
+            cc.virtual_registers[0].scalar_type = float_type;
+            cc.virtual_registers[0].class = float_class;
+            cc.virtual_registers[0].entry_fixed_view = Some(arg_view);
+            cc.virtual_registers[1].scalar_type = float_type;
+            cc.virtual_registers[1].class = float_class;
+        }
+        let call_inst = &mut caller.blocks[0].instructions[0];
+        call_inst.constraint = float_call_row.key;
+        call_inst.operands[0].class = float_class;
+        call_inst.operands[0].fixed_view = Some(arg_view);
+        call_inst.operands[1].class = float_class;
+        call_inst.operands[1].fixed_view = Some(ret_view);
+        if let SelectedTerminator::Return { instruction, .. } = &mut caller.blocks[1].terminator {
+            instruction.kind = SelectedInstructionKind::ReturnScalar;
+            instruction.constraint = ret_float_key;
+            instruction.operands[0].class = float_class;
+            instruction.operands[0].fixed_view = Some(ret_view);
+        }
+
+        {
+            let kc = Arc::make_mut(&mut callee.contracts);
+            kc.virtual_registers[0].scalar_type = float_type;
+            kc.virtual_registers[0].class = float_class;
+            kc.virtual_registers[0].entry_fixed_view = Some(arg_view);
+        }
+        if let SelectedTerminator::Return { instruction, .. } = &mut callee.blocks[1].terminator {
+            instruction.kind = SelectedInstructionKind::ReturnScalar;
+            instruction.constraint = ret_float_key;
+            instruction.operands[0].class = float_class;
+            instruction.operands[0].fixed_view = Some(ret_view);
+        }
+
+        let mut functions = vec![caller, callee];
+        inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+        assert!(functions[0].calls.is_empty());
+        assert!(functions[0].ids_are_positions());
+        let expected_to_bits = match format {
+            selected_instructions::IeeeFloatFormat::Binary32 => {
+                SelectedInstructionKind::Float32ToBits
+            }
+            selected_instructions::IeeeFloatFormat::Binary64 => {
+                SelectedInstructionKind::Float64ToBits
+            }
+        };
+        assert!(
+            functions[0]
+                .instructions()
+                .any(|i| i.kind == expected_to_bits)
+        );
+    }
+}
+
+#[test]
+fn inlines_without_colliding_when_caller_already_has_inlined_slots() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee {
+        mut caller, callee, ..
+    } = caller_and_callee(&environment);
+    Arc::make_mut(&mut caller.contracts)
+        .local_storage_slots
+        .push(SelectedLocalStorageSlot {
+            id: LocalStorageSlotId::Inlined {
+                call_site: 0,
+                slot_index: 0,
+            },
+            byte_size: 8,
+            alignment: 8,
+        });
+    let mut functions = vec![caller, callee];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert!(functions[0].calls.is_empty());
+    assert!(functions[0].local_storage_slots.iter().any(|s| {
+        s.id == LocalStorageSlotId::Inlined {
+            call_site: 1,
+            slot_index: 0,
+        }
+    }));
+}
+
+#[test]
+fn keeps_call_consumed_by_foreign_call_scalar_home() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee {
+        mut caller,
+        callee,
+        caller_op,
+        ..
+    } = caller_and_callee(&environment);
+    let shape = calling_conventions::ValueShape::integer(8, 8);
+    let boundary_entry_plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+        CallingPolicy::MicrosoftX64,
+        &CallSignature {
+            parameters: vec![shape],
+            result: None,
+        },
+    )
+    .unwrap()
+    .plan()
+    .clone();
+    let placement = boundary_entry_plan.call.parameters[0].clone();
+    caller
+        .normalized_foreign_calls
+        .push(selected_instructions::SelectedNormalizedForeignCall {
+            instruction: SelectedInstructionId(1),
+            invocation_site: semantic_vocabulary::InvocationSite::Operation(
+                OperationId::new(11).unwrap(),
+            ),
+            call: target_vocabulary::LegalizedNormalizedForeignCall {
+                suspension_crossing: None,
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                provider_execution:
+                    target_vocabulary::ProviderExecutionBinding::from_execution_record(
+                        target_vocabulary::ProviderPlanReportIdentity::new(1).unwrap(),
+                        1,
+                        2,
+                        3,
+                        4,
+                    )
+                    .unwrap()
+                    .into(),
+                binding: target_vocabulary::NormalizedForeignCallBinding {
+                    boundary_entry_plan,
+                    mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
+                        stack: target_vocabulary::NativeBindingStack::Hosted,
+                        locator: target::normalize_foreign_locator(
+                            target::ForeignLocatorCandidate::ElfVersioned {
+                                object: b"libtest.so".to_vec(),
+                                symbol: b"dup_handle".to_vec(),
+                                version: b"TEST_1".to_vec(),
+                            },
+                            target::TargetProfile::LinuxX64,
+                        )
+                        .unwrap(),
+                        receipt: [0u8; 32],
+                        requirement_identity: "DuplicateHandle".to_string(),
+                    },
+                },
+                scalar_arguments: vec![target_vocabulary::TargetUnitScalarCallArgument {
+                    parameter_index: 0,
+                    source: target_vocabulary::TargetUnitScalarArgumentSource::Home(
+                        target_vocabulary::TargetUnitScalarHomeRequirement {
+                            defining_operation: caller_op,
+                            source_value: ValueId::new(2).unwrap(),
+                            scalar_type: i64_type(),
+                            shape,
+                        },
+                    ),
+                    placement,
+                }],
+                structural_arguments: Vec::new(),
+                structural_indices: Vec::new(),
+                descriptor_input: None,
+                result: target_vocabulary::TargetBoundaryResult::Unit,
+                callbacks: Vec::new(),
+            },
+            effect: EffectLink {
+                input: 1,
+                output: 2,
+            },
+            ownership: Vec::new(),
+        });
+
+    let expected_calls = caller.calls.clone();
+    let mut functions = [caller, callee];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert_eq!(
+        functions[0].calls.as_slice(),
+        expected_calls.as_slice(),
+        "internal call whose scalar result feeds a foreign-call Home argument must stay un-inlined"
+    );
+}
+
+#[test]
+fn inlines_non_leaf_callee_with_recursive_call_and_remaps_owner_and_outgoing_args() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee {
+        mut caller,
+        callee: wrapper_template,
+        caller_op,
+        ..
+    } = caller_and_callee(&environment);
+
+    let wrapper_machine = MachineId::new(2).unwrap();
+    let cold_machine = MachineId::new(3).unwrap();
+    let wrapper_op = OperationId::new(20).unwrap();
+    let cold_op = OperationId::new(30).unwrap();
+
+    // Build a self-recursive `cold` machine so it stays un-inlined (in_cycle == true).
+    let mut cold = caller.clone();
+    cold.machine = cold_machine;
+    {
+        let cold_c = Arc::make_mut(&mut cold.contracts);
+        cold_c.calls[0].owner = CallSiteOwner::Operation(cold_op);
+        cold_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+    }
+    cold.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+
+    // Build `wrapper` (non-leaf): has an outgoing argument slot + a call to `cold`.
+    let mut wrapper = caller.clone();
+    wrapper.machine = wrapper_machine;
+    let wrapper_out_slot = selected_instructions::OutgoingArgumentSlotId {
+        invocation_site: semantic_vocabulary::InvocationSite::Operation(wrapper_op),
+        argument_index: 4,
+        role: selected_instructions::OutgoingArgumentSlotRole::Argument,
+    };
+    {
+        let wrapper_c = Arc::make_mut(&mut wrapper.contracts);
+        wrapper_c.calls[0].owner = CallSiteOwner::Operation(wrapper_op);
+        wrapper_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+        wrapper_c
+            .outgoing_arguments
+            .push(selected_instructions::SelectedOutgoingArgumentSlot {
+                id: wrapper_out_slot,
+                byte_size: 8,
+                alignment: 8,
+                abi_stack_byte_offset: 32,
+            });
+    }
+    wrapper.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+    // Add a FrameAddress referencing `wrapper_out_slot` before the call.
+    let keys = environment.selected_keys();
+    let fa_row = environment.constraint(keys.frame_address.unwrap()).unwrap();
+    let gp_class = fa_row.operands[0].class;
+    let fa_vreg = VirtualRegisterId(wrapper.virtual_registers.len() as u32);
+    let fa_inst_id = SelectedInstructionId(99);
+    wrapper.virtual_registers.push(VirtualRegister {
+        id: fa_vreg,
+        scalar_type: i64_type(),
+        class: gp_class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: fa_inst_id,
+            operand: 0,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    let fa_inst = crate::selected_rewrites::structural_rewrites::instruction_from_row(
+        fa_inst_id,
+        SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Outgoing(wrapper_out_slot),
+            byte_offset: 0,
+        },
+        &[fa_vreg],
+        SelectedInstructionProvenance::default(),
+        fa_row,
+    )
+    .unwrap();
+    wrapper.blocks[0].instructions.insert(0, fa_inst);
+    wrapper
+        .memory_accesses
+        .push(selected_instructions::SelectedMemoryAccess {
+            instruction: fa_inst_id,
+            origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(wrapper_op),
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            role: selected_instructions::SelectedMemoryAccessRole::AddressOutgoing {
+                slot: wrapper_out_slot,
+            },
+            byte_offset: 0,
+            byte_count: 8,
+        });
+    selected_instructions::compaction::renumber_function(&mut wrapper);
+
+    // Caller calls `wrapper`.
+    {
+        let caller_c = Arc::make_mut(&mut caller.contracts);
+        caller_c.calls[0].call.target = NativeCallTarget::Machine(wrapper_machine);
+    }
+    caller.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(wrapper_machine),
+    };
+
+    let _ = wrapper_template;
+    let mut functions = vec![caller, wrapper, cold];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+
+    // `wrapper` was inlined into `caller`, so `caller` now directly calls `cold`.
+    assert_eq!(functions[0].calls.len(), 1);
+    assert_eq!(
+        functions[0].calls[0].call.target,
+        NativeCallTarget::Machine(cold_machine)
+    );
+    assert_eq!(
+        functions[0].calls[0].owner,
+        CallSiteOwner::Operation(caller_op)
+    );
+    let call_inst_id = functions[0].calls[0].instruction;
+    assert!(functions[0].instructions().any(|inst| {
+        inst.id == call_inst_id
+            && inst.kind
+                == SelectedInstructionKind::CallScalar {
+                    target: SelectedCallTarget::Machine(cold_machine),
+                }
+    }));
+
+    // Outgoing argument slot, FrameAddress, and memory_accesses were remapped to `caller_op`.
+    let expected_slot = selected_instructions::OutgoingArgumentSlotId {
+        invocation_site: semantic_vocabulary::InvocationSite::Operation(caller_op),
+        argument_index: 4,
+        role: selected_instructions::OutgoingArgumentSlotRole::Argument,
+    };
+    assert_eq!(functions[0].outgoing_arguments.len(), 1);
+    assert_eq!(functions[0].outgoing_arguments[0].id, expected_slot);
+    assert!(functions[0].instructions().any(|inst| {
+        inst.kind
+            == SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Outgoing(expected_slot),
+                byte_offset: 0,
+            }
+    }));
+    assert!(functions[0].memory_accesses.iter().any(|access| {
+        access.role
+            == selected_instructions::SelectedMemoryAccessRole::AddressOutgoing {
+                slot: expected_slot,
+            }
+    }));
+}
+
+#[test]
+fn refuses_non_leaf_callee_with_two_distinct_outgoing_argument_sites() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee { mut caller, .. } = caller_and_callee(&environment);
+
+    let wrapper_machine = MachineId::new(2).unwrap();
+    let cold_machine = MachineId::new(3).unwrap();
+    let wrapper_op_a = OperationId::new(20).unwrap();
+    let wrapper_op_b = OperationId::new(21).unwrap();
+    let cold_op = OperationId::new(30).unwrap();
+
+    let mut cold = caller.clone();
+    cold.machine = cold_machine;
+    {
+        let cold_c = Arc::make_mut(&mut cold.contracts);
+        cold_c.calls[0].owner = CallSiteOwner::Operation(cold_op);
+        cold_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+    }
+    cold.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+
+    let mut wrapper = caller.clone();
+    wrapper.machine = wrapper_machine;
+    {
+        let wrapper_c = Arc::make_mut(&mut wrapper.contracts);
+        wrapper_c.calls[0].owner = CallSiteOwner::Operation(wrapper_op_a);
+        wrapper_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+        wrapper_c
+            .outgoing_arguments
+            .push(selected_instructions::SelectedOutgoingArgumentSlot {
+                id: selected_instructions::OutgoingArgumentSlotId {
+                    invocation_site: semantic_vocabulary::InvocationSite::Operation(wrapper_op_a),
+                    argument_index: 4,
+                    role: selected_instructions::OutgoingArgumentSlotRole::Argument,
+                },
+                byte_size: 8,
+                alignment: 8,
+                abi_stack_byte_offset: 32,
+            });
+        wrapper_c
+            .outgoing_arguments
+            .push(selected_instructions::SelectedOutgoingArgumentSlot {
+                id: selected_instructions::OutgoingArgumentSlotId {
+                    invocation_site: semantic_vocabulary::InvocationSite::Operation(wrapper_op_b),
+                    argument_index: 4,
+                    role: selected_instructions::OutgoingArgumentSlotRole::Argument,
+                },
+                byte_size: 8,
+                alignment: 8,
+                abi_stack_byte_offset: 32,
+            });
+    }
+    wrapper.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+
+    {
+        let caller_c = Arc::make_mut(&mut caller.contracts);
+        caller_c.calls[0].call.target = NativeCallTarget::Machine(wrapper_machine);
+    }
+    caller.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(wrapper_machine),
+    };
+
+    let expected_calls = caller.calls.clone();
+    let mut functions = vec![caller, wrapper, cold];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert_eq!(functions[0].calls.as_slice(), expected_calls.as_slice());
+}
+
+#[test]
+fn inlines_non_leaf_callee_with_structural_argument_call_and_marks_cloned_contract() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee {
+        mut caller,
+        caller_op,
+        ..
+    } = caller_and_callee(&environment);
+
+    let wrapper_machine = MachineId::new(2).unwrap();
+    let cold_machine = MachineId::new(3).unwrap();
+    let wrapper_op = OperationId::new(20).unwrap();
+    let cold_op = OperationId::new(30).unwrap();
+
+    let mut cold = caller.clone();
+    cold.machine = cold_machine;
+    {
+        let cold_c = Arc::make_mut(&mut cold.contracts);
+        cold_c.calls[0].owner = CallSiteOwner::Operation(cold_op);
+        cold_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+    }
+    cold.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+
+    let shape = calling_conventions::ValueShape::borrowed_reference(16, 8);
+    let placement = evaluate_call_plan(
+        CallingPolicy::MicrosoftX64,
+        &CallSignature {
+            parameters: vec![shape],
+            result: None,
+        },
+    )
+    .unwrap()
+    .parameters[0]
+        .clone();
+    let place = semantic_vocabulary::PlaceId::new(1).unwrap();
+    let structural_arg = target_vocabulary::LegalizedScalarArgument::Structural {
+        semantic: terminal_psi::StructuralArgument {
+            place,
+            path: Vec::new(),
+            access: terminal_psi::StructuralAccess::MutableBorrow,
+        },
+        target: target_vocabulary::TargetStructuralArgument {
+            opened_referent: None,
+            place,
+            access: terminal_psi::StructuralAccess::MutableBorrow,
+            path: Vec::new(),
+            root_structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+            structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+            shape: placement.shape,
+            source_byte_offset: 0,
+            fixed_array_length: None,
+            element_stride: None,
+            indices: Vec::new(),
+            source: target_vocabulary::TargetStructuralArgumentSource::Placement(placement.clone()),
+            destination: placement,
+        },
+        indices: Vec::new(),
+    };
+
+    let mut wrapper = caller.clone();
+    wrapper.machine = wrapper_machine;
+    {
+        let wrapper_c = Arc::make_mut(&mut wrapper.contracts);
+        wrapper_c.calls[0].owner = CallSiteOwner::Operation(wrapper_op);
+        wrapper_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+        wrapper_c.calls[0].call.arguments.push(structural_arg);
+        assert!(wrapper_c.calls[0].call.structural_result.is_none());
+    }
+    wrapper.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+
+    {
+        let caller_c = Arc::make_mut(&mut caller.contracts);
+        caller_c.calls[0].call.target = NativeCallTarget::Machine(wrapper_machine);
+    }
+    caller.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(wrapper_machine),
+    };
+
+    let mut functions = vec![caller, wrapper, cold];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+
+    // `wrapper` was inlined into `caller`, and the cloned call to `cold` carries `inlined_from_callee`.
+    assert_eq!(functions[0].calls.len(), 1);
+    assert_eq!(
+        functions[0].calls[0].call.target,
+        NativeCallTarget::Machine(cold_machine)
+    );
+    assert_eq!(
+        functions[0].calls[0].owner,
+        CallSiteOwner::Operation(caller_op)
+    );
+    assert!(functions[0].calls[0].inlined_from_callee);
+}
+
+#[test]
+fn merges_cross_source_single_pred_blocks_with_work_and_bypasses_edge_transfer_self_loop() {
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use selected_instructions::{
+        LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
+        SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionProvenance, SelectedInstructionProvenanceData, SelectedMemoryAccess,
+        SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedSuccessor,
+        SelectedSuccessorRole, SelectedTerminator, VirtualRegisterOrigin,
+    };
+
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let gp_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let jump_key = keys.jump;
+    let ret_key = keys.return_unit;
+    let br_key = keys.conditional_branch;
+    let br_row = environment.constraint(br_key).unwrap();
+    let mat_key = keys.materialize_i64;
+    let mat_row = environment.constraint(mat_key).unwrap();
+
+    let mut function = caller_and_callee(&environment).caller;
+    function.calls.clear();
+    let reg0 = VirtualRegisterId(0);
+    Arc::make_mut(&mut function.contracts).virtual_registers = vec![VirtualRegister {
+        id: reg0,
+        class: gp_class,
+        scalar_type: i64_type(),
+        origin: VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(0),
+            source_value: ValueId::new(1).unwrap(),
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    }];
+
+    let e1 = EdgeId::new(10).unwrap();
+    let e2 = EdgeId::new(11).unwrap();
+    let op1 = semantic_vocabulary::OperationId::new(10).unwrap();
+    let b1_src = BlockId::new(1).unwrap();
+    let b2_src = BlockId::new(2).unwrap();
+    let b3_src = BlockId::new(3).unwrap();
+
+    // Cross-source chain b0 (Source(1)) -> b1 (Source(2)) with work on both Jump provenance and edge,
+    // followed by b2 (Source(3)) protected by StructuralBlockParameter `AddressLocal`.
+    function.entry_block = SelectedBlockId(0);
+    function.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(b1_src),
+            instructions: vec![SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(7),
+                },
+                constraint: mat_key,
+                operands: vec![selected_instructions::SelectedOperand {
+                    operand: mat_row.operands[0].operand,
+                    virtual_register: reg0,
+                    access: mat_row.operands[0].access,
+                    class: mat_row.operands[0].class,
+                    fixed_view: mat_row.operands[0].fixed_view,
+                    tied_to: mat_row.operands[0].tied_to,
+                    early_clobber: mat_row.operands[0].early_clobber,
+                }],
+                implicit_uses: mat_row.implicit_uses.clone(),
+                implicit_defs: mat_row.implicit_defs.clone(),
+                clobbers: mat_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            }],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: jump_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::from_data(
+                        SelectedInstructionProvenanceData {
+                            operations: vec![op1],
+                            edges: vec![e1],
+                            work: vec![WorkSettlement {
+                                site: PsiProvenance::Edge(e1),
+                                units: 1,
+                            }],
+                            ..Default::default()
+                        },
+                    ),
+                },
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: b2_src,
+                    psi_edge: Some(e1),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Edge(e1),
+                        units: 1,
+                    }],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(b2_src),
+            instructions: vec![],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: jump_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(2),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: b3_src,
+                    psi_edge: Some(e2),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(b3_src),
+            instructions: vec![],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(12).unwrap(),
+            },
+        },
+    ]
+    .into();
+    function.memory_accesses = vec![SelectedMemoryAccess {
+        instruction: SelectedInstructionId(3),
+        origin: SelectedMemoryAccessOrigin::Block(b3_src),
+        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+        role: SelectedMemoryAccessRole::AddressLocal {
+            slot: LocalStorageSlotId::StructuralBlockParameter {
+                block: b3_src,
+                place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            },
+        },
+        byte_offset: 0,
+        byte_count: 16,
+    }];
+
+    super::merge_single_predecessor_blocks(&mut function);
+
+    // `b1` merged into `b0`, coalescing the `e1` work (1 + 1 = 2) on `b0`'s terminator while keeping `b2` separate.
+    assert_eq!(function.blocks.len(), 2);
+    assert_eq!(function.blocks[0].id, SelectedBlockId(0));
+    assert_eq!(function.blocks[1].id, SelectedBlockId(2));
+    let SelectedTerminator::Jump { instruction, .. } = &function.blocks[0].terminator else {
+        panic!("expected Jump terminator");
+    };
+    assert!(instruction.provenance.work_settles_only_claimed_sites());
+    assert_eq!(
+        instruction.provenance.work,
+        vec![WorkSettlement {
+            site: PsiProvenance::Edge(e1),
+            units: 2,
+        }]
+    );
+
+    // Empty EdgeTransfer loop latch `A (b0) -> E (b1) -> A (b0)` carrying edge work collapses to `A -> A`.
+    let copy_i64_row = environment.constraint(keys.copy_i64).unwrap();
+    let edge_copy_rows = super::EdgeCopyRows {
+        copy_i64_row,
+        copy_i64_class: gp_class,
+        copy_128: None,
+        copy_256: None,
+    };
+    let mut loop_fn = caller_and_callee(&environment).caller;
+    loop_fn.calls.clear();
+    loop_fn.entry_block = SelectedBlockId(0);
+    loop_fn.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(b1_src),
+            instructions: vec![],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: br_key,
+                    operands: vec![],
+                    implicit_uses: br_row.implicit_uses.clone(),
+                    implicit_defs: vec![],
+                    clobbers: br_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                when_nonzero: SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: b2_src,
+                    psi_edge: Some(e1),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+                when_zero: SelectedSuccessor {
+                    block: SelectedBlockId(3),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: b3_src,
+                    psi_edge: Some(e2),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(b2_src),
+            instructions: vec![],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: jump_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(2),
+                    role: SelectedSuccessorRole::EdgeTransferContinuation,
+                    source_target: b1_src,
+                    psi_edge: Some(e1),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Edge(e1),
+                        units: 1,
+                    }],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::EdgeTransfer {
+                edge: e1,
+                target: b2_src,
+            },
+            instructions: vec![],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: jump_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::from_data(
+                        SelectedInstructionProvenanceData {
+                            edges: vec![e1],
+                            work: vec![WorkSettlement {
+                                site: PsiProvenance::Edge(e1),
+                                units: 1,
+                            }],
+                            ..Default::default()
+                        },
+                    ),
+                },
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: b2_src,
+                    psi_edge: Some(e1),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(b3_src),
+            instructions: vec![],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(12).unwrap(),
+            },
+        },
+    ]
+    .into();
+    super::fold_edge_transfer_chains(&mut loop_fn, &edge_copy_rows).unwrap();
+    assert_eq!(loop_fn.blocks.len(), 3);
+    assert!(loop_fn.blocks.iter().all(|b| b.id != SelectedBlockId(2)));
+    let SelectedTerminator::Jump {
+        instruction: latch_inst,
+        successor: latch_succ,
+    } = &loop_fn.blocks[1].terminator
+    else {
+        panic!("expected bypassed latch Jump");
+    };
+    assert_eq!(latch_succ.block, SelectedBlockId(1));
+    assert!(latch_inst.provenance.work_settles_only_claimed_sites());
+    assert_eq!(
+        latch_inst.provenance.work,
+        vec![WorkSettlement {
+            site: PsiProvenance::Edge(e1),
+            units: 2,
+        }]
+    );
+}

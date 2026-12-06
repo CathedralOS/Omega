@@ -1,16 +1,20 @@
-// Establish host-owned entry backing (`EstablishedEntry`) from explicit
-// installed private-RAM recipes (`CheckedPrivateEntryRamRecipe`). No ordinary
-// reference receives zeroed backing inferred solely from its parameter signature.
+//! Establish hosted entry inputs from the selected target slot and its installed
+//! private RAM recipes or the launcher's argument list.
 
+use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use published_runtime_input::RuntimeExecutionProvisions as TerminalRuntimeProvisions;
 use terminal_interpreter::{
-    TerminalEstablishedErasedField, TerminalProgram, TerminalStructuralInputs,
+    TerminalBoundaryStorageValue, TerminalEstablishedErasedField, TerminalProgram,
+    TerminalStorageContents, TerminalStructuralContents, TerminalStructuralInputs,
     TerminalStructuralValue,
 };
 
 use super::TerminalRuntimeError;
 
+#[derive(Default)]
 pub struct EstablishedEntry {
+    contents: Vec<TerminalStructuralContents>,
+    _staging: Option<EvaluationStorageLease>,
     arguments: Vec<TerminalStructuralValue>,
     zero_initialized: Vec<u32>,
     erased_fields: Vec<TerminalEstablishedErasedField>,
@@ -22,6 +26,7 @@ impl EstablishedEntry {
     pub fn inputs(&self) -> TerminalStructuralInputs<'_> {
         TerminalStructuralInputs {
             arguments: &self.arguments,
+            contents: &self.contents,
             zero_initialized_arguments: &self.zero_initialized,
             established_erased_fields: &self.erased_fields,
             private_entry_ram: &self.private_entry_ram,
@@ -35,19 +40,119 @@ pub fn establish(
     program: &TerminalProgram,
     installation: &terminal_interpreter::TerminalRuntimeSupplies,
     provisions: Option<&TerminalRuntimeProvisions>,
+    guest_arguments: &[String],
+    account: Option<&EvaluationInvocationAccount>,
 ) -> Result<EstablishedEntry, TerminalRuntimeError> {
-    if provisions.is_some_and(|provisions| {
-        provisions.target_slot().schema != target::ProgramEntrySchema::HostedApplication
-    }) {
-        return Err(TerminalRuntimeError::missing(
-            "program-entry-arrival-values",
-            "this isolated runtime establishes a hosted application root, not freestanding image/storage arrivals",
-        ));
-    }
     let recipes = provisions
         .map(|provisions| provisions.private_entry_ram())
         .unwrap_or_default();
+    match provisions.map(|provisions| provisions.target_slot().schema) {
+        Some(target::ProgramEntrySchema::LinuxCliApplication) => {
+            if !recipes.is_empty() {
+                return Err(TerminalRuntimeError::InvalidProvision(
+                    "Linux CLI entry has unexpected private RAM recipes",
+                ));
+            }
+            return establish_linux_cli(program, installation, guest_arguments, account);
+        }
+        None | Some(target::ProgramEntrySchema::HostedApplication) => {}
+        Some(_) => {
+            return Err(TerminalRuntimeError::missing(
+                "program-entry-arrival-values",
+                "this isolated runtime establishes hosted application arrivals",
+            ));
+        }
+    }
     establish_private_entry_ram(program, installation, recipes)
+}
+
+/// Install a single immutable roster only for the selected Linux CLI entry.
+fn establish_linux_cli(
+    program: &TerminalProgram,
+    installation: &terminal_interpreter::TerminalRuntimeSupplies,
+    arguments: &[String],
+    account: Option<&EvaluationInvocationAccount>,
+) -> Result<EstablishedEntry, TerminalRuntimeError> {
+    use semantic_vocabulary::CanonicalStructuralPathSegment as Path;
+    use terminal_psi::{StructuralAccess, StructuralTypeShape};
+
+    let invalid = TerminalRuntimeError::InvalidProvision(
+        "Linux CLI entry requires one shared list of shared byte slices",
+    );
+    let entry = program
+        .entry_installed(installation)
+        .map_err(TerminalRuntimeError::Requirements)?;
+    let [parameter] = entry.structural_parameters else {
+        return Err(invalid);
+    };
+    let Some(StructuralTypeShape::ElementView {
+        element,
+        access: None | Some(StructuralAccess::SharedBorrow),
+    }) = program
+        .structural_type(parameter.structural_type)
+        .map(|declaration| &declaration.shape)
+    else {
+        return Err(invalid);
+    };
+    if !entry.scalar_parameters.is_empty()
+        || entry.access_view_inputs().next().is_some()
+        || parameter.access != StructuralAccess::SharedBorrow
+        || !program
+            .structural_type(*element)
+            .is_some_and(|declaration| declaration.shape.is_shared_readable_byte_view())
+    {
+        return Err(invalid);
+    }
+    // The contents binder separately charges the guest's retained byte storage
+    // and element roster. Reserve the transient host projection before copying.
+    let staging = if let Some(account) = account {
+        let row_bytes = size_of::<TerminalBoundaryStorageValue>() + size_of::<Path>();
+        let bytes = arguments
+            .iter()
+            .try_fold(0usize, |total, arg| {
+                total.checked_add(row_bytes)?.checked_add(arg.len())
+            })
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or(TerminalRuntimeError::InvalidProvision(
+                "Linux CLI argument storage is too large",
+            ))?;
+        Some(
+            account
+                .reserve_storage(0, bytes)
+                .map_err(terminal_interpreter::TerminalInterpretError::Storage)
+                .map_err(TerminalRuntimeError::Requirements)?,
+        )
+    } else {
+        None
+    };
+    let values = arguments
+        .iter()
+        .enumerate()
+        .map(|(index, text)| TerminalBoundaryStorageValue {
+            path: vec![Path::FixedIndex(index as u64)],
+            contents: TerminalStorageContents::Bytes(text.as_bytes().into()),
+        })
+        .collect();
+    let root = TerminalStructuralValue::minted(
+        parameter.place.get(),
+        parameter.structural_type,
+        Vec::new(),
+    );
+    Ok(EstablishedEntry {
+        arguments: vec![root],
+        contents: vec![TerminalStructuralContents {
+            argument_index: 0,
+            values: vec![TerminalBoundaryStorageValue {
+                path: Vec::new(),
+                contents: TerminalStorageContents::Elements {
+                    length: arguments.len(),
+                    values,
+                },
+            }],
+        }],
+        _staging: staging,
+        ..Default::default()
+    })
 }
 
 /// Establish host-owned entry backing for an explicitly installed or embedded
@@ -67,11 +172,8 @@ pub fn establish_private_entry_ram(
         ));
     }
     let mut arrival = EstablishedEntry {
-        arguments: Vec::new(),
-        zero_initialized: Vec::new(),
-        erased_fields: Vec::new(),
         private_entry_ram: recipes.to_vec(),
-        establishments: Vec::new(),
+        ..Default::default()
     };
     for (ordinal, parameter) in entry.structural_parameters.iter().enumerate() {
         let index = recipes

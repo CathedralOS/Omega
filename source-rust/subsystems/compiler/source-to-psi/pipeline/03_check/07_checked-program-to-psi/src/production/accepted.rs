@@ -1,0 +1,1332 @@
+//! The exact typed owner and the first accepted closure of its whole
+//! compilation. Source is retained before judgement; another source cannot
+//! be attached to an artifact after the route has decided it.
+
+use crate::source_state::FrozenTypedTrees;
+use checked_program::CheckedProgram;
+use diagnostics::Diagnostic;
+use prepared_source::ConstantRead;
+use std::sync::Arc;
+use terminal_check_tables::program::Elaboration;
+
+#[derive(Debug)]
+pub struct AcceptedTerminalSource {
+    source: prepared_source::PreparedTypedTrees,
+    closure: Arc<CheckedProgram>,
+    pub(super) correspondence: lowered_source_publication::SourceCorrespondence,
+    requirement_reviews: Vec<lowered_source_publication::RequirementReview>,
+    generic_callables: Vec<GenericCallableForm>,
+    publication: terminal_codec::TerminalPublication,
+    pub(crate) package_review_numeric: crate::source::package_review::NumericReviewInventory,
+}
+
+/// The checked module and entry facts used to review one generic alternative.
+#[derive(Debug)]
+pub struct GenericCallableForm {
+    declaration: symbols::SymbolHandle,
+    pub module: terminal_psi::TerminalModule,
+    pub entry_owner: Option<symbols::SymbolHandle>,
+    pub entry_reach: Result<Option<GenericServiceReach>, &'static str>,
+    pub entry_value_parameters: Option<usize>,
+}
+
+/// The fixed services and selected record members in an accepted generic body.
+#[derive(Debug)]
+pub struct GenericServiceReach {
+    pub concrete: Vec<semantic_vocabulary::ServiceId>,
+    pub parameters: Vec<u32>,
+    pub members: Vec<GenericReachMember>,
+}
+
+#[derive(Debug)]
+pub struct GenericReachMember {
+    pub parameter: u32,
+    pub declaring_trait: symbols::SymbolHandle,
+    pub requirement: symbols::SymbolHandle,
+    pub trait_application: String,
+    pub arguments: Vec<String>,
+}
+
+impl GenericServiceReach {
+    fn from_entry(
+        program: &Elaboration,
+        typed: &FrozenTypedTrees,
+        declaration: symbols::SymbolHandle,
+        entry: semantic_vocabulary::MachineId,
+    ) -> Result<Option<Self>, &'static str> {
+        let Some(row) = program
+            .static_reach_summaries
+            .iter()
+            .find(|row| row.machine == entry)
+        else {
+            return Ok(None);
+        };
+        let mut direct = Vec::new();
+        let mut members = Vec::new();
+        let parameters = typed.declaration_type_parameters(declaration);
+        for &requirement in &row.term.parameters {
+            let mut origins = program
+                .static_reach_parameters
+                .iter()
+                .filter(|p| p.owner == entry && p.requirement == requirement);
+            let (Some(origin), None) = (origins.next(), origins.next()) else {
+                return Err("the selected requirement's unique static parameter");
+            };
+            let binder = parameters
+                .get(origin.parameter as usize)
+                .ok_or("the selected requirement's declared parameter")?;
+            // A direct call uses the binder itself as its requirement machine's
+            // source owner. Its telescope already publishes the whole contract.
+            if program.machines.get(requirement) == Some(&binder.symbol)
+                && let crate::source_state::data::TypeParameterKind::Machine { contract } =
+                    &binder.kind
+            {
+                let signature = typed
+                    .machine_parameter_contract_view(contract)
+                    .ok_or("the direct callback's declared contract")?
+                    .signature();
+                if !signature.type_parameters.is_empty()
+                    || !signature.lifetime_parameters.is_empty()
+                    || program
+                        .value_arguments
+                        .get(requirement)
+                        .is_none_or(|arguments| !arguments.is_empty())
+                {
+                    return Err("the direct callback's applied arguments");
+                }
+                direct.push(origin.parameter);
+                continue;
+            }
+            let mut instances = program
+                .static_schemas
+                .iter()
+                .flat_map(|schema| &schema.bindings)
+                .filter(|binding| binding.parameter == binder.symbol)
+                .flat_map(|binding| &binding.members)
+                .flat_map(|member| {
+                    member
+                        .instances
+                        .iter()
+                        .map(move |instance| (member, instance))
+                })
+                .filter(|(_, instance)| instance.machine == requirement);
+            let (Some((member, instance)), None) = (instances.next(), instances.next()) else {
+                return Err("the static reach parameter's exact member instance");
+            };
+            if !instance.arguments.is_empty() {
+                return Err("the selected requirement's symbolic value arguments");
+            }
+            let mut arguments = Vec::new();
+            if let Some(applied) = typed.closed_requirement_application(instance.signature) {
+                if applied.template != member.requirement
+                    || applied.declaring_trait != member.declaring_trait
+                    || typed
+                        .type_identity_text(applied.portable_trait_application_identity)
+                        .as_ref()
+                        != Some(&member.application)
+                {
+                    return Err("the selected requirement's applied trait identity");
+                }
+                for argument in applied.portable_local_arguments.iter() {
+                    arguments.push(
+                        typed
+                            .type_identity_text(*argument)
+                            .ok_or("a selected requirement argument's portable identity")?,
+                    );
+                }
+            } else if instance.signature != member.signature {
+                return Err("the selected requirement's applied signature");
+            }
+            members.push(GenericReachMember {
+                parameter: origin.parameter,
+                declaring_trait: member.declaring_trait,
+                requirement: member.requirement,
+                trait_application: member.application.clone(),
+                arguments,
+            });
+        }
+        direct.sort_unstable();
+        direct.dedup();
+        Ok(Some(Self {
+            parameters: direct,
+            concrete: row.term.concrete.clone(),
+            members,
+        }))
+    }
+}
+
+impl GenericCallableForm {
+    fn from_checked(
+        declaration: symbols::SymbolHandle,
+        program: Arc<Elaboration>,
+        typed: &FrozenTypedTrees,
+    ) -> Self {
+        let entry = match program.module.entry {
+            Some(terminal_psi::TargetMachineCallable::Machine(entry)) => Some(entry),
+            _ => None,
+        };
+        let entry_owner = entry.and_then(|entry| program.machines.get(entry).copied());
+        let entry_value_parameters =
+            entry.and_then(|entry| program.value_parameters.get(entry).copied());
+        let entry_reach = entry.map_or(Ok(None), |entry| {
+            GenericServiceReach::from_entry(&program, typed, declaration, entry)
+        });
+        let module = match Arc::try_unwrap(program) {
+            Ok(program) => program.module,
+            Err(shared) => shared.module.clone(),
+        };
+        Self {
+            declaration,
+            module,
+            entry_owner,
+            entry_reach,
+            entry_value_parameters,
+        }
+    }
+}
+
+/// The checked module and the owned declarations, source locations and Build
+/// operations needed to publish it. Dropping the source producer is safe here.
+pub struct PreparedTerminalPublication {
+    kind: terminal_codec::TerminalPublication,
+    module: checked_program::CheckedPublicationModule,
+    selections: crate::source::selection_publication::PreparedSelections,
+    provenance: psi_publication_records::TerminalMachineProvenance,
+    calling_locations: Vec<(
+        terminal_psi::TerminalIdentityIndex,
+        psi_publication_records::CallingRelationshipLocation,
+    )>,
+    companions: crate::build::companions::BuildCompanions,
+    source_records: Vec<crate::source_state::SourceRecordCorrespondence>,
+}
+
+impl PreparedTerminalPublication {
+    pub fn uses_build_filesystem(&self) -> bool {
+        !self.companions.filesystem.is_empty()
+    }
+
+    pub fn publish(
+        self,
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<crate::ProducedTerminalProgram, Vec<Diagnostic>> {
+        let lowered_instructions = timings
+            .is_enabled()
+            .then(|| self.module.lowered_instruction_count());
+        let (program, evidence) = timings.record_result_counted(
+            artifacts::compile_timings::source::PUBLISH,
+            || {
+                let published = match self.kind {
+                    terminal_codec::TerminalPublication::Portable => {
+                        self.module.publish().map(|publication| {
+                            (
+                                terminal_codec::TerminalProgramProduct::Portable(
+                                    publication.artifact,
+                                ),
+                                publication.seals,
+                            )
+                        })
+                    }
+                    terminal_codec::TerminalPublication::Invocation
+                    | terminal_codec::TerminalPublication::LayoutPolicyInvocation => {
+                        self.module.publish_invocation().map(|publication| {
+                            (
+                                terminal_codec::TerminalProgramProduct::Invocation(
+                                    publication.artifact,
+                                ),
+                                publication.seals,
+                            )
+                        })
+                    }
+                };
+                published.map_err(|error| {
+                    vec![
+                        Diagnostic::error(format!(
+                            "no product route yet: accepted Terminal publication failed: {error:?}"
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                        ),
+                    ]
+                })
+            },
+            |result| {
+                let input = lowered_instructions.unwrap_or(0);
+                match result {
+                    Ok((program, _)) => artifacts::compile_timings::BoundaryCounts::new(
+                        input,
+                        "lowered_instructions",
+                        program.semantic_byte_count() as u64,
+                        "psi_bytes",
+                    ),
+                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                        input,
+                        "lowered_instructions",
+                    ),
+                }
+            },
+        )?;
+        let source_selections = crate::TerminalSourceSelections::new(
+            program.view(),
+            self.selections.questions,
+            self.selections.invocation_consent,
+            self.selections.captured_entry,
+        );
+        let provenance = self.provenance;
+        let companions = self.companions;
+        crate::build::bindings::validate_companions(program.view(), &companions).map_err(
+            |reason| {
+                vec![
+                    Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::PublicationRefusalKind::BuildCompanionRefused,
+                    ),
+                ]
+            },
+        )?;
+        let build_bindings = crate::TerminalBuildBindings::new(
+            program.view(),
+            companions.bindings,
+            companions.declarations,
+            companions.queries,
+            companions.native_formations,
+        );
+        let build_requests = crate::TerminalBuildRequests::new(program.view(), companions.requests);
+        let build_filesystem =
+            crate::TerminalBuildFilesystem::new(program.view(), companions.filesystem);
+        Ok(crate::ProducedTerminalProgram {
+            program,
+            evidence: Some(Arc::new(evidence)),
+            build_bindings,
+            build_requests,
+            build_filesystem,
+            provenance,
+            calling_locations: self.calling_locations,
+            exported_data: Vec::new(),
+            source_records: self.source_records,
+            source_selections: Some(Arc::new(source_selections)),
+        })
+    }
+}
+
+/// One boundary requirement an accepted module declares.
+///
+/// `boundary` is the callable the module declares for it, `requirement` the
+/// source declaration of that callable and `slot` the boundary trait that
+/// owns the requirement: the two declarations a provider selection can name.
+/// `name` is the authored `Trait::requirement` spelling, for messages only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredBoundaryRequirement {
+    pub boundary: semantic_vocabulary::BoundaryMachineId,
+    pub requirement: symbols::SymbolHandle,
+    pub slot: symbols::SymbolHandle,
+    pub(crate) application: Option<DeclaredRequirementApplication>,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DeclaredRequirementApplication {
+    pub template: symbols::SymbolHandle,
+    pub receiving_trait: String,
+    pub callable: String,
+}
+
+impl AcceptedTerminalSource {
+    /// Receive the whole-program judgment of lowering's exact frozen input.
+    /// Replacing the terminal program while keeping the original source makes
+    /// the resulting judgment ineligible for publication.
+    ///
+    /// ```compile_fail,E0308
+    /// use checked_program_to_psi::AcceptedTerminalSource;
+    /// use lowered_program_to_checked_program::judge_publication;
+    /// use terminal_check_tables::compilation::{CompilationForPublication, TerminalCompilation};
+    /// use lowered_source_publication::LoweredSourcePublication;
+    ///
+    /// struct Replacement<Source>(TerminalCompilation, Source);
+    /// impl<Source> CompilationForPublication for Replacement<Source> {
+    ///     type Source = Source;
+    ///     fn into_program_and_source(self) -> (TerminalCompilation, Source) { (self.0, self.1) }
+    /// }
+    /// fn splice(input: LoweredSourcePublication, other: TerminalCompilation) {
+    ///     let (_, source) = input.into_program_and_source();
+    ///     let (replaced, _) = judge_publication(Replacement(other, source), Default::default(), Default::default()).unwrap();
+    ///     let _ = AcceptedTerminalSource::from_judgment(replaced);
+    /// }
+    /// ```
+    ///
+    /// Publication cannot issue a judgment either. Only stage 06 links the
+    /// crate that supplies the capability `CheckedPublication::from_judgment`
+    /// asks for, and only stage 05 the one a lowered source publication needs:
+    ///
+    /// ```compile_fail,E0433
+    /// let _ = checked_program_issuer::CHECKER;
+    /// ```
+    ///
+    /// ```compile_fail,E0433
+    /// let _ = lowered_source_publication_issuer::LOWERING;
+    /// ```
+    pub fn from_judgment(
+        judgment: checked_program::CheckedPublication<
+            lowered_source_publication::LoweredSourcePublication,
+        >,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        Self::accept_judgment(judgment).map(|(accepted, _)| accepted)
+    }
+
+    pub(crate) fn accept_judgment(
+        judgment: checked_program::CheckedPublication<
+            lowered_source_publication::LoweredSourcePublication,
+        >,
+    ) -> Result<(Self, Option<crate::SourceCompilationRoster>), Vec<Diagnostic>> {
+        let (mut source, closure, further_forms) = judgment.into_source_and_program();
+        if source.correspondence.forms.len() != 1 + further_forms.len()
+            || source.correspondence.forms.iter().any(Option::is_none)
+        {
+            return Err(vec![Diagnostic::error(
+                "not supported yet: the checker could not judge this program (accepted forms lost their exact source correspondence); this is a defect of the checker, and the program is refused rather than accepted without a verdict",
+            )
+            .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed)]);
+        }
+        // Both selection checking and publication join these occurrences to the emitted
+        // machine. Preserve authored order among folded calls in the same machine.
+        let primary = source.correspondence.forms[0]
+            .as_mut()
+            .expect("checked above");
+        primary
+            .constructions
+            .sort_unstable_by_key(|&(machine, operation, ..)| (machine, operation));
+        primary.folded_calls.sort_by_key(|call| call.machine);
+        let generic_callables = source.correspondence.forms[1..]
+            .iter()
+            .zip(further_forms)
+            .filter_map(|(form, program)| {
+                Some(GenericCallableForm::from_checked(
+                    form.as_ref()?.generic_callable?,
+                    program,
+                    source.owner.trees(),
+                ))
+            })
+            .collect();
+        let mut requirement_reviews: Vec<_> = source
+            .correspondence
+            .forms
+            .iter_mut()
+            .flatten()
+            .flat_map(|form| std::mem::take(&mut form.review_requirements))
+            .collect();
+        requirement_reviews
+            .sort_by_key(|row| (row.declaration.arena_index(), row.declaration.generation()));
+        Ok((
+            Self {
+                source: source.owner,
+                closure,
+                correspondence: source.correspondence,
+                requirement_reviews,
+                generic_callables,
+                publication: source.publication,
+                package_review_numeric: Default::default(),
+            },
+            source.roster,
+        ))
+    }
+
+    /// Preserve every emitted site of this exact typed call and source member.
+    /// The canonical caller is part of the coordinate because specializations
+    /// can reuse an authored expression while emitting distinct invocations.
+    pub fn source_call_sites(
+        &self,
+        declaration: symbols::SymbolHandle,
+        expression: crate::source_state::expression::ExpressionHandle,
+    ) -> impl Iterator<
+        Item = (
+            semantic_vocabulary::MachineId,
+            semantic_vocabulary::InvocationSite,
+        ),
+    > + '_ {
+        self.correspondence().calls.iter().filter_map(move |call| {
+            (call.source == crate::source_state::SourceNode::Expression(expression)
+                && call.owner == declaration
+                && self.closure.elaboration().machines.get(call.source_member)
+                    == Some(&declaration))
+            .then_some((call.machine, call.site))
+        })
+    }
+
+    pub fn emitted_source_calls(&self) -> &[crate::source_state::SourceCallCorrespondence] {
+        &self.correspondence().calls
+    }
+
+    /// Join the loader's actual package edge to the lowered call. The same
+    /// declaration may be named through several distinct requester-local aliases.
+    pub(crate) fn dependency_calls(
+        &self,
+    ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
+        use semantic_vocabulary::{CallableInvocationSite, dependency_reach::DependencyCallOrigin};
+        let typed = self.source();
+        let mut origins = semantic_vocabulary::dependency_reach::DependencyCallOrigins::new();
+        for call in self.emitted_source_calls() {
+            let Some((path, span)) = dependency_call_path(typed, call.source) else {
+                continue;
+            };
+            if let Some((alias, package)) = typed.symbols.dependency_file_use(span.source_id, path)
+            {
+                origins
+                    .entry((call.machine, CallableInvocationSite::Invocation(call.site)))
+                    .or_default()
+                    .insert(DependencyCallOrigin {
+                        alias: alias.to_owned(),
+                        package,
+                    });
+            }
+        }
+        origins
+    }
+
+    /// Capture the selections and source coordinates while their typed owner is
+    /// available. Publishing the resulting module no longer reads that owner.
+    pub fn prepare_publication(
+        &self,
+        invocation_sources: Option<&dyn crate::source_inputs::InvocationSourceConsent>,
+    ) -> Result<PreparedTerminalPublication, Vec<Diagnostic>> {
+        self.prepare_publication_timed(invocation_sources, &mut Default::default())
+    }
+
+    fn prepare_publication_timed(
+        &self,
+        invocation_sources: Option<&dyn crate::source_inputs::InvocationSourceConsent>,
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<PreparedTerminalPublication, Vec<Diagnostic>> {
+        use artifacts::compile_timings::StageMeta;
+        let module = timings
+            .record_result(
+                StageMeta::new(
+                    "publication / encode checked module",
+                    "CheckedProgram",
+                    "ClosedModule",
+                ),
+                || self.closure.prepare_publication(),
+            )
+            .map_err(|error| {
+                vec![
+                    Diagnostic::error(format!(
+                        "no product route yet: accepted Terminal publication failed: {error:?}"
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                    ),
+                ]
+            })?;
+        let elaboration = self.closure.elaboration();
+        let selections = timings
+            .record_result(
+                StageMeta::new(
+                    "publication / capture selections",
+                    "CheckedProgram",
+                    "SelectionQuestions",
+                ),
+                || {
+                    crate::source::selection_publication::prepare(
+                        self,
+                        module.module(),
+                        invocation_sources,
+                    )
+                },
+            )
+            .map_err(|diagnostic| vec![diagnostic])?;
+        let mut provenance = psi_publication_records::TerminalMachineProvenance::default();
+        for (machine, _) in elaboration.machines.iter() {
+            let name = elaboration.names.get(machine).ok_or_else(|| {
+                vec![Diagnostic::error(
+                    "no product route yet: accepted machine lost its source name correspondence",
+                )
+                .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed)]
+            })?;
+            // The saved name carries no source span: a span's `SourceId` is
+            // the capture number this invocation gave the file, which means
+            // nothing to a reader of the saved artifact and would make the
+            // published bytes depend on the order the loader met the files.
+            provenance.name(machine, name.machine.clone(), None);
+        }
+        // A declaration module has no entry: every machine keeps its name,
+        // and there is no call chain from a root to record.
+        let provenance = match self.entry() {
+            Some(entry) => provenance.for_root(&elaboration.module, entry, None),
+            None => provenance,
+        };
+        let companions = timings
+            .record_result(
+                StageMeta::new(
+                    "publication / capture Build inputs",
+                    "CheckedProgram",
+                    "BuildCompanions",
+                ),
+                || crate::build::companions::produce(self, module.module()),
+            )
+            .map_err(|diagnostic| vec![diagnostic])?;
+        let mut calling_locations = Vec::new();
+        for &(declaration, span) in &elaboration.calling_relationship_spans {
+            if span == source_text::SourceSpan::default() {
+                continue;
+            }
+            if let Some(file) = self.source().symbols.source_file(span) {
+                let position = source_text::SourcePosition::of(&file.source, span.span.start);
+                let path = file
+                    .logical_filename()
+                    .unwrap_or_else(|_| file.path.to_string_lossy().into_owned());
+                calling_locations.push((
+                    declaration,
+                    psi_publication_records::CallingRelationshipLocation {
+                        path,
+                        line: position.line as u32,
+                        column: position.column as u32,
+                    },
+                ));
+            }
+        }
+        Ok(PreparedTerminalPublication {
+            kind: self.publication,
+            module,
+            selections,
+            provenance,
+            calling_locations,
+            companions,
+            source_records: self.correspondence().records.clone(),
+        })
+    }
+
+    pub fn produce(
+        &self,
+        custody: crate::TerminalProductionCustody<'_>,
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<crate::ProducedTerminalProgram, Vec<Diagnostic>> {
+        self.prepare_publication_timed(custody.invocation_sources, timings)?
+            .publish(timings)
+    }
+
+    /// Constant inputs of this judged preparation, including the expressions that
+    /// became type arguments or array extents before lowering.
+    pub fn constants_read(&self) -> Vec<ConstantRead> {
+        ConstantRead::from_preparation(self.prepared())
+    }
+
+    /// The boundary requirements this accepted module declares, in the
+    /// order the module declares them.
+    ///
+    /// The module declares a boundary callable when one of its machines
+    /// calls one, and for every requirement a chosen provider supplies. Its
+    /// machines are the closure of every root of the compilation: the
+    /// entries, the subject's declarations and the providers chosen for
+    /// every target. So a declared requirement is not yet a demand on any
+    /// one target: which of them a target must supply is decided by
+    /// following its entries through the providers that target chose
+    /// (`supplied_requirements`, and `target_supply`).
+    /// Each row is rejoined to the source declaration the elaboration
+    /// lowered it from.
+    pub fn boundary_requirements_declared(
+        &self,
+    ) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
+        boundary_requirements_declared_for(self.source(), self.closure.elaboration())
+    }
+
+    /// Follow the entry and its demanded scalar evaluations through actual
+    /// invocations and exact selected code values. Retained headers are not
+    /// roots, and a retained body alone contributes no invoked machine or
+    /// boundary demand.
+    pub fn boundary_call_reach(
+        &self,
+        entry: semantic_vocabulary::MachineId,
+        implementations: &[terminal_semantics::callable_values::CallableBoundaryImplementation],
+        target: Option<&str>,
+    ) -> Result<terminal_semantics::callable_values::ReachedBoundaryCalls, Diagnostic> {
+        psi_provider_selections::logical_reach::boundary_call_reach(
+            self.module(),
+            entry,
+            implementations,
+            target,
+        )
+    }
+
+    /// The supply a Build names as the backing of a provider readiness
+    /// request: `declaration_path` is a public implementation of `package`,
+    /// and the supply is that implementation for the boundary trait it
+    /// implements. provider_selection.md, "Build provider readiness": the
+    /// backing is an exact named implementation of the awaited requirement
+    /// in the registered dependency. Nothing is judged here; a source judged
+    /// with this supply in its roster holds the provider's machines
+    /// (`produce_build_provider`).
+    pub fn build_backing_supply(
+        source: &FrozenTypedTrees,
+        package: semantic_vocabulary::PackageKeyIdentity,
+        declaration_path: &str,
+    ) -> Result<crate::source_state::trait_definition::Supply, Vec<Diagnostic>> {
+        let selected = build_backing(source, package, declaration_path)?;
+        Ok(crate::source_state::trait_definition::Supply {
+            slot: selected.trait_symbol,
+            provider: selected.symbol,
+        })
+    }
+
+    /// Resolve the backing in the authoring file's ordinary Build scope before entry.
+    pub fn resolve_build_backing(
+        &self,
+        operand: &crate::declaration_selection::ProductDeclarationOperand,
+    ) -> Result<crate::BuildProviderDeclaration, Vec<Diagnostic>> {
+        let refuse = |why: &str| {
+            vec![
+                Diagnostic::error(why)
+                    .with_source_span(operand.source_span)
+                    .with_refusal_kind(
+                        diagnostics::PublicationRefusalKind::BuildProviderPublicationFailed,
+                    ),
+            ]
+        };
+        let source = self.source();
+        let symbol = source
+            .build_provider_backing(operand)
+            .map_err(refuse)?
+            .symbol;
+        let package = source
+            .symbols
+            .symbol_package_identity(symbol)
+            .ok_or_else(|| {
+                refuse("Build backing must name an implementation in its supplied package")
+            })?;
+        let toolchain = source_admission::source_identity::toolchain_source_identities(
+            source.symbols.source_files(),
+        )
+        .map_err(|_| refuse("Build backing has no exact toolchain source identity"))?;
+        let identity = source
+            .exact_owner_nominal_identity(symbol, &toolchain)
+            .and_then(|id| source.type_identity_text(id))
+            .ok_or_else(|| refuse("Build backing has no exact declaration owner"))?;
+        Ok(crate::BuildProviderDeclaration {
+            package,
+            path: source.symbols.display_path(symbol, "::"),
+            identity,
+        })
+    }
+
+    /// Publishes this accepted source as the provider `declaration_path`
+    /// of `package` for a Build host to install. The source must have been
+    /// judged with the backing's supply (`build_backing_supply`), so the
+    /// module holds a machine for each requirement the implementation
+    /// supplies and states it as a provider candidate. The identities are
+    /// the ones the awaiting Build's own module states for the same
+    /// declarations: the implementation and its trait by exact owner, and
+    /// the trait's application.
+    pub fn produce_build_provider(
+        &self,
+        package: semantic_vocabulary::PackageKeyIdentity,
+        declaration_path: &str,
+    ) -> Result<crate::ProducedBuildProvider, Vec<Diagnostic>> {
+        let refuse = |reason: &str| {
+            vec![Diagnostic::error(reason).with_refusal_kind(
+                diagnostics::PublicationRefusalKind::BuildProviderPublicationFailed,
+            )]
+        };
+        let source = self.source();
+        let selected = build_backing(source, package, declaration_path)?;
+        let scope = crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
+            source, selected,
+        )
+        .ok_or_else(|| refuse("Build backing has no complete checked requirement application"))?;
+        let sources = source_admission::source_identity::toolchain_source_identities(
+            source.symbols.source_files(),
+        )
+        .map_err(|_| refuse("Build backing has a toolchain source with no exact identity"))?;
+        let nominal = |symbol| {
+            source
+                .exact_owner_nominal_identity(symbol, &sources)
+                .and_then(|identity| source.type_identity_text(identity))
+                .filter(|text| !text.is_empty())
+                .ok_or_else(|| refuse("Build provider declaration lost its exact portable owner"))
+        };
+        let declaration = nominal(selected.symbol)?;
+        let requirement = nominal(scope.declaration.symbol)?;
+        let application = scope
+            .portable_application_identity(source)
+            .and_then(|identity| source.type_identity_text(identity))
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| {
+                refuse("Build backing requirement application is not closed and portable")
+            })?;
+        let supplied = self
+            .supplied_requirements()
+            .iter()
+            .any(|row| row.provider == selected.symbol);
+        if !supplied && !selected.rows.is_empty() {
+            return Err(refuse(
+                "Build backing was not judged as a supply of its dependency's source",
+            ));
+        }
+        let code = if supplied {
+            let publication = self.closure.publish().map_err(|error| {
+                vec![
+                    Diagnostic::error(format!("Build provider publication: {error:?}"))
+                        .with_refusal_kind(
+                            diagnostics::PublicationRefusalKind::BuildProviderPublicationFailed,
+                        ),
+                ]
+            })?;
+            Some(Arc::new(publication.artifact))
+        } else {
+            None
+        };
+        Ok(crate::ProducedBuildProvider::new(
+            code,
+            declaration_path.to_owned(),
+            package,
+            declaration,
+            requirement,
+            application,
+        ))
+    }
+
+    /// The machine of this module each chosen provider gives each
+    /// requirement of the slot it supplies.
+    pub fn supplied_requirements(&self) -> &[terminal_check_tables::program::SuppliedRequirement] {
+        &self.closure.elaboration().supplied
+    }
+
+    /// The provider schema of the boundary trait `slot`: every requirement a
+    /// provider of the slot must supply, with the identities a provider
+    /// plan binds its rows by. provider_selection.md: "The assembled record
+    /// must satisfy the slot's complete schema". It is projected from the
+    /// slot's declaration in the judged source, not from the requirements
+    /// this module happens to declare, so a plan missing one is refused
+    /// rather than shrunk to fit. `None` when `slot` is not a boundary trait
+    /// of the product.
+    pub fn slot_schema(
+        &self,
+        slot: symbols::SymbolHandle,
+    ) -> Option<Arc<service_surface::ServiceSurface>> {
+        let declaration = self.source().trait_definition_by_symbol(slot)?;
+        crate::source_state::service_declarations::projection::from_typed(
+            crate::source_state::provider_declarations::ProviderPlanningContext::new(
+                self.source(),
+                source_provenance::DependencyScope::Product,
+            ),
+            declaration,
+        )
+        .ok()
+        .map(|projected| projected.declaration)
+    }
+
+    /// The machine of this module that elaborates the source machine
+    /// `declaration`, when the module holds it.
+    pub fn machine_of(
+        &self,
+        declaration: symbols::SymbolHandle,
+    ) -> Option<semantic_vocabulary::MachineId> {
+        self.closure
+            .elaboration()
+            .machines
+            .iter()
+            .find_map(|(machine, symbol)| (*symbol == declaration).then_some(machine))
+    }
+
+    /// The module the route judged and accepted, as publication emits it.
+    pub fn module(&self) -> &terminal_psi::TerminalModule {
+        &self.closure.elaboration().module
+    }
+
+    /// Resolve only service declarations issued by the installed core into this
+    /// module's service indices. Source spellings alone cannot acquire an opt-in.
+    pub fn unsafe_services(
+        &self,
+    ) -> Result<semantic_vocabulary::dependency_reach::UnsafeServices, Vec<Diagnostic>> {
+        let typed = self.source();
+        let module = self.module();
+        let mut identities = std::collections::BTreeMap::new();
+        for (id, row) in typed.service_reaches.all_definitions() {
+            if let Some(language_core::core_vocabulary::CoreVocabulary::UnsafeAtom(atom)) =
+                typed.core_vocabulary(row.symbol)
+            {
+                if let Some(identity) = typed.service_reach_application_identity(id) {
+                    identities.insert(identity, atom);
+                } else if let Some(service) =
+                    module
+                        .retained_core_unsafe_service(atom)
+                        .map_err(|reason| {
+                            vec![Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                            )]
+                        })?
+                {
+                    let identity = module.identities.text(service.identity).ok_or_else(|| {
+                        vec![
+                            Diagnostic::error("missing retained Core service identity")
+                                .with_refusal_kind(
+                                    diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                                ),
+                        ]
+                    })?;
+                    identities.insert(identity.to_owned(), atom);
+                }
+            }
+        }
+        if identities.is_empty() {
+            return Ok(Default::default());
+        }
+        semantic_vocabulary::dependency_reach::UnsafeServices::from_rows(
+            module.interfaces.services.iter().map(|row| {
+                let atom = module
+                    .identities
+                    .text(row.identity)
+                    .and_then(|identity| identities.get(identity))
+                    .copied();
+                (row.id, atom)
+            }),
+        )
+        .map_err(|_| {
+            vec![
+                Diagnostic::error("published service identities are not dense").with_refusal_kind(
+                    diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                ),
+            ]
+        })
+    }
+
+    pub fn source(&self) -> &Arc<FrozenTypedTrees> {
+        self.source.trees()
+    }
+
+    pub fn prepared(&self) -> &prepared_source::PreparedTypedTrees {
+        &self.source
+    }
+
+    pub fn closure(&self) -> &CheckedProgram {
+        &self.closure
+    }
+
+    /// Each accepted check form rooted at this public generic declaration, including
+    /// the alternatives of a complete static partition.
+    pub fn generic_callable_forms(
+        &self,
+        declaration: symbols::SymbolHandle,
+    ) -> impl Iterator<Item = &GenericCallableForm> {
+        self.generic_callables
+            .iter()
+            .filter(move |form| form.declaration == declaration)
+    }
+
+    /// Facts from the requirement's own accepted declaration form. Equal
+    /// duplicate readings agree; an applied or ambiguous account refuses.
+    pub fn requirement_review(
+        &self,
+        declaration: symbols::SymbolHandle,
+    ) -> Result<&lowered_source_publication::RequirementReviewMetadata, String> {
+        if self.source().trait_machine_signature(declaration).is_none() {
+            return Err("requirement review names a foreign declaration".to_owned());
+        }
+        let key = (declaration.arena_index(), declaration.generation());
+        let start = self.requirement_reviews.partition_point(|row| {
+            (row.declaration.arena_index(), row.declaration.generation()) < key
+        });
+        let end = self.requirement_reviews.partition_point(|row| {
+            (row.declaration.arena_index(), row.declaration.generation()) <= key
+        });
+        let rows = &self.requirement_reviews[start..end];
+        let first = rows
+            .first()
+            .ok_or_else(|| "public requirement has no accepted declaration metadata".to_owned())?;
+        if rows[1..].iter().any(|row| row.metadata != first.metadata) {
+            return Err("public requirement has competing applied declaration metadata".to_owned());
+        }
+        first.metadata.as_ref().map_err(Clone::clone)
+    }
+
+    /// The predicate signature for this boundary of the accepted executable
+    /// form. A method's own const and lifetime arguments bind at the call.
+    pub fn boundary_predicate_signature(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+        declaration: symbols::SymbolHandle,
+    ) -> Result<&terminal_check_tables::contracts::StaticSignature, &'static str> {
+        let original = *self
+            .closure()
+            .elaboration()
+            .boundaries
+            .get(boundary)
+            .ok_or("the checked boundary source")?;
+        let template = self
+            .source()
+            .closed_requirement_application(original)
+            .map_or(original, |application| application.template);
+        if template != declaration {
+            return Err("the original boundary declaration");
+        }
+        self.correspondence()
+            .boundary_signatures
+            .get(boundary)
+            .ok_or("the checked declaration predicate signature")
+    }
+
+    /// Source record associations for the accepted executable form.
+    pub fn source_records(&self) -> &[crate::source_state::SourceRecordCorrespondence] {
+        &self.correspondence().records
+    }
+
+    pub(crate) fn correspondence(&self) -> &lowered_source_publication::SourceFormCorrespondence {
+        self.correspondence.forms[0]
+            .as_ref()
+            .expect("judge retained every accepted source form")
+    }
+
+    pub(crate) fn selection_forms(
+        &self,
+    ) -> impl ExactSizeIterator<
+        Item = Option<&lowered_source_publication::selection_questions::RawSelectionQuestions>,
+    > {
+        self.correspondence.forms.iter().map(|form| {
+            form.as_ref()
+                .and_then(|form| form.selection_questions.as_ref())
+        })
+    }
+
+    pub const fn publication(&self) -> terminal_codec::TerminalPublication {
+        self.publication
+    }
+
+    pub fn entry(&self) -> Option<semantic_vocabulary::MachineId> {
+        match self.closure.elaboration().module.entry {
+            Some(terminal_psi::TargetMachineCallable::Machine(machine)) => Some(machine),
+            _ => None,
+        }
+    }
+
+    pub fn is_invocation(&self) -> bool {
+        self.publication != terminal_codec::TerminalPublication::Portable
+    }
+}
+
+/// The one public implementation of `package` that a Build backing path
+/// names: a closed implementation of a boundary trait.
+fn build_backing<'source>(
+    source: &'source FrozenTypedTrees,
+    package: semantic_vocabulary::PackageKeyIdentity,
+    declaration_path: &str,
+) -> Result<&'source crate::source_state::trait_definition::Conformance, Vec<Diagnostic>> {
+    let refuse =
+        |reason: &str| {
+            vec![Diagnostic::error(reason).with_refusal_kind(
+                diagnostics::PublicationRefusalKind::BuildProviderPublicationFailed,
+            )]
+        };
+    let mut candidates = source.conformances().iter().filter(|conformance| {
+        conformance.is_public
+            && source
+                .symbols
+                .symbol_product_package_identity(conformance.symbol)
+                == Some(package)
+            && source.symbols.display_path(conformance.symbol, "::") == declaration_path
+    });
+    let selected = candidates.next().ok_or_else(|| {
+        refuse("Build backing names no public implementation in its exact dependency package")
+    })?;
+    if candidates.next().is_some() {
+        return Err(refuse(
+            "Build backing declaration is ambiguous in its dependency package",
+        ));
+    }
+    let boundary = source
+        .trait_definition_by_symbol(selected.trait_symbol)
+        .is_some_and(|declaration| declaration.is_boundary);
+    if !boundary || !selected.type_parameters.is_empty() || !selected.lifetime_parameters.is_empty()
+    {
+        return Err(refuse(
+            "Build backing must name a closed implementation of a boundary requirement",
+        ));
+    }
+    Ok(selected)
+}
+
+pub fn boundary_requirements_declared_for(
+    source: &FrozenTypedTrees,
+    elaboration: &terminal_check_tables::program::Elaboration,
+) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
+    let lost = |detail: &str| {
+        Diagnostic::error(format!(
+            "cannot determine executable boundary supply: {detail}"
+        ))
+        .with_refusal_kind(diagnostics::PublicationRefusalKind::BoundarySupplyDeterminationFailed)
+    };
+    if elaboration.module.interfaces.boundary_machines.len() != elaboration.boundaries.len() {
+        return Err(lost(
+            "differ from the requirements the module was lowered from",
+        ));
+    }
+    let mut declared = Vec::with_capacity(elaboration.boundaries.len());
+    for (boundary, symbol) in elaboration.boundaries.iter() {
+        let declaration = elaboration
+            .module
+            .boundary_machine(boundary)
+            .ok_or_else(|| lost("omit a requirement the module was lowered from"))?;
+        if crate::provider_supply::is_direct_compiler_primitive(declaration)
+            || crate::provider_supply::is_generated_accessor_boundary(&elaboration.module, boundary)
+        {
+            terminal_semantics::closed_conformances::validate_boundary_callable(
+                &elaboration.module,
+                declaration,
+            )
+            .map_err(|reason| {
+                let identity = declaration
+                    .declaration
+                    .as_ref()
+                    .and_then(|checked| {
+                        elaboration
+                            .module
+                            .identities
+                            .text(checked.source.semantic_declaration)
+                    })
+                    .unwrap_or("missing declaration identity");
+                lost(&format!("{reason}: {identity}"))
+            })?;
+            continue;
+        }
+        if let Some(operator) = source
+            .operator_definition_by_symbol(*symbol)
+            .filter(|operator| operator.is_boundary)
+        {
+            declared.push(DeclaredBoundaryRequirement {
+                boundary,
+                requirement: *symbol,
+                slot: operator.symbol,
+                application: None,
+                name: source.symbols.display_path(operator.symbol, "::"),
+            });
+            continue;
+        }
+        if let Some(machine) = source.machine_by_symbol(*symbol).filter(|machine| {
+            !machine.body_is_present
+                && machine.supply_mode
+                    == source_declarations::MachineSupplyMode::TopLevelRequirement
+        }) {
+            declared.push(DeclaredBoundaryRequirement {
+                boundary,
+                requirement: *symbol,
+                slot: machine.symbol,
+                application: None,
+                name: source.symbols.display_path(machine.symbol, "::"),
+            });
+            continue;
+        }
+        let (declaring_owner, requirement) = source
+            .trait_machine_signature(*symbol)
+            .filter(|(_, requirement)| requirement.symbol == *symbol)
+            .ok_or_else(|| lost("lost the boundary trait that owns a requirement"))?;
+        let slot_owner = elaboration
+            .boundary_owners
+            .get(boundary)
+            .copied()
+            .and_then(|owner| source.trait_definition_by_symbol(owner))
+            .filter(|owner| owner.is_boundary)
+            .or_else(|| declaring_owner.is_boundary.then_some(declaring_owner))
+            .ok_or_else(|| lost("lost the boundary trait that owns a requirement"))?;
+        let owner = slot_owner;
+        let application = source
+            .closed_requirement_application(*symbol)
+            .map(|closed| {
+                let receiving_trait = source
+                    .type_identity_text(closed.portable_trait_application_identity)
+                    .filter(|identity| !identity.is_empty())
+                    .ok_or_else(|| lost("lost the complete application of a boundary trait"))?;
+                let callable =
+                    source.trait_requirement_callable_identity_text(declaring_owner, requirement);
+                if callable.is_empty() {
+                    return Err(lost(
+                        "lost the complete application of a boundary requirement",
+                    ));
+                }
+                Ok(DeclaredRequirementApplication {
+                    template: closed.template,
+                    receiving_trait,
+                    callable,
+                })
+            })
+            .transpose()?;
+        declared.push(DeclaredBoundaryRequirement {
+            boundary,
+            requirement: *symbol,
+            slot: owner.symbol,
+            application,
+            name: format!("{}::{}", owner.name.as_str(), requirement.name.as_str()),
+        });
+    }
+    Ok(declared)
+}
+
+fn dependency_call_path(
+    typed: &FrozenTypedTrees,
+    source: crate::source_state::SourceNode,
+) -> Option<(&str, source_text::SourceSpan)> {
+    use crate::source_state::{
+        SourceNode,
+        expression::ExpressionNode,
+        statement::{StatementNode, TransitionTargetNode},
+    };
+    match source {
+        SourceNode::Expression(expression) => {
+            let ExpressionNode::Call(node) = typed.expression_table.expression(expression) else {
+                return None;
+            };
+            let path = if node.target.as_str().starts_with('|') {
+                node.target.as_str()
+            } else if node.receiver.is_valid()
+                && let Some(receiver) = typed.expression_table.name_path_node(node.receiver)
+                && let Some(first) = typed
+                    .expression_table
+                    .name_path_members(receiver.members)
+                    .first()
+            {
+                first.as_str()
+            } else {
+                node.target.as_str()
+            };
+            Some((path, typed.expression_table.source_span(expression)))
+        }
+        SourceNode::Statement(statement) => match typed.statement_table.statement(statement) {
+            StatementNode::Call(node) => {
+                let path = if node.target.as_str().starts_with('|') {
+                    node.target.as_str()
+                } else if let Some(first) = typed
+                    .statement_table
+                    .name_path_members(node.receiver)
+                    .first()
+                {
+                    first.as_str()
+                } else {
+                    node.target.as_str()
+                };
+                Some((path, node.source_span))
+            }
+            StatementNode::Transition(transition) => {
+                let TransitionTargetNode::Named {
+                    path, source_span, ..
+                } = typed.statement_table.transition_target(transition.target)
+                else {
+                    return None;
+                };
+                let first = typed
+                    .statement_table
+                    .name_path_members(path.members)
+                    .first()?;
+                Some((first.as_str(), *source_span))
+            }
+            _ => None,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publication_survives_releasing_the_typed_source_and_checker() {
+        let accepted = contract_fixture(
+            "specialized_branch_selection_quiet_exit",
+            terminal_codec::TerminalPublication::Portable,
+        );
+        let expected = terminal_codec::terminal_psi_identity(accepted.module()).unwrap();
+        let owner = Arc::downgrade(accepted.source());
+        let prepared = accepted.prepare_publication(None).unwrap();
+        drop(accepted);
+        assert!(owner.upgrade().is_none());
+        let published = prepared
+            .publish(&mut artifacts::compile_timings::CompileTimings::default())
+            .unwrap()
+            .into_portable_publication()
+            .unwrap();
+
+        let reopened =
+            terminal_codec::CanonicalTerminalArtifact::from_bytes(&published.to_bytes()).unwrap();
+        assert_eq!(reopened.view().identity(), expected);
+        assert_eq!(
+            reopened.publication_metadata(),
+            published.publication_metadata()
+        );
+        assert_eq!(reopened.published_evidence().unwrap().module, expected);
+        assert_eq!(
+            reopened.published_evidence(),
+            published.published_evidence()
+        );
+    }
+
+    fn contract_fixture(
+        name: &str,
+        publication: terminal_codec::TerminalPublication,
+    ) -> AcceptedTerminalSource {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../../../../tests/fixtures/contracts/pass")
+            .join(name)
+            .join("main.omg");
+        let text = std::fs::read_to_string(path).unwrap();
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0xa7; 32]).unwrap();
+        let path = format!("accepted/{name}/main.omg");
+        let file = crate::FixtureFile {
+            path: &path,
+            text: &text,
+            root: "accepted",
+            package: Some(package),
+            origin: source_admission::SourceOrigin::User,
+            scope: source_provenance::DependencyScope::Product,
+        };
+        let (typed, _) = crate::fixture_trees(&[file], |_| Vec::new());
+        crate::judge_entry(
+            crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap(),
+            "main",
+            &[Some(package)],
+            source_provenance::DependencyScope::Product,
+            publication,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn dependency_calls_record_file_qualified_boundary_receivers() {
+        let root_pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([0xb1; 32]).unwrap();
+        let dep_pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([0xb2; 32]).unwrap();
+        let dep_file = crate::FixtureFile {
+            path: "dep/port.omg",
+            text: "public boundary trait Port { machine write(v: i32) reaches none; machine read() -> i32 reaches none; }\n",
+            root: "dep",
+            package: Some(dep_pkg),
+            origin: source_admission::SourceOrigin::User,
+            scope: source_provenance::DependencyScope::Product,
+        };
+        let main_file = crate::FixtureFile {
+            path: "app/main.omg",
+            text: "machine main() -> i32 { |port|::Port::write(1); let v: i32 = |port|::Port::read(); v }\n",
+            root: "app",
+            package: Some(root_pkg),
+            origin: source_admission::SourceOrigin::User,
+            scope: source_provenance::DependencyScope::Product,
+        };
+        let (typed, _) = crate::fixture_trees(&[dep_file, main_file], |sources| {
+            vec![
+                crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                    sources[1], sources[0], "port",
+                )
+                .from_dependency(Some(("dep", dep_pkg))),
+            ]
+        });
+        let accepted = crate::judge_entry(
+            crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap(),
+            "main",
+            &[Some(root_pkg)],
+            source_provenance::DependencyScope::Product,
+            terminal_codec::TerminalPublication::Portable,
+        )
+        .unwrap();
+        let origins = accepted.dependency_calls();
+        let expected = semantic_vocabulary::dependency_reach::DependencyCallOrigin {
+            alias: "dep".to_owned(),
+            package: dep_pkg,
+        };
+        assert_eq!(origins.len(), 2);
+        assert!(
+            origins
+                .values()
+                .all(|choices| choices.len() == 1 && choices.contains(&expected))
+        );
+    }
+}

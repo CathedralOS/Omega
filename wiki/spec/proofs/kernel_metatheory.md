@@ -399,6 +399,7 @@ quotient of the named fixed carrier, declared once per carrier.
 | Division | `QuotientUpperNegative`, `QuotientLowerNegative` | `k ≤ −1 → m ≤ a · k → a ≤ m / k`; `k ≤ −1 → a · k ≤ m → m / k ≤ a` |
 | Division | `DivisorCaseSplit` | every `d` satisfies one of `d ≤ −2`, `d = −1`, `d = 0`, `1 ≤ d` |
 | Casts | `CastIdentity` | `cast(x) = x`, declared once per widening or exact cast between two named fixed carriers |
+| Exact operations | `ExactOperationIdentity` | `op(x, y) = math_op(x, y)`, declared once per fixed-carrier exact division (and unsigned wrapping/saturating division), exact/wrapping/saturating remainder, or exact left shift (`x · 2^y`) |
 | Integer comparison | `IntegerComparison` | For `x, y : T`, evidence that builtin `equals_T(x,y)` returns true gives `Id T x y`, and conversely. Each direction names the same computational integer type and operation. |
 | Integer representation | `IntegerValueRoundTrip` | Reading the mathematical value of an integer represented in its original computational type returns that integer. Fixed-width types require both range bounds. Plain `u` requires nonnegativity, and every mathematical integer belongs to plain `i`. |
 

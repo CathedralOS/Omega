@@ -173,6 +173,7 @@ pub fn derive_component_inventory(
                             terminal_psi::RegisterOperation::GlobalDescriptorTable(*operation),
                         ));
                     }
+                    OperationKind::FxState { .. } => {}
                     OperationKind::RegisterAccess { service, event } => {
                         if let Some(service) = service {
                             register_accesses.insert((*service, event.operation()));
@@ -282,6 +283,17 @@ pub fn derive_component_inventory(
                     | terminal_psi::move_or_store_structural_field_pattern!()
                     | OperationKind::EstablishByteSequenceConcatenation { .. } => {}
                 }
+            }
+            if let terminal_psi::Terminator::PrivilegeExit {
+                machine_control,
+                interrupt_control,
+                kind,
+                ..
+            } = block.terminator
+            {
+                let op = terminal_psi::RegisterOperation::PrivilegeExit(kind);
+                register_accesses.insert((machine_control, op));
+                register_accesses.insert((interrupt_control, op));
             }
         }
     }

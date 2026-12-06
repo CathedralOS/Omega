@@ -1,0 +1,992 @@
+/*
+Lower an inline checked assembly CFG (`asm { ... }`) into ordinary Terminal Psi
+blocks, edges, block parameters, and `ScalarBlockInvariant` checks.
+*/
+
+use std::collections::{BTreeSet, VecDeque};
+
+use semantic_vocabulary::{
+    BlockId, CanonicalStructuralPathSegment, ContentPlaceVersion, PlaceId, Proposition, ScalarTerm,
+    ScalarType, StructuralCaseId, ValueId,
+};
+use terminal_check_tables::Checked;
+use terminal_check_tables::values::ValueOrigin;
+use terminal_semantics::substitution::clauses::{CaseAnswer, ClauseBindings, substitute_clause};
+
+use super::super::places::Bound;
+use super::super::{Lowering, Reached};
+use crate::SourceOrigin;
+use crate::body::{
+    AssemblyGraphBlock, AssemblyGraphExit, Expression, ExpressionKind, Statement, ValueType,
+};
+use crate::canonical;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AssemblyFieldParam {
+    formal_root: PlaceId,
+    slot: usize,
+    path: Vec<CanonicalStructuralPathSegment>,
+    scalar_type: ScalarType,
+}
+
+struct AssemblyClauseBindings<'a> {
+    actuals: &'a [ValueId],
+    field_params: &'a [(AssemblyFieldParam, ValueId)],
+}
+
+impl ClauseBindings for AssemblyClauseBindings<'_> {
+    type Error = &'static str;
+
+    fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Self::Error> {
+        let index = usize::try_from(id.get())
+            .ok()
+            .and_then(|pos| pos.checked_sub(1))
+            .ok_or("assembly clause names invalid scalar formal")?;
+        let actual = *self
+            .actuals
+            .get(index)
+            .ok_or("assembly clause names scalar formal outside scope")?;
+        Ok(ScalarTerm::Value {
+            id: actual,
+            scalar_type,
+        })
+    }
+
+    fn field(
+        &mut self,
+        version: ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        if version == ContentPlaceVersion::Current
+            && let Some((_, value)) = self
+                .field_params
+                .iter()
+                .find(|(param, _)| param.formal_root == root && param.path.as_slice() == path)
+        {
+            return Ok(ScalarTerm::Value {
+                id: *value,
+                scalar_type,
+            });
+        }
+        Err("assembly block clause names an unthreaded structural field")
+    }
+
+    fn case(
+        &mut self,
+        _root: PlaceId,
+        _path: &[CanonicalStructuralPathSegment],
+        _case: StructuralCaseId,
+    ) -> Result<CaseAnswer, Self::Error> {
+        Err("assembly block clause case test is outside checked scalar fields")
+    }
+}
+
+impl Lowering<'_> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_assembly_graph(
+        &mut self,
+        scratch_slots: &[usize],
+        hardware_registers: &[(usize, language_core::inline_assembly::AsmRegisterView)],
+        scalar_clause_slots: &[usize],
+        structural_clause_slots: &[usize],
+        result_type: Option<ValueType>,
+        blocks: &[AssemblyGraphBlock],
+        source: SourceOrigin,
+    ) -> Checked<Reached<()>> {
+        let count = blocks.len();
+        if count == 0 {
+            return Ok(Reached::Value(()));
+        }
+
+        // 1. Reachability from block 0 and predecessor sets.
+        let mut reachable = vec![false; count];
+        let mut predecessors = vec![Vec::<usize>::new(); count];
+        let mut exit_reachable = false;
+        let mut queue = VecDeque::new();
+        reachable[0] = true;
+        queue.push_back(0);
+        while let Some(index) = queue.pop_front() {
+            let mut visit_edge = |target: Option<usize>| match target {
+                Some(next) => {
+                    if !predecessors[next].contains(&index) {
+                        predecessors[next].push(index);
+                    }
+                    if !reachable[next] {
+                        reachable[next] = true;
+                        queue.push_back(next);
+                    }
+                }
+                None => exit_reachable = true,
+            };
+            let fallthrough = (index + 1 < count).then_some(index + 1);
+            match blocks[index].exit {
+                AssemblyGraphExit::Fallthrough => visit_edge(fallthrough),
+                AssemblyGraphExit::Jump(target) => visit_edge(Some(target)),
+                AssemblyGraphExit::ZeroFlag { target, .. } => {
+                    visit_edge(Some(target));
+                    visit_edge(fallthrough);
+                }
+                AssemblyGraphExit::Return | AssemblyGraphExit::PrivilegeExit => {}
+            }
+        }
+
+        // A machine that promises termination owes a rank on every loop.
+        // assembly.md, "Contracts and clobbers": each cyclic `asm machine`
+        // block carries its own `terminates by`, where its registers are in
+        // scope. Name the block that lacks one rather than the whole cycle.
+        if self.signature.termination == crate::Termination::Promised {
+            for (index, block) in blocks.iter().enumerate() {
+                if !reachable[index] || block.ranking.is_some() {
+                    continue;
+                }
+                let mut seen = vec![false; count];
+                let mut pending = predecessors[index].clone();
+                let mut cyclic = false;
+                while let Some(next) = pending.pop() {
+                    if next == index {
+                        cyclic = true;
+                        break;
+                    }
+                    if !std::mem::replace(&mut seen[next], true) {
+                        pending.extend(predecessors[next].iter().copied());
+                    }
+                }
+                if cyclic {
+                    return Err(crate::reject(
+                        self.id,
+                        block.source,
+                        format!(
+                            "assembly block `{}` is on a loop in a machine that promises termination: \
+                             give `asm machine {}` a `terminates by <register> -> |nat|::Nat::Descending` clause, \
+                             or write `terminates?` on the machine",
+                            block.label, block.label
+                        ),
+                    ));
+                }
+            }
+        }
+
+        // 2. Must-initialization dataflow for scratch slots across reachable blocks.
+        let scratch_set: BTreeSet<usize> = scratch_slots.iter().copied().collect();
+        let mut block_gen = vec![BTreeSet::<usize>::new(); count];
+        let mut block_kill = vec![BTreeSet::<usize>::new(); count];
+        for (index, block) in blocks.iter().enumerate() {
+            if !reachable[index] {
+                continue;
+            }
+            for statement in &block.statements {
+                match statement {
+                    Statement::Bind { slot, .. } if scratch_set.contains(slot) => {
+                        block_gen[index].insert(*slot);
+                        block_kill[index].remove(slot);
+                    }
+                    Statement::AssemblyRegister { slot } if scratch_set.contains(slot) => {
+                        block_kill[index].insert(*slot);
+                        block_gen[index].remove(slot);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut in_init = vec![BTreeSet::<usize>::new(); count];
+        let mut out_init = vec![BTreeSet::<usize>::new(); count];
+        for index in 1..count {
+            if reachable[index] {
+                in_init[index] = scratch_set.clone();
+            }
+        }
+        for index in 0..count {
+            if reachable[index] {
+                out_init[index] = in_init[index]
+                    .difference(&block_kill[index])
+                    .copied()
+                    .chain(block_gen[index].iter().copied())
+                    .collect();
+            }
+        }
+        loop {
+            let mut changed = false;
+            for index in 1..count {
+                if !reachable[index] {
+                    continue;
+                }
+                let mut preds = predecessors[index].iter().copied();
+                let mut next_in = match preds.next() {
+                    Some(first) => out_init[first].clone(),
+                    None => BTreeSet::new(),
+                };
+                for pred in preds {
+                    next_in.retain(|slot| out_init[pred].contains(slot));
+                }
+                if next_in != in_init[index] {
+                    in_init[index] = next_in;
+                    out_init[index] = in_init[index]
+                        .difference(&block_kill[index])
+                        .copied()
+                        .chain(block_gen[index].iter().copied())
+                        .collect();
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // 3. Collect outer scalar slots written inside any reachable block.
+        let entry_slots = self.slots.clone();
+        let mut written_outer_scalars = Vec::new();
+        for (index, block) in blocks.iter().enumerate() {
+            if !reachable[index] {
+                continue;
+            }
+            for statement in &block.statements {
+                if let Statement::Bind { slot, .. } = statement
+                    && !scratch_set.contains(slot)
+                    && matches!(entry_slots.get(*slot), Some(Some(Bound::Scalar(_))))
+                    && !written_outer_scalars.contains(slot)
+                {
+                    written_outer_scalars.push(*slot);
+                }
+            }
+        }
+
+        // 4. Decide block parameter slots and allocate Terminal Psi blocks.
+        let mut block_ids = vec![None::<BlockId>; count];
+        let mut block_param_slots = vec![Vec::<usize>::new(); count];
+        let mut block_params = vec![Vec::<(usize, ValueId)>::new(); count];
+        let mut block_field_param_specs = vec![Vec::<AssemblyFieldParam>::new(); count];
+        let mut block_field_params = vec![Vec::<(AssemblyFieldParam, ValueId)>::new(); count];
+
+        for (index, block) in blocks.iter().enumerate() {
+            if !reachable[index] {
+                continue;
+            }
+            let block_id = self.block(block.source);
+            block_ids[index] = Some(block_id);
+
+            let mut param_slots = written_outer_scalars.clone();
+            for &slot in &in_init[index] {
+                if !param_slots.contains(&slot) {
+                    param_slots.push(slot);
+                }
+            }
+            let mut field_specs = Vec::new();
+            if !block.requires.is_empty() {
+                let referenced =
+                    self.assembly_clause_slots(&block.requires, scalar_clause_slots, block.source)?;
+                field_specs = self.assembly_clause_fields(
+                    &block.requires,
+                    structural_clause_slots,
+                    block.source,
+                )?;
+                for &slot in &referenced {
+                    if param_slots.contains(&slot) {
+                        continue;
+                    }
+                    if scratch_set.contains(&slot) {
+                        return Err(crate::reject(
+                            self.id,
+                            block.source,
+                            "assembly block entry requires an initialized register on its incoming edge",
+                        ));
+                    }
+                    if !self.is_immutable_machine_parameter(&entry_slots, slot) {
+                        param_slots.push(slot);
+                    }
+                }
+                // Terminal Psi requires at least one runtime argument on edges
+                // entering a block with a `ScalarBlockInvariant`.
+                if param_slots.is_empty() && field_specs.is_empty() {
+                    for &slot in &referenced {
+                        if !param_slots.contains(&slot) {
+                            param_slots.push(slot);
+                        }
+                    }
+                }
+            }
+            // A ranked block observes its rank register on entry, so every
+            // incoming edge passes that register's current value.
+            if let Some(slot) = block.ranking
+                && !param_slots.contains(&slot)
+            {
+                if scratch_set.contains(&slot) && !in_init[index].contains(&slot) {
+                    return Err(crate::reject(
+                        self.id,
+                        block.source,
+                        "an assembly loop rank register must be initialized on every edge into its block",
+                    ));
+                }
+                param_slots.push(slot);
+            }
+            let mut params = Vec::with_capacity(param_slots.len());
+            for &slot in &param_slots {
+                let value = self.allocate_assembly_block_parameter(block_id, slot, params.len())?;
+                params.push((slot, value));
+            }
+            if let Some(slot) = block.ranking {
+                let rank = self.assembly_rank_value(slot, &params)?;
+                self.rank_assembly_block(block_id, rank)?;
+            }
+            let mut field_params = Vec::with_capacity(field_specs.len());
+            for spec in &field_specs {
+                let value = self.allocate_assembly_field_parameter(
+                    block_id,
+                    spec.scalar_type,
+                    params.len() + field_params.len(),
+                )?;
+                field_params.push((spec.clone(), value));
+            }
+            block_param_slots[index] = param_slots;
+            block_params[index] = params;
+            block_field_param_specs[index] = field_specs;
+            block_field_params[index] = field_params;
+        }
+
+        let exit_block = exit_reachable.then(|| self.block(source));
+        let exit_param_slots = written_outer_scalars.clone();
+        let mut exit_params = Vec::with_capacity(exit_param_slots.len());
+        if let Some(exit_id) = exit_block {
+            for &slot in &exit_param_slots {
+                let value =
+                    self.allocate_assembly_block_parameter(exit_id, slot, exit_params.len())?;
+                exit_params.push((slot, value));
+            }
+        }
+
+        // 5. Install `ScalarBlockInvariant` on every reachable block with `requires`.
+        for (index, block) in blocks.iter().enumerate() {
+            if !reachable[index] || block.requires.is_empty() {
+                continue;
+            }
+            let block_id = block_ids[index].expect("reachable block has an id");
+            let predicate = self.substitute_assembly_clauses(
+                &block.requires,
+                scalar_clause_slots,
+                &block_params[index],
+                &block_field_params[index],
+                &entry_slots,
+                block.source,
+            )?;
+            self.invariants.push(terminal_psi::ScalarBlockInvariant {
+                machine: self.id,
+                header: block_id,
+                predicate,
+                arrivals: Vec::new(),
+            });
+            self.sources.predicate_establishments.push((
+                block_id,
+                terminal_check_tables::program::EstablishedCondition::AssemblyBlockEntry(
+                    block.label.clone(),
+                ),
+            ));
+        }
+
+        // 6. Jump from the enclosing block into block 0.
+        let entry_id = block_ids[0].expect("block 0 is reachable");
+        let entry_args = self.assembly_edge_arguments(
+            &block_param_slots[0],
+            &block_field_param_specs[0],
+            blocks[0].source,
+        )?;
+        self.jump(entry_id, entry_args, blocks[0].source)?;
+
+        // 7. Lower each reachable block's statements, ensures, and terminator.
+        for (index, block) in blocks.iter().enumerate() {
+            if !reachable[index] {
+                continue;
+            }
+            let block_id = block_ids[index].expect("reachable block has an id");
+            self.enter(block_id);
+            self.slots = entry_slots.clone();
+            for &slot in scratch_slots {
+                *self.slot_mut(slot)? = Some(Bound::UninitializedRegister);
+            }
+            for &(slot, param_val) in &block_params[index] {
+                if matches!(
+                    self.slots.get(slot),
+                    Some(Some(Bound::Scalar(_)) | Some(Bound::UninitializedRegister))
+                ) {
+                    *self.slot_mut(slot)? = Some(Bound::Scalar(param_val));
+                }
+            }
+
+            let mut ended = false;
+            for statement in &block.statements {
+                if let Reached::Ended(_) = self.statement(statement)? {
+                    ended = true;
+                    break;
+                }
+            }
+            if ended {
+                continue;
+            }
+
+            if !block.ensures.is_empty() {
+                let ensures_block = self.block(block.source);
+                let referenced =
+                    self.assembly_clause_slots(&block.ensures, scalar_clause_slots, block.source)?;
+                let ensures_field_specs = self.assembly_clause_fields(
+                    &block.ensures,
+                    structural_clause_slots,
+                    block.source,
+                )?;
+                let mut ensures_param_slots = Vec::new();
+                for &slot in &referenced {
+                    if !self.is_immutable_machine_parameter(&self.slots, slot)
+                        && !ensures_param_slots.contains(&slot)
+                    {
+                        ensures_param_slots.push(slot);
+                    }
+                }
+                if ensures_param_slots.is_empty() && ensures_field_specs.is_empty() {
+                    for &slot in &referenced {
+                        if !ensures_param_slots.contains(&slot) {
+                            ensures_param_slots.push(slot);
+                        }
+                    }
+                }
+                let mut ensures_params = Vec::with_capacity(ensures_param_slots.len());
+                for &slot in &ensures_param_slots {
+                    let value = self.allocate_assembly_block_parameter(
+                        ensures_block,
+                        slot,
+                        ensures_params.len(),
+                    )?;
+                    ensures_params.push((slot, value));
+                }
+                let mut ensures_field_params = Vec::with_capacity(ensures_field_specs.len());
+                for spec in &ensures_field_specs {
+                    let value = self.allocate_assembly_field_parameter(
+                        ensures_block,
+                        spec.scalar_type,
+                        ensures_params.len() + ensures_field_params.len(),
+                    )?;
+                    ensures_field_params.push((spec.clone(), value));
+                }
+                let predicate = self.substitute_assembly_clauses(
+                    &block.ensures,
+                    scalar_clause_slots,
+                    &ensures_params,
+                    &ensures_field_params,
+                    &self.slots,
+                    block.source,
+                )?;
+                self.invariants.push(terminal_psi::ScalarBlockInvariant {
+                    machine: self.id,
+                    header: ensures_block,
+                    predicate,
+                    arrivals: Vec::new(),
+                });
+                self.sources.predicate_establishments.push((
+                    ensures_block,
+                    terminal_check_tables::program::EstablishedCondition::AssemblyBlockEntry(
+                        block.label.clone(),
+                    ),
+                ));
+                let ensures_args = self.assembly_edge_arguments(
+                    &ensures_param_slots,
+                    &ensures_field_specs,
+                    block.source,
+                )?;
+                self.jump(ensures_block, ensures_args, block.source)?;
+                self.enter(ensures_block);
+            }
+
+            let fallthrough_dest = |idx: usize| -> (BlockId, &[usize], &[AssemblyFieldParam]) {
+                if idx + 1 < count {
+                    (
+                        block_ids[idx + 1].expect("fallthrough target is reachable"),
+                        &block_param_slots[idx + 1],
+                        &block_field_param_specs[idx + 1],
+                    )
+                } else {
+                    (
+                        exit_block.expect("exit block is reachable"),
+                        &exit_param_slots,
+                        &[],
+                    )
+                }
+            };
+
+            let rank_of = |target: usize| {
+                blocks
+                    .get(target)
+                    .and_then(|target_block| target_block.ranking)
+                    .map(|slot| (slot, &block_param_slots[target]))
+            };
+            match block.exit {
+                AssemblyGraphExit::Fallthrough => {
+                    let (dest, params, fields) = fallthrough_dest(index);
+                    let args = self.assembly_edge_arguments(params, fields, block.source)?;
+                    if let Some((slot, slots)) = rank_of(index + 1) {
+                        self.assembly_rank_edge(dest, slot, slots, &args)?;
+                    }
+                    self.jump(dest, args, block.source)?;
+                }
+                AssemblyGraphExit::Jump(target) => {
+                    let dest = block_ids[target].expect("jump target is reachable");
+                    let args = self.assembly_edge_arguments(
+                        &block_param_slots[target],
+                        &block_field_param_specs[target],
+                        block.source,
+                    )?;
+                    if let Some((slot, slots)) = rank_of(target) {
+                        self.assembly_rank_edge(dest, slot, slots, &args)?;
+                    }
+                    self.jump(dest, args, block.source)?;
+                }
+                AssemblyGraphExit::ZeroFlag {
+                    zf_slot,
+                    target,
+                    when_set,
+                } => {
+                    let Some(Bound::Scalar(cond)) = *self.slot_mut(zf_slot)? else {
+                        return Err(crate::reject(
+                            self.id,
+                            block.source,
+                            "assembly conditional branch requires an established zero flag",
+                        ));
+                    };
+                    let taken_dest = block_ids[target].expect("branch target is reachable");
+                    let taken_args = self.assembly_edge_arguments(
+                        &block_param_slots[target],
+                        &block_field_param_specs[target],
+                        block.source,
+                    )?;
+                    let (fall_dest, fall_params, fall_fields) = fallthrough_dest(index);
+                    let fall_args =
+                        self.assembly_edge_arguments(fall_params, fall_fields, block.source)?;
+                    if let Some((slot, slots)) = rank_of(target) {
+                        self.assembly_rank_edge(taken_dest, slot, slots, &taken_args)?;
+                    }
+                    if let Some((slot, slots)) = rank_of(index + 1) {
+                        self.assembly_rank_edge(fall_dest, slot, slots, &fall_args)?;
+                    }
+                    if when_set {
+                        self.branch(
+                            cond,
+                            (taken_dest, taken_args),
+                            (fall_dest, fall_args),
+                            block.source,
+                        )?;
+                    } else {
+                        self.branch(
+                            cond,
+                            (fall_dest, fall_args),
+                            (taken_dest, taken_args),
+                            block.source,
+                        )?;
+                    }
+                }
+                AssemblyGraphExit::Return => {
+                    if let Some(expected_result) = result_type {
+                        let initialized: Vec<_> = hardware_registers
+                            .iter()
+                            .copied()
+                            .filter(|(slot, _)| {
+                                matches!(self.slots.get(*slot), Some(Some(Bound::Scalar(_))))
+                            })
+                            .collect();
+                        let chosen = initialized
+                            .iter()
+                            .copied()
+                            .find(|(_, view)| matches!(view.name(), "eax" | "w0"))
+                            .or_else(|| (initialized.len() == 1).then_some(initialized[0]));
+                        let Some((slot, _view)) = chosen else {
+                            return Err(crate::reject(
+                                self.id,
+                                block.source,
+                                "checked assembly return needs an initialized scalar return register",
+                            ));
+                        };
+                        let slot_type = self.slot_type(slot)?;
+                        if slot_type.scalar() != expected_result.scalar() {
+                            return Err(crate::reject(
+                                self.id,
+                                block.source,
+                                "the initialized register's scalar type does not agree with the assembly machine's declared result",
+                            ));
+                        }
+                        let value = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Slot(slot),
+                            result: Some(expected_result),
+                            source: block.source,
+                        };
+                        self.complete_value(&value)?;
+                    } else {
+                        self.return_unit(block.source)?;
+                    }
+                }
+                AssemblyGraphExit::PrivilegeExit => {
+                    return Err(self.internal(
+                        "privilege-exit block did not terminate in its instruction stream",
+                    ));
+                }
+            }
+        }
+
+        // 8. Resume in the post-assembly continuation block if reachable.
+        if let Some(exit_id) = exit_block {
+            self.enter(exit_id);
+            self.slots = entry_slots;
+            for &slot in scratch_slots {
+                *self.slot_mut(slot)? = Some(Bound::UninitializedRegister);
+            }
+            for &(slot, param_val) in &exit_params {
+                *self.slot_mut(slot)? = Some(Bound::Scalar(param_val));
+            }
+            Ok(Reached::Value(()))
+        } else {
+            Ok(Reached::Ended(source))
+        }
+    }
+
+    fn assembly_rank_value(
+        &self,
+        slot: usize,
+        params: &[(usize, ValueId)],
+    ) -> Checked<terminal_psi::TerminalIntegerRankValue> {
+        let Some(ScalarType::Integer(integer_type)) = self.slot_type(slot)?.scalar() else {
+            return Err(self.internal("assembly rank register is not an integer"));
+        };
+        let value = params
+            .iter()
+            .find(|(param, _)| *param == slot)
+            .map(|(_, value)| *value)
+            .ok_or_else(|| self.internal("assembly rank register is not a block parameter"))?;
+        Ok(terminal_psi::TerminalIntegerRankValue {
+            integer_type,
+            value,
+        })
+    }
+
+    /// Record the rank an edge into a ranked block passes: the argument
+    /// bound to the target's rank register parameter.
+    fn assembly_rank_edge(
+        &mut self,
+        target: BlockId,
+        slot: usize,
+        target_slots: &[usize],
+        arguments: &[ValueId],
+    ) -> Checked<()> {
+        let rank = self.assembly_rank_value(
+            slot,
+            &target_slots
+                .iter()
+                .copied()
+                .zip(arguments.iter().copied())
+                .collect::<Vec<_>>(),
+        )?;
+        self.rank_assembly_transfer(target, rank)
+    }
+
+    fn is_immutable_machine_parameter(&self, slots: &[Option<Bound>], slot: usize) -> bool {
+        let Some(Some(Bound::Scalar(value))) = slots.get(slot) else {
+            return false;
+        };
+        matches!(
+            self.tables.values.get(*value).map(|row| row.origin),
+            Some(ValueOrigin::MachineParameter { .. })
+        )
+    }
+
+    fn allocate_assembly_block_parameter(
+        &mut self,
+        block: BlockId,
+        slot: usize,
+        index: usize,
+    ) -> Checked<ValueId> {
+        let value_type = self.slot_type(slot)?;
+        let scalar = value_type
+            .scalar()
+            .ok_or_else(|| self.internal("non-scalar assembly slot"))?;
+        let position = self.position(index)?;
+        let value = self.value(scalar, ValueOrigin::BlockParameter { block, position });
+        self.parameter(block, value, scalar)?;
+        self.qualify(value, value_type.qualification())?;
+        Ok(value)
+    }
+
+    fn allocate_assembly_field_parameter(
+        &mut self,
+        block: BlockId,
+        scalar: ScalarType,
+        index: usize,
+    ) -> Checked<ValueId> {
+        let position = self.position(index)?;
+        let value = self.value(scalar, ValueOrigin::BlockParameter { block, position });
+        self.parameter(block, value, scalar)?;
+        Ok(value)
+    }
+
+    fn assembly_clause_slots(
+        &self,
+        clauses: &[Proposition],
+        scalar_clause_slots: &[usize],
+        source: SourceOrigin,
+    ) -> Checked<Vec<usize>> {
+        let mut referenced = Vec::new();
+        for clause in clauses {
+            let mut missing = false;
+            clause.visit_value_ids(|value| {
+                let index = usize::try_from(value.get() - 1).ok();
+                if let Some(slot) = index.and_then(|i| scalar_clause_slots.get(i).copied()) {
+                    if !referenced.contains(&slot) {
+                        referenced.push(slot);
+                    }
+                } else {
+                    missing = true;
+                }
+            });
+            if missing {
+                return Err(crate::reject(
+                    self.id,
+                    source,
+                    "assembly block entry requires an initialized register on its incoming edge",
+                ));
+            }
+        }
+        Ok(referenced)
+    }
+
+    fn assembly_clause_fields(
+        &self,
+        clauses: &[Proposition],
+        structural_clause_slots: &[usize],
+        source: SourceOrigin,
+    ) -> Checked<Vec<AssemblyFieldParam>> {
+        let mut fields = Vec::new();
+        let mut unsupported = false;
+        for clause in clauses {
+            clause.visit_scalar_terms(|term| {
+                let (version, root, path) = match term {
+                    ScalarTerm::IntegerField {
+                        version,
+                        root,
+                        path,
+                        ..
+                    }
+                    | ScalarTerm::BooleanField {
+                        version,
+                        root,
+                        path,
+                    }
+                    | ScalarTerm::IeeeFloatField {
+                        version,
+                        root,
+                        path,
+                        ..
+                    } => (*version, *root, path),
+                    _ => return,
+                };
+                if version != ContentPlaceVersion::Current {
+                    unsupported = true;
+                    return;
+                }
+                let index = usize::try_from(root.get() - 1).ok();
+                let Some(slot) = index.and_then(|i| structural_clause_slots.get(i).copied()) else {
+                    unsupported = true;
+                    return;
+                };
+                let candidate = AssemblyFieldParam {
+                    formal_root: root,
+                    slot,
+                    path: path.clone(),
+                    scalar_type: term.scalar_type(),
+                };
+                if !fields.contains(&candidate) {
+                    fields.push(candidate);
+                }
+            });
+        }
+        if unsupported {
+            return Err(crate::reject(
+                self.id,
+                source,
+                "assembly block clause names structural storage outside its checked scope",
+            ));
+        }
+        Ok(fields)
+    }
+
+    fn substitute_assembly_clauses(
+        &self,
+        clauses: &[Proposition],
+        scalar_clause_slots: &[usize],
+        block_params: &[(usize, ValueId)],
+        field_params: &[(AssemblyFieldParam, ValueId)],
+        slots: &[Option<Bound>],
+        source: SourceOrigin,
+    ) -> Checked<Proposition> {
+        let placeholder = ValueId::new(1).expect("nonzero value id");
+        let mut actuals = vec![placeholder; scalar_clause_slots.len()];
+        for (index, &slot) in scalar_clause_slots.iter().enumerate() {
+            if let Some((_, param_val)) = block_params.iter().find(|(s, _)| *s == slot) {
+                actuals[index] = *param_val;
+            } else if let Some(Some(Bound::Scalar(value))) = slots.get(slot)
+                && matches!(
+                    self.tables.values.get(*value).map(|row| row.origin),
+                    Some(ValueOrigin::MachineParameter { .. })
+                )
+            {
+                actuals[index] = *value;
+            }
+        }
+        let mut predicates = Vec::with_capacity(clauses.len());
+        for clause in clauses {
+            let mut valid = true;
+            clause.visit_value_ids(|value| {
+                let index = usize::try_from(value.get() - 1).ok();
+                let Some(slot) = index.and_then(|i| scalar_clause_slots.get(i).copied()) else {
+                    valid = false;
+                    return;
+                };
+                valid &= block_params.iter().any(|(s, _)| *s == slot)
+                    || self.is_immutable_machine_parameter(slots, slot);
+            });
+            if !valid {
+                return Err(crate::reject(
+                    self.id,
+                    source,
+                    "assembly block entry requires an initialized register on its incoming edge",
+                ));
+            }
+            let mut bindings = AssemblyClauseBindings {
+                actuals: &actuals,
+                field_params,
+            };
+            let substituted = substitute_clause(clause, &mut bindings)
+                .map_err(|detail| crate::reject(self.id, source, detail))?;
+            predicates.push(canonical::canonical_clause(substituted, self.id)?);
+        }
+        canonical::conjunction(predicates, self.id)
+    }
+
+    fn assembly_edge_arguments(
+        &mut self,
+        param_slots: &[usize],
+        field_params: &[AssemblyFieldParam],
+        source: SourceOrigin,
+    ) -> Checked<Vec<ValueId>> {
+        let mut arguments = Vec::with_capacity(param_slots.len() + field_params.len());
+        for &slot in param_slots {
+            match *self.slot_mut(slot)? {
+                Some(Bound::Scalar(value)) => arguments.push(value),
+                Some(Bound::Home(_)) => {
+                    let expr = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Slot(slot),
+                        result: Some(self.slot_type(slot)?),
+                        source,
+                    };
+                    match self.scalar(&expr)? {
+                        Reached::Value(value) => arguments.push(value),
+                        Reached::Ended(_) => {
+                            return Err(self.internal("loading assembly slot home terminated"));
+                        }
+                    }
+                }
+                Some(Bound::UninitializedRegister) => {
+                    return Err(crate::reject(
+                        self.id,
+                        source,
+                        "assembly edge carries an uninitialized register",
+                    ));
+                }
+                _ => {
+                    return Err(self.internal("assembly edge slot has no scalar binding"));
+                }
+            }
+        }
+        for field in field_params {
+            arguments.push(self.load_assembly_field_argument(field, source)?);
+        }
+        Ok(arguments)
+    }
+
+    fn load_assembly_field_argument(
+        &mut self,
+        field: &AssemblyFieldParam,
+        source: SourceOrigin,
+    ) -> Checked<ValueId> {
+        let mut current_type = self.slot_type(field.slot)?;
+        let mut expr = Expression {
+            call_context: None,
+            kind: ExpressionKind::Slot(field.slot),
+            result: Some(current_type),
+            source,
+        };
+        for segment in &field.path {
+            match segment {
+                CanonicalStructuralPathSegment::Field(field_id) => {
+                    let ValueType::Record(record, ..) = current_type else {
+                        return Err(self.internal("assembly field projection base is not a record"));
+                    };
+                    let (field_index, field_type) = self
+                        .record_type(record)?
+                        .fields()
+                        .iter()
+                        .enumerate()
+                        .find_map(|(idx, row)| {
+                            (row.id == *field_id).then_some((idx, row.value_type))
+                        })
+                        .ok_or_else(|| {
+                            self.internal("assembly field projection names no field of its record")
+                        })?;
+                    current_type = field_type;
+                    expr = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Field {
+                            base: Box::new(expr),
+                            field: field_index,
+                        },
+                        result: Some(current_type),
+                        source,
+                    };
+                }
+                CanonicalStructuralPathSegment::Referent => {
+                    let ValueType::Record(record, qualification, regions) = current_type else {
+                        return Err(
+                            self.internal("assembly referent projection base is not a reference")
+                        );
+                    };
+                    let crate::StorageShape::Reference { referent, .. } =
+                        self.record_type(record)?.shape
+                    else {
+                        return Err(
+                            self.internal("assembly referent projection is not a reference type")
+                        );
+                    };
+                    current_type = match self.record_type(referent)?.shape {
+                        crate::StorageShape::PrimitiveScalar {
+                            scalar_type,
+                            qualification,
+                        } => ValueType::Scalar(scalar_type, qualification),
+                        _ => ValueType::Record(referent, qualification, regions),
+                    };
+                    expr = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Referent(Box::new(expr)),
+                        result: Some(current_type),
+                        source,
+                    };
+                }
+                _ => {
+                    return Err(crate::reject(
+                        self.id,
+                        source,
+                        "assembly block clause structural projection is outside checked scalar fields",
+                    ));
+                }
+            }
+        }
+        match self.scalar(&expr)? {
+            Reached::Value(value) => Ok(value),
+            Reached::Ended(_) => Err(self.internal("loading assembly structural field terminated")),
+        }
+    }
+}

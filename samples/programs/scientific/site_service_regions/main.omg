@@ -9,6 +9,8 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+// Expected exit: 0.
+// Expected output contains: PARTITION PASS
 // Complete bounded planar partition application. No external numeric package.
 data Main { reader: |input|::Reader; partition: |model|::Partition; }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? crashes? Trap {
@@ -30,7 +32,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> blocks? site_count(main)
         }
     }
-    machine coordinate(main: @mutable Main, index: u64) blocks? terminates? crashes? Trap {
+    machine coordinate(main: @mutable Main, index: u64) requires index < 32 blocks? terminates? crashes? Trap {
         blocks? |input|::read_integer(@mutable main.reader);
         main.partition.boundary.x[index] = main.reader.value;
         blocks? |input|::read_integer(@mutable main.reader);
@@ -55,7 +57,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> blocks? validate(main)
         }
     }
-    machine location(main: @mutable Main, index: u64) blocks? terminates? crashes? Trap {
+    machine location(main: @mutable Main, index: u64) requires index < 8 blocks? terminates? crashes? Trap {
         blocks? |input|::read_integer(@mutable main.reader);
         main.partition.site_x[index] = main.reader.value;
         blocks? |input|::read_integer(@mutable main.reader);

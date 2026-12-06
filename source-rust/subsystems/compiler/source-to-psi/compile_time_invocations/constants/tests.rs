@@ -1849,3 +1849,197 @@ fn static_argument_canonicalization_uses_checked_evidence_for_predicates_and_pre
         );
     }
 }
+
+fn typed_source_with_code_layout(text: &str) -> TypedTrees {
+    let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x52; 32]).unwrap();
+    let code_layout_path =
+        crate::test_support::fixture_repository::root().join("source/library/core/code_layout.omg");
+    let code_layout_text = std::fs::read_to_string(&code_layout_path).unwrap();
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let core_source = sources
+        .add_checked_instance(
+            "core/code_layout.omg".into(),
+            code_layout_text.as_str(),
+            "core".into(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let user_source = sources
+        .add_checked_instance(
+            "constants/main.omg".into(),
+            text,
+            "constants".into(),
+            Some(package),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let core_tokens = frontend_fixture::Lexer::new(&code_layout_text)
+        .tokenize()
+        .unwrap();
+    let mut syntax =
+        frontend_fixture::parse_syntax_trees_with_id(core_source, &core_tokens).unwrap();
+    let user_tokens = frontend_fixture::Lexer::new(text).tokenize().unwrap();
+    frontend_fixture::parse(&mut syntax, user_source, &user_tokens).unwrap();
+    let mut request = resolution::ResolutionRequest::new(syntax);
+    request.sources = Some(Arc::new(sources));
+    let resolved = resolution::test_support::resolve_complete(request).unwrap();
+    let mut typed = typing::lower_symbol_resolved_trees(&resolved).unwrap();
+    PreCheckEvaluation::defer_declared_requests(&mut typed).unwrap();
+    typed
+}
+
+#[test]
+fn transitive_code_layout_in_constants_and_const_arguments_refuses_before_lowering() {
+    let run = |source: &str| {
+        let mut program = typed_source_with_code_layout(source);
+        let entry = program.realized_machine_named("main").unwrap().symbol;
+        let entries = [entry];
+        let request = request(&entries);
+        let mut accounting = SourceCompletionAccounting::default();
+        evaluate(&mut program, request, None, &mut accounting)
+    };
+
+    for (label, source) in [
+        (
+            "helper_in_const_initializer",
+            "machine selected(v: u64) -> u64 { v }
+             machine query() -> u64 { code_layout::<selected>(); 1u64 }
+             const OBSERVED: u64 = query();
+             machine main() -> u64 { OBSERVED }",
+        ),
+        (
+            "nested_helper_in_const_initializer",
+            "machine selected(v: u64) -> u64 { v }
+             machine leaf() -> u64 { code_layout::<selected>(); 1u64 }
+             machine middle() -> u64 { leaf() }
+             const OBSERVED: u64 = middle();
+             machine main() -> u64 { OBSERVED }",
+        ),
+        (
+            "helper_in_computed_array_extent",
+            "machine selected(v: u64) -> u64 { v }
+             machine extent() -> u64 { code_layout::<selected>(); 2u64 }
+             data Buffer { bytes: [u8; extent()]; }
+             machine main(buf: Buffer) -> u8 { buf.bytes[0] }",
+        ),
+        (
+            "helper_in_const_type_argument",
+            "machine selected(v: u64) -> u64 { v }
+             machine count() -> u8 { code_layout::<selected>(); 2u8 }
+             data Holder<const N: u8> { tag: u8; }
+             machine main(h: Holder<count()>) -> u8 { h.tag }",
+        ),
+    ] {
+        let errors = run(source).expect_err(&format!("{label} must be refused"));
+        let joined = diagnostics::join_messages(&errors);
+        assert!(
+            joined.contains(super::LATE_NATIVE_CODE_LAYOUT_ERROR),
+            "{label} expected late native code-layout refusal, got: {joined}"
+        );
+    }
+
+    let positive = "machine selected(v: u64) -> u64 { v }
+        const PURE: u64 = 7u64;
+        machine main() -> u64 { code_layout::<selected>(); PURE }";
+    run(positive).expect("runtime-only code_layout must not block unrelated constants");
+}
+
+#[test]
+fn failing_constant_preserves_its_own_error_when_unrelated_provider_reads_it() {
+    let source = "machine bad_value() -> u8 { 255u8 + 1u8 }
+        const OBSERVED: u8 = bad_value();
+        boundary trait Witness {
+            machine read() -> u8 reaches none;
+        }
+        CheckedWitness satisfies Witness {
+            machine read() -> u8 { OBSERVED }
+        }
+        machine main() -> u8 { OBSERVED }";
+    let mut program = typed_source(source);
+    let entry = program.realized_machine_named("main").unwrap().symbol;
+    let trait_symbol = program
+        .traits()
+        .iter()
+        .find(|t| program.symbols.name(t.symbol) == "Witness")
+        .unwrap()
+        .symbol;
+    let provider_symbol = program
+        .conformances()
+        .iter()
+        .find(|c| program.symbols.name(c.symbol) == "CheckedWitness")
+        .unwrap()
+        .symbol;
+    let entry_span = program.symbols.symbol_source_span(entry).unwrap();
+    let entry_file = program.symbols.source_file(entry_span).unwrap().clone();
+    let activation = source_admission::RetainedDeclaration::from_retained_parts(
+        entry_file,
+        entry_span.span,
+        symbols::SymbolKind::Machine,
+    )
+    .unwrap();
+    let origin =
+        source_declarations::declaration_selection::BuildSelectionOrigin::from_retained_parts(
+            activation.clone(),
+            activation,
+            entry_span.span,
+            None,
+        )
+        .unwrap();
+    let selection = provider_choice_inputs::ProviderSelection {
+        target: None,
+        subject: provider_choice_inputs::ProviderSelectionSubject::BoundaryTrait(
+            provider_choice_inputs::ProviderSelectionIdentity {
+                symbol: trait_symbol,
+                application: Default::default(),
+                applied: false,
+                application_identity: None,
+                package: None,
+                canonical_path: "Witness".into(),
+                authored_path: "Witness".into(),
+            },
+        ),
+        provider_type: provider_choice_inputs::ProviderSelectionIdentity {
+            symbol: provider_symbol,
+            application: Default::default(),
+            applied: false,
+            application_identity: None,
+            package: None,
+            canonical_path: "CheckedWitness".into(),
+            authored_path: "CheckedWitness".into(),
+        },
+        record_constants: Vec::new(),
+        composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+        origin,
+    };
+    let entries = [entry];
+    let providers = [selection];
+    let mut accounting = SourceCompletionAccounting::default();
+    let errors = evaluate_demanded_values(
+        &mut program,
+        &ValueDemand {
+            compilation: request(&entries),
+            constant_providers: crate::compile_time_invocations::ConstantProviderInputs {
+                targets: &["windows_x86_64"],
+                build: &providers,
+                defaults: &[],
+                native_bindings: &[],
+            },
+            layout_scopes: &[],
+            authority: None,
+            source_consent: None,
+        },
+        &mut accounting,
+    )
+    .err()
+    .expect("overflowing constant must be refused");
+    let joined = diagnostics::join_messages(&errors);
+    assert!(
+        joined.contains("may overflow `u8`") && !joined.contains("not supported yet"),
+        "expected constant overflow refusal without unrelated-provider masking, got: {joined}"
+    );
+}

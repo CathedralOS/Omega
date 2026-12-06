@@ -1,0 +1,626 @@
+//! Prepare native execution from the host-admitted publication and its selected providers.
+use provider_admission::terminal_authority_permissions::admit_package_terminal_authority_permissions;
+use target_bound_proposal::settlement::boundary_application_settlement::BoundaryApplicationSettlement;
+use target_bound_proposal::{
+    NativeProgramEntrySettlement, RetainedTerminalArtifact, TerminalNativeProposalRequest,
+};
+mod program_entry;
+use crate::provider_selection::select_published_providers;
+use crate::{PublishedSelection, SelectedExecution};
+use diagnostics::Diagnostic;
+use program_entry::PublishedNativeEntry;
+use provider_admission::TerminalAuthorityPermissionPolicy;
+use provider_correspondence::CompilerIntrinsicPlanProvenance;
+use std::sync::Arc;
+
+struct PublishedApplicationInputs<'a, Publisher> {
+    execution: &'a PublishedSelection<Publisher, SelectedExecution>,
+    package_permissions: Option<&'a declaration_scope::ProductDeclarationScope>,
+    application: target::NativeApplicationMetadata,
+    optimizations: &'a optimization_core::OptimizationSelections,
+    behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
+}
+
+fn prepare_published_application<Publisher>(
+    mut inputs: PublishedApplicationInputs<'_, Publisher>,
+) -> Result<(RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy), Vec<Diagnostic>> {
+    let refuse = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ]
+    };
+    let execution = inputs.execution;
+    let original = execution.published_authorization();
+    let artifact = execution
+        .effective_artifact(original.shared_artifact())
+        .map_err(refuse)?;
+    let publication = artifact.publication_metadata().ok_or_else(|| {
+        refuse("saved Psi lacks entry declaration owners; recompile it to publish them".into())
+    })?;
+    let module = artifact.semantic_module();
+    let realization = execution.realization();
+    let profile = execution
+        .target_profile()
+        .ok_or_else(|| refuse("saved Psi native selection has no deployment target".into()))?;
+    if let Some(shared) = inputs.application.foreign_shared_library.as_mut() {
+        let provenance = publication.machine_provenance();
+        let target_name = profile.target_name();
+        let mut export_machines = Vec::with_capacity(shared.exports.len());
+        let mut roots = Vec::with_capacity(shared.exports.len());
+        let register_machine = |export_machines: &mut Vec<semantic_vocabulary::MachineId>,
+                                roots: &mut Vec<terminal_psi::ProofDeclarationId>,
+                                machine_id: semantic_vocabulary::MachineId,
+                                label: &str|
+         -> Result<(), Vec<Diagnostic>> {
+            if !export_machines.contains(&machine_id) {
+                export_machines.push(machine_id);
+            }
+            let root = module
+                .scalars
+                .scalar_applications
+                .proof_scope
+                .callable_declaration(terminal_psi::TargetMachineCallable::Machine(machine_id))
+                .ok_or_else(|| {
+                    refuse(format!(
+                        "shared library export `{label}` lacks its checked declaration"
+                    ))
+                })?;
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+            Ok(())
+        };
+        for export in &mut shared.exports {
+            let path = export.declaration_path.as_str();
+            let lookup_path = path
+                .strip_prefix('|')
+                .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
+                .unwrap_or(path);
+            let leaf = lookup_path.rsplit("::").next().unwrap_or(lookup_path);
+
+            let matching_data = publication
+                .exported_data()
+                .iter()
+                .filter(|row| {
+                    row.target == target_name
+                        && (row.declaration_path == path
+                            || (!path.contains("::")
+                                && row.declaration_path.rsplit("::").next() == Some(leaf)))
+                })
+                .collect::<Vec<_>>();
+
+            let mut exact = Vec::new();
+            let mut by_leaf = Vec::new();
+            for machine in &module.machines {
+                let Some(name) = provenance.exact_name(machine.id) else {
+                    continue;
+                };
+                if name == path || name == lookup_path {
+                    exact.push(machine.id);
+                } else if !lookup_path.contains("::") && name.rsplit("::").next() == Some(leaf) {
+                    by_leaf.push(machine.id);
+                }
+            }
+            let matching_machines = if !exact.is_empty() { exact } else { by_leaf };
+
+            match (matching_data.as_slice(), matching_machines.as_slice()) {
+                ([data], []) => {
+                    let mut relocations = Vec::with_capacity(data.relocations.len());
+                    for reloc in &data.relocations {
+                        register_machine(
+                            &mut export_machines,
+                            &mut roots,
+                            reloc.target_machine,
+                            path,
+                        )?;
+                        relocations.push(target::ForeignSharedLibraryDataRelocation {
+                            offset: reloc.offset,
+                            target_machine_id: reloc.target_machine.get(),
+                        });
+                    }
+                    export.target = target::ForeignSharedLibraryExportTarget::Data {
+                        bytes: data.bytes.clone(),
+                        align: data.align,
+                        relocations,
+                    };
+                }
+                ([], [machine_id]) => {
+                    export.target = target::ForeignSharedLibraryExportTarget::Function {
+                        machine_id: machine_id.get(),
+                    };
+                    register_machine(&mut export_machines, &mut roots, *machine_id, path)?;
+                }
+                ([_, ..], [_, ..]) => {
+                    return Err(refuse(format!(
+                        "shared library export `{path}` matches both a lowered machine and a data object for target `{target_name}`"
+                    )));
+                }
+                _ => {
+                    return Err(refuse(format!(
+                        "shared library export `{path}` did not resolve to one lowered machine or data object for target `{target_name}`"
+                    )));
+                }
+            }
+        }
+        if export_machines.is_empty() && !shared.exports.is_empty() {
+            let anchor = module
+                .machines
+                .iter()
+                .find(|machine| {
+                    provenance
+                        .exact_name(machine.id)
+                        .is_some_and(|name| name == "@foreign-shared-library-data-anchor")
+                })
+                .or_else(|| {
+                    module.machines.iter().find(|machine| {
+                        machine.parameters.is_empty()
+                            && machine.structural_parameters.is_empty()
+                            && machine.result == terminal_psi::TerminalMachineResult::Unit
+                    })
+                })
+                .or_else(|| module.machines.first());
+            if let Some(machine) = anchor {
+                register_machine(
+                    &mut export_machines,
+                    &mut roots,
+                    machine.id,
+                    "<data-only-library>",
+                )?;
+            }
+        }
+        let (&entry, rest) = export_machines.split_first().ok_or_else(|| {
+            refuse(format!(
+                "shared library declares no foreign exports for target `{target_name}`"
+            ))
+        })?;
+        roots.sort_unstable();
+        roots.dedup();
+        return project_root(
+            execution,
+            artifact,
+            target_bound_proposal::NativeRootNomination::SharedLibrary {
+                entry,
+                extra_roots: rest.to_vec(),
+            },
+            roots,
+            NativeApplicationSettings {
+                application: inputs.application,
+                optimizations: inputs.optimizations,
+                x86_scalar_fma_provider: inputs.x86_scalar_fma_provider,
+            },
+            inputs.behavior_exclusions,
+        );
+    }
+    let selection = PublishedNativeEntry::for_program(artifact, execution)?;
+    let requester = publication
+        .entry_schema_custody(selection.schema_declaration())
+        .map_err(refuse)?;
+    let entry = selection.settle_calling_plans(requester, inputs.package_permissions)?;
+    let calls = crate::execution::selected_boundary_implementations(module, realization)?
+        .into_iter()
+        .map(|body| (body.boundary, body.machine));
+    let root = module
+        .program_entry_contract(profile.target_name())
+        .map_err(refuse)?
+        .entry;
+    let closure = terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module, None)
+        .and_then(|graph| graph.with_boundary_calls(calls))
+        .and_then(|graph| graph.from_root(root))
+        .map_err(refuse)?;
+    let active_operation = |owner, identity| {
+        closure
+            .machines
+            .iter()
+            .filter(|machine| machine.id == owner)
+            .any(|machine| {
+                machine
+                    .operations()
+                    .any(|operation| operation.id == identity)
+            })
+    };
+    let mut active_callbacks = Vec::new();
+    let is_installed_interrupt = |machine, operation| {
+        module
+            .interfaces
+            .installed_interrupt_registrations
+            .iter()
+            .any(|registration| {
+                registration.machine == machine && registration.operation == operation
+            })
+    };
+    for callback in &module.interfaces.callback_applications {
+        if !active_operation(callback.registrar_machine, callback.registrar) {
+            continue;
+        }
+        if is_installed_interrupt(callback.registrar_machine, callback.registrar) {
+            // Static interrupt installation helpers (`validate`, `run`,
+            // `complete`) are ordinary checked machines rather than inbound
+            // foreign callback entries, so they carry `entry_admitted == false`
+            // and `boundary == None`.
+            active_callbacks.push(terminal_psi::TerminalRootRequest {
+                declaration: terminal_psi::TerminalRootDeclaration::Available(
+                    callback.body.clone(),
+                ),
+                name: None,
+                span: None,
+            });
+            continue;
+        }
+        if !callback.entry_admitted || callback.boundary.is_none() {
+            return Err(refuse(
+                "executable callback and interrupt entries need their canonical composition roots before application preparation".into(),
+            ));
+        }
+        active_callbacks.push(terminal_psi::TerminalRootRequest {
+            declaration: terminal_psi::TerminalRootDeclaration::Available(callback.body.clone()),
+            name: None,
+            span: None,
+        });
+    }
+    for registration in &module.interfaces.installed_interrupt_registrations {
+        if !active_operation(registration.machine, registration.operation) {
+            continue;
+        }
+        for callback in &registration.callbacks {
+            if !callback.entry_admitted || callback.boundary.is_none() {
+                return Err(refuse(
+                    "executable callback and interrupt entries need their canonical composition roots before application preparation".into(),
+                ));
+            }
+            active_callbacks.push(terminal_psi::TerminalRootRequest {
+                declaration: terminal_psi::TerminalRootDeclaration::Available(
+                    callback.body.clone(),
+                ),
+                name: None,
+                span: None,
+            });
+        }
+    }
+    let callback_roots = (!active_callbacks.is_empty()).then(|| {
+        terminal_psi::PreparedTerminalRoots::new(
+            std::sync::Arc::new(module.identities.clone()),
+            active_callbacks,
+        )
+    });
+    let custody = terminal_codec::entry_receipt::application::TerminalApplicationCustody::prepare(
+        entry.nominal_root(),
+        Some(entry.source_signature().identity().bytes()),
+        Some(
+            terminal_codec::entry_receipt::application::TerminalCompositionRoots {
+                callbacks: callback_roots.as_ref(),
+                physical_adapter: entry.physical_adapter(),
+            },
+        ),
+    );
+    let application = custody.attach(
+        artifact.view().into(),
+        Ok(artifact),
+        publication.machine_provenance(),
+    )?;
+    let receipt = application
+        .entry_receipt
+        .ok_or_else(|| refuse("executable application has no checked entry receipt".into()))?
+        .check()?;
+    let mut roots = Vec::with_capacity(application.roots.len());
+    for root in application.roots {
+        let root = root?;
+        roots.push(
+            module
+                .scalars
+                .scalar_applications
+                .proof_scope
+                .callable_declaration(terminal_psi::TargetMachineCallable::Machine(root.machine))
+                .ok_or_else(|| {
+                    refuse("executable root has no actual checked declaration".into())
+                })?,
+        );
+    }
+    roots.sort_unstable();
+    roots.dedup();
+    let plans = entry
+        .calling_plans()
+        .ok_or_else(|| refuse("executable entry lost its paired arrival plans".into()))?;
+    let root = target_bound_proposal::NativeRootNomination::Program {
+        receipt: &receipt,
+        bind_physical_adapter: entry.physical_adapter().is_some(),
+        entry: NativeProgramEntrySettlement::new(
+            entry.source_signature(),
+            Some((
+                &plans.semantic_calling_application,
+                &plans.physical_calling_application,
+                &plans.storage_entry,
+            )),
+        ),
+    };
+    project_root(
+        execution,
+        artifact,
+        root,
+        roots,
+        NativeApplicationSettings {
+            application: inputs.application,
+            optimizations: inputs.optimizations,
+            x86_scalar_fma_provider: inputs.x86_scalar_fma_provider,
+        },
+        inputs.behavior_exclusions,
+    )
+}
+
+fn add_component_calling(
+    artifact: &Arc<terminal_codec::CanonicalTerminalArtifact>,
+    profile: target::TargetProfile,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+    calling: &mut Vec<calling_conventions::BoundaryCallingApplication>,
+) -> Result<(), Vec<Diagnostic>> {
+    let program = crate::calling_policy_plans::CallingProgram {
+        artifact: Arc::clone(artifact),
+    };
+    let application = crate::calling_policy_plans::component_calling_application(
+        &program, profile, boundary, calling,
+    )
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ]
+    })?;
+    if !calling.contains(&application) {
+        calling.push(application);
+    }
+    Ok(())
+}
+
+/// Bind a supplier root to its own publication, target providers and crossing ABI.
+pub fn bind_component_export<Publisher>(
+    execution: &PublishedSelection<Publisher, SelectedExecution>,
+    selected: &psi_provider_selections::AdmittedComponentProvider,
+    settings: NativeApplicationSettings<'_>,
+    exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
+) -> Result<(RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy), Vec<Diagnostic>> {
+    let artifact = execution.published_authorization().shared_artifact();
+    if selected.provider() != artifact.view().identity() {
+        return Err(vec![
+            Diagnostic::error("component export belongs to another supplier publication")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ]);
+    }
+    let entry = terminal_psi::TargetMachineCallable::Machine(selected.candidate());
+    let root = artifact
+        .semantic_module()
+        .scalars
+        .scalar_applications
+        .proof_scope
+        .callable_declaration(entry)
+        .ok_or_else(|| {
+            vec![
+                Diagnostic::error("component export lacks its checked declaration")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+            ]
+        })?;
+    project_root(
+        execution,
+        artifact,
+        target_bound_proposal::NativeRootNomination::Component(selected),
+        vec![root],
+        settings,
+        exclusions,
+    )
+}
+
+fn project_root<Publisher>(
+    execution: &PublishedSelection<Publisher, SelectedExecution>,
+    artifact: &Arc<terminal_codec::CanonicalTerminalArtifact>,
+    root: target_bound_proposal::NativeRootNomination<'_>,
+    roots: Vec<terminal_psi::ProofDeclarationId>,
+    settings: NativeApplicationSettings<'_>,
+    exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
+) -> Result<(RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy), Vec<Diagnostic>> {
+    let refuse = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ]
+    };
+    let realization = execution.realization();
+    let declarations = realization.provider_declarations();
+    let original = execution.published_authorization();
+    let profile = execution
+        .target_profile()
+        .ok_or_else(|| refuse("native root has no deployment target".into()))?;
+    // A supplier can export one boundary and call others from its body.
+    // Resolve both sides against this package's own artifact.
+    let imports: Vec<_> = realization
+        .component_imports()
+        .map(|(_, import)| import.clone())
+        .collect();
+    let mut calling = realization.calling_applications().to_vec();
+    if let target_bound_proposal::NativeRootNomination::Component(export) = &root {
+        add_component_calling(artifact, profile, export.provider_boundary(), &mut calling)?;
+    }
+    for import in &imports {
+        for selected in import.calls() {
+            add_component_calling(
+                artifact,
+                profile,
+                selected.receiving_boundary(),
+                &mut calling,
+            )?;
+        }
+    }
+    for callback in artifact
+        .semantic_module()
+        .interfaces
+        .callback_applications
+        .iter()
+        .chain(
+            artifact
+                .semantic_module()
+                .interfaces
+                .installed_interrupt_registrations
+                .iter()
+                .flat_map(|registration| registration.callbacks.iter()),
+        )
+    {
+        if callback.entry_admitted
+            && let Some(boundary) = callback.boundary
+        {
+            let program = crate::calling_policy_plans::CallingProgram {
+                artifact: Arc::clone(artifact),
+            };
+            let application = crate::calling_policy_plans::callback_inbound_calling_application(
+                &program,
+                profile,
+                boundary,
+                &callback.calling_owner_application,
+                &calling,
+            )
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+                ]
+            })?;
+            if !calling.contains(&application) {
+                calling.push(application);
+            }
+        }
+    }
+    let mut provider_proposal = execution
+        .provider_proposal(artifact.view(), settings.optimizations.identity())
+        .ok_or_else(|| refuse("native root lost its provider proposal".into()))?;
+    provider_proposal.application_roots = Some(roots);
+    let provenance = declarations
+        .iter()
+        .zip(realization.row_executions())
+        .map(|(declaration, executions)| {
+            let schema = realization
+                .direct_boundary_leaves()
+                .iter()
+                .find(|leaf| leaf.plan == *declaration)
+                .map_or(&declaration.schema, |leaf| &leaf.satisfied_schema);
+            CompilerIntrinsicPlanProvenance {
+                plan: declaration,
+                semantic_schema: schema,
+                row_executions: executions,
+            }
+        })
+        .collect();
+    let permissions = admit_package_terminal_authority_permissions(
+        realization.terminal_authority_permissions().to_vec(),
+        realization
+            .terminal_authority_permission_identities()
+            .clone(),
+        "checked package terminal-authority permissions are invalid",
+    )?;
+    // A plain requirement is supplied by its executed Build locator. Present
+    // that checked receipt directly to native admission exactly once.
+    let module = artifact.semantic_module();
+    let bindings = realization.execution_bindings(module).map_err(refuse)?;
+    let native = TerminalNativeProposalRequest {
+        evaluated_binding_identities: realization.evaluated_binding_identities(),
+        native_bindings: &bindings.native,
+        direct_boundary_leaves: bindings.other,
+        target_profile: profile,
+        target_provider: provider_proposal,
+        boundaries: BoundaryApplicationSettlement {
+            selected_provider_plans: realization.plans(),
+            selected_provider_provenance: provenance,
+            calling_applications: calling,
+        },
+        root,
+        imports,
+        application: settings.application,
+        optimizations: settings.optimizations.project_post_terminal(),
+        external_bindings: realization.external_bindings(),
+        behavior_exclusions: exclusions,
+        package_terminal_authority_permissions: realization
+            .terminal_authority_permissions()
+            .to_vec(),
+        package_terminal_authority_permission_identities: realization
+            .terminal_authority_permission_identities()
+            .clone(),
+        x86_scalar_fma_provider: settings.x86_scalar_fma_provider,
+    };
+    let authorized = if Arc::ptr_eq(original.shared_artifact(), artifact) {
+        original.clone()
+    } else if original.is_contained() {
+        // Folding a contained program keeps it contained: the folded copy is
+        // derived from Psi the host does not trust.
+        psi_authorization::admit_contained_interpretation(Arc::clone(artifact))
+            .map_err(|reason| refuse(reason.to_string()))?
+            .into()
+    } else {
+        // effective_artifact checked the folded program against this publication.
+        let producer = psi_authorization::HostProducerTrust::accept("in-process target folding");
+        psi_authorization::authorize_terminal_artifact(Arc::clone(artifact), Some(&producer))
+            .map_err(|reason| refuse(reason.to_string()))?
+            .into()
+    };
+    let terminal = RetainedTerminalArtifact::project(authorized, native)?;
+    Ok((terminal, permissions))
+}
+
+/// Target application settings used when binding an issued provider demand.
+#[derive(Clone)]
+pub struct NativeApplicationSettings<'a> {
+    pub application: target::NativeApplicationMetadata,
+    pub optimizations: &'a optimization_core::OptimizationSelections,
+    pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
+}
+
+/// Settle one admitted program's entry, permissions and provider plans for its target.
+pub(crate) fn bind_published_application<Publisher>(
+    authorization: psi_authorization::AdmittedTerminalArtifact,
+    demand: provider_demand::IssuedProviderDemand<Publisher>,
+    settings: NativeApplicationSettings<'_>,
+    components: std::collections::BTreeMap<
+        semantic_vocabulary::PackageKeyIdentity,
+        Arc<component_description::VerifiedComponent>,
+    >,
+    behavior_exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
+) -> Result<
+    (RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy),
+    crate::TargetPreparationError,
+> {
+    let refuse = |reason: String| {
+        crate::TargetPreparationError::from(vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ])
+    };
+    crate::provider_selection::admit_provider_demand(&authorization, &demand).map_err(|error| {
+        vec![
+            Diagnostic::error(error.to_string())
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeInputAdmissionFailed),
+        ]
+    })?;
+    let provider_demand::ProviderDemandInputs::Target { origins, .. } = demand.inputs() else {
+        return Err(refuse(
+            "native application preparation requires a target-scoped provider demand".into(),
+        ));
+    };
+    let package_permissions = origins.inputs().package_permissions.clone();
+    let mut execution = match select_published_providers(authorization, demand, components) {
+        Ok(execution) => execution,
+        Err(crate::TargetPreparationError::IncompleteSupply(row)) => {
+            row.validate_declared_row(&settings)?;
+            return Err(crate::TargetPreparationError::IncompleteSupply(row));
+        }
+        Err(error) => return Err(error),
+    };
+    let artifact = Arc::clone(execution.published_authorization().shared_artifact());
+    execution
+        .bind_folded_entry(&artifact, artifact.published_evidence().map(Arc::as_ref))
+        .map_err(refuse)?;
+    prepare_published_application(PublishedApplicationInputs {
+        execution: &execution,
+        package_permissions: package_permissions.as_ref(),
+        application: settings.application,
+        optimizations: settings.optimizations,
+        behavior_exclusions,
+        x86_scalar_fma_provider: settings.x86_scalar_fma_provider,
+    })
+    .map_err(Into::into)
+}

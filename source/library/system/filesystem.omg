@@ -1,4 +1,7 @@
 use filesystem_host.omg as paths;
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 use {omega}/language/core/filesystem_authority.omg as authority;
 
 // Portable filesystem values and one routed service slot. Target adapters own
@@ -25,23 +28,6 @@ public data ErrorKind [copy] {
     case WriteZero;
     case BrokenPipe;
     case Interrupted;
-}
-
-machine error_kind_reconstruct(error_kind: @ErrorKind) -> ErrorKind {
-    transition error_kind {
-        ErrorKind::Other -> ErrorKind::Other,
-        ErrorKind::NotFound -> ErrorKind::NotFound,
-        ErrorKind::PermissionDenied -> ErrorKind::PermissionDenied,
-        ErrorKind::AlreadyExists -> ErrorKind::AlreadyExists,
-        ErrorKind::BadDescriptor -> ErrorKind::BadDescriptor,
-        ErrorKind::IsADirectory -> ErrorKind::IsADirectory,
-        ErrorKind::WouldBlock -> ErrorKind::WouldBlock,
-        ErrorKind::Unsupported -> ErrorKind::Unsupported,
-        ErrorKind::InvalidInput -> ErrorKind::InvalidInput,
-        ErrorKind::WriteZero -> ErrorKind::WriteZero,
-        ErrorKind::BrokenPipe -> ErrorKind::BrokenPipe,
-        ErrorKind::Interrupted -> ErrorKind::Interrupted
-    }
 }
 
 public data OpenResult {
@@ -71,6 +57,40 @@ public data DirEntry [copy] {
     name_len: u64;
     is_dir: bool;
     is_file: bool;
+}
+
+// The target keeps both its open handle and unconsumed native records here.
+// Each successful open returns an independent owner. Closing consumes it.
+public data DirectoryCursor {
+    handle: u64;
+    records: [u8; 1024];
+    offset: u64;
+    length: u64;
+    position: i64;
+    finished: bool;
+}
+
+// An open stream keeps its descriptor and enumeration state together.
+public domain DirectoryCursor::Open access DirectoryCursorAccess;
+DirectoryCursorAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only { routes: [|reflect|::callable(Filesystem::open_dir)] }
+        );
+        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(Filesystem::read_dir_next)]);
+        |access|::allow_writers(@mutable plan, |reflect|::field(DirectoryCursor::handle), []);
+        |access|::allow_readers(@mutable plan, |reflect|::field(DirectoryCursor::handle),
+            [|reflect|::callable(Filesystem::read_dir_next), |reflect|::callable(Filesystem::close_dir)]);
+        plan
+    }
+}
+public data ReadDir [linear] {
+    cursor: DirectoryCursor in DirectoryCursor::Open;
+}
+
+public data OpenDirResult {
+    case Error(kind: ErrorKind);
+    case Ok(directory: ReadDir);
 }
 
 public data DirEntryResult {
@@ -409,6 +429,18 @@ public boundary trait Filesystem {
     machine open_with(path: @[u8] in |paths|::Path, options: OpenOptions) -> OpenResult
     blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+;
+    machine open_dir(path: @[u8] in |paths|::Path) -> OpenDirResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+;
+    machine read_dir_next(directory: @mutable ReadDir) -> DirEntryResult
+    blocks? terminates?
+    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+;
+    machine close_dir(directory: ReadDir) -> UnitResult
+    blocks?
+    reaches none
 ;
     machine read_dir_count(path: @[u8] in |paths|::Path) -> IoResult
     blocks?

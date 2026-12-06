@@ -104,7 +104,24 @@
         <div class="fused-rows" id="fusedPipelineRows"></div>
       </section>
 
-      <!-- Row 4: Runtime Benchmarks -->
+      <!-- Row 4: Stage Deep Dive (Per-Stage Native Throughput + Work Volume) -->
+      <section class="panel" id="stageDivePanel">
+        <div class="panel-head">
+          <span class="panel-title">Stage Deep Dive · <span id="stageDiveProfileLabel" class="accent"></span></span>
+          <div class="head-controls">
+            <select class="ctrl-select" id="stageDiveSelect" aria-label="Pipeline stage"></select>
+            <div class="mode-switch" role="group" aria-label="Stage deep dive scale">
+              <button class="mode-btn active" data-dive-scale="linear" type="button">Linear</button>
+              <button class="mode-btn" data-dive-scale="log" type="button">Log</button>
+            </div>
+          </div>
+        </div>
+        <div id="stageDiveParity" hidden></div>
+        <div class="dive-head" id="stageDiveHead"></div>
+        <div class="fused-rows" id="stageDiveRows"></div>
+      </section>
+
+      <!-- Row 5: Runtime Benchmarks -->
       <section class="panel">
         <div class="panel-head">
           <span class="panel-title">Runtime Benchmarks</span>

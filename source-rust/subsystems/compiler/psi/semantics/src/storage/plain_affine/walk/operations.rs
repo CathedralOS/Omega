@@ -28,7 +28,7 @@ impl<'a> Analysis<'a> {
                     "nominal decomposition has a non-Unit result",
                 ));
             }
-            let module = self.module.ok_or(Error::unsupported(
+            let module = self.module.ok_or(Error::malformed(
                 "nominal decomposition requires its exact module",
             ))?;
             let current = self
@@ -37,13 +37,15 @@ impl<'a> Analysis<'a> {
                 .id;
             crate::nominal_cleanup::decomposition(module, current, subject)
                 .map_err(Error::unsupported)?;
-            let root = self.root(subject.place)?.ok_or(Error::unsupported(
-                "decomposition requires tracked owned storage",
-            ))?;
+            let root = self.root(subject.place)?.ok_or(Error::Violation {
+                detail: "decomposition requires tracked owned storage",
+                site: None,
+            })?;
             if !root.owned || !root.affine {
-                return Err(Error::unsupported(
-                    "decomposition requires owned affine custody",
-                ));
+                return Err(Error::Violation {
+                    detail: "decomposition requires owned affine custody",
+                    site: None,
+                });
             }
             let path = self.canonical(subject.place, &subject.path)?;
             let affine = static_path(&path);
@@ -71,7 +73,7 @@ impl<'a> Analysis<'a> {
                     && self.claim_flow.is_some()
                     && !state.claims.original_content_at(machine, subject)
                 {
-                    return Err(Error::unsupported(
+                    return Err(Error::malformed(
                         "qualified decomposition lost its original content claim",
                     ));
                 }
@@ -79,9 +81,10 @@ impl<'a> Analysis<'a> {
             // Independent claims and qualifications are not a wrapper's disposition.
             // The bounded record operation serves no implicit claim settlement.
             if !self.nominal_ancestors_partitioned(state, subject.place, &affine)? {
-                return Err(Error::unsupported(
-                    "decomposition crosses an intact nominal wrapper",
-                ));
+                return Err(Error::Violation {
+                    detail: "decomposition crosses an intact nominal wrapper",
+                    site: None,
+                });
             }
             let region = state.regions[index(subject.place.get())?]
                 .as_mut()
@@ -264,7 +267,7 @@ impl<'a> Analysis<'a> {
                         && !root.whole_restoration
                     {
                         return Err(Error::unsupported(
-                            "whole-referent restoration requires unqualified nonlinear owned storage without claims",
+                            "whole-referent restoration cannot yet replay this owned home's custody or qualification obligations",
                         ));
                     }
                 }
@@ -286,9 +289,10 @@ impl<'a> Analysis<'a> {
                     ));
                 }
                 if !self.nominal_ancestors_partitioned(state, source, &selected)? {
-                    return Err(Error::unsupported(
-                        "projected owned transfer crosses an intact nominal wrapper",
-                    ));
+                    return Err(Error::Violation {
+                        detail: "projected owned transfer crosses an intact nominal wrapper",
+                        site: None,
+                    });
                 }
                 self.read(state, source, &selected, site)?;
                 // The value leaves, but the authenticated reference still
@@ -409,29 +413,37 @@ impl<'a> Analysis<'a> {
             }
             Op::MoveStructuralValue { source } => {
                 if self.root(source.place)?.is_some_and(|root| !root.owned) {
-                    return Err(Error::unsupported("owned extraction from borrowed storage"));
+                    return Err(Error::Violation {
+                        detail: "owned extraction from borrowed storage",
+                        site: None,
+                    });
                 }
                 self.argument(state, source, site, true)?;
             }
             // An activation release consumes the claim's owned descriptor.
             Op::ReleaseActivationClaim { source, .. } => {
                 if self.root(source.place)?.is_some_and(|root| !root.owned) {
-                    return Err(Error::unsupported(
-                        "activation release from borrowed storage",
-                    ));
+                    return Err(Error::Violation {
+                        detail: "activation release from borrowed storage",
+                        site: None,
+                    });
                 }
                 self.argument(state, source, site, true)?;
             }
             Op::ReleaseReference { source, path } => {
                 if !self.root(*source)?.is_some_and(|root| root.owned) {
-                    return Err(Error::unsupported("owned extraction from borrowed storage"));
+                    return Err(Error::Violation {
+                        detail: "owned extraction from borrowed storage",
+                        site: None,
+                    });
                 }
                 let region = static_path(&self.canonical(*source, path)?);
                 self.read(state, *source, &region, site)?;
                 if !self.nominal_ancestors_partitioned(state, *source, &region)? {
-                    return Err(Error::unsupported(
-                        "reference release crosses an intact nominal wrapper",
-                    ));
+                    return Err(Error::Violation {
+                        detail: "reference release crosses an intact nominal wrapper",
+                        site: None,
+                    });
                 }
                 self.restore_reference_leaves(state, *source, path, site, ReferenceExit::Ended)?;
                 self.vacate(state, *source, &region)?;
@@ -563,9 +575,10 @@ impl<'a> Analysis<'a> {
                         );
                         if let Some(region) = &mut state.regions[index(destination.get())?] {
                             if region.contains_partition_with(path, &mut rel) {
-                                return Err(Error::unsupported(
-                                    "store cannot reconstruct a decomposed nominal wrapper",
-                                ));
+                                return Err(Error::Violation {
+                                    detail: "store cannot reconstruct a decomposed nominal wrapper",
+                                    site: None,
+                                });
                             }
                             if (!exact || !unique) && !region.available_with(path, &mut rel) {
                                 return Err(Error::unsupported(if unique {
@@ -575,9 +588,10 @@ impl<'a> Analysis<'a> {
                                 }));
                             }
                             if !region.base && !path.is_empty() {
-                                return Err(Error::unsupported(
-                                    "projected reestablishment of an ended owner",
-                                ));
+                                return Err(Error::Violation {
+                                    detail: "projected reestablishment of an ended owner",
+                                    site: None,
+                                });
                             }
                             let target =
                                 classify_store(self.types, root_type, region, path, &mut rel)?;
@@ -726,9 +740,9 @@ impl<'a> Analysis<'a> {
             ))?;
         if region.whole {
             if let Some(selection) = &declaration.nominal_cleanup {
-                let module = self.module.ok_or(Error::unsupported(
-                    "owned cleanup requires its exact module",
-                ))?;
+                let module = self
+                    .module
+                    .ok_or(Error::malformed("owned cleanup requires its exact module"))?;
                 let cleanup = terminal_psi::OwnedCleanupInvocation {
                     subject: StructuralArgument {
                         place,
@@ -804,9 +818,10 @@ impl<'a> Analysis<'a> {
             && (declaration.nominal_cleanup.is_some()
                 || declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear)
         {
-            return Err(Error::unsupported(
-                "partial nominal cleanup requires its authorized component partition",
-            ));
+            return Err(Error::Violation {
+                detail: "partial nominal cleanup requires its authorized component partition",
+                site: None,
+            });
         }
         let components =
             self.components(place, structural_type, &path)?
@@ -1071,7 +1086,7 @@ impl<'a> Analysis<'a> {
                 ))?;
         let machine = self
             .body
-            .ok_or(Error::unsupported(
+            .ok_or(Error::malformed(
                 "case component cleanup requires its exact body",
             ))?
             .id;
@@ -1119,9 +1134,10 @@ impl<'a> Analysis<'a> {
                     site: None,
                 });
             }
-            return Err(Error::unsupported(
-                "normal edge cannot implicitly dispose storage without an authorized disposition",
-            ));
+            return Err(Error::Violation {
+                detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
+                site: None,
+            });
         }
         if !region.contains_partition(&[])
             && !region.whole
@@ -1159,9 +1175,10 @@ impl<'a> Analysis<'a> {
                 && region.mode != Mode::Components
                 && !whole_nominal_cleanup
             {
-                return Err(Error::unsupported(
-                    "component cleanup cannot settle qualifications or independent content custody",
-                ));
+                return Err(Error::Violation {
+                    detail: "component cleanup cannot settle qualifications or independent content custody",
+                    site: None,
+                });
             }
             let protected_fields = match &info.decomposition {
                 Decomposition::QualifiedFields(fields) if !whole_nominal_cleanup => Some(fields),
@@ -1210,9 +1227,10 @@ impl<'a> Analysis<'a> {
                             .ok_or(Error::malformed("qualification names a case outside a sum"))
                     })?;
                     if survives {
-                        return Err(Error::unsupported(
-                            "component cleanup cannot settle a surviving qualified field",
-                        ));
+                        return Err(Error::Violation {
+                            detail: "component cleanup cannot settle a surviving qualified field",
+                            site: None,
+                        });
                     }
                 }
             }
@@ -1317,9 +1335,10 @@ impl<'a> Analysis<'a> {
                     site: None,
                 });
             }
-            return Err(Error::unsupported(
-                "reconvergence cannot implicitly dispose storage without an authorized disposition",
-            ));
+            return Err(Error::Violation {
+                detail: "reconvergence cannot implicitly dispose storage without an authorized disposition",
+                site: None,
+            });
         }
         let missing = |region: &Region| {
             let mut paths = Vec::new();

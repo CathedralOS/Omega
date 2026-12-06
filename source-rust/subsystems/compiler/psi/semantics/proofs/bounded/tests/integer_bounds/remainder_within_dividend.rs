@@ -317,7 +317,7 @@ fn small_case(integer: IntegerType) -> ([Proposition; 2], ProofNode) {
 }
 
 #[test]
-fn an_acceptance_records_the_provisional_row_and_its_definition() {
+fn an_acceptance_records_the_checked_row_and_its_definition() {
     for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
         let integer = carrier(sign);
         let (facts, proof) = small_case(integer);
@@ -340,7 +340,8 @@ fn an_acceptance_records_the_provisional_row_and_its_definition() {
                 .rules
                 .contains(&AcceptedProofRule::IntegerAffineBound)
         );
-        assert!(accepted.rules.iter().any(|rule| rule.is_provisional()));
+        assert!(!AcceptedProofRule::IntegerRemainderWithinDividend.is_provisional());
+        assert!(!accepted.rules.iter().any(|rule| rule.is_provisional()));
         let cited: Vec<usize> = accepted
             .semantic_axioms
             .iter()
