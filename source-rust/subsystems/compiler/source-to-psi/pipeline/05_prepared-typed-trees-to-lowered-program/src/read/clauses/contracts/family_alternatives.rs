@@ -399,7 +399,7 @@ impl Program<'_> {
                     arguments: arguments
                         .into_iter()
                         .map(|argument| match argument {
-                            Some(reference) => crate::read::AlternativeArgument::Closed(reference),
+                            Some(reference) => crate::read::AlternativeArgument::Written(reference),
                             None => crate::read::AlternativeArgument::Rigid,
                         })
                         .collect(),
@@ -645,7 +645,7 @@ impl Program<'_> {
                     .map(|reference| {
                         let mut arguments =
                             vec![crate::read::AlternativeArgument::Rigid; parameters.len()];
-                        arguments[position] = crate::read::AlternativeArgument::Closed(*reference);
+                        arguments[position] = crate::read::AlternativeArgument::Written(*reference);
                         crate::read::TypeAlternative {
                             arguments,
                             remainder: None,

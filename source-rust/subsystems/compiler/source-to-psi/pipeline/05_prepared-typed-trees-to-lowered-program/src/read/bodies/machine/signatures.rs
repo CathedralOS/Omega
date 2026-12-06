@@ -200,6 +200,14 @@ impl<'t> Program<'t> {
         };
         // The argument may use this machine's own width or extent binder.
         // Form it after the static input slots have their real identities.
+        // These arguments were written in the declaration. A substitution's
+        // parent supplies its arguments, including this machine's consts.
+        self.source_scope = self.extended_source_scope(
+            source_alternatives
+                .iter()
+                .map(|(position, reference)| (self.scope[*position].0, *reference))
+                .collect(),
+        );
         for (position, reference) in source_alternatives {
             let value = self.value_type(id, reference)?;
             self.scope[position].1 = value;

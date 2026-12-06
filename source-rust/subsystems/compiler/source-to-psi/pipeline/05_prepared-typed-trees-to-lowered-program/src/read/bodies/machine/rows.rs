@@ -316,7 +316,7 @@ impl<'t> Program<'t> {
                                 == crate::source_state::data::TypeParameterKind::Type
                         })
                         .map(|(position, argument)| match argument {
-                            crate::read::AlternativeArgument::Closed(argument) => {
+                            crate::read::AlternativeArgument::Written(argument) => {
                                 if crate::source_state::domain::index_argument_is_closed(
                                     self.typed, argument,
                                 ) {

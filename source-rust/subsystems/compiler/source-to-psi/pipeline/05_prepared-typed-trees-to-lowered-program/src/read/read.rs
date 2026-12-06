@@ -85,7 +85,7 @@ pub(crate) fn unavailable(
 #[derive(Clone, Copy)]
 pub(crate) enum AlternativeArgument {
     Rigid,
-    Closed(crate::source_state::types::TypeReferenceHandle),
+    Written(crate::source_state::types::TypeReferenceHandle),
     CarrierFamily(carriers::CarrierFamily),
 }
 

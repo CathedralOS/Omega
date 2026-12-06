@@ -69,6 +69,37 @@ machine selected() -> u64 { width::<u13>() }
 }
 
 #[test]
+fn disjoint_declared_constructors_infer_their_index_in_its_declaring_scope() {
+    let declaration = r"
+data First<const N: u64> { value: u8; }
+data Second<const N: u64> { value: u8; }
+machine size<T, const N: u64>() -> u64
+requires T == First::<N> || T == Second::<N>
+ensures result == N { N }";
+
+    let accepted = format!(
+        "{declaration}
+machine left() -> u64 ensures result == 9u64 {{ size::<First<9>>() }}
+machine right() -> u64 ensures result == 6u64 {{ size::<Second<6>>() }}"
+    );
+    let (out, report) = program::invoke(&accepted, &["--check"]);
+    assert!(out.status.success(), "{report}");
+
+    for (arguments, diagnostic) in [
+        (
+            "Second<6>, 5",
+            "binds `N` to 6 but its explicit argument is 5",
+        ),
+        ("bool", "type predicate does not hold"),
+    ] {
+        let rejected = format!("{declaration}\nmachine bad() -> u64 {{ size::<{arguments}>() }}");
+        let (out, report) = program::invoke(&rejected, &["--check"]);
+        assert!(!out.status.success(), "{report}");
+        assert!(report.contains(diagnostic), "{report}");
+    }
+}
+
+#[test]
 fn width_indexed_domain_family_runs_and_enforces_width_per_use() {
     program::assert_silent_return(
         r"
