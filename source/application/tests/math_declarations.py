@@ -55,6 +55,29 @@ def check_project(compiler, root, padding):
             (root / "image.psi").unlink(missing_ok=True)
 
 
+def check_imports(compiler, root, padding):
+    (root / "build.omg").write_text(BUILD)
+    (root / "helper.omg").write_text("let keep(x: bool): bool = x;\n")
+    (root / "unrelated.omg").write_text("public let other(x: bool): bool = x;\n")
+    for application, valid in [
+        ("|witness|::keep(x)", True),
+        ("|decoy|::keep(x)", False),
+        ("|witness|::keep(bool)", False),
+        ("keep(x)", False),
+    ]:
+        (root / "main.omg").write_text(
+            "use helper.omg as witness;\nuse unrelated.omg as decoy;\n" + padding
+            + f"public let chosen(x: bool): bool = {application};\nmachine main() {{}}\n"
+        )
+        result = subprocess.run(
+            [compiler, "--check", "--target", "linux_x86_64", "build.omg"],
+            cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90,
+        )
+        assert (result.returncode == 0) == valid, (application, result)
+        if not valid:
+            assert "math kernel" in result.stderr, (application, result)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
@@ -63,7 +86,10 @@ def main():
         root = Path(working)
         (root / "source").symlink_to(ROOT / "source", target_is_directory=True)
         check_project(compiler, root, "")
-        check_project(compiler, root, "// separated declarations\n" * 11000)
+        streamed = "// separated declarations\n" * 11000
+        check_project(compiler, root, streamed)
+        check_imports(compiler, root, "")
+        check_imports(compiler, root, streamed)
 
 
 if __name__ == "__main__":
