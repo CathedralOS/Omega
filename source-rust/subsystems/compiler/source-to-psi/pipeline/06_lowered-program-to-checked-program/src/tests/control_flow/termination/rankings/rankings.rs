@@ -1023,15 +1023,19 @@ fn assert_all_accepted(text: &str, label: &str) {
 fn assert_rank_rejected(text: &str, label: &str) {
     let verdicts = judge_all(text);
     assert!(
-        verdicts.iter().any(|verdict| matches!(
-            verdict,
-            Ok(RouteVerdict::Rejected { unproved, .. })
-                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::RankComparison { .. }))
-        ) || matches!(
-            verdict,
-            Ok(RouteVerdict::FallBack(refusal)) | Err(crate::CompilationRefusal::Elaboration(refusal))
-                if refusal.detail.contains("removing strict rank edges")
-        )),
+        verdicts.iter().any(|verdict| {
+            let Ok(RouteVerdict::Rejected { unproved, .. }) = verdict else {
+                return false;
+            };
+            unproved.iter().any(|row| match row.kind {
+                ObligationKind::RankComparison { .. } => true,
+                ObligationKind::WellFoundedness { .. } => {
+                    row.cause == UnprovedCause::NoDerivation
+                        && row.detail == "a complete cycle preserves the measure on every edge"
+                }
+                _ => false,
+            })
+        }),
         "{label}: {:?}",
         observed_verdicts(&verdicts)
     );
