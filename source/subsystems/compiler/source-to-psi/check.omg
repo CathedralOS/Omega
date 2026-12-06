@@ -8474,6 +8474,59 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
     }
 }
 
+// Consider a store only when the read observes the identical checked array slot.
+machine reaching_index_store(ir: @|fir|::FlatIR, cs: @CheckState, store: |fir|::Inst, written: u64,
+    read: u64, index_place: u64, element: u16, layout: u64, place: u64) -> u64
+requires written < |fir|::MAX_INSTS, index_place < |fir|::MAX_PLACES terminates? {
+    let value: u64 = store.arg1;
+    transition store.op == |fir|::OP_INDEX_WRITE && store.dst == place && store.imm == layout
+        && value > 0 && value < |fir|::MAX_VALS && ir.vals[value].type_id == element && cs.val_known[value] == 1
+        && read > written && read < |fir|::MAX_INSTS && |fir|::observed_place_unchanged(ir, written + 1, read) {
+        true -> {
+            let a: u64 = store.arg0;
+            let b: u64 = ir.insts[read].arg1;
+            let fixed_binding: bool = index_place > 0 && ir.places[index_place].mutable_flag == 0
+                && !|fir|::is_borrow_type(ir.places[index_place].type_id) && val_read_place(ir, a) == index_place;
+            let same_constant: bool = a > 0 && a < |fir|::MAX_VALS && b > 0 && b < |fir|::MAX_VALS
+                && cs.val_known[a] == 1 && cs.val_known[b] == 1
+                && cs.val_lo_neg[a] == 0 && cs.val_hi_neg[a] == 0 && cs.val_lo_neg[b] == 0 && cs.val_hi_neg[b] == 0
+                && cs.val_lo[a] == cs.val_hi[a] && cs.val_lo[b] == cs.val_hi[b] && cs.val_lo[a] == cs.val_lo[b];
+            match a == b || fixed_binding || same_constant { true -> value, false -> 0 }
+        }, false -> 0
+    }
+}
+
+// A dynamic read of a uniformly initialized inline array observes the value assigned to every element.
+machine uniform_index_initializer(ir: @|fir|::FlatIR, last: u64, read: u64, pid: u64, layout: u64, element: u16) -> u64 terminates? {
+    let count: u64 = layout >> 40;
+    let stride: u64 = (layout >> 20) & 1048575;
+    let offset: u64 = layout & 1048575;
+    transition last > 0 && last < |fir|::MAX_INSTS && last < read && read < |fir|::MAX_INSTS
+        && count > 0 && count <= last && count < |fir|::MAX_INSTS && stride > 0 && stride <= 8
+        && |fir|::int_bit_width(element) == stride * 8 && |fir|::observed_place_unchanged(ir, last + 1, read) {
+        true -> {
+            let value: u64 = ir.insts[last].arg0;
+            match value > 0 && value < |fir|::MAX_VALS && ir.vals[value].type_id == element {
+                true -> walk(ir, last, count, offset, stride, pid, value),
+                false -> 0
+            }
+        }, false -> 0
+    }
+    machine walk(ir: @|fir|::FlatIR, i: u64, left: u64, offset: u64, stride: u64, pid: u64, value: u64) -> u64
+    requires stride <= 8, offset <= 1048575 terminates? {
+        transition {
+            left == 0 -> value,
+            i > 0 && i < |fir|::MAX_INSTS && left <= i -> {
+                let s: |fir|::Inst = ir.insts[i];
+                match s.op == |fir|::OP_FIELD_WRITE && s.dst == pid && s.arg0 == value && s.imm == offset + (left - 1) * stride {
+                    true -> walk(ir, i - 1, left - 1, offset, stride, pid, value), false -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
 machine check_index_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     transition ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < |fir|::MAX_PLACES && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS {
         true -> prove(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
@@ -8486,8 +8539,12 @@ machine check_index_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
         let eff_len: u64 = match ins.imm != 0 { true -> (ins.imm >> 40), _ -> p.field_count };
         let eff_ty: u16 = match ins.imm != 0 { true -> ins.type_id, _ -> p.elem_type };
         let base_ok: bool = pb == |fir|::TY_ARRAY || |fir|::is_borrow_type(pb) || (ins.imm != 0 && |fir|::is_data_type(pb));
+        let erased: bool = idx < |fir|::MAX_INSTS && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let declared: bool = idx < |fir|::MAX_INSTS && (ir.inst_flags[idx] & |fir|::INST_CONTRACT_OBSERVATION) != 0;
         transition {
-            has_loan_conflict(cs, pid, 1, false) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            !declared && pb == |fir|::TY_BORROW_WRITE -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
+            !check_rw_access_policy(prog, ir.decl_id, p.type_id, true, false) -> reject(cs, CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
+            !erased && has_loan_conflict(cs, pid, 1, false) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             !base_ok -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
             cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_hi[idx_v] < eff_len
                 -> finish_idx_read(prog, ir, idx, dst, pid, idx_v, eff_ty, ins.imm, cs),
@@ -8535,7 +8592,15 @@ machine check_index_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
                 && val_read_place(ir, ins.arg1) == idx_pid;
             let known_m: bool = is_match && ins.dst < |fir|::MAX_VALS && cs.val_known[ins.dst] == 1;
             let safe_skip: bool = is_non_mutating_for_place(ir, ins, pid) && is_non_mutating_for_place(ir, ins, idx_pid);
+            let stored: u64 = match {
+                ins.op == |fir|::OP_INDEX_WRITE -> reaching_index_store(ir, cs, ins, k, ir.vals[dst].def_inst, idx_pid, eff_ty, imm, pid),
+                ins.op == |fir|::OP_FIELD_WRITE -> uniform_index_initializer(ir, k, ir.vals[dst].def_inst, pid, imm, eff_ty),
+                _ -> 0
+            };
             transition {
+                stored > 0 && stored < |fir|::MAX_VALS && cs.val_known[stored] == 1 -> finish_pi(prog, dst, pid, idx_pid, eff_ty,
+                    sm_max(lo, SmInt { neg: cs.val_lo_neg[stored], mag: cs.val_lo[stored] }),
+                    sm_min(hi, SmInt { neg: cs.val_hi_neg[stored], mag: cs.val_hi[stored] }), true, stored, cs),
                 known_m && ins.dst < |fir|::MAX_VALS -> intersect_pi(prog, ir, k, dst, pid, idx_pid, eff_ty, imm, steps, lo, hi, hit_v, ins.dst, cs),
                 safe_skip -> scan_prior_idx_all(prog, ir, k, dst, pid, idx_pid, eff_ty, imm, steps + 1, lo, hi, found, hit_v, cs),
                 _ -> finish_pi(prog, dst, pid, idx_pid, eff_ty, lo, hi, found, hit_v, cs)
@@ -10479,6 +10544,38 @@ machine prove_struct_subterm(cs: @CheckState, ir: @|fir|::FlatIR, nv: u64, ev: u
     }
 }
 
+// Two checked exact differences with the same minuend order their subtrahends in reverse.
+// Exact casts retain their input's mathematical value after the ordinary range check.
+machine difference_rank_step(ir: @|fir|::FlatIR, cs: @CheckState, next: u64, entry: u64) -> u8 terminates? {
+    let n: u64 = unwrap_math_val(ir, next, 0);
+    let e: u64 = unwrap_math_val(ir, entry, 0);
+    transition n > 0 && n < |fir|::MAX_VALS && e > 0 && e < |fir|::MAX_VALS {
+        true -> {
+            let nd: u64 = ir.vals[n].def_inst;
+            let ed: u64 = ir.vals[e].def_inst;
+            match nd > 0 && nd < |fir|::MAX_INSTS && ed > 0 && ed < |fir|::MAX_INSTS {
+                true -> compare(ir, cs, ir.insts[nd], ir.insts[ed]), false -> 0
+            }
+        },
+        false -> 0
+    }
+    machine compare(ir: @|fir|::FlatIR, cs: @CheckState, n: |fir|::Inst, e: |fir|::Inst) -> u8 terminates? {
+        let same_limit: bool = n.op == |fir|::OP_SUB_TRAP && e.op == |fir|::OP_SUB_TRAP
+            && n.imm == |fir|::ARITH_EXACT && e.imm == |fir|::ARITH_EXACT
+            && n.type_id == e.type_id && n.arg0 > 0 && n.arg0 < |fir|::MAX_VALS && e.arg0 > 0 && e.arg0 < |fir|::MAX_VALS
+            && (n.arg0 == e.arg0 || (ir.vals[n.arg0].kind == |fir|::VAL_CONST_INT && ir.vals[e.arg0].kind == |fir|::VAL_CONST_INT
+                && same_leaf_source(ir, n.arg0, e.arg0)));
+        let new_subject: u64 = unwrap_math_val(ir, n.arg1, 0);
+        let old_subject: u64 = unwrap_math_val(ir, e.arg1, 0);
+        transition {
+            !same_limit -> 0,
+            prove_val_lt(cs, ir, old_subject, new_subject) -> |arena|::EDGE_STRICT,
+            prove_val_le(cs, ir, old_subject, new_subject) -> |arena|::EDGE_PRESERVE,
+            _ -> 0
+        }
+    }
+}
+
 machine check_rank_check_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     let callee: u64 = ins.arg0;
     let first_a: u64 = ins.arg1;
@@ -10540,6 +10637,7 @@ machine check_rank_check_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs
         let nv: u64 = stored_rank_component(ir, cs, rank_component_slot(ir, v, idx), v);
         let ev: u64 = cs.entry_rank_val[k];
         let stable: bool = rank_field_stable(ir, ev, nv);
+        let difference: u8 = match stable { true -> difference_rank_step(ir, cs, nv, ev), false -> 0 };
         transition {
             !stable && nv < 1024 && ev < 1024 && cs.val_known[nv] == 1 && cs.val_known[ev] == 1 -> {
                 let high: SmInt = SmInt { neg: cs.val_hi_neg[nv], mag: cs.val_hi[nv] };
@@ -10552,8 +10650,8 @@ machine check_rank_check_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs
             },
             !stable -> reject(cs, fail_code, idx, ins.src_tok),
             prove_struct_subterm(cs, ir, nv, ev) -> finish_strict(eid, cs),
-            prove_val_lt(cs, ir, nv, ev) -> finish_strict(eid, cs),
-            prove_val_le(cs, ir, nv, ev) -> check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),
+            difference == |arena|::EDGE_STRICT || prove_val_lt(cs, ir, nv, ev) -> finish_strict(eid, cs),
+            difference == |arena|::EDGE_PRESERVE || prove_val_le(cs, ir, nv, ev) -> check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),
             _ -> reject(cs, fail_code, idx, ins.src_tok)
         }
     }

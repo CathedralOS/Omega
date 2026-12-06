@@ -204,6 +204,23 @@ def main():
     check(compilers, scalar_ranks / "invalid_local", "main.omg", "signed complement preserves a cycle", False,
           ("cannot prove the `terminates by` measure decreases", "termination measure does not strictly decrease"))
 
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        for name, read, overwrite, accepted in (
+            ("just-written index", "written", "", True),
+            ("different index", "observed", "", False),
+            ("later overwrite", "written", "s.values[written] = 9;", False),
+        ):
+            (tmp / "main.omg").write_text(
+                "data Slots { fence: u64; values: [u64; 2]; }"
+                "machine update(s: @mutable Slots, written: u64, observed: u64) -> u64 "
+                "requires written < 2, observed < 2 ensures result == 7 {"
+                f"s.values[written] = 7; {overwrite} s.values[{read}]"
+                "} machine main() { mutable s: Slots = Slots { fence: 99, values: [3, 4] };"
+                "_ = update(@mutable s, 0, 0); }"
+            )
+            check(compilers, tmp, "main.omg", name, accepted)
+
     termination = fixtures.parent / "termination"
     for tier, accepted in (("pass", True), ("fail", False)):
         directory = termination / tier / "record_rank_field_write"

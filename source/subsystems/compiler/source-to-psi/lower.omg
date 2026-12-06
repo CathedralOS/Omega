@@ -2769,9 +2769,12 @@ requires s <= src.length, l <= src.length - s terminates? {
     let call: bool = lex_ok && subst_did > 0 && subst_did < |arena|::MAX_DECLS
         && prog.decls[subst_did].kind == |arena|::DECL_MEASURE
         && ctok_kind(@cts, 1) == |lex|::TOK_IDENT && ctok_kind(@cts, 2) == |lex|::TOK_LPAREN;
+    let input_type: u16 = match cts.count >= 2 && ctok_kind(@cts, cts.count - 1) == |lex|::TOK_AS {
+        true -> |fir|::TY_NONE, false -> expected
+    };
     let res: ExprResult = match {
         call -> lower_rank_helper(src, prog, @cts, s, expected, subst_did, subst_ca, err_pos, ir),
-        lex_ok -> lower_contract_arith(src, prog, @cts, 1, s, expected, subst_did, subst_ca, 0, ir),
+        lex_ok -> lower_contract_arith(src, prog, @cts, 1, s, input_type, subst_did, subst_ca, 0, ir),
         _ -> err_expr_d(ir, 120, err_pos)
     };
     transition res.val_id > 0 && cts.count < |lex|::TOK_CAP && res.next_tok == cts.count + 1 {
