@@ -471,6 +471,143 @@ impl Program<'_> {
                         None => {}
                     }
                 }
+                {
+                    let source = SourceOrigin::of(table.source_span(read));
+                    if let Some(query) = self.resolve_carrier_query(id, read, source)? {
+                        use crate::read::carriers::{
+                            BoundsEndpoint, CarrierQuery, concrete_endpoint_bigint,
+                        };
+                        use semantic_vocabulary::{
+                            IntegerSign, IntegerType, IntegerValue, IntegerWidth,
+                        };
+                        let u64_int = IntegerType::width_binder();
+                        let u64_scalar = ScalarType::Integer(u64_int);
+                        let (term, ty) = match query {
+                            CarrierQuery::WidthBits(bits) => (
+                                ScalarTerm::Integer {
+                                    value: IntegerValue::Unsigned(u128::from(bits)),
+                                    scalar_type: u64_int,
+                                },
+                                ValueType::plain(u64_scalar),
+                            ),
+                            CarrierQuery::WidthParam(param) => (
+                                ScalarTerm::value(param.value, u64_scalar),
+                                ValueType::plain(u64_scalar),
+                            ),
+                            CarrierQuery::Bounds { integer, endpoint } => {
+                                let target_type = ValueType::plain(ScalarType::Integer(integer));
+                                let term = match integer.width() {
+                                    Some(IntegerWidth::Bits(_)) => {
+                                        let small = match endpoint {
+                                            BoundsEndpoint::Minimum => integer.minimum_value(),
+                                            BoundsEndpoint::Maximum => integer.maximum_value(),
+                                        };
+                                        if let Some(value) = small {
+                                            ScalarTerm::Integer {
+                                                value,
+                                                scalar_type: integer,
+                                            }
+                                        } else {
+                                            let wide = concrete_endpoint_bigint(integer, endpoint)
+                                                .ok_or_else(|| {
+                                                    crate::reject(
+                                                        id,
+                                                        source,
+                                                        "fixed-width integer exceeds compiler resource limit",
+                                                    )
+                                                })?;
+                                            ScalarTerm::WideInteger {
+                                                value: Box::new(wide),
+                                                scalar_type: integer,
+                                            }
+                                        }
+                                    }
+                                    Some(IntegerWidth::Parameter(param)) => {
+                                        let signed_min = |param: semantic_vocabulary::WidthParameter| -> Checked<ScalarTerm> {
+                                            let i64_int = IntegerType::new(IntegerSign::Signed, 64)
+                                                .expect("i64 is a fixed integer carrier");
+                                            let neg_one = ScalarTerm::integer_exact_cast(
+                                                i64_int,
+                                                integer,
+                                                ScalarTerm::Integer {
+                                                    value: IntegerValue::Signed(-1),
+                                                    scalar_type: i64_int,
+                                                },
+                                            )
+                                            .map_err(|_| identity("signed minimum base cast failed"))?;
+                                            let shift = ScalarTerm::exact_integer_subtract(
+                                                u64_int,
+                                                ScalarTerm::value(param.value, u64_scalar),
+                                                ScalarTerm::Integer {
+                                                    value: IntegerValue::Unsigned(1),
+                                                    scalar_type: u64_int,
+                                                },
+                                            )
+                                            .map_err(|_| identity("signed minimum shift count failed"))?;
+                                            ScalarTerm::wrapping_integer_shift_left(
+                                                integer, u64_int, neg_one, shift,
+                                            )
+                                            .map_err(|_| identity("signed minimum shift failed"))
+                                        };
+                                        match (integer.sign(), endpoint) {
+                                            (IntegerSign::Unsigned, BoundsEndpoint::Minimum) => {
+                                                ScalarTerm::integer_exact_cast(
+                                                    u64_int,
+                                                    integer,
+                                                    ScalarTerm::Integer {
+                                                        value: IntegerValue::Unsigned(0),
+                                                        scalar_type: u64_int,
+                                                    },
+                                                )
+                                                .map_err(|_| {
+                                                    identity("unsigned minimum cast failed")
+                                                })?
+                                            }
+                                            (IntegerSign::Unsigned, BoundsEndpoint::Maximum) => {
+                                                let zero = ScalarTerm::integer_exact_cast(
+                                                    u64_int,
+                                                    integer,
+                                                    ScalarTerm::Integer {
+                                                        value: IntegerValue::Unsigned(0),
+                                                        scalar_type: u64_int,
+                                                    },
+                                                )
+                                                .map_err(|_| {
+                                                    identity("unsigned maximum base cast failed")
+                                                })?;
+                                                ScalarTerm::integer_bitwise_not(integer, zero)
+                                                    .map_err(|_| {
+                                                        identity(
+                                                            "unsigned maximum bitwise not failed",
+                                                        )
+                                                    })?
+                                            }
+                                            (IntegerSign::Signed, BoundsEndpoint::Minimum) => {
+                                                signed_min(param)?
+                                            }
+                                            (IntegerSign::Signed, BoundsEndpoint::Maximum) => {
+                                                let min_term = signed_min(param)?;
+                                                ScalarTerm::integer_bitwise_not(integer, min_term)
+                                                    .map_err(|_| {
+                                                    identity("signed maximum bitwise not failed")
+                                                })?
+                                            }
+                                        }
+                                    }
+                                    None => {
+                                        return Err(crate::reject(
+                                            id,
+                                            source,
+                                            "integer bounds query requires an unqualified fixed-width integer type",
+                                        ));
+                                    }
+                                };
+                                (term, target_type)
+                            }
+                        };
+                        break 'read (term, ty);
+                    }
+                }
                 match table.expression(read) {
                     ExpressionNode::Name(path) if path.static_application.is_valid() => {
                         return Err(unavailable("applied name used as a plain scalar term"));

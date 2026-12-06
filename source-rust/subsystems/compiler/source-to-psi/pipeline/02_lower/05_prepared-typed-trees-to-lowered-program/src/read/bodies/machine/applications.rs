@@ -207,6 +207,45 @@ impl<'t> Program<'t> {
         let outer_open_widths = std::mem::take(&mut self.open_widths);
         let outer_extents = std::mem::take(&mut self.open_extents);
         let outer_rigid_carriers = std::mem::take(&mut self.rigid_carriers);
+        let outer_open_qualification = std::mem::take(&mut self.open_qualification_params);
+        if matches!(reading, Reading::Applied(_)) && !outer_open_qualification.is_empty() {
+            self.open_qualification_params
+                .clone_from(&outer_open_qualification);
+            let types = &self.typed.type_reference_table;
+            let mut changed = true;
+            while changed {
+                changed = false;
+                let mut current = Some(self.source_scope.as_ref());
+                while let Some(scope_frame) = current {
+                    for &(binder, mut reference) in &scope_frame.substitutions {
+                        if self.open_qualification_params.contains(&binder) {
+                            continue;
+                        }
+                        let target = loop {
+                            if !reference.is_valid() || !types.contains_type_reference(reference) {
+                                break None;
+                            }
+                            match types.type_reference(reference) {
+                                crate::source_state::types::TypeReferenceNode::Constrained {
+                                    base_type,
+                                    ..
+                                } => reference = *base_type,
+                                crate::source_state::types::TypeReferenceNode::Named {
+                                    symbol,
+                                    ..
+                                } => break Some(*symbol),
+                                _ => break None,
+                            }
+                        };
+                        if target.is_some_and(|sym| self.open_qualification_params.contains(&sym)) {
+                            self.open_qualification_params.push(binder);
+                            changed = true;
+                        }
+                    }
+                    current = scope_frame.parent.as_deref();
+                }
+            }
+        }
         // An elided lifetime in the signature is a fresh parameter of this
         // machine, which each call instantiates (`regions::Elision`). Reset
         // any count left by an earlier reading of the same template symbol.
@@ -234,6 +273,10 @@ impl<'t> Program<'t> {
         let open_widths = std::mem::replace(&mut self.open_widths, outer_open_widths);
         let open_extents = std::mem::replace(&mut self.open_extents, outer_extents);
         let rigid_carriers = std::mem::replace(&mut self.rigid_carriers, outer_rigid_carriers);
+        let open_qualification_params = std::mem::replace(
+            &mut self.open_qualification_params,
+            outer_open_qualification,
+        );
         let (signature, context) = read.map_err(|refusal| {
             let refusal = self.read_failure_at(refusal, symbol, "the signature");
             if self.collected.is_some()
@@ -298,6 +341,7 @@ impl<'t> Program<'t> {
                 source_scope,
                 const_scope: widths,
                 rigid_carriers,
+                open_qualification_params,
                 open_widths,
                 open_extents,
                 ..context

@@ -443,6 +443,9 @@ pub(crate) struct Program<'t> {
         terminal_check_tables::values::RigidType,
         carriers::CarrierFacts,
     )>,
+    /// Type parameters bound by a `CarrierFamily` alternative whose machine
+    /// did not prove `!carrier::<T>().qualified`, so `qualified` stays open.
+    open_qualification_params: Vec<SymbolHandle>,
     /// True while reading a generic entry's signature, where requirements are premises.
     premise_reading: bool,
     pub generic_binders: Vec<SymbolHandle>,
@@ -775,6 +778,7 @@ impl<'t> Program<'t> {
             alternative: None,
             static_truths: Vec::new(),
             rigid_carriers: Vec::new(),
+            open_qualification_params: Vec::new(),
             premise_reading: false,
             generic_binders: Vec::new(),
             static_reach_parameters: Vec::new(),

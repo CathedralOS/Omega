@@ -298,9 +298,9 @@ impl<'t> Program<'t> {
         )? {
             return Ok(read);
         }
-        // The integer carrier query is answered only through its fields in a
-        // static condition (`carriers`); its own body is no answer to run.
-        if self.is_carrier_query(call) {
+        // The integer carrier and bounds queries are answered only through
+        // their fields (`carriers`); their placeholder bodies never run.
+        if self.is_carrier_query(call) || self.is_bounds_query(call) {
             return Err(crate::reject(
                 id,
                 source,

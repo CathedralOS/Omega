@@ -308,6 +308,7 @@ pub(crate) struct MachineContext {
         terminal_check_tables::values::RigidType,
         crate::read::carriers::CarrierFacts,
     )>,
+    pub(in crate::read) open_qualification_params: Vec<SymbolHandle>,
     pub(in crate::read) synthetic_width_binders: usize,
     /// Inputs after the carrier-family width binders, one per open computed width.
     pub(in crate::read) open_widths: Vec<crate::read::OpenExtent>,

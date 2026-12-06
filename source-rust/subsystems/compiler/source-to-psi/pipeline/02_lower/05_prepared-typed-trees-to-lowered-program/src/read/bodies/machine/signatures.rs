@@ -61,12 +61,20 @@ impl<'t> Program<'t> {
                         }
                         AlternativeValue::CarrierFamily(
                             crate::read::carriers::CarrierFamily::Unbounded(sign),
-                        ) => ValueType::plain(semantic_vocabulary::ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::unbounded(sign),
-                        )),
+                        ) => {
+                            if !self.machine_requires_unqualified(machine, parameter.symbol) {
+                                self.open_qualification_params.push(parameter.symbol);
+                            }
+                            ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::unbounded(sign),
+                            ))
+                        }
                         AlternativeValue::CarrierFamily(
                             crate::read::carriers::CarrierFamily::Fixed(sign),
                         ) => {
+                            if !self.machine_requires_unqualified(machine, parameter.symbol) {
+                                self.open_qualification_params.push(parameter.symbol);
+                            }
                             carrier_width_binders.push((parameter.symbol, sign));
                             ValueType::plain(semantic_vocabulary::ScalarType::Integer(
                                 semantic_vocabulary::IntegerType::unbounded(sign),
@@ -76,8 +84,11 @@ impl<'t> Program<'t> {
                             crate::read::carriers::CarrierFamily::Other,
                         ) => {
                             let rigid = terminal_check_tables::values::RigidType(position as u32);
-                            self.rigid_carriers
-                                .push((rigid, crate::read::carriers::CarrierFamily::Other.facts()));
+                            let mut facts = crate::read::carriers::CarrierFamily::Other.facts();
+                            if self.machine_requires_unqualified(machine, parameter.symbol) {
+                                facts.assume_unqualified();
+                            }
+                            self.rigid_carriers.push((rigid, facts));
                             ValueType::Rigid(rigid)
                         }
                     };

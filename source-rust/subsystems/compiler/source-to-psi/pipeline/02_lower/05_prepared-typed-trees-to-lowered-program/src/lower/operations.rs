@@ -105,8 +105,15 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// Builds a fixed-width integer literal wider than `i128`/`u128` using
-    /// total left shifts, bitwise OR, and (for negative signed values) bitwise NOT.
+    /// Builds an integer literal wider than `i128`/`u128` using exact base-2^126
+    /// multiply, add, and (for negative values) subtraction.
+    ///
+    /// Every wide literal here requires an integer carrier that admits `2^126`
+    /// (unbounded `i`/`u` or fixed-width `>= 129` bits, since `<= 128`-bit
+    /// values take the compact path above). Representing negative `v` via
+    /// `positive = -v - 1` keeps every intermediate inside `[0, max]` even for
+    /// `i<N>::MIN = -2^(N-1)`, and using exact arithmetic lets the proof kernel
+    /// fold wide literals back to their mathematical integer values.
     fn emit_wide_integer(
         &mut self,
         value: &bignum::BigInt,
@@ -127,189 +134,129 @@ impl Lowering<'_> {
                 OperationKind::IntegerConstant { value: compact },
             );
         }
-        let make_chunk = |word: u64| match integer.sign() {
+        let make_chunk = |chunk: u128| match integer.sign() {
             semantic_vocabulary::IntegerSign::Unsigned => {
-                semantic_vocabulary::IntegerValue::Unsigned(u128::from(word))
+                semantic_vocabulary::IntegerValue::Unsigned(chunk)
             }
             semantic_vocabulary::IntegerSign::Signed => {
-                semantic_vocabulary::IntegerValue::Signed(i128::from(word))
+                semantic_vocabulary::IntegerValue::Signed(chunk as i128)
             }
         };
-        if integer.width().is_none() {
-            // Unbounded `i`/`u` have no word width; build wide literals with
-            // exact base-2^64 multiply, add, and (if negative) subtraction.
-            let negative = value.is_negative();
-            let magnitude = if negative {
-                value.negate()
-            } else {
-                value.clone()
-            };
-            let words = magnitude.magnitude_words();
-            let radix_value = match integer.sign() {
-                semantic_vocabulary::IntegerSign::Unsigned => {
-                    semantic_vocabulary::IntegerValue::Unsigned(1u128 << 64)
-                }
-                semantic_vocabulary::IntegerSign::Signed => {
-                    semantic_vocabulary::IntegerValue::Signed(1i128 << 64)
-                }
-            };
-            let emit_const = |this: &mut Self, val: semantic_vocabulary::IntegerValue| {
-                let operation = this.operation_identity(source);
-                match this.emit(
-                    operation,
-                    Some(scalar),
-                    OperationKind::IntegerConstant { value: val },
-                )? {
-                    Value::Scalar(id) => Ok(id),
-                    _ => Err(this.internal("wide integer chunk emitted no scalar")),
-                }
-            };
-            let top = *words.last().unwrap_or(&0);
-            let mut acc = emit_const(self, make_chunk(top))?;
-            if words.len() > 1 {
-                let radix = emit_const(self, radix_value)?;
-                for &word in words[..words.len() - 1].iter().rev() {
-                    let mul_op = self.operation_identity(source);
-                    let mul_ob = self.safety(mul_op, source)?;
-                    acc = match self.emit(
-                        mul_op,
-                        Some(scalar),
-                        OperationKind::ExactIntegerMultiply {
-                            left: acc,
-                            right: radix,
-                            obligation: mul_ob,
-                        },
-                    )? {
-                        Value::Scalar(id) => id,
-                        _ => return Err(self.internal("wide integer multiply emitted no scalar")),
-                    };
-                    if word != 0 {
-                        let chunk = emit_const(self, make_chunk(word))?;
-                        let add_op = self.operation_identity(source);
-                        let add_ob = self.safety(add_op, source)?;
-                        acc = match self.emit(
-                            add_op,
-                            Some(scalar),
-                            OperationKind::ExactIntegerAdd {
-                                left: acc,
-                                right: chunk,
-                                obligation: add_ob,
-                            },
-                        )? {
-                            Value::Scalar(id) => id,
-                            _ => return Err(self.internal("wide integer add emitted no scalar")),
-                        };
-                    }
-                }
-            }
-            if negative {
-                let zero = emit_const(self, integer.zero())?;
-                let sub_op = self.operation_identity(source);
-                let sub_ob = self.safety(sub_op, source)?;
-                acc = match self.emit(
-                    sub_op,
-                    Some(scalar),
-                    OperationKind::ExactIntegerSubtract {
-                        left: zero,
-                        right: acc,
-                        obligation: sub_ob,
-                    },
-                )? {
-                    Value::Scalar(id) => id,
-                    _ => return Err(self.internal("wide integer negate emitted no scalar")),
-                };
-            }
-            return Ok(Value::Scalar(acc));
-        }
         let negative = value.is_negative();
         let positive = if negative {
-            // For signed i<N>, ~v = -(v + 1) fits in [0, 2^(N-1) - 1], including i<N>::MIN.
+            // `-(v + 1)` fits in `[0, 2^(N-1) - 1]` for every negative `v`, including `i<N>::MIN`.
             value.negate().sub(&bignum::BigInt::from_u64(1))
         } else {
             value.clone()
         };
         let words = positive.magnitude_words();
-        let count_scalar = ScalarType::Integer(
-            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
-                .expect("u64"),
-        );
-        let emit_scalar = |this: &mut Self, scalar_type: ScalarType, kind: OperationKind| {
+        const CHUNK_BITS: usize = 126;
+        let chunk_count = positive.bit_length().div_ceil(CHUNK_BITS).max(1);
+        let chunk_at = |index: usize| -> u128 {
+            let start_bit = index * CHUNK_BITS;
+            let mut acc = 0u128;
+            for bit_offset in (0..CHUNK_BITS).step_by(64) {
+                let bit = start_bit + bit_offset;
+                let word_idx = bit / 64;
+                let shift = bit % 64;
+                let mut piece = if word_idx < words.len() {
+                    u128::from(words[word_idx] >> shift)
+                } else {
+                    0
+                };
+                if shift != 0 && word_idx + 1 < words.len() {
+                    piece |= u128::from(words[word_idx + 1]) << (64 - shift);
+                }
+                let remaining = CHUNK_BITS - bit_offset;
+                if remaining < 64 {
+                    piece &= (1u128 << remaining) - 1;
+                } else {
+                    piece &= u128::from(u64::MAX);
+                }
+                acc |= piece << bit_offset;
+            }
+            acc
+        };
+        let emit_const = |this: &mut Self, val: semantic_vocabulary::IntegerValue| {
             let operation = this.operation_identity(source);
-            match this.emit(operation, Some(scalar_type), kind)? {
+            match this.emit(
+                operation,
+                Some(scalar),
+                OperationKind::IntegerConstant { value: val },
+            )? {
                 Value::Scalar(id) => Ok(id),
                 _ => Err(this.internal("wide integer chunk emitted no scalar")),
             }
         };
-        let top = *words.last().unwrap_or(&0);
-        let mut acc = emit_scalar(
-            self,
-            scalar,
-            OperationKind::IntegerConstant {
-                value: make_chunk(top),
-            },
-        )?;
-        let mut pending_shift = 0u64;
-        for &word in words[..words.len().saturating_sub(1)].iter().rev() {
-            pending_shift += 64;
-            if word != 0 {
-                let shift = emit_scalar(
-                    self,
-                    count_scalar,
-                    OperationKind::IntegerConstant {
-                        value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
-                            pending_shift,
-                        )),
-                    },
-                )?;
-                acc = emit_scalar(
-                    self,
-                    scalar,
-                    OperationKind::WrappingIntegerShiftLeft {
-                        value: acc,
-                        count: shift,
-                    },
-                )?;
-                let chunk = emit_scalar(
-                    self,
-                    scalar,
-                    OperationKind::IntegerConstant {
-                        value: make_chunk(word),
-                    },
-                )?;
-                acc = emit_scalar(
-                    self,
-                    scalar,
-                    OperationKind::IntegerBitwiseOr {
+        let mut acc = emit_const(self, make_chunk(chunk_at(chunk_count - 1)))?;
+        if chunk_count > 1 {
+            let radix = emit_const(self, make_chunk(1u128 << CHUNK_BITS))?;
+            for index in (0..chunk_count - 1).rev() {
+                let mul_op = self.operation_identity(source);
+                let mul_ob = self.safety(mul_op, source)?;
+                acc = match self.emit(
+                    mul_op,
+                    Some(scalar),
+                    OperationKind::ExactIntegerMultiply {
                         left: acc,
-                        right: chunk,
+                        right: radix,
+                        obligation: mul_ob,
                     },
-                )?;
-                pending_shift = 0;
+                )? {
+                    Value::Scalar(id) => id,
+                    _ => return Err(self.internal("wide integer multiply emitted no scalar")),
+                };
+                let chunk_val = chunk_at(index);
+                if chunk_val != 0 {
+                    let chunk = emit_const(self, make_chunk(chunk_val))?;
+                    let add_op = self.operation_identity(source);
+                    let add_ob = self.safety(add_op, source)?;
+                    acc = match self.emit(
+                        add_op,
+                        Some(scalar),
+                        OperationKind::ExactIntegerAdd {
+                            left: acc,
+                            right: chunk,
+                            obligation: add_ob,
+                        },
+                    )? {
+                        Value::Scalar(id) => id,
+                        _ => return Err(self.internal("wide integer add emitted no scalar")),
+                    };
+                }
             }
         }
-        if pending_shift > 0 {
-            let shift = emit_scalar(
-                self,
-                count_scalar,
-                OperationKind::IntegerConstant {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(pending_shift)),
-                },
-            )?;
-            acc = emit_scalar(
-                self,
-                scalar,
-                OperationKind::WrappingIntegerShiftLeft {
-                    value: acc,
-                    count: shift,
-                },
-            )?;
-        }
         if negative {
-            acc = emit_scalar(
-                self,
-                scalar,
-                OperationKind::IntegerBitwiseNot { operand: acc },
-            )?;
+            let zero = emit_const(self, integer.zero())?;
+            let sub_op = self.operation_identity(source);
+            let sub_ob = self.safety(sub_op, source)?;
+            acc = match self.emit(
+                sub_op,
+                Some(scalar),
+                OperationKind::ExactIntegerSubtract {
+                    left: zero,
+                    right: acc,
+                    obligation: sub_ob,
+                },
+            )? {
+                Value::Scalar(id) => id,
+                _ => return Err(self.internal("wide integer negate emitted no scalar")),
+            };
+            let one = emit_const(self, make_chunk(1))?;
+            let dec_op = self.operation_identity(source);
+            let dec_ob = self.safety(dec_op, source)?;
+            acc = match self.emit(
+                dec_op,
+                Some(scalar),
+                OperationKind::ExactIntegerSubtract {
+                    left: acc,
+                    right: one,
+                    obligation: dec_ob,
+                },
+            )? {
+                Value::Scalar(id) => id,
+                _ => return Err(self.internal("wide integer decrement emitted no scalar")),
+            };
         }
         Ok(Value::Scalar(acc))
     }
