@@ -373,11 +373,11 @@ pub struct TableCallExpression {
     pub target: Identifier,
     pub static_requirement_dispatch: Option<crate::source_state::StaticRequirementDispatch>,
     pub machine_arguments: Box<[StaticMachineArgument]>,
-    pub quotient_operation: Option<QuotientOperationRequest>,
-    pub private_layout_operation: Option<PrivateLayoutOperationRequest>,
-    pub installed_interrupt_operation: Option<InstalledInterruptOperationRequest>,
-    pub layout_query: Option<DataLayoutQueryRequest>,
-    pub native_code_layout: Option<NativeCodeLayoutRequest>,
+    pub quotient_operation: Option<Box<QuotientOperationRequest>>,
+    pub private_layout_operation: Option<Box<PrivateLayoutOperationRequest>>,
+    pub installed_interrupt_operation: Option<Box<InstalledInterruptOperationRequest>>,
+    pub layout_query: Option<Box<DataLayoutQueryRequest>>,
+    pub native_code_layout: Option<Box<NativeCodeLayoutRequest>>,
     pub arguments: HandleSpan<ExpressionHandle>,
     pub evidence_arguments: Box<[Identifier]>,
     pub operational_acknowledgement: language_core::CallOperationalAcknowledgement,
@@ -873,4 +873,24 @@ macro_rules! literal_expression_pattern {
             | $crate::source_state::expression::ExpressionNode::String(_)
             | $crate::source_state::expression::ExpressionNode::ZeroValue(_)
     };
+}
+
+#[cfg(test)]
+mod layout_size_tests {
+    use super::*;
+    use std::mem::size_of;
+
+    #[test]
+    fn typed_expression_and_statement_nodes_stay_compact() {
+        assert!(
+            size_of::<ExpressionNode>() <= 280,
+            "ExpressionNode grew to {} bytes",
+            size_of::<ExpressionNode>()
+        );
+        assert!(
+            size_of::<crate::source_state::statement::StatementNode>() <= 248,
+            "StatementNode grew to {} bytes",
+            size_of::<crate::source_state::statement::StatementNode>()
+        );
+    }
 }

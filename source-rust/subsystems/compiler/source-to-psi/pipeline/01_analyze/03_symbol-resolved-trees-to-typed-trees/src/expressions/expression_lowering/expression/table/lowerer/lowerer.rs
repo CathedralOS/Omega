@@ -1299,11 +1299,12 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                             callback_result_relation: call.callback_result_relation,
                             static_requirement_dispatch: None,
                             machine_arguments,
-                            quotient_operation,
-                            private_layout_operation,
-                            installed_interrupt_operation,
-                            layout_query,
-                            native_code_layout,
+                            quotient_operation: quotient_operation.map(Box::new),
+                            private_layout_operation: private_layout_operation.map(Box::new),
+                            installed_interrupt_operation: installed_interrupt_operation
+                                .map(Box::new),
+                            layout_query: layout_query.map(Box::new),
+                            native_code_layout: native_code_layout.map(Box::new),
                             build_selection: Default::default(),
                             arguments,
                             evidence_arguments: call

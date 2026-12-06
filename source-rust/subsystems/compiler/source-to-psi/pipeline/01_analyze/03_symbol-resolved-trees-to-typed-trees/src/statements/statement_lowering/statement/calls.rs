@@ -224,7 +224,7 @@ fn lower_ordinary_call(
     Ok(typed::statement::TableCall {
         runtime_call: None,
         unresolved_name: call.unresolved_name,
-        installed_interrupt_operation,
+        installed_interrupt_operation: installed_interrupt_operation.map(Box::new),
         authored_machine_application: Default::default(),
         receiver_root_symbol: call.receiver_root_symbol,
         receiver_symbol: call.receiver_symbol,

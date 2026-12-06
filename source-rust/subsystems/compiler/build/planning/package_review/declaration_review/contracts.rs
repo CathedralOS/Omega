@@ -830,7 +830,8 @@ impl PolicySource<'_> {
                 use language_core::data_layout_queries::DataLayoutQueryKind;
                 use review_evidence::record::PackageReviewLayoutQueryKind;
                 use source_compiler::representations::source_state::expression::DataLayoutQueryRequest;
-                let Some(DataLayoutQueryRequest::Type { kind, operand }) = &call.layout_query
+                let Some(DataLayoutQueryRequest::Type { kind, operand }) =
+                    call.layout_query.as_deref()
                 else {
                     return Err(unavailable(
                         "the fixed type operand of a public layout observation",

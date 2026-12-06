@@ -1655,7 +1655,7 @@ impl Program<'_> {
                         ));
                     }
                     ExpressionNode::Call(call) if call.layout_query.is_some() => {
-                        let query = call.layout_query.as_ref().expect("matched a layout query");
+                        let query = call.layout_query.as_deref().expect("matched a layout query");
                         if matches!(query, crate::source_state::expression::DataLayoutQueryRequest::LocationAlignment) {
                             let [operand] = table.expression_handles(call.arguments) else {
                                 return Err(violation("location alignment needs one operand"));

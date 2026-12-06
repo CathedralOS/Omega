@@ -2747,13 +2747,13 @@ fn copied_layout_queries_keep_the_kind_and_substitute_the_exact_type_operand() {
         query.arguments = HandleSpan::empty();
         query.machine_arguments = Box::new([]);
         query.authored_machine_application = arena::Handle::invalid();
-        query.layout_query = Some(DataLayoutQueryRequest::Type {
+        query.layout_query = Some(Box::new(DataLayoutQueryRequest::Type {
             kind,
             operand: StaticMachineArgument {
                 type_reference: parameter,
                 ..argument(source.relay.parameter, "T")
             },
-        });
+        }));
         let expression = program.expression_table.insert(ExpressionNode::Call(query));
         let body = returns(program, expression);
         let statements = program.statement_table.insert_statements([body]);
@@ -2777,7 +2777,7 @@ fn copied_layout_queries_keep_the_kind_and_substitute_the_exact_type_operand() {
         .unwrap();
         let copied = copy_declarations(program, source.relay.machine, &[operand]).unwrap();
         let copied_calls = calls(program, copied.machine);
-        let query = copied_calls[0].layout_query.as_ref().unwrap();
+        let query = copied_calls[0].layout_query.as_deref().unwrap();
         let DataLayoutQueryRequest::Type {
             kind: copied_kind,
             operand,

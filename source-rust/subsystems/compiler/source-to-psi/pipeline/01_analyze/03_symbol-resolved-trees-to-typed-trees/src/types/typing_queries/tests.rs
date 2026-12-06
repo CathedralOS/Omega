@@ -1023,12 +1023,12 @@ fn an_unbound_call_refuses_its_own_machine_and_leaves_the_others_served() {
         panic!("call expression")
     };
     node.target = crate::source_state::name::Identifier::generated("size_of");
-    node.layout_query = Some(
+    node.layout_query = Some(Box::new(
         crate::source_state::expression::DataLayoutQueryRequest::Type {
             kind: language_core::data_layout_queries::DataLayoutQueryKind::Size,
             operand: Default::default(),
         },
-    );
+    ));
     assert_eq!(deferred(&program).unwrap(), Vec::new());
     let ExpressionNode::Call(node) = program.expression_table.expression_mut(unbound) else {
         panic!("call expression")

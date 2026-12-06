@@ -478,7 +478,7 @@ fn lower_statement_node(
                     private_layout_operation: None,
                     installed_interrupt_operation: None,
                     layout_query: None,
-                    native_code_layout: Some(request),
+                    native_code_layout: Some(Box::new(request)),
                     build_selection: Default::default(),
                     arguments: Default::default(),
                     evidence_arguments: Box::default(),
