@@ -560,7 +560,7 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
     program.roots.machine_token_bindings = rebase(program.roots.machine_token_bindings, 2);
     let root = program.roots.domain_definitions;
     for handle in root.handles() {
-        let domain = program.tables.domain_definitions.get_mut(handle);
+        let mut domain = program.tables.domain_definitions.get_mut(handle);
         domain.operators = rebase(domain.operators, 2);
     }
     compare(&program, unsigned, signed);
@@ -599,7 +599,7 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
         )
         .unwrap()
     );
-    let domain_restored: SpelledDeclarationTable<DomainDefinition> =
+    let domain_restored: crate::source_state::DomainDeclarationTable =
         record_storage::decode(&domain_bytes, record_storage::RecordLimits::default()).unwrap();
     assert_eq!(domain_restored, program.tables.domain_definitions);
     assert!(

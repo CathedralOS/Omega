@@ -1197,8 +1197,6 @@ use arena::HandleKeyMap as HashMap;
 
 type StatePositionIndex = SymbolRows<(u32, u32)>;
 
-type DomainPositionIndex = SymbolRows<usize>;
-
 /// Every input the call-target index reads: each arena's freshness stamp and the
 /// complete machine and trait rosters, generation included. Statement and expression
 /// storage is absent, so body edits keep this signature-only index.
@@ -1256,7 +1254,6 @@ pub struct DeclarationIndexes {
     states: OwnedIndex<StatePositionIndex, (u64, u64, HandleSpan<machine::Machine>)>,
     pub(crate) state_declarations: OwnedIndex<StateDeclarationIndex, BindingScope>,
     data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
-    domains: OwnedIndex<DomainPositionIndex, DomainDeclarationScope>,
     call_targets: OwnedIndex<CallTargetIndex, CallTargetScope>,
     domain_candidates: OwnedIndex<DomainCandidateIndex, DomainDeclarationScope>,
     operator_spellings: OwnedIndex<OperatorSpellingIndex, OperatorSpellingScope>,
@@ -1280,13 +1277,11 @@ impl crate::source_state::TypedTrees {
     pub(crate) fn seal_declaration_indexes(&mut self) {
         self.declaration_indexes.state_declarations.unseal();
         self.declaration_indexes.states.clear();
-        let any_symbol = self.symbols.root();
         self.with_state_position_index(|_| ());
         self.prepare_root_state_declarations();
         self.with_data_members(|_| ());
         self.declaration_indexes.constants = (!self.roots.const_declarations.is_empty())
             .then(|| Arc::new(PublishedConstantRows::from_program(self)));
-        self.domain_position_by_symbol(any_symbol);
         self.with_call_target_index(|_| ());
         self.with_operator_spelling_index(|_| ());
         let indexes = &mut self.declaration_indexes;
@@ -1295,7 +1290,6 @@ impl crate::source_state::TypedTrees {
             .seal_with(StateDeclarationIndex::densify);
         indexes.states.seal_with(SymbolRows::densify);
         indexes.data_members.seal_with(DataMemberIndex::densify);
-        indexes.domains.seal_with(SymbolRows::densify);
         indexes.call_targets.seal();
         indexes.operator_spellings.seal();
     }
@@ -1305,7 +1299,6 @@ impl crate::source_state::TypedTrees {
         indexes.state_declarations.unseal();
         indexes.states.unseal();
         indexes.data_members.unseal();
-        indexes.domains.unseal();
         indexes.constants = None;
         indexes.call_targets.unseal();
         indexes.operator_spellings.unseal();
@@ -1609,22 +1602,9 @@ impl crate::source_state::TypedTrees {
     }
 
     pub fn domain_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.declaration_indexes.domains.with(
-            self.domain_declaration_scope(),
-            || {
-                SymbolRows::new(
-                    self.domain_definitions()
-                        .iter()
-                        .enumerate()
-                        .map(|(position, domain)| (domain.symbol, position))
-                        .collect(),
-                )
-            },
-            |index| index.first(symbol).copied(),
-        )
+        self.tables
+            .domain_definitions
+            .first_position_for_symbol(self.roots.domain_definitions, symbol)
     }
 
     pub fn with_call_target_index<R>(&self, run: impl FnOnce(&CallTargetIndex) -> R) -> R {
