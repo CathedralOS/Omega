@@ -350,11 +350,9 @@ fn cohort_has_static_statement_calls(program: &TypedTrees, cohort: &TypingCohort
         .any(|(_, machine)| {
             program.machine_states(machine).iter().any(|state| {
                 program
-                    .statement_table
-                    .statements(state.statement_nodes)
-                    .iter()
-                    .any(|statement| {
-                        let Some(call) = statement.as_call() else {
+                    .body_statement_handles(state.statement_nodes)
+                    .any(|handle| {
+                        let Some(call) = program.statement_table.statement(handle).as_call() else {
                             return false;
                         };
                         call.authored_machine_application.is_valid()

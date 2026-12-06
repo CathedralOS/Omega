@@ -153,10 +153,16 @@ fn assert_semantic_equivalence_by_machine(left: &TypedTrees, right: &TypedTrees)
         assert_eq!(left_states.len(), right_states.len());
 
         for (l_state, r_state) in left_states.iter().zip(right_states.iter()) {
-            let l_stmts = left.statement_table.statements(l_state.statement_nodes);
-            let r_stmts = right.statement_table.statements(r_state.statement_nodes);
+            let l_stmts: Vec<_> = left
+                .body_statement_handles(l_state.statement_nodes)
+                .map(|handle| left.statement_table.statement(handle))
+                .collect();
+            let r_stmts: Vec<_> = right
+                .body_statement_handles(r_state.statement_nodes)
+                .map(|handle| right.statement_table.statement(handle))
+                .collect();
             assert_eq!(l_stmts.len(), r_stmts.len());
-            for (l_stmt, r_stmt) in l_stmts.iter().zip(r_stmts.iter()) {
+            for (l_stmt, r_stmt) in l_stmts.into_iter().zip(r_stmts) {
                 match (l_stmt, r_stmt) {
                     (StatementNode::Call(l_call), StatementNode::Call(r_call)) => {
                         assert_eq!(
@@ -205,8 +211,8 @@ fn assert_semantic_equivalence_by_machine(left: &TypedTrees, right: &TypedTrees)
         let mut names = Vec::new();
         for machine in program.machines() {
             for state in program.machine_states(machine) {
-                for stmt in program.statement_table.statements(state.statement_nodes) {
-                    if let Some(call) = stmt.as_call()
+                for handle in program.body_statement_handles(state.statement_nodes) {
+                    if let Some(call) = program.statement_table.statement(handle).as_call()
                         && call.authored_machine_application.is_valid()
                     {
                         for callable in
@@ -725,4 +731,58 @@ fn activate_sources_handles_matching_and_narrowed_source_maps() {
         activated_distinct.typed().symbols.source_map().as_deref(),
         Some(narrowed_sources.as_ref())
     );
+}
+
+#[test]
+fn continuing_cohort_retains_static_application_for_nested_record_statement_call() {
+    let source = r#"
+trait HandleOps {
+    machine open() -> i32;
+    machine close(fd: i32) -> i32;
+}
+
+machine seed(x: i32) -> i32 { x + 1 }
+
+machine use_handle<const Ops: HandleOps>(flag: bool) -> i32 {
+    let fd: i32 = Ops::open();
+    transition flag {
+        true -> {
+            _ = Ops::close(fd);
+            fd
+        },
+        false -> fd
+    }
+}
+"#;
+    let fresh_resolved = resolve_fresh(source);
+    let fresh_typed = lower_symbol_resolved_trees(&fresh_resolved).unwrap();
+
+    let (typing, frontier, sources) = begin_deferred(source);
+    let (typing, frontier) = activate_deferred(typing, frontier, sources, Vec::new());
+    let seed = machine_by_name(typing.typed(), "seed");
+    let use_handle = machine_by_name(typing.typed(), "use_handle");
+    let (typing, frontier) = complete_one_machine(typing, frontier, seed);
+    let (typing, _frontier) = complete_one_machine(typing, frontier, use_handle);
+    let incremental_typed = typing.into_typed();
+
+    assert_semantic_equivalence_by_machine(&fresh_typed, &incremental_typed);
+    let machine = incremental_typed.machine_by_symbol(use_handle).unwrap();
+    let mut found_close = false;
+    for state in incremental_typed.machine_states(machine) {
+        for handle in incremental_typed.body_statement_handles(state.statement_nodes) {
+            if let Some(call) = incremental_typed
+                .statement_table
+                .statement(handle)
+                .as_call()
+                && call.target.as_str() == "close"
+            {
+                assert!(
+                    call.authored_machine_application.is_valid(),
+                    "nested static record statement call lost its source application in continuing cohort"
+                );
+                found_close = true;
+            }
+        }
+    }
+    assert!(found_close, "expected nested Ops::close statement call");
 }
