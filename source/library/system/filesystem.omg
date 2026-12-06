@@ -1,4 +1,7 @@
 use filesystem_host.omg as paths;
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 use {omega}/language/core/filesystem_authority.omg as authority;
 
 // Portable filesystem values and one routed service slot. Target adapters own
@@ -75,12 +78,29 @@ public data DirEntry [copy] {
 
 // The target keeps both its open handle and unconsumed native records here.
 // Each successful open returns an independent owner. Closing consumes it.
-public data ReadDir [linear] {
+public data DirectoryCursor [linear] {
     handle: u64;
     records: [u8; 1024];
     offset: u64;
     length: u64;
     position: i64;
+    finished: bool;
+}
+
+// Only the selected open operation can issue an owner. Its cursor may be
+// forwarded by clients, while only advance and close may inspect its contents.
+public domain DirectoryCursor::Open access DirectoryCursorAccess;
+public data ReadDir = DirectoryCursor in DirectoryCursor::Open;
+
+DirectoryCursorAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only {
+            routes: [|reflect|::callable(Filesystem::open_dir)]
+        });
+        |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(Filesystem::read_dir_next), |reflect|::callable(Filesystem::close_dir)]);
+        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(Filesystem::read_dir_next)]);
+        plan
+    }
 }
 
 public data OpenDirResult {

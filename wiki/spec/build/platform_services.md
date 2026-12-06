@@ -186,10 +186,15 @@ need at most 765 UTF-8 bytes). A supplementary Unicode scalar occupies two
 UTF-16 code units and four UTF-8 bytes; adapters must preserve scalars without
 truncating either encoding. POSIX names keep their original bytes. Malformed
 native records or invalid UTF-16 fail instead of returning a partial name.
-Opening a directory stream establishes a fresh cursor for that directory.
+`Filesystem::open_dir` returns either an error or a linear `ReadDir` owning
+a fresh cursor for that directory. Only the selected opener may establish
+that owner. Clients may move it, lend it to `read_dir_next`, and pass it to
+`close_dir`, which consumes it. Native handle bits and buffered records are
+accessible only to the selected service routes.
 Advancing it consumes entries from the same open directory, including any
 unconsumed records from the last host read. Two opens on the same path have
 independent positions. End of directory and host failure are distinct results.
+Once a stream reports end, further advances on it also report end.
 The caller can close the stream at any position, including before its first
 entry. Neither enumeration order nor directory snapshots are promised.
 
