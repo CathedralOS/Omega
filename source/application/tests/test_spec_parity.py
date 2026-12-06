@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
 import spec_parity
@@ -80,6 +80,16 @@ class RejectionReasonTests(unittest.TestCase):
             entry = "placed/invalid/build.omg"
             diagnostics = f"error: check {entry} (err=11, stage=check, pos=34): transferred"
             self.assertIn("main.omg:34:28", spec_parity.judge_rejection(project, diagnostics, source_entry=entry))
+
+    def test_windows_diagnostic_uses_the_printed_drive_or_share(self):
+        site = spec_parity.RejectionSite(Path("main.omg"), 34, 28)
+        for root, rendered in [
+            ("//?/C:/work/sample", "C:/work/sample/main.omg"),
+            ("//?/UNC/server/share/sample", "//server/share/sample/main.omg"),
+            ("//server/share/sample", "//server/share/sample/main.omg"),
+        ]:
+            with self.subTest(root=root):
+                self.assertEqual(site.diagnostic_file(PureWindowsPath(root)), PureWindowsPath(rendered))
 
     def test_invalid_position_cannot_silently_disable_the_check(self):
         valid = {"file": "main.omg", "line": 34, "column": 28}

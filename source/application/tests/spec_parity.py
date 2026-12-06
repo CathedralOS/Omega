@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 import platform
 import re
 import shutil
@@ -314,6 +314,16 @@ class RejectionSite:
     file: Path
     line: int
     column: int
+
+    def diagnostic_file(self, directory: PurePath) -> PurePath:
+        file = directory / self.file
+        # The Windows compiler omits the verbatim prefix when displaying a path.
+        if isinstance(file, PureWindowsPath):
+            rendered = file.as_posix()
+            if rendered.startswith("//?/UNC/"):
+                return PureWindowsPath("//" + rendered.removeprefix("//?/UNC/"))
+            return PureWindowsPath(rendered.removeprefix("//?/"))
+        return file
 
     @classmethod
     def from_manifest(cls, manifest: dict, path: Path) -> RejectionSite | None:
@@ -790,7 +800,7 @@ def judge_rejection(project: SampleProject, diagnostics: str, *, source_entry: s
 
     # The caller passes a repository-relative entry. A basename alone cannot
     # distinguish the project file from an import with the same name.
-    paths = {project.directory / site.file, Path(project.rel_path) / site.file}
+    paths = {site.diagnostic_file(project.directory), Path(project.rel_path) / site.file}
     coordinates = f":{site.line}:{site.column}"
 
     def at_site(position: str) -> bool:
