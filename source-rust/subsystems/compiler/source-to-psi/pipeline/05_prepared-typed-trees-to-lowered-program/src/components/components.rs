@@ -151,10 +151,9 @@ fn call_graph(bodies: &IdTable<MachineId, Body>) -> Checked<(CallGraph<'_>, Comp
             .iter()
             .any(|site| index(site.callee) >= count)
         {
-            return Err(refuse(
+            return Err(crate::publication::identity(
                 machine,
-                Construct::Machine,
-                Unserved::Call("callee outside the module"),
+                "callee outside the module",
             ));
         }
         calls.offsets.push(calls.sites.len());

@@ -1,4 +1,5 @@
 use super::*;
+use crate::publication::identity as foreign;
 
 impl<'t> Program<'t> {
     pub(crate) fn prepare_call_components(
@@ -110,23 +111,22 @@ impl<'t> Program<'t> {
         machine: &Machine,
     ) -> Checked<Vec<&'t crate::source_state::data::TypeParameter>> {
         let own = self.typed.machine_type_parameters(machine);
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
         if own.is_empty() != machine.type_parameters.is_empty() {
-            return Err(unserved("type parameter span"));
+            return Err(foreign(id, "type parameter span"));
         }
         let Some(owner) = self.typed.enclosing_source_conformance(machine.symbol) else {
             return Ok(own.into_iter().collect());
         };
         let enclosing = self.typed.conformance_type_parameters(owner);
-        if enclosing.is_empty() != owner.type_parameters.is_empty()
-            || enclosing.iter().any(|parameter| {
-                !crate::read::type_parameters::can_check_implementation_parameter(
-                    self.typed, parameter,
-                )
-            })
-        {
-            return Err(unserved(
-                "generic map body needs its complete eligible telescope",
+        if enclosing.is_empty() != owner.type_parameters.is_empty() {
+            return Err(foreign(id, "conformance type parameter span"));
+        }
+        if enclosing.iter().any(|parameter| {
+            !crate::read::type_parameters::can_check_implementation_parameter(self.typed, parameter)
+        }) {
+            return Err(refuse_at(
+                id,
+                Unserved::Machine("generic map body needs its complete eligible telescope"),
             ));
         }
         Ok(enclosing.into_iter().chain(own).collect())
@@ -166,12 +166,8 @@ impl<'t> Program<'t> {
                     self.mathematical_type_binders.push(symbol);
                     position
                 });
-            let rigid = u32::try_from(position).map_err(|_| {
-                refuse_at(
-                    id,
-                    Unserved::Machine("too many mathematical type parameters"),
-                )
-            })?;
+            let rigid = u32::try_from(position)
+                .map_err(|_| foreign(id, "too many mathematical type parameters"))?;
             scope.push((
                 symbol,
                 ValueType::Rigid(terminal_check_tables::values::RigidType(rigid)),
@@ -209,18 +205,15 @@ impl<'t> Program<'t> {
                     .map(|selection| &selection.implementation),
             )
         {
-            *fixed.get_mut(*id).ok_or_else(|| {
-                refuse_at(*id, Unserved::Machine("input boundary without a machine"))
-            })? = true;
+            *fixed
+                .get_mut(*id)
+                .ok_or_else(|| foreign(*id, "input boundary without a machine"))? = true;
         }
         let mut subjects = self.symbols.map(|_, _| false);
         for &id in &self.subject_machines {
-            *subjects.get_mut(id).ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Machine("verification subject without a machine"),
-                )
-            })? = true;
+            *subjects
+                .get_mut(id)
+                .ok_or_else(|| foreign(id, "verification subject without a machine"))? = true;
         }
         // A nested helper can be named only from its declaring machine's
         // scope. An unchecked dependency body can hide a caller there, so
@@ -245,7 +238,7 @@ impl<'t> Program<'t> {
                         scope_subjects,
                         self.purpose,
                     )
-                    .map_err(|reason| refuse_at(id, Unserved::Declaration(reason)))?,
+                    .map_err(|reason| foreign(id, reason))?,
                     None => false,
                 };
             if !is_subject {
@@ -293,12 +286,7 @@ impl<'t> Program<'t> {
             let (_, state) = self.declaration(*id, symbol)?;
             targets.push(state.symbol);
         }
-        let invalid = || {
-            refuse_at(
-                diagnostic,
-                Unserved::Machine("private input use with an invalid symbol"),
-            )
-        };
+        let invalid = || foreign(diagnostic, "private input use with an invalid symbol");
         if targets.iter().any(|symbol| !symbol.is_valid()) {
             return Err(invalid());
         }
@@ -335,36 +323,27 @@ impl<'t> Program<'t> {
                 .iter()
                 .map(|selection| &selection.implementation),
         ) {
-            *boundary.get_mut(*id).ok_or_else(|| {
-                refuse_at(
-                    *id,
-                    Unserved::Machine("local summary boundary without a machine"),
-                )
-            })? = true;
+            *boundary
+                .get_mut(*id)
+                .ok_or_else(|| foreign(*id, "local summary boundary without a machine"))? = true;
         }
         for contract in &self.fixed_contracts {
             let id = *contract.machine();
-            *boundary.get_mut(id).ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Machine("local contract boundary without a machine"),
-                )
-            })? = true;
+            *boundary
+                .get_mut(id)
+                .ok_or_else(|| foreign(id, "local contract boundary without a machine"))? = true;
         }
         let mut outcomes = Vec::with_capacity(self.subject_machines.len());
         let mut complete_subject = self.symbols.map(|_, _| false);
         for &id in &self.subject_machines {
-            *complete_subject.get_mut(id).ok_or_else(|| {
-                refuse_at(id, Unserved::Machine("local subject without a machine"))
-            })? = true;
+            *complete_subject
+                .get_mut(id)
+                .ok_or_else(|| foreign(id, "local subject without a machine"))? = true;
         }
         for (id, &symbol) in self.symbols.iter() {
-            let is_boundary = boundary.get(id).ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Machine("local body without a contract boundary"),
-                )
-            })?;
+            let is_boundary = boundary
+                .get(id)
+                .ok_or_else(|| foreign(id, "local body without a contract boundary"))?;
             if *is_boundary {
                 continue;
             }
@@ -376,7 +355,7 @@ impl<'t> Program<'t> {
                     scope.subjects(),
                     self.purpose,
                 )
-                .map_err(|reason| refuse_at(id, Unserved::Declaration(reason)))?,
+                .map_err(|reason| foreign(id, reason))?,
                 _ => complete,
             };
             let Some(machine) = self.typed.machine_by_symbol(symbol) else {
