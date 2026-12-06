@@ -110,13 +110,19 @@ pass the same options to the producer. The sample gate records them in the
 nested control in the source snapshot and invalidate the reviewed identity.
 [Local Build inputs](../../spec/build/command_line.md#local-build-inputs)
 
-After the producer exits, run `omega run --target <target> <program.psi>`
-from the receiving directory. For a program that needs installed package providers, such as system
-console output, set `OMEGA_HOST_PACKAGE_LOCK` to the absolute path of the
-receiving host's reviewed package lock and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3` to
-the 64-digit hexadecimal BLAKE3 digest the host approved for that file. Compare
-the guest's stdout, stderr, and exit status with the native run. Record the
-target and lock digest with the result. [Loading and preparation](../../spec/build/embedding.md#loading-and-preparation)
+Record the manifest ID printed by the producer. After it exits, run
+`omega run --target <target> --trusted-artifact <manifest-id> <program.psi>`
+from the receiving directory. For a program that needs installed providers,
+such as system console output, set `OMEGA_HOST_PACKAGE_LOCK` to the absolute
+path of the receiving host's reviewed lock and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3`
+to the 64-digit hexadecimal BLAKE3 digest the host approved for that file.
+
+Compare the guest's stdout, stderr and exit status with the native run. Record
+the manifest ID, target and host lock digest (if used) with the result. If
+preparation reports `has no provider on target`, compare the package owner and
+operation in the diagnostic with the reviewed binding for that target. Two
+revisions can publish the same console operation under different package owners.
+[Loading and preparation](../../spec/build/embedding.md#loading-and-preparation)
 
 Publication fixes must test a standalone consumer without live producer source
 objects, keeping exact applications, borrows, writes, and proof dependencies.
