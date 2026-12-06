@@ -70,18 +70,29 @@ impl Program<'_> {
         expected: &str,
     ) -> Checked<(crate::body::DomainInstance, ContentAlgebra)> {
         let typed = self.typed;
-        let missing = |what| refuse_at(id, Unserved::Contract(what));
+        let invalid = |rule| {
+            crate::reject(
+                id,
+                crate::SourceOrigin::of(
+                    typed
+                        .symbols
+                        .symbol_provenance_source_span(symbol)
+                        .unwrap_or_default(),
+                ),
+                rule,
+            )
+        };
         let symbol = self
             .entered_machine(symbol)
-            .ok_or_else(|| missing("content term does not call an owner projection"))?;
-        let machine = typed
-            .machine_by_symbol(symbol)
-            .ok_or_else(|| missing("content term does not call an owner projection"))?;
+            .ok_or_else(|| invalid("content term does not call an owner projection"))?;
+        let machine = typed.machine_by_symbol(symbol).ok_or_else(|| {
+            crate::publication::identity(id, "content projection machine lost its declaration")
+        })?;
         let domain = typed
             .domain_definition(machine.attached_domain_symbol)
             .filter(|domain| domain.content_projections.as_slice() == [symbol])
             .ok_or_else(|| {
-                missing("content term must select its qualification's unique owner projection")
+                invalid("content term must select its qualification's unique owner projection")
             })?;
         let selected = self.projection_header(id, domain, symbol)?;
         let actual = crate::source_state::reflection::construction::schema_type_identity(
@@ -93,7 +104,7 @@ impl Program<'_> {
             crate::publication::identity(id, "content term lost its complete algebra application")
         })?;
         if actual != expected {
-            return Err(missing(
+            return Err(invalid(
                 "content equation mixes distinct algebra applications",
             ));
         }
@@ -174,16 +185,21 @@ impl Program<'_> {
                     "content projection lost its selected trait requirement",
                 ));
             };
+            if edge.requirement_symbol != requirement.symbol {
+                return Err(crate::publication::identity(
+                    id,
+                    "content projection requirement symbol disagrees with resolved requirement",
+                ));
+            }
             if typed.core_vocabulary(definition.symbol) != Some(CoreVocabulary::Content)
                 || requirement.name.as_str() != "project"
-                || edge.requirement_symbol != requirement.symbol
                 || edge.alias.is_some()
                 || edge.via_expression.is_valid()
                 || edge.external_binding.is_some()
                 || !edge.trait_lifetime_arguments.is_empty()
             {
-                return Err(missing(
-                    "content projection does not implement the core project requirement",
+                return Err(invalid(
+                    "content projection must directly implement the core Content::project requirement",
                 ));
             }
             let applied =
@@ -357,5 +373,70 @@ impl Program<'_> {
             })?;
         self.admitted_declarations.include(symbol);
         Ok(Some(formed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn contract_projection_classifies_non_owner_violations_and_missing_machine_identity() {
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Data, SymbolNameRef::Static("NotMachine")),
+                (SymbolKind::Machine, SymbolNameRef::Static("plain_machine")),
+                (SymbolKind::Machine, SymbolNameRef::Static("orphan_machine")),
+            ],
+        );
+        let mut handles = children.handles();
+        let data_symbol = handles.next().unwrap();
+        let plain_machine = handles.next().unwrap();
+        let orphan_machine = handles.next().unwrap();
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        typed.push_machine(Machine {
+            symbol: plain_machine,
+            name: "plain_machine".into(),
+            ..Default::default()
+        });
+        let program = Program::new(&typed, false);
+        let id = MachineId::new(1).unwrap();
+
+        // Calling a non-machine symbol in a content equation is a user violation.
+        let non_machine = program
+            .contract_projection(id, data_symbol, "IntervalSet<Nat>")
+            .unwrap_err();
+        assert_eq!(non_machine.reason, RefusalReason::Violation);
+        assert_eq!(
+            non_machine.detail,
+            "content term does not call an owner projection"
+        );
+
+        // Calling an ordinary machine that is not a qualification's owner projection is a violation.
+        let not_owner = program
+            .contract_projection(id, plain_machine, "IntervalSet<Nat>")
+            .unwrap_err();
+        assert_eq!(not_owner.reason, RefusalReason::Violation);
+        assert_eq!(
+            not_owner.detail,
+            "content term must select its qualification's unique owner projection"
+        );
+
+        // A resolved machine symbol missing its Machine table row is a Stage 04 handoff fault.
+        let orphan = program
+            .contract_projection(id, orphan_machine, "IntervalSet<Nat>")
+            .unwrap_err();
+        assert_eq!(orphan.reason, RefusalReason::ForeignIdentity);
     }
 }
