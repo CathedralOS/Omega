@@ -1922,6 +1922,10 @@ impl SampleGateCache {
         let mut hasher = Sha256::new();
         hasher.update(self.base_digest.as_bytes());
         hasher.update(b"\0");
+        // Older gates ignored the source position even when the manifest contained it.
+        if proj.rejection_at.is_some() {
+            hasher.update(b"rejection-at-v1\0");
+        }
         if let Some(fixture) = fixture {
             hasher.update(fixture.host_digest.as_bytes());
             for library in &fixture.libraries {

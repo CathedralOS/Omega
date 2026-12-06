@@ -49,8 +49,8 @@ impl Site {
             let Some(error) = block[0].strip_prefix("error: ") else {
                 continue;
             };
-            // The gate passes the project's entry path to the CLI. An imported
-            // file with the same basename must not satisfy the position.
+            // The gate passes the project path to the CLI. Its full path
+            // distinguishes imported files with the same basename.
             let located = error
                 .strip_prefix(&absolute)
                 .is_some_and(|tail| tail.starts_with(": "))
@@ -113,6 +113,14 @@ mod tests {
                 "{message}"
             );
         }
+        let cache = crate::samples::SampleGateCache {
+            dir: directory.clone(),
+            base_digest: "compiler and library".to_owned(),
+        };
+        let checked_key = cache.key_for(&project, None).unwrap();
+        let mut previous = project;
+        previous.rejection_at = None;
+        assert_ne!(checked_key, cache.key_for(&previous, None).unwrap());
         fs::remove_dir_all(directory).unwrap();
     }
 }
