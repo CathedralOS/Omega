@@ -75,14 +75,10 @@ pub struct Outcome {
 
 /// The outcomes of every machine, indexed by `MachineId`.
 ///
-/// Machines may call each other in a cycle, so the table is the least fixed
-/// point of one rule: every machine starts as never completing and reaching
-/// no crash, each body is walked against the table as it stands, and a body
-/// is walked again only when a callee's row changed. Both terms only grow (a
-/// machine found to complete stays so, a cause found stays), so the walk
-/// ends. A machine whose only paths call it again never completes normally,
-/// which is what `wiki/spec/terminal-psi/control_flow.md` says of it: "An
-/// infinite path has no normal return".
+/// Effect rows start empty and grow as bodies contribute their own effects
+/// and those of callees. An ordinary call keeps a normal continuation unless
+/// the callee's visible contract excludes one. In particular, recursion alone
+/// cannot make a following instruction unreachable for source checking.
 ///
 /// The walk follows `components`, the call components of these bodies, with
 /// callees' components first, so a body outside a call cycle is walked once,

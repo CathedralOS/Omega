@@ -2244,7 +2244,7 @@ fn a_skipped_operand_cannot_end_the_machine() {
         crashes: CrashCeiling::Inferred,
         termination: Termination::Silent,
         ranking: None,
-        ..signature(Vec::new(), Some(ScalarType::Boolean))
+        ..no_return_signature(signature(Vec::new(), Some(ScalarType::Boolean)))
     });
     let table = outcomes(
         &bodies,
