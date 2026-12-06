@@ -459,7 +459,7 @@ machine pos_u(x: u) -> u in Pos requires x != 0 { x as +Pos }",
 
 #[test]
 fn const_expressions_closed_by_machine_specialization_settle_widths_extents_and_record_fields() {
-    fn assert_refusal(source: &str, expected_reason: &str) {
+    fn assert_refusal(source: &str, fragments: &[&str]) {
         let (out, report) = program::invoke(source, &["--check"]);
         assert_eq!(out.status.code(), Some(1), "{source}\n{report}");
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -467,8 +467,8 @@ fn const_expressions_closed_by_machine_specialization_settle_widths_extents_and_
             .lines()
             .find_map(|line| line.trim_start().strip_prefix("error: "));
         assert!(
-            first.is_some_and(|reason| reason.contains(expected_reason)),
-            "expected {expected_reason:?} in the first error for {source}\n{report}"
+            first.is_some_and(|reason| fragments.iter().all(|fragment| reason.contains(*fragment))),
+            "expected {fragments:?} in the first error for {source}\n{report}"
         );
     }
 
@@ -522,15 +522,9 @@ machine flag<T>() -> bool { true }
 data Box<T> { value: u<flag::<T>()>; }
 machine main() { let _: Box<bool> = Box::<bool> { value: 1u1 }; }",
     ] {
-        let (out, report) = program::invoke(case, &["--check"]);
-        assert_eq!(
-            out.status.code(),
-            Some(1),
-            "expected noninteger refusal: {case}\n{report}"
-        );
-        assert!(
-            !report.contains("not supported yet"),
-            "noninteger width/extent must reject cleanly, not as unsupported:\n{report}"
+        assert_refusal(
+            case,
+            &["const argument for `width` of `u`", "`bool`", "`u64`"],
         );
     }
 
@@ -539,7 +533,7 @@ machine main() { let _: Box<bool> = Box::<bool> { value: 1u1 }; }",
 machine flag<T>() -> bool { true }
 machine first_byte<T>(bytes: [u8; flag::<T>()]) -> u8 { bytes[0u64] }
 machine main() { let arr: [u8; 1] = [7u8]; let _: u8 = first_byte::<bool>(arr); }",
-        "a fixed-array extent requires an integer, found `bool`",
+        &["a fixed-array extent requires an integer, found `bool`"],
     );
 
     // Negative twin 2: zero width (`0u64`) in specialized width and generic record field,
@@ -554,19 +548,19 @@ machine zero<T>() -> u64 ensures result == 0u64 { 0u64 }
 data Box<T> { value: u<zero::<T>()>; }
 machine main() { let _: Box<bool> = Box::<bool> { value: 0u1 }; }",
     ] {
-        assert_refusal(case, "positive u64");
+        assert_refusal(case, &["positive u64"]);
     }
     assert_refusal(
         r"
 machine unproved<T>() -> u64 { 13u64 }
 machine keep<T>(x: u<unproved::<T>()>) -> u<unproved::<T>()> { x }
 machine main() { let _: u13 = keep::<bool>(5u13); }",
-        "is positive",
+        &["is positive"],
     );
 
     // Negative twin 3: mismatched concrete carrier for specialized width, extent,
     // and generic record field.
-    let scalar_mismatch = "scalar carrier `u12` but its context requires `u13`";
+    let scalar_mismatch = &["scalar carrier `u12` but its context requires `u13`"];
     assert_refusal(
         r"
 machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
@@ -579,7 +573,7 @@ machine main() { let _: u13 = keep::<bool>(5u12); }",
 machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
 machine first_byte<T>(bytes: [u8; bits::<T>()]) -> u8 { bytes[0u64] }
 machine main() { let arr: [u8; 12] = [7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]; let _: u8 = first_byte::<bool>(arr); }",
-        "expects an array with 13 elements but the supplied array has 12",
+        &["expects an array with 13 elements but the supplied array has 12"],
     );
     assert_refusal(
         r"
