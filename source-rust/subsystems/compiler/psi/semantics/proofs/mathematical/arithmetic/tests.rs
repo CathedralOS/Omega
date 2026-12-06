@@ -22,6 +22,9 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
     let (_, _, _, div_ops, div_laws) = theory
         .ensure_div_laws(&mut arena, &mut declarations)
         .expect("emit division integer theory");
+    let (_, _, wrap_laws) = theory
+        .ensure_wrap_laws(&mut arena, &mut declarations)
+        .expect("emit wrapping integer theory");
     let (_, _, _, _, bw_ops, bw_laws) = theory
         .ensure_bitwise_laws(&mut arena, &mut declarations)
         .expect("emit bitwise integer theory");
@@ -149,6 +152,11 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         div_laws.int_quot_bound_neg_lower,
         div_laws.int_rem_mul_zero_pos,
         div_laws.int_rem_mul_zero_neg,
+        div_ops.int_euc_mod_adjust,
+        div_ops.int_wrap_range,
+        wrap_laws.int_rem_small,
+        wrap_laws.int_euc_mod_adjust_of_nonneg,
+        wrap_laws.int_wrap_range_id,
         bw_ops.int_and,
         bw_ops.int_or,
         bw_laws.int_and_comm,

@@ -505,6 +505,32 @@ impl Denotation {
         let op = self.constant(clamp.int_clamp_range);
         Ok(self.arena.apply_arguments(op, &[lo, hi, value]))
     }
+    pub(super) fn wrap_range_term(
+        &mut self,
+        lo: TermHandle,
+        modulus: TermHandle,
+        value: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, div_ops) = self.integer_div_ops()?;
+        let op = self.constant(div_ops.int_wrap_range);
+        Ok(self.arena.apply_arguments(op, &[lo, modulus, value]))
+    }
+    pub(super) fn integer_wrap_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerOrderLaws,
+            mathematical_kernel::arithmetic::IntegerWrapLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_wrap_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
     pub(super) fn pow2_term(
         &mut self,
         exponent: TermHandle,
@@ -1944,6 +1970,7 @@ impl Denotation {
             Left(Option<BinaryOp>, Option<IntegerOperation>, &'a ScalarTerm),
             LeftClampSub(&'a ScalarTerm),
             LeftClampRange(BinaryOp, IntegerType, &'a ScalarTerm),
+            LeftWrapRange(BinaryOp, IntegerType, &'a ScalarTerm),
             LeftQuot(&'a ScalarTerm),
             LeftRem(&'a ScalarTerm),
             LeftBitAnd(&'a ScalarTerm),
@@ -1951,6 +1978,7 @@ impl Denotation {
             Right(Option<BinaryOp>, Option<IntegerOperation>, TermHandle),
             RightClampSub(TermHandle),
             RightClampRange(BinaryOp, IntegerType, TermHandle),
+            RightWrapRange(BinaryOp, IntegerType, TermHandle),
             RightQuot(TermHandle),
             RightRem(TermHandle),
             RightBitAnd(TermHandle),
@@ -2019,6 +2047,33 @@ impl Denotation {
                         right,
                     } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
                         pending.push(Pending::LeftClampRange(BinaryOp::Mul, *scalar_type, right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::WrappingIntegerAdd {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
+                        pending.push(Pending::LeftWrapRange(BinaryOp::Add, *scalar_type, right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::WrappingIntegerSubtract {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
+                        pending.push(Pending::LeftWrapRange(BinaryOp::Sub, *scalar_type, right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::WrappingIntegerMultiply {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
+                        pending.push(Pending::LeftWrapRange(BinaryOp::Mul, *scalar_type, right));
                         cur = left;
                         continue 'enter;
                     }
@@ -2094,6 +2149,11 @@ impl Denotation {
                         cur = r;
                         continue 'enter;
                     }
+                    Some(Pending::LeftWrapRange(op, ty, r)) => {
+                        pending.push(Pending::RightWrapRange(op, ty, val));
+                        cur = r;
+                        continue 'enter;
+                    }
                     Some(Pending::LeftQuot(r)) => {
                         pending.push(Pending::RightQuot(val));
                         cur = r;
@@ -2129,6 +2189,15 @@ impl Denotation {
                         let lo_t = self.math_literal(lo)?;
                         let hi_t = self.math_literal(hi)?;
                         val = self.clamp_range_term(lo_t, hi_t, raw)?;
+                    }
+                    Some(Pending::RightWrapRange(op, ty, l)) => {
+                        let raw = self.binary_terms(op, l, val)?;
+                        let lo = ty.minimum_big().expect("fixed-width minimum");
+                        let hi = ty.maximum_big().expect("fixed-width maximum");
+                        let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                        let lo_t = self.math_literal(lo)?;
+                        let mod_t = self.math_literal(modulus)?;
+                        val = self.wrap_range_term(lo_t, mod_t, raw)?;
                     }
                     Some(Pending::RightQuot(l)) => val = self.int_quot_terms(l, val)?,
                     Some(Pending::RightRem(l)) => val = self.int_rem_terms(l, val)?,
