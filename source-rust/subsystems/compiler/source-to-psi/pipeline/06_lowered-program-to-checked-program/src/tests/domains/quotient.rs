@@ -441,9 +441,12 @@ fn an_operation_whose_representatives_must_meet_a_requirement_is_not_a_term() {
     let verdicts = judged(&source);
     let refused: Vec<_> = verdicts
         .iter()
-        .filter_map(|verdict| match verdict {
-            RouteVerdict::FallBack(refusal) => Some(refusal.detail.as_str()),
-            _ => None,
+        .flat_map(|verdict| match verdict {
+            RouteVerdict::Rejected { violations, .. } => violations
+                .iter()
+                .map(|violation| violation.statement.as_str())
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
         })
         .collect();
     assert!(
