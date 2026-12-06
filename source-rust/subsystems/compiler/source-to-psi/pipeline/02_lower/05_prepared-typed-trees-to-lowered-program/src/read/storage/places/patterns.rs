@@ -217,17 +217,16 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Check the arm's field coverage and read its optional predicate. The
-    /// resolved predicate tests projected fields in order, followed by the
-    /// authored guard. Both forms of dispatch evaluate it on their saved subject.
-    pub(in crate::read) fn record_arm(
+    /// Validate a record destructuring pattern's carrier, head name, and field
+    /// coverage without reading executable expressions. Shared by executable
+    /// dispatch (`record_arm`) and contract matches (`case_matches`).
+    pub(in crate::read) fn check_record_pattern(
         &mut self,
         id: MachineId,
-        slots: &[Slot],
         record: Opened,
         pattern: &TableDestructurePattern,
         at: SourceOrigin,
-    ) -> Checked<Option<Expression>> {
+    ) -> Checked<()> {
         let unserved = |what| refuse_at(id, Unserved::Transition(what));
         self.check_pattern_carrier(id, pattern.application_type, record, at)?;
         if !pattern.proof_selectors.is_empty() {
@@ -273,7 +272,21 @@ impl Program<'_> {
             &source.record_members(declaration),
             roster,
             pattern.has_rest,
-        )?;
+        )
+    }
+
+    /// Check the arm's field coverage and read its optional predicate. The
+    /// resolved predicate tests projected fields in order, followed by the
+    /// authored guard. Both forms of dispatch evaluate it on their saved subject.
+    pub(in crate::read) fn record_arm(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        record: Opened,
+        pattern: &TableDestructurePattern,
+        at: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        self.check_record_pattern(id, record, pattern, at)?;
         if !self.has_pattern_predicate(pattern) {
             return Ok(None);
         }

@@ -31,6 +31,11 @@ impl Program<'_> {
                 program.clause_term(id, scope, actual, usage)
             });
         }
+        if let ExpressionNode::SavedSubject(saved) = table.expression(expression)
+            && let Some(subject) = self.contract_match_value_subject(id, scope, saved)?
+        {
+            return self.clause_term(id, scope, subject, usage);
+        }
 
         // A constructed term forms every declared field under the callee's
         // argument bindings. The called machine checks the record invariant.

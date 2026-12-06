@@ -617,7 +617,9 @@ impl Program<'_> {
         }
         match typed.expression_table.expression(expression) {
             ExpressionNode::Match(matched) => {
-                return self.contract_case_match(id, scope, expression, matched);
+                return self.contract_match(id, scope, expression, matched, |program, arm| {
+                    program.clause(id, scope, arm)
+                });
             }
             ExpressionNode::Boolean(value) => {
                 return Ok(if *value {
@@ -672,6 +674,7 @@ impl Program<'_> {
             | ExpressionNode::Member(_)
             | ExpressionNode::Indexed(_)
             | ExpressionNode::Cast(_)
+            | ExpressionNode::SavedSubject(_)
             | ExpressionNode::Unary(_))
                 if match node {
                     ExpressionNode::Unary(unary) => unary.operator == UnaryOperator::Dereference,
@@ -763,49 +766,165 @@ impl Program<'_> {
             {
                 return self.clause(id, scope, binary.left);
             }
-        }
-        if scope.subject.is_none() && operator == BinaryOperator::Or {
-            let mut disjuncts = Vec::new();
-            self.connective_parts(expression, BinaryOperator::Or, &mut disjuncts);
-            if disjuncts
-                .iter()
-                .any(|disjunct| self.guarded_false(*disjunct))
-            {
-                let (vacuous, open): (Vec<_>, Vec<_>) = disjuncts
-                    .into_iter()
-                    .partition(|disjunct| self.guarded_false(*disjunct));
-                let owner = self.contract_operator_owner(id, scope)?;
-                self.skip_vacuous_disjuncts(id, owner, expression, &vacuous)?;
-                return match open[..] {
-                    [only] => self.clause(id, scope, only),
-                    [] => Ok(Proposition::Falsehood),
-                    _ => self.disjunctive_clause(id, scope, &open),
-                };
+            // In `a && f(x)`, `f(x)` is evaluated only when `a` holds, so
+            // left conjuncts are added as premises before reading the right.
+            let mut conjuncts = Vec::new();
+            let mut left = self.clause(id, scope, binary.left)?;
+            match &mut left {
+                Proposition::Conjunction(inner) => conjuncts.extend(std::mem::take(inner)),
+                _ => conjuncts.push(left),
             }
+            let saved = self.enclosing_requires.len();
+            self.enclosing_requires.extend(conjuncts.iter().cloned());
+            let right = self.clause(id, scope, binary.right);
+            self.enclosing_requires.truncate(saved);
+            let mut right = right?;
+            match &mut right {
+                Proposition::Conjunction(inner) => conjuncts.extend(std::mem::take(inner)),
+                _ => conjuncts.push(right),
+            }
+            // Canonical order is safe for data clauses too: `substitute_clause`
+            // still lets a case-test conjunct guard payload projections anywhere.
+            return canonical::conjunction(conjuncts, id);
+        }
+        if operator == BinaryOperator::Or {
+            if scope.subject.is_none() {
+                let mut disjuncts = Vec::new();
+                self.connective_parts(expression, BinaryOperator::Or, &mut disjuncts);
+                if disjuncts
+                    .iter()
+                    .any(|disjunct| self.guarded_false(*disjunct))
+                {
+                    let (vacuous, open): (Vec<_>, Vec<_>) = disjuncts
+                        .into_iter()
+                        .partition(|disjunct| self.guarded_false(*disjunct));
+                    let owner = self.contract_operator_owner(id, scope)?;
+                    self.skip_vacuous_disjuncts(id, owner, expression, &vacuous)?;
+                    return match open[..] {
+                        [only] => self.clause(id, scope, only),
+                        [] => Ok(Proposition::Falsehood),
+                        _ => self.disjunctive_clause(id, scope, &open),
+                    };
+                }
+            }
+            return self.disjunctive_clause(id, scope, &[binary.left, binary.right]);
+        }
+        match operator {
+            BinaryOperator::Equal
+            | BinaryOperator::Less
+            | BinaryOperator::LessOrEqual
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterOrEqual
+            | BinaryOperator::NotEqual
+            | BinaryOperator::CaseMembership => self.read_comparison_clause(
+                id,
+                scope,
+                operator,
+                binary.left,
+                binary.right,
+                expr_origin,
+                operands,
+            ),
+            BinaryOperator::Add
+            | BinaryOperator::Subtract
+            | BinaryOperator::Multiply
+            | BinaryOperator::Divide
+            | BinaryOperator::Modulo
+            | BinaryOperator::ShiftLeft
+            | BinaryOperator::ShiftRight
+            | BinaryOperator::BitwiseAnd
+            | BinaryOperator::BitwiseOr
+            | BinaryOperator::BitwiseXor => Err(crate::reject(
+                id,
+                expr_origin,
+                "arithmetic expression used as a Boolean clause",
+            )),
+            BinaryOperator::And | BinaryOperator::Or => unreachable!("handled above"),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn read_comparison_clause(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        operator: BinaryOperator,
+        left: ExpressionHandle,
+        right: ExpressionHandle,
+        expr_origin: SourceOrigin,
+        operands: &mut [Option<TypeReferenceHandle>; 2],
+    ) -> Checked<Proposition> {
+        let typed = self.typed;
+        let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
+        // Distribute any contract comparison over a `match` on either side so
+        // sum, record, and scalar matches work identically across typed scalar,
+        // case-tag, Boolean, and mathematical comparisons.
+        if left.is_valid()
+            && let ExpressionNode::Match(matched) = typed.expression_table.expression(left)
+        {
+            return self.contract_match(id, scope, left, matched, |program, arm| {
+                let mut arm_operands = [None, None];
+                let prop = program.read_comparison_clause(
+                    id,
+                    scope,
+                    operator,
+                    arm,
+                    right,
+                    expr_origin,
+                    &mut arm_operands,
+                )?;
+                if operands[0].is_none()
+                    && operands[1].is_none()
+                    && (arm_operands[0].is_some() || arm_operands[1].is_some())
+                {
+                    *operands = arm_operands;
+                }
+                Ok(prop)
+            });
+        }
+        if right.is_valid()
+            && let ExpressionNode::Match(matched) = typed.expression_table.expression(right)
+        {
+            return self.contract_match(id, scope, right, matched, |program, arm| {
+                let mut arm_operands = [None, None];
+                let prop = program.read_comparison_clause(
+                    id,
+                    scope,
+                    operator,
+                    left,
+                    arm,
+                    expr_origin,
+                    &mut arm_operands,
+                )?;
+                if operands[0].is_none()
+                    && operands[1].is_none()
+                    && (arm_operands[0].is_some() || arm_operands[1].is_some())
+                {
+                    *operands = arm_operands;
+                }
+                Ok(prop)
+            });
         }
         // `x in S::C` tests a projected place's case. `x == S::C`, `x != S::C`,
         // `S::C == x`, `S::C != x`, and constant case comparisons are allowed
         // only on payload-free sums (`require_intrinsic_tag_equality`), unless
         // a user `Equatable` comparison was selected.
         let case_test = if operator == BinaryOperator::CaseMembership {
-            self.named_case(binary.right)
-                .map(|case| (binary.left, case, false))
+            self.named_case(right).map(|case| (left, case, false))
         } else if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
-            self.named_case(binary.right)
-                .map(|case| (binary.left, case, operator == BinaryOperator::NotEqual))
+            self.named_case(right)
+                .map(|case| (left, case, operator == BinaryOperator::NotEqual))
                 .or_else(|| {
-                    self.named_case(binary.left)
-                        .map(|case| (binary.right, case, operator == BinaryOperator::NotEqual))
+                    self.named_case(left)
+                        .map(|case| (right, case, operator == BinaryOperator::NotEqual))
                 })
         } else {
             None
         };
         if let Some((subject, case, negate)) = case_test {
             let finish = |prop| if negate { negated(prop) } else { prop };
-            // Both sides name a payload-free sum case (`S::A == S::B`, `S::A != S::B`).
-            if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-                && let Some(other_case) = self.named_case(subject)
-            {
+            // Both sides name a sum case (`S::A == S::B`, `S::A != S::B`, or `S::A in S::B`).
+            if let Some(other_case) = self.named_case(subject) {
                 let parent = typed.symbols.get(case).parent;
                 if typed.symbols.get(other_case).parent != parent {
                     return Err(crate::reject(
@@ -826,8 +945,10 @@ impl Program<'_> {
                             "case test of something that is not a sum",
                         ));
                     };
-                    self.require_intrinsic_tag_equality(id, sum)?;
-                    *operands = [self.operator_operand_reference(sum_type); 2];
+                    if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
+                        self.require_intrinsic_tag_equality(id, sum)?;
+                        *operands = [self.operator_operand_reference(sum_type); 2];
+                    }
                     let same = self.case_position(id, sum, other_case)?
                         == self.case_position(id, sum, case)?;
                     return Ok(finish(if same {
@@ -938,11 +1059,14 @@ impl Program<'_> {
                 case,
             }));
         }
+        if operator == BinaryOperator::CaseMembership {
+            return unserved("case membership");
+        }
         // Read predicate operands as clauses so short-circuit guards and case
         // tests work identically. Fold static Booleans (like
         // `carrier::<u8>().integer && carrier::<u8>().signed`) directly to truth values.
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-            && (self.is_clause_predicate(binary.left) || self.is_clause_predicate(binary.right))
+            && (self.is_clause_predicate(left) || self.is_clause_predicate(right))
         {
             *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
             let owner = self.contract_operator_owner(id, scope)?;
@@ -961,94 +1085,45 @@ impl Program<'_> {
                     _ => program.clause(id, scope, side),
                 }
             };
-            let left = read_side(self, binary.left)?;
-            let right = read_side(self, binary.right)?;
+            let left = read_side(self, left)?;
+            let right = read_side(self, right)?;
             return compare_conditions(id, left, right, operator);
         }
-        let comparison = match operator {
-            BinaryOperator::And => {
-                // In `a && f(x)`, `f(x)` is evaluated only when `a` holds, so
-                // left conjuncts are added as premises before reading the right.
-                let mut conjuncts = Vec::new();
-                let mut left = self.clause(id, scope, binary.left)?;
-                match &mut left {
-                    Proposition::Conjunction(inner) => conjuncts.extend(std::mem::take(inner)),
-                    _ => conjuncts.push(left),
-                }
-                let saved = self.enclosing_requires.len();
-                self.enclosing_requires.extend(conjuncts.iter().cloned());
-                let right = self.clause(id, scope, binary.right);
-                self.enclosing_requires.truncate(saved);
-                let mut right = right?;
-                match &mut right {
-                    Proposition::Conjunction(inner) => conjuncts.extend(std::mem::take(inner)),
-                    _ => conjuncts.push(right),
-                }
-                // Canonical order is safe for data clauses too: `substitute_clause`
-                // still lets a case-test conjunct guard payload projections anywhere.
-                return canonical::conjunction(conjuncts, id);
-            }
-            BinaryOperator::Or => {
-                return self.disjunctive_clause(id, scope, &[binary.left, binary.right]);
-            }
-            BinaryOperator::Equal
-            | BinaryOperator::Less
-            | BinaryOperator::LessOrEqual
-            | BinaryOperator::Greater
-            | BinaryOperator::GreaterOrEqual
-            | BinaryOperator::NotEqual => operator,
-            BinaryOperator::Add
-            | BinaryOperator::Subtract
-            | BinaryOperator::Multiply
-            | BinaryOperator::Divide
-            | BinaryOperator::Modulo
-            | BinaryOperator::ShiftLeft
-            | BinaryOperator::ShiftRight
-            | BinaryOperator::BitwiseAnd
-            | BinaryOperator::BitwiseOr
-            | BinaryOperator::BitwiseXor => {
-                return Err(crate::reject(
-                    id,
-                    expr_origin,
-                    "arithmetic expression used as a Boolean clause",
-                ));
-            }
-            BinaryOperator::CaseMembership => return unserved("case membership"),
-        };
+        let comparison = operator;
         // Comparisons with `embed`, mathematical integer/rational operations,
         // or two anonymous exact rationals operate on unbounded mathematical values.
-        if self.mathematical(binary.left)
-            || self.mathematical(binary.right)
-            || (self.wholly_anonymous(binary.left) && self.wholly_anonymous(binary.right))
+        if self.mathematical(left)
+            || self.mathematical(right)
+            || (self.wholly_anonymous(left) && self.wholly_anonymous(right))
         {
             *operands = self.mathematical_operator_operands();
-            return self.mathematical_comparison(id, scope, comparison, binary.left, binary.right);
+            return self.mathematical_comparison(id, scope, comparison, left, right);
         }
         // For records with user-defined equality, `a != b` lowers to
         // `equals(@a, @b) == false` and `a == b` to `true`.
         if matches!(comparison, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && let Some(proposition) =
-                self.applied_boolean_comparison(id, scope, comparison, binary.left, binary.right)?
+                self.applied_boolean_comparison(id, scope, comparison, left, right)?
         {
             *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
             return Ok(proposition);
         }
         // An untyped literal adopts its partner's type; already-typed operands
         // keep theirs (numeric_values.md, "Already-typed operands retain their types").
-        let ((left, left_type), (right, right_type)) = if self.wholly_anonymous(binary.left) {
-            let right = self
-                .clause_term(id, scope, binary.right, ClauseUse::Scalar(None))?
+        let ((left_term, left_type), (right_term, right_type)) = if self.wholly_anonymous(left) {
+            let right_term = self
+                .clause_term(id, scope, right, ClauseUse::Scalar(None))?
                 .scalar(id)?;
             (
-                self.clause_term(id, scope, binary.left, ClauseUse::Scalar(right.1.scalar()))?
+                self.clause_term(id, scope, left, ClauseUse::Scalar(right_term.1.scalar()))?
                     .scalar(id)?,
-                right,
+                right_term,
             )
         } else {
-            let left = self.clause_term(id, scope, binary.left, ClauseUse::Scalar(None))?;
-            if let ClauseTerm::Place(subject, left_type) = left {
-                let right = self.clause_term(id, scope, binary.right, ClauseUse::Scalar(None))?;
-                let ClauseTerm::Place(other, right_type) = right else {
+            let left_term = self.clause_term(id, scope, left, ClauseUse::Scalar(None))?;
+            if let ClauseTerm::Place(subject, left_type) = left_term {
+                let right_term = self.clause_term(id, scope, right, ClauseUse::Scalar(None))?;
+                let ClauseTerm::Place(other, right_type) = right_term else {
                     return unserved("sum comparison needs two operands of the same type");
                 };
                 if !matches!(comparison, BinaryOperator::Equal | BinaryOperator::NotEqual)
@@ -1091,16 +1166,16 @@ impl Program<'_> {
                     }
                 });
             }
-            let left = left.scalar(id)?;
-            let expected = if self.wholly_anonymous(binary.right) {
-                left.1.scalar()
+            let left_term = left_term.scalar(id)?;
+            let expected = if self.wholly_anonymous(right) {
+                left_term.1.scalar()
             } else {
                 None
             };
-            let right = self
-                .clause_term(id, scope, binary.right, ClauseUse::Scalar(expected))?
+            let right_term = self
+                .clause_term(id, scope, right, ClauseUse::Scalar(expected))?
                 .scalar(id)?;
-            (left, right)
+            (left_term, right_term)
         };
         *operands = [left_type, right_type].map(|operand| self.operator_operand_reference(operand));
         // Policy-qualified comparisons follow executable operator rules; plain
@@ -1115,14 +1190,11 @@ impl Program<'_> {
                 comparison,
                 Some(left_type),
                 Some(right_type),
-                (
-                    self.wholly_anonymous(binary.left),
-                    self.wholly_anonymous(binary.right),
-                ),
+                (self.wholly_anonymous(left), self.wholly_anonymous(right)),
                 None,
                 (
-                    SourceOrigin::of(typed.expression_table.source_span(binary.left)),
-                    SourceOrigin::of(typed.expression_table.source_span(binary.right)),
+                    SourceOrigin::of(typed.expression_table.source_span(left)),
+                    SourceOrigin::of(typed.expression_table.source_span(right)),
                 ),
             )?;
         }
@@ -1138,7 +1210,12 @@ impl Program<'_> {
                     crate::publication::identity(id, "embed of a value that is not an integer")
                 })
             };
-            return mathematical_relation(comparison, embedded(left)?, embedded(right)?, id);
+            return mathematical_relation(
+                comparison,
+                embedded(left_term)?,
+                embedded(right_term)?,
+                id,
+            );
         }
         if left_type != right_type {
             return Err(crate::reject(
@@ -1152,23 +1229,23 @@ impl Program<'_> {
         }
         let ordered = matches!(left_type, ScalarType::Integer(_));
         match comparison {
-            BinaryOperator::Equal => canonical::equal(left, right, id),
+            BinaryOperator::Equal => canonical::equal(left_term, right_term, id),
             // Encode Boolean `a != b` as `!(a == b)` since Booleans have no `<` order.
             BinaryOperator::NotEqual if !ordered => Ok(Proposition::Implication {
-                premise: Box::new(canonical::equal(left, right, id)?),
+                premise: Box::new(canonical::equal(left_term, right_term, id)?),
                 conclusion: Box::new(Proposition::Falsehood),
             }),
             _ if !ordered => Err(crate::reject(id, expr_origin, "ordering of Booleans")),
-            BinaryOperator::Less => Ok(Proposition::LessThan(left, right)),
-            BinaryOperator::LessOrEqual => Ok(Proposition::LessOrEqual(left, right)),
-            BinaryOperator::Greater => Ok(Proposition::LessThan(right, left)),
-            BinaryOperator::GreaterOrEqual => Ok(Proposition::LessOrEqual(right, left)),
+            BinaryOperator::Less => Ok(Proposition::LessThan(left_term, right_term)),
+            BinaryOperator::LessOrEqual => Ok(Proposition::LessOrEqual(left_term, right_term)),
+            BinaryOperator::Greater => Ok(Proposition::LessThan(right_term, left_term)),
+            BinaryOperator::GreaterOrEqual => Ok(Proposition::LessOrEqual(right_term, left_term)),
             // Encode integer `a != b` as `a < b || b < a` (`predicate_denotation`)
             // so requirements and guards produce the same fact.
             BinaryOperator::NotEqual => canonical::disjunction(
                 vec![
-                    Proposition::LessThan(left.clone(), right.clone()),
-                    Proposition::LessThan(right, left),
+                    Proposition::LessThan(left_term.clone(), right_term.clone()),
+                    Proposition::LessThan(right_term, left_term),
                 ],
                 id,
             ),

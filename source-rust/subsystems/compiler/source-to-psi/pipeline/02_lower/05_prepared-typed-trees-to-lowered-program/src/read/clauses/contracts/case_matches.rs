@@ -1,15 +1,63 @@
 use super::*;
 use crate::source_state::expression::{
-    CompletedValueCapture, MatchFieldAction, MatchPattern, TableMatchExpression, TableSavedSubject,
-    ValueCaptureOwner,
+    CompletedValueCapture, MatchPattern, TableDestructurePattern, TableMatchArm,
+    TableMatchExpression, TableSavedSubject, ValueCaptureOwner,
 };
+
+pub(in crate::read) enum ClauseMatchBinding {
+    Structural {
+        root: PlaceId,
+        path: Vec<CanonicalStructuralPathSegment>,
+        value_type: ValueType,
+    },
+    Value(ExpressionHandle),
+}
 
 pub(in crate::read) struct ClauseMatchSubject {
     capture: arena::Handle<CompletedValueCapture>,
     owner: SymbolHandle,
-    root: PlaceId,
-    path: Vec<CanonicalStructuralPathSegment>,
-    value_type: ValueType,
+    binding: ClauseMatchBinding,
+}
+
+enum MatchSubjectKind {
+    Sum {
+        root: PlaceId,
+        path: Vec<CanonicalStructuralPathSegment>,
+        record: crate::read::authority::Opened,
+    },
+    Record {
+        record: crate::read::authority::Opened,
+    },
+    Value(ExpressionHandle),
+}
+
+fn negate_conjunction(parts: Vec<Proposition>, id: MachineId) -> Checked<Proposition> {
+    if parts.len() == 1 {
+        return Ok(negated(parts.into_iter().next().expect("checked len == 1")));
+    }
+    let mut flattened = Vec::new();
+    for part in parts {
+        let mut neg = negated(part);
+        if let Proposition::Disjunction(inner) = &mut neg {
+            flattened.extend(std::mem::take(inner));
+        } else {
+            flattened.push(neg);
+        }
+    }
+    canonical::disjunction(flattened, id)
+}
+
+fn nest_implications(premises: &[Proposition], mut conclusion: Proposition) -> Proposition {
+    for premise in premises.iter().rev() {
+        if *premise == Proposition::Truth {
+            continue;
+        }
+        conclusion = Proposition::Implication {
+            premise: Box::new(premise.clone()),
+            conclusion: Box::new(conclusion),
+        };
+    }
+    conclusion
 }
 
 impl Program<'_> {
@@ -32,135 +80,613 @@ impl Program<'_> {
                 "match payload outside its selected subject",
             ));
         };
-        Ok(Some((
-            subject.root,
-            subject.path.iter().copied().map(Into::into).collect(),
-            subject.value_type,
-        )))
+        match &subject.binding {
+            ClauseMatchBinding::Structural {
+                root,
+                path,
+                value_type,
+            } => Ok(Some((
+                *root,
+                path.iter().copied().map(Into::into).collect(),
+                *value_type,
+            ))),
+            ClauseMatchBinding::Value(_) => Ok(None),
+        }
     }
 
-    /// An exhaustive match of unguarded sum cases (with an optional trailing
-    /// wildcard arm covering remaining cases) is the conjunction of its case
-    /// implications. The captured paths still name the original value, so arm
-    /// fields retain their case, carrier, permissions and owner.
-    pub(super) fn contract_case_match(
+    pub(in crate::read) fn contract_match_value_subject(
+        &self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        saved: &TableSavedSubject,
+    ) -> Checked<Option<ExpressionHandle>> {
+        let subject = self
+            .clause_match_subjects
+            .iter()
+            .rev()
+            .find(|subject| subject.capture == saved.capture && subject.owner == scope.owner);
+        let Some(subject) =
+            subject.filter(|_| saved.component == language_core::PatternComponent::Fields)
+        else {
+            return Err(foreign_identity(
+                id,
+                "match payload outside its selected subject",
+            ));
+        };
+        match &subject.binding {
+            ClauseMatchBinding::Value(expression) => Ok(Some(*expression)),
+            ClauseMatchBinding::Structural { .. } => Ok(None),
+        }
+    }
+
+    fn with_enclosing_premises<T>(
+        &mut self,
+        premises: &[Proposition],
+        read: impl FnOnce(&mut Self) -> Checked<T>,
+    ) -> Checked<T> {
+        let saved = self.enclosing_requires.len();
+        self.enclosing_requires.extend(
+            premises
+                .iter()
+                .filter(|premise| **premise != Proposition::Truth)
+                .cloned(),
+        );
+        let result = read(self);
+        self.enclosing_requires.truncate(saved);
+        result
+    }
+
+    /// Lowers any exhaustive `match` expression in a contract (Boolean clause
+    /// or operand of a comparison) by distributing `arm_body` over its arms in
+    /// first-match order (`patterns.md`). Supports sum cases (including payload
+    /// equality tests and guards), record destructuring, scalar/Boolean value
+    /// patterns, subject bindings, subjectless matches, and tuple matches.
+    pub(super) fn contract_match(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
         expression: ExpressionHandle,
         matched: &TableMatchExpression,
+        mut arm_body: impl FnMut(&mut Self, ExpressionHandle) -> Checked<Proposition>,
     ) -> Checked<Proposition> {
-        let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let table = &self.typed.expression_table;
-        let &[subject_capture] = table.match_captures(*matched) else {
-            return Err(unserved("case contract requires a single match subject"));
-        };
-        if !table.contains_value_capture(subject_capture) {
-            return Err(foreign_identity(id, "match without its contract subject"));
+        let captures = table.match_captures(*matched);
+        let match_source = SourceOrigin::of(table.source_span(expression));
+        let arms = table.match_arms(matched.arms);
+        if arms.is_empty() {
+            return Err(crate::reject(id, match_source, "empty contract match"));
         }
-        let capture = table.value_capture(subject_capture);
-        if capture.owner != ValueCaptureOwner::Match || capture.definition != expression {
-            return Err(foreign_identity(id, "match without its contract subject"));
+
+        let mut seen = std::collections::HashSet::with_capacity(captures.len());
+        let mut subjects = Vec::with_capacity(captures.len());
+        let mut bindings = Vec::with_capacity(captures.len());
+        for &capture in captures {
+            if !seen.insert(capture) || !table.contains_value_capture(capture) {
+                return Err(foreign_identity(id, "match without its contract subject"));
+            }
+            let entry = table.value_capture(capture);
+            if entry.owner != ValueCaptureOwner::Match || entry.definition != expression {
+                return Err(foreign_identity(id, "match without its contract subject"));
+            }
+            let (kind, binding) = self.classify_contract_match_subject(id, scope, entry.subject)?;
+            subjects.push(kind);
+            bindings.push(ClauseMatchSubject {
+                capture,
+                owner: scope.owner,
+                binding,
+            });
         }
-        let Some((root, path, value_type)) = self.projected(id, scope, capture.subject)? else {
-            return Err(unserved("match on a value without a structural path"));
+
+        let saved_subjects = self.clause_match_subjects.len();
+        self.clause_match_subjects.extend(bindings);
+        let result = match subjects.as_slice() {
+            [MatchSubjectKind::Sum { root, path, record }] => self.contract_sum_match(
+                id,
+                scope,
+                match_source,
+                arms,
+                *root,
+                path,
+                *record,
+                &mut arm_body,
+            ),
+            _ => {
+                self.contract_ordered_match(id, scope, match_source, &subjects, arms, &mut arm_body)
+            }
         };
-        let record = self
-            .opened(id, Some(value_type), Access::Read)?
-            .ok_or_else(|| unserved("match on a non-structural value"))?;
+        self.clause_match_subjects.truncate(saved_subjects);
+        result
+    }
+
+    fn classify_contract_match_subject(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        subject: ExpressionHandle,
+    ) -> Checked<(MatchSubjectKind, ClauseMatchBinding)> {
+        if let Some((root, path, value_type)) = self.projected(id, scope, subject)?
+            && let Some(record) = self.opened(id, Some(value_type), Access::Read)?
+        {
+            let shape = &self.data_type(id, record.record())?.shape;
+            if matches!(shape, StorageShape::Sum(cases) if !cases.is_empty()) {
+                return Ok((
+                    MatchSubjectKind::Sum {
+                        root,
+                        path: path.clone(),
+                        record,
+                    },
+                    ClauseMatchBinding::Structural {
+                        root,
+                        path,
+                        value_type,
+                    },
+                ));
+            }
+            if matches!(shape, StorageShape::Record(_)) {
+                return Ok((
+                    MatchSubjectKind::Record { record },
+                    ClauseMatchBinding::Structural {
+                        root,
+                        path,
+                        value_type,
+                    },
+                ));
+            }
+        }
+        Ok((
+            MatchSubjectKind::Value(subject),
+            ClauseMatchBinding::Value(subject),
+        ))
+    }
+
+    /// Reads a sum-case destructuring pattern: validates its case and payload
+    /// roster, checks Stage 03's `tag && predicate` condition identity, and
+    /// returns the extra predicate (payload equality tests and pattern guard)
+    /// read under `premises` (which already include `membership`).
+    #[allow(clippy::too_many_arguments)]
+    fn read_sum_destructure_extra(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        record: crate::read::authority::Opened,
+        pattern: &TableDestructurePattern,
+        membership: &Proposition,
+        premises: &[Proposition],
+    ) -> Checked<Proposition> {
+        let table = &self.typed.expression_table;
+        let ExpressionNode::Binary(cond_bin) = table.expression(pattern.condition) else {
+            return Err(foreign_identity(
+                id,
+                "contract match whose arm condition differs from its case",
+            ));
+        };
+        if cond_bin.operator != BinaryOperator::And
+            || self.clause(id, scope, cond_bin.left)? != *membership
+        {
+            return Err(foreign_identity(
+                id,
+                "contract match whose arm condition differs from its case",
+            ));
+        }
+        let extra =
+            self.with_enclosing_premises(premises, |p| p.clause(id, scope, cond_bin.right))?;
+        if !self.has_pattern_predicate(pattern) && extra != Proposition::Truth {
+            return Err(foreign_identity(
+                id,
+                "contract match whose arm condition differs from its case",
+            ));
+        }
+        let _ = record;
+        Ok(extra)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn contract_sum_match(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        match_source: SourceOrigin,
+        arms: &[TableMatchArm],
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        record: crate::read::authority::Opened,
+        arm_body: &mut impl FnMut(&mut Self, ExpressionHandle) -> Checked<Proposition>,
+    ) -> Checked<Proposition> {
+        let table = &self.typed.expression_table;
         let case_count = self.data_type(id, record.record())?.cases().len();
         let mut covered = vec![false; case_count];
-        if covered.is_empty() {
-            return Err(unserved("contract match on a value without sum cases"));
-        }
+        let mut case_failures: Vec<Vec<Proposition>> = vec![Vec::new(); case_count];
         let mut clauses = Vec::new();
-        self.clause_match_subjects.push(ClauseMatchSubject {
-            capture: subject_capture,
-            owner: scope.owner,
-            root,
-            path: path.clone(),
-            value_type,
-        });
-        let result = (|| {
-            for arm in table.match_arms(matched.arms) {
-                if arm.guard.is_valid() {
-                    return Err(unserved("case contract with a guarded row"));
+
+        for arm in arms {
+            let arm_origin = SourceOrigin::of(arm.source_span);
+            let pattern = match table.match_patterns(arm.patterns) {
+                [] => MatchPattern::Wildcard,
+                [pattern] => *pattern,
+                _ => {
+                    return Err(foreign_identity(
+                        id,
+                        "match row has the wrong number of components",
+                    ));
                 }
-                match table.match_patterns(arm.patterns) {
-                    [MatchPattern::Wildcard] => {
-                        let conclusion = self.clause(id, scope, arm.value)?;
-                        let mut matched_any = false;
-                        for (case, slot) in covered.iter_mut().enumerate() {
-                            if std::mem::replace(slot, true) {
-                                continue;
-                            }
-                            matched_any = true;
-                            let membership = Proposition::StructuralCaseMembership {
-                                subject: StructuralCaseSubject::new(root, path.clone()),
-                                case: self.data_type(id, record.record())?.cases()[case].id,
-                            };
-                            clauses.push(Proposition::Implication {
-                                premise: Box::new(membership),
-                                conclusion: Box::new(conclusion.clone()),
-                            });
+            };
+            match pattern {
+                MatchPattern::Wildcard => {
+                    let mut matched_any = false;
+                    for case in 0..case_count {
+                        if covered[case] {
+                            continue;
                         }
-                        if !matched_any {
-                            return Err(unserved("contract match with overlapping cases"));
-                        }
-                    }
-                    [MatchPattern::Destructure(pattern)] => {
-                        if pattern.guard.is_valid() {
-                            return Err(unserved("case contract with a guarded row"));
-                        }
-                        if table
-                            .match_fields(pattern.fields)
-                            .iter()
-                            .any(|field| matches!(field.action, MatchFieldAction::Equal(_)))
-                        {
-                            return Err(unserved("contract match with a payload test"));
-                        }
-                        let case = self.case_pattern(
-                            id,
-                            record,
-                            pattern,
-                            SourceOrigin::of(arm.source_span),
-                        )?;
-                        if std::mem::replace(&mut covered[case], true) {
-                            return Err(unserved("contract match with overlapping cases"));
-                        }
+                        matched_any = true;
                         let membership = Proposition::StructuralCaseMembership {
-                            subject: StructuralCaseSubject::new(root, path.clone()),
+                            subject: StructuralCaseSubject::new(root, path.to_vec()),
                             case: self.data_type(id, record.record())?.cases()[case].id,
                         };
-                        let expected = canonical::conjunction(
-                            vec![membership.clone(), Proposition::Truth],
-                            id,
-                        )?;
-                        if self.clause(id, scope, pattern.condition)? != expected {
-                            return Err(foreign_identity(
-                                id,
-                                "contract match whose arm condition differs from its case",
-                            ));
+                        let mut premises = vec![membership];
+                        premises.extend(case_failures[case].iter().cloned());
+                        if arm.guard.is_valid() {
+                            let guard = self.with_enclosing_premises(&premises, |p| {
+                                p.clause(id, scope, arm.guard)
+                            })?;
+                            if guard != Proposition::Truth {
+                                premises.push(guard.clone());
+                                case_failures[case].push(negated(guard));
+                            } else {
+                                covered[case] = true;
+                            }
+                        } else {
+                            covered[case] = true;
                         }
-                        clauses.push(Proposition::Implication {
-                            premise: Box::new(membership),
-                            conclusion: Box::new(self.clause(id, scope, arm.value)?),
-                        });
+                        let conclusion =
+                            self.with_enclosing_premises(&premises, |p| arm_body(p, arm.value))?;
+                        clauses.push(nest_implications(&premises, conclusion));
                     }
-                    _ => {
-                        return Err(unserved(
-                            "contract match with a pattern other than a sum case",
+                    if !matched_any {
+                        let dead = [Proposition::Falsehood];
+                        if arm.guard.is_valid() {
+                            let _ = self.with_enclosing_premises(&dead, |p| {
+                                p.clause(id, scope, arm.guard)
+                            })?;
+                        }
+                        let _ = self.with_enclosing_premises(&dead, |p| arm_body(p, arm.value))?;
+                    }
+                }
+                MatchPattern::Destructure(pattern) => {
+                    let case = self.case_pattern(id, record, &pattern, arm_origin)?;
+                    let membership = Proposition::StructuralCaseMembership {
+                        subject: StructuralCaseSubject::new(root, path.to_vec()),
+                        case: self.data_type(id, record.record())?.cases()[case].id,
+                    };
+                    let mut premises = Vec::new();
+                    if covered[case] {
+                        premises.push(Proposition::Falsehood);
+                    }
+                    premises.push(membership.clone());
+                    premises.extend(case_failures[case].iter().cloned());
+                    let pattern_extra = self.read_sum_destructure_extra(
+                        id,
+                        scope,
+                        record,
+                        &pattern,
+                        &membership,
+                        &premises,
+                    )?;
+                    let mut extra_parts = Vec::new();
+                    if pattern_extra != Proposition::Truth {
+                        premises.push(pattern_extra.clone());
+                        extra_parts.push(pattern_extra);
+                    }
+                    if arm.guard.is_valid() {
+                        let guard = self.with_enclosing_premises(&premises, |p| {
+                            p.clause(id, scope, arm.guard)
+                        })?;
+                        if guard != Proposition::Truth {
+                            premises.push(guard.clone());
+                            extra_parts.push(guard);
+                        }
+                    }
+                    let conclusion =
+                        self.with_enclosing_premises(&premises, |p| arm_body(p, arm.value))?;
+                    if !covered[case] {
+                        clauses.push(nest_implications(&premises, conclusion));
+                        if extra_parts.is_empty() {
+                            covered[case] = true;
+                        } else {
+                            case_failures[case].push(negate_conjunction(extra_parts, id)?);
+                        }
+                    }
+                }
+                MatchPattern::Value(pattern_expr) => {
+                    let Some(case_sym) = self.named_case(pattern_expr) else {
+                        return Err(crate::reject(
+                            id,
+                            arm_origin,
+                            "match pattern does not name a case of its sum subject",
                         ));
+                    };
+                    let case = self.case_position(id, record, case_sym)?;
+                    if !self.source(id, record.record())?.cases[case].1.is_empty() {
+                        return Err(crate::reject(
+                            id,
+                            arm_origin,
+                            "case pattern requires its payload fields",
+                        ));
+                    }
+                    let membership = Proposition::StructuralCaseMembership {
+                        subject: StructuralCaseSubject::new(root, path.to_vec()),
+                        case: self.data_type(id, record.record())?.cases()[case].id,
+                    };
+                    let mut premises = Vec::new();
+                    if covered[case] {
+                        premises.push(Proposition::Falsehood);
+                    }
+                    premises.push(membership);
+                    premises.extend(case_failures[case].iter().cloned());
+                    let mut extra_parts = Vec::new();
+                    if arm.guard.is_valid() {
+                        let guard = self.with_enclosing_premises(&premises, |p| {
+                            p.clause(id, scope, arm.guard)
+                        })?;
+                        if guard != Proposition::Truth {
+                            premises.push(guard.clone());
+                            extra_parts.push(guard);
+                        }
+                    }
+                    let conclusion =
+                        self.with_enclosing_premises(&premises, |p| arm_body(p, arm.value))?;
+                    if !covered[case] {
+                        clauses.push(nest_implications(&premises, conclusion));
+                        if extra_parts.is_empty() {
+                            covered[case] = true;
+                        } else {
+                            case_failures[case].push(negate_conjunction(extra_parts, id)?);
+                        }
                     }
                 }
             }
-            if covered.contains(&false) {
-                return Err(unserved("contract match that omits a case"));
+        }
+        if covered.contains(&false) {
+            return Err(crate::reject(
+                id,
+                match_source,
+                "contract match must be exhaustive",
+            ));
+        }
+        canonical::conjunction(clauses, id)
+    }
+
+    fn contract_ordered_match(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        match_source: SourceOrigin,
+        subjects: &[MatchSubjectKind],
+        arms: &[TableMatchArm],
+        arm_body: &mut impl FnMut(&mut Self, ExpressionHandle) -> Checked<Proposition>,
+    ) -> Checked<Proposition> {
+        let table = &self.typed.expression_table;
+        let mut prior_failures: Vec<Proposition> = Vec::new();
+        let mut clauses: Vec<Proposition> = Vec::with_capacity(arms.len());
+        let mut exhaustive = false;
+        let mut unconditional_reached = false;
+        let mut covered_true = false;
+        let mut covered_false = false;
+
+        for arm in arms {
+            let arm_origin = SourceOrigin::of(arm.source_span);
+            let patterns = table.match_patterns(arm.patterns);
+            if !patterns.is_empty() && patterns.len() != subjects.len() {
+                return Err(foreign_identity(
+                    id,
+                    "match row has the wrong number of components",
+                ));
             }
-            canonical::conjunction(clauses, id)
-        })();
-        self.clause_match_subjects.pop();
-        result
+            let mut premises = Vec::new();
+            if unconditional_reached {
+                premises.push(Proposition::Falsehood);
+            }
+            premises.extend(prior_failures.iter().cloned());
+            let mut extra_parts = Vec::new();
+            let mut single_bool_tag = None;
+
+            for (subject, pattern) in subjects.iter().zip(patterns.iter()) {
+                let bool_tag = self.read_component_pattern(
+                    id,
+                    scope,
+                    subject,
+                    *pattern,
+                    arm_origin,
+                    &mut premises,
+                    &mut extra_parts,
+                )?;
+                if subjects.len() == 1 {
+                    single_bool_tag = bool_tag;
+                }
+            }
+            if arm.guard.is_valid() {
+                let guard =
+                    self.with_enclosing_premises(&premises, |p| p.clause(id, scope, arm.guard))?;
+                if guard != Proposition::Truth {
+                    premises.push(guard.clone());
+                    extra_parts.push(guard);
+                }
+            } else if let Some(expected) = single_bool_tag {
+                if expected {
+                    covered_true = true;
+                } else {
+                    covered_false = true;
+                }
+            }
+            if extra_parts.is_empty() || (covered_true && covered_false) {
+                exhaustive = true;
+            }
+            let conclusion = self.with_enclosing_premises(&premises, |p| arm_body(p, arm.value))?;
+            if !unconditional_reached {
+                clauses.push(nest_implications(&premises, conclusion));
+                if extra_parts.is_empty() {
+                    unconditional_reached = true;
+                } else {
+                    prior_failures.push(negate_conjunction(extra_parts, id)?);
+                }
+            }
+        }
+        if !exhaustive {
+            return Err(crate::reject(
+                id,
+                match_source,
+                "contract match must be exhaustive",
+            ));
+        }
+        canonical::conjunction(clauses, id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn read_component_pattern(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        subject: &MatchSubjectKind,
+        pattern: MatchPattern,
+        arm_origin: SourceOrigin,
+        premises: &mut Vec<Proposition>,
+        extra_parts: &mut Vec<Proposition>,
+    ) -> Checked<Option<bool>> {
+        let table = &self.typed.expression_table;
+        match (subject, pattern) {
+            (_, MatchPattern::Wildcard) => Ok(None),
+            (MatchSubjectKind::Sum { root, path, record }, MatchPattern::Destructure(pattern)) => {
+                let case = self.case_pattern(id, *record, &pattern, arm_origin)?;
+                let membership = Proposition::StructuralCaseMembership {
+                    subject: StructuralCaseSubject::new(*root, path.clone()),
+                    case: self.data_type(id, record.record())?.cases()[case].id,
+                };
+                premises.push(membership.clone());
+                extra_parts.push(membership.clone());
+                let extra = self.read_sum_destructure_extra(
+                    id,
+                    scope,
+                    *record,
+                    &pattern,
+                    &membership,
+                    premises,
+                )?;
+                if extra != Proposition::Truth {
+                    premises.push(extra.clone());
+                    extra_parts.push(extra);
+                }
+                Ok(None)
+            }
+            (MatchSubjectKind::Sum { root, path, record }, MatchPattern::Value(pattern_expr)) => {
+                let Some(case_sym) = self.named_case(pattern_expr) else {
+                    return Err(crate::reject(
+                        id,
+                        arm_origin,
+                        "match pattern does not name a case of its sum subject",
+                    ));
+                };
+                let case = self.case_position(id, *record, case_sym)?;
+                if !self.source(id, record.record())?.cases[case].1.is_empty() {
+                    return Err(crate::reject(
+                        id,
+                        arm_origin,
+                        "case pattern requires its payload fields",
+                    ));
+                }
+                let membership = Proposition::StructuralCaseMembership {
+                    subject: StructuralCaseSubject::new(*root, path.clone()),
+                    case: self.data_type(id, record.record())?.cases()[case].id,
+                };
+                premises.push(membership.clone());
+                extra_parts.push(membership);
+                Ok(None)
+            }
+            (MatchSubjectKind::Record { record }, MatchPattern::Destructure(pattern)) => {
+                self.check_record_pattern(id, *record, &pattern, arm_origin)?;
+                let extra = self.with_enclosing_premises(premises, |p| {
+                    p.clause(id, scope, pattern.condition)
+                })?;
+                if !self.has_pattern_predicate(&pattern) && extra != Proposition::Truth {
+                    return Err(foreign_identity(
+                        id,
+                        "contract record match whose arm condition is not true",
+                    ));
+                }
+                if extra != Proposition::Truth {
+                    premises.push(extra.clone());
+                    extra_parts.push(extra);
+                }
+                Ok(None)
+            }
+            (MatchSubjectKind::Record { .. }, MatchPattern::Value(_)) => Err(crate::reject(
+                id,
+                arm_origin,
+                "value pattern on a record subject",
+            )),
+            (MatchSubjectKind::Value(subject_expr), MatchPattern::Value(pattern_expr)) => {
+                if let ExpressionNode::Boolean(expected) = table.expression(pattern_expr) {
+                    let subject_clause = self.clause(id, scope, *subject_expr)?;
+                    let cond = if *expected {
+                        subject_clause
+                    } else {
+                        negated(subject_clause)
+                    };
+                    premises.push(cond.clone());
+                    extra_parts.push(cond);
+                    return Ok(Some(*expected));
+                }
+                let mut operands = [None, None];
+                let cond = self.read_comparison_clause(
+                    id,
+                    scope,
+                    BinaryOperator::Equal,
+                    *subject_expr,
+                    pattern_expr,
+                    SourceOrigin::of(table.source_span(pattern_expr)),
+                    &mut operands,
+                )?;
+                if cond != Proposition::Truth {
+                    premises.push(cond.clone());
+                    extra_parts.push(cond);
+                }
+                Ok(None)
+            }
+            (MatchSubjectKind::Value(_), MatchPattern::Destructure(pattern))
+                if self.names_domain(&pattern) =>
+            {
+                if !pattern.proof_selectors.is_empty() {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Transition("pattern with proof selectors"),
+                    ));
+                }
+                if !table.match_fields(pattern.fields).is_empty() {
+                    return Err(crate::reject(
+                        id,
+                        arm_origin,
+                        "destructuring pattern on a scalar subject",
+                    ));
+                }
+                if !pattern.condition.is_valid() {
+                    return Err(foreign_identity(
+                        id,
+                        "scalar domain pattern without a membership condition",
+                    ));
+                }
+                let cond = self.with_enclosing_premises(premises, |p| {
+                    p.clause(id, scope, pattern.condition)
+                })?;
+                if cond != Proposition::Truth {
+                    premises.push(cond.clone());
+                    extra_parts.push(cond);
+                }
+                Ok(None)
+            }
+            (MatchSubjectKind::Value(_), MatchPattern::Destructure(_)) => Err(crate::reject(
+                id,
+                arm_origin,
+                "destructuring pattern on a scalar subject",
+            )),
+        }
     }
 }
 
@@ -180,7 +706,7 @@ mod tests {
         StructuralTypeId,
     };
     use symbols::{SymbolKind, SymbolNameRef};
-    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported};
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Violation};
 
     fn sum_fixture() -> (
         TypedTrees,
@@ -321,9 +847,11 @@ mod tests {
         program.clause_match_subjects.push(ClauseMatchSubject {
             capture,
             owner,
-            root: PlaceId::new(1).unwrap(),
-            path: Vec::new(),
-            value_type: ValueType::record(StructuralTypeId::new(1).unwrap()),
+            binding: ClauseMatchBinding::Structural {
+                root: PlaceId::new(1).unwrap(),
+                path: Vec::new(),
+                value_type: ValueType::record(StructuralTypeId::new(1).unwrap()),
+            },
         });
         let wrong_component = program
             .contract_match_projection(
@@ -340,7 +868,7 @@ mod tests {
     }
 
     #[test]
-    fn contract_case_match_lowers_wildcard_arms_and_classifies_handoff_defects() {
+    fn contract_match_lowers_first_match_arms_and_classifies_handoff_defects() {
         let (mut typed, owner, data_sym, case_a, case_b, param, subject_expr) = sum_fixture();
         let capture_ok = typed.expression_table.insert_match_subject(subject_expr);
         let captures_ok = typed.expression_table.insert_match_captures([capture_ok]);
@@ -367,7 +895,8 @@ mod tests {
             .expression_table
             .insert(ExpressionNode::Match(match_ok));
 
-        // Negative twin: second wildcard arm after all cases covered -> Unsupported (overlapping).
+        // First-match semantics: trailing unreachable wildcard after an earlier
+        // wildcard is skipped rather than emitting a conflicting obligation.
         let capture_dup = typed.expression_table.insert_match_subject(subject_expr);
         let captures_dup = typed.expression_table.insert_match_captures([capture_dup]);
         let arms_dup = typed.expression_table.insert_match_arms([
@@ -401,7 +930,7 @@ mod tests {
             arms: arms_ok,
         };
 
-        // Pattern with pattern.guard set -> Unsupported; tampered pattern.condition -> ForeignIdentity.
+        // Missing case -> Violation (non-exhaustive).
         let mut case_b_members = arena::HandleSpan::empty();
         typed
             .expression_table
@@ -416,25 +945,54 @@ mod tests {
                 symbol: case_b,
                 ..TableNamePath::default()
             }));
-        let guarded_pat =
+        let saved_b =
+            typed
+                .expression_table
+                .insert(ExpressionNode::SavedSubject(TableSavedSubject {
+                    component: language_core::PatternComponent::Fields,
+                    capture: capture_ok,
+                    pattern_head: head_b,
+                }));
+        let tag_b = typed
+            .expression_table
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                left: saved_b,
+                operator: BinaryOperator::CaseMembership,
+                right: head_b,
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
+                negation: false,
+            }));
+        let cond_b = typed
+            .expression_table
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                left: tag_b,
+                operator: BinaryOperator::And,
+                right: true_expr,
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
+                negation: false,
+            }));
+        let partial_pat =
             typed
                 .expression_table
                 .insert_match_patterns([MatchPattern::Destructure(TableDestructurePattern {
                     head: head_b,
-                    guard: true_expr,
-                    condition: true_expr,
+                    guard: ExpressionHandle::invalid(),
+                    condition: cond_b,
                     ..Default::default()
                 })]);
-        let match_guarded = TableMatchExpression {
+        let match_partial = TableMatchExpression {
             subjects: captures_ok,
             arms: typed.expression_table.insert_match_arms([TableMatchArm {
-                patterns: guarded_pat,
+                patterns: partial_pat,
                 guard: ExpressionHandle::invalid(),
                 value: true_expr,
                 source_span: Default::default(),
             }]),
         };
 
+        // Tampered pattern.condition -> ForeignIdentity.
         let bad_cond =
             typed
                 .expression_table
@@ -489,33 +1047,49 @@ mod tests {
         };
 
         let prop = program
-            .contract_case_match(id, &scope, match_ok_expr, &match_ok)
+            .contract_match(id, &scope, match_ok_expr, &match_ok, |program, arm| {
+                program.clause(id, &scope, arm)
+            })
             .expect("wildcard arm lowers over all uncovered cases");
         assert!(matches!(&prop, Proposition::Conjunction(parts) if parts.len() == 2));
 
-        let overlap = program
-            .contract_case_match(id, &scope, match_dup_expr, &match_dup)
-            .unwrap_err();
-        assert_eq!(overlap.reason, Unsupported);
+        let dup_prop = program
+            .contract_match(id, &scope, match_dup_expr, &match_dup, |program, arm| {
+                program.clause(id, &scope, arm)
+            })
+            .expect("trailing unreachable wildcard arm is skipped in first-match order");
+        assert_eq!(dup_prop, prop);
 
         let stale = program
-            .contract_case_match(id, &scope, match_ok_expr, &match_stale)
+            .contract_match(id, &scope, match_ok_expr, &match_stale, |program, arm| {
+                program.clause(id, &scope, arm)
+            })
             .unwrap_err();
         assert_eq!(stale.reason, ForeignIdentity);
 
         // Passing `match_dup_expr` with `match_ok` whose capture points to `match_ok_expr`.
         let wrong_def = program
-            .contract_case_match(id, &scope, match_dup_expr, &match_ok)
+            .contract_match(id, &scope, match_dup_expr, &match_ok, |program, arm| {
+                program.clause(id, &scope, arm)
+            })
             .unwrap_err();
         assert_eq!(wrong_def.reason, ForeignIdentity);
 
-        let guarded = program
-            .contract_case_match(id, &scope, match_ok_expr, &match_guarded)
+        let partial = program
+            .contract_match(id, &scope, match_ok_expr, &match_partial, |program, arm| {
+                program.clause(id, &scope, arm)
+            })
             .unwrap_err();
-        assert_eq!(guarded.reason, Unsupported);
+        assert_eq!(partial.reason, Violation);
 
         let tampered = program
-            .contract_case_match(id, &scope, match_ok_expr, &match_tampered)
+            .contract_match(
+                id,
+                &scope,
+                match_ok_expr,
+                &match_tampered,
+                |program, arm| program.clause(id, &scope, arm),
+            )
             .unwrap_err();
         assert_eq!(tampered.reason, ForeignIdentity);
     }

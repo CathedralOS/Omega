@@ -105,7 +105,7 @@ impl Program<'_> {
 
     /// Field tests and the optional guard can reject an otherwise matching
     /// shape. Resolution already assembled their ordered Boolean condition.
-    pub(super) fn has_pattern_predicate(&self, pattern: &TableDestructurePattern) -> bool {
+    pub(in crate::read) fn has_pattern_predicate(&self, pattern: &TableDestructurePattern) -> bool {
         self.names_domain(pattern)
             || pattern.guard.is_valid()
             || self
