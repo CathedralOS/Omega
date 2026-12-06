@@ -302,6 +302,78 @@ fn address_order_substitution_restates_the_bound_on_its_numeric_embedding() {
 }
 
 #[test]
+fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only_premise() {
+    let small = u8_ty();
+    let context = ctx_int(&[1, 2], small);
+    let x = || Box::new(val(2, small));
+    let two = || Box::new(u(small, 2));
+    for expression in [
+        ScalarTerm::IntegerWiden {
+            source_type: small,
+            target_type: u16_ty(),
+            operand: x(),
+        },
+        ScalarTerm::IntegerExactCast {
+            source_type: small,
+            target_type: i16_ty(),
+            operand: x(),
+        },
+        ScalarTerm::ExactIntegerDivide {
+            scalar_type: small,
+            left: x(),
+            right: two(),
+        },
+        ScalarTerm::ExactIntegerRemainder {
+            scalar_type: small,
+            left: x(),
+            right: two(),
+        },
+        ScalarTerm::ExactIntegerShiftLeft {
+            value_type: small,
+            count_type: small,
+            value: x(),
+            count: two(),
+        },
+    ] {
+        let carrier = expression.scalar_type().as_integer().unwrap();
+        let goal = le(u(carrier, 0), expression.clone());
+        let Proposition::IntegerMathLessOrEqual(_, right) =
+            &crate::lift_exact_integer_order(&goal).unwrap()
+        else {
+            unreachable!()
+        };
+        let order = mle(mvar(1, small), right.clone());
+        let equality = meq(mvar(1, small), mlit_u(0));
+        let assumptions = [order.clone(), equality.clone()];
+        let proof = node(
+            goal.clone(),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(assume(0, order)),
+                equality: Box::new(assume(1, equality)),
+                endpoint: 0,
+            },
+        );
+        let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
+        let Term::Apply { function, argument } = checked.arena.get(checked.certificate.term) else {
+            panic!("expected the exact-source projection");
+        };
+        assert!(matches!(checked.arena.get(argument), Term::IdElim { .. }));
+        let Term::Constant { declaration, .. } = checked.arena.get(function) else {
+            panic!("the projection takes only the proved mathematical order");
+        };
+        assert!(checked.certificate.signature[declaration as usize].is_assumption());
+        let wrong = le(u(carrier, 1), expression);
+        expect_err(
+            &context,
+            &wrong,
+            &assumptions,
+            &[],
+            &node(wrong.clone(), proof.rule),
+        );
+    }
+}
+
+#[test]
 fn product_substitution_changes_only_the_factor_with_evidence() {
     let ty = u64_ty();
     let ctx = ctx_int(&[1, 2, 3], ty);

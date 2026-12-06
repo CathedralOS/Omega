@@ -1280,7 +1280,7 @@ impl<'a> Elaboration<'a> {
                 endpoint,
             } => {
                 let (re, ee) = (ops.take(relation), ops.take(equality));
-                integer_order_rules::endpoint_substitution(
+                let substitution = integer_order_rules::endpoint_substitution(
                     &relation.conclusion,
                     &equality.conclusion,
                     *endpoint,
@@ -1292,15 +1292,41 @@ impl<'a> Elaboration<'a> {
                     self.denotation.denote(&equality.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,
                 );
-                let evidence = self
+                self.rules
+                    .insert(AcceptedProofRule::IntegerOrderSubstitution);
+                if let Some(evidence) = self
                     .denotation
                     .order_substitution_evidence(rt, re, et, ee, *endpoint, gt)?
+                {
+                    return Ok(evidence);
+                }
+                // Only the existing whole-endpoint rule could restate its mathematical
+                // result across an exact source operation. Check the substitution first.
+                if !matches!(substitution, integer_order_rules::Substitution::Endpoint)
+                    || crate::proof::mathematical_order(&relation.conclusion).is_none()
+                {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "integer order substitution",
+                    ));
+                }
+                let lifted = crate::proof::lift_exact_integer_order(&proof.conclusion).ok_or(
+                    BoundedDenotationError::Unsupported("integer order substitution"),
+                )?;
+                let mathematical = self.denotation.denote(&lifted)?;
+                let evidence = self
+                    .denotation
+                    .order_substitution_evidence(rt, re, et, ee, *endpoint, mathematical)?
                     .ok_or(BoundedDenotationError::Unsupported(
                         "integer order substitution",
                     ))?;
-                self.rules
-                    .insert(AcceptedProofRule::IntegerOrderSubstitution);
-                Ok(evidence)
+                // RETIRE-PROVISIONAL-ARITHMETIC-RULES: the remaining assumption only
+                // projects this proved order onto the source carrier's exact expressions.
+                self.rule_instance(
+                    AcceptedProofRule::IntegerOrderSubstitution,
+                    vec![lifted],
+                    vec![evidence],
+                    &proof.conclusion,
+                )
             }
             ProofRule::IntegerAffineBound {
                 root_bound,

@@ -146,6 +146,12 @@ pub(super) fn check_integer_order_substitution(
         *endpoint,
         &proof.conclusion,
     )
+    .map(|_| ())
+}
+
+pub(crate) enum Substitution {
+    Endpoint,
+    ProductFactor,
 }
 
 pub(crate) fn endpoint_substitution(
@@ -153,14 +159,14 @@ pub(crate) fn endpoint_substitution(
     equality: &Proposition,
     endpoint: usize,
     conclusion: &Proposition,
-) -> Result<(), ProofError> {
+) -> Result<Substitution, ProofError> {
     fn check_endpoints<T: PartialEq>(
         relation: (bool, &T, &T),
         equality: (&T, &T),
         endpoint: usize,
         conclusion: (bool, &T, &T),
         substitutes: impl Fn(&T, &T, &T, &T) -> bool,
-    ) -> Result<(), ProofError> {
+    ) -> Result<Substitution, ProofError> {
         let (relation_strict, relation_left, relation_right) = relation;
         let (conclusion_strict, conclusion_left, conclusion_right) = conclusion;
         if relation_strict != conclusion_strict {
@@ -184,11 +190,11 @@ pub(crate) fn endpoint_substitution(
         if (old_endpoint == equality.0 && new_endpoint == equality.1)
             || (old_endpoint == equality.1 && new_endpoint == equality.0)
         {
-            return Ok(());
+            return Ok(Substitution::Endpoint);
         }
         (substitutes(old_endpoint, new_endpoint, equality.0, equality.1)
             || substitutes(old_endpoint, new_endpoint, equality.1, equality.0))
-        .then_some(())
+        .then_some(Substitution::ProductFactor)
         .ok_or(ProofError::IntegerOrderSubstitutionMismatch)
     }
 
