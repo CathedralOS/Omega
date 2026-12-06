@@ -580,21 +580,8 @@ machine build_entry() -> i64 { masked_join(-5i64, true) }
             ),
         ),
     ] {
-        let explicit = positive_sample
-            .replace(
-                "machine step(m: u64) -> u64 {",
-                "machine step(m: u64) -> u64 requires m >= 40u64 && m <= 63u64 {",
-            )
-            .replace(
-                "machine step(m: u64, flag: bool) -> u64 {",
-                "machine step(m: u64, flag: bool) -> u64 requires m >= 40u64 && m <= 63u64 {",
-            )
-            .replace(
-                "machine pass(m: u64) -> u64 { m }",
-                "machine pass(m: u64) -> u64 requires m >= 40u64 && m <= 63u64 ensures result == m { m }",
-            );
         let positive = judge_build(&format!(
-            "{explicit}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
+            "{positive_sample}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
         ))
         .unwrap();
         assert!(

@@ -612,6 +612,53 @@ fn proposition_mentions_any_read(proposition: &Proposition, reads: &[ScalarTerm]
     mentioned
 }
 
+fn flatten_conjunction<'a>(proposition: &'a Proposition, out: &mut Vec<&'a Proposition>) {
+    match proposition {
+        Proposition::Conjunction(parts) => {
+            for part in parts {
+                flatten_conjunction(part, out);
+            }
+        }
+        other => out.push(other),
+    }
+}
+
+fn populate_boolean_literal(
+    proposition: &Proposition,
+    scalar_values: &mut ValueRows<Option<(ScalarType, IntegerValue)>>,
+) {
+    let mut record = |subject: &ScalarTerm, holds: bool| {
+        if let ScalarTerm::Value { id, .. } = subject
+            && let Some(slot) = scalar_values.get_mut(*id)
+            && slot.is_none()
+        {
+            *slot = Some((
+                ScalarType::Boolean,
+                IntegerValue::Unsigned(u128::from(holds)),
+            ));
+        }
+    };
+    if let Some((left, right)) = proposition.as_equal() {
+        for (subject, literal) in [(left, right), (right, left)] {
+            if let ScalarTerm::Boolean(holds) = literal {
+                record(subject, *holds);
+            }
+        }
+    } else if let Proposition::Implication {
+        premise,
+        conclusion,
+    } = proposition
+        && **conclusion == Proposition::Falsehood
+        && let Some((left, right)) = premise.as_equal()
+    {
+        for (subject, literal) in [(left, right), (right, left)] {
+            if let ScalarTerm::Boolean(holds) = literal {
+                record(subject, !*holds);
+            }
+        }
+    }
+}
+
 impl Prover<'_> {
     /// When `goal` is an order goal that does not follow from the premises in
     /// scope, returns a validated integer assignment satisfying the premises
@@ -624,6 +671,29 @@ impl Prover<'_> {
                 .iter()
                 .find_map(|part| self.order_counterexample(part));
         }
+        if let Some(cx) = self.order_counterexample_with_extra(goal, &[]) {
+            return Some(cx);
+        }
+        // A match or branch join records its arms as a disjunction premise.
+        // Try each arm as temporary extra constraints, then re-validate the
+        // resulting assignment against every original assumption and axiom.
+        for fact in self.facts.iter().take(64) {
+            if let Proposition::Disjunction(arms) = fact.proposition() {
+                for arm in arms.iter().take(8) {
+                    if let Some(cx) = self.order_counterexample_with_extra(goal, &[arm]) {
+                        return Some(cx);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn order_counterexample_with_extra(
+        &self,
+        goal: &Proposition,
+        extra_facts: &[&Proposition],
+    ) -> Option<OrderCounterexample> {
         let goal_atom = parse_atom(goal, true)?;
         let mut graph = Graph::new(self.definitions.like(None));
         // Register the goal's own subjects first so they have deterministic
@@ -639,6 +709,15 @@ impl Prover<'_> {
             if let Some(atom) = parse_atom(fact.proposition(), false) {
                 graph.add_atom(&atom)?;
                 order_fact_positions.push(index);
+            }
+        }
+        let mut flattened_extra = Vec::new();
+        for extra in extra_facts {
+            flatten_conjunction(extra, &mut flattened_extra);
+        }
+        for prop in &flattened_extra {
+            if let Some(atom) = parse_atom(prop, false) {
+                graph.add_atom(&atom)?;
             }
         }
         let dist = graph.violate(&goal_atom)?;
@@ -667,22 +746,13 @@ impl Prover<'_> {
                 }
             }
         }
-        // Populate any literal Boolean equalities already in scope (for taken guards).
+        // Populate any literal Boolean equalities already in scope (for taken guards
+        // and selected disjunction arms).
         for fact in &self.facts {
-            if let Some((left, right)) = fact.proposition().as_equal() {
-                for (subject, literal) in [(left, right), (right, left)] {
-                    if let (ScalarTerm::Value { id, .. }, ScalarTerm::Boolean(holds)) =
-                        (subject, literal)
-                        && let Some(slot) = scalar_values.get_mut(*id)
-                        && slot.is_none()
-                    {
-                        *slot = Some((
-                            ScalarType::Boolean,
-                            IntegerValue::Unsigned(u128::from(*holds)),
-                        ));
-                    }
-                }
-            }
+            populate_boolean_literal(fact.proposition(), &mut scalar_values);
+        }
+        for prop in &flattened_extra {
+            populate_boolean_literal(prop, &mut scalar_values);
         }
         for &index in &self.equations {
             let Some((ScalarTerm::Value { id, scalar_type }, term)) =
