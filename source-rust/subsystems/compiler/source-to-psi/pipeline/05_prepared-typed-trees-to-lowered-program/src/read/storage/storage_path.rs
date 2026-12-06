@@ -1,14 +1,11 @@
 //! Storage ancestry is independent of the operation asking about it. Walk
 //! projection bases without evaluating selectors; callers authorize each step
 //! and decide whether a saved match subject must be resolved or may stay opaque.
-use crate::read::refuse_at;
-
 use std::borrow::Borrow;
 
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::Checked;
 
-use crate::Unserved;
 use crate::body::{Expression, ExpressionKind};
 
 type Capture = arena::Handle<crate::source_state::expression::CompletedValueCapture>;
@@ -102,7 +99,7 @@ impl<'a, C: Borrow<Expression>> Captures<'a, C> {
     }
 
     pub(in crate::read) fn resolve(&mut self, capture: Capture) -> Checked<Option<&'a Expression>> {
-        let invalid = |reason| refuse_at(self.machine, Unserved::Call(reason));
+        let invalid = |reason| crate::publication::identity(self.machine, reason);
         if self.followed == self.subjects.len() {
             return Err(invalid("cyclic saved subject capture"));
         }
@@ -237,19 +234,23 @@ mod tests {
         let (capture, other) = capture_pair();
         let saved = || expression(ExpressionKind::SavedSubject(capture));
         let missing = [(other, expression(ExpressionKind::Slot(0)))];
-        assert!(
-            root_slot(machine, &saved(), &missing)
-                .unwrap_err()
-                .detail
-                .contains("outside its match capture")
+        let missing_err = root_slot(machine, &saved(), &missing).unwrap_err();
+        assert_eq!(
+            missing_err.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
         );
+        assert!(missing_err.detail.contains("outside its match capture"));
         let duplicate = [
             (capture, expression(ExpressionKind::Slot(0))),
             (capture, expression(ExpressionKind::Slot(1))),
         ];
+        let duplicate_err = root_slot(machine, &saved(), &duplicate).unwrap_err();
+        assert_eq!(
+            duplicate_err.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
         assert!(
-            root_slot(machine, &saved(), &duplicate)
-                .unwrap_err()
+            duplicate_err
                 .detail
                 .contains("ambiguous saved subject capture")
         );
@@ -260,11 +261,11 @@ mod tests {
                 field: 0,
             }),
         )];
-        assert!(
-            root_slot(machine, &saved(), &cyclic)
-                .unwrap_err()
-                .detail
-                .contains("cyclic saved subject capture")
+        let cyclic_err = root_slot(machine, &saved(), &cyclic).unwrap_err();
+        assert_eq!(
+            cyclic_err.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
         );
+        assert!(cyclic_err.detail.contains("cyclic saved subject capture"));
     }
 }
