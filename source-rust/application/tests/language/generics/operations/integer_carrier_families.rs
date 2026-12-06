@@ -514,8 +514,9 @@ data Box<T> { value: u<flag::<T>()>; }
 machine main() { let _: Box<bool> = Box::<bool> { value: 1u1 }; }",
     ] {
         let (out, report) = program::invoke(case, &["--check"]);
-        assert!(
-            !out.status.success(),
+        assert_eq!(
+            out.status.code(),
+            Some(1),
             "expected noninteger refusal: {case}\n{report}"
         );
         assert!(
@@ -579,8 +580,9 @@ data Box<T> { value: u<bits::<T>()>; }
 machine main() { let _: Box<bool> = Box::<bool> { value: 5u12 }; }",
     ] {
         let (out, report) = program::invoke(case, &["--check"]);
-        assert!(
-            !out.status.success(),
+        assert_eq!(
+            out.status.code(),
+            Some(1),
             "expected mismatched carrier refusal: {case}\n{report}"
         );
         assert!(
