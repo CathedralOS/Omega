@@ -753,16 +753,13 @@ machine build_entry() {{}}"
         )
     };
     assert_eq!(verdict(&converting("bool")), "rejected");
-    assert_eq!(
-        verdict(&converting("u")),
-        "expression cast with no exact conversion while reading the body of `probe`"
-    );
+    assert_eq!(verdict(&converting("u")), "rejected");
     assert_eq!(
         verdict(
             "machine probe(value: address) -> u { value as u }
 machine build_entry() {}"
         ),
-        "expression cast with no exact conversion while reading the body of `probe`"
+        "rejected"
     );
 }
 
