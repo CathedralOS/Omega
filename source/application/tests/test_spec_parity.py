@@ -35,6 +35,54 @@ class RejectionReasonTests(unittest.TestCase):
                 self.assertEqual(row["rust"]["first_diagnostic"], rust.decode())
                 self.assertEqual(row["omega"]["first_diagnostic"], omega.decode())
 
+    def test_native_pin_requires_a_compiler_verdict(self):
+        project = spec_parity.load_sample_project(
+            spec_parity.REPO / "samples/spec/build/progress_provider", spec_parity.REPO
+        )
+        pin, = project.native_rejection
+        verdict = f"error: {pin}"
+        for code, diagnostic, expected in [
+            (1, verdict, "native-rejected"),
+            (3, verdict, "fail"),
+            (1, f"{verdict}\nerror: internal compiler error: checker failed", "fail"),
+            (1, f"error: compiler defect: {pin}", "fail"),
+            (1, f"error: unrelated\n    at {pin}.omg:1:1", "fail"),
+            (1, f"error: {pin} for symbol `compiler defect:`", "native-rejected"),
+        ]:
+            outputs = [(0, b"", b"", False), (code, b"", diagnostic.encode(), False)]
+            with self.subTest(code=code, diagnostic=diagnostic), patch.object(
+                spec_parity, "run_cmd", side_effect=outputs
+            ):
+                row = spec_parity.evaluate_sample(
+                    project, Path("rust"), None, "linux_x86_64", "full", False, 60, rust_only=True
+                )
+                self.assertEqual(row["rust"]["status"], expected)
+
+    def test_native_compilers_are_judged_on_their_own_diagnostics(self):
+        project = spec_parity.load_sample_project(
+            spec_parity.REPO / "samples/spec/build/progress_provider", spec_parity.REPO
+        )
+        pin, = project.native_rejection
+        project = replace(project, rel_path=f"samples/{pin}: directory/provider")
+        product = f"{project.rel_path}/{project.product_entry_name}"
+        checked = (0, b"", b"", False)
+        for rust_message, omega_message, rust_status, omega_status in [
+            (pin, "different error", "native-rejected", "native_reject_semantic"),
+            ("different error", pin, "fail", "native_reject_exact"),
+            (pin, f"internal compiler error: {pin}", "native-rejected", "unjudged_refusal"),
+        ]:
+            rust = f"error: {rust_message}".encode()
+            omega = f"error: build {product} (err=11, stage=emit, pos=8): {omega_message}".encode()
+            with self.subTest(rust=rust_message, omega=omega_message), patch.object(
+                spec_parity, "run_cmd",
+                side_effect=[checked, checked, (1, b"", rust, False), (1, b"", omega, False)],
+            ):
+                row = spec_parity.evaluate_sample(
+                    project, Path("rust"), Path("omega"), "linux_x86_64", "full", False, 60
+                )
+                self.assertEqual(row["rust"]["status"], rust_status)
+                self.assertEqual(row["omega"]["status"], omega_status)
+
     def test_echoed_path_cannot_supply_a_stage_record(self):
         path = "samples/a.omg (err=99, stage=load, pos=1): old/main.omg"
         for suffix, expected in [
