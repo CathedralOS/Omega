@@ -166,6 +166,7 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         50  -> "conflicting domain qualifications",
         51  -> "domain qualification mismatch",
         52  -> "domain cleanup obligation failed",
+        235 -> "termination measure not proved within its declared upper bound",
         53  -> "termination measure not proved non-negative",
         54  -> "termination measure does not strictly decrease",
         55  -> "terminating machine calls non-terminating callee",

@@ -44,7 +44,7 @@ public const DECL_SATISFIES: u8 = 7;        // `ImplName[<...>] satisfies Trait<
 public const DECL_DOMAIN: u8 = 8;           // `domain Carrier::Name [requires ...] [dropped by ...];`
 public const DECL_MATH_DEF: u8 = 9;         // Top-level `let f(x: A): R = expr;` or `boundary let`
 public const DECL_CALLABLE_ALIAS: u8 = 10;  // `data H = machine(...) requires ... ensures ...;`
-public const DECL_LEX_MEASURE: u8 = 11;     // `measure Owner::Name lexicographic { field, ... }`
+public const DECL_MEASURE: u8 = 11;     // Package-private scalar or lexicographic measure.
 
 // Proof-specific decl flags (stored in ProgramArena.decl_proof_flags[]):
 public const FLAG_IS_THEOREM: u8 = 16;      // Fact-only proof machine (0 emitted bytes)
@@ -135,6 +135,7 @@ public const CHK_DOMAIN_CONFLICT: u8 = 50;
 public const CHK_DOMAIN_MISMATCH: u8 = 51;
 public const CHK_DOMAIN_CLEANUP_FAIL: u8 = 52;
 public const CHK_TERM_NONNEGATIVE: u8 = 53;
+public const CHK_TERM_UPPER_BOUND: u8 = 235;
 public const CHK_TERM_NO_DECREASE: u8 = 54;
 public const CHK_TERM_CALLS_NONTERM: u8 = 55;
 public const CHK_TERM_MISSING_MEASURE: u8 = 56;
@@ -295,6 +296,7 @@ public const TERM_OPT_OUT: u8 = 16;    // Explicit `terminates?` (opts out of te
 
 public const RANK_VIEW_NAMED: u8 = 4; // Deferred lookup of a source-declared view.
 public const RANK_VIEW_RECORD_FIELDS: u8 = 5; // Ordered scalar projections of one record.
+public const RANK_VIEW_SCALAR: u8 = 6; // Evaluate the declared measure on the subject.
 public const RANK_VIEW_DESC: u8 = 0;         // Canonical descending (default)
 public const RANK_VIEW_INC_TO: u8 = 1;       // IncreasingTo(limit)
 public const RANK_VIEW_BOUNDED_DIST: u8 = 2; // BoundedDistance (cursor, limit)
@@ -306,13 +308,15 @@ public const EDGE_PRESERVE: u8 = 2; // Proved b <=_{lex} a (at least one site no
 public const EDGE_FAILED: u8 = 3;
 
 public data RankCompSpan [copy] {
-    projection_owner: u16; // Exact data declaration for a named record component.
+    projection_decl: u16; // Selected scalar measure or nominal owner of a record field.
     start: u64;       // Byte offset of component expr in src
     len: u64;         // Byte length of component expr
     aux_start: u64;   // `limit` expr for IncreasingTo / BoundedDistance (0 if none)
     aux_len: u64;
     floor_start: u64; // Optional `in lower..=upper` lower-bound expr (0 => default 0)
     floor_len: u64;
+    upper_start: u64;
+    upper_len: u64;
 }
 
 public data TermTable {
@@ -327,7 +331,7 @@ public data TermTable {
     in_cycle: [u8; 512];           // 1 if scc_size > 1 or self-edge d -> d
 
     rank_comps: [RankCompSpan; 1024];
-    has_record_measures: bool;
+    has_named_rank: bool;
     rank_comp_count: u16;
 
     // Static call graph (CSR adjacency via head/next for O(V+E) Tarjan & Kahn):
@@ -967,6 +971,7 @@ public data Decl [copy] {
     mono_id: u64;           // 1-based MonoId in MonoTable (0 for non-mono).
     // Disjoint M7 field reuse (avoids growing Decl):
     // - DECL_TRAIT/BOUNDARY: first_member/member_count = trait_ops slice; first_req/req_count = trait_parents slice.
+    // - DECL_MEASURE: alias_type_start/len names the owner; scalar measures have a parameter and return type.
     // - DECL_SATISFIES: first_member/member_count = sat_rows slice; const_val = target trait DeclId; alias_type_start/len = trait args.
     // - DECL_MACHINE: const_val = exact-edge req DeclId or default-op sat_did; alias_type_start/len = exact-edge span.
     byte_size: u64;         // Packed/aligned record/sum size in bytes (for DECL_DATA).
@@ -1280,7 +1285,7 @@ machine decl_is_dup(src: @[u8], prog: @ProgramArena, d: Decl, cur: u64) -> bool 
             && spans_equal_arena(src, ex.name_start, ex.name_len, d.name_start, d.name_len);
         transition {
             base_eq && d.kind == DECL_DOMAIN -> same_dom_carrier(src, prog, ex.const_val, d.const_val),
-            base_eq && d.kind == DECL_LEX_MEASURE -> spans_equal_arena(src, ex.ret_type_start, ex.ret_type_len, d.ret_type_start, d.ret_type_len),
+            base_eq && d.kind == DECL_MEASURE -> spans_equal_arena(src, ex.alias_type_start, ex.alias_type_len, d.alias_type_start, d.alias_type_len),
             _ -> base_eq
         }
     }
@@ -1542,7 +1547,7 @@ public machine reset_term(term: @mutable TermTable, prev_decls: u64) terminates?
     let prev_edges: u64 = term.edge_count as u64;
     let prev_sccs: u64 = term.scc_count as u64;
     term.dirty = 0;
-    term.has_record_measures = false;
+    term.has_named_rank = false;
     term.rank_comp_count = 0;
     term.edge_count = 0;
     term.scc_count = 0;
