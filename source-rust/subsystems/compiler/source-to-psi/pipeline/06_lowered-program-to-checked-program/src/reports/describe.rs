@@ -330,7 +330,7 @@ pub(crate) fn unproved(
             }
         }
         ObligationKind::WellFoundedness { .. } => format!(
-            "cannot prove the `terminates by` measure is bounded below in {}",
+            "cannot prove termination on every cycle in {} using its `terminates by` measure",
             owner(names, site)
         ),
         ObligationKind::Claim { .. }

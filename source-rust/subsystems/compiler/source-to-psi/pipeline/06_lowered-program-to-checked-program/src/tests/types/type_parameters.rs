@@ -973,12 +973,10 @@ machine entry() -> u64 { first::<u32>(3u64) }
     let refused = crate::judge_compilation(prepare(&stalled));
     assert!(
         refused.iter().any(|verdict| match verdict {
-            Err(crate::CompilationRefusal::Elaboration(refusal)) => refusal
-                .detail
-                .contains("removing strict rank edges leaves a control cycle"),
-            Ok(RouteVerdict::Rejected { unproved, .. }) => unproved
-                .iter()
-                .any(|failure| matches!(failure.kind, ObligationKind::RankComparison { .. })),
+            Ok(RouteVerdict::Rejected { unproved, .. }) => unproved.iter().any(|failure| matches!(
+                failure.kind,
+                ObligationKind::WellFoundedness { .. } | ObligationKind::RankComparison { .. }
+            )),
             _ => false,
         }),
         "the actual non-descending cycle must reject: {refused:?}"

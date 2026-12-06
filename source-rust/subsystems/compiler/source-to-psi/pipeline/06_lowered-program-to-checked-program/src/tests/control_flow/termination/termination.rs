@@ -267,19 +267,25 @@ fn assert_no_descent(unproved: &[UnprovedObligation]) {
 
 fn assert_unchanged_measure_refuses(text: &str) {
     let typed = crate::tests::rankings::typed_with_ranking_catalog(text);
-    match crate::tests::entryless::judged_typed_result(&typed, false) {
-        Ok(RouteVerdict::Rejected { unproved, .. }) => assert_no_descent(&unproved),
-        Err(crate::CompilationRefusal::Elaboration(refusal)) => {
-            assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
-            // The refusal names the recursive machine after its reason.
-            let reason = "removing strict rank edges leaves a control cycle in machine `";
-            assert!(
-                refusal.detail.starts_with(reason) && refusal.detail.ends_with('`'),
-                "{}",
-                refusal.detail
+    let Ok(RouteVerdict::Rejected { unproved, .. }) =
+        crate::tests::entryless::judged_typed_result(&typed, false)
+    else {
+        panic!("the unchanged measure must fail its progress check");
+    };
+    assert!(
+        !unproved.is_empty(),
+        "the recursive component must owe progress"
+    );
+    for row in &unproved {
+        if matches!(row.kind, ObligationKind::WellFoundedness { .. }) {
+            assert_eq!(row.cause, UnprovedCause::NoDerivation);
+            assert_eq!(
+                row.detail,
+                "a complete cycle preserves the measure on every edge"
             );
+        } else {
+            assert_no_descent(std::slice::from_ref(row));
         }
-        result => panic!("the unchanged measure must fail its progress check: {result:?}"),
     }
 }
 
@@ -789,18 +795,6 @@ fn tampered(change: impl FnOnce(&mut terminal_psi::TerminalNaturalCycle)) -> Ref
 
 #[test]
 fn a_ranking_that_is_not_the_graphs_own_refuses_the_machine() {
-    // A jump back that only claims to keep the rank leaves the loop with no
-    // strict descent on its one cycle, whatever the comparisons prove.
-    let preserved = tampered(|cycle| {
-        for edge in &mut cycle.edges {
-            edge.comparison = TerminalNaturalRankComparison::Preserving;
-        }
-    });
-    assert_eq!(preserved.reason, RefusalReason::ForeignIdentity);
-    assert!(
-        preserved.detail == "removing strict rank edges leaves a control cycle",
-        "{preserved:?}"
-    );
     // An edge claim that is missing.
     let missing = tampered(|cycle| {
         cycle.edges.pop();

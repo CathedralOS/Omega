@@ -316,10 +316,13 @@ fn a_recursive_call_still_owes_its_substituted_premise() {
 fn a_recursive_call_still_owes_its_descent() {
     let source = RECURSIVE.replace("walk::<Step>(n - 1u8)", "walk::<Step>(n)");
     assert_ne!(source, RECURSIVE);
-    let verdict = Program::of(&source).judged(|_| {});
+    let rejection = Program::of(&source).judged(|_| {}).rejected();
     assert!(
-        format!("{verdict:?}").contains("removing strict rank edges leaves a control cycle"),
-        "{verdict:?}"
+        rejection
+            .unproved_details
+            .iter()
+            .any(|detail| detail == "a complete cycle preserves the measure on every edge"),
+        "{rejection:?}"
     );
 }
 

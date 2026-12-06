@@ -93,6 +93,7 @@ struct Binding {
 pub(crate) struct Bindings {
     machine: MachineId,
     rows: Vec<(ObligationId, Binding)>,
+    contains_preserving_cycle: Vec<bool>,
 }
 
 impl Bindings {
@@ -258,6 +259,7 @@ pub(crate) fn form(
         ));
     }
     let mut expected = Vec::new();
+    let mut contains_preserving_cycle = Vec::with_capacity(ranked.len());
     let mut descriptors = Vec::new();
     let mut pure_callees = Vec::new();
     let mut normalizer = Normalize {
@@ -418,14 +420,9 @@ pub(crate) fn form(
                 "ranking has surplus unbound observations",
             ));
         }
-        if !acyclic(machine, cycle, |edge| {
+        contains_preserving_cycle.push(!acyclic(machine, cycle, |edge| {
             edge.comparison == TerminalNaturalRankComparison::Preserving
-        })? {
-            return Err(foreign(
-                machine.id,
-                "removing strict rank edges leaves a control cycle",
-            ));
-        }
+        })?);
     }
     expected.sort_by_key(|(key, _, _)| *key);
     if expected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
@@ -438,6 +435,7 @@ pub(crate) fn form(
     let mut bindings = Bindings {
         machine: machine.id,
         rows: Vec::with_capacity(expected.len()),
+        contains_preserving_cycle,
     };
     for (obligation, row) in tables.obligations.iter() {
         let key = match row.kind {
@@ -721,6 +719,14 @@ pub(crate) fn well_founded(
         return Err(foreign(
             machine.id,
             "well-foundedness names an edge comparison",
+        ));
+    }
+    if bindings.contains_preserving_cycle[binding.cycle] {
+        return Err(refusal(
+            RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
+            machine.id,
+            Construct::Obligation(obligation),
+            "a complete cycle preserves the measure on every edge",
         ));
     }
     let rank = cycle
