@@ -1,10 +1,10 @@
-// Expected rejection: reaches none forbids |unsafe|::upgrade_mutability (BorrowMutabilityUpgrade / Unsafe).
+// Expected rejection: bump excludes the service its mutability upgrade requires.
 use {omega}/language/core/unsafe.omg as unsafe;
 machine bump(shared: @u32) reaches none {
     let exclusive: @mutable u32 = |unsafe|::upgrade_mutability::<u32>(shared);
-     = 42;
+    $exclusive = 42;
 }
-machine main() crashes? Trap {
+machine main() reaches |unsafe|::BorrowMutabilityUpgrade crashes? Trap {
     mutable value: u32 = 10;
     bump(@value);
     transition value == 42 { true -> done(), false -> bad() }
