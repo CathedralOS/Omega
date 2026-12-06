@@ -165,6 +165,47 @@ pub(crate) fn boundary_call_write_effect_for_row(
     {
         return ProviderWriteEffect::None;
     }
+    // Planned compiler-supplied access lifecycles (`initialize_from_profile`,
+    // `extract_resident`, `Run::{initialize,extract,relocate}_from_profile*`)
+    // also carry erased content-transfer receipts after Stage 05 claim
+    // publication. They consume owned extents/runs and read a shared profile
+    // without mutating caller-retained storage.
+    let is_planned_access_lifecycle = declaration.published_service_ceiling.is_empty()
+        && declaration
+            .declaration
+            .as_ref()
+            .and_then(|decl| match decl.execution {
+                terminal_psi::CheckedBoundaryExecution::AccessInitialize => {
+                    Some(terminal_psi::TerminalAccessLifecycleOperation::Initialize)
+                }
+                terminal_psi::CheckedBoundaryExecution::AccessMoveOut => {
+                    Some(terminal_psi::TerminalAccessLifecycleOperation::MoveOut)
+                }
+                terminal_psi::CheckedBoundaryExecution::AccessRelocate => {
+                    Some(terminal_psi::TerminalAccessLifecycleOperation::Relocate)
+                }
+                _ => None,
+            })
+            .is_some_and(|op| {
+                module
+                    .access
+                    .access_lifecycle_plans
+                    .iter()
+                    .any(|plan| plan.boundary == *boundary && plan.operation == op)
+            })
+        && structural_arguments
+            .iter()
+            .zip(&declaration.structural_parameters)
+            .all(|(argument, parameter)| {
+                argument.access == parameter.access
+                    && matches!(
+                        argument.access,
+                        StructuralAccess::Owned | StructuralAccess::SharedBorrow
+                    )
+            });
+    if is_planned_access_lifecycle {
+        return ProviderWriteEffect::None;
+    }
     if !completion_receipts.is_empty() {
         return ProviderWriteEffect::Opaque;
     }
@@ -309,38 +350,6 @@ pub(crate) fn boundary_call_write_effect_for_row(
                 }
             }
         }
-    }
-
-    let is_planned_access_lifecycle = declaration
-        .declaration
-        .as_ref()
-        .and_then(|decl| match decl.execution {
-            terminal_psi::CheckedBoundaryExecution::AccessInitialize => {
-                Some(terminal_psi::TerminalAccessLifecycleOperation::Initialize)
-            }
-            terminal_psi::CheckedBoundaryExecution::AccessMoveOut => {
-                Some(terminal_psi::TerminalAccessLifecycleOperation::MoveOut)
-            }
-            terminal_psi::CheckedBoundaryExecution::AccessRelocate => {
-                Some(terminal_psi::TerminalAccessLifecycleOperation::Relocate)
-            }
-            _ => None,
-        })
-        .is_some_and(|op| {
-            module
-                .access
-                .access_lifecycle_plans
-                .iter()
-                .any(|plan| plan.boundary == *boundary && plan.operation == op)
-        })
-        && structural_arguments.iter().all(|argument| {
-            matches!(
-                argument.access,
-                StructuralAccess::Owned | StructuralAccess::SharedBorrow
-            )
-        });
-    if is_planned_access_lifecycle {
-        return ProviderWriteEffect::None;
     }
 
     // Waiting on a copied integer hands the provider no caller storage.

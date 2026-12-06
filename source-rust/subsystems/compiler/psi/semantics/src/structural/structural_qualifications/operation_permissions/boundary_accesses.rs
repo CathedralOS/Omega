@@ -9,7 +9,7 @@ pub(super) struct BoundaryAccess {
 }
 
 /// Ordinary scalars carry no address, storage loan, or callable handle.
-fn non_address_scalar(scalar: semantic_vocabulary::ScalarType) -> bool {
+pub(super) fn non_address_scalar(scalar: semantic_vocabulary::ScalarType) -> bool {
     match scalar {
         semantic_vocabulary::ScalarType::Boolean
         | semantic_vocabulary::ScalarType::IeeeFloat(_) => true,
@@ -80,6 +80,165 @@ fn inline_data(module: &TerminalModule, root: StructuralTypeId) -> bool {
 }
 
 impl Permissions<'_> {
+    /// Pure compiler-owned run, access-view, lifecycle, and scalar primitives
+    /// whose `ProviderWriteEffect::None` has already been verified by
+    /// `boundary_call_write_effect`. They read their structural descriptor or
+    /// profile arguments and write no caller-owned storage directly.
+    pub(super) fn compiler_owned_argument_accesses(
+        &self,
+        operation: &Operation,
+        call: &crate::descriptor_results::DescriptorInvocation,
+    ) -> Option<Vec<BoundaryAccess>> {
+        let OperationKind::BoundaryCall {
+            boundary,
+            structural_arguments,
+            ..
+        } = &operation.kind
+        else {
+            return None;
+        };
+        if call.owner != terminal_psi::InvocationOwner::Operation(operation.id) {
+            return None;
+        }
+        let DescriptorInvocationTarget::Provider {
+            effects,
+            invalidates_contents: false,
+            write_effect: ProviderWriteEffect::None,
+            ..
+        } = &call.target
+        else {
+            return None;
+        };
+        if !effects.is_empty() {
+            return None;
+        }
+        let header = self.module.boundary_machine(*boundary)?;
+        let declaration = header.declaration.as_ref()?;
+        let is_read_only_compiler_primitive = matches!(
+            declaration.execution,
+            terminal_psi::CheckedBoundaryExecution::NumericPrimitive
+                | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
+                | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+                | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
+                | terminal_psi::CheckedBoundaryExecution::AccessView
+                | terminal_psi::CheckedBoundaryExecution::AccessInitialize
+                | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
+                | terminal_psi::CheckedBoundaryExecution::AccessRelocate
+        );
+        if !is_read_only_compiler_primitive
+            || header.attachment.is_some()
+            || !header.published_service_ceiling.is_empty()
+            || !header.fixed_service_reach.is_empty()
+            || header.service_reach_is_installation_bound
+            || !header.published_synchronous_entries.is_empty()
+            || !header.reference_outputs.is_empty()
+            || header.structural_parameters.len() != structural_arguments.len()
+            || structural_arguments.len() != call.argument_contents.len()
+        {
+            return None;
+        }
+        let mut accesses = Vec::new();
+        for ((formal, actual), query) in header
+            .structural_parameters
+            .iter()
+            .zip(structural_arguments)
+            .zip(&call.argument_contents)
+        {
+            if formal.access != actual.access {
+                return None;
+            }
+            accesses.push(BoundaryAccess {
+                operation: AccessOperation::Read,
+                query: query.clone()?,
+                bytes: None,
+            });
+        }
+        Some(accesses)
+    }
+
+    /// A bodyless declaration (such as a generic `boundary machine` or trait
+    /// requirement during generic body checking) that has no service reach, no
+    /// synchronous entries, no suspension or blocking, only non-address scalar
+    /// parameters, and only read-only (`SharedBorrow` with no shared mutation
+    /// or embedded borrows) or owned non-borrowing structural parameters cannot
+    /// mutate any caller-retained storage.
+    pub(super) fn read_only_bodyless_call(
+        &self,
+        call: &terminal_psi::ModuleInvocationInputs<'_>,
+    ) -> bool {
+        if call.required_contract.is_some() {
+            return false;
+        }
+        let Some(callee) = self.module.machine(call.callee) else {
+            return false;
+        };
+        if !callee.blocks.is_empty()
+            || callee.attachment.is_some()
+            || callee.declared_service_reach.as_deref() != Some(&[])
+            || !callee.published_service_ceiling.is_empty()
+            || !callee.published_synchronous_entries.is_empty()
+            || callee.published_may_suspend
+            || callee.published_may_block
+            || callee.parameters.len() != call.arguments.len()
+            || !callee
+                .parameters
+                .iter()
+                .all(|param| non_address_scalar(param.scalar_type))
+            || callee.structural_parameters.len() != call.structural_arguments.len()
+        {
+            return false;
+        }
+        let types = &self.module.types.structural_types;
+        callee
+            .structural_parameters
+            .iter()
+            .zip(call.structural_arguments)
+            .all(|(formal, actual)| {
+                if formal.access != actual.access {
+                    return false;
+                }
+                let no_borrows_or_shared_mutation = || {
+                    crate::borrowed_result_leaves(
+                        types.iter(),
+                        formal.structural_type,
+                        formal.multiplicity,
+                        0,
+                    )
+                    .is_ok_and(|leaves| leaves.is_empty())
+                        && crate::shared_mutation(types.iter(), formal.structural_type, &[])
+                            == crate::SharedMutation::None
+                };
+                match formal.access {
+                    terminal_psi::StructuralAccess::SharedBorrow => no_borrows_or_shared_mutation(),
+                    terminal_psi::StructuralAccess::Owned => {
+                        no_borrows_or_shared_mutation()
+                            || (self
+                                .module
+                                .structural_type(formal.structural_type)
+                                .is_some_and(|ty| {
+                                    matches!(ty.shape, StructuralTypeShape::TypeParameter)
+                                })
+                                && formal
+                                    .qualifications
+                                    .iter()
+                                    .copied()
+                                    .chain(
+                                        formal
+                                            .projected_qualifications
+                                            .iter()
+                                            .chain(&formal.additional_input_qualifications)
+                                            .map(|row| row.domain),
+                                    )
+                                    .all(|domain| !has_operation_rules(self.module, domain)))
+                    }
+                    terminal_psi::StructuralAccess::MutableBorrow
+                    | terminal_psi::StructuralAccess::WriteOnlyBorrow => false,
+                }
+            })
+    }
+
     /// A closed provider can reach its numeric cells and byte views through
     /// their declared access modes. Replay each displayed argument
     /// against its actual backing and the caller's active permissions.
@@ -100,7 +259,12 @@ impl Permissions<'_> {
             return None;
         };
         if call.owner != terminal_psi::InvocationOwner::Operation(operation.id)
-            || !completion_receipts.is_empty()
+            || !completion_receipts.iter().all(|receipt| {
+                usize::try_from(receipt.argument_index)
+                    .ok()
+                    .and_then(|index| structural_arguments.get(index))
+                    .is_some_and(|arg| arg.access == terminal_psi::StructuralAccess::Owned)
+            })
         {
             return None;
         }
@@ -186,6 +350,8 @@ impl Permissions<'_> {
         {
             return None;
         }
+        let read_only_reaches_none_provider =
+            !filesystem && *write_effect == ProviderWriteEffect::None && closed_envelope(true);
         let mut accesses = Vec::new();
         for ((formal, actual), query) in header
             .structural_parameters
@@ -193,11 +359,26 @@ impl Permissions<'_> {
             .zip(structural_arguments)
             .zip(&call.argument_contents)
         {
-            if formal.access != actual.access
-                || !matches!(
+            let shared_read_only_value = read_only_reaches_none_provider
+                && formal.access == terminal_psi::StructuralAccess::SharedBorrow
+                && crate::borrowed_result_leaves(
+                    self.module.types.structural_types.iter(),
+                    formal.structural_type,
                     formal.multiplicity,
-                    terminal_psi::nonlinear_multiplicity_pair_pattern!()
+                    0,
                 )
+                .is_ok_and(|leaves| leaves.is_empty())
+                && crate::shared_mutation(
+                    self.module.types.structural_types.iter(),
+                    formal.structural_type,
+                    &[],
+                ) == crate::SharedMutation::None;
+            if formal.access != actual.access
+                || (!shared_read_only_value
+                    && !matches!(
+                        formal.multiplicity,
+                        terminal_psi::nonlinear_multiplicity_pair_pattern!()
+                    ))
                 || formal
                     .qualifications
                     .iter()
@@ -232,6 +413,7 @@ impl Permissions<'_> {
                     ) != crate::SharedMutation::None,
                     Some(ByteSequenceAccess::Bytes),
                 ),
+                _ if shared_read_only_value => (false, None),
                 _ if inline_data(self.module, formal.structural_type) && closed_envelope(true) => (
                     crate::shared_mutation(
                         self.module.types.structural_types.iter(),
@@ -250,6 +432,197 @@ impl Permissions<'_> {
             };
             accesses.push(BoundaryAccess {
                 operation: access,
+                query: query.clone()?,
+                bytes,
+            });
+        }
+        Some(accesses)
+    }
+
+    /// A non-unsafe provider boundary (`OsPageMemory`, `StandardOutput`,
+    /// `Allocator`, etc.) with no `UnsafeAtom` reach, no installation-bound
+    /// reach, no synchronous re-entry, no suspension, no governed parameters or
+    /// results, and only `Owned` or read-only `SharedBorrow` non-borrowing
+    /// structural inputs (`SharedMutation::None`) cannot mutate caller-retained
+    /// storage. Returning `Read` accesses for its inputs still enforces any
+    /// reader policies when `check_reads` is active.
+    pub(super) fn non_unsafe_read_only_boundary_accesses(
+        &self,
+        operation: &Operation,
+        call: &crate::descriptor_results::DescriptorInvocation,
+        scalar_type: impl Fn(semantic_vocabulary::ValueId) -> Option<semantic_vocabulary::ScalarType>,
+    ) -> Option<Vec<BoundaryAccess>> {
+        use semantic_vocabulary::dependency_reach::UnsafeAtom::{
+            BorrowMutabilityUpgrade, ForeignCodeExecution, RawMemoryRead, RawMemoryWrite,
+        };
+
+        let OperationKind::BoundaryCall {
+            boundary,
+            arguments,
+            structural_arguments,
+            completion_receipts,
+            ..
+        } = &operation.kind
+        else {
+            return None;
+        };
+        if call.owner != terminal_psi::InvocationOwner::Operation(operation.id)
+            || !completion_receipts.iter().all(|receipt| {
+                usize::try_from(receipt.argument_index)
+                    .ok()
+                    .and_then(|index| structural_arguments.get(index))
+                    .is_some_and(|arg| arg.access == terminal_psi::StructuralAccess::Owned)
+            })
+        {
+            return None;
+        }
+        let DescriptorInvocationTarget::Provider {
+            effects,
+            invalidates_contents: false,
+            ..
+        } = &call.target
+        else {
+            return None;
+        };
+        if !effects.is_empty() {
+            return None;
+        }
+        let header = self.module.boundary_machine(*boundary)?;
+        let declaration = header.declaration.as_ref()?;
+        let has_unsafe_service = |services: &[semantic_vocabulary::ServiceId]| {
+            [
+                RawMemoryRead,
+                RawMemoryWrite,
+                BorrowMutabilityUpgrade,
+                ForeignCodeExecution,
+            ]
+            .iter()
+            .any(|atom| {
+                self.module
+                    .core_unsafe_service(*atom)
+                    .ok()
+                    .is_some_and(|row| services.binary_search(&row.id).is_ok())
+            })
+        };
+        let closed_non_unsafe_envelope = self
+            .module
+            .execution
+            .callables
+            .boundary_envelope(header.id)
+            .is_some_and(|ceiling| {
+                ceiling.invocations.is_empty()
+                    && !ceiling.suspends
+                    && !has_unsafe_service(&ceiling.service_reach)
+            });
+        let types = &self.module.types.structural_types;
+        let ungoverned_result = match &header.result {
+            terminal_psi::BoundaryMachineResult::Unit => true,
+            terminal_psi::BoundaryMachineResult::Scalar(v) => non_address_scalar(v.scalar_type),
+            terminal_psi::BoundaryMachineResult::Structural(result) => {
+                result
+                    .qualifications
+                    .iter()
+                    .copied()
+                    .chain(result.projected_qualifications.iter().map(|row| row.domain))
+                    .all(|domain| !has_operation_rules(self.module, domain))
+                    && !type_has_governed_scalar(self.module, result.structural_type)
+                    && crate::borrowed_result_leaves(
+                        types.iter(),
+                        result.structural_type,
+                        result.multiplicity,
+                        0,
+                    )
+                    .is_ok_and(|leaves| leaves.is_empty())
+            }
+        };
+        if declaration.execution != terminal_psi::CheckedBoundaryExecution::Provider
+            || declaration.source.published_may_suspend
+            || !closed_non_unsafe_envelope
+            || header.attachment.is_some()
+            || header.service_reach_is_installation_bound
+            || has_unsafe_service(&header.published_service_ceiling)
+            || has_unsafe_service(&header.fixed_service_reach)
+            || !header.published_synchronous_entries.is_empty()
+            || !header.content_guarantees.is_empty()
+            || header
+                .requires
+                .iter()
+                .any(|requirement| has_operation_rules(self.module, requirement.domain))
+            || !header.membership_requires.is_empty()
+            || !header.scalar_domain_requirements.is_empty()
+            || !header.reference_outputs.is_empty()
+            || !header.result_reference_regions.is_empty()
+            || !header.program_local_root_introductions.is_empty()
+            || !ungoverned_result
+            || arguments.len() != header.scalar_parameters.len()
+            || !arguments
+                .iter()
+                .zip(&header.scalar_parameters)
+                .all(|(actual, declared)| {
+                    non_address_scalar(*declared) && scalar_type(*actual) == Some(*declared)
+                })
+            || header.structural_parameters.len() != structural_arguments.len()
+            || structural_arguments.len() != call.argument_contents.len()
+        {
+            return None;
+        }
+        let mut accesses = Vec::new();
+        for ((formal, actual), query) in header
+            .structural_parameters
+            .iter()
+            .zip(structural_arguments)
+            .zip(&call.argument_contents)
+        {
+            if formal.access != actual.access
+                || !matches!(
+                    formal.access,
+                    terminal_psi::StructuralAccess::Owned
+                        | terminal_psi::StructuralAccess::SharedBorrow
+                )
+                || formal
+                    .qualifications
+                    .iter()
+                    .copied()
+                    .chain(
+                        formal
+                            .projected_qualifications
+                            .iter()
+                            .chain(&formal.additional_input_qualifications)
+                            .map(|row| row.domain),
+                    )
+                    .any(|domain| has_operation_rules(self.module, domain))
+                || type_has_governed_scalar(self.module, formal.structural_type)
+            {
+                return None;
+            }
+            let shape = &self.module.structural_type(formal.structural_type)?.shape;
+            let bytes = match shape {
+                StructuralTypeShape::ByteSequence(carrier) if carrier.is_borrowed() => {
+                    if crate::shared_mutation(types.iter(), formal.structural_type, &[])
+                        != crate::SharedMutation::None
+                    {
+                        return None;
+                    }
+                    Some(ByteSequenceAccess::Bytes)
+                }
+                _ => {
+                    if !crate::borrowed_result_leaves(
+                        types.iter(),
+                        formal.structural_type,
+                        formal.multiplicity,
+                        0,
+                    )
+                    .is_ok_and(|leaves| leaves.is_empty())
+                        || crate::shared_mutation(types.iter(), formal.structural_type, &[])
+                            != crate::SharedMutation::None
+                    {
+                        return None;
+                    }
+                    None
+                }
+            };
+            accesses.push(BoundaryAccess {
+                operation: AccessOperation::Read,
                 query: query.clone()?,
                 bytes,
             });

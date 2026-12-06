@@ -528,6 +528,17 @@ impl<'a> Permissions<'a> {
         if matches!(
             subject.source,
             DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { .. })
+        ) || matches!(
+            &subject.source,
+            DescriptorSourceOrigin::Provider(provider)
+                if self
+                    .module
+                    .boundary_machine(provider.boundary)
+                    .and_then(|boundary| boundary.declaration.as_ref())
+                    .is_some_and(|decl| matches!(
+                        decl.execution,
+                        terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                    ))
         ) {
             return Ok(Vec::new());
         }
@@ -1139,6 +1150,35 @@ impl<'a> Permissions<'a> {
                     include_contents,
                     &mut requirements,
                 )?;
+            } else if let DescriptorSourceOrigin::Provider(provider) = &subject.source
+                && let Some(boundary) = self.module.boundary_machine(provider.boundary)
+                && let Some(terminal_psi::CheckedBoundaryExecution::RunSlice(slice_op)) =
+                    boundary.declaration.as_ref().map(|decl| decl.execution)
+            {
+                if slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared
+                    && operation.reads_and_writes().1
+                {
+                    return Err(failure(
+                        subject.machine,
+                        "immutable run slice storage cannot be modified",
+                    ));
+                }
+                if let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result {
+                    self.policy_requirements(
+                        subject.machine,
+                        &[],
+                        &result.qualifications,
+                        result.projected_qualifications.iter(),
+                        include_contents,
+                        &mut requirements,
+                    )?;
+                    self.scalar_policy_requirements(
+                        result.structural_type,
+                        &[],
+                        include_contents,
+                        &mut requirements,
+                    );
+                }
             } else if !retained {
                 let query = self.query(subject.machine, &subject.source)?;
                 self.requirements(
@@ -1190,6 +1230,7 @@ impl<'a> Permissions<'a> {
         &mut self,
         machine: MachineId,
         check_reads: bool,
+        only_memory_rules: bool,
     ) -> Judged<Option<Vec<(DescriptorPosition, usize)>>> {
         let descriptor = self.descriptor(machine)?;
         let body = self.machine(machine)?;
@@ -1226,22 +1267,36 @@ impl<'a> Permissions<'a> {
                 continue;
             }
             if let Some(accesses) =
-                operation.and_then(|op| self.closed_argument_accesses(op, call, scalar_type))
+                operation.and_then(|op| self.compiler_owned_argument_accesses(op, call))
             {
                 argument_accesses.extend(accesses.into_iter().map(|actual| (*position, actual)));
                 sites.push((*position, call.owner));
                 continue;
             }
-            let public = self
-                .original_call(machine, *position, call.owner)
-                .ok()
+            if !only_memory_rules {
+                return Ok(None);
+            }
+            if let Some(accesses) = operation.and_then(|op| {
+                self.closed_argument_accesses(op, call, scalar_type)
+                    .or_else(|| self.non_unsafe_read_only_boundary_accesses(op, call, scalar_type))
+            }) {
+                argument_accesses.extend(accesses.into_iter().map(|actual| (*position, actual)));
+                sites.push((*position, call.owner));
+                continue;
+            }
+            let original = self.original_call(machine, *position, call.owner).ok();
+            let public = original
+                .as_ref()
                 .and_then(|call| call.required_contract)
                 .and_then(|id| self.module.declaration_contract(id));
             // The public write ceiling belongs to the requirement. A selected
             // implementation's private frame cannot close an unpublished ceiling.
-            if check_reads
-                || !public.is_some_and(|header| header.published_writes.as_deref() == Some(&[]))
-            {
+            let closed_empty_write_frame = !check_reads
+                && (public.is_some_and(|header| header.published_writes.as_deref() == Some(&[]))
+                    || original
+                        .as_ref()
+                        .is_some_and(|call| self.read_only_bodyless_call(call)));
+            if !closed_empty_write_frame {
                 return Ok(None);
             }
             sites.push((*position, call.owner));
@@ -1718,6 +1773,9 @@ pub(super) fn validate(
     governed_public_inputs.sort_unstable();
     let mut roots = Vec::new();
     for machine in &module.machines {
+        if machine.blocks.is_empty() {
+            continue;
+        }
         let declarations = Declared::new(machine)?;
         let governed = declarations.declared.iter().any(|(_, ty, row)| {
             row.whole.iter().any(|id| has_rules(*id))
@@ -2047,7 +2105,7 @@ pub(super) fn validate(
 
     let mut checked = std::collections::BTreeSet::new();
     while let Some(identity) = roots.pop() {
-        if !checked.insert(identity) {
+        if !checked.insert(identity) || permissions.machine(identity)?.blocks.is_empty() {
             continue;
         }
         let unresolved = || failure(identity, "a helper's memory accesses are unresolved");
@@ -2058,11 +2116,11 @@ pub(super) fn validate(
         {
             Some(frame) => frame.to_vec(),
             None => {
-                let bounded = if only_memory_rules {
-                    permissions.accesses_through_public_calls(identity, check_reads)?
-                } else {
-                    None
-                };
+                let bounded = permissions.accesses_through_public_calls(
+                    identity,
+                    check_reads,
+                    only_memory_rules,
+                )?;
                 if let Some(frame) = bounded {
                     frame
                 } else {
@@ -2087,18 +2145,40 @@ pub(super) fn validate(
             }
         };
         for (position, input) in accesses {
+            if !check_reads
+                && only_memory_rules
+                && permissions
+                    .analysis
+                    .storage_access(identity, (position, input))
+                    .is_some_and(|(op, _)| op == AccessOperation::Read)
+            {
+                continue;
+            }
             permissions.operation(identity, position, input)?;
         }
         let machine = permissions.descriptor(identity)?;
+        let passes_storage_or_handle =
+            |callee: MachineId, call: &crate::descriptor_results::DescriptorInvocation| -> bool {
+                !call.arguments.is_empty()
+                    || module.machine(callee).is_none_or(|target| {
+                        !target
+                            .parameters
+                            .iter()
+                            .all(|param| boundary_accesses::non_address_scalar(param.scalar_type))
+                    })
+            };
         for (position, call) in machine.known_invocations() {
             if let Some(ActivationAccess::Step(worker)) =
                 machine.activation_access(*position, call.owner)
             {
                 roots.push(worker);
             } else if let Some(callee) = call.callee() {
-                roots.push(callee);
+                if passes_storage_or_handle(callee, call) {
+                    roots.push(callee);
+                }
             } else if let Ok(source) = permissions.original_call(identity, *position, call.owner)
                 && source.required_contract.is_some()
+                && passes_storage_or_handle(source.callee, call)
             {
                 roots.push(source.callee);
             }
