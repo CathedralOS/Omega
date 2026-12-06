@@ -278,6 +278,9 @@ fn pending_argument(
         }
     };
     if program.pending_const_range_endpoints.contains(&expression)
+        || program
+            .constant_recipe_for_const_application(argument)
+            .is_valid()
         || jobs.iter().any(|known| known.argument == argument)
     {
         return;
@@ -784,7 +787,8 @@ fn entry(probe: &mut TypedTrees, job: &Job) -> Result<SymbolHandle, String> {
             probe.symbols.display_path(*applied, "::"),
         ),
         None => format!(
-            "@array-extent<{}>",
+            "@array-extent<{}::{}>",
+            probe.symbols.display_path(job.owner, "::"),
             probe
                 .expression_table
                 .source_span(job.expression)
