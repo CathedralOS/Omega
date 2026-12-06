@@ -650,11 +650,13 @@ fn qualified_operator_labels_do_not_hide_actual_attachment_obligations() {
             .iter()
             .position(|machine| machine.symbol == relay.machine)
             .unwrap();
-        let machine = program.machine_mut(position);
-        machine.spelling = Some(language_core::operator_spelling::OperatorSpelling::Add);
-        machine.attached_data = Some(Identifier::generated("Distance"));
-        if attached {
-            machine.attached_data_application = attachment;
+        {
+            let mut machine = program.machine_mut(position);
+            machine.spelling = Some(language_core::operator_spelling::OperatorSpelling::Add);
+            machine.attached_data = Some(Identifier::generated("Distance"));
+            if attached {
+                machine.attached_data_application = attachment;
+            }
         }
         prepare(&mut program).unwrap();
         assert_eq!(program.deferred_refusal(main).is_some(), attached);
@@ -1808,19 +1810,21 @@ fn copied_progress_keeps_its_promise_and_rebinds_private_witnesses() {
             .iter()
             .position(|machine| machine.symbol == relay.machine)
             .unwrap();
-        let original = program.machine_mut(position);
-        original.termination_plan.interface =
-            TerminationInterface::Published(TerminationGuarantee::Terminates {
-                premises: vec![ProgressPremise {
-                    profile: SemanticDomainId::default(),
-                    subject: ProgressSubject {
-                        root: relay.item,
-                        projections: Vec::new(),
-                    },
-                }],
-            });
-        original.termination_plan.implementation_witness = Some(witness.clone());
-        let original_plan = original.termination_plan.clone();
+        let original_plan = {
+            let mut original = program.machine_mut(position);
+            original.termination_plan.interface =
+                TerminationInterface::Published(TerminationGuarantee::Terminates {
+                    premises: vec![ProgressPremise {
+                        profile: SemanticDomainId::default(),
+                        subject: ProgressSubject {
+                            root: relay.item,
+                            projections: Vec::new(),
+                        },
+                    }],
+                });
+            original.termination_plan.implementation_witness = Some(witness.clone());
+            original.termination_plan.clone()
+        };
         if !missing_custody {
             program.ranking_expression_custody.push(
                 crate::source_state::ranking::RankingExpressionCustody {
