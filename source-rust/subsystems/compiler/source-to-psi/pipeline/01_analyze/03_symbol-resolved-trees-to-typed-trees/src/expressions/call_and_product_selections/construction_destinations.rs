@@ -327,10 +327,19 @@ fn prepare_inner(
     for (handle, machine, owner, initializer) in inferred_locals {
         if let Some(reference) =
             crate::types::typing_queries::declared_expression_type(program, owner, initializer)
-            && let StatementNode::LocalData(local) = program.statement_table.statement_mut(handle)
         {
-            local.type_reference = reference;
-            owners.propagate_type_under(program, machine, reference);
+            let updated = {
+                let mut stmt = program.statement_table.statement_mut(handle);
+                if let StatementNode::LocalData(local) = &mut *stmt {
+                    local.type_reference = reference;
+                    true
+                } else {
+                    false
+                }
+            };
+            if updated {
+                owners.propagate_type_under(program, machine, reference);
+            }
         }
     }
 

@@ -42,7 +42,7 @@ pub struct TypedTreeTables {
     pub machine_owned_data: arena::RootedArena<machine::OwnedData>,
     pub machine_trait_conformances: arena::RootedArena<machine::TraitConformance>,
     pub machine_states: MachineStateTable,
-    pub state_parameters: arena::RootedArena<signature::StateParameter>,
+    pub state_parameters: StateParameterTable,
     pub traits: TraitDeclarationTable,
     pub conformances: arena::RootedArena<trait_definition::Conformance>,
     pub trait_requirements: arena::RootedArena<trait_definition::TraitRequirement>,

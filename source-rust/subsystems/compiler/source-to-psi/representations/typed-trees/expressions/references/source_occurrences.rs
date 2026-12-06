@@ -16,7 +16,6 @@ pub(crate) mod call_applications {
         pub fn retain_static_argument_contexts(&mut self) -> Result<(), &'static str> {
             use crate::source_state::expression::ExpressionHandle;
             use crate::source_state::references::{TypedReferences, visit_program};
-            use crate::source_state::statement::StatementNode;
 
             struct SourceCalls<'a> {
                 program: &'a TypedTrees,
@@ -160,7 +159,7 @@ pub(crate) mod call_applications {
                 {
                     continue;
                 }
-                let StatementNode::Call(call) = self.statement_table.statement_mut(handle) else {
+                let Some(call) = self.statement_table.call_mut(handle) else {
                     unreachable!("retaining a source application does not replace its call");
                 };
                 call.authored_machine_application = application;

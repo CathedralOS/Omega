@@ -533,8 +533,7 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
     let domain_restored: crate::source_state::DomainDeclarationTable =
         record_storage::decode(&domain_bytes, record_storage::RecordLimits::default()).unwrap();
     assert_eq!(domain_restored, program.tables.domain_definitions);
-    let mut cold_program = program.clone();
-    cold_program.declaration_indexes = Default::default();
+    let cold_program = program.clone();
     let cold =
         record_storage::encode(&cold_program, record_storage::RecordLimits::default()).unwrap();
     compare(&cold_program, unsigned, signed);

@@ -12,9 +12,7 @@ pub use definitions::{
     compiler_intrinsics, declarations, native_locators, service_declarations, source_names,
     source_subjects,
 };
-pub(crate) use definitions::{
-    declaration_reflection, declared_bindings, numeric_declarations, operator_declarations,
-};
+pub(crate) use definitions::{declaration_reflection, numeric_declarations, operator_declarations};
 pub(crate) use expressions::access_views_and_commitments;
 pub use expressions::{references, values};
 pub(crate) use proofs::evidence_and_inspection;
@@ -52,7 +50,10 @@ pub(crate) use declaration_tables_and_index::{
 pub use evidence_and_inspection::evidence;
 pub use expressions::constant_values::*;
 pub use frozen::{FrozenTypedTrees, ProductSourceIdentity};
-pub use machine_declarations::{MachineDeclarationTable, MachineMut, MachineStateTable, StateMut};
+pub use machine_declarations::{
+    MachineDeclarationTable, MachineMut, MachineStateTable, StateMut, StateParameterMut,
+    StateParameterTable,
+};
 pub use machine_parameter_signatures::MachineParameterSignatureQueries;
 pub use machine_specializations::MachineSpecializations;
 pub use selection_exclusions::AuthoredSelectionExclusions;

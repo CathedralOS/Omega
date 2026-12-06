@@ -284,9 +284,10 @@ fn preparation_cannot_replace_a_refused_pattern_selection() {
     }
     let changed = prepared_with(prepared, |trees| {
         let handle = let_pattern_handle(trees, "by_name");
+        let mut stmt = trees.statement_table.statement_mut(handle);
         let source_compiler::representations::source_state::statement::StatementNode::LocalData(
             marker,
-        ) = trees.statement_table.statement_mut(handle)
+        ) = &mut *stmt
         else {
             panic!("the selected statement is a record pattern")
         };

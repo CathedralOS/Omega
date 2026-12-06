@@ -1,6 +1,4 @@
-use crate::source_state::declared_bindings::{BindingScope, StateDeclarationIndex};
 use crate::source_state::{constant::ConstDeclaration, data, machine};
-use arena::OwnedIndex;
 use symbols::SymbolHandle;
 
 pub(crate) mod operator_spellings {
@@ -90,94 +88,6 @@ pub(crate) mod relationships {
 
     use crate::source_state::data::DataMember;
     use symbols::SymbolHandle;
-
-    /// The most direct offsets a relation may allocate per row it holds.
-    const DENSE_OFFSETS_PER_ROW: usize = 4;
-
-    #[derive(Clone)]
-    pub(crate) struct SymbolRows<Position> {
-        symbols: Vec<SymbolHandle>,
-        positions: Vec<Position>,
-        starts: Vec<u32>,
-    }
-
-    impl<Position> Default for SymbolRows<Position> {
-        fn default() -> Self {
-            Self {
-                symbols: Vec::new(),
-                positions: Vec::new(),
-                starts: Vec::new(),
-            }
-        }
-    }
-
-    impl<Position> SymbolRows<Position> {
-        pub(crate) fn new(mut rows: Vec<(SymbolHandle, Position)>) -> Self {
-            rows.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-            let (symbols, positions) = rows.into_iter().unzip();
-            Self {
-                symbols,
-                positions,
-                starts: Vec::new(),
-            }
-        }
-
-        /// Adds a direct offset table when the relation fills enough of its
-        /// symbol range to pay for one. The table spans every ordinal up to the
-        /// highest row's symbol, so a sparse relation over a few high-numbered
-        /// symbols keeps the sorted rows and answers by binary search instead.
-        pub(crate) fn densify(&mut self) {
-            let Some(last) = self.symbols.last() else {
-                return;
-            };
-            let offsets = last.arena_index() as usize + 2;
-            if offsets > self.symbols.len().saturating_mul(DENSE_OFFSETS_PER_ROW) {
-                return;
-            }
-            let mut starts = vec![0u32; offsets];
-            for symbol in &self.symbols {
-                starts[symbol.arena_index() as usize + 1] += 1;
-            }
-            for index in 1..starts.len() {
-                starts[index] += starts[index - 1];
-            }
-            self.starts = starts;
-        }
-
-        pub(crate) fn get(&self, symbol: SymbolHandle) -> &[Position] {
-            let index = symbol.arena_index();
-            let (start, end) = if self.starts.is_empty() {
-                (
-                    self.symbols
-                        .partition_point(|row| row.arena_index() < index),
-                    self.symbols
-                        .partition_point(|row| row.arena_index() <= index),
-                )
-            } else {
-                let index = index as usize;
-                let (Some(&start), Some(&end)) =
-                    (self.starts.get(index), self.starts.get(index + 1))
-                else {
-                    return &[];
-                };
-                (start as usize, end as usize)
-            };
-            let same_index = &self.symbols[start..end];
-            let generation = symbol.generation();
-            let low = start + same_index.partition_point(|row| row.generation() < generation);
-            let high = start + same_index.partition_point(|row| row.generation() <= generation);
-            &self.positions[low..high]
-        }
-
-        pub(crate) fn rows(&self) -> impl Iterator<Item = (SymbolHandle, &Position)> {
-            self.symbols.iter().copied().zip(&self.positions)
-        }
-
-        #[cfg(test)]
-        fn is_dense(&self) -> bool {
-            !self.starts.is_empty()
-        }
-    }
 
     impl crate::source_state::TypedTrees {
         fn data_members_well_formed(&self) -> bool {
@@ -434,88 +344,7 @@ pub(crate) mod relationships {
             best
         }
     }
-
-    #[cfg(test)]
-    mod tests {
-        use super::SymbolRows;
-        use symbols::SymbolHandle;
-
-        #[test]
-        fn symbol_rows_preserve_generations_and_duplicate_roster_order() {
-            let positions = [0, 1, 2, 7, 8];
-            let generations = [0, 1, 2, u32::MAX / 2, u32::MAX / 2 + 1, u32::MAX];
-            let symbols = positions
-                .into_iter()
-                .flat_map(|position| {
-                    generations
-                        .into_iter()
-                        .map(move |generation| SymbolHandle::from_parts(position, generation))
-                })
-                .collect::<Vec<_>>();
-            let authored = symbols
-                .iter()
-                .rev()
-                .chain(symbols.iter())
-                .copied()
-                .enumerate()
-                .map(|(position, symbol)| (symbol, position))
-                .collect::<Vec<_>>();
-            let sorted = SymbolRows::new(authored.clone());
-            let mut dense = sorted.clone();
-            dense.densify();
-            for symbol in symbols.into_iter().chain([
-                SymbolHandle::from_parts(3, 4),
-                SymbolHandle::from_parts(1, 3),
-                SymbolHandle::from_parts(9, 0),
-                SymbolHandle::from_parts(u32::MAX, 0),
-            ]) {
-                let expected = authored
-                    .iter()
-                    .filter(|(candidate, _)| *candidate == symbol)
-                    .map(|(_, position)| *position)
-                    .collect::<Vec<_>>();
-                for rows in [&sorted, &dense] {
-                    assert_eq!(rows.get(symbol), expected);
-                    assert_eq!(rows.get(symbol).first(), expected.first());
-                }
-            }
-            assert!(dense.is_dense());
-            let mut empty = SymbolRows::<usize>::new(Vec::new());
-            empty.densify();
-            assert!(empty.get(SymbolHandle::invalid()).is_empty());
-        }
-
-        #[test]
-        fn sparse_relations_over_high_symbols_stay_sorted_rows() {
-            // Three rows whose symbols climb towards the top of the ordinal
-            // range: the relation's size stays fixed while its high-water mark
-            // grows, so sealing must not allocate an offset per ordinal.
-            for top in [64u32, 4_096, 1 << 20] {
-                let symbols =
-                    [top - 2, top - 1, top].map(|position| SymbolHandle::from_parts(position, 1));
-                let mut rows =
-                    SymbolRows::new(symbols.iter().copied().zip(0usize..).collect::<Vec<_>>());
-                rows.densify();
-                assert!(!rows.is_dense(), "three rows below {top} densified");
-                for (position, symbol) in symbols.into_iter().enumerate() {
-                    assert_eq!(rows.get(symbol), [position]);
-                }
-                assert!(rows.get(SymbolHandle::from_parts(top, 0)).is_empty());
-                assert!(rows.get(SymbolHandle::from_parts(top + 1, 1)).is_empty());
-            }
-            // A relation that fills its range keeps the direct offset table.
-            let mut filled = SymbolRows::new(
-                (0..256u32)
-                    .map(|position| (SymbolHandle::from_parts(position, 0), position))
-                    .collect(),
-            );
-            filled.densify();
-            assert!(filled.is_dense());
-            assert_eq!(filled.get(SymbolHandle::from_parts(200, 0)), [200]);
-        }
-    }
 }
-pub(crate) use relationships::SymbolRows;
 impl crate::source_state::TypedTrees {
     pub(crate) fn closed_requirement_signature(
         &self,
@@ -527,6 +356,353 @@ impl crate::source_state::TypedTrees {
         Some(self.applied_callable_signatures.get(handle))
     }
 }
+impl crate::source_state::TypedTrees {
+    pub fn machine_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        self.tables
+            .machines
+            .first_position_for_symbol(self.roots.machines, symbol)
+            .map(|position| position as usize)
+    }
+
+    pub fn machine_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
+        self.tables
+            .machines
+            .positions_for_symbol(self.roots.machines, symbol)
+    }
+
+    pub fn machine_by_symbol(&self, symbol: SymbolHandle) -> Option<&machine::Machine> {
+        self.machine_position_by_symbol(symbol)
+            .map(|position| self.machines().at(position))
+    }
+
+    pub fn machine_declaration_for_lexical_scope(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&machine::Machine> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        if let Some(machine) = self.machine_by_symbol(symbol) {
+            return Some(machine);
+        }
+        self.tables.machines.retained_declaration(symbol)
+    }
+
+    /// Follow the authored machine nesting, including for a specialized body
+    /// whose executable symbol lives outside its template's lexical scope.
+    pub fn enclosing_machines(
+        &self,
+        caller: symbols::SymbolHandle,
+    ) -> impl Iterator<Item = &machine::Machine> {
+        let mut owner = caller;
+        let mut visited = vec![owner];
+        std::iter::from_fn(move || {
+            owner = self.declaration_scope_parent(owner);
+            if !owner.is_valid() || visited.contains(&owner) {
+                return None;
+            }
+            let declaration = self.machine_declaration_for_lexical_scope(owner)?;
+            visited.push(owner);
+            Some(declaration)
+        })
+        .fuse()
+    }
+
+    pub fn state_position_by_symbol(
+        &self,
+        machine: SymbolHandle,
+        state: SymbolHandle,
+    ) -> Option<usize> {
+        if !machine.is_valid() || !state.is_valid() {
+            return None;
+        }
+        self.state_positions_for_symbol(state)
+            .into_iter()
+            .find(|(machine_position, _)| {
+                self.machines()[*machine_position as usize].symbol == machine
+            })
+            .map(|(_, state_position)| state_position as usize)
+    }
+
+    pub(crate) fn with_state_positions_for_symbol<R>(
+        &self,
+        symbol: SymbolHandle,
+        read: impl FnOnce(&[(u32, u32)]) -> R,
+    ) -> R {
+        let positions = self.state_positions_for_symbol(symbol);
+        read(&positions)
+    }
+
+    pub(crate) fn state_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<(u32, u32)> {
+        use crate::source_state::spelled_declarations::roster_offset;
+        let candidates = self.tables.machine_states.handles_for_symbol(symbol);
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let machine_roster = self.roots.machines;
+        let live_machines = self.tables.machines.span_or_empty(machine_roster).len() as u32;
+        if live_machines == 0 {
+            return Vec::new();
+        }
+        let mut positions = Vec::with_capacity(candidates.len());
+        for &state_handle in candidates {
+            for &machine_handle in self.tables.machines.machines_owning_state(state_handle) {
+                let Some(machine_offset) =
+                    roster_offset(machine_roster, live_machines, machine_handle)
+                else {
+                    continue;
+                };
+                let machine = self.tables.machines.get(machine_handle);
+                let live_states = self
+                    .tables
+                    .machine_states
+                    .span_or_empty(machine.states)
+                    .len() as u32;
+                if let Some(state_offset) = roster_offset(machine.states, live_states, state_handle)
+                {
+                    positions.push((machine_offset, state_offset));
+                }
+            }
+        }
+        if positions.len() > 1 {
+            positions.sort_unstable();
+            positions.dedup();
+        }
+        positions
+    }
+
+    pub fn machine_by_own_or_state_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&machine::Machine> {
+        let direct = self
+            .tables
+            .machines
+            .first_position_for_symbol(self.roots.machines, symbol);
+        let containing = self
+            .state_positions_for_symbol(symbol)
+            .first()
+            .map(|(machine_position, _)| *machine_position);
+        let position = match (direct, containing) {
+            (Some(direct), Some(containing)) => direct.min(containing),
+            (direct, containing) => direct.or(containing)?,
+        };
+        Some(self.machines().at(position as usize))
+    }
+
+    pub fn machine_by_entry_state_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<(&machine::Machine, &crate::source_state::state::State)> {
+        let machine_position = self
+            .state_positions_for_symbol(symbol)
+            .into_iter()
+            .find(|(_, state_position)| *state_position == 0)
+            .map(|(machine_position, _)| machine_position)?;
+        let machine = self.machines().at(machine_position as usize);
+        Some((machine, self.machine_states(machine).at(0)))
+    }
+
+    pub fn unique_machine_by_entry_state_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<(&machine::Machine, &crate::source_state::state::State)> {
+        let positions = self.state_positions_for_symbol(symbol);
+        let mut entries = positions
+            .into_iter()
+            .filter(|(_, state_position)| *state_position == 0)
+            .map(|(machine_position, _)| machine_position);
+        let first = entries.next()?;
+        let machine_position = entries.next().is_none().then_some(first)?;
+        let machine = self.machines().at(machine_position as usize);
+        Some((machine, self.machine_states(machine).at(0)))
+    }
+
+    pub fn data_type_parameter_by_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&data::TypeParameter> {
+        let handle = self.data_type_parameter_handle_by_symbol(symbol)?;
+        Some(self.data_type_parameters.get(handle))
+    }
+
+    pub fn data_type_parameter_handle_by_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<arena::Handle<data::TypeParameter>> {
+        self.data_type_parameters
+            .handles_for_symbol(symbol)
+            .last()
+            .copied()
+    }
+
+    pub fn first_data_type_parameter_by_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&data::TypeParameter> {
+        let handle = self
+            .data_type_parameters
+            .handles_for_symbol(symbol)
+            .first()
+            .copied()?;
+        Some(self.data_type_parameters.get(handle))
+    }
+
+    pub fn data_definition_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
+        self.tables
+            .data_definitions
+            .first_position_for_symbol(self.roots.data_definitions, symbol)
+    }
+
+    pub fn data_definition_by_symbol(&self, symbol: SymbolHandle) -> Option<&data::DataDefinition> {
+        self.data_definition_position_by_symbol(symbol)
+            .map(|position| self.data_definitions().at(position))
+    }
+
+    /// A toolchain Build declaration is identified by its resolved symbol and
+    /// source owner. User declarations can have the same unqualified name.
+    pub fn is_exact_toolchain_build_prelude_data(
+        &self,
+        symbol: SymbolHandle,
+        expected_name: &str,
+    ) -> bool {
+        self.data_definition_by_symbol(symbol)
+            .is_some_and(|definition| {
+                definition.name.as_str() == expected_name
+                    && self.symbols.is_build_prelude_symbol(symbol)
+            })
+    }
+
+    pub fn unique_data_definition_by_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&data::DataDefinition> {
+        let position = self
+            .tables
+            .data_definitions
+            .unique_position_for_symbol(self.roots.data_definitions, symbol)?;
+        self.data_definitions().get(position)
+    }
+
+    pub fn data_definition_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
+        self.tables
+            .data_definitions
+            .positions_for_symbol(self.roots.data_definitions, symbol)
+    }
+
+    pub fn data_definition_positions_for_name(&self, name: &str) -> Vec<u32> {
+        self.tables
+            .data_definitions
+            .positions_for_name(self.roots.data_definitions, name)
+    }
+
+    pub fn const_declaration_by_symbol(&self, symbol: SymbolHandle) -> Option<&ConstDeclaration> {
+        let position = self
+            .tables
+            .const_declarations
+            .first_position_for_symbol(self.roots.const_declarations, symbol)?;
+        self.const_declarations().get(position)
+    }
+
+    pub fn const_declaration_for_evaluation_entry(
+        &self,
+        entry: SymbolHandle,
+    ) -> Option<&ConstDeclaration> {
+        use crate::source_state::spelled_declarations::roster_offset;
+        if !entry.is_valid() {
+            return None;
+        }
+        let declarations = self.const_declarations();
+        let live_len = declarations.len() as u32;
+        if live_len == 0 {
+            return None;
+        }
+        let mut best: Option<u32> = None;
+        for &machine_handle in self.tables.machines.handles_for_symbol(entry) {
+            for &const_handle in self
+                .tables
+                .const_declarations
+                .handles_for_evaluation_entry(machine_handle)
+            {
+                if let Some(offset) =
+                    roster_offset(self.roots.const_declarations, live_len, const_handle)
+                    && best.is_none_or(|current| offset < current)
+                {
+                    best = Some(offset);
+                }
+            }
+        }
+        declarations.get(best? as usize)
+    }
+
+    pub fn domain_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
+        self.tables
+            .domain_definitions
+            .first_position_for_symbol(self.roots.domain_definitions, symbol)
+    }
+
+    pub fn trait_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
+        self.tables
+            .traits
+            .first_position_for_symbol(self.roots.traits, symbol)
+    }
+
+    pub fn trait_signature_position(&self, symbol: SymbolHandle) -> Option<(usize, usize)> {
+        use crate::source_state::spelled_declarations::roster_offset;
+        let candidates = self
+            .tables
+            .trait_machine_signatures
+            .handles_for_symbol(symbol);
+        if candidates.is_empty() {
+            return None;
+        }
+        let trait_roster = self.roots.traits;
+        let live_traits = self.tables.traits.span_or_empty(trait_roster).len() as u32;
+        if live_traits == 0 {
+            return None;
+        }
+        let mut best: Option<(u32, u32)> = None;
+        for &sig_handle in candidates {
+            for &trait_handle in self.tables.traits.traits_owning_signature(sig_handle) {
+                let Some(trait_offset) = roster_offset(trait_roster, live_traits, trait_handle)
+                else {
+                    continue;
+                };
+                let trait_def = self.tables.traits.get(trait_handle);
+                let live_sigs = self
+                    .tables
+                    .trait_machine_signatures
+                    .span_or_empty(trait_def.machines)
+                    .len() as u32;
+                let Some(sig_offset) = roster_offset(trait_def.machines, live_sigs, sig_handle)
+                else {
+                    continue;
+                };
+                let pair = (trait_offset, sig_offset);
+                if best.is_none_or(|current| pair < current) {
+                    best = Some(pair);
+                }
+            }
+        }
+        best.map(|(trait_offset, sig_offset)| (trait_offset as usize, sig_offset as usize))
+    }
+
+    pub fn domain_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<usize> {
+        self.tables
+            .domain_definitions
+            .positions_for_symbol(self.roots.domain_definitions, symbol)
+    }
+
+    pub fn domain_positions_for_relative_spelling(&self, spelling: &str) -> Vec<usize> {
+        self.tables
+            .domain_definitions
+            .positions_for_relative_spelling(self.roots.domain_definitions, spelling)
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use crate::source_state::TypedTrees;
@@ -572,7 +748,6 @@ pub(crate) mod tests {
             );
         }
         program.roots.const_declarations = roster;
-        program.seal_declaration_indexes();
         let mut edited_machine = program.clone();
         edited_machine.tables.machines.get_mut(machine).symbol = replacement;
         assert!(
@@ -1220,383 +1395,5 @@ pub(crate) mod tests {
                 .machine_declaration_for_lexical_scope(SymbolHandle::from_parts(13, 2))
                 .is_none()
         );
-    }
-}
-
-#[derive(Clone, Default, record_storage::Record)]
-pub struct DeclarationIndexes {
-    pub(crate) state_declarations: OwnedIndex<StateDeclarationIndex, BindingScope>,
-}
-
-impl PartialEq for DeclarationIndexes {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for DeclarationIndexes {}
-
-impl std::fmt::Debug for DeclarationIndexes {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("DeclarationIndexes")
-    }
-}
-
-impl crate::source_state::TypedTrees {
-    pub(crate) fn seal_declaration_indexes(&mut self) {
-        self.declaration_indexes.state_declarations.unseal();
-        self.prepare_root_state_declarations();
-        self.declaration_indexes
-            .state_declarations
-            .seal_with(StateDeclarationIndex::densify);
-    }
-
-    pub(crate) fn unseal_declaration_indexes(&mut self) {
-        self.declaration_indexes.state_declarations.unseal();
-    }
-
-    pub fn machine_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.tables
-            .machines
-            .first_position_for_symbol(self.roots.machines, symbol)
-            .map(|position| position as usize)
-    }
-
-    pub fn machine_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
-        self.tables
-            .machines
-            .positions_for_symbol(self.roots.machines, symbol)
-    }
-
-    pub fn machine_by_symbol(&self, symbol: SymbolHandle) -> Option<&machine::Machine> {
-        self.machine_position_by_symbol(symbol)
-            .map(|position| self.machines().at(position))
-    }
-
-    pub fn machine_declaration_for_lexical_scope(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<&machine::Machine> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        if let Some(machine) = self.machine_by_symbol(symbol) {
-            return Some(machine);
-        }
-        self.tables.machines.retained_declaration(symbol)
-    }
-
-    /// Follow the authored machine nesting, including for a specialized body
-    /// whose executable symbol lives outside its template's lexical scope.
-    pub fn enclosing_machines(
-        &self,
-        caller: symbols::SymbolHandle,
-    ) -> impl Iterator<Item = &machine::Machine> {
-        let mut owner = caller;
-        let mut visited = vec![owner];
-        std::iter::from_fn(move || {
-            owner = self.declaration_scope_parent(owner);
-            if !owner.is_valid() || visited.contains(&owner) {
-                return None;
-            }
-            let declaration = self.machine_declaration_for_lexical_scope(owner)?;
-            visited.push(owner);
-            Some(declaration)
-        })
-        .fuse()
-    }
-
-    pub fn state_position_by_symbol(
-        &self,
-        machine: SymbolHandle,
-        state: SymbolHandle,
-    ) -> Option<usize> {
-        if !machine.is_valid() || !state.is_valid() {
-            return None;
-        }
-        self.state_positions_for_symbol(state)
-            .into_iter()
-            .find(|(machine_position, _)| {
-                self.machines()[*machine_position as usize].symbol == machine
-            })
-            .map(|(_, state_position)| state_position as usize)
-    }
-
-    pub(crate) fn with_state_positions_for_symbol<R>(
-        &self,
-        symbol: SymbolHandle,
-        read: impl FnOnce(&[(u32, u32)]) -> R,
-    ) -> R {
-        let positions = self.state_positions_for_symbol(symbol);
-        read(&positions)
-    }
-
-    pub(crate) fn state_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<(u32, u32)> {
-        use crate::source_state::spelled_declarations::roster_offset;
-        let candidates = self.tables.machine_states.handles_for_symbol(symbol);
-        if candidates.is_empty() {
-            return Vec::new();
-        }
-        let machine_roster = self.roots.machines;
-        let live_machines = self.tables.machines.span_or_empty(machine_roster).len() as u32;
-        if live_machines == 0 {
-            return Vec::new();
-        }
-        let mut positions = Vec::with_capacity(candidates.len());
-        for &state_handle in candidates {
-            for &machine_handle in self.tables.machines.machines_owning_state(state_handle) {
-                let Some(machine_offset) =
-                    roster_offset(machine_roster, live_machines, machine_handle)
-                else {
-                    continue;
-                };
-                let machine = self.tables.machines.get(machine_handle);
-                let live_states = self
-                    .tables
-                    .machine_states
-                    .span_or_empty(machine.states)
-                    .len() as u32;
-                if let Some(state_offset) = roster_offset(machine.states, live_states, state_handle)
-                {
-                    positions.push((machine_offset, state_offset));
-                }
-            }
-        }
-        if positions.len() > 1 {
-            positions.sort_unstable();
-            positions.dedup();
-        }
-        positions
-    }
-
-    pub fn machine_by_own_or_state_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<&machine::Machine> {
-        let direct = self
-            .tables
-            .machines
-            .first_position_for_symbol(self.roots.machines, symbol);
-        let containing = self
-            .state_positions_for_symbol(symbol)
-            .first()
-            .map(|(machine_position, _)| *machine_position);
-        let position = match (direct, containing) {
-            (Some(direct), Some(containing)) => direct.min(containing),
-            (direct, containing) => direct.or(containing)?,
-        };
-        Some(self.machines().at(position as usize))
-    }
-
-    pub fn machine_by_entry_state_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<(&machine::Machine, &crate::source_state::state::State)> {
-        let machine_position = self
-            .state_positions_for_symbol(symbol)
-            .into_iter()
-            .find(|(_, state_position)| *state_position == 0)
-            .map(|(machine_position, _)| machine_position)?;
-        let machine = self.machines().at(machine_position as usize);
-        Some((machine, self.machine_states(machine).at(0)))
-    }
-
-    pub fn unique_machine_by_entry_state_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<(&machine::Machine, &crate::source_state::state::State)> {
-        let positions = self.state_positions_for_symbol(symbol);
-        let mut entries = positions
-            .into_iter()
-            .filter(|(_, state_position)| *state_position == 0)
-            .map(|(machine_position, _)| machine_position);
-        let first = entries.next()?;
-        let machine_position = entries.next().is_none().then_some(first)?;
-        let machine = self.machines().at(machine_position as usize);
-        Some((machine, self.machine_states(machine).at(0)))
-    }
-
-    pub fn data_type_parameter_by_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<&data::TypeParameter> {
-        let handle = self.data_type_parameter_handle_by_symbol(symbol)?;
-        Some(self.data_type_parameters.get(handle))
-    }
-
-    pub fn data_type_parameter_handle_by_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<arena::Handle<data::TypeParameter>> {
-        self.data_type_parameters
-            .handles_for_symbol(symbol)
-            .last()
-            .copied()
-    }
-
-    pub fn first_data_type_parameter_by_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<&data::TypeParameter> {
-        let handle = self
-            .data_type_parameters
-            .handles_for_symbol(symbol)
-            .first()
-            .copied()?;
-        Some(self.data_type_parameters.get(handle))
-    }
-
-    pub fn data_definition_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
-        self.tables
-            .data_definitions
-            .first_position_for_symbol(self.roots.data_definitions, symbol)
-    }
-
-    pub fn data_definition_by_symbol(&self, symbol: SymbolHandle) -> Option<&data::DataDefinition> {
-        self.data_definition_position_by_symbol(symbol)
-            .map(|position| self.data_definitions().at(position))
-    }
-
-    /// A toolchain Build declaration is identified by its resolved symbol and
-    /// source owner. User declarations can have the same unqualified name.
-    pub fn is_exact_toolchain_build_prelude_data(
-        &self,
-        symbol: SymbolHandle,
-        expected_name: &str,
-    ) -> bool {
-        self.data_definition_by_symbol(symbol)
-            .is_some_and(|definition| {
-                definition.name.as_str() == expected_name
-                    && self.symbols.is_build_prelude_symbol(symbol)
-            })
-    }
-
-    pub fn unique_data_definition_by_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<&data::DataDefinition> {
-        let position = self
-            .tables
-            .data_definitions
-            .unique_position_for_symbol(self.roots.data_definitions, symbol)?;
-        self.data_definitions().get(position)
-    }
-
-    pub fn data_definition_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
-        self.tables
-            .data_definitions
-            .positions_for_symbol(self.roots.data_definitions, symbol)
-    }
-
-    pub fn data_definition_positions_for_name(&self, name: &str) -> Vec<u32> {
-        self.tables
-            .data_definitions
-            .positions_for_name(self.roots.data_definitions, name)
-    }
-
-    pub fn const_declaration_by_symbol(&self, symbol: SymbolHandle) -> Option<&ConstDeclaration> {
-        let position = self
-            .tables
-            .const_declarations
-            .first_position_for_symbol(self.roots.const_declarations, symbol)?;
-        self.const_declarations().get(position)
-    }
-
-    pub fn const_declaration_for_evaluation_entry(
-        &self,
-        entry: SymbolHandle,
-    ) -> Option<&ConstDeclaration> {
-        use crate::source_state::spelled_declarations::roster_offset;
-        if !entry.is_valid() {
-            return None;
-        }
-        let declarations = self.const_declarations();
-        let live_len = declarations.len() as u32;
-        if live_len == 0 {
-            return None;
-        }
-        let mut best: Option<u32> = None;
-        for &machine_handle in self.tables.machines.handles_for_symbol(entry) {
-            for &const_handle in self
-                .tables
-                .const_declarations
-                .handles_for_evaluation_entry(machine_handle)
-            {
-                if let Some(offset) =
-                    roster_offset(self.roots.const_declarations, live_len, const_handle)
-                    && best.is_none_or(|current| offset < current)
-                {
-                    best = Some(offset);
-                }
-            }
-        }
-        declarations.get(best? as usize)
-    }
-
-    pub fn domain_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
-        self.tables
-            .domain_definitions
-            .first_position_for_symbol(self.roots.domain_definitions, symbol)
-    }
-
-    pub fn trait_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
-        self.tables
-            .traits
-            .first_position_for_symbol(self.roots.traits, symbol)
-    }
-
-    pub fn trait_signature_position(&self, symbol: SymbolHandle) -> Option<(usize, usize)> {
-        use crate::source_state::spelled_declarations::roster_offset;
-        let candidates = self
-            .tables
-            .trait_machine_signatures
-            .handles_for_symbol(symbol);
-        if candidates.is_empty() {
-            return None;
-        }
-        let trait_roster = self.roots.traits;
-        let live_traits = self.tables.traits.span_or_empty(trait_roster).len() as u32;
-        if live_traits == 0 {
-            return None;
-        }
-        let mut best: Option<(u32, u32)> = None;
-        for &sig_handle in candidates {
-            for &trait_handle in self.tables.traits.traits_owning_signature(sig_handle) {
-                let Some(trait_offset) = roster_offset(trait_roster, live_traits, trait_handle)
-                else {
-                    continue;
-                };
-                let trait_def = self.tables.traits.get(trait_handle);
-                let live_sigs = self
-                    .tables
-                    .trait_machine_signatures
-                    .span_or_empty(trait_def.machines)
-                    .len() as u32;
-                let Some(sig_offset) = roster_offset(trait_def.machines, live_sigs, sig_handle)
-                else {
-                    continue;
-                };
-                let pair = (trait_offset, sig_offset);
-                if best.is_none_or(|current| pair < current) {
-                    best = Some(pair);
-                }
-            }
-        }
-        best.map(|(trait_offset, sig_offset)| (trait_offset as usize, sig_offset as usize))
-    }
-
-    pub fn domain_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<usize> {
-        self.tables
-            .domain_definitions
-            .positions_for_symbol(self.roots.domain_definitions, symbol)
-    }
-
-    pub fn domain_positions_for_relative_spelling(&self, spelling: &str) -> Vec<usize> {
-        self.tables
-            .domain_definitions
-            .positions_for_relative_spelling(self.roots.domain_definitions, spelling)
     }
 }

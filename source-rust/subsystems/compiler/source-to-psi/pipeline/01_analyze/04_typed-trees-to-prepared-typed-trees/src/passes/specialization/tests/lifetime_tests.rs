@@ -564,7 +564,7 @@ fn borrowed_type_arguments_share_code_and_keep_each_call_scope() {
         program
             .expression_table
             .set_static_machine_application_arguments(application, std::slice::from_ref(&argument));
-        let StatementNode::Call(call) = program.statement_table.statement_mut(statement) else {
+        let Some(call) = program.statement_table.call_mut(statement) else {
             panic!("the caller invokes the generic helper");
         };
         call.machine_arguments = Box::new([argument]);
