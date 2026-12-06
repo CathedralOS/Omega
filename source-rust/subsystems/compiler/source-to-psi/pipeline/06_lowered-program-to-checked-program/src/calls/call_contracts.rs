@@ -894,7 +894,7 @@ pub(crate) fn invocation_with_inputs<'a>(
                 ) => {
                     if !boundary.crash_routes.is_empty() {
                         return Err(crate::refusal(
-                            RefusalReason::Unsupported,
+                            RefusalReason::Violation,
                             caller.id,
                             concerns,
                             "external completion that declares a crash route",
