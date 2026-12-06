@@ -1645,11 +1645,11 @@ fn a_boundary_requirement_is_judged_at_the_type_a_call_applies_it_at() {
     };
     call.authored_machine_application = second.2;
     let refusal = read_applied_boundary(&typed.into()).unwrap_err();
-    assert_eq!(refusal.reason, RefusalReason::Unsupported);
+    assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
     assert!(
         refusal
             .detail
-            .starts_with("call closed requirement call selects another bound application"),
+            .starts_with("closed requirement call selects another bound application"),
         "{refusal:?}"
     );
 }
@@ -4855,11 +4855,13 @@ fn generic_named_map_captures_keep_every_unused_binder() {
         .captured_machine_applications
         .insert(captures[1].clone());
     // A second preparation would reconstruct the deliberately deleted capture.
-    let verdict = judge(invocation(missing)).unwrap();
+    let refusal = judge(invocation(missing)).unwrap_err();
+    assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
     assert!(
-        matches!(&verdict, RouteVerdict::FallBack(refusal)
-        if refusal.detail.contains("named map body has no prepared capture")),
-        "{verdict:?}"
+        refusal
+            .detail
+            .contains("named map body has no prepared capture"),
+        "{refusal:?}"
     );
 }
 
@@ -5019,11 +5021,13 @@ fn private_helpers_belong_to_their_own_map_application() {
                 .is_none()
         );
     }
-    let verdict = judge(invocation(program)).unwrap();
+    let refusal = judge(invocation(program)).unwrap_err();
+    assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
     assert!(
-        matches!(&verdict, RouteVerdict::FallBack(refusal)
-        if refusal.detail.contains("nested call belongs to another enclosing application")),
-        "{verdict:?}"
+        refusal
+            .detail
+            .contains("nested call belongs to another enclosing application"),
+        "{refusal:?}"
     );
 }
 
