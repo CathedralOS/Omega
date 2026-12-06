@@ -259,7 +259,7 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
         let opened: |directory|::WindowsDirectoryOpening = blocks? |directory|::windows_filesystem_open_dir(path);
         transition opened {
             |directory|::WindowsDirectoryOpening::Error { kind } -> (|filesystem|::OpenDirResult::Error { kind: kind }),
-            |directory|::WindowsDirectoryOpening::Ok { directory } -> (|filesystem|::OpenDirResult::Ok { directory: (move directory) as + |filesystem|::DirectoryCursor::Open })
+            |directory|::WindowsDirectoryOpening::Ok { directory } -> (|filesystem|::OpenDirResult::Ok { directory: |filesystem|::ReadDir { cursor: (move directory) as + |filesystem|::DirectoryCursor::Open } })
         }
     }
 
@@ -269,8 +269,8 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
     }
 
     machine close_dir(directory: |filesystem|::ReadDir) -> |filesystem|::UnitResult blocks? {
-        let |filesystem|::DirectoryCursor { handle, records, offset, length, position, finished } = move directory;
-        blocks? |handles|::windows_filesystem_close(|filesystem|::File { handle: handle })
+        let |filesystem|::ReadDir { cursor } = move directory;
+        blocks? |handles|::windows_filesystem_close(|filesystem|::File { handle: cursor.handle as - |filesystem|::DirectoryDescriptor })
     }
 
     machine read_dir_count(path: @[u8] in |paths|::Path) -> |filesystem|::IoResult

@@ -175,6 +175,35 @@ requires count <= 765 {
     machine complete() {}
 }
 
+// FileModeInformation is the I/O manager's own file-object mode query. Refuse
+// asynchronous disk handles before a native directory query can borrow output.
+machine windows_directory_sync_disk(handle: u64) -> i64 in |metadata_io|::WindowsSyncDiskOrAbsent
+reaches |authority|::FilesystemMetadataQuery blocks? {
+    let disk: i64 in |metadata_io|::WindowsDiskFileOrAbsent = blocks? |classifier|::windows_classify_metadata_disk_file(handle);
+    let raw: i64 = disk as - |metadata_io|::WindowsDiskFileOrAbsent;
+    let checked: i64 = blocks? check(raw);
+    checked as + |metadata_io|::WindowsSyncDiskOrAbsent
+    machine check(handle: i64) -> i64 ensures result != -1 blocks? {
+        transition handle != 0 && handle != -1 { true -> blocks? query(handle), false -> 0 }
+    }
+    machine query(handle: i64) -> i64 requires handle != -1 ensures result != -1 blocks? {
+        mutable completion: |win_io|::WindowsFilesystemIoStatus;
+        mutable mode: u32 = 0;
+        let status: i32 = blocks? |win_io|::WindowsFilesystemIo::c_file_mode(handle, @mutable completion, @mutable mode, 4, 16);
+        transition status == 0 {
+            true -> checked(handle, completion.information, mode),
+            false -> failed(|win_io|::WindowsFilesystemIo::c_status_to_error(status))
+        }
+    }
+    machine checked(handle: i64, returned: u64, mode: u32) -> i64 requires handle != -1 ensures result != -1 {
+        transition returned == 4 && (mode & 48) != 0 { true -> (handle), false -> failed(87) }
+    }
+    machine failed(code: u32) -> i64 ensures result != -1 {
+        |win_io|::WindowsFilesystemIo::c_set_last_error(code);
+        0
+    }
+}
+
 // Duplicate before classification. The duplicate pins this exact file object
 // while its shared enumeration position advances. Release it on every outcome.
 machine windows_directory_page(handle: u64, output: @mutable |win_fs|::WindowsDirectoryPage) -> |win_fs|::WindowsDirectoryPageResult
@@ -182,7 +211,7 @@ reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     let pinned: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
     transition pinned != 0 { true -> blocks? query(pinned, output), false -> error() }
     machine query(pinned: u64, output: @mutable |win_fs|::WindowsDirectoryPage) -> |win_fs|::WindowsDirectoryPageResult blocks? {
-        let disk: i64 in |metadata_io|::WindowsDiskFileOrAbsent = blocks? |classifier|::windows_classify_metadata_disk_file(pinned);
+        let disk: i64 in |metadata_io|::WindowsSyncDiskOrAbsent = blocks? windows_directory_sync_disk(pinned);
         let result: |win_fs|::WindowsDirectoryPageResult = blocks? classified(disk, output);
         let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(pinned);
         transition released == 0 { true -> result, false -> release_error(result) }
@@ -193,11 +222,11 @@ reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
             _ -> error()
         }
     }
-    machine classified(disk: i64 in |metadata_io|::WindowsDiskFileOrAbsent, output: @mutable |win_fs|::WindowsDirectoryPage) -> |win_fs|::WindowsDirectoryPageResult blocks? {
-        transition (disk as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 { true -> blocks? read(disk, output), false -> error() }
+    machine classified(disk: i64 in |metadata_io|::WindowsSyncDiskOrAbsent, output: @mutable |win_fs|::WindowsDirectoryPage) -> |win_fs|::WindowsDirectoryPageResult blocks? {
+        transition (disk as - |metadata_io|::WindowsSyncDiskOrAbsent) != 0 { true -> blocks? read(disk, output), false -> error() }
     }
-    machine read(disk: i64 in |metadata_io|::WindowsDiskFileOrAbsent, output: @mutable |win_fs|::WindowsDirectoryPage) -> |win_fs|::WindowsDirectoryPageResult
-    requires (disk as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 blocks? {
+    machine read(disk: i64 in |metadata_io|::WindowsSyncDiskOrAbsent, output: @mutable |win_fs|::WindowsDirectoryPage) -> |win_fs|::WindowsDirectoryPageResult
+    requires (disk as - |metadata_io|::WindowsSyncDiskOrAbsent) != 0 blocks? {
         let ok: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::directory_page(disk, 14, output, 1024);
         transition ok != 0 { true -> |win_fs|::WindowsDirectoryPageResult::Filled, false -> query_error() }
     }

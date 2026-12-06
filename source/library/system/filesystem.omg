@@ -1,5 +1,4 @@
 use filesystem_host.omg as paths;
-use {omega}/language/core/access/access.omg as access;
 use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 use {omega}/language/core/filesystem_authority.omg as authority;
@@ -78,8 +77,8 @@ public data DirEntry [copy] {
 
 // The target keeps both its open handle and unconsumed native records here.
 // Each successful open returns an independent owner. Closing consumes it.
-public data DirectoryCursor [linear] {
-    handle: u64;
+public data DirectoryCursor {
+    handle: u64 in DirectoryDescriptor;
     records: [u8; 1024];
     offset: u64;
     length: u64;
@@ -87,20 +86,18 @@ public data DirectoryCursor [linear] {
     finished: bool;
 }
 
-// Only the selected open operation can issue an owner. Its cursor may be
-// forwarded by clients, while only advance and close may inspect its contents.
-public domain DirectoryCursor::Open access DirectoryCursorAccess;
-public data ReadDir = DirectoryCursor in DirectoryCursor::Open;
+// Both the backing and its encoded descriptor are issued. Guessing a handle
+// or reconstructing its fields does not create a directory stream.
+public domain u64::DirectoryDescriptor access |layout|::IssuedByAny<2, [
+    |reflect|::callable(Filesystem::open_dir), |reflect|::callable(directory_descriptor)
+]>;
+public domain DirectoryCursor::Open access |layout|::IssuedBy<|reflect|::callable(Filesystem::open_dir)>;
+public data ReadDir [linear] {
+    cursor: DirectoryCursor in DirectoryCursor::Open;
+}
 
-DirectoryCursorAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
-        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [|reflect|::callable(Filesystem::open_dir)]
-        });
-        |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(Filesystem::read_dir_next), |reflect|::callable(Filesystem::close_dir)]);
-        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(Filesystem::read_dir_next)]);
-        plan
-    }
+machine directory_descriptor(value: u64) -> u64 in DirectoryDescriptor {
+    value as +DirectoryDescriptor
 }
 
 public data OpenDirResult {

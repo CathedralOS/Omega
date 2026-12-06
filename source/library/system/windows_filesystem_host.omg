@@ -106,6 +106,8 @@ public boundary trait WindowsFilesystemHost {
 ;
     machine unlock_file(handle: u64) -> i32 reaches none blocks?
 ;
+    // Pin this same open disk object and require synchronous I/O. Reject an
+    // overlapped handle before borrowing the output for a directory query.
     machine directory_page(handle: u64, output: @mutable WindowsDirectoryPage) -> WindowsDirectoryPageResult
     reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks?
 ;
