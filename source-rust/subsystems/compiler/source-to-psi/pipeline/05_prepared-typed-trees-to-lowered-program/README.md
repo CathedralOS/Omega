@@ -576,7 +576,7 @@ and `crashes Abort` clauses with or without route guards over the formals;
 form the kernel denotes a false integer equality by; a `requires` or
 `ensures` clause that compares mathematical integers
 ([Mathematical integers in a clause](#mathematical-integers-in-a-clause));
-`crash Trap;` and `crash Abort;`; guarded transition arms; and returns. A call
+`crash Trap;` and `crash Abort;`; guarded transition arms (named targets carry only bare unqualified machine names from stage 01, while qualified, module, conformance and receiver arm calls arrive through the expression route); and returns. A call
 of a machine that may return is an operation wherever it stands, and carries
 the callee's crash routes when it publishes any. A call of a machine with no
 normal completion becomes the block's no-normal invocation wherever it occurs.

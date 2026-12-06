@@ -159,8 +159,8 @@ pub(in crate::read) struct ClauseScope<'s> {
     /// (`requirement_signature`). A name that resolves to one is that
     /// literal.
     pub(in crate::read) bound: &'s [(SymbolHandle, ScalarTerm)],
-    /// The callable whose reserved `result` this clause may name (the
-    /// machine's one state; see `TableNamePath::reserved_result_of`).
+    /// The declaration that owns the clause. For a machine contract this is
+    /// the state whose reserved `result` the clause may name.
     pub(in crate::read) owner: SymbolHandle,
     pub(in crate::read) result: ResultTerm,
     /// Set for a clause of a data declaration's `requires`: the type whose

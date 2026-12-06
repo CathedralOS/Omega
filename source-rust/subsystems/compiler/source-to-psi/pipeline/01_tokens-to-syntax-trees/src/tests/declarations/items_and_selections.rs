@@ -178,7 +178,11 @@ fn first_machine_statements(parsed: &syntax_trees::SyntaxTrees) -> &[StatementHa
 fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
     for (target, named, suspend_marker, block_marker) in [
         ("blocks next(input; proof)", true, false, true),
+        ("blocks? next(input; proof)", true, false, true),
         ("suspends blocks next(input; proof)", true, true, true),
+        ("blocks? Main::next(input; proof)", false, false, true),
+        ("suspends? Main::next(input; proof)", false, true, false),
+        ("blocks? |helper|::next(input; proof)", false, false, true),
         ("(blocks next(input; proof))", false, false, true),
         // `blocks (callee)(args)` acknowledges a parenthesized runtime call,
         // while `blocks(args)` is an ordinary call of the contextual name.
@@ -221,7 +225,7 @@ fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
                     call.operational_acknowledgement.acknowledges_suspend, suspend_marker,
                     "{target}",
                 );
-                if !block_marker {
+                if !block_marker && !suspend_marker {
                     let ExpressionNode::Call(callee) = parsed.expressions.expression(call.callee)
                     else {
                         panic!("computed result of the ordinary blocks call: {target}")
@@ -241,9 +245,11 @@ fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
 fn tail_targets_preserve_other_receiver_calls_without_reclassifying_state_coordinates() {
     for (target, named) in [
         ("next", true),
-        // A qualifier can name a trait or an implementation parameter, whose
-        // requirement only a value call selects.
+        // A qualifier can name a file module, trait, conformance or
+        // implementation parameter, which only a value call resolves.
         ("Main::next", false),
+        ("|helper|::next", false),
+        ("|helper|::Main::next", false),
         ("other.next", false),
         ("main.child.next", false),
         ("other.child.next", false),
@@ -276,8 +282,13 @@ fn tail_targets_preserve_other_receiver_calls_without_reclassifying_state_coordi
             let ExpressionNode::Call(call) = parsed.expressions.expression(*expression) else {
                 panic!("receiver call lost: {target}");
             };
-            assert!(call.receiver.is_valid());
-            assert_eq!(call.target.as_str(&parsed), "next");
+            if target == "|helper|::next" {
+                assert!(!call.receiver.is_valid());
+                assert_eq!(call.target.as_str(&parsed), "|helper|::next");
+            } else {
+                assert!(call.receiver.is_valid());
+                assert_eq!(call.target.as_str(&parsed), "next");
+            }
             assert_eq!(call.arguments.count(), 1);
             assert_eq!(call.evidence_arguments[0].as_str(&parsed), "proof");
             if target == "other.next" {

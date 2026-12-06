@@ -193,13 +193,28 @@ impl<'a> Storage<'a> {
                     when_false,
                     ..
                 } => {
-                    if !when_true.structural_arguments.is_empty()
-                        || !when_false.structural_arguments.is_empty()
-                    {
-                        return Err(self.unsupported(
-                            Construct::Block(block.id),
-                            "storage passed on a conditional edge",
-                        ));
+                    for successor in [when_true, when_false] {
+                        if successor.structural_arguments.is_empty() {
+                            continue;
+                        }
+                        let at = Construct::Edge(successor.edge);
+                        let used = successor
+                            .structural_arguments
+                            .iter()
+                            .map(|argument| self.argument(argument, at))
+                            .collect::<Checked<Vec<_>>>()?;
+                        touches.push(Touch {
+                            cleanup: None,
+                            at,
+                            block: block.id,
+                            up_to: usize::MAX,
+                            named: used.clone(),
+                            used,
+                            relied: Vec::new(),
+                            how: Touching::Whole,
+                            judged: true,
+                            releases: false,
+                        });
                     }
                     continue;
                 }

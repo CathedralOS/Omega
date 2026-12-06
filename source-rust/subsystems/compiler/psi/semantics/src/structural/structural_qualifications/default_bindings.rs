@@ -210,6 +210,13 @@ pub(super) struct DefaultBindings(pub(super) Rerooted);
 
 impl crate::substitution::clauses::ClauseBindings for DefaultBindings {
     type Error = &'static str;
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        self.0.projected_identity(subject)
+    }
+
     fn value(&mut self, id: ValueId, ty: ScalarType) -> Result<ScalarTerm, Self::Error> {
         self.0.value(id, ty)
     }
@@ -524,25 +531,48 @@ pub(super) struct Rerooted {
 }
 
 impl Rerooted {
+    fn prefixed_path<Step: Clone>(
+        &self,
+        root: PlaceId,
+        path: &[Step],
+        referent: Step,
+    ) -> Result<Vec<Step>, &'static str> {
+        if root != self.subject {
+            return Err("a domain predicate observes storage outside its subject");
+        }
+        let mut result = Vec::with_capacity(path.len() + usize::from(self.referent));
+        if self.referent {
+            result.push(referent);
+        }
+        result.extend_from_slice(path);
+        Ok(result)
+    }
+
     pub(super) fn path(
         &self,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<Vec<CanonicalStructuralPathSegment>, &'static str> {
-        if root != self.subject {
-            return Err("a domain predicate observes storage outside its subject");
-        }
-        let mut rerooted = Vec::with_capacity(path.len() + 1);
-        if self.referent {
-            rerooted.push(CanonicalStructuralPathSegment::Referent);
-        }
-        rerooted.extend_from_slice(path);
-        Ok(rerooted)
+        self.prefixed_path(root, path, CanonicalStructuralPathSegment::Referent)
     }
 }
 
 impl crate::substitution::clauses::ClauseBindings for Rerooted {
     type Error = &'static str;
+
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        Ok(semantic_vocabulary::ProjectedClauseInput {
+            root: self.root,
+            path: self.prefixed_path(
+                subject.root,
+                &subject.path,
+                semantic_vocabulary::ScalarReadProjection::Referent,
+            )?,
+        })
+    }
 
     fn value(&mut self, _: ValueId, _: ScalarType) -> Result<ScalarTerm, Self::Error> {
         Err("a structural domain predicate names a value")
@@ -613,17 +643,13 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
         path: &[semantic_vocabulary::ScalarReadProjection],
         ty: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
-        if root != self.subject {
-            return Err("a domain predicate observes storage outside its subject");
-        }
-        let mut rerooted = Vec::with_capacity(path.len() + 1);
-        if self.referent {
-            rerooted.push(semantic_vocabulary::ScalarReadProjection::Referent);
-        }
-        rerooted.extend(path.iter().cloned());
         Ok(ScalarTerm::StructuralRead {
             root: self.root,
-            path: rerooted,
+            path: self.prefixed_path(
+                root,
+                path,
+                semantic_vocabulary::ScalarReadProjection::Referent,
+            )?,
             scalar_type: ty,
         })
     }

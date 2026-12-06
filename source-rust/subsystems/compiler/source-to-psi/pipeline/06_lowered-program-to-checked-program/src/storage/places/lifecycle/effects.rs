@@ -98,8 +98,8 @@ impl<'a> Storage<'a> {
                     self.argument(&self.byte_operand_argument(operand, concerns)?, concerns)
                 })
                 .collect(),
-            OperationKind::StructuralCaseLeafCopy { .. } => {
-                Err(self.unsupported(concerns, "a case leaf copy"))
+            OperationKind::StructuralCaseLeafCopy { source, path } => {
+                Ok(vec![self.canonical_observed(*source, path, concerns)?])
             }
             // A call's record arguments; every other operation reads no
             // storage, by the lowered form's own accessor.
@@ -543,7 +543,7 @@ impl<'a> Storage<'a> {
                     &home.path,
                 )
                 .ok_or_else(|| {
-                    self.unsupported(
+                    self.foreign(
                         concerns,
                         "the checked local callback input lost its storage path",
                     )

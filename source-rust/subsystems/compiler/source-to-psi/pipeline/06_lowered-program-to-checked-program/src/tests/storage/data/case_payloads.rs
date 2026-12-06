@@ -1026,3 +1026,432 @@ machine build_entry(interval: Interval) -> u64 {
         "{negative:?}"
     );
 }
+
+fn prepare_build_compilation(
+    build: &str,
+) -> terminal_check_tables::compilation::TerminalCompilation {
+    use crate::tests::build_purpose::{frontier_with_core, package, roster, symbol};
+    use source_provenance::DependencyScope;
+    let typed = crate::prepare_fixture(frontier_with_core(
+        "machine product_entry() { }",
+        build,
+        DependencyScope::Build,
+        &[],
+    ));
+    let entry = symbol(typed.trees(), "build_entry");
+    crate::lowering::prepare_compilation(
+        &typed,
+        roster(&[entry], &[Some(package())], DependencyScope::Build),
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .expect("fixture must lower to checker input")
+    .program
+}
+
+#[test]
+fn structural_case_leaf_copy_judges_active_case_and_refuses_wrong_case_or_write_only() {
+    use semantic_vocabulary::CanonicalStructuralPathSegment as Canonical;
+    use terminal_check_tables::compilation::TerminalCompilation;
+    use terminal_psi::{OperationKind, StructuralPathSegment, StructuralTypeShape};
+
+    let source = r#"
+data Pair [copy] { a: u64; b: u64; }
+data Choice [copy] {
+    case First(inner: Pair);
+    case Second(inner: Pair);
+}
+machine build_entry() -> u64
+ensures result == 42 {
+    let choice: Choice = Choice::First { inner: Pair { a: 42u64, b: 1u64 } };
+    match choice {
+        Choice::First { inner } -> {
+            let copied: Pair = inner;
+            copied.a
+        },
+        Choice::Second { inner } -> inner.b,
+    }
+}
+"#;
+    let base = prepare_build_compilation(source);
+
+    let rewrite_copy = |program: &mut TerminalCompilation, use_wrong_case: bool| {
+        let TerminalCompilation::Prepared(prepared) = program else {
+            panic!("expected prepared compilation");
+        };
+        let module = &mut prepared.closure.as_mut().unwrap().module;
+        let (first_case, first_field, second_case, second_field) = module
+            .types
+            .structural_types
+            .iter()
+            .find_map(|decl| {
+                let StructuralTypeShape::Sum { cases } = &decl.shape else {
+                    return None;
+                };
+                if cases.len() != 2 {
+                    return None;
+                }
+                let f0 = cases[0].fields.first()?;
+                let f1 = cases[1].fields.first()?;
+                Some((cases[0].id, f0.id, cases[1].id, f1.id))
+            })
+            .expect("Choice sum declaration with two single-field cases");
+
+        let mut rewrote = false;
+        for machine in &mut module.machines {
+            for block in &mut machine.blocks {
+                for op in &mut block.operations {
+                    if let OperationKind::StructuralLeafCopy { source, path } = &op.kind
+                        && matches!(path.first(), Some(StructuralPathSegment::Case(case)) if *case == first_case)
+                        && path.len() == 2
+                    {
+                        let canonical_path = if use_wrong_case {
+                            vec![Canonical::Case(second_case), Canonical::Field(second_field)]
+                        } else {
+                            vec![Canonical::Case(first_case), Canonical::Field(first_field)]
+                        };
+                        op.kind = OperationKind::StructuralCaseLeafCopy {
+                            source: *source,
+                            path: canonical_path,
+                        };
+                        rewrote = true;
+                    }
+                }
+            }
+        }
+        assert!(
+            rewrote,
+            "expected StructuralLeafCopy of Choice::First.inner"
+        );
+    };
+
+    // Positive: active case copy proves `result == 42`, publishes, and executes to 42.
+    let mut positive = base.clone();
+    rewrite_copy(&mut positive, false);
+    let accepted =
+        match crate::tests::entryless::whole_subject_result(crate::judge_compilation(positive))
+            .unwrap()
+        {
+            RouteVerdict::Accepted(accepted) => accepted,
+            other => panic!("active StructuralCaseLeafCopy must accept: {other:?}"),
+        };
+    let publication = accepted.publish_invocation().unwrap();
+    let program =
+        terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = program.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Scalar(
+                    terminal_interpreter::TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(42),
+                        ..
+                    }
+                )
+            )
+        ),
+        "{status:?}"
+    );
+
+    // Negative twin 1: copying the inactive `Second` case inside `First`'s arm must reject with NO_CASE.
+    let mut wrong_case = base;
+    rewrite_copy(&mut wrong_case, true);
+    let wrong_verdict =
+        crate::tests::entryless::whole_subject_result(crate::judge_compilation(wrong_case))
+            .unwrap();
+    match &wrong_verdict {
+        RouteVerdict::Rejected { unestablished, .. } => {
+            assert!(
+                unestablished.iter().any(|row| row.detail == NO_CASE),
+                "expected NO_CASE rejection, got: {wrong_verdict:?}"
+            );
+        }
+        other => panic!("wrong-case StructuralCaseLeafCopy must reject: {other:?}"),
+    }
+
+    // Negative twin 2: `StructuralCaseLeafCopy` through a write-only parameter must reject as a violation.
+    let wo_source = r#"
+data Pair [copy] { a: u64; b: u64; }
+data Choice [copy] {
+    case First(inner: Pair);
+    case Second(inner: Pair);
+}
+machine build_entry(choice: @Choice) -> u64 {
+    match choice {
+        Choice::First { inner } -> {
+            let copied: Pair = inner;
+            copied.a
+        },
+        Choice::Second { inner } -> inner.b,
+    }
+}
+"#;
+    let mut wo = prepare_build_compilation(wo_source);
+    rewrite_copy(&mut wo, false);
+    let TerminalCompilation::Prepared(ref mut prepared) = wo else {
+        panic!("expected prepared compilation");
+    };
+    let module = &mut prepared.closure.as_mut().unwrap().module;
+    let entry_machine = module
+        .machines
+        .iter_mut()
+        .find(|m| !m.structural_parameters.is_empty())
+        .expect("entry machine with choice parameter");
+    entry_machine.structural_parameters[0].access = terminal_psi::StructuralAccess::WriteOnlyBorrow;
+    let wo_verdict =
+        crate::tests::entryless::whole_subject_result(crate::judge_compilation(wo)).unwrap();
+    match &wo_verdict {
+        RouteVerdict::FallBack(refusal) => {
+            assert_eq!(refusal.reason, RefusalReason::Violation, "{wo_verdict:?}");
+            assert!(
+                refusal
+                    .detail
+                    .contains("cannot read stored contents through write-only access"),
+                "{wo_verdict:?}"
+            );
+        }
+        RouteVerdict::Rejected { violations, .. } => {
+            assert!(
+                violations.iter().any(|row| row
+                    .statement
+                    .contains("cannot read stored contents through write-only access")),
+                "{wo_verdict:?}"
+            );
+        }
+        other => panic!("write-only StructuralCaseLeafCopy must reject as violation: {other:?}"),
+    }
+}
+
+#[test]
+fn conditional_edge_structural_arguments_judge_live_and_reject_incomplete_storage() {
+    use terminal_check_tables::compilation::TerminalCompilation;
+    use terminal_psi::{OperationKind, StructuralArgument, Terminator};
+
+    let source = r#"
+data Pair [copy] { a: u64; b: u64; }
+machine build_entry() -> u64
+ensures result == 42 {
+    let flag: bool = true;
+    let left: Pair = Pair { a: 42u64, b: 1u64 };
+    let right: Pair = Pair { a: 42u64, b: 2u64 };
+    let chosen: Pair = match flag {
+        true -> left,
+        _ -> right,
+    };
+    chosen.a
+}
+"#;
+    let pass_on_true_edge = |program: &mut TerminalCompilation,
+                             direct_true_source: bool|
+     -> semantic_vocabulary::EdgeId {
+        let TerminalCompilation::Prepared(prepared) = program else {
+            panic!("expected prepared compilation");
+        };
+        let closure = prepared.closure.as_mut().unwrap();
+        let machine = closure
+            .module
+            .machines
+            .iter_mut()
+            .find(|m| {
+                m.blocks
+                    .iter()
+                    .any(|b| matches!(b.terminator, Terminator::Conditional { .. }))
+            })
+            .expect("entry machine with Conditional terminator");
+        let machine_id = machine.id;
+
+        let cond_idx = machine
+            .blocks
+            .iter()
+            .position(|b| matches!(b.terminator, Terminator::Conditional { .. }))
+            .unwrap();
+        let (true_edge, true_target, false_target) = match &machine.blocks[cond_idx].terminator {
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => (when_true.edge, when_true.target, when_false.target),
+            _ => unreachable!(),
+        };
+        let true_idx = machine
+            .blocks
+            .iter()
+            .position(|b| b.id == true_target)
+            .unwrap();
+        let false_idx = machine
+            .blocks
+            .iter()
+            .position(|b| b.id == false_target)
+            .unwrap();
+        let Terminator::Jump {
+            target: join_id,
+            structural_arguments,
+            ..
+        } = &machine.blocks[true_idx].terminator
+        else {
+            panic!("expected Jump on true arm");
+        };
+        let join_id = *join_id;
+        assert!(!structural_arguments.is_empty());
+        let arg_access = structural_arguments[0].access;
+        let join_param = machine
+            .blocks
+            .iter()
+            .find(|b| b.id == join_id)
+            .unwrap()
+            .structural_parameters[0]
+            .clone();
+
+        // Hoist the true arm's copy op into `cond_idx` (or retarget it to `right` in the negative
+        // twin) and pass the structural argument across `when_true.structural_arguments` into a
+        // fresh block structural parameter on `true_target`, which forwards it to `join_id`.
+        let mut passed_arg = structural_arguments[0].clone();
+        let mut ops_t = std::mem::take(&mut machine.blocks[true_idx].operations);
+        if direct_true_source {
+            let right_src = machine.blocks[false_idx]
+                .operations
+                .iter()
+                .find_map(|op| match &op.kind {
+                    OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
+                        Some(*source)
+                    }
+                    _ => None,
+                })
+                .expect("false arm copies initialized right");
+            let mut left_src = None;
+            for op in &mut ops_t {
+                if let OperationKind::StructuralLeafCopy { source, path } = &mut op.kind
+                    && path.is_empty()
+                {
+                    left_src = Some(*source);
+                    *source = right_src;
+                }
+            }
+            passed_arg =
+                StructuralArgument::whole(left_src.expect("true arm copies left"), arg_access);
+        }
+        machine.blocks[cond_idx].operations.extend(ops_t);
+
+        let new_place_id = semantic_vocabulary::PlaceId::new(
+            u64::try_from(machine.structural_places.len() + 1).unwrap(),
+        )
+        .unwrap();
+        machine
+            .structural_places
+            .push(terminal_psi::StructuralPlaceDeclaration {
+                id: new_place_id,
+                kind: semantic_vocabulary::StructuralPlaceKind::BlockParameter {
+                    block: true_target,
+                    position: 0,
+                },
+            });
+        let mut true_param = join_param;
+        true_param.place = new_place_id;
+        true_param.position = 0;
+        machine.blocks[true_idx]
+            .structural_parameters
+            .push(true_param);
+
+        if let Terminator::Conditional { when_true, .. } = &mut machine.blocks[cond_idx].terminator
+        {
+            when_true.structural_arguments = vec![passed_arg];
+        }
+        if let Terminator::Jump {
+            structural_arguments,
+            ..
+        } = &mut machine.blocks[true_idx].terminator
+        {
+            structural_arguments[0] = StructuralArgument::whole(new_place_id, arg_access);
+        }
+
+        // Passing a structural argument across `true_edge` makes that arrival owe
+        // the same `ArrivalInvariant` row that lowering emits for argument-bearing edges.
+        let tables = closure.tables.machines.get_mut(machine_id).unwrap();
+        let obligation =
+            tables
+                .obligations
+                .push(terminal_check_tables::obligations::ObligationRow {
+                    created_at: terminal_check_tables::ProgramPoint::Edge(true_edge),
+                    kind: ObligationKind::ArrivalInvariant { edge: true_edge },
+                });
+        let sources = closure.sources.get_mut(machine_id).unwrap();
+        let edge_source = *sources.edges.get(true_edge).unwrap();
+        assert_eq!(sources.obligations.push(edge_source), obligation);
+        true_edge
+    };
+
+    let mut program = prepare_build_compilation(source);
+    let _ = pass_on_true_edge(&mut program, false);
+
+    // Positive: conditional edges passing live structural arguments accept, prove `result == 42`, and execute to 42.
+    let accepted =
+        match crate::tests::entryless::whole_subject_result(crate::judge_compilation(program))
+            .unwrap()
+        {
+            RouteVerdict::Accepted(accepted) => accepted,
+            other => panic!("Conditional with live structural arguments must accept: {other:?}"),
+        };
+    let publication = accepted.publish_invocation().unwrap();
+    let interp =
+        terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = interp.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Scalar(
+                    terminal_interpreter::TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(42),
+                        ..
+                    }
+                )
+            )
+        ),
+        "{status:?}"
+    );
+
+    // Negative twin: passing a mutable local with an uninitialized omitted field across
+    // `when_true.structural_arguments` must be judged and rejected at `Construct::Edge(true_edge)`
+    // (not refused as Unsupported).
+    let neg_source = r#"
+data Pair [copy] requires b > 0 { a: u64; b: u64; }
+machine build_entry() -> u64 {
+    let flag: bool = true;
+    mutable left: Pair = Pair { a: 42u64, .. };
+    let right: Pair = Pair { a: 42u64, b: 2u64 };
+    let chosen: Pair = match flag {
+        true -> left,
+        _ -> right,
+    };
+    chosen.a
+}
+"#;
+    let mut neg = prepare_build_compilation(neg_source);
+    let true_edge = pass_on_true_edge(&mut neg, true);
+
+    let neg_verdict =
+        crate::tests::entryless::whole_subject_result(crate::judge_compilation(neg)).unwrap();
+    match &neg_verdict {
+        RouteVerdict::Rejected { unproved, .. } => {
+            assert!(
+                unproved.iter().any(|row| {
+                    matches!(row.kind, ObligationKind::DataDomain { .. })
+                        && row
+                            .consumed
+                            .as_ref()
+                            .is_some_and(|site| site.at == Construct::Edge(true_edge))
+                }),
+                "expected omitted-field domain rejection consumed at conditional true edge {true_edge:?}, got: {neg_verdict:?}"
+            );
+        }
+        other => {
+            panic!("incomplete structural argument on Conditional edge must reject: {other:?}")
+        }
+    }
+}

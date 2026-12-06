@@ -95,7 +95,19 @@
         <div class="kernel-grid" id="kernelRows"></div>
       </section>
 
-      <!-- Row 5: History Time Series (dropdowns) -->
+      <!-- Row 5: App Carveouts (Specialized Head-to-Head App Sections) -->
+      <section id="appSection" hidden>
+        <div class="section-bar">
+          <span class="section-label">App Benchmarks · <span id="appProfileLabel" class="accent"></span></span>
+          <div class="mode-switch" role="group" aria-label="App scale mode">
+            <button class="mode-btn active" data-app-scale="log" type="button">Log</button>
+            <button class="mode-btn" data-app-scale="linear" type="button">Linear</button>
+          </div>
+        </div>
+        <div class="app-grid" id="appGrid"></div>
+      </section>
+
+      <!-- Row 6: History Time Series (dropdowns) -->
       <section class="split-even">
         <div class="panel">
           <div class="panel-head">
@@ -114,7 +126,7 @@
         </div>
       </section>
 
-      <!-- Row 6: Collapsible Raw Tables -->
+      <!-- Row 7: Collapsible Raw Tables -->
       <details class="panel raw-details">
         <summary class="panel-head raw-summary">
           <span class="panel-title">Raw Tables</span>

@@ -37,7 +37,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
   let offset: u64 in |numeric_policy|::Wrapping = 3 + (index / 4) * main.analysis.features + index % 4;
   transition offset < 67 { true -> store(main, index, offset), false -> invalid(main) }
  }
- machine store(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping, offset: u64 in |numeric_policy|::Wrapping) terminates? {
+ machine store(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping, offset: u64 in |numeric_policy|::Wrapping) requires offset < 67 terminates? {
   main.analysis.values[(index % 64) as - |numeric_policy|::Wrapping] = main.input.values[offset as - |numeric_policy|::Wrapping];
   transition { _ -> copy(main, index + 1) }
  }

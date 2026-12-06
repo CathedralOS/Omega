@@ -995,3 +995,144 @@ machine main() crashes? Trap {
     let rejection = Program::of(&wider).judged(|_| ()).rejected();
     assert!(!rejection.unproved.is_empty(), "{rejection:?}");
 }
+
+/// File-qualified (`|helper|::step`) and named-conformance (`Clear::apply`)
+/// calls in transition arms take the ordinary expression call route, prove
+/// their callee preconditions, and reject when an input violates them.
+#[test]
+fn qualified_module_and_conformance_arm_calls_check_their_contracts() {
+    let helper = r#"public machine step(input: u64) -> u64
+requires input < 8
+ensures result < 4
+{
+    input / 2
+}
+"#;
+    let main = r#"use helper.omg;
+
+trait Step {
+    machine apply(input: u64) -> u64 requires input < 8 ensures result < 4;
+}
+
+Clear satisfies Step {
+    machine apply(input: u64) -> u64 requires input < 8 ensures result < 4 { 0 }
+}
+
+machine route(input: u64, flag: bool) -> u64
+requires input < 8
+ensures result < 4
+{
+    transition flag {
+        true -> |helper|::step(input),
+        _ -> Clear::apply(input)
+    }
+}
+
+machine main() crashes? Trap {
+    let items: [u8; 4] = [4, 7, 8, 9];
+    let index: u64 = route(6, true);
+    transition items[index] == 9 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    Program::try_of(&[("product/helper.omg", helper), ("product/main.omg", main)])
+        .unwrap()
+        .judged(|_| ())
+        .accepted();
+
+    let wider = main.replace("requires input < 8\nensures", "requires input < 9\nensures");
+    assert_ne!(wider, main);
+    let rejection =
+        Program::try_of(&[("product/helper.omg", helper), ("product/main.omg", &wider)])
+            .unwrap()
+            .judged(|_| ())
+            .rejected();
+    assert!(
+        rejection.unproved.len() >= 2,
+        "both qualified arm calls must owe their requires clause: {rejection:?}"
+    );
+}
+
+/// Acknowledged qualified calls (`blocks? Second::apply` and
+/// `blocks? |helper|::step`) in transition arms keep their acknowledgement on
+/// the expression call route and reject when the arm omits `blocks?`.
+#[test]
+fn acknowledged_qualified_arm_calls_enforce_blocking_acknowledgement() {
+    let helper = r#"public machine wait_step(input: u64) -> u64
+blocks?
+requires input < 8
+ensures result < 4
+{
+    input / 2
+}
+"#;
+    let main = r#"use helper.omg;
+
+trait BlockingStep {
+    machine apply(input: u64) -> u64 blocks? requires input < 8 ensures result < 4;
+}
+
+Halve satisfies BlockingStep {
+    machine apply(input: u64) -> u64 blocks? requires input < 8 ensures result < 4 { input / 2 }
+}
+
+machine run<const S: BlockingStep>(input: u64, flag: bool) -> u64
+blocks?
+requires input < 8
+ensures result < 4
+{
+    transition flag {
+        true -> blocks? S::apply(input),
+        _ -> blocks? |helper|::wait_step(input)
+    }
+}
+
+machine main() blocks? {
+    let _: u64 = blocks? run::<Halve>(4, true);
+}
+"#;
+    Program::try_of(&[("product/helper.omg", helper), ("product/main.omg", main)])
+        .unwrap()
+        .judged(|_| ())
+        .accepted();
+
+    let unacknowledged = main.replace(
+        "true -> blocks? S::apply(input),",
+        "true -> S::apply(input),",
+    );
+    assert_ne!(unacknowledged, main);
+    let rejection = Program::try_of(&[
+        ("product/helper.omg", helper),
+        ("product/main.omg", &unacknowledged),
+    ])
+    .unwrap()
+    .judged(|_| ())
+    .rejected();
+    assert!(
+        !rejection.violations.is_empty(),
+        "omitting blocks? on a qualified arm call must be rejected: {rejection:?}"
+    );
+}
+
+/// Receiver-style method syntax in a transition arm takes the expression route
+/// and is rejected cleanly rather than reaching an unserved transition refusal.
+#[test]
+fn receiver_call_in_transition_arm_is_rejected_cleanly() {
+    let source = r#"data Counter { value: u64; }
+
+machine run(counter: Counter, flag: bool) -> u64 {
+    transition flag {
+        true -> counter.bump(),
+        _ -> 0
+    }
+}
+"#;
+    let Err(refusal) = Program::try_of(&[("product/main.omg", source)]) else {
+        panic!("receiver-style arm call must be rejected")
+    };
+    assert!(
+        !refusal.message.contains("not supported yet"),
+        "expected a clean source refusal, got: {refusal:?}"
+    );
+}

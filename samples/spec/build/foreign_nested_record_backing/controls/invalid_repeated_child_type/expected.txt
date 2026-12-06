@@ -1,1 +1,1 @@
-storage is observed outside its live exclusive reference
+reads `buffer.cell.value` while local borrow `pending` is still active
