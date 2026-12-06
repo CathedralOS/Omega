@@ -81,15 +81,14 @@ pub(crate) struct TypeEquation {
 
 impl TypeEquation {
     /*
-        Conjunctions can recover the bindings of their structural leaves.
-        Alternatives and negation only constrain an already selected tuple;
-        their semantic predicates do not require syntax-based argument recovery.
+        Conjunctions can recover bindings from their structural leaves. A fixed
+        constructor may also eliminate an alternative. Negation binds nothing.
     */
     pub(crate) fn requires_argument_recovery(&self) -> bool {
         match &self.shape {
             EquationShape::Structural { .. } => true,
             EquationShape::Boolean {
-                operator: TypeBooleanOperator::And,
+                operator: TypeBooleanOperator::And | TypeBooleanOperator::Or,
                 operands,
                 ..
             } => operands.iter().any(Self::requires_argument_recovery),
@@ -144,7 +143,7 @@ impl TypeEquation {
                 .any(|mention| mention != binder),
             EquationShape::KindMismatch { .. } => true,
             EquationShape::Boolean {
-                operator: TypeBooleanOperator::And,
+                operator: TypeBooleanOperator::And | TypeBooleanOperator::Or,
                 operands,
                 ..
             } => operands
@@ -1328,6 +1327,26 @@ impl<'a, 's> Solver<'a, 's> {
                         Outcome::Deferred
                     });
                 }
+                if matches!(operator, TypeBooleanOperator::Or)
+                    && let [left, right] = operands.as_slice()
+                {
+                    // Only a refuted alternative lets the other one recover arguments.
+                    // Two live alternatives still need an independently determined tuple.
+                    let selected = match (
+                        self.has_distinct_constructors(left)?,
+                        self.has_distinct_constructors(right)?,
+                    ) {
+                        (false, true) => Some((left, right)),
+                        (true, false) => Some((right, left)),
+                        _ => None,
+                    };
+                    if let Some((selected, excluded)) = selected {
+                        let outcome = self.apply(selected)?;
+                        // A false alternative must still form a well-typed predicate.
+                        self.predicate_value(excluded)?;
+                        return Ok(outcome);
+                    }
+                }
                 match self.predicate_value(equation)? {
                     Some(true) => Ok(Outcome::Settled),
                     Some(false) => Err(self
@@ -1396,6 +1415,28 @@ impl<'a, 's> Solver<'a, 's> {
         }
     }
 
+    fn has_distinct_constructors(&mut self, equation: &TypeEquation) -> Result<bool, Diagnostic> {
+        let EquationShape::Structural {
+            binder,
+            structure,
+            span,
+        } = &equation.shape
+        else {
+            return Ok(false);
+        };
+        let Some(Binding::Type(actual)) = self.bindings[*binder] else {
+            return Ok(false);
+        };
+        let pattern = match structure {
+            Structure::TypeReference(reference) => *reference,
+            Structure::TypeOperand(expression) => {
+                self.type_operand_reference(*expression, *span)?
+            }
+            Structure::Name { .. } => return Ok(false),
+        };
+        self.distinct_constructors(actual, pattern, *span)
+    }
+
     /*
         Decide a condition without using an alternative as inference. Reuse the
         ordinary structural constructor, restoring the original binder before
@@ -1427,7 +1468,11 @@ impl<'a, 's> Solver<'a, 's> {
                 let formed = self.recover_binder(*binder, structure, *span);
                 let expected = self.bindings[*binder].clone();
                 self.bindings[*binder] = actual.clone();
-                if matches!(formed?, Outcome::Deferred) {
+                let formed = formed?;
+                if self.has_distinct_constructors(equation)? {
+                    return Ok(Some(false));
+                }
+                if matches!(formed, Outcome::Deferred) {
                     return Ok(None);
                 }
                 let Some(actual) = self.predicate_binding_identity(actual.as_ref(), *span)? else {

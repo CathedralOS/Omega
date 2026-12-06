@@ -469,6 +469,22 @@ pub(crate) fn closed_argument_identity(
             lifetime_arguments,
             arguments,
         } => {
+            if let Some(sign) =
+                selection.and_then(|selection| selection.integer_family(syntax, base_name))
+            {
+                let [argument] = syntax.type_references.type_reference_handles(*arguments) else {
+                    return None;
+                };
+                if !lifetime_arguments.is_empty() {
+                    return None;
+                }
+                let carrier = crate::declarations::integer_widths::normalized_carrier(
+                    syntax, sign, *argument,
+                )?;
+                return Some(ClosedArgumentIdentity::Builtin(
+                    symbols::BuiltinTypeAtom::Integer(carrier),
+                ));
+            }
             if arguments.is_empty() {
                 let mut candidates = syntax.root_items().filter_map(|item| match item {
                     Item::Data(data)
