@@ -564,7 +564,7 @@ impl<'t> Program<'t> {
         for ancestor in ancestors {
             domains = domains
                 .with(ancestor)
-                .ok_or_else(|| refuse_at(id, Unserved::Type("domain refinement depth")))?;
+                .ok_or_else(|| foreign_at(id, "domain refinement depth"))?;
         }
         Ok(Qualification {
             policy: None,
@@ -1268,15 +1268,12 @@ impl<'t> Program<'t> {
                     && expression == predicate_expression
                 {
                     let ValueType::Record(carrier, _, _) = plain else {
-                        return Err(refuse_at(
-                            id,
-                            Unserved::Type("primitive byte domain on non-byte storage"),
-                        ));
+                        return Err(foreign_at(id, "primitive byte domain on non-byte storage"));
                     };
                     if !self.is_readable_byte_view(id, carrier)? {
-                        return Err(refuse_at(
+                        return Err(foreign_at(
                             id,
-                            Unserved::Type("primitive byte domain without its readable descriptor"),
+                            "primitive byte domain without its readable descriptor",
                         ));
                     }
                     let domains = crate::body::DomainSet::EMPTY
