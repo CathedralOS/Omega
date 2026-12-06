@@ -1,0 +1,39 @@
+[package]
+name = "post-allocation-machine-to-framed-machine"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+path = "src/plan_frame.rs"
+
+[features]
+test-support = []
+
+[dependencies]
+rayon = "1.11"
+worker-budget = { path = "../../../../foundation/worker-budget" }
+operation-operands = { path = "../../../representations/operation-operands" }
+runtime-abi = { path = "../../../targets/runtime-abi" }
+machine-body = { path = "../../../representations/post-allocation-machine/published" }
+installation-admission = { path = "../../../verification/installation-admission" }
+structural-storage-queries = { path = "../../../representations/structural-storage/queries" }
+physical-program = { path = "../../../representations/post-allocation-machine/body-facts" }
+target-vocabulary = { path = "../../../representations/target-operations/target-vocabulary" }
+terminal-psi = { path = "../../../../psi" }
+terminal-semantics = { path = "../../../../psi/semantics" }
+physical-recipes = { path = "../../../representations/selected-instructions/physical-recipes" }
+frame-admission = { path = "../../../representations/machine-code/frame-admission" }
+machine-code = { path = "../../../representations/machine-code" }
+optimization-core = { path = "../../../representations/optimization-records" }
+post-allocation-machine = { path = "../../../representations/post-allocation-machine" }
+register-environment = { path = "../../../targets/register-environment" }
+register-homes = { path = "../../../representations/register-homes" }
+register-model = { path = "../../../targets/register-model" }
+selected-instructions = { path = "../../../representations/selected-instructions" }
+target = { path = "../../../targets/target" }
+semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
+target-x86_64 = { path = "../../../targets/target-x86_64" }
+target-aarch64 = { path = "../../../targets/target-aarch64" }
+calling-conventions = { path = "../../../targets/calling-conventions" }
+diagnostics = { path = "../../../../../../foundation/diagnostics" }

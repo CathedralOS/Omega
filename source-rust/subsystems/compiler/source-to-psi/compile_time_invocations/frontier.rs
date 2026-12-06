@@ -279,12 +279,13 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
             }
             _ => None,
         };
-        // An open extent such as `[u8; Count + Bias]` reads const binders
-        // and constants. Whichever application closes a binder supplies its
-        // value, wherever the binder is declared: a copied trait member reads
-        // its implementation's `Count`, not one of its own. Stage 05 forms
-        // the length symbolically in the generic check and evaluates it at
-        // each closed use. Any other free input still needs evaluation.
+        // An open extent such as `[u8; Count + Bias]` or `[u8; bits::<T>()]`
+        // reads const or type binders and constants. Whichever application
+        // closes a binder supplies its value, wherever the binder is declared:
+        // a copied trait member reads its implementation's `Count`, not one of
+        // its own. Stage 05 forms the length symbolically in the generic check
+        // and evaluates it at each closed use. Any other free input still needs
+        // evaluation.
         if let Some(argument) = open_extent {
             let binders: Vec<_> = match typed.type_reference_table.type_reference(argument) {
                 TypeReferenceNode::ConstExpression(expression) => {
@@ -298,7 +299,10 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
                         typed
                             .data_type_parameter_by_symbol(*symbol)
                             .is_some_and(|parameter| {
-                                matches!(parameter.kind, TypeParameterKind::Const { .. })
+                                matches!(
+                                    parameter.kind,
+                                    TypeParameterKind::Const { .. } | TypeParameterKind::Type
+                                )
                             })
                     })
                     .collect()

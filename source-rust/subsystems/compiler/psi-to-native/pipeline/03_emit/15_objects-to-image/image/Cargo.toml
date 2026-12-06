@@ -1,0 +1,26 @@
+[package]
+name = "image"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[features]
+test-support = []
+
+[lib]
+name = "image"
+
+[dependencies]
+bytes = "1"
+machine-code = { path = "../../../../representations/machine-code" }
+wire = { path = "../../../../../../../foundation/wire" }
+calling-conventions = { path = "../../../../targets/calling-conventions" }
+arena = { path = "../../../../../../../foundation/arena" }
+diagnostics = { path = "../../../../../../../foundation/diagnostics" }
+native-object = { path = "../../../../representations/object-file" }
+target = { path = "../../../../targets/target" }
+target-aarch64 = { path = "../../../../targets/target-aarch64" }
+target-x86_64 = { path = "../../../../targets/target-x86_64" }
+
+[dev-dependencies]
+image = { path = ".", features = ["test-support"] }

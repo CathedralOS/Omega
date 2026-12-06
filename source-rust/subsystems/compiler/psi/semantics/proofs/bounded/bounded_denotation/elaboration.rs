@@ -1322,6 +1322,16 @@ impl<'a> Elaboration<'a> {
                     self.rules.insert(rule);
                     return Ok(ev);
                 }
+                if rule == AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix {
+                    let ev = self
+                        .denotation
+                        .bitwise_prefix_evidence(rb, root, witness, &defs, &proof.conclusion)?
+                        .ok_or(BoundedDenotationError::Unsupported(
+                            "integer bitwise literal within prefix",
+                        ))?;
+                    self.rules.insert(rule);
+                    return Ok(ev);
+                }
                 let derived = if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
                     false,
                     rb,

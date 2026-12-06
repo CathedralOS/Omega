@@ -52,25 +52,67 @@ impl SettledSource {
     ) -> Result<FrozenSource, prepare_typed_source::SourcePreparationFailure> {
         let original_machines = self.program.machines().len();
         let original_types = self.program.type_reference_table.type_reference_count();
-        let mut complete = |program: &crate::source_state::TypedTrees, entries: &[_]| {
-            let Some(demand) = demand else {
-                return Ok(None);
-            };
-            if original_machines == program.machines().len()
-                && original_types == program.type_reference_table.type_reference_count()
-            {
-                return Ok(None);
+        struct DemandCompletion<'a, 'request> {
+            original_machines: usize,
+            original_types: usize,
+            demand: Option<&'a crate::compile_time_invocations::ValueDemand<'request>>,
+            accounting: &'a mut crate::compile_time_invocations::SourceCompletionAccounting,
+        }
+        impl preparation::SpecializedDemand for DemandCompletion<'_, '_> {
+            fn evaluate_const_arguments(
+                &mut self,
+                program: &mut crate::source_state::TypedTrees,
+                entries: &[(prepared_source::EntryApplication, symbols::SymbolHandle)],
+            ) -> Result<Vec<prepared_source::ValueInputs>, Vec<Diagnostic>> {
+                let Some(demand) = self.demand else {
+                    return Ok(Vec::new());
+                };
+                if self.original_machines == program.machines().len()
+                    && self.original_types == program.type_reference_table.type_reference_count()
+                {
+                    return Ok(Vec::new());
+                }
+                crate::compile_time_invocations::evaluate_specialized_const_arguments(
+                    program,
+                    demand,
+                    entries,
+                    self.accounting,
+                )
             }
-            crate::compile_time_invocations::evaluate_specialized_layouts(
-                program,
-                demand,
-                entries,
-                &mut self.accounting,
-            )
+
+            fn evaluate_layouts(
+                &mut self,
+                program: &crate::source_state::TypedTrees,
+                entries: &[(prepared_source::EntryApplication, symbols::SymbolHandle)],
+            ) -> Result<
+                Option<crate::source_state::layout_storage::EvaluatedLayoutTables>,
+                Vec<Diagnostic>,
+            > {
+                let Some(demand) = self.demand else {
+                    return Ok(None);
+                };
+                if self.original_machines == program.machines().len()
+                    && self.original_types == program.type_reference_table.type_reference_count()
+                {
+                    return Ok(None);
+                }
+                crate::compile_time_invocations::evaluate_specialized_layouts(
+                    program,
+                    demand,
+                    entries,
+                    self.accounting,
+                )
+            }
+        }
+        let mut complete = DemandCompletion {
+            original_machines,
+            original_types,
+            demand,
+            accounting: &mut self.accounting,
         };
         let values = preparation::PreparationValues {
             materialized: &self.values,
-            specialized_layouts: Some(&mut complete),
+            specialized: Some(&mut complete),
         };
         match preparation::prepare_typed_trees(self.program, values, &self.selected_declarations)
             .map_err(|rows| DiagnosticStage::Preparation.attribute(rows))
