@@ -1401,6 +1401,39 @@ impl Denotation {
         Ok(term)
     }
 
+    /// A literal stores its bits and meaning in a pair. The projection reduces
+    /// to the second component, so reflexivity there also proves the projected
+    /// identity when distinct NaN payloads have the same meaning.
+    pub(super) fn literal_float_meaning_evidence(
+        &mut self,
+        conclusion: &Proposition,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Proposition::DeclarationIdentity(clause) = conclusion else {
+            return Ok(None);
+        };
+        let Some((left @ ScalarTerm::IeeeFloatLiteral(_), right @ ScalarTerm::IeeeFloatLiteral(_))) =
+            clause.float_projection_pair()
+        else {
+            return Ok(None);
+        };
+        let goal = self.denote(conclusion)?;
+        let meaning = |literal: &ScalarTerm| {
+            let position = *self.tables.terms.get(literal)?;
+            let body = self.declarations.get(position as usize)?.body?;
+            match self.arena.get(body) {
+                Term::Pair { second, .. } => Some(second),
+                _ => None,
+            }
+        };
+        let evidence = match (self.identity_parts(goal), meaning(left), meaning(right)) {
+            (Some((carrier, _, _)), Some(a), Some(b)) if self.arena.structurally_equal(a, b) => {
+                Some(self.refl(carrier, a))
+            }
+            _ => None,
+        };
+        Ok(evidence)
+    }
+
     fn float_meaning_identity(
         &mut self,
         clause: &semantic_vocabulary::ClauseIdentity,

@@ -311,20 +311,28 @@ fn meaning_normalization_keeps_storage_versions_and_ieee_relations_separate() {
         )
         .is_err()
     );
-    let nan_meanings = literal_equality(
-        IeeeFloatValue::Binary64(0x7ff0_0000_0000_0001),
-        IeeeFloatValue::Binary64(0xfff8_0000_0000_0003),
-    );
-    assert!(
-        accept_certificate(
+    for (left, right) in [
+        (
+            IeeeFloatValue::Binary32(0x7f80_0001),
+            IeeeFloatValue::Binary32(0xffc0_0042),
+        ),
+        (
+            IeeeFloatValue::Binary64(0x7ff0_0000_0000_0001),
+            IeeeFloatValue::Binary64(0xfff8_0000_0000_0003),
+        ),
+    ] {
+        let nan_meanings = literal_equality(left, right);
+        let accepted = accept_certificate(
             &PropositionContext::default(),
             &nan_meanings,
             &[],
             &[],
-            &certificate(&nan_meanings, &[])
+            &certificate(&nan_meanings, &[]),
         )
-        .is_ok()
-    );
+        .unwrap();
+        let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
+        assert_eq!(receipt.assumption_closure, 0);
+    }
     let nan_equal = Proposition::ScalarIeeeFloatComparison {
         kind: semantic_vocabulary::IeeeFloatComparisonKind::Equal,
         format: IeeeFloatFormat::Binary64,
