@@ -1453,6 +1453,14 @@ let through(a: bool, b: bool): |proof|::Type<0> = equal(a, b);
         "{definitions}machine demand(a: bool, b: bool) requires equal(a, b) {{}}
 machine forward(a: bool, b: bool) requires through(a, b) {{ demand(a, b); }}"
     ));
+    let arrow = "(p: P) -> (q: P) -> |proof|::Identity::<P>(p, q)";
+    accepted(&format!(
+        "{definitions}let mere(P: |proof|::Type<0>): |proof|::Type<0> = {arrow};"
+    ));
+    refused_before_checking(
+        &format!("{definitions}let wrong(P: |proof|::Type<0>): |proof|::Strict<0> = {arrow};"),
+        "sort",
+    );
     for body in [
         "|proof|::Identity::<bool>(a, b)",
         "equal(a, b)",

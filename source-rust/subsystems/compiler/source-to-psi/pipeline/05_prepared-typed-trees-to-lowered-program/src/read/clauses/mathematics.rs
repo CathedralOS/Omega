@@ -840,22 +840,28 @@ impl<'t> Program<'t> {
         definition: &MathematicalDefinition,
         body: MathematicalBody,
     ) -> Checked<MathematicalPredicateBody> {
-        if let MathematicalBody::DependentArrow { binders, body } = body {
-            return self.dependent_arrow_body(id, scope, binders, body);
-        }
-        let MathematicalBody::Definition(expression) = body else {
-            return Err(refuse_at(
-                id,
-                Unserved::Contract("uninterpreted mathematical premise theory"),
-            ));
-        };
         let sort = self.predicate_result(definition).ok_or_else(|| {
             refuse_at(
                 id,
                 Unserved::Contract("mathematical body without a predicate result"),
             )
         })?;
-        self.predicate_expression(id, scope, expression, sort)
+        match body {
+            MathematicalBody::Definition(expression) => {
+                self.predicate_expression(id, scope, expression, sort)
+            }
+            MathematicalBody::DependentArrow { binders, body } => {
+                // The scalar arrow reader forms a family of identities between
+                // witnesses. Its codomain keeps identity's proof-relevant sort.
+                let formed = self.dependent_arrow_body(id, scope, binders, body)?;
+                self.check_predicate_sort(id, body, FixedCoreDeclaration::Type, sort)?;
+                Ok(formed)
+            }
+            MathematicalBody::Assumption => Err(refuse_at(
+                id,
+                Unserved::Contract("uninterpreted mathematical premise theory"),
+            )),
+        }
     }
 
     pub(in crate::read) fn predicate_expression(
