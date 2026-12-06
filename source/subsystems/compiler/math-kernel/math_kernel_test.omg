@@ -648,10 +648,12 @@ machine test_authored_foundation(ks: @mutable |cert|::MathKernelState) -> bool t
         && verdict(ks, "f |f|::Type<0> Two", 12) == |lvl|::ERR_UNBOUND_VARIABLE
         && verdict(ks, "f |f|::Strict<0> |f|::Squash::<|f|::Identity::<bool>(true,false)>", 14) == |lvl|::ERR_OK
         && verdict(ks, "f |f|::Type<0> |f|::Box::<|f|::Squash::<bool>>", 12) == |lvl|::ERR_OK
-        && verdict(ks, "f |f|::Type<0> |f|::Box::<bool>", 12) != |lvl|::ERR_OK
-        && verdict(ks, "f |f|::Strict<0> |f|::Squash::<|f|::Squash::<bool>>", 14) != |lvl|::ERR_OK
+        && verdict(ks, "f |f|::Type<0> |f|::Box::<bool>", 12) == |lvl|::ERR_NON_STRICT_BOX_DOMAIN
+        && verdict(ks, "f |f|::Strict<0> |f|::Squash::<|f|::Squash::<bool>>", 14) == |lvl|::ERR_STRICT_SQUASH_DOMAIN
         && verdict(ks, "f |f|::Type<0> |other|::Box::<|f|::Squash::<bool>>", 12) == |lvl|::ERR_UNBOUND_VARIABLE
         && verdict(ks, "f |f|::Strict<0> Squash(bool)", 14) == |lvl|::ERR_UNBOUND_VARIABLE
+        && verdict(ks, "f |f|::Type<0> |f|::Box<|f|::Squash<bool>>", 12) != |lvl|::ERR_OK
+        && verdict(ks, "f |f|::Box<|f|::Squash<bool>> true", 27) == |lvl|::ERR_TYPE_MISMATCH
 
     machine verdict(ks: @mutable |cert|::MathKernelState, source: @[u8], type_length: u32) -> u8 terminates? {
         let body: u64 = 3 + (type_length as u64);

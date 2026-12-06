@@ -800,6 +800,7 @@ public machine math_decl_proof_term(
 
 data MathNameEnv [copy] {
     authored: bool;
+    type_annotation: bool;
     file_id: u64;
     aliases: [FoundationAlias; 128];
     alias_count: u64;
@@ -1119,7 +1120,10 @@ machine lower_expr_iter(
         let open: u32 = skip_ws(src, stop, end);
         let formation: u8 = foundation_formation(src, start, len);
         transition {
-            formation != 0 && byte_at(src, open, end) == 58
+            env.type_annotation && (formation == FOUNDATION_SQUASH || formation == FOUNDATION_BOX)
+                && byte_at(src, open, end) == 60
+                -> push_call(ks, env, st, src, u32_inc(open, 1), end, FRAME_FOUNDATION_ARGUMENT, formation),
+            formation != 0 && (!env.type_annotation || formation == FOUNDATION_IDENTITY) && byte_at(src, open, end) == 58
                 && byte_at(src, u32_inc(open, 1), end) == 58 && byte_at(src, u32_inc(open, 2), end) == 60
                 -> push_call(ks, env, st, src, u32_inc(open, 3), end, FRAME_FOUNDATION_ARGUMENT, formation),
             (strict || span_eq_lit(src, start, len, "Type")) && byte_at(src, open, end) == 60
@@ -1610,8 +1614,10 @@ machine lower_math_span(
     src: @[u8],
     start: u32,
     len: u32,
-    pre_term: u32
+    pre_term: u32,
+    type_annotation: bool
 ) -> |sub|::TermRes terminates? {
+    env.type_annotation = type_annotation;
     transition pre_term != 0 {
         true -> |sub|::TermRes { handle: pre_term, err: |lvl|::ERR_OK },
         _ -> check_span(ks, env, src, start, len)
@@ -1641,7 +1647,7 @@ machine read_math_parameters(ks: @mutable MathKernelState, env: @mutable MathNam
         i == end -> |lvl|::ERR_OK,
         i < end && i < parameters.length && env.bind_depth < 16 -> {
             let param: MathParameter = parameters[i];
-            let domain: |sub|::TermRes = lower_math_span(ks, env, src, param.type_start, param.type_len, 0);
+            let domain: |sub|::TermRes = lower_math_span(ks, env, src, param.type_start, param.type_len, 0, true);
             let depth: u32 = env.bind_depth;
             transition {
                 domain.err != |lvl|::ERR_OK -> domain.err,
@@ -1790,7 +1796,7 @@ public machine verify_math_decl_slice(
         ks: @mutable MathKernelState, env: @mutable MathNameEnv,
         src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
     ) -> u8 terminates? {
-        let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term);
+        let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term, true);
         transition tr.err == |lvl|::ERR_OK {
             true -> {
                 let did: u32 = ks.sa.count;
@@ -1813,7 +1819,7 @@ public machine verify_math_decl_slice(
         ks: @mutable MathKernelState, env: @mutable MathNameEnv,
         src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
     ) -> u8 terminates? {
-        let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term);
+        let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term, true);
         transition tr.err == |lvl|::ERR_OK {
             true -> thm_body(ks, env, src, d, tr.handle, budget),
             _ -> tr.err
@@ -1822,7 +1828,7 @@ public machine verify_math_decl_slice(
             ks: @mutable MathKernelState, env: @mutable MathNameEnv,
             src: @[u8], d: MathDeclDesc, ty_h: u32, budget: @mutable |lvl|::Budget
         ) -> u8 terminates? {
-            let br: |sub|::TermRes = lower_math_span(ks, env, src, d.body_start, d.body_len, d.body_term);
+            let br: |sub|::TermRes = lower_math_span(ks, env, src, d.body_start, d.body_len, d.body_term, false);
             transition br.err == |lvl|::ERR_OK {
                 true -> thm_check(ks, env, d, ty_h, br.handle, budget),
                 _ -> br.err
@@ -1868,7 +1874,7 @@ public machine verify_math_decl_slice(
             src: @[u8], d: MathDeclDesc, nc: u32, budget: @mutable |lvl|::Budget
         ) -> u8
         requires nc <= 4 terminates? {
-            let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term);
+            let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term, true);
             transition tr.err == |lvl|::ERR_OK {
                 true -> ind_ctors(ks, env, src, d, nc, tr.handle, budget),
                 _ -> tr.err
@@ -1903,7 +1909,7 @@ public machine verify_math_decl_slice(
             src: @[u8], d: MathDeclDesc, k: u32, nc: u32, ctys: @mutable [u32; 4]
         ) -> u8
         requires nc <= 4, k < 4 terminates? {
-            let cr: |sub|::TermRes = lower_math_span(ks, env, src, d.ctor_type_start[k], d.ctor_type_len[k], d.ctor_terms[k]);
+            let cr: |sub|::TermRes = lower_math_span(ks, env, src, d.ctor_type_start[k], d.ctor_type_len[k], d.ctor_terms[k], true);
             transition cr.err == |lvl|::ERR_OK {
                 true -> {
                     ctys[k] = cr.handle;
@@ -1968,7 +1974,7 @@ public machine verify_math_decl_slice(
         ks: @mutable MathKernelState, env: @mutable MathNameEnv,
         src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
     ) -> u8 terminates? {
-        let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term);
+        let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term, true);
         transition tr.err == |lvl|::ERR_OK {
             true -> pt_body(ks, env, src, d, tr.handle, budget),
             _ -> tr.err
@@ -1977,7 +1983,7 @@ public machine verify_math_decl_slice(
             ks: @mutable MathKernelState, env: @mutable MathNameEnv,
             src: @[u8], d: MathDeclDesc, ty_h: u32, budget: @mutable |lvl|::Budget
         ) -> u8 terminates? {
-            let br: |sub|::TermRes = lower_math_span(ks, env, src, d.body_start, d.body_len, d.body_term);
+            let br: |sub|::TermRes = lower_math_span(ks, env, src, d.body_start, d.body_len, d.body_term, false);
             transition br.err == |lvl|::ERR_OK {
                 true -> pt_check(ks, d, ty_h, br.handle, budget),
                 _ -> br.err
