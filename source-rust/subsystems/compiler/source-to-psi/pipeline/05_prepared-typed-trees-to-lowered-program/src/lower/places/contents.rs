@@ -635,7 +635,14 @@ impl Lowering<'_> {
                 StructuralTypeShape::ByteSequence(
                     terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
                 )
-                | StructuralTypeShape::ElementView { .. } => true,
+                | StructuralTypeShape::ElementView { .. } => {
+                    // Dynamic views have no per-index descriptor slots in
+                    // `terminal-semantics`, so a fixed-index path over a view
+                    // cannot resolve through `Storage::backing` when it also
+                    // crosses a `Referent`. Leave such observations out of
+                    // `StorageContent` so Stage 06 binds them via `entry_read`.
+                    !full.contains(&CanonicalStructuralPathSegment::Referent)
+                }
                 _ => false,
             };
             if !within {
