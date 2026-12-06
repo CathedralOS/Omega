@@ -53,7 +53,6 @@ use semantic_vocabulary::{
     ScalarQualificationSetId, ScalarType, ServiceId, StructuralDomainId, StructuralPlaceKind,
     StructuralTypeId, ValueId,
 };
-use std::collections::BTreeSet;
 use terminal_psi::types::atomic_once_outcome_cases;
 use terminal_psi::{
     AtomicAccessEvent, ByteSequenceCarrier, Operation, OperationKind, OperationResult,
@@ -223,8 +222,7 @@ pub(crate) fn validate_storage_foundation(module: &TerminalModule) -> Result<(),
             }
         }
     }
-    let mut type_ids = BTreeSet::new();
-    for id in module
+    let mut type_ids = module
         .types
         .structural_types
         .iter()
@@ -236,10 +234,10 @@ pub(crate) fn validate_storage_foundation(module: &TerminalModule) -> Result<(),
                 .iter()
                 .map(|referent| referent.id),
         )
-    {
-        if !type_ids.insert(id) {
-            return malformed("structural identity and storage catalogs overlap");
-        }
+        .collect::<Vec<_>>();
+    type_ids.sort_unstable();
+    if type_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+        return malformed("structural identity and storage catalogs overlap");
     }
     for referent in &module.types.structural_referents {
         if !module.types.structural_types.iter().any(|declaration| {
@@ -557,20 +555,25 @@ fn validate_callback_registrars(module: &TerminalModule) -> Result<(), CodecErro
                 .flat_map(|registration| &registration.callbacks),
         )
         .map(|application| (application.registrar_machine, application.registrar))
-        .collect::<BTreeSet<_>>();
+        .collect::<Vec<_>>();
     if registrars.is_empty() {
         return Ok(());
     }
+    registrars.sort_unstable();
+    registrars.dedup();
+    let mut matched = vec![false; registrars.len()];
     for (machine, operation) in module.machines.iter().flat_map(|machine| {
         machine
             .operations()
             .map(move |operation| (machine.id, operation))
     }) {
-        if matches!(operation.kind, OperationKind::BoundaryCall { .. }) {
-            registrars.remove(&(machine, operation.id));
+        if matches!(operation.kind, OperationKind::BoundaryCall { .. })
+            && let Ok(index) = registrars.binary_search(&(machine, operation.id))
+        {
+            matched[index] = true;
         }
     }
-    if !registrars.is_empty() {
+    if matched.iter().any(|&found| !found) {
         return malformed("callback registrar is not a boundary call");
     }
     Ok(())
@@ -662,31 +665,40 @@ fn shared_storage_graph_preserves_codec_cycle_rejection() {
 fn validate_service_parent_graph(module: &TerminalModule) -> Result<(), CodecError> {
     fn visit(
         module: &TerminalModule,
+        service_ids: &[ServiceId],
         id: ServiceId,
-        active: &mut BTreeSet<ServiceId>,
-        complete: &mut BTreeSet<ServiceId>,
+        states: &mut [u8],
     ) -> Result<(), CodecError> {
-        if complete.contains(&id) {
+        let slot = service_ids
+            .binary_search(&id)
+            .expect("service parent targets were validated before graph traversal");
+        if states[slot] == 2 {
             return Ok(());
         }
-        if !active.insert(id) {
+        if states[slot] == 1 {
             return malformed("service parent graph contains a cycle");
         }
+        states[slot] = 1;
         let declaration = module
             .service(id)
             .expect("service parent targets were validated before graph traversal");
         for parent in &declaration.parents {
-            visit(module, *parent, active, complete)?;
+            visit(module, service_ids, *parent, states)?;
         }
-        active.remove(&id);
-        complete.insert(id);
+        states[slot] = 2;
         Ok(())
     }
 
-    let mut active = BTreeSet::new();
-    let mut complete = BTreeSet::new();
+    let mut service_ids = module
+        .interfaces
+        .services
+        .iter()
+        .map(|declaration| declaration.id)
+        .collect::<Vec<_>>();
+    service_ids.sort_unstable();
+    let mut states = vec![0u8; service_ids.len()];
     for declaration in &module.interfaces.services {
-        visit(module, declaration.id, &mut active, &mut complete)?;
+        visit(module, &service_ids, declaration.id, &mut states)?;
     }
     for declaration in &module.interfaces.services {
         for parent in &declaration.parents {
@@ -730,11 +742,16 @@ fn require_unique_nonempty_identities(
     identities: impl Iterator<Item = TerminalIdentityIndex>,
     label: &'static str,
 ) -> Result<(), CodecError> {
-    let mut seen = BTreeSet::new();
+    let mut seen = Vec::new();
     for identity in identities {
-        if identity.is_absent() || !seen.insert(identity) {
+        if identity.is_absent() {
             return Err(CodecError::MalformedStructuralFoundation(label));
         }
+        seen.push(identity);
+    }
+    seen.sort_unstable();
+    if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(CodecError::MalformedStructuralFoundation(label));
     }
     Ok(())
 }

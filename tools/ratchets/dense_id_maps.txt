@@ -2,12 +2,6 @@
 # an arena Handle, per non-test file. Counts may only fall: dense IDs index
 # flat tables (AGENTS.md conventions).
 # Written by `cargo xtask check-rules --update-dense-id-maps`.
-2 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/propositions/propositions.rs
-1 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
-2 source-rust/subsystems/compiler/psi/artifact/publication/machine_provenance.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/term_wire.rs
-2 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/foundation_validation.rs
-2 source-rust/subsystems/compiler/psi/execution-inputs/providers/providers.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/admission/admission.rs
 2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/bounded_denotation.rs
 2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/elaboration.rs
