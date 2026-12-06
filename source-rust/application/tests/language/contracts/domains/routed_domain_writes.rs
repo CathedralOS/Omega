@@ -313,25 +313,32 @@ public machine main() reaches SERVICE crashes? Trap {
 
 #[test]
 fn a_boundary_writer_delegates_its_actual_argument_to_its_provider_and_helpers() {
-    let policy = DECLARATIONS.replace("WRITERS", "[|reflect|::callable(Clock::advance)]");
+    let policy = DECLARATIONS
+        .replace("data Ticket {", "public data Ticket {")
+        .replace("domain Ticket::Stamped", "public domain Ticket::Stamped")
+        .replace("WRITERS", "[|reflect|::callable(Clock::advance)]");
     let platforms = SELECT_CLOCK.replace(
         "    Build::bind(",
         "    Build::select_provider::<|app|::Clock, |app|::OtherClock>(builder, windows_x86_64);\n    Build::bind(",
     );
-    for (entry, allowed) in [
-        ("Clock::advance(@mutable ticket)", true),
-        ("bump(@mutable ticket)", false),
+    for (entry, other_body, allowed) in [
+        ("Clock::advance(@mutable ticket)", "", true),
+        ("Clock::advance(@mutable ticket)", "bump(ticket);", false),
+        ("bump(@mutable ticket)", "", false),
     ] {
         let source = format!(
             r#"{policy}
 public boundary trait Clock {{
     machine advance(ticket: @mutable Ticket in Stamped) reaches none;
+    machine sample(ticket: @mutable Ticket in Stamped) reaches none;
 }}
 public ClockProvider satisfies Clock {{
-    machine advance(ticket: @mutable Ticket in Stamped) {{ bump(@mutable ticket); }}
+    machine advance(ticket: @mutable Ticket in Stamped) {{ bump(ticket); }}
+    machine sample(ticket: @mutable Ticket in Stamped) {{ {other_body} }}
 }}
 public OtherClock satisfies Clock {{
-    machine advance(ticket: @mutable Ticket in Stamped) {{ bump(@mutable ticket); }}
+    machine advance(ticket: @mutable Ticket in Stamped) {{ bump(ticket); }}
+    machine sample(ticket: @mutable Ticket in Stamped) {{ {other_body} }}
 }}
 machine bump(ticket: @mutable Ticket in Stamped) {{ ticket.amount = ticket.amount +% 1u32; }}
 public machine main() crashes? Trap {{

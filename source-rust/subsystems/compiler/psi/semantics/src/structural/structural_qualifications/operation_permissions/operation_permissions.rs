@@ -1104,7 +1104,7 @@ impl<'a> Permissions<'a> {
                 continue;
             }
             if let Some(accesses) =
-                operation.and_then(|op| self.closed_argument_accesses(op, call, &scalar_type))
+                operation.and_then(|op| self.closed_argument_accesses(op, call, scalar_type))
             {
                 argument_accesses.extend(accesses.into_iter().map(|actual| (*position, actual)));
                 sites.push((*position, call.owner));
@@ -1447,17 +1447,26 @@ fn type_has_governed_scalar(module: &TerminalModule, root: StructuralTypeId) -> 
     false
 }
 
-// The emitter retains source bodies after their last invocation disappears.
-// Only a closed product supplies a complete set of possible entry points.
-// Use the ordinary caller checks for open declarations and independent entries
-// whose activation is supplied by the runtime.
-fn closed_callers(rows: &DescriptorRowSource<'_, '_>) -> Option<Vec<MachineId>> {
+// Inlining can leave a body with no remaining invocation. A closed product
+// has its installed entry points; a source conformance witness has its one
+// authenticated forwarding entry. Open declarations keep every caller.
+fn closed_callers(
+    rows: &DescriptorRowSource<'_, '_>,
+    has_routed_providers: bool,
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+) -> Option<Vec<MachineId>> {
     let module = rows.module();
     let Some(TargetMachineCallable::Machine(entry)) = module.entry else {
         return None;
     };
-    if module.interfaces.program_entry_contracts.is_empty()
-        || !module.interfaces.provider_exports.is_empty()
+    match source_witnesses {
+        [] if has_routed_providers && !module.interfaces.program_entry_contracts.is_empty() => {}
+        [witness] => {
+            boundary_accesses::witnessed_requirement(module, source_witnesses, entry, witness.owner)?;
+        }
+        _ => return None,
+    }
+    if !module.interfaces.provider_exports.is_empty()
         || !module.interfaces.callback_applications.is_empty()
         || !module.interfaces.installed_interrupt_registrations.is_empty()
         || !module.interfaces.boundary_application_candidates.is_empty()
@@ -1611,11 +1620,7 @@ pub(super) fn validate(
                 .then_some(machine.id)
         }));
     }
-    let live = if source_witnesses.is_empty() && !routed_providers.is_empty() {
-        closed_callers(rows)
-    } else {
-        None
-    };
+    let live = closed_callers(rows, !routed_providers.is_empty(), source_witnesses);
     if let Some(live) = &live {
         roots.retain(|id| live.binary_search(id).is_ok());
     }
