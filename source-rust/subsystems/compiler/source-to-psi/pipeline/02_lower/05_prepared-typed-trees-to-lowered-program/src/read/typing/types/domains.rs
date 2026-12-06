@@ -701,11 +701,12 @@ impl Program<'_> {
     }
 
     /// Checks whether `carrier` satisfies the type bounds `declaration` puts
-    /// on its base-type parameter (ownership.md, "type properties":
-    /// `domain<T [copy]> T::Plain` accepts only a `copy` `T`).
+    /// on its base-type parameter (ownership.md, "Property declarations":
+    /// `domain<T [copy]> T::Plain` accepts only a `copy` `T`, and
+    /// `domain<T [linear]> T::Owned` accepts only a `linear` `T`).
     ///
-    /// Rejects non-`copy` base types by exact declaration identity. Refuses
-    /// `[linear]`, `carry(...)`, or bounds on other parameters until supported.
+    /// Rejects mismatched base types by exact declaration identity. Refuses
+    /// bounds on non-carrier parameters until supported.
     pub(super) fn domain_type_bounds(
         &self,
         id: MachineId,
@@ -725,24 +726,34 @@ impl Program<'_> {
                     typed.type_reference_table.type_reference(declaration.target_type),
                     TypeReferenceNode::Named { symbol, .. } if *symbol == parameter.symbol
                 );
-            let copy_bound = crate::source_state::data::DataProperties {
-                multiplicity: language_core::Multiplicity::Unrestricted,
-            };
-            if !names_carrier || parameter.bounds != copy_bound {
+            if !names_carrier {
                 return unserved("domain application needs its declared type bounds");
             }
-            let copies = match carrier {
-                ValueType::Scalar(..) => true,
-                ValueType::Record(record, _, _) => self.data_type(id, record)?.is_copyable(),
+            let required = parameter.bounds.multiplicity;
+            let actual = match carrier {
+                ValueType::Scalar(..) => terminal_psi::StructuralMultiplicity::Unrestricted,
+                ValueType::Record(record, _, _) => self.data_type(id, record)?.multiplicity,
                 ValueType::Rigid(_) => return unserved("domain on a type parameter"),
             };
-            if !copies {
+            let (satisfied, expected_label) = match required {
+                language_core::Multiplicity::Affine => (true, ""),
+                language_core::Multiplicity::Unrestricted => (
+                    actual == terminal_psi::StructuralMultiplicity::Unrestricted,
+                    "copy",
+                ),
+                language_core::Multiplicity::Linear => (
+                    actual == terminal_psi::StructuralMultiplicity::Linear,
+                    "linear",
+                ),
+            };
+            if !satisfied {
                 return Err(crate::reject(
                     id,
                     at,
                     format!(
-                        "the domain `{}` admits only a `copy` carrier, and this carrier is not \
-                         `copy`: a type argument must meet the bounds of the parameter it fills",
+                        "the domain `{}` admits only a `{expected_label}` carrier, and this \
+                         carrier is not `{expected_label}`: a type argument must meet the bounds \
+                         of the parameter it fills",
                         declaration.name.as_str(),
                     ),
                 ));
@@ -929,6 +940,133 @@ mod tests {
                 err.detail,
                 "domain application preparation: applied domain lost its declaration"
             );
+        }
+    }
+
+    #[test]
+    fn domain_type_bounds_checks_copy_and_linear_carrier_multiplicities() {
+        use crate::body::{RecordType, StorageShape, ValueType};
+        use crate::read::Program;
+        use crate::read::places::RecordSource;
+        use crate::source_state::data::DataProperties;
+        use language_core::Multiplicity;
+        use semantic_vocabulary::SemanticDomainId;
+        use terminal_psi::StructuralMultiplicity;
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+                (SymbolKind::Domain, SymbolNameRef::Static("Plain")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("U")),
+                (SymbolKind::Domain, SymbolNameRef::Static("MustConsume")),
+            ],
+        );
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let mut make_domain = |param_sym, domain_sym, name: &'static str, multiplicity| {
+            let param_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+                symbol: param_sym,
+                name: "T".into(),
+            });
+            let type_parameters = typed.data_type_parameters.insert_many([TypeParameter {
+                symbol: param_sym,
+                name: "T".into(),
+                kind: TypeParameterKind::Type,
+                bounds: DataProperties { multiplicity },
+            }]);
+            DomainDefinition {
+                symbol: domain_sym,
+                name: name.into(),
+                semantic_id: SemanticDomainId(1),
+                target_type: param_ref,
+                type_parameters,
+                ..Default::default()
+            }
+        };
+
+        let copy_domain = make_domain(
+            children.handle_at(0),
+            children.handle_at(1),
+            "Plain",
+            Multiplicity::Unrestricted,
+        );
+        let linear_domain = make_domain(
+            children.handle_at(2),
+            children.handle_at(3),
+            "MustConsume",
+            Multiplicity::Linear,
+        );
+
+        let mut program = Program::new(&typed, false);
+        let make_record = |program: &mut Program<'_>, name: &str, multiplicity| {
+            let storage = program.push_record_row(
+                RecordType {
+                    multiplicity,
+                    cleanup: None,
+                    identity: name.into(),
+                    shape: StorageShape::Record(Vec::new()),
+                    requires: Vec::new(),
+                    authored_layout: None,
+                    has_erased_lifetimes: false,
+                    erased: Vec::new(),
+                },
+                RecordSource {
+                    constant_input_owner: None,
+                    declaration: symbols::SymbolHandle::invalid(),
+                    cleanup: None,
+                    application: None,
+                    region_owner: symbols::SymbolHandle::invalid(),
+                    fields: Vec::new(),
+                    cases: Vec::new(),
+                    erased: Vec::new(),
+                },
+            );
+            ValueType::record(storage)
+        };
+
+        let scalar = ValueType::Scalar(
+            semantic_vocabulary::ScalarType::Boolean,
+            crate::body::Qualification::NONE,
+        );
+        let copy_rec = make_record(
+            &mut program,
+            "CopyBox",
+            StructuralMultiplicity::Unrestricted,
+        );
+        let affine_rec = make_record(&mut program, "AffineBox", StructuralMultiplicity::Affine);
+        let linear_rec = make_record(&mut program, "Ticket", StructuralMultiplicity::Linear);
+
+        let machine = MachineId::new(1).expect("1 is nonzero");
+        let at = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+
+        // `[copy]` admits scalars and `[copy]` records; rejects affine and `[linear]` records.
+        program
+            .domain_type_bounds(machine, &copy_domain, scalar, at)
+            .expect("scalar satisfies [copy]");
+        program
+            .domain_type_bounds(machine, &copy_domain, copy_rec, at)
+            .expect("[copy] record satisfies [copy]");
+        for rejected in [affine_rec, linear_rec] {
+            let err = program
+                .domain_type_bounds(machine, &copy_domain, rejected, at)
+                .unwrap_err();
+            assert!(err.detail.contains("only a `copy` carrier"), "{err:?}");
+        }
+
+        // `[linear]` admits `[linear]` records; rejects scalars, `[copy]`, and affine records.
+        program
+            .domain_type_bounds(machine, &linear_domain, linear_rec, at)
+            .expect("[linear] record satisfies [linear]");
+        for rejected in [scalar, copy_rec, affine_rec] {
+            let err = program
+                .domain_type_bounds(machine, &linear_domain, rejected, at)
+                .unwrap_err();
+            assert!(err.detail.contains("only a `linear` carrier"), "{err:?}");
         }
     }
 }
