@@ -8,6 +8,7 @@ use terminal_psi::TerminalCallableTermination;
 use super::call_collector::Use;
 use super::{invocations, termination, unavailable};
 use crate::body::CallTarget;
+use crate::publication::identity as foreign;
 use crate::publication::reach::{SourceEnvelope, SourceInvocation as Invocation};
 use crate::read::Program;
 use crate::source_state::signature::StateSignature;
@@ -20,21 +21,21 @@ impl Program<'_> {
         policies: &IdTable<ContractId, Policy>,
         known: &IdTable<MachineId, KnownAxes>,
     ) -> Checked<KnownAxes> {
-        let policy = policies.get(contract).ok_or_else(|| {
-            unavailable(caller, "selected public contract lost its declared policy")
-        })?;
+        let policy = policies
+            .get(contract)
+            .ok_or_else(|| foreign(caller, "selected public contract lost its declared policy"))?;
         match self.declarations.get(contract).map(|row| &row.selection) {
             Some(Some(selection)) => known
                 .get(selection.body)
                 .map(|axes| axes.with_policy(policy))
                 .ok_or_else(|| {
-                    unavailable(
+                    foreign(
                         caller,
                         "selected public contract lost its implementation bounds",
                     )
                 }),
             Some(None) => Ok(KnownAxes::of_policy(policy)),
-            None => Err(unavailable(
+            None => Err(foreign(
                 caller,
                 "public contract lost its selection coordinate",
             )),
@@ -69,7 +70,7 @@ impl Program<'_> {
                 ));
             }
             if policies.push(policy) != contract {
-                return Err(unavailable(
+                return Err(foreign(
                     diagnostic,
                     "public contract policy lost its exact coordinate",
                 ));
@@ -88,12 +89,12 @@ impl Program<'_> {
             .typed
             .state_parameters
             .span(signature.parameters)
-            .ok_or_else(|| unavailable(id, "requirement policy has a stale parameter span"))?;
+            .ok_or_else(|| foreign(id, "requirement policy has a stale parameter span"))?;
         let authored = self
             .typed
             .signature_invokes
             .span(signature.invokes)
-            .ok_or_else(|| unavailable(id, "requirement policy has a stale invocation span"))?;
+            .ok_or_else(|| foreign(id, "requirement policy has a stale invocation span"))?;
         // A requirement's written reach is a ceiling on admitted
         // implementations (`effects.md`, `conformances.md`). A concrete
         // member keeps its own authored ceiling or inferred body reach,
@@ -121,9 +122,9 @@ impl Program<'_> {
         let saved = self
             .declared_envelope_policies
             .get_mut(id)
-            .ok_or_else(|| unavailable(id, "requirement policy has no exact callable row"))?;
+            .ok_or_else(|| foreign(id, "requirement policy has no exact callable row"))?;
         if saved.is_some() {
-            return Err(unavailable(id, "requirement policy was already retained"));
+            return Err(foreign(id, "requirement policy was already retained"));
         }
         *saved = Some(policy);
         Ok(())
@@ -145,9 +146,9 @@ impl Program<'_> {
         let saved = self
             .declared_envelope_policies
             .get_mut(id)
-            .ok_or_else(|| unavailable(id, "requirement policy has no exact callable row"))?;
+            .ok_or_else(|| foreign(id, "requirement policy has no exact callable row"))?;
         if saved.is_some() {
-            return Err(unavailable(id, "requirement policy was already retained"));
+            return Err(foreign(id, "requirement policy was already retained"));
         }
         *saved = Some(policy);
         Ok(())
@@ -158,7 +159,7 @@ impl Program<'_> {
             SourceSchema, SourceSchemaRequirement, SourceServiceCeiling, StaticSourceEnvelope,
         };
         if !self.requirements.contains(&id) {
-            return Err(unavailable(
+            return Err(foreign(
                 id,
                 "an abstract schema names no actual requirement",
             ));
@@ -167,7 +168,7 @@ impl Program<'_> {
             .declared_envelope_policies
             .get(id)
             .and_then(Option::as_ref)
-            .ok_or_else(|| unavailable(id, "abstract requirement lost its source policy"))?;
+            .ok_or_else(|| foreign(id, "abstract requirement lost its source policy"))?;
         let signature = self.machine_signature(id)?;
         let declaration = self.machine_symbol(id)?;
         let abstract_types = signature
@@ -181,7 +182,7 @@ impl Program<'_> {
             })
             .max()
             .map_or(Some(0), |last| last.checked_add(1))
-            .ok_or_else(|| unavailable(id, "abstract requirement type namespace overflow"))?;
+            .ok_or_else(|| foreign(id, "abstract requirement type namespace overflow"))?;
         let nominal_requirement = match self.typed.retained_static_machine_contract(declaration) {
             Some(crate::source_state::data::MachineParameterContractView::Nominal {
                 requirement,
@@ -199,15 +200,16 @@ impl Program<'_> {
                     Some(row) => SourceServiceCeiling::Closed(row.clone()),
                     None => SourceServiceCeiling::Open,
                 },
-                invocations: policy.invokes.clone().ok_or_else(|| {
-                    unavailable(id, "abstract requirement lost its invocation bound")
-                })?,
-                suspends: policy.suspends.ok_or_else(|| {
-                    unavailable(id, "abstract requirement lost its suspension bound")
-                })?,
-                blocks: policy.blocks.ok_or_else(|| {
-                    unavailable(id, "abstract requirement lost its blocking bound")
-                })?,
+                invocations: policy
+                    .invokes
+                    .clone()
+                    .ok_or_else(|| foreign(id, "abstract requirement lost its invocation bound"))?,
+                suspends: policy
+                    .suspends
+                    .ok_or_else(|| foreign(id, "abstract requirement lost its suspension bound"))?,
+                blocks: policy
+                    .blocks
+                    .ok_or_else(|| foreign(id, "abstract requirement lost its blocking bound"))?,
                 termination: policy.termination.clone(),
             },
         };
@@ -224,7 +226,7 @@ impl Program<'_> {
                     .last()
                     .is_some_and(|row| row.instance.is_some_and(|(earlier, _)| earlier >= id))
                 {
-                    return Err(unavailable(
+                    return Err(foreign(
                         id,
                         "abstract requirement schema was already retained",
                     ));
