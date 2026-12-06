@@ -137,14 +137,16 @@ impl Program<'_> {
     /// integer operand meaning before folding"), one whose value is
     /// fractional, one with a fractional intermediate that no `as`
     /// acknowledges (`AnonymousLanding`), and one outside `expected`.
-    pub(in crate::read) fn anonymous_value(
+    /// Evaluates a wholly anonymous calculation for an integer destination,
+    /// checking that the result is integral and respects fractional-intermediate
+    /// landing rules without requiring a concrete bit width yet.
+    fn evaluated_anonymous_integer(
         &self,
         id: MachineId,
         expression: ExpressionHandle,
         expected: Option<ScalarType>,
         landing: AnonymousLanding,
-    ) -> Checked<AnonymousValue> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
+    ) -> Checked<(AnonymousValue, SourceOrigin)> {
         let typed = self.typed;
         let (evaluated, operators) = self.anonymous_calculation(id, expression)?;
         let at =
@@ -199,32 +201,119 @@ impl Program<'_> {
                 ),
             ));
         }
-        if integer.admits_big(&value) {
-            return Ok(AnonymousValue {
+        Ok((
+            AnonymousValue {
                 value,
                 integer,
                 operators,
-            });
+            },
+            at(expression),
+        ))
+    }
+
+    pub(in crate::read) fn anonymous_value(
+        &self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        expected: Option<ScalarType>,
+        landing: AnonymousLanding,
+    ) -> Checked<AnonymousValue> {
+        let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
+        let (landed, source) =
+            self.evaluated_anonymous_integer(id, expression, expected, landing)?;
+        if landed.integer.admits_big(&landed.value) {
+            return Ok(landed);
         }
         if matches!(
-            integer.width(),
+            landed.integer.width(),
             Some(semantic_vocabulary::IntegerWidth::Parameter(_))
         ) {
+            if landed.integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                && landed.value.is_negative()
+            {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    format!(
+                        "this anonymous calculation has the exact value {}, which does not fit in `{}`",
+                        landed.value,
+                        crate::read::rejections::scalar_named(ScalarType::Integer(landed.integer)),
+                    ),
+                ));
+            }
             return unserved("anonymous calculation needs a proved parametric width");
         }
         // "computational integer landing requires an integral result,
         // destination range where bounded".
         Err(crate::reject(
             id,
-            at(expression),
+            source,
             format!(
-                "this anonymous calculation has the exact value {value}, which does not fit in {destination}"
+                "this anonymous calculation has the exact value {}, which does not fit in `{}`",
+                landed.value,
+                crate::read::rejections::scalar_named(ScalarType::Integer(landed.integer)),
             ),
         ))
     }
 
-    /// Lands a wholly anonymous calculation as either a compact or wide
-    /// fixed-width integer expression.
+    /// Forms an exact integer value targeting a parameter-width carrier (`u<N>`
+    /// or `i<N>`) at a concrete carrier of the same sign and casts it so the
+    /// checker proves the range obligation (`0 <= v < 2^N` or
+    /// `-2^(N-1) <= v < 2^(N-1)`).
+    pub(in crate::read) fn parametric_integer_expression(
+        &self,
+        id: MachineId,
+        exact: &bignum::BigInt,
+        integer: IntegerType,
+        source: SourceOrigin,
+        subject: &str,
+    ) -> Checked<crate::body::ExpressionKind> {
+        let out_of_range = || {
+            crate::reject(
+                id,
+                source,
+                format!(
+                    "{subject} {exact}, which does not fit in `{}`",
+                    crate::read::rejections::scalar_named(ScalarType::Integer(integer)),
+                ),
+            )
+        };
+        if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && exact.is_negative() {
+            return Err(out_of_range());
+        }
+        let (formed, concrete_kind) = [64_u16, 128_u16]
+            .into_iter()
+            .find_map(|bits| {
+                let candidate = IntegerType::new(integer.sign(), bits).ok()?;
+                candidate
+                    .compact_literal(exact)
+                    .map(|value| (candidate, crate::body::ExpressionKind::Integer(value)))
+            })
+            .or_else(|| {
+                let widest = IntegerType::new(
+                    integer.sign(),
+                    semantic_vocabulary::MAXIMUM_FIXED_INTEGER_WIDTH,
+                )
+                .ok()?;
+                widest.admits_big(exact).then(|| {
+                    (
+                        widest,
+                        crate::body::ExpressionKind::WideInteger(Box::new(exact.clone())),
+                    )
+                })
+            })
+            .ok_or_else(out_of_range)?;
+        let operand = crate::body::Expression {
+            call_context: None,
+            kind: concrete_kind,
+            result: Some(crate::body::ValueType::plain(ScalarType::Integer(formed))),
+            source,
+        };
+        Ok(crate::body::ExpressionKind::Cast(Box::new(operand)))
+    }
+
+    /// Lands a wholly anonymous calculation as either a compact, wide, or
+    /// cast-proved parametric fixed-width integer expression.
     pub(in crate::read) fn anonymous_expression_value(
         &self,
         id: MachineId,
@@ -236,7 +325,32 @@ impl Program<'_> {
         IntegerType,
         Vec<ExpressionHandle>,
     )> {
-        let landed = self.anonymous_value(id, expression, expected, landing)?;
+        let (landed, source) =
+            self.evaluated_anonymous_integer(id, expression, expected, landing)?;
+        if matches!(
+            landed.integer.width(),
+            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+        ) {
+            let kind = self.parametric_integer_expression(
+                id,
+                &landed.value,
+                landed.integer,
+                source,
+                "this anonymous calculation has the exact value",
+            )?;
+            return Ok((kind, landed.integer, landed.operators));
+        }
+        if !landed.integer.admits_big(&landed.value) {
+            return Err(crate::reject(
+                id,
+                source,
+                format!(
+                    "this anonymous calculation has the exact value {}, which does not fit in `{}`",
+                    landed.value,
+                    crate::read::rejections::scalar_named(ScalarType::Integer(landed.integer)),
+                ),
+            ));
+        }
         let kind = match landed.integer.compact_literal(&landed.value) {
             Some(value) => crate::body::ExpressionKind::Integer(value),
             None => crate::body::ExpressionKind::WideInteger(Box::new(landed.value)),
