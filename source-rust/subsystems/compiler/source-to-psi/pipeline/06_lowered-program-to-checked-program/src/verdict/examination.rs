@@ -94,8 +94,13 @@ pub(super) fn examine(
                     storage.stored_scalar,
                 )
                 .map_err(|detail| {
+                    let reason = if detail.contains("lost its declaration") {
+                        RefusalReason::ForeignIdentity
+                    } else {
+                        RefusalReason::Violation
+                    };
                     fall_back_or_defect(Roster::of(&elaboration).locate(refusal(
-                        RefusalReason::Unsupported,
+                        reason,
                         machine.id,
                         Construct::Operation(operation.id),
                         detail,
@@ -105,25 +110,27 @@ pub(super) fn examine(
         }
     }
     // Generic machines are checked as their own check forms
-    // (`judge_compilation`). Refuse a closure that still lists them.
+    // (`judge_compilation`). A closure arriving here with unseparated templates
+    // violates the stage 05 -> 06 handoff contract.
     if !elaboration.generic_templates.is_empty() {
         let first = MachineId::new(1).expect("1 is nonzero");
-        return Err(Ok(RouteVerdict::FallBack(refusal(
-            RefusalReason::Unsupported,
+        return Err(Err(refusal(
+            RefusalReason::ForeignIdentity,
             first,
             Construct::Machine,
             "machine generic machines not judged as their own check forms",
-        ))));
+        )));
     }
-    // Implementation rows must likewise be checked as separate refinement proofs.
+    // Implementation rows must likewise be separated into refinement proofs
+    // before entering `examine`.
     if !elaboration.conformance_witnesses.is_empty() {
         let first = MachineId::new(1).expect("1 is nonzero");
-        return Err(Ok(RouteVerdict::FallBack(refusal(
-            RefusalReason::Unsupported,
+        return Err(Err(refusal(
+            RefusalReason::ForeignIdentity,
             first,
             Construct::Machine,
             "implementation rows without their refinement witnesses",
-        ))));
+        )));
     }
     crate::generic_storage::declared(&elaboration).map_err(fall_back_or_defect)?;
     crate::nominal_calls::validate(&elaboration).map_err(fall_back_or_defect)?;
@@ -735,4 +742,80 @@ pub(super) fn conclude(
         seals,
         optimization: None,
     })))
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    fn minimal_elaboration() -> Elaboration {
+        let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(
+            "machine entry() {}",
+        ));
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("fixture must lower")
+        .program;
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+        else {
+            panic!("expected prepared compilation");
+        };
+        prepared.closure.expect("fixture closure must elaborate")
+    }
+
+    #[test]
+    fn unseparated_generic_templates_or_witnesses_refuse_as_foreign_identity() {
+        let base = minimal_elaboration();
+        let sym = *base.machines.values().next().expect("entry machine symbol");
+
+        let mut with_template = base.clone();
+        with_template.generic_templates.push(sym);
+        let err = examine(
+            Ok(with_template),
+            &[],
+            &[],
+            None,
+            &mut crate::ProofSearchActivity::default(),
+            &mut Vec::new(),
+        )
+        .err()
+        .expect("unseparated generic template must stop examine")
+        .expect_err("unseparated generic template is a handoff defect, not FallBack");
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        let mut with_witness = base;
+        with_witness.conformance_witnesses.push(
+            terminal_check_tables::program::ConformanceWitness {
+                declaring_trait: sym,
+                requirement: sym,
+                implementation: sym,
+                value_arguments: Vec::new(),
+            },
+        );
+        let err = examine(
+            Ok(with_witness),
+            &[],
+            &[],
+            None,
+            &mut crate::ProofSearchActivity::default(),
+            &mut Vec::new(),
+        )
+        .err()
+        .expect("unseparated conformance witness must stop examine")
+        .expect_err("unseparated conformance witness is a handoff defect, not FallBack");
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+    }
 }
