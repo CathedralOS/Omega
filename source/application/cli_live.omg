@@ -42,8 +42,6 @@ use {omega_package_manager}/security.omg as psec;
 use {omega_package_manager}/local_snapshot.omg as psnap;
 use {omega_package_manager}/review.omg as prev;
 use {omega_package_manager}/txn_journal.omg as ptxn;
-use {compiler_math_kernel}/levels.omg as mlvl;
-use {compiler_math_kernel}/certificate.omg as mcert;
 use cli.omg as cli;
 use executable_output.omg as executable_output;
 use stream_code.omg as stream_code;
@@ -1002,6 +1000,7 @@ reaches |process_authority|::StandardError terminates? {
     cs_z.err_kind = 0;
     cs_z.err_pos = 0;
     transition {
+        stage == |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION -> report_err_simple("check", path, "math kernel proof certificate verification failed"),
         stage == |loader|::LOAD_ERR_INDEX -> report_err_compiler_fail("load", path, "index", ts, prog, @ir_z, @cs_z),
         stage == |loader|::LOAD_ERR_IO_READ -> report_err_simple("io", path, "cannot read source file"),
         stage == |loader|::LOAD_ERR_BUILD_PARSE -> report_err_simple("build", path, "cannot parse selected Build source"),
@@ -1157,237 +1156,13 @@ machine find_machine_decl_by_name(src: @[u8], prog: @|arena|::ProgramArena, want
     }
 }
 
-machine prog_has_math_decls(prog: @|arena|::ProgramArena) -> bool terminates? {
-    transition prog.quotients.count > 0 {
-        true -> true,
-        _ -> walk(prog, 1)
-    }
-    machine walk(prog: @|arena|::ProgramArena, did: u64) -> bool terminates? {
-        transition did <= prog.decl_count && did < 512 {
-            true -> step(prog, did),
-            _ -> false
-        }
-    }
-    machine step(prog: @|arena|::ProgramArena, did: u64) -> bool
-    requires did < 512 terminates? {
-        let d: |arena|::Decl = prog.decls[did];
-        transition d.kind == |arena|::DECL_MATH_DEF { true -> true, _ -> walk(prog, did + 1) }
-    }
-}
-
-// Leaf frame for live sMLTT mathematical proof certificate verification.
-// Collects `DECL_MATH_DEF` (axiom / theorem) and quotient declarations from
-// `ProgramArena` into `MathDeclDesc[64]` and delegates to `verify_program_math_decls`
-// (which allocates ~112 KiB `MathKernelState` in its own leaf frame, never coexisting
-// with `FlatIR` or `CheckState`). Fails closed on any ill-typed proof, missing body,
-// invalid quotient flags, or overflow beyond 64 math declarations.
-machine os_verify_math_certs_leaf(src: @[u8], prog: @|arena|::ProgramArena) -> bool terminates? {
-    mutable decls: [|mcert|::MathDeclDesc; 64];
-    let c1: u64 = collect_defs(prog, @mutable decls, 0, 1);
-    let c2: u64 = match c1 <= 64 {
-        true -> collect_quots(prog, @mutable decls, c1, 1),
-        _ -> 65
-    };
-    transition c2 <= 64 {
-        true -> run_kernel(src, prog, @decls, c2),
-        _ -> false
-    }
-
-    machine run_kernel(src: @[u8], prog: @|arena|::ProgramArena, decls: @[|mcert|::MathDeclDesc; 64], count: u64) -> bool
-    requires count <= 64 terminates? {
-        transition count == 0 {
-            true -> true,
-            _ -> {
-                mutable imports: [|mcert|::FoundationAlias; 128];
-                let used: u64 = collect_foundation_aliases(src, prog, @mutable imports, 1, 0);
-                mutable parameters: [|mcert|::MathParameter; 1024];
-                let bound: u64 = prog.param_count;
-                used <= 128 && bound < 1024 && collect_parameters(prog, @mutable parameters, 1, bound)
-                    && |mcert|::verify_program_math_decls(src, @decls[0..count], @imports[0..used], @parameters[0..bound + 1]) == |mlvl|::ERR_OK
-            }
-        }
-    }
-
-    machine collect_parameters(prog: @|arena|::ProgramArena, out: @mutable [|mcert|::MathParameter; 1024], i: u64, last: u64) -> bool terminates? {
-        transition {
-            i > last -> true,
-            i < 1024 -> {
-                let p: |arena|::Param = prog.params[i];
-                transition p.name_start <= 4294967295 && p.name_len <= 4294967295 && p.type_start <= 4294967295 && p.type_len <= 4294967295 {
-                    true -> {
-                        out[i] = |mcert|::MathParameter { name_start: p.name_start as u32, name_len: p.name_len as u32,
-                            type_start: p.type_start as u32, type_len: p.type_len as u32 };
-                        collect_parameters(prog, out, i + 1, last)
-                    },
-                    false -> false
-                }
-            },
-            _ -> false
-        }
-    }
-
-    machine collect_foundation_aliases(src: @[u8], prog: @|arena|::ProgramArena, imports: @mutable [|mcert|::FoundationAlias; 128], i: u64, used: u64) -> u64 terminates? {
-        transition i <= prog.import_count && i < 128 && used < 128 {
-            true -> {
-                let root: u64 = prog.mods.imp_root_start[i];
-                let rel: u64 = prog.mods.imp_rel_start[i];
-                let len: u64 = prog.mods.imp_rel_len[i];
-                let start: u64 = prog.mods.imp_eff_alias_start[i];
-                let size: u64 = prog.mods.imp_eff_alias_len[i];
-                let exact: bool = prog.mods.imp_root_len[i] == 5 && root <= src.length && 5 <= src.length - root
-                    && slice_eq(@src[root..root + 5], "omega") && rel <= src.length && len <= src.length - rel
-                    && slice_eq(@src[rel..rel + len], "language/core/foundation.omg");
-                transition exact && size > 0 && start <= 4294967295 && size <= 4294967295 {
-                    true -> {
-                        imports[used] = |mcert|::FoundationAlias { file_id: prog.imports[i].file_id, name_start: start as u32, name_len: size as u32 };
-                        collect_foundation_aliases(src, prog, imports, i + 1, used + 1)
-                    },
-                    false -> collect_foundation_aliases(src, prog, imports, i + 1, used)
-                }
-            },
-            false -> used
-        }
-    }
-
-    machine collect_defs(
-        prog: @|arena|::ProgramArena,
-        decls: @mutable [|mcert|::MathDeclDesc; 64],
-        count: u64,
-        did: u64
-    ) -> u64 terminates? {
-        transition did <= prog.decl_count && did < 512 {
-            true -> step_def(prog, decls, count, did),
-            _ -> count
-        }
-    }
-
-    machine step_def(
-        prog: @|arena|::ProgramArena,
-        decls: @mutable [|mcert|::MathDeclDesc; 64],
-        count: u64,
-        did: u64
-    ) -> u64
-    requires did < 512 terminates? {
-        let d: |arena|::Decl = prog.decls[did];
-        transition d.kind == |arena|::DECL_MATH_DEF {
-            true -> push_def(prog, decls, count, did, d),
-            _ -> collect_defs(prog, decls, count, did + 1)
-        }
-    }
-
-    machine push_def(
-        prog: @|arena|::ProgramArena,
-        decls: @mutable [|mcert|::MathDeclDesc; 64],
-        count: u64,
-        did: u64,
-        d: |arena|::Decl
-    ) -> u64
-    requires did < 512 terminates? {
-        let fits_u32: bool = d.name_start <= 4294967295
-            && d.name_len <= 4294967295
-            && d.ret_type_start <= 4294967295
-            && d.ret_type_len <= 4294967295
-            && d.body_start <= 4294967295
-            && d.body_len <= 4294967295;
-        transition count < 64 && fits_u32 {
-            true -> write_def(prog, decls, count, did, d),
-            _ -> 65
-        }
-    }
-
-    machine narrow_u32(v: u64) -> u32 terminates? {
-        transition v <= 4294967295 {
-            true -> v as u32,
-            _ -> 0
-        }
-    }
-
-    machine write_def(
-        prog: @|arena|::ProgramArena,
-        decls: @mutable [|mcert|::MathDeclDesc; 64],
-        c: u64,
-        did: u64,
-        d: |arena|::Decl
-    ) -> u64
-    requires did < 512, c < 64 terminates? {
-        let is_axiom: bool = (prog.decl_proof_flags[did] & |arena|::FLAG_IS_AXIOM) != 0;
-        mutable definition: |mcert|::MathDeclDesc = match is_axiom {
-            true -> |mcert|::math_decl_axiom(
-                narrow_u32(d.name_start), narrow_u32(d.name_len),
-                narrow_u32(d.ret_type_start), narrow_u32(d.ret_type_len)
-            ),
-            _ -> |mcert|::math_decl_theorem(
-                narrow_u32(d.name_start), narrow_u32(d.name_len),
-                narrow_u32(d.ret_type_start), narrow_u32(d.ret_type_len),
-                narrow_u32(d.body_start), narrow_u32(d.body_len)
-            )
-        };
-        definition.authored = true;
-        definition.file_id = d.file_id;
-        definition.first_parameter = d.first_param;
-        definition.parameter_count = d.param_count;
-        decls[c] = definition;
-        collect_defs(prog, decls, c + 1, did + 1)
-    }
-
-    machine collect_quots(
-        prog: @|arena|::ProgramArena,
-        decls: @mutable [|mcert|::MathDeclDesc; 64],
-        count: u64,
-        q: u64
-    ) -> u64 terminates? {
-        transition q <= prog.quotients.count && q < 16 {
-            true -> step_quot(prog, decls, count, q),
-            _ -> count
-        }
-    }
-
-    machine step_quot(
-        prog: @|arena|::ProgramArena,
-        decls: @mutable [|mcert|::MathDeclDesc; 64],
-        count: u64,
-        q: u64
-    ) -> u64
-    requires q < 16 terminates? {
-        transition count < 64 {
-            true -> write_quot(prog, decls, count, q),
-            _ -> 65
-        }
-    }
-
-    machine write_quot(
-        prog: @|arena|::ProgramArena,
-        decls: @mutable [|mcert|::MathDeclDesc; 64],
-        c: u64,
-        q: u64
-    ) -> u64
-    requires q < 16, c < 64 terminates? {
-        let did: u64 = prog.quotients.decl_id[q] as u64;
-        let qf: u8 = prog.quotients.flags[q];
-        let ns: u32 = match did < 512 {
-            true -> narrow_u32(prog.decls[did].name_start),
-            _ -> 0
-        };
-        let nl: u32 = match did < 512 {
-            true -> narrow_u32(prog.decls[did].name_len),
-            _ -> 0
-        };
-        decls[c] = |mcert|::math_decl_quotient(ns, nl, qf, 0, 0);
-        collect_quots(prog, decls, c + 1, q + 1)
-    }
-}
-
 machine os_handle_check_loaded(
     path: @[u8],
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
 ) -> i32 reaches |process_authority|::StandardError terminates? {
-    let ok: bool = run_pass3_leaf(path, src, ts, prog);
-    transition ok {
-        true -> check_math(path, src, prog),
-        _ -> 1
-    }
+    transition run_pass3_leaf(path, src, ts, prog) { true -> 0, false -> 1 }
     machine run_pass3_leaf(
         path: @[u8],
         src: @[u8],
@@ -1411,23 +1186,7 @@ machine os_handle_check_loaded(
             }
         }
     }
-    machine check_math(path: @[u8], src: @[u8], prog: @|arena|::ProgramArena) -> i32
-    reaches |process_authority|::StandardError terminates? {
-        transition prog_has_math_decls(prog) {
-            true -> run_math(path, src, prog),
-            _ -> 0
-        }
-    }
-    machine run_math(path: @[u8], src: @[u8], prog: @|arena|::ProgramArena) -> i32
-    reaches |process_authority|::StandardError terminates? {
-        transition os_verify_math_certs_leaf(src, prog) {
-            true -> 0,
-            _ -> {
-                report_err_simple("--check", path, "math kernel proof certificate verification failed");
-                1
-            }
-        }
-    }
+
 }
 
 machine os_handle_source_parse_leaf(
@@ -4592,14 +4351,15 @@ reaches |process_authority|::StandardOutput
             && (plan.cmd == |cli_spec|::SCMD_CHECK
                 || plan.cmd == SCMD_LOCAL_SCAN
                 || (plan.cmd == |cli_spec|::SCMD_BUILD && !plan.emit_psi && !plan.compare_tests));
-        let rc: i32 = match loaded && pool.len <= |loader|::POOL_CAP {
+        let admitted: bool = loaded && (plan.cmd == SCMD_LOCAL_SCAN || |loader|::admit_declarations(pool, prog));
+        let rc: i32 = match admitted && pool.len <= |loader|::POOL_CAP {
             true -> blocks? run_loaded_project(av, plan, path, out_path, budget, use_stream_p2, t_start, load_us, pool, @mutable sidx, ts, prog),
             _ -> {
                 match pool.streaming_mode {
                     true -> report_stream_summary(pool, true),
                     _ -> {}
                 };
-                report_load_fail(path, pool.err_stage, ts, prog);
+                report_load_fail(path, match loaded && !admitted { true -> |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION, false -> pool.err_stage }, ts, prog);
                 1
             }
         };
@@ -4994,13 +4754,17 @@ reaches |process_authority|::StandardOutput
     mutable sidx: |arena|::StreamDeclIndex;
     let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog, @mutable sidx);
     let plen: u64 = pool.len;
-    let ok: bool = match loaded && plen <= |loader|::POOL_CAP {
+    let admitted: bool = loaded && |loader|::admit_declarations(pool, prog);
+    let ok: bool = match admitted && plen <= |loader|::POOL_CAP {
         true -> match pool.streaming_mode {
             true -> blocks? check_stream_leaf(path, pool, @mutable sidx, ts, prog),
             _ -> check_direct_leaf(path, @pool.buf[0..plen], ts, prog)
         },
         _ -> {
-            emit_batch_line("FAIL", "load", pool.err_stage as u64, path);
+            match loaded && !admitted {
+                true -> emit_batch_line("FAIL", "check", |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION as u64, path),
+                false -> emit_batch_line("FAIL", "load", pool.err_stage as u64, path)
+            };
             false
         }
     };
