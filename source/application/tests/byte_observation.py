@@ -277,6 +277,55 @@ machine main() {{}}
                     raise AssertionError(f"{primitive} on {field}[..{end}] ({compiler}): {result.returncode}\n{output}")
 
 
+def check_qualified_storage(compilers):
+    prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+domain [u8; 4]::Text requires |bytes|::ascii_only(@self[..]);
+data Owner { text: [u8; 4] in Text; raw: [u8; 4]; }
+machine overwrite(raw: @mutable [u8; 4]) { raw[0] = 255; }
+"""
+    assignments = [
+        ('owner.text = "good" as +Text;', True),
+        ('owner.text = "good";', False),
+        (r'owner.text = "\xFFxyz" as +Text;', False),
+        ('owner.text = "abc" as +Text;', False),
+        ('owner.raw = "longer";', False),
+        ('owner.raw = "abcd";', True),
+        ('overwrite(@mutable owner.raw);', True),
+        ('overwrite(@mutable owner.text);', False),
+        ('overwrite(@mutable owner.text as -Text);', False),
+    ]
+    loans = [
+        ("ensures value in Text", 65, True),
+        ("ensures value in Text", 255, False),
+        ("", 255, False),
+    ]
+    subjects = [(body, prelude, permitted) for body, permitted in assignments]
+    restore = """machine restore(value: @mutable [u8; 4])
+    requires value in Text ensures value in Text { value[0] = 65; }
+"""
+    subjects.append(("restore(@mutable owner.text as -Text);", prelude + restore, True))
+    for guarantee, octet, permitted in loans:
+        helper = f"machine fill(value: @mutable [u8; 4] in Text) {guarantee} {{ (value as -Text)[0] = {octet}; }}\n"
+        subjects.append(("fill(@mutable owner.text);", prelude + helper, permitted))
+    for guarantee, octet, permitted in [("ensures value in Text", 65, True), ("", 255, False)]:
+        helper = f"""machine write(value: @mutable [u8; 4] in Text) {guarantee} {{ (value as -Text)[0] = {octet}; }}
+machine maybe_write(value: @mutable [u8; 4] in Text, change: bool) ensures value in Text {{
+    transition change {{ true -> write(value), _ -> done() }}
+    machine done() {{}}
+}}
+"""
+        subjects.append(("maybe_write(@mutable owner.text, true); maybe_write(@mutable owner.text, false);", prelude + helper, permitted))
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        for body, declarations, permitted in subjects:
+            (root / "main.omg").write_text(declarations + "machine assign(owner: @mutable Owner) { " + body + " }\nmachine main() {}\n")
+            for compiler in compilers:
+                result = subprocess.run([compiler, "--check", "--target", "linux_x86_64", "main.omg"],
+                                        cwd=root, capture_output=True, text=True, timeout=120)
+                if result.returncode != int(not permitted):
+                    raise AssertionError(f"{declarations}{body} ({compiler}): exit {result.returncode}\n{result.stdout}{result.stderr}")
+
+
 def check_contracts(compilers):
     prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 machine consume(view: @[u8]) requires |bytes|::ascii_only(view) {}
@@ -337,6 +386,7 @@ def main():
     compilers = [rust, omega]
     native_tgt = host_target()
     check_qualified_prefixes(compilers)
+    check_qualified_storage(compilers)
     check_contracts(compilers)
 
     # 1. Existing UTF-8 witness fixture must exit 0 under both CLIs (Psi + .psi replay).
