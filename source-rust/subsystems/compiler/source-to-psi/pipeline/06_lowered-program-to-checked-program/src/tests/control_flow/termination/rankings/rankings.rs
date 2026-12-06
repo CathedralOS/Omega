@@ -403,11 +403,10 @@ machine entry() -> u32 {{ countdown(4) }}
         assert!(
             verdicts.iter().any(|verdict| matches!(
                 verdict, Ok(RouteVerdict::Rejected { unproved, .. })
-                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::RankComparison { .. }))
-            ) || matches!(
-                verdict, Ok(RouteVerdict::FallBack(refusal))
-                    | Err(crate::CompilationRefusal::Elaboration(refusal))
-                if refusal.detail.contains("removing strict rank edges")
+                    if unproved.iter().any(|row| matches!(
+                        row.kind,
+                        ObligationKind::RankComparison { .. } | ObligationKind::WellFoundedness { .. }
+                    ))
             )),
             "the {next} recursive route must fail its progress obligation"
         );
@@ -443,12 +442,30 @@ fn borrowed_slice_iterations_keep_their_measure_and_backing() {
 #[test]
 fn every_complete_cycle_must_cross_a_strict_edge() {
     let mut elaboration = ranked(false, false, true);
-    let refusal =
-        discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap_err();
-    assert!(
-        refusal.detail.contains("removing strict rank edges"),
-        "{}",
-        refusal.detail
+    let discharged =
+        discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap();
+    let tables = elaboration.tables.machines.get(id(1)).unwrap();
+    let (obligation, _) = tables
+        .obligations
+        .iter()
+        .find(|(_, row)| matches!(row.kind, ObligationKind::WellFoundedness { .. }))
+        .unwrap();
+    let refused = discharged
+        .machines
+        .get(id(1))
+        .unwrap()
+        .verdicts
+        .get(obligation)
+        .unwrap()
+        .as_ref()
+        .unwrap_err();
+    assert_eq!(
+        refused.reason,
+        RefusalReason::Unproved(UnprovedCause::NoDerivation)
+    );
+    assert_eq!(
+        refused.detail,
+        "a complete cycle preserves the measure on every edge"
     );
 }
 
