@@ -17,10 +17,6 @@
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/history/history.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/predicates.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/reachability.rs
-4 source-rust/subsystems/compiler/psi/semantics/src/descriptors/replay/case_flow/values.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/replay/engine/engine.rs
-3 source-rust/subsystems/compiler/psi/semantics/src/descriptors/replay/replay.rs
-4 source-rust/subsystems/compiler/psi/semantics/src/execution/control_graph/control_graph.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/synchronous_calls/synchronous_calls.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/scalars/leaf_operations/semantics.rs
 10 source-rust/subsystems/compiler/psi/semantics/src/storage/activation_storage/flow.rs

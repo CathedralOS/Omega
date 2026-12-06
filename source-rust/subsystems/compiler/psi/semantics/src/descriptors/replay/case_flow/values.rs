@@ -233,7 +233,7 @@ pub(crate) struct Storage {
     // Each owned place records whether all of its storage has ordinary value shape.
     // Size this table by the declared places, including for sparse input identities.
     roots: Vec<(PlaceId, bool)>,
-    case_types: BTreeSet<StructuralTypeId>,
+    case_types: Vec<StructuralTypeId>,
     typed_callees: Vec<MachineId>,
     pub(crate) limit: usize,
 }
@@ -242,8 +242,9 @@ impl Storage {
     pub(crate) fn new(replay: &Replay<'_>, machine: &DescriptorMachine) -> Self {
         let mut roots = Vec::with_capacity(machine.places.len());
         let local_roots = std::cell::LazyCell::new(|| owned_local_roots(machine));
-        let mut ordinary_types = BTreeMap::new();
-        let mut case_types = BTreeMap::new();
+        let mut ordinary_types: Vec<(StructuralTypeId, bool)> = Vec::new();
+        let mut case_types: Vec<(StructuralTypeId, bool)> = Vec::new();
+        let mut active = Vec::new();
         for row in &machine.places {
             let Some(structural_type) = machine.place_types.get(&row.place) else {
                 continue;
@@ -254,21 +255,24 @@ impl Storage {
                 DescriptorDefinition::Local => local_roots.binary_search(&row.place).is_ok(),
                 DescriptorDefinition::Literal => true,
             };
-            let ordinary = *ordinary_types
-                .entry(*structural_type)
-                .or_insert_with(|| ordinary_type(replay, *structural_type, &mut BTreeSet::new()));
+            let ordinary = match ordinary_types.binary_search_by_key(structural_type, |(id, _)| *id)
+            {
+                Ok(index) => ordinary_types[index].1,
+                Err(index) => {
+                    active.clear();
+                    let result = ordinary_type(replay, *structural_type, &mut active);
+                    ordinary_types.insert(index, (*structural_type, result));
+                    result
+                }
+            };
             if owned {
                 roots.push((row.place, ordinary));
             }
             if !ordinary {
                 continue;
             }
-            contains_case(
-                replay.types,
-                *structural_type,
-                &mut case_types,
-                &mut BTreeSet::new(),
-            );
+            active.clear();
+            contains_case(replay.types, *structural_type, &mut case_types, &mut active);
         }
         roots.sort_unstable_by_key(|(place, _)| *place);
         Self {
@@ -377,7 +381,7 @@ impl Storage {
         let Some(source_type) = location_type(replay, machine, source) else {
             return false;
         };
-        self.case_types.contains(&source_type)
+        self.case_types.binary_search(&source_type).is_ok()
             && location_type(replay, machine, destination) == Some(source_type)
             && replay
                 .type_index
@@ -461,16 +465,18 @@ fn owned_local_roots(machine: &DescriptorMachine) -> Vec<PlaceId> {
 pub(crate) fn contains_case(
     types: &[StructuralTypeDeclaration],
     structural_type: StructuralTypeId,
-    complete: &mut BTreeMap<StructuralTypeId, bool>,
-    active: &mut BTreeSet<StructuralTypeId>,
+    complete: &mut Vec<(StructuralTypeId, bool)>,
+    active: &mut Vec<StructuralTypeId>,
 ) -> bool {
-    if let Some(result) = complete.get(&structural_type) {
-        return *result;
+    if let Ok(index) = complete.binary_search_by_key(&structural_type, |(id, _)| *id) {
+        return complete[index].1;
     }
-    if !active.insert(structural_type) {
+    if active.contains(&structural_type) {
         return false;
     }
+    active.push(structural_type);
     let Some(declaration) = find_structural_type(types, structural_type) else {
+        active.pop();
         return false;
     };
     let mut child = |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
@@ -494,24 +500,27 @@ pub(crate) fn contains_case(
         }
         _ => false,
     };
-    active.remove(&structural_type);
-    complete.insert(structural_type, result);
+    active.pop();
+    if let Err(index) = complete.binary_search_by_key(&structural_type, |(id, _)| *id) {
+        complete.insert(index, (structural_type, result));
+    }
     result
 }
 
 fn ordinary_type(
     replay: &Replay<'_>,
     structural_type: StructuralTypeId,
-    active: &mut BTreeSet<StructuralTypeId>,
+    active: &mut Vec<StructuralTypeId>,
 ) -> bool {
     if !plain_owned_shape_indexed(&replay.type_index, structural_type)
-        || !active.insert(structural_type)
+        || active.contains(&structural_type)
     {
         return false;
     }
     let Some(declaration) = replay.type_index.find(structural_type) else {
         return false;
     };
+    active.push(structural_type);
     let mut child = |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
         StructuralFieldType::Structural(child) => ordinary_type(replay, child, active),
         _ => true,
@@ -536,7 +545,7 @@ fn ordinary_type(
         StructuralTypeShape::FixedArray { element, .. } => ordinary_type(replay, *element, active),
         _ => true,
     };
-    active.remove(&structural_type);
+    active.pop();
     ordinary
 }
 

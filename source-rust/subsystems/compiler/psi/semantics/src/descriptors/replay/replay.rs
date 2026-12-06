@@ -323,14 +323,15 @@ fn may_contain_descriptor(
     scope: DescriptorStorageScope,
     types: &[StructuralTypeDeclaration],
     ty: StructuralTypeId,
-    active: &mut BTreeSet<StructuralTypeId>,
+    active: &mut Vec<StructuralTypeId>,
 ) -> bool {
-    if !active.insert(ty) {
+    if active.contains(&ty) {
         return true;
     }
     let Some(declaration) = find_structural_type(types, ty) else {
         return true;
     };
+    active.push(ty);
     let mut fields_contain = |fields: &[terminal_psi::StructuralFieldDeclaration]| {
         fields.iter().any(|field| match field.field_type {
             terminal_psi::StructuralFieldType::Structural(ty) => {
@@ -356,7 +357,7 @@ fn may_contain_descriptor(
         StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => true,
         _ => kind.is_slot(types, ty),
     };
-    active.remove(&ty);
+    active.pop();
     contains
 }
 
@@ -378,12 +379,7 @@ impl DescriptorSlotKind {
             .is_some_and(|inventory| {
                 !inventory.slots.is_empty() || !inventory.unknown_contents.is_empty()
             })
-            || case_flow::contains_case(
-                types,
-                structural_type,
-                &mut BTreeMap::new(),
-                &mut BTreeSet::new(),
-            )
+            || case_flow::contains_case(types, structural_type, &mut Vec::new(), &mut Vec::new())
     }
 
     pub fn tracks_views(self) -> bool {
@@ -551,7 +547,7 @@ impl DescriptorSlotKind {
                     matches!(prefix.shape, StructuralTypeShape::ElementView { .. })
                 })
         });
-        indirect_contents_contain_slot(self, types, selected.id, behind_view, &mut BTreeSet::new())
+        indirect_contents_contain_slot(self, types, selected.id, behind_view, &mut Vec::new())
     }
 
     pub fn overwritten_slots(
@@ -627,17 +623,18 @@ fn indirect_contents_contain_slot(
     types: &[StructuralTypeDeclaration],
     structural_type: StructuralTypeId,
     behind_view: bool,
-    active: &mut BTreeSet<StructuralTypeId>,
+    active: &mut Vec<StructuralTypeId>,
 ) -> bool {
     if behind_view && kind.is_slot(types, structural_type) {
         return true;
     }
-    if !active.insert(structural_type) {
+    if active.contains(&structural_type) {
         return true;
     }
     let Some(declaration) = find_structural_type(types, structural_type) else {
         return true;
     };
+    active.push(structural_type);
     let mut fields_contain = |fields: &[terminal_psi::StructuralFieldDeclaration]| {
         fields.iter().any(|field| match field.field_type {
             terminal_psi::StructuralFieldType::Structural(child) => {
@@ -662,7 +659,7 @@ fn indirect_contents_contain_slot(
         StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => true,
         _ => false,
     };
-    active.remove(&structural_type);
+    active.pop();
     contains
 }
 
@@ -809,19 +806,20 @@ fn slot_inventory(
         types: &[StructuralTypeDeclaration],
         ty: StructuralTypeId,
         location: DescriptorLocation,
-        active: &mut BTreeSet<StructuralTypeId>,
+        active: &mut Vec<StructuralTypeId>,
         result: &mut DescriptorSlotInventory,
     ) -> Option<()> {
-        if !active.insert(ty) || result.slots.len() + result.unknown_contents.len() > 4096 {
+        if active.contains(&ty) || result.slots.len() + result.unknown_contents.len() > 4096 {
             return None;
         }
         let declaration = exactly_one(types.iter(), |declaration| declaration.id == ty)?;
+        active.push(ty);
         if kind.is_slot_declaration(declaration) {
             result.slots.push(location.clone());
             if !kind.tracks_references()
                 || (scope == DescriptorStorageScope::Owned && !declaration.has_erased_lifetimes)
             {
-                active.remove(&ty);
+                active.pop();
                 return Some(());
             }
         }
@@ -874,8 +872,8 @@ fn slot_inventory(
                 }
             }
             StructuralTypeShape::FixedArray { element, length } => {
-                if !may_contain_descriptor(kind, scope, types, *element, &mut BTreeSet::new()) {
-                    active.remove(&ty);
+                if !may_contain_descriptor(kind, scope, types, *element, &mut Vec::new()) {
+                    active.pop();
                     return Some(());
                 }
                 let Some(length) = length.literal() else {
@@ -888,7 +886,7 @@ fn slot_inventory(
                         location: contents,
                         kind: UnknownContentsKind::SymbolicArray,
                     });
-                    active.remove(&ty);
+                    active.pop();
                     return Some(());
                 };
                 if length > 4096 {
@@ -924,7 +922,7 @@ fn slot_inventory(
                 }
             }
         }
-        active.remove(&ty);
+        active.pop();
         Some(())
     }
     let mut result = DescriptorSlotInventory {
@@ -937,7 +935,7 @@ fn slot_inventory(
         types,
         structural_type,
         DescriptorLocation::whole(root),
-        &mut BTreeSet::new(),
+        &mut Vec::new(),
         &mut result,
     )?;
     Some(result)
@@ -1305,8 +1303,8 @@ impl DescriptorSlotKind {
             || case_flow::contains_case(
                 types.types(),
                 structural_type,
-                &mut BTreeMap::new(),
-                &mut BTreeSet::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
             )
     }
 
