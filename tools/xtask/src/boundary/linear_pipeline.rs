@@ -11,13 +11,12 @@ fn recycled(root: &str, path: &str) -> bool {
         .is_ok_and(|relative| relative.iter().any(|component| component == "_recycling"))
 }
 
-pub(super) const NATIVE_STAGES: [&str; 8] = [
+pub(super) const NATIVE_STAGES: [&str; 7] = [
     "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image",
 ];
@@ -664,8 +663,10 @@ mod tests {
             );
         }
         assert!(
-            direct.iter().any(|row| row
-                .starts_with("encoding -> 11_bound-framed-machine-to-selected-form-encoding:")),
+            direct
+                .iter()
+                .any(|row| row
+                    .starts_with("encoding -> 12_selected-form-encoding-to-resolved-layout:")),
             "{direct:?}"
         );
     }
@@ -828,7 +829,7 @@ mod tests {
         packages.push(pkg(
             "image-emission",
             native_stages::IMAGE_EMISSION,
-            &[(name(NATIVE_STAGES[6]), NATIVE_STAGES[6], None)],
+            &[(name(NATIVE_STAGES[5]), NATIVE_STAGES[5], None)],
         ));
         packages.push(pkg(
             "native-artifact",
@@ -867,7 +868,7 @@ mod tests {
         .collect();
         let stage_06 = name(NATIVE_STAGES[3]);
         let stage_07_name = name(NATIVE_STAGES[4]);
-        let stage_12 = name(NATIVE_STAGES[6]);
+        let stage_12 = name(NATIVE_STAGES[5]);
         for chain in [
             format!(": {stage_07_name} -> {stage_06} "),
             format!(": {stage_07_name} -> shared -> {stage_06} "),
@@ -926,7 +927,7 @@ mod tests {
     #[test]
     fn nested_stages_and_streaming_reject_indirect_production_edges() {
         const SHARED: &str = "shared";
-        const ENCODER: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding/test-encoder";
+        const ENCODER: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout/test-encoder";
         const FIXTURE: &str = "_recycling/source-rust/test-support/image-fixtures";
         let paths = NATIVE_STAGES
             .into_iter()
@@ -984,7 +985,7 @@ mod tests {
             v.contains("01_tokens-to-syntax-trees -> shared -> 00_source-files-to-tokens")
         }));
         assert!(errors.iter().any(|error| error.contains(
-            "06_selected-instructions-to-selected-instructions -> 11_bound-framed-machine-to-selected-form-encoding"
+            "06_selected-instructions-to-selected-instructions -> 12_selected-form-encoding-to-resolved-layout"
         )));
         assert!(errors.iter().any(|error| error.contains(
             "06_lowered-program-to-checked-program -> shared -> 00_source-files-to-tokens"

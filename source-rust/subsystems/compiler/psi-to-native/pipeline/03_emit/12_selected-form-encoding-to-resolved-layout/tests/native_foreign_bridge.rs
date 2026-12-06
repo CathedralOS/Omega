@@ -10,7 +10,9 @@ use calling_conventions::{
 use entry_planning::test_support::native_foreign_bridge::{
     NativeForeignBridgeError, NativeForeignBridgeRequest, plan_native_foreign_bridge,
 };
-use native_encoding::test_support::{NativeForeignBridge, encode_native_foreign_bridge};
+use selected_form_encoding_to_resolved_layout::encoding::test_support::{
+    NativeForeignBridge, encode_native_foreign_bridge,
+};
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, ScalarType};
 use target::{Architecture, NativeTarget, ObjectFormat};
 
@@ -190,7 +192,10 @@ fn actual_c_retention_stack_float_and_record_calls() {
     assert!(!homes.fits(4096, 23));
     assert!(!homes.fits(4097, 24));
     let (bytes, call) =
-        native_encoding::test_support::encode_instructions(bridge.instructions()).unwrap();
+        selected_form_encoding_to_resolved_layout::encoding::test_support::encode_instructions(
+            bridge.instructions(),
+        )
+        .unwrap();
     assembly.push_str(".text\n");
     append_encoded_call(&mut assembly, target, "return_owned_job", &bytes, call);
     let nonce = std::time::SystemTime::now()
@@ -288,8 +293,10 @@ fn returning_job_bridge_plans_and_encodes_on_all_six_hosted_targets() {
             (8, 16, 24, 8)
         );
         let (bytes, call_field) =
-            native_encoding::test_support::encode_instructions(bridge.instructions())
-                .unwrap_or_else(|error| panic!("encode failed for {target:?}: {error:?}"));
+            selected_form_encoding_to_resolved_layout::encoding::test_support::encode_instructions(
+                bridge.instructions(),
+            )
+            .unwrap_or_else(|error| panic!("encode failed for {target:?}: {error:?}"));
         match target.architecture {
             Architecture::Aarch64 => {
                 assert_eq!(bytes.len() % 4, 0);

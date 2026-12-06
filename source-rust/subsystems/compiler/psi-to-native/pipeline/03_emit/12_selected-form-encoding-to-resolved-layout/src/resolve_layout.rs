@@ -35,10 +35,6 @@
 //!     let _ = selected_form_encoding_to_resolved_layout::publish_function_body(raw, count);
 //! }
 //! ```
-//! Only stage 11 imports the encoding issuer:
-//! ```compile_fail,E0432
-//! use encoded_body_issuer::ENCODER;
-//! ```
 //! Internal entry layout, placement, and object-assembly modules are not part of stage 12's public surface:
 //! ```compile_fail,E0603
 //! use selected_form_encoding_to_resolved_layout::entry_layout::resolve_native_entry_bridge;
@@ -74,6 +70,9 @@ use published_object::{
     BodyPublication, PublishedFunctionObject, RelocationFreeObjectContainerError,
 };
 use std::sync::Arc;
+
+#[path = "encoding/encode.rs"]
+pub mod encoding;
 
 #[path = "body_object/body_object.rs"]
 mod body_object;

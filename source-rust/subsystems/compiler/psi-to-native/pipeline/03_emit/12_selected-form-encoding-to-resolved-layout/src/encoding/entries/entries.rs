@@ -13,7 +13,7 @@ pub(crate) mod physical_entry;
 pub(crate) mod physical_stack_switch;
 pub(crate) mod windows_internet;
 
-use crate::{BoundForm, sealed::BoundFormSealed};
+use crate::encoding::{BoundForm, sealed::BoundFormSealed};
 use bound_framed_machine::entries::{
     BoundCallableEntry, BoundForeignAdapter, BoundHostedEntry, BoundPhysicalEntry,
     BoundPrivateEntry,

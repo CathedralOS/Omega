@@ -68,9 +68,9 @@ fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutat
     use machine_code::hosted_entry::{
         EntryFixupKind, EntrySymbol, HostedEntryMode, WINDOWS_RECEIVER_IMPORTS,
     };
-    use native_encoding::test_support::encode_hosted_entry;
-    use native_encoding::test_support::encode_import_program;
     use native_object::{RelocationKind, SymbolKind};
+    use placement::encoding::test_support::encode_hosted_entry;
+    use placement::encoding::test_support::encode_import_program;
 
     let target = target::NativeTarget::windows_arm64();
     let rows = [
@@ -478,9 +478,9 @@ fn windows_x86_64_and_unix_arm64_hosted_receivers_stay_valid() {
         FinalImageSection, FinalImageSymbol,
     };
     use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol, HostedEntryMode};
-    use native_encoding::test_support::encode_hosted_entry;
-    use native_encoding::test_support::encode_import_program;
     use native_object::{RelocationKind, SymbolKind};
+    use placement::encoding::test_support::encode_hosted_entry;
+    use placement::encoding::test_support::encode_import_program;
 
     let storage = [ReceiverStorage {
         contents: vec![0x29, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00],

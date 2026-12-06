@@ -348,7 +348,7 @@ pub(crate) fn encode_physical_body(
         .timings
         .measure_counted(
             StageMeta::new("Native 11", "BoundBody", "EncodedBody"),
-            || native_encoding::encode(stage),
+            || placement::encoding::encode(stage),
             |result| {
                 let input = bound_instructions.unwrap_or(0);
                 match result {
@@ -363,23 +363,23 @@ pub(crate) fn encode_physical_body(
             },
         )
         .map_err(|error| match error {
-            native_encoding::FunctionBodyEncodingError::Encoding(error) => {
+            placement::encoding::FunctionBodyEncodingError::Encoding(error) => {
                 OptimizedVerifiedPhysicalPipelineError::Encoding(error).into()
             }
-            native_encoding::FunctionBodyEncodingError::BodyContracts(reason) => {
+            placement::encoding::FunctionBodyEncodingError::BodyContracts(reason) => {
                 BodyEmissionError::Object(vec![
                     diagnostics::Diagnostic::error(reason).with_refusal_kind(
                         diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed,
                     ),
                 ])
             }
-            native_encoding::FunctionBodyEncodingError::FrameProtocol(error) => {
+            placement::encoding::FunctionBodyEncodingError::FrameProtocol(error) => {
                 BodyEmissionError::from(
                     FunctionRelativeOptimizationRealizationError::FrameProtocol(error),
                 )
             }
-            native_encoding::FunctionBodyEncodingError::WindowsInternet(reason)
-            | native_encoding::FunctionBodyEncodingError::FixedActivation(reason) => {
+            placement::encoding::FunctionBodyEncodingError::WindowsInternet(reason)
+            | placement::encoding::FunctionBodyEncodingError::FixedActivation(reason) => {
                 BodyEmissionError::Object(vec![
                     diagnostics::Diagnostic::error(reason).with_refusal_kind(
                         diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed,
