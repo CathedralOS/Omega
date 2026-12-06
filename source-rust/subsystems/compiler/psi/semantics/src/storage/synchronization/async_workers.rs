@@ -10,18 +10,30 @@ use terminal_psi::{
     TerminalMachine, TerminalModule, Terminator,
 };
 
-/// Returns the `(callback_machine, argument_indices)` pairs spawned by calling
+/// A field-level atomic mutation performed by a spawned asynchronous callback on
+/// a uniquely matched borrowed argument of the spawning boundary call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct AsyncMutation {
+    pub arg_index: usize,
+    pub callback_param: usize,
+    pub path: Vec<terminal_psi::StructuralPathSegment>,
+    /// True when the write is reachable from the callback entry without first
+    /// traversing a non-`Terminates` control cycle.
+    pub unblocked: bool,
+}
+
+/// Returns the `(callback_machine, mutations)` pairs spawned by calling
 /// `boundary_slot` at `(caller_machine, caller_operation)` when the boundary has
 /// an asynchronous native callback binder (`!invokes_synchronously`) whose entry
-/// body atomically writes or RMWs the shared argument(s).
-pub(super) fn async_mutating_callback_args(
+/// body atomically writes or RMWs uniquely type-matched borrowed argument(s).
+pub(super) fn async_mutating_callback_fields(
     module: &TerminalModule,
     caller_machine: MachineId,
     caller_operation: OperationId,
     boundary_slot: BoundaryMachineId,
     structural_arguments: &[StructuralArgument],
     boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
-) -> Vec<(MachineId, Vec<usize>)> {
+) -> Vec<(MachineId, Vec<AsyncMutation>)> {
     if structural_arguments.is_empty() {
         return Vec::new();
     }
@@ -47,37 +59,99 @@ pub(super) fn async_mutating_callback_args(
         let Some(cb_machine) = module.machine(cb_id) else {
             continue;
         };
-        let mutated_params = mutated_atomic_parameter_indices(module, cb_machine, boundary);
-        if mutated_params.is_empty() {
+        let mutated_fields = mutated_atomic_fields(module, cb_machine, boundary);
+        if mutated_fields.is_empty() {
             continue;
         }
         let unwrap_reference = |ty| match module.structural_type(ty).map(|row| &row.shape) {
             Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) => *referent,
             _ => ty,
         };
-        let mut arg_indices = Vec::new();
-        for param_idx in mutated_params {
+        let mut distinct_mutated_params: Vec<usize> =
+            mutated_fields.iter().map(|(p, _, _)| *p).collect();
+        distinct_mutated_params.sort_unstable();
+        distinct_mutated_params.dedup();
+        let mut mutations = Vec::new();
+        for &(param_idx, ref path, unblocked) in &mutated_fields {
             let Some(formal) = cb_machine.structural_parameters.get(param_idx) else {
                 continue;
             };
             let formal_ty = unwrap_reference(formal.structural_type);
-            for (arg_idx, actual) in structural_arguments.iter().enumerate() {
-                if actual.access == StructuralAccess::Owned {
-                    continue;
-                }
-                if let Some(actual_ty) = structural_argument_type(module, caller, actual)
-                    && unwrap_reference(actual_ty) == formal_ty
-                    && !arg_indices.contains(&arg_idx)
-                {
-                    arg_indices.push(arg_idx);
+            let matching_actuals: Vec<usize> = structural_arguments
+                .iter()
+                .enumerate()
+                .filter_map(|(arg_idx, actual)| {
+                    if actual.access == StructuralAccess::Owned {
+                        return None;
+                    }
+                    let actual_ty = structural_argument_type(module, caller, actual)?;
+                    (unwrap_reference(actual_ty) == formal_ty).then_some(arg_idx)
+                })
+                .collect();
+            let mutated_params_of_ty = distinct_mutated_params
+                .iter()
+                .filter(|&&p| {
+                    cb_machine
+                        .structural_parameters
+                        .get(p)
+                        .is_some_and(|f| unwrap_reference(f.structural_type) == formal_ty)
+                })
+                .count();
+            // Fail closed when multiple borrowed actuals share `formal_ty` and
+            // fewer callback parameters of that type are mutated.
+            if matching_actuals.is_empty() || matching_actuals.len() > mutated_params_of_ty {
+                continue;
+            }
+            for arg_index in matching_actuals {
+                if let Some(existing) = mutations.iter_mut().find(|m: &&mut AsyncMutation| {
+                    m.arg_index == arg_index && m.callback_param == param_idx && m.path == *path
+                }) {
+                    existing.unblocked |= unblocked;
+                } else {
+                    mutations.push(AsyncMutation {
+                        arg_index,
+                        callback_param: param_idx,
+                        path: path.clone(),
+                        unblocked,
+                    });
                 }
             }
         }
-        if !arg_indices.is_empty() {
-            result.push((cb_id, arg_indices));
+        if !mutations.is_empty() {
+            result.push((cb_id, mutations));
         }
     }
     result
+}
+
+/// Returns the `(callback_machine, argument_indices)` pairs spawned by calling
+/// `boundary_slot` at `(caller_machine, caller_operation)` when the boundary has
+/// an asynchronous native callback binder (`!invokes_synchronously`) whose entry
+/// body atomically writes or RMWs uniquely type-matched shared argument(s).
+pub(super) fn async_mutating_callback_args(
+    module: &TerminalModule,
+    caller_machine: MachineId,
+    caller_operation: OperationId,
+    boundary_slot: BoundaryMachineId,
+    structural_arguments: &[StructuralArgument],
+    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+) -> Vec<(MachineId, Vec<usize>)> {
+    async_mutating_callback_fields(
+        module,
+        caller_machine,
+        caller_operation,
+        boundary_slot,
+        structural_arguments,
+        boundary,
+    )
+    .into_iter()
+    .map(|(cb_id, mutations)| {
+        let mut arg_indices: Vec<usize> = mutations.into_iter().map(|m| m.arg_index).collect();
+        arg_indices.sort_unstable();
+        arg_indices.dedup();
+        (cb_id, arg_indices)
+    })
+    .collect()
 }
 
 fn async_binders_for_boundary(
@@ -154,30 +228,114 @@ fn structural_argument_type(
     Some(ty)
 }
 
-/// Returns entry structural parameter indices of `entry` on which `entry` (or a
-/// reachable `Local` callee) performs at least one non-load atomic write/RMW.
-fn mutated_atomic_parameter_indices(
+type ParamPath = (usize, Vec<terminal_psi::StructuralPathSegment>);
+
+fn normalize_path(
+    segments: &[terminal_psi::StructuralPathSegment],
+) -> Vec<terminal_psi::StructuralPathSegment> {
+    segments
+        .iter()
+        .filter_map(|seg| match seg {
+            terminal_psi::StructuralPathSegment::Field(id) => {
+                Some(terminal_psi::StructuralPathSegment::Field(*id))
+            }
+            terminal_psi::StructuralPathSegment::FixedIndex(idx) => {
+                Some(terminal_psi::StructuralPathSegment::FixedIndex(*idx))
+            }
+            terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+            | terminal_psi::StructuralPathSegment::FixedRange { .. }
+            | terminal_psi::StructuralPathSegment::AllElements => {
+                Some(terminal_psi::StructuralPathSegment::AllElements)
+            }
+            terminal_psi::StructuralPathSegment::Referent
+            | terminal_psi::StructuralPathSegment::RepresentationView { .. }
+            | terminal_psi::StructuralPathSegment::Case(_) => None,
+        })
+        .collect()
+}
+
+fn append_path(
+    prefix: &[terminal_psi::StructuralPathSegment],
+    suffix: &[terminal_psi::StructuralPathSegment],
+) -> Vec<terminal_psi::StructuralPathSegment> {
+    let mut out = prefix.to_vec();
+    out.extend(normalize_path(suffix));
+    out
+}
+
+fn reachable_and_unblocked_blocks(
+    machine: &TerminalMachine,
+) -> (Facts<BlockId, ()>, Facts<BlockId, ()>) {
+    let mut reachable = Facts::<BlockId, ()>::default();
+    let mut stack = vec![machine.entry];
+    while let Some(id) = stack.pop() {
+        if reachable.insert(id, ()).is_some() {
+            continue;
+        }
+        if let Some(block) = machine.block(&id) {
+            for (_, target) in block.terminator.successor_edges() {
+                if reachable.get(&target).is_none() {
+                    stack.push(target);
+                }
+            }
+        }
+    }
+    if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
+        return (reachable.clone(), reachable);
+    }
+    let mut cycle_blocks = Facts::<BlockId, ()>::default();
+    if let Ok(cycles) = crate::control_graph::control_cycle_members(machine) {
+        for scc in cycles {
+            for id in scc {
+                cycle_blocks.insert(id, ());
+            }
+        }
+    }
+    // Blocks reachable from `machine.entry` without entering any non-Terminates
+    // control cycle can execute their atomic writes before blocking on a spin.
+    let mut unblocked = Facts::<BlockId, ()>::default();
+    let mut u_stack = vec![machine.entry];
+    while let Some(id) = u_stack.pop() {
+        if cycle_blocks.get(&id).is_some() || unblocked.insert(id, ()).is_some() {
+            continue;
+        }
+        if let Some(block) = machine.block(&id) {
+            for (_, target) in block.terminator.successor_edges() {
+                if cycle_blocks.get(&target).is_none() && unblocked.get(&target).is_none() {
+                    u_stack.push(target);
+                }
+            }
+        }
+    }
+    (reachable, unblocked)
+}
+
+/// Returns `(param_idx, field_path, unblocked)` triples for entry structural
+/// parameters of `entry` on which `entry` (or a reachable `Local` callee)
+/// performs a reachable non-load atomic write/RMW.
+fn mutated_atomic_fields(
     module: &TerminalModule,
     entry: &TerminalMachine,
     boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
-) -> Vec<usize> {
-    let mut visited = Facts::<MachineId, Vec<(usize, Vec<usize>)>>::default();
-    let initial_map: Vec<(usize, Vec<usize>)> = (0..entry.structural_parameters.len())
-        .map(|i| (i, vec![i]))
+) -> Vec<(usize, Vec<terminal_psi::StructuralPathSegment>, bool)> {
+    let mut visited = Facts::<(MachineId, bool), Vec<(usize, Vec<ParamPath>)>>::default();
+    let initial_map: Vec<(usize, Vec<ParamPath>)> = (0..entry.structural_parameters.len())
+        .map(|i| (i, vec![(i, Vec::new())]))
         .collect();
-    let mut worklist: Vec<(MachineId, Vec<(usize, Vec<usize>)>)> = vec![(entry.id, initial_map)];
-    let mut mutated = Vec::new();
-    while let Some((machine_id, param_map)) = worklist.pop() {
+    let mut worklist: Vec<(MachineId, bool, Vec<(usize, Vec<ParamPath>)>)> =
+        vec![(entry.id, true, initial_map)];
+    let mut mutated: Vec<(usize, Vec<terminal_psi::StructuralPathSegment>, bool)> = Vec::new();
+    while let Some((machine_id, caller_unblocked, param_map)) = worklist.pop() {
         if param_map.is_empty() {
             continue;
         }
-        let seen = visited.get_or_insert_with(machine_id, Vec::new);
+        let seen = visited.get_or_insert_with((machine_id, caller_unblocked), Vec::new);
         let mut new_origins = false;
         for (callee_p, roots) in &param_map {
             if let Some((_, existing)) = seen.iter_mut().find(|(p, _)| p == callee_p) {
-                for &r in roots {
-                    if !existing.contains(&r) {
-                        existing.push(r);
+                for r in roots {
+                    if !existing.contains(r) {
+                        existing.push(r.clone());
                         new_origins = true;
                     }
                 }
@@ -193,7 +351,8 @@ fn mutated_atomic_parameter_indices(
         let Some(machine) = module.machine(machine_id) else {
             continue;
         };
-        let mut place_origin: Facts<PlaceId, Vec<usize>> = Facts::default();
+        let (reachable, unblocked_blocks) = reachable_and_unblocked_blocks(machine);
+        let mut place_origin: Facts<PlaceId, Vec<ParamPath>> = Facts::default();
         for (callee_p, roots) in &active_map {
             if let Some(formal) = machine.structural_parameters.get(*callee_p) {
                 place_origin.insert(formal.place, roots.clone());
@@ -203,17 +362,44 @@ fn mutated_atomic_parameter_indices(
         while changed {
             changed = false;
             for block in &machine.blocks {
+                if reachable.get(&block.id).is_none() {
+                    continue;
+                }
                 for op in &block.operations {
                     if let Some(res) = op.result.as_structural() {
-                        let mut uses = Vec::new();
-                        op.kind.clone().map_structural_uses(&mut |p| {
-                            if let Some(origins) = place_origin.get(&p) {
-                                uses.extend_from_slice(origins);
+                        match &op.kind {
+                            OperationKind::EstablishReference { source, .. }
+                            | OperationKind::EstablishAccessReference { source, .. } => {
+                                if let Some(origins) = place_origin.get(&source.place).cloned() {
+                                    let projected: Vec<ParamPath> = origins
+                                        .into_iter()
+                                        .map(|(p, pref)| (p, append_path(&pref, &source.path)))
+                                        .collect();
+                                    record_origins(
+                                        &mut place_origin,
+                                        res.place,
+                                        &projected,
+                                        &mut changed,
+                                    );
+                                }
                             }
-                            p
-                        });
-                        if !uses.is_empty() {
-                            record_origins(&mut place_origin, res.place, &uses, &mut changed);
+                            _ => {
+                                let mut uses = Vec::new();
+                                op.kind.clone().map_structural_uses(&mut |p| {
+                                    if let Some(origins) = place_origin.get(&p) {
+                                        uses.extend(origins.iter().cloned());
+                                    }
+                                    p
+                                });
+                                if !uses.is_empty() {
+                                    record_origins(
+                                        &mut place_origin,
+                                        res.place,
+                                        &uses,
+                                        &mut changed,
+                                    );
+                                }
+                            }
                         }
                     }
                     if let OperationKind::StoreStructuralField {
@@ -221,7 +407,11 @@ fn mutated_atomic_parameter_indices(
                     } = &op.kind
                         && let Some(origins) = place_origin.get(&value.place).cloned()
                     {
-                        record_origins(&mut place_origin, *destination, &origins, &mut changed);
+                        let projected: Vec<ParamPath> = origins
+                            .into_iter()
+                            .map(|(p, pref)| (p, append_path(&pref, &value.path)))
+                            .collect();
+                        record_origins(&mut place_origin, *destination, &projected, &mut changed);
                     }
                 }
                 match &block.terminator {
@@ -271,7 +461,9 @@ fn mutated_atomic_parameter_indices(
                 }
             }
         }
-        let mut queue_call = |callee: TargetMachineCallable, args: &[StructuralArgument]| {
+        let mut queue_call = |callee: TargetMachineCallable,
+                              args: &[StructuralArgument],
+                              call_unblocked: bool| {
             if let Some(SelectedCall::Local(callee_id)) = SelectedCall::resolve(callee, boundary)
                 && let Some(callee) = module.machine(callee_id)
             {
@@ -281,32 +473,72 @@ fn mutated_atomic_parameter_indices(
                         && let Some(origins) = place_origin.get(&actual.place)
                         && idx < callee.structural_parameters.len()
                     {
-                        callee_params.push((idx, origins.clone()));
+                        let projected: Vec<ParamPath> = origins
+                            .iter()
+                            .map(|(p, pref)| (*p, append_path(pref, &actual.path)))
+                            .collect();
+                        callee_params.push((idx, projected));
                     }
                 }
                 if !callee_params.is_empty() {
-                    worklist.push((callee_id, callee_params));
+                    worklist.push((callee_id, call_unblocked, callee_params));
                 }
             }
         };
+        let call_may_block = |op: &terminal_psi::Operation| -> bool {
+            if op.kind.callable_invocation().is_some() {
+                return true;
+            }
+            if let Some(call) = op.declared_invocation() {
+                return match SelectedCall::resolve(call.callee, boundary) {
+                    Some(SelectedCall::Local(callee_id)) => {
+                        module.machine(callee_id).is_none_or(|m| {
+                            m.contract.termination != semantic_vocabulary::Termination::Terminates
+                        })
+                    }
+                    _ => match call.callee {
+                        TargetMachineCallable::Boundary(slot) => module
+                            .boundary_machine(slot)
+                            .is_none_or(|row| !row.unconditional_termination),
+                        TargetMachineCallable::Machine(_) => true,
+                    },
+                };
+            }
+            false
+        };
         for block in &machine.blocks {
+            if reachable.get(&block.id).is_none() {
+                continue;
+            }
+            let mut op_unblocked = caller_unblocked && unblocked_blocks.get(&block.id).is_some();
             for op in &block.operations {
-                if let OperationKind::AtomicAccess { place, event, .. } = &op.kind
+                if let OperationKind::AtomicAccess {
+                    place, path, event, ..
+                } = &op.kind
                     && !matches!(event, AtomicAccessEvent::Load { .. })
                     && let Some(origins) = place_origin.get(place)
                 {
-                    for &p in origins {
-                        if !mutated.contains(&p) {
-                            mutated.push(p);
+                    for (p, pref) in origins {
+                        let full_path = append_path(pref, path);
+                        if let Some(existing) = mutated
+                            .iter_mut()
+                            .find(|(ep, epath, _)| ep == p && *epath == full_path)
+                        {
+                            existing.2 |= op_unblocked;
+                        } else {
+                            mutated.push((*p, full_path, op_unblocked));
                         }
                     }
                 }
                 if let Some(call) = op.declared_invocation() {
-                    queue_call(call.callee, call.structural_arguments);
+                    queue_call(call.callee, call.structural_arguments, op_unblocked);
+                }
+                if call_may_block(op) {
+                    op_unblocked = false;
                 }
             }
             if let Some((_, call)) = block.terminator.declared_invocation() {
-                queue_call(call.callee, call.structural_arguments);
+                queue_call(call.callee, call.structural_arguments, op_unblocked);
             }
         }
     }
@@ -314,15 +546,15 @@ fn mutated_atomic_parameter_indices(
 }
 
 fn record_origins(
-    place_origin: &mut Facts<PlaceId, Vec<usize>>,
+    place_origin: &mut Facts<PlaceId, Vec<ParamPath>>,
     place: PlaceId,
-    incoming: &[usize],
+    incoming: &[ParamPath],
     changed: &mut bool,
 ) {
     let entry = place_origin.get_or_insert_with(place, Vec::new);
-    for &p in incoming {
-        if !entry.contains(&p) {
-            entry.push(p);
+    for p in incoming {
+        if !entry.contains(p) {
+            entry.push(p.clone());
             *changed = true;
         }
     }
@@ -330,7 +562,7 @@ fn record_origins(
 
 fn propagate_edge_origins(
     machine: &TerminalMachine,
-    place_origin: &mut Facts<PlaceId, Vec<usize>>,
+    place_origin: &mut Facts<PlaceId, Vec<ParamPath>>,
     target: &BlockId,
     structural_arguments: &[StructuralArgument],
     changed: &mut bool,
@@ -342,7 +574,11 @@ fn propagate_edge_origins(
         if arg.access != StructuralAccess::Owned
             && let Some(origins) = place_origin.get(&arg.place).cloned()
         {
-            record_origins(place_origin, formal.place, &origins, changed);
+            let projected: Vec<ParamPath> = origins
+                .into_iter()
+                .map(|(p, pref)| (p, append_path(&pref, &arg.path)))
+                .collect();
+            record_origins(place_origin, formal.place, &projected, changed);
         }
     }
 }

@@ -140,16 +140,12 @@ pub(super) fn check_execution_order(
         });
     }
 
-    // 1. Definite self-reacquisition (`A < A`) and unproved waits when path-exact
-    //    analysis did not cover entry (including open-interface shared parameters).
+    // 1. Self-reacquisition (`A < A`) and multi-edge lock-order cycles (`A < B < A`,
+    //    including constraints composed from spawned asynchronous callbacks).
     if (check_entry_self_loops || open_interface)
-        && let Some(self_loop) = body.all_constraints.iter().find(|e| e.before == e.after)
+        && let Some(failure) = find_cycle(&body.all_constraints)
     {
-        return Some(PrivateWaitFailure {
-            machine: self_loop.machine,
-            operation: self_loop.operation,
-            cause: ProgressFailure::Deadlock,
-        });
+        return Some(failure);
     }
     if check_entry_protocols
         && body.prepared_workers.is_empty()
@@ -764,9 +760,33 @@ fn check_installed_interrupts_with_analyzer<
                                         && handler_summaries.iter().any(|handler| {
                                             handler.protocol_events.iter().any(|ev| match ev {
                                                 ProtocolEvent::WriteSignal {
-                                                    subject: w, ..
-                                                }
-                                                | ProtocolEvent::MayResetSignal { subject: w } => {
+                                                    subject: w,
+                                                    value,
+                                                    guaranteed,
+                                                } => *guaranteed
+                                                    && w == subject
+                                                    && (!matches!(
+                                                        value,
+                                                        Scalar::Integer {
+                                                            value: semantic_vocabulary::IntegerValue::Unsigned(0)
+                                                                | semantic_vocabulary::IntegerValue::Signed(0),
+                                                            ..
+                                                        } | Scalar::Boolean(false)
+                                                    ) || work
+                                                        .summary
+                                                        .protocol_events
+                                                        .iter()
+                                                        .any(|wev| {
+                                                            matches!(
+                                                                wev,
+                                                                ProtocolEvent::WriteSignal {
+                                                                    subject: ww,
+                                                                    value: wv,
+                                                                    ..
+                                                                } if ww == subject && wv != value
+                                                            )
+                                                        })),
+                                                ProtocolEvent::MayResetSignal { subject: w } => {
                                                     w == subject
                                                 }
                                                 _ => false,

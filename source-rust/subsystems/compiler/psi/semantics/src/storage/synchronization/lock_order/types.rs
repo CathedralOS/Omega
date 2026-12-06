@@ -558,9 +558,10 @@ pub struct LockOrderSummary {
     /// Formal structural parameter indices on which this machine (or a callee)
     /// enters an unmodeled atomic-dependent cycle awaiting an external writer.
     pub(in crate::storage::synchronization) cycle_wait_formals: Vec<usize>,
-    /// Formal structural parameter indices shared with an asynchronous native
-    /// callback whose body atomically writes/RMWs them.
-    pub(in crate::storage::synchronization) spawns_async_workers_on: Vec<usize>,
+    /// Formal structural `(subject, unblocked)` pairs shared with an asynchronous
+    /// native callback on every normal return path, where `unblocked` is true when
+    /// the callback writes the field before entering any non-`Terminates` cycle.
+    pub(in crate::storage::synchronization) spawns_async_workers_on: Vec<(LockSubject, bool)>,
 }
 
 impl LockOrderSummary {
@@ -687,14 +688,15 @@ impl LockOrderSummary {
         }
         self.cycle_wait_formals.sort_unstable();
         self.cycle_wait_formals.dedup();
-        let mut mapped_spawns = Vec::new();
-        for &param in &self.spawns_async_workers_on {
-            let mut subject = LockSubject {
-                parameter: param,
-                path: Vec::new(),
-            };
-            if map_one(&mut subject).is_some() && !mapped_spawns.contains(&subject.parameter) {
-                mapped_spawns.push(subject.parameter);
+        let mut mapped_spawns: Vec<(LockSubject, bool)> = Vec::new();
+        for (subject, unblocked) in &self.spawns_async_workers_on {
+            let mut mapped = subject.clone();
+            if map_one(&mut mapped).is_some() {
+                if let Some(existing) = mapped_spawns.iter_mut().find(|(s, _)| s == &mapped) {
+                    existing.1 |= *unblocked;
+                } else {
+                    mapped_spawns.push((mapped, *unblocked));
+                }
             }
         }
         self.spawns_async_workers_on = mapped_spawns;
