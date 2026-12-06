@@ -3347,3 +3347,116 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         ),
     );
 }
+
+#[test]
+fn closed_exact_shift_left_large_counts_pass_kernel_budget() {
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let ctx = PropositionContext::default();
+    for (ty, val, count, max_val) in [
+        (u64_ty, 1u128, 8u128, u64::MAX as u128),
+        (u64_ty, 0u128, 8u128, u64::MAX as u128),
+        (u64_ty, 4u128, 8u128, u64::MAX as u128),
+        (u64_ty, 1u128, 15u128, u64::MAX as u128),
+        (u64_ty, 1u128, 63u128, u64::MAX as u128),
+        (u32_ty, 30u128, 16u128, u32::MAX as u128),
+    ] {
+        let expr = ScalarTerm::ExactIntegerShiftLeft {
+            value_type: ty,
+            count_type: ty,
+            value: Box::new(ScalarTerm::integer(ty, IntegerValue::Unsigned(val)).unwrap()),
+            count: Box::new(ScalarTerm::integer(ty, IntegerValue::Unsigned(count)).unwrap()),
+        };
+        let bound = ScalarTerm::integer(ty, IntegerValue::Unsigned(max_val)).unwrap();
+        let goal = le(expr.clone(), bound.clone());
+        let lifted = Proposition::IntegerMathLessOrEqual(
+            IntegerMathTerm::ShiftLeft {
+                value: Box::new(mlit_u(val)),
+                count: Box::new(mlit_u(count)),
+            },
+            mlit_u(max_val),
+        );
+        let closed_lifted = node(
+            lifted,
+            ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+        );
+        let proof = node(
+            goal.clone(),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(closed_lifted),
+                equality: Box::new(node(
+                    meq(mlit_u(max_val), mlit_u(max_val)),
+                    ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+                )),
+                endpoint: 1,
+            },
+        );
+        crate::accept_certificate(&ctx, &goal, &[], &[], &proof)
+            .unwrap_or_else(|e| panic!("failed for ({val} << {count}): {e:?}"));
+    }
+}
+
+#[test]
+fn value_equality_transport_shift_left_passes_kernel_budget() {
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let v3 = ValueId::new(3).unwrap();
+    let v4 = ValueId::new(4).unwrap();
+    let ctx = PropositionContext::from_value_types([
+        (v3, ScalarType::Integer(u64_ty)),
+        (v4, ScalarType::Integer(u64_ty)),
+    ])
+    .unwrap();
+    for (val, count) in [(1u128, 8u128), (0, 8), (1, 15), (30, 16), (1, 63)] {
+        let axioms = [
+            eq(
+                ScalarTerm::value(v3, ScalarType::Integer(u64_ty)),
+                ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(val)).unwrap(),
+            ),
+            eq(
+                ScalarTerm::value(v4, ScalarType::Integer(u64_ty)),
+                ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(count)).unwrap(),
+            ),
+        ];
+        let goal = Proposition::IntegerMathLessOrEqual(
+            IntegerMathTerm::ShiftLeft {
+                value: Box::new(IntegerMathTerm::MathValue {
+                    source_type: u64_ty,
+                    value: v3,
+                }),
+                count: Box::new(IntegerMathTerm::MathValue {
+                    source_type: u64_ty,
+                    value: v4,
+                }),
+            },
+            mlit_u(u64::MAX as u128),
+        );
+        let prem = Proposition::IntegerMathLessOrEqual(
+            IntegerMathTerm::ShiftLeft {
+                value: Box::new(mlit_u(val)),
+                count: Box::new(mlit_u(count)),
+            },
+            mlit_u(u64::MAX as u128),
+        );
+        let proof = node(
+            goal.clone(),
+            ProofRule::ValueEqualityTransport {
+                premise: std::sync::Arc::new(node(
+                    prem,
+                    ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                )),
+                equalities: vec![
+                    std::sync::Arc::new(node(
+                        axioms[0].clone(),
+                        ProofRule::SemanticAxiom { index: 0 },
+                    )),
+                    std::sync::Arc::new(node(
+                        axioms[1].clone(),
+                        ProofRule::SemanticAxiom { index: 1 },
+                    )),
+                ],
+            },
+        );
+        crate::accept_certificate(&ctx, &goal, &[], &axioms, &proof)
+            .unwrap_or_else(|e| panic!("failed for ({val} << {count}): {e:?}"));
+    }
+}

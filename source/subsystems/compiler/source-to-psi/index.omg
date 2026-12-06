@@ -4695,18 +4695,26 @@ machine resolve_field_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, star
     requires s0 <= src.length, l0 <= src.length - s0, s0 <= 1000000001, l0 <= 1000000000, st.depth < 8 terminates? {
         let end: u64 = s0 + l0;
         let s_raw: u64 = skip_lt_prefix(src, s0, end);
-        let s: u64 = match s_raw <= end { true -> s_raw, _ -> end };
-        let l: u64 = end - s;
-        let mut_kw: [u8; 8] = "mutable ";
-        let wr_kw: [u8; 6] = "write ";
-        let is_mut: bool = l > 8 && s <= 2000000001 && span_eq_lit(src, s, 8, @mut_kw[..]);
-        let is_wr: bool = !is_mut && l > 6 && s <= 2000000001 && span_eq_lit(src, s, 6, @wr_kw[..]);
-        let ns: u64 = match is_mut { true -> s + 8, _ -> match is_wr { true -> s + 6, _ -> s } };
-        let nl: u64 = match is_mut { true -> l - 8, _ -> match is_wr { true -> l - 6, _ -> l } };
-        let fl: u8 = match is_mut { true -> |arena|::TYF_MUT, _ -> match is_wr { true -> |arena|::TYF_WRITE, _ -> 0 } };
-        transition nl > 0 && ns < src.length && nl <= src.length - ns {
-            true -> peel_at_inner(src, prog, ns, nl, fl, max_did, st),
-            _ -> 0
+        transition s_raw <= end && s_raw <= src.length {
+            true -> peel_at_bound(src, prog, s_raw, end - s_raw, max_did, st),
+            _ -> peel_at_bound(src, prog, end, 0, max_did, st)
+        }
+        machine peel_at_bound(src: @[u8], prog: @mutable |arena|::ProgramArena, s: u64, l: u64, max_did: u64, st: @mutable FieldWrapStack) -> u16
+        requires s <= src.length, l <= src.length - s, s <= 2000000001, st.depth < 8 terminates? {
+            let mut_kw: [u8; 8] = "mutable ";
+            let wr_kw: [u8; 6] = "write ";
+            transition {
+                l > 8 && s <= 2000000001 && span_eq_lit(src, s, 8, @mut_kw[..]) -> peel_at_trimmed(src, prog, s + 8, l - 8, |arena|::TYF_MUT, max_did, st),
+                l > 6 && s <= 2000000001 && span_eq_lit(src, s, 6, @wr_kw[..]) -> peel_at_trimmed(src, prog, s + 6, l - 6, |arena|::TYF_WRITE, max_did, st),
+                _ -> peel_at_trimmed(src, prog, s, l, 0, max_did, st)
+            }
+        }
+        machine peel_at_trimmed(src: @[u8], prog: @mutable |arena|::ProgramArena, ns: u64, nl: u64, fl: u8, max_did: u64, st: @mutable FieldWrapStack) -> u16
+        requires st.depth < 8 terminates? {
+            transition nl > 0 && ns < src.length && nl <= src.length - ns {
+                true -> peel_at_inner(src, prog, ns, nl, fl, max_did, st),
+                _ -> 0
+            }
         }
     }
     machine peel_at_inner(src: @[u8], prog: @mutable |arena|::ProgramArena, s: u64, l: u64, fl: u8, max_did: u64, st: @mutable FieldWrapStack) -> u16
@@ -8807,6 +8815,7 @@ machine resolve_termination(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @
         let ok: bool = !need_m || covered_by_parent
             || ((prog.term.has_terminates[d] & |arena|::TERM_HAS_MEASURE) != 0
                 && prog.term.rank_arity[d] > 0
+                && sid < 512
                 && prog.term.rank_arity[d] == meta.arity[sid]);
         let err_p: u64 = prog.decls[d].name_start;
         transition ok {
