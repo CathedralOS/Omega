@@ -63,10 +63,10 @@ pub(super) fn substitute_widths(
                         table.type_reference(*argument),
                         TypeReferenceNode::Named { symbol, .. } if *symbol == operand.parameter
                     ))
-                .then_some((handle, sign))
+                .then_some((handle, *base_symbol, sign, *argument))
             })
             .collect::<Vec<_>>();
-        for (occurrence, sign) in occurrences {
+        for (occurrence, family, sign, argument) in occurrences {
             let letter = match sign {
                 numerics::integer_carrier::IntegerSign::Unsigned => 'u',
                 numerics::integer_carrier::IntegerSign::Signed => 'i',
@@ -89,6 +89,10 @@ pub(super) fn substitute_widths(
             program
                 .type_reference_table
                 .substitute_from(occurrence, replacement)
+                .map_err(Stop::Defect)?;
+            program
+                .type_reference_table
+                .retain_integer_family_argument(occurrence, family, argument)
                 .map_err(Stop::Defect)?;
         }
     }

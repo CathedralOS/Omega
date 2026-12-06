@@ -183,7 +183,13 @@ impl<'t> Program<'t> {
         } else {
             None
         };
-        // Open array lengths like `[u8; Count + Bias]` become inputs after width binders.
+        // Open integer widths like `u<bits::<T>()>` and array lengths like
+        // `[u8; Count + Bias]` become inputs after carrier-family width binders.
+        let open_widths = if prepared.is_some() {
+            self.open_width_identities(state)
+        } else {
+            Vec::new()
+        };
         let open_extents = if prepared.is_some() {
             self.open_extent_identities(state)
         } else {
@@ -194,7 +200,7 @@ impl<'t> Program<'t> {
                 id,
                 machine,
                 state,
-                carrier_width_binders.len() + open_extents.len(),
+                carrier_width_binders.len() + open_widths.len() + open_extents.len(),
             )?),
             None => None,
         };
@@ -224,7 +230,10 @@ impl<'t> Program<'t> {
             let width_scalar = semantic_vocabulary::ScalarType::Integer(
                 semantic_vocabulary::IntegerType::width_binder(),
             );
-            let start = prepared.values.len() - carrier_width_binders.len() - open_extents.len();
+            let start = prepared.values.len()
+                - carrier_width_binders.len()
+                - open_widths.len()
+                - open_extents.len();
             for (index, ((param_symbol, sign), width_slot)) in carrier_width_binders
                 .iter()
                 .zip(&prepared.values[start..])
@@ -255,6 +264,19 @@ impl<'t> Program<'t> {
                 synthetic_width_values.push(width_value);
             }
         }
+        let width_definitions = if let Some(prepared) = &prepared {
+            self.bind_open_widths(
+                id,
+                self.typed.symbols.authored_origin(symbol),
+                open_widths,
+                prepared,
+                open_extents.len(),
+                &mut binders,
+                None,
+            )?
+        } else {
+            Vec::new()
+        };
         let extent_definitions = if let Some(prepared) = &prepared {
             self.bind_open_extents(
                 id,
@@ -348,8 +370,10 @@ impl<'t> Program<'t> {
         self.reading_template = None;
         let (mut signature, mut names) = read?;
         names.requires.extend(
-            std::iter::repeat_with(crate::ClauseText::default).take(extent_definitions.len()),
+            std::iter::repeat_with(crate::ClauseText::default)
+                .take(width_definitions.len() + extent_definitions.len()),
         );
+        signature.requires.extend(width_definitions);
         signature.requires.extend(extent_definitions);
         if !synthetic_width_values.is_empty() {
             let width_integer = semantic_vocabulary::IntegerType::width_binder();

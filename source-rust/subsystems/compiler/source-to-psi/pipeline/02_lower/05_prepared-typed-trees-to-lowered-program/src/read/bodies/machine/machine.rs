@@ -31,6 +31,42 @@ use crate::{Binder, MachineNames, SourceOrigin, Unserved};
 use source_text::SourceSpan;
 
 impl<'t> Program<'t> {
+    /// Give each open computed integer width one formal before the open array
+    /// lengths. Each distinct width argument identity shares one `u64` input.
+    fn bind_open_widths(
+        &mut self,
+        id: MachineId,
+        owner: SymbolHandle,
+        widths: Vec<(String, TypeReferenceHandle)>,
+        prepared: &PreparedFormalValues,
+        trailing_extents: usize,
+        binders: &mut Vec<ValueBinder>,
+        witness_inputs: Option<&[crate::read::ConstBinding]>,
+    ) -> Checked<Vec<semantic_vocabulary::Proposition>> {
+        let end = prepared.values.len() - trailing_extents;
+        let slots = &prepared.values[end - widths.len()..end];
+        let mut definitions = Vec::new();
+        for (index, ((identity, argument), slot)) in widths.into_iter().zip(slots).enumerate() {
+            let value =
+                slot.ok_or_else(|| foreign(id, "open integer width without an input identity"))?;
+            self.open_width_requirements(
+                id,
+                owner,
+                argument,
+                witness_inputs,
+                value,
+                &mut definitions,
+            )?;
+            binders.push(open_width_binder(index));
+            self.open_widths.push(crate::read::OpenExtent {
+                identity,
+                owner: id,
+                value,
+            });
+        }
+        Ok(definitions)
+    }
+
     /// Give each computed length one formal after the const binders. The
     /// generic body and a conformance witness must agree on their positions.
     fn bind_open_extents(
@@ -233,6 +269,18 @@ pub(in crate::read) struct MachineRow {
 }
 
 /// The formal of a generic check form that stands for its `index`th open
+/// computed integer width (`u<expr>` / `i<expr>`). Widths use `u64` in Psi.
+pub(in crate::read) fn open_width_binder(index: usize) -> ValueBinder {
+    ValueBinder {
+        symbol: SymbolHandle::invalid(),
+        name: format!("__open_width_{index}"),
+        value_type: ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::width_binder(),
+        )),
+    }
+}
+
+/// The formal of a generic check form that stands for its `index`th open
 /// computed length (`OpenExtent`). Array lengths use `u64` in Psi.
 pub(in crate::read) fn open_extent_binder(index: usize) -> ValueBinder {
     ValueBinder {
@@ -261,6 +309,8 @@ pub(crate) struct MachineContext {
         crate::read::carriers::CarrierFacts,
     )>,
     pub(in crate::read) synthetic_width_binders: usize,
+    /// Inputs after the carrier-family width binders, one per open computed width.
+    pub(in crate::read) open_widths: Vec<crate::read::OpenExtent>,
     /// Inputs after the width binders, one per open computed length.
     pub(in crate::read) open_extents: Vec<crate::read::OpenExtent>,
     /// When a requirement row is keyed by a binder or member symbol (`Chosen::hand`),

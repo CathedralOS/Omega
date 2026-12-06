@@ -204,6 +204,7 @@ impl<'t> Program<'t> {
             self.source_scope = self.extended_source_scope(bindings);
         }
         let outer_widths = std::mem::take(&mut self.const_scope);
+        let outer_open_widths = std::mem::take(&mut self.open_widths);
         let outer_extents = std::mem::take(&mut self.open_extents);
         let outer_rigid_carriers = std::mem::take(&mut self.rigid_carriers);
         // An elided lifetime in the signature is a fresh parameter of this
@@ -230,6 +231,7 @@ impl<'t> Program<'t> {
         let scope = std::mem::replace(&mut self.scope, outer);
         let source_scope = std::mem::replace(&mut self.source_scope, outer_source);
         let widths = std::mem::replace(&mut self.const_scope, outer_widths);
+        let open_widths = std::mem::replace(&mut self.open_widths, outer_open_widths);
         let open_extents = std::mem::replace(&mut self.open_extents, outer_extents);
         let rigid_carriers = std::mem::replace(&mut self.rigid_carriers, outer_rigid_carriers);
         let (signature, context) = read.map_err(|refusal| {
@@ -296,6 +298,7 @@ impl<'t> Program<'t> {
                 source_scope,
                 const_scope: widths,
                 rigid_carriers,
+                open_widths,
                 open_extents,
                 ..context
             },

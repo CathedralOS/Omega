@@ -48,6 +48,12 @@ pub enum TypeOperandOrigin {
     ProductInput(std::sync::Arc<ProductTypeInput>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, record_storage::Record)]
+pub struct IntegerFamilyOrigin {
+    pub family: SymbolHandle,
+    pub argument: TypeReferenceHandle,
+}
+
 #[derive(Clone, PartialEq, Eq, record_storage::Record)]
 // Type occurrences and their aligned metadata retain one absolute slot
 // numbering across continuations. Appending a new body must not copy the
@@ -59,6 +65,7 @@ pub struct TypeReferenceTable {
     constant_origin_spans: Arena<HandleSpan<TypeConstantOrigin>>,
     constant_origins: Arena<TypeConstantOrigin>,
     array_extent_arguments: Arena<TypeReferenceHandle>,
+    integer_family_arguments: Arena<IntegerFamilyOrigin>,
     operand_lifetime_owners: Arena<SymbolHandle>,
     operand_lifetime_spans:
         Arena<HandleSpan<crate::source_state::type_identity::LifetimeParameterIdentity>>,
@@ -82,6 +89,7 @@ impl std::fmt::Debug for TypeReferenceTable {
             .field("constant_origin_spans", &self.constant_origin_spans)
             .field("constant_origins", &self.constant_origins)
             .field("array_extent_arguments", &self.array_extent_arguments)
+            .field("integer_family_arguments", &self.integer_family_arguments)
             .field("operand_lifetime_owners", &self.operand_lifetime_owners)
             .field("operand_lifetime_spans", &self.operand_lifetime_spans)
             .field("operand_lifetimes", &self.operand_lifetimes)
@@ -219,6 +227,7 @@ impl TypeReferenceTable {
             constant_origin_spans: Arena::new(),
             constant_origins: Arena::new(),
             array_extent_arguments: Arena::new(),
+            integer_family_arguments: Arena::new(),
             operand_lifetime_owners: Arena::new(),
             operand_lifetime_spans: Arena::new(),
             operand_lifetimes: Arena::new(),
@@ -245,6 +254,11 @@ impl TypeReferenceTable {
             .insert(TypeReferenceHandle::invalid());
         debug_assert_eq!(handle.arena_index(), extent_argument.arena_index());
         debug_assert_eq!(handle.generation(), extent_argument.generation());
+        let integer_family_argument = self
+            .integer_family_arguments
+            .insert(IntegerFamilyOrigin::default());
+        debug_assert_eq!(handle.arena_index(), integer_family_argument.arena_index());
+        debug_assert_eq!(handle.generation(), integer_family_argument.generation());
         let lifetime_owner = self.operand_lifetime_owners.insert(SymbolHandle::invalid());
         let lifetime_span = self.operand_lifetime_spans.insert(HandleSpan::empty());
         debug_assert_eq!(handle.arena_index(), lifetime_span.arena_index());
@@ -344,6 +358,10 @@ impl TypeReferenceTable {
             .array_extent_arguments
             .get_mut(Handle::from_parts(fresh.arena_index(), fresh.generation())) =
             self.array_extent_argument(reference);
+        *self
+            .integer_family_arguments
+            .get_mut(Handle::from_parts(fresh.arena_index(), fresh.generation())) =
+            self.raw_integer_family_origin(reference);
         *self
             .operand_lifetime_owners
             .get_mut(Handle::from_parts(fresh.arena_index(), fresh.generation())) =
@@ -711,6 +729,52 @@ impl TypeReferenceTable {
             reference.arena_index(),
             reference.generation(),
         )) = argument;
+        Ok(())
+    }
+
+    pub(crate) fn raw_integer_family_origin(
+        &self,
+        reference: TypeReferenceHandle,
+    ) -> IntegerFamilyOrigin {
+        if !self.contains_type_reference(reference) {
+            return IntegerFamilyOrigin::default();
+        }
+        *self.integer_family_arguments.get(Handle::from_parts(
+            reference.arena_index(),
+            reference.generation(),
+        ))
+    }
+
+    pub fn integer_family_argument(
+        &self,
+        reference: TypeReferenceHandle,
+    ) -> Option<(SymbolHandle, TypeReferenceHandle)> {
+        let origin = self.raw_integer_family_origin(reference);
+        (origin.family.is_valid() && origin.argument.is_valid())
+            .then_some((origin.family, origin.argument))
+    }
+
+    pub fn retain_integer_family_argument(
+        &mut self,
+        reference: TypeReferenceHandle,
+        family: SymbolHandle,
+        argument: TypeReferenceHandle,
+    ) -> Result<(), &'static str> {
+        if !self.contains_type_reference(reference)
+            || !family.is_valid()
+            || !self.contains_type_reference(argument)
+            || reference == argument
+            || !matches!(
+                self.type_reference(reference),
+                TypeReferenceNode::Named { .. }
+            )
+        {
+            return Err("integer family custody has no exact carrier and width rows");
+        }
+        *self.integer_family_arguments.get_mut(Handle::from_parts(
+            reference.arena_index(),
+            reference.generation(),
+        )) = IntegerFamilyOrigin { family, argument };
         Ok(())
     }
 

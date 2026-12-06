@@ -223,6 +223,8 @@ impl Program<'_> {
             }
             match typed.type_reference_table.type_reference(reference) {
                 TypeReferenceNode::Reference { referee, .. } => pending.push(*referee),
+                TypeReferenceNode::Constrained { base_type, .. } => pending.push(*base_type),
+                TypeReferenceNode::Slice { element_type } => pending.push(*element_type),
                 TypeReferenceNode::FixedArray {
                     element_type,
                     length: FixedArrayLength::Expression(argument),
@@ -266,6 +268,306 @@ impl Program<'_> {
         identities
     }
 
+    /// The canonical argument identities of the integer width families in
+    /// `state`'s formals and result whose computed width is open, including
+    /// the fields of applied data. Each distinct width argument contributes
+    /// one `u64` width input.
+    pub(in crate::read) fn open_width_identities(
+        &self,
+        state: &crate::source_state::state::State,
+    ) -> Vec<(String, TypeReferenceHandle)> {
+        self.open_width_identities_in(
+            self.typed
+                .state_parameters(state)
+                .iter()
+                .map(|formal| formal.type_reference)
+                .chain([state.return_type]),
+        )
+    }
+
+    pub(in crate::read) fn open_width_identities_in(
+        &self,
+        types: impl Iterator<Item = TypeReferenceHandle>,
+    ) -> Vec<(String, TypeReferenceHandle)> {
+        use crate::source_state::types::TypeReferenceNode;
+        let typed = self.typed;
+        let mut pending: Vec<TypeReferenceHandle> = types.collect();
+        pending.reverse();
+        let mut identities = Vec::new();
+        let mut applications = Vec::new();
+        while let Some(reference) = pending.pop() {
+            if !reference.is_valid() || !typed.contains_type_reference(reference) {
+                continue;
+            }
+            match typed.type_reference_table.type_reference(reference) {
+                TypeReferenceNode::Reference { referee, .. } => pending.push(*referee),
+                TypeReferenceNode::Constrained { base_type, .. } => pending.push(*base_type),
+                TypeReferenceNode::Slice { element_type }
+                | TypeReferenceNode::FixedArray { element_type, .. } => pending.push(*element_type),
+                TypeReferenceNode::Generic {
+                    base_symbol,
+                    arguments,
+                    lifetime_arguments,
+                    ..
+                } => {
+                    if typed.symbols.integer_family(*base_symbol).is_some()
+                        && lifetime_arguments.is_empty()
+                        && let [argument] = typed
+                            .type_reference_table
+                            .type_reference_handles(*arguments)
+                        && matches!(
+                            typed.type_reference_table.type_reference(*argument),
+                            TypeReferenceNode::ConstExpression(_)
+                        )
+                    {
+                        let identity = typed.normalized_type_identity_text(*argument);
+                        if !identities.iter().any(|(known, _)| *known == identity) {
+                            identities.push((identity, *argument));
+                        }
+                    } else if !applications.contains(&reference)
+                        && let Some(data) = typed.data_application_definition(reference)
+                    {
+                        applications.push(reference);
+                        let start = pending.len();
+                        pending.extend(
+                            typed
+                                .data_member_fields(typed.data_members(data))
+                                .map(|field| field.type_reference),
+                        );
+                        pending[start..].reverse();
+                    }
+                }
+                TypeReferenceNode::Named { symbol, .. } => {
+                    if let Some(argument) = self.source_scope.argument_for_parameter(*symbol)
+                        && let Ok(supplied) = argument
+                            .scope
+                            .supplied_type_reference(typed, argument.reference)
+                        && supplied.reference != reference
+                    {
+                        pending.push(supplied.reference);
+                    }
+                }
+                _ => {}
+            }
+        }
+        identities
+    }
+
+    fn open_static_call_requirements(
+        &mut self,
+        machine: MachineId,
+        owner: SymbolHandle,
+        expression: crate::source_state::expression::ExpressionHandle,
+        expected: Option<semantic_vocabulary::ScalarType>,
+        value: semantic_vocabulary::ValueId,
+        definitions: &mut Vec<semantic_vocabulary::Proposition>,
+    ) -> Checked<Option<crate::body::ValueType>> {
+        use crate::read::contracts::{ClauseScope, ResultTerm};
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::signature::SignatureContractKind;
+        let machine_parameters;
+        let owner_parameters = if let Some(m) = self.typed.machine_by_symbol(owner) {
+            machine_parameters = self.typed.machine_callable_parameters(m);
+            arena::RootRows::from_slice(&machine_parameters)
+        } else if let Some(d) = self.typed.unique_data_definition_by_symbol(owner) {
+            self.typed.data_type_parameters(d)
+        } else {
+            arena::RootRows::from_slice(&[])
+        };
+        let Some(value_type) = self.template_static_call_expression_type(
+            machine,
+            owner,
+            owner_parameters,
+            expression,
+            expected,
+        )?
+        else {
+            return Ok(None);
+        };
+        let width_scalar = semantic_vocabulary::ScalarType::Integer(IntegerType::width_binder());
+        if value_type.scalar() == Some(width_scalar)
+            && let ExpressionNode::Call(call) = self.typed.expression_table.expression(expression)
+            && call.arguments.is_empty()
+            && let Some(target) = self.entered_machine(call.target_symbol)
+            && let Ok((callee, entry_state)) = self.declaration(machine, target)
+        {
+            let contracts = crate::read::span(
+                |span| self.typed.signature_contracts.span(span),
+                callee.contracts,
+                machine,
+                "contract span",
+            )?;
+            let conditional_or_crashing = contracts.iter().any(|contract| {
+                matches!(
+                    contract.kind,
+                    SignatureContractKind::Requires | SignatureContractKind::Crashes { .. }
+                )
+            });
+            if !conditional_or_crashing {
+                let callee_scope = ClauseScope {
+                    slots: &[],
+                    values: &[],
+                    bound: &[],
+                    owner: entry_state.symbol,
+                    result: ResultTerm::Named(value, width_scalar, value_type.qualification()),
+                    subject: None,
+                    formal_fields: false,
+                    logical: None,
+                };
+                for contract in contracts {
+                    if contract.kind != SignatureContractKind::Ensures {
+                        continue;
+                    }
+                    for fact in crate::read::span(
+                        |span| self.typed.proof_facts.span(span),
+                        contract.facts,
+                        machine,
+                        "fact span",
+                    )? {
+                        if let crate::source_state::domain::ProofFact::Expression(fact_expr) = fact
+                            && let Ok(proposition) = self.clause(machine, &callee_scope, *fact_expr)
+                        {
+                            definitions.push(proposition);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Some(value_type))
+    }
+
+    /// Check an open computed integer width expression (`u<expr>` / `i<expr>`)
+    /// at `u64` and record its definitional/postcondition facts on `value`.
+    pub(in crate::read) fn open_width_requirements(
+        &mut self,
+        machine: MachineId,
+        owner: SymbolHandle,
+        argument: TypeReferenceHandle,
+        witness_inputs: Option<&[ConstBinding]>,
+        value: semantic_vocabulary::ValueId,
+        definitions: &mut Vec<semantic_vocabulary::Proposition>,
+    ) -> Checked<()> {
+        use crate::read::clause_terms::ClauseUse;
+        use crate::read::contracts::{ClauseScope, ResultTerm};
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::types::TypeReferenceNode;
+        use semantic_vocabulary::{ScalarTerm, ValueId};
+        let TypeReferenceNode::ConstExpression(expression) =
+            *self.typed.type_reference_table.type_reference(argument)
+        else {
+            return Err(foreign(
+                machine,
+                "integer width without a constant expression",
+            ));
+        };
+        let origin = crate::SourceOrigin::of(self.typed.expression_table.source_span(expression));
+        let width_scalar = semantic_vocabulary::ScalarType::Integer(IntegerType::width_binder());
+        if let Some(actual) = self.open_static_call_requirements(
+            machine,
+            owner,
+            expression,
+            Some(width_scalar),
+            value,
+            definitions,
+        )? {
+            if actual.scalar() != Some(width_scalar) {
+                return Err(crate::reject(
+                    machine,
+                    origin,
+                    "an integer width requires a value of type u64",
+                ));
+            }
+            return Ok(());
+        }
+        let referenced =
+            crate::source_state::references::collect_expression_references(self.typed, expression);
+        let mut operands = Vec::new();
+        for symbol in referenced.symbols {
+            let Some(TypeParameterKind::Const { type_reference }) = self
+                .typed
+                .data_type_parameter_by_symbol(symbol)
+                .map(|parameter| parameter.kind.clone())
+            else {
+                continue;
+            };
+            let scalar_type = self.scalar_type(machine, type_reference)?;
+            let binding = witness_inputs
+                .unwrap_or(&self.const_scope)
+                .iter()
+                .find(|binding| {
+                    binding.owner == machine
+                        && binding.symbol == symbol
+                        && binding.scalar_type == scalar_type
+                });
+            operands.push((symbol, scalar_type, binding.map(|binding| binding.value)));
+        }
+        let supplied = operands.iter().all(|(_, _, value)| value.is_some());
+        let mut bound = Vec::with_capacity(operands.len());
+        for (symbol, scalar_type, input) in operands {
+            let value = if supplied {
+                input
+            } else {
+                ValueId::new(bound.len() as u64 + 1)
+            }
+            .ok_or_else(|| foreign(machine, "too many scalar index parameters"))?;
+            bound.push((symbol, ScalarTerm::value(value, scalar_type)));
+        }
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &bound,
+            owner,
+            result: ResultTerm::Absent("a static index has no result binding"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+        let (term, actual) = self
+            .clause_term(
+                machine,
+                &scope,
+                expression,
+                ClauseUse::Scalar(Some(width_scalar)),
+            )?
+            .scalar(machine)?;
+        if actual.scalar() != Some(width_scalar) {
+            return Err(crate::reject(
+                machine,
+                origin,
+                "an integer width requires a value of type u64",
+            ));
+        }
+        if !supplied {
+            return Ok(());
+        }
+        let mut terms = vec![&term];
+        let mut next = 0;
+        while next < terms.len() {
+            let current = terms[next];
+            current.append_operands(&mut terms);
+            next += 1;
+        }
+        let invalid = |_| {
+            crate::reject(
+                machine,
+                origin,
+                "integer width has invalid scalar arithmetic",
+            )
+        };
+        for current in terms.into_iter().rev() {
+            if let Some(goal) =
+                terminal_semantics::CanonicalScalarGoal::for_term(current).map_err(invalid)?
+            {
+                definitions.push(goal.kernel_proposition().map_err(invalid)?);
+            }
+        }
+        definitions.push(semantic_vocabulary::Proposition::Equal(
+            ScalarTerm::value(value, width_scalar),
+            term,
+        ));
+        Ok(())
+    }
+
     /// Check the length expression at its declared integer width. When every
     /// binder names an input of this signature, retain the expression over
     /// those exact inputs. Otherwise the signature can use only the length.
@@ -291,6 +593,31 @@ impl Program<'_> {
                 "array length without a constant expression",
             ));
         };
+        let origin = crate::SourceOrigin::of(self.typed.expression_table.source_span(expression));
+        if let Some(length) = self.open_static_call_requirements(
+            machine,
+            owner,
+            expression,
+            None,
+            value,
+            definitions,
+        )? {
+            let Some(semantic_vocabulary::ScalarType::Integer(integer)) = length.scalar() else {
+                return Err(crate::reject(
+                    machine,
+                    origin,
+                    "a fixed array length must be an integer",
+                ));
+            };
+            if !extent_carrier(integer) {
+                return Err(crate::reject(
+                    machine,
+                    origin,
+                    "array length needs an unsigned integer of at most 64 bits",
+                ));
+            }
+            return Ok(());
+        }
         let referenced =
             crate::source_state::references::collect_expression_references(self.typed, expression);
         let mut operands = Vec::new();

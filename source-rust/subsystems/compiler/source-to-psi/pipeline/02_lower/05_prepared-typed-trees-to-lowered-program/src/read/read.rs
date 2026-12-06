@@ -422,6 +422,7 @@ pub(crate) struct Program<'t> {
     /// Static width binders with local input IDs, sorted by source symbol.
     nominal_calls: Vec<nominal_applications::NominalCallSource>,
     const_scope: Vec<ConstBinding>,
+    open_widths: Vec<OpenExtent>,
     open_extents: Vec<OpenExtent>,
     /// Next input ID for open type equations while reading a generic data template
     /// (`subjects::generic_data`); `None` elsewhere.
@@ -766,6 +767,7 @@ impl<'t> Program<'t> {
             witness_conformance: None,
             nominal_calls: Vec::new(),
             const_scope: Vec::new(),
+            open_widths: Vec::new(),
             open_extents: Vec::new(),
             open_equation_inputs: None,
             applications: Vec::new(),
