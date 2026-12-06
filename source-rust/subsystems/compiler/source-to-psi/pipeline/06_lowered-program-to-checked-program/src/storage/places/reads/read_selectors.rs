@@ -199,9 +199,10 @@ pub(in crate::storage::places) fn indexed_place<'a>(
             ScalarReadProjection::Referent => Segment::Referent,
             ScalarReadProjection::Extent => Segment::Extent,
             ScalarReadProjection::Alignment => {
-                return Err(crate::Unbound::Unsupported(
+                return Err(crate::Unbound::Refused(storage.foreign(
+                    Construct::Machine,
                     "location alignment has no scalar storage cell",
-                ));
+                )));
             }
             ScalarReadProjection::Index(term) => {
                 if let Some(index) = index_literal(storage, tables, term).and_then(fixed_index)

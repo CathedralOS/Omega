@@ -43,7 +43,7 @@ invokes |console|::Console
             false -> total(plan)
         }
     }
-    machine write_cell(plan: @|solver|::TransportPlan, index: u64) terminates? {
+    machine write_cell(plan: @|solver|::TransportPlan, index: u64) requires index < 9 terminates? {
         let digit: i32 in |numeric_policy|::Wrapping = (plan.shipments[index] as i32 + |numeric_policy|::Wrapping) + 48;
         |console|::Console::write_byte(digit as - |numeric_policy|::Wrapping);
         transition index % 3 == 2 {
@@ -51,11 +51,11 @@ invokes |console|::Console
             false -> space(plan, index)
         }
     }
-    machine newline(plan: @|solver|::TransportPlan, index: u64) terminates? {
+    machine newline(plan: @|solver|::TransportPlan, index: u64) requires index < 9 terminates? {
         |console|::Console::write_byte(10);
         transition { _ -> cell(plan, index + 1) }
     }
-    machine space(plan: @|solver|::TransportPlan, index: u64) terminates? {
+    machine space(plan: @|solver|::TransportPlan, index: u64) requires index < 9 terminates? {
         |console|::Console::write_byte(32);
         transition { _ -> cell(plan, index + 1) }
     }

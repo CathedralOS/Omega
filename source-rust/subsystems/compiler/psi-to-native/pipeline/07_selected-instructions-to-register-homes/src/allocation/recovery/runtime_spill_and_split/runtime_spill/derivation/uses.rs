@@ -6,6 +6,7 @@ use super::super::{
     stored_transport_size,
 };
 use operation_evidence::provenance::ValueDefinitionSite;
+use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedBlockOrigin, SelectedCasePayloadTransport,
@@ -95,6 +96,7 @@ pub(crate) fn is_foreign_call_return_transport(
 pub(super) fn collect_victim_uses<'source>(
     function: &'source SelectedFunction,
     register: VirtualRegisterId,
+    environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<VictimUses<'source>, RuntimeSpillError> {
     use slot::entry_definitions;
     let victim = function
@@ -275,7 +277,7 @@ pub(super) fn collect_victim_uses<'source>(
         let VictimLineage::Scalar(source_value) = lineage else {
             return Err(RuntimeSpillError::UnsupportedValue);
         };
-        parameter_definitions(function, block_index, victim, source_value)?
+        parameter_definitions(function, environment, block_index, victim, source_value)?
     };
     let mut redefinitions: Vec<BTreeSet<usize>> =
         function.blocks.iter().map(|_| BTreeSet::new()).collect();
@@ -724,6 +726,7 @@ pub(super) fn collect_victim_uses<'source>(
 
 fn parameter_definitions(
     function: &SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
     destination: usize,
     victim: &VirtualRegister,
     source_value: ValueId,
@@ -776,8 +779,32 @@ fn parameter_definitions(
                     if parameter != victim.id {
                         return Err(RuntimeSpillError::UnsupportedUse);
                     }
-                    let value = function
+                    let argument_value = function
                         .virtual_register(argument)
+                        .ok_or(RuntimeSpillError::UnsupportedValue)?;
+                    if argument_value.scalar_type != victim.scalar_type
+                        || argument_value.class != victim.class
+                        || argument_value.definition_site.is_some()
+                    {
+                        return Err(RuntimeSpillError::UnsupportedValue);
+                    }
+                    let (arg_owner, arg_def) = physical_definition(function, argument)?;
+                    if arg_owner != block_index
+                        || !arg_def.operands.iter().any(|operand| {
+                            operand.virtual_register == argument
+                                && operand.access == RegisterOperandAccess::Def
+                        })
+                    {
+                        return Err(RuntimeSpillError::UnsupportedUse);
+                    }
+                    let definition_instruction = arg_def.id;
+                    let edge = successor
+                        .psi_edge
+                        .ok_or(RuntimeSpillError::UnsupportedControlFlow)?;
+                    let verified_register =
+                        unwrap_local_spill_reload(function, environment, block_index, argument);
+                    let value = function
+                        .virtual_register(verified_register)
                         .ok_or(RuntimeSpillError::UnsupportedValue)?;
                     if value.scalar_type != victim.scalar_type
                         || value.class != victim.class
@@ -785,50 +812,96 @@ fn parameter_definitions(
                     {
                         return Err(RuntimeSpillError::UnsupportedValue);
                     }
-                    let VirtualRegisterOrigin::StructuralObservation {
-                        instruction,
-                        place,
-                        byte_offset,
-                    } = value.origin
-                    else {
-                        return Err(RuntimeSpillError::UnsupportedValue);
-                    };
+                    let closed_scalar = payload.semantic.parameter.scalar_type;
+                    let (load_register, load_instruction, place, byte_offset) =
+                        if let Some(sign_extend) = case_payload_sign_extension(closed_scalar) {
+                            let VirtualRegisterOrigin::AbiTransport {
+                                instruction: norm_instruction,
+                                place,
+                                byte_offset,
+                            } = value.origin
+                            else {
+                                return Err(RuntimeSpillError::UnsupportedValue);
+                            };
+                            let (norm_owner, norm) =
+                                physical_definition(function, verified_register)?;
+                            let [input, output] = norm.operands.as_slice() else {
+                                return Err(RuntimeSpillError::UnsupportedUse);
+                            };
+                            if norm_owner != block_index
+                                || norm.id != norm_instruction
+                                || norm.kind != sign_extend
+                                || norm.constraint != environment.selected_keys().copy_i64
+                                || norm.provenance.edges != [edge]
+                                || !norm.implicit_uses.is_empty()
+                                || !norm.implicit_defs.is_empty()
+                                || !norm.clobbers.is_empty()
+                                || input.operand != 0
+                                || input.access != RegisterOperandAccess::Use
+                                || output.operand != 1
+                                || output.access != RegisterOperandAccess::Def
+                                || output.virtual_register != verified_register
+                            {
+                                return Err(RuntimeSpillError::UnsupportedUse);
+                            }
+                            let loaded_value = function
+                                .virtual_register(input.virtual_register)
+                                .ok_or(RuntimeSpillError::UnsupportedValue)?;
+                            if loaded_value.scalar_type != victim.scalar_type
+                                || loaded_value.class != victim.class
+                                || loaded_value.definition_site.is_some()
+                            {
+                                return Err(RuntimeSpillError::UnsupportedValue);
+                            }
+                            let VirtualRegisterOrigin::StructuralObservation {
+                                instruction: load_instruction,
+                                place: load_place,
+                                byte_offset: load_offset,
+                            } = loaded_value.origin
+                            else {
+                                return Err(RuntimeSpillError::UnsupportedValue);
+                            };
+                            if load_place != place || load_offset != byte_offset {
+                                return Err(RuntimeSpillError::UnsupportedValue);
+                            }
+                            (input.virtual_register, load_instruction, place, byte_offset)
+                        } else {
+                            let VirtualRegisterOrigin::StructuralObservation {
+                                instruction,
+                                place,
+                                byte_offset,
+                            } = value.origin
+                            else {
+                                return Err(RuntimeSpillError::UnsupportedValue);
+                            };
+                            (verified_register, instruction, place, byte_offset)
+                        };
                     if case.source.place() != Some(place)
                         || byte_offset != payload.semantic.field_byte_offset
                     {
                         return Err(RuntimeSpillError::UnsupportedValue);
                     }
-                    let (owner, load) = physical_definition(function, argument)?;
-                    let (byte_count, displacement) = match (
-                        payload.semantic.parameter.scalar_type.as_checking(),
-                        load.kind,
-                    ) {
-                        (
-                            ScalarType::Integer(integer),
-                            SelectedInstructionKind::Load32 { byte_offset },
-                        ) if integer.bits() == Some(32) => (4, byte_offset),
-                        (
-                            ScalarType::Integer(integer),
-                            SelectedInstructionKind::Load64 { byte_offset },
-                        ) if integer.bits() == Some(64) => (8, byte_offset),
-                        _ => return Err(RuntimeSpillError::UnsupportedValue),
+                    let (owner, load) = physical_definition(function, load_register)?;
+                    let Some((byte_count, displacement)) =
+                        case_payload_load_width(closed_scalar, load.kind)
+                    else {
+                        return Err(RuntimeSpillError::UnsupportedValue);
                     };
                     if owner != block_index
-                        || load.id != instruction
+                        || load.id != load_instruction
                         || !case_payload_address::case_payload_address_corresponds(
                             function,
+                            environment,
                             block_index,
                             load,
                             case.source,
-                            successor
-                                .psi_edge
-                                .ok_or(RuntimeSpillError::UnsupportedControlFlow)?,
+                            edge,
                             byte_offset,
                             byte_count,
                             displacement,
                         )
                         || !load.operands.iter().any(|operand| {
-                            operand.virtual_register == argument
+                            operand.virtual_register == load_register
                                 && operand.access == RegisterOperandAccess::Def
                         })
                     {
@@ -836,7 +909,7 @@ fn parameter_definitions(
                     }
                     definitions.push(StorageDefinition {
                         block_index,
-                        position: StoragePosition::AfterInstruction(instruction),
+                        position: StoragePosition::AfterInstruction(definition_instruction),
                         register: argument,
                     });
                     continue;
@@ -893,4 +966,184 @@ fn parameter_definitions(
         return Err(RuntimeSpillError::UnsupportedUse);
     }
     Ok(definitions)
+}
+
+/// If `register` is a local spill reload emitted inside `block_index` by an
+/// earlier runtime spill (`FrameAddress(Local(Spill))` + `Load64(0)`), traces
+/// it back to the stored register in `block_index` when no intervening
+/// instruction can modify that spill slot.
+fn unwrap_local_spill_reload(
+    function: &SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    block_index: usize,
+    mut register: VirtualRegisterId,
+) -> VirtualRegisterId {
+    use crate::allocation::rewrites::operand_probes::last_definition_before;
+    let Some(frame_address) = environment
+        .selected_keys()
+        .frame_address
+        .and_then(|key| environment.constraint(key))
+    else {
+        return register;
+    };
+    let Some(load64_key) = environment.selected_keys().load64 else {
+        return register;
+    };
+    let instructions = &function.blocks[block_index].instructions;
+    let mut upper_bound = instructions.len();
+    loop {
+        let Some(load_pos) = last_definition_before(instructions, upper_bound, register) else {
+            return register;
+        };
+        let load = &instructions[load_pos];
+        let [ptr_op, def_op] = load.operands.as_slice() else {
+            return register;
+        };
+        if load.kind != (SelectedInstructionKind::Load64 { byte_offset: 0 })
+            || load.constraint != load64_key
+            || !load.provenance.edges.is_empty()
+            || !load.implicit_uses.is_empty()
+            || !load.implicit_defs.is_empty()
+            || !load.clobbers.is_empty()
+            || ptr_op.operand != 0
+            || ptr_op.access != RegisterOperandAccess::Use
+            || def_op.operand != 1
+            || def_op.access != RegisterOperandAccess::Def
+            || def_op.virtual_register != register
+            || function
+                .memory_accesses
+                .iter()
+                .any(|row| row.instruction == load.id)
+        {
+            return register;
+        }
+        let Some(addr_pos) =
+            last_definition_before(instructions, load_pos, ptr_op.virtual_register)
+        else {
+            return register;
+        };
+        let addr = &instructions[addr_pos];
+        let SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+            byte_offset: 0,
+        } = addr.kind
+        else {
+            return register;
+        };
+        let [addr_res] = addr.operands.as_slice() else {
+            return register;
+        };
+        if !addr.provenance.edges.is_empty()
+            || addr.constraint != frame_address.key
+            || addr.implicit_uses != frame_address.implicit_uses
+            || addr.implicit_defs != frame_address.implicit_defs
+            || addr.clobbers != frame_address.clobbers
+            || !frame_address.implicit_defs.is_empty()
+            || addr_res.operand != 0
+            || addr_res.access != RegisterOperandAccess::Def
+            || addr_res.virtual_register != ptr_op.virtual_register
+        {
+            return register;
+        }
+        let preserves_spill_slot = |candidate: &selected_instructions::SelectedInstruction| {
+            matches!(
+                candidate.kind,
+                SelectedInstructionKind::Load8 { .. }
+                    | SelectedInstructionKind::Load16 { .. }
+                    | SelectedInstructionKind::Load32 { .. }
+                    | SelectedInstructionKind::Load64 { .. }
+                    | SelectedInstructionKind::AddressOffset { .. }
+                    | SelectedInstructionKind::CopyI64
+                    | SelectedInstructionKind::SignExtendI8
+                    | SelectedInstructionKind::SignExtendI16
+                    | SelectedInstructionKind::SignExtendI32
+            ) || matches!(
+                candidate.kind,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(other),
+                    ..
+                } | SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(other),
+                    ..
+                } if other != spill_slot
+            )
+        };
+        if !instructions[addr_pos + 1..load_pos]
+            .iter()
+            .all(preserves_spill_slot)
+        {
+            return register;
+        }
+        let mut unwrapped = None;
+        for candidate_pos in (0..addr_pos).rev() {
+            let candidate = &instructions[candidate_pos];
+            if candidate.kind
+                == (SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(spill_slot),
+                    byte_offset: 0,
+                })
+            {
+                if candidate.provenance.edges.is_empty()
+                    && let Some(stored) = candidate.operands.first()
+                    && stored.operand == 0
+                    && stored.access == RegisterOperandAccess::Use
+                {
+                    unwrapped = Some((candidate_pos, stored.virtual_register));
+                }
+                break;
+            }
+            if !preserves_spill_slot(candidate) {
+                break;
+            }
+        }
+        let Some((store_pos, stored_register)) = unwrapped else {
+            return register;
+        };
+        register = stored_register;
+        upper_bound = store_pos;
+    }
+}
+
+fn case_payload_sign_extension(
+    scalar_type: semantic_vocabulary::ClosedScalarType,
+) -> Option<SelectedInstructionKind> {
+    let semantic_vocabulary::ClosedScalarType::Integer(integer) = scalar_type else {
+        return None;
+    };
+    if integer.sign() != semantic_vocabulary::IntegerSign::Signed {
+        return None;
+    }
+    match integer.bits() {
+        8 => Some(SelectedInstructionKind::SignExtendI8),
+        16 => Some(SelectedInstructionKind::SignExtendI16),
+        32 => Some(SelectedInstructionKind::SignExtendI32),
+        _ => None,
+    }
+}
+
+fn case_payload_load_width(
+    scalar_type: semantic_vocabulary::ClosedScalarType,
+    kind: SelectedInstructionKind,
+) -> Option<(u32, u32)> {
+    use semantic_vocabulary::{ClosedScalarType, IeeeFloatFormat};
+    let expected_bytes = match scalar_type {
+        ClosedScalarType::Boolean => 1,
+        ClosedScalarType::Callable(_) => 8,
+        ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => 4,
+        ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => 8,
+        ClosedScalarType::Integer(integer) => match integer.bits() {
+            8 => 1,
+            16 => 2,
+            32 => 4,
+            64 => 8,
+            _ => return None,
+        },
+    };
+    match (expected_bytes, kind) {
+        (1, SelectedInstructionKind::Load8 { byte_offset }) => Some((1, byte_offset)),
+        (2, SelectedInstructionKind::Load16 { byte_offset }) => Some((2, byte_offset)),
+        (4, SelectedInstructionKind::Load32 { byte_offset }) => Some((4, byte_offset)),
+        (8, SelectedInstructionKind::Load64 { byte_offset }) => Some((8, byte_offset)),
+        _ => None,
+    }
 }

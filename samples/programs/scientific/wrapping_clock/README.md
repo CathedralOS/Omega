@@ -100,26 +100,13 @@ rate 2 and 1000000 ppm. `exact_wrap`: 7,263,519, exactly two wraps.
 1450/1400, maximum residual 2400/1400. Signed boundary cases end exactly at
 i64::MAX.
 
-From repository root, with a compiler built from this base and its matching
-library selected. Prepare the host-local acceptance first with `omega packages update`,
-inspect its generated review, edit the exact pending decisions to `accept`, then
-run `omega packages update --resume`. Repository policy keeps `omega.lock` host-local:
+Run the sample gate from the repository root to replay `wrap_drift` on the
+native executable and in Psi. Both must report the five timestamps, one wrap
+and one dropped observation, match the frozen report byte for byte, and exit 0.
 
-```
-OMEGA_LIBRARY_ROOT="$PWD/source/library" "$OMEGA_BIN" update --project samples/cli/scientific/wrapping_clock --target linux_x86_64
-# Inspect build/package-manager/review-linux_x86_64.txt and accept the reviewed rows.
-OMEGA_LIBRARY_ROOT="$PWD/source/library" "$OMEGA_BIN" update --resume --project samples/cli/scientific/wrapping_clock
-OMEGA_LIBRARY_ROOT="$PWD/source/library" "$OMEGA_BIN" --check samples/cli/scientific/wrapping_clock/main.omg
-OMEGA_LIBRARY_ROOT="$PWD/source/library" "$OMEGA_BIN" run --keep samples/cli/scientific/wrapping_clock/main.omg < samples/cli/scientific/wrapping_clock/data/wrap_drift.stdin
+```sh
+mbx xtask sample-gate --filter samples/programs/scientific/wrapping_clock
 ```
 
-Validation serializes check, each native/Terminal comparison, and the complete
-intended-invalid control `invalid/unchecked_timestamp.omg`. Its entry machine is
-bound by its own build metadata; its source filename prevents sample discovery
-from treating an intentionally rejected control as a runnable sample. Generated output and execution logs
-stay in ignored `build/`. `build/validation.json` records actual commands,
-compiler/base/source hashes, resource facts, exits and oracle comparison.
-The harness requires Terminal agreement explicitly, not merely a native exit.
-EOF replay by the native/Psi comparison gives both engines identical input. The entrypoint is
-bound explicitly for supported hosted targets; execution here validates Linux
-x86_64 only. Other targets are declared, not claimed as tested.
+The other frozen cases remain under `data/`. The intended-invalid control
+under `invalid/` exercises unbounded exact addition on signed timestamps.

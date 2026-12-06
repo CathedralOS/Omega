@@ -6,6 +6,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/emit.omg as emit;
@@ -105,11 +106,11 @@ machine build_opt_sample_ir(prog: @mutable |arena|::ProgramArena, ir: @mutable |
 
 // --- G1: All 6 Core Psi Optimization Passes in Canonical Order 0..5 ---
 
-machine test_g1_all_six_psi_passes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g1_all_six_psi_passes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     build_opt_sample_ir(prog, ir);
     let st: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
     st.ok
-        && st.err_code == |chk|::CHK_OK
+        && st.err_code == |cst|::CHK_OK
         && st.passes_run == |popt|::OPT_ALL_CORE
         && st.cfg_cleaned >= 2
         && st.sccp_folded >= 1
@@ -122,7 +123,7 @@ machine test_g1_all_six_psi_passes(prog: @mutable |arena|::ProgramArena, ir: @mu
 
 // --- G2: Unsupported Pass Refusal (CHK_OPT_UNSUPPORTED) & Recheck Defect (CHK_OPT_DEFECT) ---
 
-machine test_g2_unsupported_and_recheck_defect(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g2_unsupported_and_recheck_defect(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     build_opt_sample_ir(prog, ir);
 
     // Negative twin 1: StateSpecialization refused
@@ -137,16 +138,16 @@ machine test_g2_unsupported_and_recheck_defect(prog: @mutable |arena|::ProgramAr
     ir.insts[1].op = 250;
     let rc_bad: u8 = |popt|::recheck_opt_ir(prog, ir, cs);
 
-    !s1.ok && s1.err_code == |chk|::CHK_OPT_UNSUPPORTED
-        && !s2.ok && s2.err_code == |chk|::CHK_OPT_UNSUPPORTED
-        && !s3.ok && s3.err_code == |chk|::CHK_OPT_UNSUPPORTED
+    !s1.ok && s1.err_code == |cst|::CHK_OPT_UNSUPPORTED
+        && !s2.ok && s2.err_code == |cst|::CHK_OPT_UNSUPPORTED
+        && !s3.ok && s3.err_code == |cst|::CHK_OPT_UNSUPPORTED
         && s_ok.ok
-        && rc_bad == |chk|::CHK_OPT_DEFECT
+        && rc_bad == |cst|::CHK_OPT_DEFECT
 }
 
 // --- G3: Empty Selection Identity, --disable-optimization Rollback, PreOptHistory & Protected Proof Values ---
 
-machine test_g3_identity_rollback_preopt_and_proof_protect(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g3_identity_rollback_preopt_and_proof_protect(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     build_opt_sample_ir(prog, ir);
     // Add a protected INST_ERASED proof instruction (OP_CONST_INT in erased mode):
     ir.erased_mode = |fir|::INST_ERASED;
@@ -185,7 +186,7 @@ machine named_layout_rollbacks() -> bool terminates? {
 
 // --- G4: Lock-Order Acyclic Total Order, Self-Loop (184) & Multi-Worker Cycle (185) ---
 
-machine test_g4_deadlock_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g4_deadlock_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
 
     // Positive: Worker 1 acquires L1 -> L2, Worker 2 acquires L2 -> L3 (acyclic total order L1 < L2 < L3)
     |arena|::reset_program(prog);
@@ -224,7 +225,7 @@ machine test_g4_deadlock_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @
     let r3: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
     _ = |fir|::close_block(ir, r3, 0);
     ir.ok = true;
-    let neg_cyc_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_LOCK_CYCLE;
+    let neg_cyc_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DEADLOCK_LOCK_CYCLE;
 
     // Negative twin 2: Self-loop â€” acquiring L1 while already holding L1
     |arena|::reset_program(prog);
@@ -236,7 +237,7 @@ machine test_g4_deadlock_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @
     let r4: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
     _ = |fir|::close_block(ir, r4, 0);
     ir.ok = true;
-    let neg_self_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
+    let neg_self_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DEADLOCK_SELF_LOOP;
 
     pos1 && pos2 && neg_cyc_ok && neg_self_ok
         && test_serial_lock_orders(prog, ir, cs)
@@ -246,13 +247,13 @@ machine test_g4_deadlock_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @
 
 // Reversing the order after both releases is safe until another worker takes
 // one of the same orders. The shared edge must retain both workers.
-machine test_serial_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_serial_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     let serial: bool = check_order(prog, ir, cs, 1, 1, 2) && check_order(prog, ir, cs, 1, 2, 1);
     let concurrent: bool = check_order(prog, ir, cs, 2, 1, 2);
-    serial && !concurrent && cs.err_kind == |chk|::CHK_DEADLOCK_LOCK_CYCLE
+    serial && !concurrent && cs.err_kind == |cst|::CHK_DEADLOCK_LOCK_CYCLE
 
-    machine check_order(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, worker: u64, first: u64, second: u64) -> bool terminates? {
+    machine check_order(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, worker: u64, first: u64, second: u64) -> bool terminates? {
         |fir|::reset_flat_ir(ir);
         ir.decl_id = worker;
         ir.ret_type = |fir|::TY_UNIT;
@@ -270,7 +271,7 @@ machine test_serial_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @mutab
 
 // Deadlock Completeness #1 (`wiki/spec/language/concurrency.md` L240):
 // Non-waiting `try_lock` updates held-lock state ONLY on success branch and never adds wait-for edges.
-machine test_g4_try_lock_backoff(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g4_try_lock_backoff(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
 
     // Worker 1: blocking L1 -> L2 (establishes wait-for edge 1 -> 2)
     |arena|::reset_program(prog);
@@ -331,7 +332,7 @@ machine test_g4_try_lock_backoff(prog: @mutable |arena|::ProgramArena, ir: @muta
     let r5: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
     _ = |fir|::close_block(ir, r5, 0);
     ir.ok = true;
-    let neg_try_held_wait: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_HELD_WAIT;
+    let neg_try_held_wait: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DEADLOCK_HELD_WAIT;
 
     w1_ok && pos_try_ok && neg_try_held_wait
 }
@@ -339,7 +340,7 @@ machine test_g4_try_lock_backoff(prog: @mutable |arena|::ProgramArena, ir: @muta
 // Deadlock Completeness #2 (`wiki/spec/language/concurrency.md` L242-246):
 // Contract-proved strict rank ordering (`a.rank < b.rank`) admits same-class ordered acquisition,
 // while unproved `a.rank <= b.rank` or reversed `b.rank < a.rank` is strictly rejected.
-machine test_g4_dynamic_lock_rank(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g4_dynamic_lock_rank(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
 
     // Positive: `requires a.rank < b.rank` -> acquiring L1(a.rank) then L1(b.rank) is admitted!
     |arena|::reset_program(prog);
@@ -349,12 +350,12 @@ machine test_g4_dynamic_lock_rank(prog: @mutable |arena|::ProgramArena, ir: @mut
     // Negative twin 1: `requires a.rank <= b.rank` (non-strict) -> CHK_DEADLOCK_SELF_LOOP!
     |arena|::reset_program(prog);
     build_rank_pair_ir(ir, 2);
-    let neg_le_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
+    let neg_le_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DEADLOCK_SELF_LOOP;
 
     // Negative twin 2: reversed `requires b.rank < a.rank` -> CHK_DEADLOCK_SELF_LOOP!
     |arena|::reset_program(prog);
     build_rank_pair_ir(ir, 3);
-    let neg_rev_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
+    let neg_rev_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DEADLOCK_SELF_LOOP;
 
     pos_ok && neg_le_ok && neg_rev_ok
 
@@ -395,7 +396,7 @@ machine test_g4_dynamic_lock_rank(prog: @mutable |arena|::ProgramArena, ir: @mut
 
 // --- G5: Monotone Completion Signals vs Resettable Signal Refusal (186) ---
 
-machine test_g5_completion_signals(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g5_completion_signals(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
 
     // Positive: monotone signal completion (is_reset = 0)
     |arena|::reset_program(prog);
@@ -417,14 +418,14 @@ machine test_g5_completion_signals(prog: @mutable |arena|::ProgramArena, ir: @mu
     let r2: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
     _ = |fir|::close_block(ir, r2, 0);
     ir.ok = true;
-    let neg_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SIGNAL_RESET;
+    let neg_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DEADLOCK_SIGNAL_RESET;
 
     pos_ok && neg_ok
 }
 
 // --- G6: CFG-Exact Held-Lock Waits & Scheduler-Adversarial Fixed Point (187) ---
 
-machine test_g6_cfg_exact_held_wait(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g6_cfg_exact_held_wait(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
 
     // Either arm can release the lock before the common wait.
     |arena|::reset_program(prog);
@@ -458,10 +459,10 @@ machine test_g6_cfg_exact_held_wait(prog: @mutable |arena|::ProgramArena, ir: @m
     ir.insts[6].op = |fir|::OP_NOP;
     let released_wait: bool = |chk|::check_machine(prog, ir, cs);
     ir.insts[1].imm = 0;
-    let held_wait: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_HELD_WAIT;
+    let held_wait: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DEADLOCK_HELD_WAIT;
 
     ir.insts[8] = mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1);
-    let held_acquire: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
+    let held_acquire: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DEADLOCK_SELF_LOOP;
     ir.insts[1].imm = 1;
     let released_acquire: bool = |chk|::check_machine(prog, ir, cs);
 
@@ -471,14 +472,14 @@ machine test_g6_cfg_exact_held_wait(prog: @mutable |arena|::ProgramArena, ir: @m
     let pid: u64 = |fir|::push_place(ir, param, 0);
     ir.vals[1].kind = |fir|::VAL_READ_PLACE;
     ir.insts[1] = mk_inst(|fir|::OP_READ, |fir|::TY_BOOL, 1, pid, 0, 0);
-    let unknown_acquire: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
+    let unknown_acquire: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DEADLOCK_SELF_LOOP;
 
     pos_ok && released_wait && held_wait && held_acquire && released_acquire && unknown_acquire
 }
 
 // --- G7: Runtime Callback Under Empty Held-Lock Set (188) & IRQ Preemption (189) ---
 
-machine test_g7_callback_and_irq_preempt(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g7_callback_and_irq_preempt(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
 
     // Positive: release L1 before runtime callback + acquire L2 with irq_masked=1 while IRQ uses L2
     |arena|::reset_program(prog);
@@ -506,7 +507,7 @@ machine test_g7_callback_and_irq_preempt(prog: @mutable |arena|::ProgramArena, i
     let r2: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
     _ = |fir|::close_block(ir, r2, 0);
     ir.ok = true;
-    let neg_cb_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_CALLBACK_UNPROVED;
+    let neg_cb_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DEADLOCK_CALLBACK_UNPROVED;
 
     // Negative twin 2: thread acquires L2 with interrupts enabled (irq_masked = 0) AND IRQ handler uses L2 -> CHK_DEADLOCK_IRQ_PREEMPT (189)
     |arena|::reset_program(prog);
@@ -519,14 +520,14 @@ machine test_g7_callback_and_irq_preempt(prog: @mutable |arena|::ProgramArena, i
     let r3: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
     _ = |fir|::close_block(ir, r3, 0);
     ir.ok = true;
-    let neg_irq_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_IRQ_PREEMPT;
+    let neg_irq_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DEADLOCK_IRQ_PREEMPT;
 
     pos_ok && neg_cb_ok && neg_irq_ok
 }
 
 // --- G8: Full Interpreted `build.omg` Execution with Helpers, Conditionals & All 9 HOST_BUILD_* Callbacks ---
 
-machine test_g8_interpreted_build_eval_pos(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g8_interpreted_build_eval_pos(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     mutable pmod: |psi|::PsiModule;
     mutable pbuf: |psi|::PsiBuffer;
     mutable st: |psi|::PsiExecState;
@@ -558,7 +559,7 @@ machine test_g8_interpreted_build_eval_pos(ts: @mutable |lex|::TokenStream, prog
 
 // --- G9: Interpreted `build.omg` Negative Twins (Forged Ticket, Budget Exhaustion, Unsupported Opt) ---
 
-machine test_g9_interpreted_build_eval_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine test_g9_interpreted_build_eval_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     mutable pmod: |psi|::PsiModule;
     mutable pbuf: |psi|::PsiBuffer;
     mutable st: |psi|::PsiExecState;
@@ -571,7 +572,7 @@ machine test_g9_interpreted_build_eval_neg(ts: @mutable |lex|::TokenStream, prog
         ts, prog, ir, cs,
         @mutable pmod, @mutable pbuf, @mutable st, @mutable host
     );
-    let forge_ok: bool = r1.outcome == |psi|::PSI_OUTCOME_FAULTED && !host.ok && host.err_code == |chk|::CHK_BUILD_EVAL_TICKET;
+    let forge_ok: bool = r1.outcome == |psi|::PSI_OUTCOME_FAULTED && !host.ok && host.err_code == |cst|::CHK_BUILD_EVAL_TICKET;
 
     // 2. Work budget exhaustion (budget = 2 steps) -> CHK_BUILD_EVAL_BUDGET (191) + PSI_OUTCOME_PAUSED
     let src_bud: @[u8] = "machine build_bind(b: u64, tgt: u64, entry: u64) -> u64 { entry }\nmachine build(b: u64) -> u64 { let r1: u64 = build_bind(b, 4, 1); build_bind(b, 1, 1) }\n";
@@ -580,7 +581,7 @@ machine test_g9_interpreted_build_eval_neg(ts: @mutable |lex|::TokenStream, prog
         ts, prog, ir, cs,
         @mutable pmod, @mutable pbuf, @mutable st, @mutable host
     );
-    let bud_ok: bool = r2.outcome == |psi|::PSI_OUTCOME_PAUSED && !host.ok && host.err_code == |chk|::CHK_BUILD_EVAL_BUDGET;
+    let bud_ok: bool = r2.outcome == |psi|::PSI_OUTCOME_PAUSED && !host.ok && host.err_code == |cst|::CHK_BUILD_EVAL_BUDGET;
 
     // 3. Unsupported optimization pass in build_opt_enable(b, 64) -> CHK_OPT_UNSUPPORTED (182)
     let src_opt: @[u8] = "machine build_opt_enable(b: u64, mask: u64) -> u64 { mask }\nmachine build(b: u64) -> u64 { build_opt_enable(b, 64) }\n";
@@ -589,7 +590,7 @@ machine test_g9_interpreted_build_eval_neg(ts: @mutable |lex|::TokenStream, prog
         ts, prog, ir, cs,
         @mutable pmod, @mutable pbuf, @mutable st, @mutable host
     );
-    let opt_ok: bool = r3.outcome == |psi|::PSI_OUTCOME_FAULTED && !host.ok && host.err_code == |chk|::CHK_OPT_UNSUPPORTED;
+    let opt_ok: bool = r3.outcome == |psi|::PSI_OUTCOME_FAULTED && !host.ok && host.err_code == |cst|::CHK_OPT_UNSUPPORTED;
 
     forge_ok && bud_ok && opt_ok
 }
@@ -634,10 +635,10 @@ machine test_g10_pe64_verify() -> bool terminates? {
 
     built
         && pos.ok && pos.machine_arch == 34404 && pos.section_count == 3 && pos.entry_addr == 4096
-        && !neg_wx.ok && neg_wx.err_code == |chk|::CHK_OBJ_WX_VIOLATION
-        && !neg_ov.ok && neg_ov.err_code == |chk|::CHK_OBJ_SECTION_OVERLAP
-        && !neg_ent.ok && neg_ent.err_code == |chk|::CHK_OBJ_ENTRY_OR_RELOC
-        && !neg_hdr.ok && neg_hdr.err_code == |chk|::CHK_OBJ_HEADER
+        && !neg_wx.ok && neg_wx.err_code == |cst|::CHK_OBJ_WX_VIOLATION
+        && !neg_ov.ok && neg_ov.err_code == |cst|::CHK_OBJ_SECTION_OVERLAP
+        && !neg_ent.ok && neg_ent.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
+        && !neg_hdr.ok && neg_hdr.err_code == |cst|::CHK_OBJ_HEADER
 }
 
 // --- G11: Published ELF64 Object Verification & Tamper Negative Twins ---
@@ -679,10 +680,10 @@ machine test_g11_elf64_verify() -> bool terminates? {
 
     built
         && pos.ok && pos.machine_arch == 62 && pos.entry_addr == 4194424
-        && !neg_wx.ok && neg_wx.err_code == |chk|::CHK_OBJ_WX_VIOLATION
-        && !neg_rel.ok && neg_rel.err_code == |chk|::CHK_OBJ_ENTRY_OR_RELOC
-        && !neg_sz.ok && neg_sz.err_code == |chk|::CHK_OBJ_SECTION_OVERLAP
-        && !neg_hdr.ok && neg_hdr.err_code == |chk|::CHK_OBJ_HEADER
+        && !neg_wx.ok && neg_wx.err_code == |cst|::CHK_OBJ_WX_VIOLATION
+        && !neg_rel.ok && neg_rel.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
+        && !neg_sz.ok && neg_sz.err_code == |cst|::CHK_OBJ_SECTION_OVERLAP
+        && !neg_hdr.ok && neg_hdr.err_code == |cst|::CHK_OBJ_HEADER
 }
 
 // --- G12: Published Mach-O ARM64 Verification, Tamper Twins & M25 Diagnostic Messages ---
@@ -718,29 +719,29 @@ machine test_g12_macho64_and_diags() -> bool terminates? {
     let neg_hdr: |ov|::ObjVerifyResult = |ov|::verify_macho64_image(@img.bytes[..], img.len);
 
     // Verify diagnostics.omg covers 182..=195 with non-empty distinct messages:
-    let m182: @[u8] = |diag|::chk_message(|chk|::CHK_OPT_UNSUPPORTED);
-    let m195: @[u8] = |diag|::chk_message(|chk|::CHK_OBJ_ENTRY_OR_RELOC);
+    let m182: @[u8] = |diag|::chk_message(|cst|::CHK_OPT_UNSUPPORTED);
+    let m195: @[u8] = |diag|::chk_message(|cst|::CHK_OBJ_ENTRY_OR_RELOC);
 
     built
         && pos.ok && pos.machine_arch == 12 && pos.entry_addr == 16384
-        && !neg_wx.ok && neg_wx.err_code == |chk|::CHK_OBJ_WX_VIOLATION
-        && !neg_sig.ok && neg_sig.err_code == |chk|::CHK_OBJ_ENTRY_OR_RELOC
-        && !neg_hdr.ok && neg_hdr.err_code == |chk|::CHK_OBJ_HEADER
+        && !neg_wx.ok && neg_wx.err_code == |cst|::CHK_OBJ_WX_VIOLATION
+        && !neg_sig.ok && neg_sig.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
+        && !neg_hdr.ok && neg_hdr.err_code == |cst|::CHK_OBJ_HEADER
         && m182.length > 10 && m195.length > 10
 }
 
 // --- Public Layer 18 Diagnostic Entry Point (returns 0 on 12/12 pass, or 1..12 failing group) ---
 
-public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
+public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     transition test_g1_all_six_psi_passes(prog, ir, cs) { true -> g2(ts, prog, ir, cs), _ -> 1 }
-    machine g2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g2_unsupported_and_recheck_defect(prog, ir, cs) { true -> g3(ts, prog, ir, cs), _ -> 2 } }
-    machine g3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g3_identity_rollback_preopt_and_proof_protect(prog, ir, cs) { true -> g4(ts, prog, ir, cs), _ -> 3 } }
-    machine g4(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g4_deadlock_lock_orders(prog, ir, cs) { true -> g5(ts, prog, ir, cs), _ -> 4 } }
-    machine g5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g5_completion_signals(prog, ir, cs) { true -> g6(ts, prog, ir, cs), _ -> 5 } }
-    machine g6(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g6_cfg_exact_held_wait(prog, ir, cs) { true -> g7(ts, prog, ir, cs), _ -> 6 } }
-    machine g7(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g7_callback_and_irq_preempt(prog, ir, cs) { true -> g8(ts, prog, ir, cs), _ -> 7 } }
-    machine g8(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g8_interpreted_build_eval_pos(ts, prog, ir, cs) { true -> g9(ts, prog, ir, cs), _ -> 8 } }
-    machine g9(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? { transition test_g9_interpreted_build_eval_neg(ts, prog, ir, cs) { true -> g10(), _ -> 9 } }
+    machine g2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g2_unsupported_and_recheck_defect(prog, ir, cs) { true -> g3(ts, prog, ir, cs), _ -> 2 } }
+    machine g3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g3_identity_rollback_preopt_and_proof_protect(prog, ir, cs) { true -> g4(ts, prog, ir, cs), _ -> 3 } }
+    machine g4(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g4_deadlock_lock_orders(prog, ir, cs) { true -> g5(ts, prog, ir, cs), _ -> 4 } }
+    machine g5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g5_completion_signals(prog, ir, cs) { true -> g6(ts, prog, ir, cs), _ -> 5 } }
+    machine g6(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g6_cfg_exact_held_wait(prog, ir, cs) { true -> g7(ts, prog, ir, cs), _ -> 6 } }
+    machine g7(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g7_callback_and_irq_preempt(prog, ir, cs) { true -> g8(ts, prog, ir, cs), _ -> 7 } }
+    machine g8(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g8_interpreted_build_eval_pos(ts, prog, ir, cs) { true -> g9(ts, prog, ir, cs), _ -> 8 } }
+    machine g9(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? { transition test_g9_interpreted_build_eval_neg(ts, prog, ir, cs) { true -> g10(), _ -> 9 } }
     machine g10() -> u64 terminates? { transition test_g10_pe64_verify() { true -> g11(), _ -> 10 } }
     machine g11() -> u64 terminates? { transition test_g11_elf64_verify() { true -> g12(), _ -> 11 } }
     machine g12() -> u64 terminates? { transition test_g12_macho64_and_diags() { true -> 0, _ -> 12 } }

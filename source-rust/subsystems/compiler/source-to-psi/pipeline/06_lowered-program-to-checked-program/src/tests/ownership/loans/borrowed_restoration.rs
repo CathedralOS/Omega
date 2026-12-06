@@ -1019,10 +1019,10 @@ fn a_moved_whole_referent_must_be_repaired_before_normal_handback() {
     let program = |restore: &str| {
         format!(
             "machine swap(holder: @mutable Inner, next: Inner) -> Inner {{\n    \
-             let taken: Inner = move holder;\n    {restore}\n    taken\n}}\n"
+             let taken: Inner = move $holder;\n    {restore}\n    taken\n}}\n"
         )
     };
-    accepted(&program("holder = next;"));
+    accepted(&program("$holder = next;"));
     rejected(&program(""), NOT_RESTORED);
 }
 

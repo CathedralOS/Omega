@@ -37,7 +37,7 @@ impl<'a> super::super::Storage<'a> {
                         other.lifetime.as_ref().map(|life| (other.obligation, life))
                     }),
             )
-            .map_err(|reason| self.unsupported(concerns, reason))?;
+            .map_err(|reason| self.loan_source_refusal(concerns, reason))?;
             let claimed = match sources {
                 BorrowedLoanSources::Selected(choice) => {
                     let mut parents = choice.loans().collect::<Vec<_>>();
@@ -56,7 +56,7 @@ impl<'a> super::super::Storage<'a> {
                 other => loan_lender(
                     other
                         .single()
-                        .map_err(|reason| self.unsupported(concerns, reason))?,
+                        .map_err(|reason| self.loan_source_refusal(concerns, reason))?,
                 ),
             };
             if loan.lender != claimed {
@@ -213,15 +213,17 @@ impl<'a> super::super::Storage<'a> {
         by_obligation: &[Option<usize>],
     ) -> Checked<()> {
         let concerns = Construct::Obligation(child.obligation);
-        let mut owners = Vec::with_capacity(parents.len());
+        let mut parent_loans = Vec::with_capacity(parents.len());
         for &identity in parents {
             let parent = self.loan_parent(identity, formed, by_obligation, concerns)?;
-            // A caller/local join is proved for the one recurring view whose
-            // initial lender is this input. Its descendants can only assume a
-            // relationship to that local parent while the occurrence exists.
-            if includes_incoming && parent.lender != Lender::Incoming {
+            // A caller/local join is proved for a recurring view whose initial
+            // lender is this input. Walk multi-hop reborrows back to their
+            // root lenders; any non-incoming root contradicts the view origin.
+            if includes_incoming
+                && !self.descends_from_incoming_only(parent, formed, by_obligation, concerns)?
+            {
                 return Err(
-                    self.unsupported(concerns, "a returning view has a distinct initial lender")
+                    self.foreign(concerns, "a returning view has a distinct initial lender")
                 );
             }
             let compatible = match parent.access {
@@ -239,21 +241,101 @@ impl<'a> super::super::Storage<'a> {
                     "reborrow exceeds the access of an incoming loan",
                 ));
             }
-            let LoanRegion::Storage(owner) = &parent.lineage else {
-                return Err(self.unsupported(concerns, "selected loan has no captured storage"));
-            };
-            owners.push(owner);
+            parent_loans.push(parent);
         }
-        if let LoanRegion::Storage(child) = &child.lineage
-            && !owners.is_empty()
-            && child.projections_from(owners.iter().copied())
-        {
+        let preserves = if parent_loans.is_empty() {
+            false
+        } else {
+            match &child.lineage {
+                LoanRegion::Storage(child_storage) => {
+                    let mut owners = Vec::with_capacity(parent_loans.len());
+                    let all_storage = parent_loans.iter().all(|parent| match &parent.lineage {
+                        LoanRegion::Storage(owner) | LoanRegion::ProviderAndStorage(_, owner) => {
+                            owners.push(owner);
+                            true
+                        }
+                        _ => false,
+                    });
+                    all_storage && child_storage.projections_from(owners.into_iter())
+                }
+                LoanRegion::ImmutableImageBytes(child_bytes) => {
+                    parent_loans
+                        .iter()
+                        .all(|parent| matches!(parent.lineage, LoanRegion::ImmutableImageBytes(_)))
+                        && child_bytes.iter().all(|origin| {
+                            parent_loans.iter().any(|parent| {
+                                matches!(
+                                    &parent.lineage,
+                                    LoanRegion::ImmutableImageBytes(bytes)
+                                        if bytes.binary_search(origin).is_ok()
+                                )
+                            })
+                        })
+                }
+                LoanRegion::Provider(child_access) => parent_loans.iter().all(|parent| {
+                    LoanRegion::Provider(*child_access).respects_parent(&parent.lineage)
+                }),
+                LoanRegion::ProviderAndStorage(child_access, child_storage) => {
+                    let mut owners = Vec::new();
+                    let mut has_provider = false;
+                    let all_covered = parent_loans.iter().all(|parent| match &parent.lineage {
+                        LoanRegion::Storage(owner) => {
+                            owners.push(owner);
+                            true
+                        }
+                        LoanRegion::Provider(access) => {
+                            has_provider = true;
+                            LoanRegion::Provider(*child_access)
+                                .respects_parent(&LoanRegion::Provider(*access))
+                        }
+                        LoanRegion::ProviderAndStorage(access, owner) => {
+                            has_provider = true;
+                            owners.push(owner);
+                            LoanRegion::Provider(*child_access)
+                                .respects_parent(&LoanRegion::Provider(*access))
+                        }
+                        LoanRegion::ImmutableImageBytes(_) => false,
+                    });
+                    all_covered
+                        && has_provider
+                        && !owners.is_empty()
+                        && child_storage.projections_from(owners.into_iter())
+                }
+            }
+        };
+        if preserves {
             return Ok(());
         }
         Err(self.foreign(
             concerns,
             "a reborrow does not preserve the storage of each incoming loan",
         ))
+    }
+
+    fn descends_from_incoming_only(
+        &self,
+        start: &Formed,
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+        concerns: Construct,
+    ) -> Checked<bool> {
+        let mut visited = std::collections::BTreeSet::new();
+        let mut pending = vec![start];
+        while let Some(current) = pending.pop() {
+            if !visited.insert(current.obligation) {
+                continue;
+            }
+            let mut has_parent = false;
+            for &parent_id in current.immediate_parents() {
+                has_parent = true;
+                let parent = self.loan_parent(parent_id, formed, by_obligation, concerns)?;
+                pending.push(parent);
+            }
+            if !has_parent && current.lender != Lender::Incoming {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Every possible parent that overlaps the competing loan must descend
@@ -903,17 +985,11 @@ impl<'a> super::super::Storage<'a> {
                             | terminal_psi::OperationKind::EstablishMutableElementView { .. }
                     )
                 }) {
-            Some(references.flow(self.machine).map_err(|error| {
-                self.unsupported(
-                    error
-                        .operation(module)
-                        .map(Construct::Operation)
-                        .unwrap_or(Construct::Machine),
-                    error
-                        .detail()
-                        .unwrap_or("persistent loans have no complete descriptor flow"),
-                )
-            })?)
+            Some(
+                references
+                    .flow(self.machine)
+                    .map_err(|error| graph_refusal(module, error))?,
+            )
         } else {
             None
         };
@@ -1081,10 +1157,7 @@ impl<'a> super::super::Storage<'a> {
                         .as_ref()
                         .zip(flow_predecessors.as_ref())
                         .ok_or_else(|| {
-                            self.unsupported(
-                                concerns,
-                                "successor loan has no complete descriptor flow",
-                            )
+                            self.foreign(concerns, "successor loan has no complete descriptor flow")
                         })?;
                     let lifetime =
                         terminal_semantics::descriptor_lifetimes::descriptor_successor_lifetime_indexed(
@@ -1100,7 +1173,29 @@ impl<'a> super::super::Storage<'a> {
                         .ok_or_else(|| {
                             self.foreign(concerns, "successor loan has no exact selected arrival")
                         })?;
+                    let lineage = self.borrow_backing(
+                        references,
+                        &raw,
+                        &argument.path,
+                        resource,
+                        at,
+                        concerns,
+                    )?;
                     if lifetime.live.contains(&at) {
+                        if access.is_exclusive()
+                            && matches!(
+                                &lineage,
+                                LoanRegion::Storage(backing)
+                                    if backing.single_place().is_some()
+                                        && !backing.has_runtime_index()
+                                        && backing.single_window().is_none()
+                                        && backing.native_operand.is_none()
+                            )
+                        {
+                            return Err(
+                                self.successor_conflict(concerns, LoanConflict::TwiceExclusive)
+                            );
+                        }
                         return Err(self.unsupported(
                             concerns,
                             "successor loan crosses its own formation without a fresh occurrence",
@@ -1113,14 +1208,7 @@ impl<'a> super::super::Storage<'a> {
                         invocation: None,
                         position,
                         access,
-                        lineage: self.borrow_backing(
-                            references,
-                            &raw,
-                            &argument.path,
-                            resource,
-                            at,
-                            concerns,
-                        )?,
+                        lineage,
                         parent,
                         lender,
                         selected_parents: Box::default(),
@@ -1218,7 +1306,7 @@ impl<'a> super::super::Storage<'a> {
             result,
             &contents,
         )
-        .map_err(|reason| self.unsupported(concerns, reason))?;
+        .map_err(|reason| self.reference_result_refusal(concerns, reason))?;
         if actual != result.reference_sources {
             return Err(self.foreign(
                 concerns,
@@ -1226,6 +1314,23 @@ impl<'a> super::super::Storage<'a> {
             ));
         }
         Ok(())
+    }
+
+    fn reference_result_refusal(&self, concerns: Construct, reason: &str) -> Refusal {
+        match reason {
+            "reference result exceeds its input storage access"
+            | "unknown contents were transferred without owned access"
+            | "indexed generic contents require a copyable element with a known backing"
+            | "reference result retains an unresolved spatial origin"
+            | "reference result backing needs its actual admitted producer"
+            | "reference result needs a static retained input projection"
+            | "reference result needs a static captured input path"
+            | "returned invocation reference exceeds its admitted typed region"
+            | "native reference result changes its admitted pointee or access" => {
+                crate::refusal(RefusalReason::Violation, self.machine, concerns, reason)
+            }
+            _ => self.foreign(concerns, reason),
+        }
     }
 
     /// The arrival's address loan stays in its activation-local carrier.
@@ -1258,6 +1363,9 @@ impl<'a> super::super::Storage<'a> {
             root: name.root,
             segments: name.path.clone(),
         };
+        if name.path.is_empty() && loan.holder == Some(name.root) {
+            return Ok(false);
+        }
         let backing = self.backing(references, &selected, at.0, at.1 as usize, concerns)?;
         if name.path.is_empty()
             && matches!(&loan.lineage, LoanRegion::Storage(region) if region.same_single_region(&backing))
@@ -1268,7 +1376,7 @@ impl<'a> super::super::Storage<'a> {
             .single_place()
             .is_some_and(|place| *place == selected)
         {
-            return Err(self.unsupported(
+            return Err(self.foreign(
                 concerns,
                 "internal compiler error: saved reference is missing its original backing storage",
             ));
@@ -1307,13 +1415,17 @@ impl<'a> super::super::Storage<'a> {
         use semantic_vocabulary::StructuralPlaceKind;
         use terminal_semantics::descriptor_results::DescriptorContentsStep;
 
-        if let LoanRegion::Storage(backing) = &loan.lineage {
+        if let LoanRegion::Storage(backing) | LoanRegion::ProviderAndStorage(_, backing) =
+            &loan.lineage
+        {
             for region in backing.possible_regions() {
                 if !matches!(
                     self.root_kind(region.root, concerns)?,
                     StructuralPlaceKind::Parameter { .. }
                 ) {
-                    return Err(self.unsupported(
+                    return Err(crate::refusal(
+                        RefusalReason::Violation,
+                        self.machine,
                         concerns,
                         "a reference retained in caller storage cannot borrow local storage",
                     ));
@@ -1338,7 +1450,9 @@ impl<'a> super::super::Storage<'a> {
                 && current.lender == Lender::Owner
                 && !matches!(current.lineage, LoanRegion::ImmutableImageBytes(_))
             {
-                return Err(self.unsupported(
+                return Err(crate::refusal(
+                    RefusalReason::Violation,
+                    self.machine,
                     concerns,
                     "a reference retained in caller storage cannot descend from local owned storage",
                 ));
@@ -1383,9 +1497,9 @@ impl<'a> super::super::Storage<'a> {
                 &self.lowered.structural_parameters,
                 region.root,
             ) else {
-                return Err(self.unsupported(
+                return Err(self.foreign(
                     concerns,
-                    "a reference retained in caller storage needs its checked output-loan correspondence",
+                    "a reference retained in caller storage lost its parameter identity",
                 ));
             };
             if !effects.iter().any(|effect| {
@@ -1400,9 +1514,9 @@ impl<'a> super::super::Storage<'a> {
             }
         }
         if !matched_caller {
-            return Err(self.unsupported(
+            return Err(self.foreign(
                 concerns,
-                "a reference retained in caller storage needs its checked output-loan correspondence",
+                "a reference retained in caller storage lost its incoming backing",
             ));
         }
         Ok(())
@@ -1529,7 +1643,7 @@ impl<'a> super::super::Storage<'a> {
                         }),
                     )
                     .and_then(terminal_semantics::BorrowedLoanSources::returned_loans)
-                    .map_err(|reason| self.unsupported(concerns, reason))?;
+                    .map_err(|reason| self.loan_source_refusal(concerns, reason))?;
                     returned.extend(sources);
                 }
             }
@@ -1580,8 +1694,29 @@ impl<'a> super::super::Storage<'a> {
                     }
                 })
                 .collect::<Vec<_>>();
-            terminal_semantics::validate_reference_result_completion(&occurrences)
-                .map_err(|reason| self.unsupported(concerns, reason.description()))?;
+            terminal_semantics::validate_reference_result_completion(&occurrences).map_err(
+                |reason| match reason {
+                    terminal_semantics::ReferenceCompletionError::DuplicateOccurrence
+                    | terminal_semantics::ReferenceCompletionError::MissingParent
+                    | terminal_semantics::ReferenceCompletionError::CyclicAncestry => {
+                        self.foreign(concerns, reason.description())
+                    }
+                    terminal_semantics::ReferenceCompletionError::UndisposedParent => {
+                        crate::refusal(
+                            RefusalReason::Violation,
+                            self.machine,
+                            concerns,
+                            reason.description(),
+                        )
+                    }
+                    terminal_semantics::ReferenceCompletionError::SurvivingChild => crate::refusal(
+                        RefusalReason::ConflictingLoan(LoanConflict::ReleaseBeforeChildren),
+                        self.machine,
+                        concerns,
+                        reason.description(),
+                    ),
+                },
+            )?;
         }
         Ok(())
     }

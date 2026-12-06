@@ -1,0 +1,339 @@
+//! Focused positive and negative twin tests for loan checking, runtime-indexed
+//! descriptor authorization, joined immutable-image reborrows, caller-storage
+//! retention violations, representation view violations, and malformed-IR
+//! `ForeignIdentity` classification.
+
+use super::*;
+use crate::RouteVerdict;
+use terminal_check_tables::{Checked, RefusalReason};
+use terminal_psi::{OperationKind, StructuralPathSegment};
+
+fn elaborate_entry(source: &str) -> Checked<crate::lowering::Elaboration> {
+    let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
+    let typed = crate::prepare_fixture(typed);
+    let root = typed
+        .trees()
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str() == "entry")
+        .expect("fixture defines `entry`")
+        .symbol;
+    let prepared = crate::lowering::prepare_compilation(
+        &typed,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[root],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .expect("prepare compilation")
+    .program;
+    let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+    else {
+        panic!("expected prepared compilation");
+    };
+    prepared.closure
+}
+
+fn judge_entry(source: &str) -> Checked<RouteVerdict> {
+    crate::judge(elaborate_entry(source))
+}
+
+#[test]
+fn runtime_indexed_view_array_lends_element_and_excludes_direct_backing() {
+    let positive = r#"
+data Slot<'s> {
+    view: @'s mutable [u64];
+}
+machine set_value(cell: @mutable u64, value: u64) {
+    $cell = value;
+}
+machine entry(slot: u64, elem: u64) -> u64
+requires slot < 2u64
+{
+    mutable left: [u64; 2] = [1u64, 2u64];
+    mutable right: [u64; 2] = [3u64, 4u64];
+    let slots: [Slot; 2] = [
+        Slot { view: @mutable left[0..2] },
+        Slot { view: @mutable right[0..2] }
+    ];
+    transition elem < slots[slot].view.length {
+        true -> {
+            set_value(@mutable slots[slot].view[elem], 7u64);
+            slots[slot].view[elem]
+        },
+        false -> 0u64
+    }
+}
+"#;
+    let verdict = judge_entry(positive);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "lending an element of a view stored in a runtime-indexed array must be accepted: {verdict:?}"
+    );
+
+    // Negative twin: mutating `left[0]` directly while `slots` retains its mutable
+    // view and is subsequently used must conflict.
+    let negative = r#"
+data Slot<'s> {
+    view: @'s mutable [u64];
+}
+machine set_value(cell: @mutable u64, value: u64) {
+    $cell = value;
+}
+machine entry(slot: u64, elem: u64) -> u64
+requires slot < 2u64
+{
+    mutable left: [u64; 2] = [1u64, 2u64];
+    mutable right: [u64; 2] = [3u64, 4u64];
+    let slots: [Slot; 2] = [
+        Slot { view: @mutable left[0..2] },
+        Slot { view: @mutable right[0..2] }
+    ];
+    left[0] = 5u64;
+    transition elem < slots[slot].view.length {
+        true -> {
+            set_value(@mutable slots[slot].view[elem], 7u64);
+            slots[slot].view[elem]
+        },
+        false -> 0u64
+    }
+}
+"#;
+    let verdict = judge_entry(negative);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "mutating array storage while a runtime-indexed view array borrows it must conflict: {verdict:?}"
+    );
+}
+
+#[test]
+fn joined_byte_literal_views_can_be_reborrowed() {
+    let positive = r#"
+machine first_byte(bytes: @[u8]) -> u8
+requires bytes.length >= 2u64
+{
+    bytes[0]
+}
+machine entry(flag: bool) -> u8 {
+    let view: @[u8] = match flag {
+        true -> "alpha",
+        false -> "beta"
+    };
+    first_byte(view[0..2])
+}
+"#;
+    let verdict = judge_entry(positive);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "reborrowing a joined byte-literal view must be accepted: {verdict:?}"
+    );
+}
+
+#[test]
+fn representation_view_validity_failures_reject_as_violations_not_unsupported() {
+    // Positive twin: total-to-total shared view recast.
+    let positive = r#"
+data Raw { value: u32; }
+data Signed { value: i32; }
+machine observe(storage: @Raw) -> i32 {
+    let view: @Signed = storage as @Signed;
+    view.value
+}
+machine entry() -> i32 {
+    let raw: Raw = Raw { value: 7u32 };
+    observe(@raw)
+}
+"#;
+    let verdict = judge_entry(positive);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "total-to-total shared view recast must be accepted: {verdict:?}"
+    );
+
+    // Negative twin 1: shared recast to a record with a `requires` invariant.
+    let non_total_target = r#"
+data Raw { value: u32; }
+data NonNeg
+requires self.value >= 0,
+{ value: i32; }
+machine observe(storage: @Raw) -> i32 {
+    let view: @NonNeg = storage as @NonNeg;
+    view.value
+}
+machine entry() -> i32 {
+    let raw: Raw = Raw { value: 0u32 };
+    observe(@raw)
+}
+"#;
+    let verdict = judge_entry(non_total_target);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|v| v.statement.contains(
+                    "reference view requires target validity not established by its source bits"
+                ))
+        ),
+        "shared recast to non-total target must reject as a Violation, not FallBack: {verdict:?}"
+    );
+
+    // Negative twin 2: writable recast from a non-total source (`bool`).
+    let non_total_source = r#"
+machine corrupt_flag(flag: @mutable bool) {
+    let raw: @mutable u8 = flag as @mutable u8;
+    $raw = 2u8;
+}
+machine entry() {
+    mutable flag: bool = true;
+    corrupt_flag(@mutable flag);
+}
+"#;
+    let verdict = judge_entry(non_total_source);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|v| v.statement.contains(
+                    "writable reference view cannot preserve the source's validity"
+                ))
+        ),
+        "writable recast from non-total source must reject as a Violation, not FallBack: {verdict:?}"
+    );
+}
+
+#[test]
+fn malformed_non_zero_whole_reference_view_offset_is_foreign_identity() {
+    let source = r#"
+data Raw { value: u32; }
+data Signed { value: i32; }
+machine entry(storage: @Raw) -> i32 {
+    let offset: u64 = 1u64;
+    let view: @Signed = storage as @Signed;
+    transition offset == 1u64 { true -> view.value, false -> 0i32 }
+}
+"#;
+    let mut elaboration = elaborate_entry(source).expect("elaborate valid recast");
+    let machine = elaboration
+        .module
+        .machines
+        .iter_mut()
+        .find(|m| {
+            m.blocks.iter().any(|b| {
+                b.operations.iter().any(|op| {
+                    matches!(
+                        op.kind,
+                        OperationKind::EstablishReference {
+                            storage: Some(_),
+                            ..
+                        }
+                    )
+                })
+            })
+        })
+        .expect("machine with EstablishReference storage view");
+    let non_zero = machine
+        .blocks
+        .iter()
+        .flat_map(|b| &b.operations)
+        .find_map(|op| match op.kind {
+            OperationKind::IntegerConstant {
+                value: semantic_vocabulary::IntegerValue::Unsigned(1),
+            } => op.result.as_scalar().map(|r| r.id),
+            _ => None,
+        })
+        .expect("u64 constant 1");
+    for block in &mut machine.blocks {
+        for op in &mut block.operations {
+            if let OperationKind::EstablishReference {
+                storage: Some(view),
+                ..
+            } = &mut op.kind
+            {
+                view.byte_offset = non_zero;
+            }
+        }
+    }
+    let verdict = crate::judge(Ok(elaboration));
+    assert!(
+        matches!(
+            &verdict,
+            Err(refused) if refused.reason == RefusalReason::ForeignIdentity
+        ),
+        "tampered non-zero whole-region view offset must fail as ForeignIdentity, not Unsupported: {verdict:?}"
+    );
+}
+
+#[test]
+fn malformed_release_reference_crossing_referent_is_foreign_identity() {
+    let source = r#"
+machine entry() -> i64 {
+    mutable value: i64 = 42;
+    let borrow: @i64 = @value;
+    let observed: i64 = $borrow;
+    value = 7;
+    observed + value
+}
+"#;
+    let elaboration = elaborate_entry(source).expect("elaborate valid borrow release");
+    let module = &elaboration.module;
+    let lowered = module.machines.first().expect("entry machine");
+    let tables = elaboration
+        .tables
+        .machines
+        .get(lowered.id)
+        .expect("entry tables");
+    let graph = crate::graph::Graph::new(lowered.id, lowered, tables).expect("entry graph");
+    let types = tables.values.map(|_, row| row.scalar_type);
+    let descriptors = reference_graph(module, lowered.id).expect("entry descriptors");
+    let mut references = super::super::DescriptorAnalysis::with_borrowed_storage_slots(
+        &module.types.structural_types,
+        &descriptors,
+    );
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    let storage = Storage::new(
+        lowered.id,
+        lowered,
+        module,
+        &[],
+        &graph,
+        tables,
+        &types,
+        &type_index,
+        &mut references,
+    )
+    .expect("entry storage");
+    let (release_op, release_source) = lowered
+        .blocks
+        .iter()
+        .flat_map(|b| &b.operations)
+        .find_map(|op| match &op.kind {
+            OperationKind::ReleaseReference { source, .. } => Some((op.id, *source)),
+            _ => None,
+        })
+        .expect("fixture must contain a ReleaseReference operation");
+    let err = storage
+        .released_reference(
+            release_source,
+            &[StructuralPathSegment::Referent],
+            Construct::Operation(release_op),
+        )
+        .expect_err("ReleaseReference crossing Referent must be refused");
+    assert_eq!(
+        err.reason,
+        RefusalReason::ForeignIdentity,
+        "malformed ReleaseReference crossing Referent must return ForeignIdentity: {err:?}"
+    );
+}

@@ -257,13 +257,17 @@ fn a_law_cannot_cite_itself_outside_a_field_of_the_dispatched_case() {
     );
 }
 
-/// Whether the compilation is refused as not supported with this reason and
+/// Whether the compilation is rejected or refused with this reason and
 /// no law is accepted.
 fn unread(source: &str, reason: &str) -> bool {
     let verdicts = judged(source);
-    verdicts.iter().any(
-        |verdict| matches!(verdict, RouteVerdict::FallBack(refused) if refused.detail.contains(reason)),
-    ) && !verdicts
+    verdicts.iter().any(|verdict| match verdict {
+        RouteVerdict::FallBack(refused) => refused.detail.contains(reason),
+        RouteVerdict::Rejected { violations, .. } => violations
+            .iter()
+            .any(|violation| violation.statement.contains(reason)),
+        _ => false,
+    }) && !verdicts
         .iter()
         .any(|verdict| matches!(verdict, RouteVerdict::Laws(_)))
 }

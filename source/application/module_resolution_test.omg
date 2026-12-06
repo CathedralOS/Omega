@@ -28,6 +28,7 @@ use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/mono.omg as mono;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
 
 // Lower, check, and append every DECL_MACHINE in `prog` (in ascending DeclId order) to `pm`.
@@ -37,7 +38,7 @@ machine compile_all_diag(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     pm: @mutable |psi|::PsiModule
 ) -> u8 terminates? {
     |psi|::reset_psi_module(pm);
@@ -52,7 +53,7 @@ machine compile_all_diag(
         prog: @mutable |arena|::ProgramArena,
         mono: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
-        cs: @mutable |chk|::CheckState,
+        cs: @mutable |cst|::CheckState,
         pm: @mutable |psi|::PsiModule,
         did: u64
     ) -> u8 terminates? {
@@ -67,7 +68,7 @@ machine compile_all_diag(
         prog: @mutable |arena|::ProgramArena,
         mono: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
-        cs: @mutable |chk|::CheckState,
+        cs: @mutable |cst|::CheckState,
         pm: @mutable |psi|::PsiModule,
         did: u64
     ) -> u8
@@ -84,7 +85,7 @@ machine compile_all_diag(
         prog: @mutable |arena|::ProgramArena,
         mono: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
-        cs: @mutable |chk|::CheckState,
+        cs: @mutable |cst|::CheckState,
         pm: @mutable |psi|::PsiModule,
         did: u64
     ) -> u8
@@ -108,7 +109,7 @@ machine compile_all_machines_to_psi(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     pm: @mutable |psi|::PsiModule
 ) -> bool terminates? {
     compile_all_diag(src, ts, prog, mono, ir, cs, pm) == 0
@@ -163,7 +164,7 @@ machine g1_direct_file_imports(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> u8 terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -211,7 +212,7 @@ machine g1_direct_file_imports(
         prog: @mutable |arena|::ProgramArena,
         mono: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
-        cs: @mutable |chk|::CheckState,
+        cs: @mutable |cst|::CheckState,
         pm: @mutable |psi|::PsiModule,
         buf: @mutable |psi|::PsiBuffer,
         st: @mutable |psi|::PsiExecState
@@ -263,7 +264,7 @@ machine g2_visibility_and_direct_deps(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -316,7 +317,7 @@ machine g3_public_addresses_across_moves(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -383,7 +384,7 @@ machine g4_generated_file_imports(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -437,7 +438,7 @@ public machine run_all_diag(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> u8 terminates? {
     transition {
         g1_direct_file_imports(ts, prog, mono, ir, cs) != 0 -> 1,

@@ -10,9 +10,8 @@ use super::witnesses::Unsupported;
 use crate::refusal;
 
 /// The verdict on a closure whose module has no shared analyses because it
-/// declares one machine twice. The affine check's reference-end candidates
-/// refused such a module first, with this same refusal, before the affine
-/// check and the machine checks shared one bundle.
+/// declares one machine twice. Duplicate machine identities violate the lowered
+/// module invariant and refuse as `ForeignIdentity`.
 pub(super) fn no_shared_analyses(
     elaboration: &Elaboration,
     error: terminal_semantics::descriptor_results::DescriptorGraphError,
@@ -20,7 +19,7 @@ pub(super) fn no_shared_analyses(
     let module = &elaboration.module;
     fall_back_or_defect(
         Roster::of(elaboration).locate(refusal(
-            RefusalReason::Unsupported,
+            RefusalReason::ForeignIdentity,
             error.machine(),
             error
                 .operation(module)
@@ -29,6 +28,20 @@ pub(super) fn no_shared_analyses(
             &error.in_module(module),
         )),
     )
+}
+
+/// Classifies a reference-disposition error from `reference_ends::candidates_in`:
+/// bounded slot-inventory and cyclic-ancestry limits remain `Unsupported`, while
+/// missing declarations, non-dense machine tables, and broken paths are IR defects.
+fn reference_end_refusal_reason(detail: &str) -> RefusalReason {
+    if detail.contains("cyclic descriptor-storage ancestry")
+        || detail.contains("no finite owned slot inventory")
+        || detail.contains("without exact live backing correspondence")
+    {
+        RefusalReason::Unsupported
+    } else {
+        RefusalReason::ForeignIdentity
+    }
 }
 
 pub(super) fn check_affine(
@@ -52,7 +65,7 @@ pub(super) fn check_affine(
                 .or_else(|| error.block.map(Construct::Block))
                 .unwrap_or(Construct::Machine);
             let mut located = Roster::of(elaboration).locate(refusal(
-                RefusalReason::Unsupported,
+                reference_end_refusal_reason(&error.detail),
                 error.machine,
                 concerns,
                 &error.detail,
@@ -286,4 +299,72 @@ fn affine_plan(
         .map_err(|error| AffineRefusal::of(crate::minted::affine_refusal(machine, error)))?;
     let received = received.map_err(|error| crate::minted::affine_refusal(machine, error));
     Ok((plan, received))
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    fn minimal_elaboration() -> Elaboration {
+        let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(
+            "machine entry() {}",
+        ));
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("fixture must lower")
+        .program;
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+        else {
+            panic!("expected prepared compilation");
+        };
+        prepared.closure.expect("fixture closure must elaborate")
+    }
+
+    #[test]
+    fn duplicate_machine_analyses_and_reference_end_reasons_separate_ir_defects() {
+        let m1 = MachineId::new(1).unwrap();
+        let elaboration = minimal_elaboration();
+        let defect = no_shared_analyses(
+            &elaboration,
+            terminal_semantics::descriptor_results::DescriptorGraphError::MissingOrAmbiguousMachine(
+                m1,
+            ),
+        )
+        .expect_err("duplicate machine IDs must refuse as an IR defect");
+        assert_eq!(defect.reason, RefusalReason::ForeignIdentity);
+
+        assert_eq!(
+            reference_end_refusal_reason(
+                "reference disposition has cyclic descriptor-storage ancestry"
+            ),
+            RefusalReason::Unsupported
+        );
+        assert_eq!(
+            reference_end_refusal_reason(
+                "incoming reference disposition has no finite owned slot inventory"
+            ),
+            RefusalReason::Unsupported
+        );
+        assert_eq!(
+            reference_end_refusal_reason("reference disposition lost its root type"),
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            reference_end_refusal_reason("reference disposition machines are not dense"),
+            RefusalReason::ForeignIdentity
+        );
+    }
 }

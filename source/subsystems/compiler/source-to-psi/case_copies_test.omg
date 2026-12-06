@@ -1,6 +1,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use check.omg as checker;
+use {compiler_foundation}/check_state.omg as cst;
 
 const ORIGINAL: u64 = 1;
 const SAVED: u64 = 2;
@@ -8,7 +9,7 @@ const REPLACEMENT: u64 = 3;
 const FLAG: u64 = 4;
 
 // Both variants carry a u64. Only the active variant justifies its payload.
-public machine copied_case_guards(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |checker|::CheckState) -> bool terminates? {
+public machine copied_case_guards(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |cst|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     prog.decl_count = 1;
     prog.decls[1] = |arena|::Decl { kind: |arena|::DECL_DATA, flags: |arena|::FLAG_IS_SUM, first_member: 1, member_count: 2, copy_kind: |arena|::COPY_COPY, byte_size: 16, align: 8, .. };
@@ -25,13 +26,13 @@ public machine copied_case_guards(prog: @mutable |arena|::ProgramArena, ir: @mut
         && refused(prog, ir, state, REPLACEMENT, ORIGINAL, ORIGINAL, 1, true)
         && borrowed_after_call(prog, ir, state, |fir|::ACCESS_SHARED)
         && !borrowed_after_call(prog, ir, state, |fir|::ACCESS_MUT)
-        && state.err_kind == |checker|::CHK_WRONG_TAG && state.err_pos == 7
+        && state.err_kind == |cst|::CHK_WRONG_TAG && state.err_pos == 7
 }
 
 // Narrow a borrowed sum and pass a reborrow to a helper. A shared helper
 // preserves the observation. A mutable helper can replace the entire sum.
 machine borrowed_after_call(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR,
-    state: @mutable |checker|::CheckState, access: u64) -> bool requires access <= |fir|::ACCESS_MUT terminates? {
+    state: @mutable |cst|::CheckState, access: u64) -> bool requires access <= |fir|::ACCESS_MUT terminates? {
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_UNIT;
     ir.has_borrow = 1;
@@ -60,13 +61,13 @@ machine borrowed_after_call(prog: @mutable |arena|::ProgramArena, ir: @mutable |
     ir.ok && |checker|::check_machine(prog, ir, state)
 }
 
-machine refused(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |checker|::CheckState,
+machine refused(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |cst|::CheckState,
     written_from: u64, guard: u64, subject: u64, tag: u64, read_before_write: bool) -> bool terminates? {
     !ordinary(prog, ir, state, written_from, guard, subject, tag, read_before_write)
-        && state.err_kind == |checker|::CHK_WRONG_TAG && state.err_pos == 12
+        && state.err_kind == |cst|::CHK_WRONG_TAG && state.err_pos == 12
 }
 
-machine ordinary(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |checker|::CheckState,
+machine ordinary(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |cst|::CheckState,
     written_from: u64, guard: u64, subject: u64, tag: u64, read_before_write: bool) -> bool terminates? {
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_UNIT;

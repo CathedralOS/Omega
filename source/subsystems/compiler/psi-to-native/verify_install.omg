@@ -13,7 +13,7 @@ M28 `installation-admission` backend verifier
 Fails closed with `CHK_INSTALL_ADMISSION` (202).
 */
 
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as chk;
 
 public const ASSUMP_BOOTSTRAP: u32          = 1;
 public const ASSUMP_X86_IRQ_DELIVERY: u32   = 2;

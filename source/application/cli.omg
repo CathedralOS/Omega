@@ -33,6 +33,7 @@ use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/mono.omg as mono;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_source_to_psi}/driver/driver.omg as driver;
 use {omega_interpreter}/psi_wire.omg as psi;
@@ -539,7 +540,7 @@ public machine cli_check_loaded_prog(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     |driver|::check_loaded_program(src, ts, prog, ir, cs)
 }
@@ -554,7 +555,7 @@ public machine cli_run_loaded_prog_psi(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |psi|::PsiModule,
     psi_buf: @mutable |psi|::PsiBuffer,
     exec_st: @mutable |psi|::PsiExecState
@@ -571,7 +572,7 @@ public machine cli_run_loaded_prog_psi(
         src: @[u8], efid: u64, ens: u64, enl: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         mt: @mutable |mono|::MonoTable,
-        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer,
         exec_st: @mutable |psi|::PsiExecState, budget: u64
     ) -> |psi|::PsiExecResult terminates? {
@@ -587,7 +588,7 @@ public machine cli_run_loaded_prog_psi(
         src: @[u8], efid: u64, ens: u64, enl: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         mt: @mutable |mono|::MonoTable,
-        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer,
         exec_st: @mutable |psi|::PsiExecState, budget: u64
     ) -> |psi|::PsiExecResult
@@ -624,7 +625,7 @@ machine optimize_body_with_mask(
     did: u64,
     ts: @mutable |lex|::TokenStream,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     disable_opt_mask: u64
 ) -> bool
 requires did < 512 terminates? {
@@ -647,7 +648,7 @@ public machine cli_emit_loaded_prog_psi_mask(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |psi|::PsiModule,
     psi_buf: @mutable |psi|::PsiBuffer
 ) -> bool terminates? {
@@ -663,7 +664,7 @@ public machine cli_emit_loaded_prog_psi_mask(
         src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         mt: @mutable |mono|::MonoTable,
-        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer
     ) -> bool terminates? {
         transition did <= prog.decl_count && did < 512 {
@@ -677,7 +678,7 @@ public machine cli_emit_loaded_prog_psi_mask(
         src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         mt: @mutable |mono|::MonoTable,
-        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer
     ) -> bool
     requires did < 512 terminates? {
@@ -697,7 +698,7 @@ public machine cli_emit_loaded_prog_psi_mask(
         src: @[u8], disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         mt: @mutable |mono|::MonoTable, did: u64,
-        ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |psi|::PsiModule
     ) -> bool
     requires did < 512 terminates? {
@@ -721,7 +722,7 @@ public machine cli_emit_loaded_prog_psi(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |psi|::PsiModule,
     psi_buf: @mutable |psi|::PsiBuffer
 ) -> bool terminates? {
@@ -736,7 +737,7 @@ public machine cli_inspect_loaded_machine_psi(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |psi|::PsiModule
 ) -> bool terminates? {
     |psi|::reset_psi_module(psi_mod);
@@ -750,7 +751,7 @@ public machine cli_inspect_loaded_machine_psi(
         src: @[u8], did: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         mt: @mutable |mono|::MonoTable,
-        ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |psi|::PsiModule
     ) -> bool
     requires did < 512 terminates? {
@@ -772,7 +773,7 @@ public machine cli_build_loaded_prog_emit_mask(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> u64 terminates? {
     |emit|::reset_output(out);
@@ -788,7 +789,7 @@ public machine cli_build_loaded_prog_emit_mask(
         src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         mt: @mutable |mono|::MonoTable,
-        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         out: @mutable |emit|::OutputBuffer
     ) -> u64 terminates? {
         transition did <= prog.decl_count && did < 512 {
@@ -802,7 +803,7 @@ public machine cli_build_loaded_prog_emit_mask(
         src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         mt: @mutable |mono|::MonoTable,
-        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         out: @mutable |emit|::OutputBuffer
     ) -> u64
     requires did < 512 terminates? {
@@ -818,7 +819,7 @@ public machine cli_build_loaded_prog_emit_mask(
             _ -> 0
         }
     }
-    machine emit_for_target(src: @[u8], target: u8, disable_opt_mask: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool
+    machine emit_for_target(src: @[u8], target: u8, disable_opt_mask: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool
     requires did < 512 terminates? {
         transition optimize_body_with_mask(src, prog, mt, did, ts, ir, cs, disable_opt_mask) {
             true -> |native|::emit_body(target, prog, ir, cs, out),
@@ -837,7 +838,7 @@ public machine cli_build_loaded_prog_emit_opt(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> u64 terminates? {
     let dmask: u64 = match disable_opt { true -> |popt|::OPT_ALL_MASK, _ -> 0 };
@@ -853,7 +854,7 @@ public machine cli_build_loaded_prog_emit(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> u64 terminates? {
     cli_build_loaded_prog_emit_opt(src, entry_fid, entry_name_s, entry_name_l, target, false, ts, prog, ir, cs, out)
@@ -864,7 +865,7 @@ public machine cli_check_source(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     |driver|::check_source(src, ts, prog, ir, cs)
 }
@@ -876,7 +877,7 @@ public machine cli_run_source_psi(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |psi|::PsiModule,
     psi_buf: @mutable |psi|::PsiBuffer,
     exec_st: @mutable |psi|::PsiExecState
@@ -890,7 +891,7 @@ public machine cli_run_source_psi(
     };
     prog.private_progress_checked = false;
     result
-    machine walk(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult terminates? {
+    machine walk(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, ts, prog, mt, did, main_id, ir, cs, psi_mod, psi_buf, exec_st, budget),
             _ -> match |chk|::verify_program_termination(prog, cs) {
@@ -899,7 +900,7 @@ public machine cli_run_source_psi(
             }
         }
     }
-    machine step(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult
+    machine step(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_m: bool = |driver|::selects_body(prog, did, false);
@@ -933,7 +934,7 @@ public machine cli_build_emit_code(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> u64 terminates? {
     |emit|::reset_output(out);
@@ -945,7 +946,7 @@ public machine cli_build_emit_code(
     };
     prog.private_progress_checked = false;
     result
-    machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+    machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, target, ts, prog, mt, did, main_id, ir, cs, out),
             _ -> match |chk|::verify_program_termination(prog, cs) {
@@ -953,7 +954,7 @@ public machine cli_build_emit_code(
             }
         }
     }
-    machine step(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64
+    machine step(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_m: bool = |driver|::selects_body(prog, did, false);
@@ -967,7 +968,7 @@ public machine cli_build_emit_code(
             _ -> 0
         }
     }
-    machine emit_for_target(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool
+    machine emit_for_target(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool
     requires did < 512 terminates? {
         let lowered: bool = |driver|::check_body(src, prog, mt, did, ts, ir, cs);
         transition lowered {
@@ -1587,7 +1588,7 @@ public machine cli_check_source_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     diag_out: @mutable |diag|::DiagBuffer
 ) -> bool terminates? {
     diag_out.len = 0;
@@ -1602,7 +1603,7 @@ public machine cli_check_source_diag(
         ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
-        cs: @|chk|::CheckState,
+        cs: @|cst|::CheckState,
         diag_out: @mutable |diag|::DiagBuffer
     ) -> bool terminates? {
         let code: u8 = match cs.err_kind != 0 {
@@ -1894,7 +1895,7 @@ public machine cli_eval_build_source(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |psi|::PsiModule,
     psi_buf: @mutable |psi|::PsiBuffer,
     exec_st: @mutable |psi|::PsiExecState,
@@ -1908,7 +1909,7 @@ public machine cli_eval_build_source(
     }
     machine walk(
         src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        did: u64, entry_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        did: u64, entry_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer,
         exec_st: @mutable |psi|::PsiExecState, host: @mutable |psi|::BuildPlanHost,
         budget: u64, ticket: u64
@@ -1920,7 +1921,7 @@ public machine cli_eval_build_source(
     }
     machine step(
         src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        did: u64, entry_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        did: u64, entry_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer,
         exec_st: @mutable |psi|::PsiExecState, host: @mutable |psi|::BuildPlanHost,
         budget: u64, ticket: u64

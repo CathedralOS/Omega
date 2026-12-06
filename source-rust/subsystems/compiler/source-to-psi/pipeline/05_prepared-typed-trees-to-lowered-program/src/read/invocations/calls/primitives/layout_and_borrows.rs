@@ -183,10 +183,9 @@ impl<'t> Program<'t> {
         source: SourceOrigin,
     ) -> Checked<Expression> {
         use language_core::data_layout_queries::DataLayoutQueryKind;
-        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
         let crate::source_state::expression::DataLayoutQueryRequest::Type { kind, operand } = query
         else {
-            return unserved("alignment of a live storage location");
+            return Err(identity(id, "alignment of a live storage location"));
         };
         if !operand.type_reference.is_valid()
             || !call.arguments.is_empty()
@@ -204,7 +203,10 @@ impl<'t> Program<'t> {
             ValueType::Record(subject, _, _) => subject,
             ValueType::Scalar(..) => self.storage_type(id, operand.type_reference, value)?,
             ValueType::Rigid(_) => {
-                return unserved("layout query with an unresolved storage carrier");
+                return Err(refuse_at(
+                    id,
+                    Unserved::Call("layout query with an unresolved storage carrier"),
+                ));
             }
         };
         let measurement = match kind {
@@ -213,12 +215,12 @@ impl<'t> Program<'t> {
         };
         let scalar_type = semantic_vocabulary::ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
-                .map_err(|_| refuse_at(id, Unserved::Call("u64 carrier")))?,
+                .map_err(|_| identity(id, "u64 carrier"))?,
         );
         let application = self
             .scalar_applications
             .layout(subject, measurement, scalar_type)
-            .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?;
+            .map_err(|reason| identity(id, reason))?;
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::ScalarApplication { application },
@@ -239,7 +241,6 @@ impl<'t> Program<'t> {
         expected: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
         if !call.arguments.is_empty()
             || !call.evidence_arguments.is_empty()
             || call.receiver.is_valid()
@@ -277,7 +278,10 @@ impl<'t> Program<'t> {
             .expression_table
             .constructed_value_type_reference(handle);
         if !result_reference.is_valid() {
-            return unserved("code_layout lost its canonical CodeLayout result type");
+            return Err(identity(
+                id,
+                "code_layout lost its canonical CodeLayout result type",
+            ));
         }
         let result = match self.value_type(id, result_reference)? {
             ValueType::Record(record, qualification, regions) => {
@@ -370,6 +374,7 @@ impl<'t> Program<'t> {
         let Some(factory) = typed.access_borrow_factory(call.target_symbol).copied() else {
             return Ok(None);
         };
+        let foreign = |reason| identity(id, reason);
         let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         self.visible_to(id, factory.factory)?;
         self.direct_selection(
@@ -403,17 +408,15 @@ impl<'t> Program<'t> {
         }
         let signature = typed
             .bodyless_callable_signature(call.authored_machine_application, call.target_symbol)
-            .map_err(unavailable)?
-            .ok_or_else(|| {
-                unavailable("sealed borrow has no prepared closed declaration contract")
-            })?;
+            .map_err(foreign)?
+            .ok_or_else(|| foreign("sealed borrow has no prepared closed declaration contract"))?;
         if !self.owns_call_arguments(
             id,
             call.authored_machine_application,
             factory.factory,
             &call.machine_arguments,
         ) {
-            return Err(unavailable(
+            return Err(foreign(
                 "sealed borrow application belongs to another source call owner",
             ));
         }
@@ -441,11 +444,11 @@ impl<'t> Program<'t> {
         let bound_type =
             |parameter| self.bound_type_argument(call.authored_machine_application, parameter);
         let source_type = bound_type(factory.source_parameter)
-            .ok_or_else(|| unavailable("sealed borrow lost its exact source type argument"))?;
+            .ok_or_else(|| foreign("sealed borrow lost its exact source type argument"))?;
         let view_type = bound_type(factory.view_parameter)
-            .ok_or_else(|| unavailable("sealed borrow lost its complete view type argument"))?;
+            .ok_or_else(|| foreign("sealed borrow lost its complete view type argument"))?;
         let Some([parameter]) = typed.state_signature_parameters(signature).as_array() else {
-            return Err(unavailable(
+            return Err(foreign(
                 "sealed borrow closed declaration needs one source parameter",
             ));
         };
@@ -457,7 +460,7 @@ impl<'t> Program<'t> {
             .type_reference_table
             .type_reference(parameter.type_reference)
         else {
-            return Err(unavailable(
+            return Err(foreign(
                 "sealed borrow source parameter is not its declared reference",
             ));
         };
@@ -469,7 +472,7 @@ impl<'t> Program<'t> {
             .type_reference_table
             .type_reference(signature.return_type)
         else {
-            return Err(unavailable(
+            return Err(foreign(
                 "sealed borrow result is not its declared reference",
             ));
         };
@@ -485,7 +488,7 @@ impl<'t> Program<'t> {
             || parameter.relevance.is_erased()
             || parameter.is_mutable != (factory.access == ReferenceAccess::Mutable)
         {
-            return Err(unavailable(
+            return Err(foreign(
                 "sealed borrow closed signature differs from its source and view binders",
             ));
         }
@@ -504,16 +507,14 @@ impl<'t> Program<'t> {
         } = factory.backing
         {
             let placement = bound_type(placement_parameter)
-                .ok_or_else(|| unavailable("resident borrow lost its exact placement argument"))?;
+                .ok_or_else(|| foreign("resident borrow lost its exact placement argument"))?;
             let (expected, false, Some(loan)) = self.formal(id, parameter)? else {
-                return Err(unavailable(
+                return Err(foreign(
                     "resident backing is not a borrowed source parameter",
                 ));
             };
             let ValueType::Record(record, qualification, _) = expected else {
-                return Err(unavailable(
-                    "resident backing has no retained extent carrier",
-                ));
+                return Err(foreign("resident backing has no retained extent carrier"));
             };
             let domains = qualification.domains;
             let instance = domains
@@ -522,9 +523,7 @@ impl<'t> Program<'t> {
             let Some([declared_placement, declared_schema]) = instance
                 .and_then(|domain| typed.domain_arguments_for_instance(resident, domain.identity))
             else {
-                return Err(unavailable(
-                    "resident borrow lost its closed domain arguments",
-                ));
+                return Err(foreign("resident borrow lost its closed domain arguments"));
             };
             let granted_instance = domains.members().find(|domain| {
                 domain.declaration == granted
@@ -543,7 +542,7 @@ impl<'t> Program<'t> {
                 || !same_index(&self.source_scope, *declared_placement, placement)
                 || !same_index(&self.source_scope, *declared_schema, source_type)
             {
-                return Err(unavailable(
+                return Err(foreign(
                     "closed resident backing differs from its declared extent, placement or source schema",
                 ));
             }
@@ -596,7 +595,7 @@ impl<'t> Program<'t> {
             };
             let source_value = self.local_type(id, source_type)?;
             let ValueType::Record(source_record, _, _) = source_value else {
-                return Err(unavailable("resident source schema is not a record"));
+                return Err(foreign("resident source schema is not a record"));
             };
             if access_view.schema != source_record {
                 return Err(crate::reject(
@@ -609,7 +608,7 @@ impl<'t> Program<'t> {
             let granted_domain = granted_instance.expect("checked above");
             let resident_domain = instance.expect("checked above");
             let ExpressionKind::Borrow { place, .. } = actual.kind else {
-                return Err(unavailable("resident loan is not a direct place borrow"));
+                return Err(foreign("resident loan is not a direct place borrow"));
             };
             let result = self.local_type(id, signature.return_type)?;
             let regions = self.formed_loan_regions(id, slots, &place)?;
@@ -640,7 +639,7 @@ impl<'t> Program<'t> {
             ));
         }
         if !same_index(&self.source_scope, *declared_source, source_type) {
-            return Err(unavailable(
+            return Err(foreign(
                 "sealed borrow closed source differs from its source binder",
             ));
         }
@@ -654,13 +653,13 @@ impl<'t> Program<'t> {
             && source_qual == Qualification::NONE
         {
             let (expected, false, Some(loan)) = self.formal(id, parameter)? else {
-                return Err(unavailable(
+                return Err(foreign(
                     "placed RAM borrow is not a borrowed source parameter",
                 ));
             };
             let (actual, _) = self.lent(id, slots, *argument, &loan, expected)?;
             let ExpressionKind::Borrow { place, .. } = actual.kind else {
-                return Err(unavailable("placed RAM loan is not a direct place borrow"));
+                return Err(foreign("placed RAM loan is not a direct place borrow"));
             };
             let result = self.local_type(id, signature.return_type)?;
             let regions = self.formed_loan_regions(id, slots, &place)?;

@@ -384,12 +384,14 @@ fn a_record_domain_catalog_keeps_the_declared_predicate_and_its_presence() {
         content_projection: None,
         complete_predicate_theory: false,
     });
+    let refusal = unprepared.prepare_domain_predicates(machine()).unwrap_err();
     assert_eq!(
-        unprepared
-            .prepare_domain_predicates(machine())
-            .unwrap_err()
-            .detail,
-        "type domain application without its prepared theory"
+        refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(
+        refusal.detail,
+        "domain application is missing its prepared theory"
     );
 }
 
@@ -509,13 +511,25 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
             evidence_arguments: Box::new([]),
         })
     };
+    let refused_foreign = |node: ExpressionNode| {
+        let mut copy = typed.clone();
+        let handle = copy.expression_table.insert(node);
+        let mut program = Program::new(&copy, false);
+        let id = program.next_identity().unwrap();
+        let refusal = program.expression(id, &[], handle, None).unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
+        refusal.detail
+    };
     assert_eq!(
-        refused(&typed, None, call(SymbolHandle::invalid())),
+        refused_foreign(call(SymbolHandle::invalid())),
         "call without a bound target"
     );
     // A handle of no symbol in this table is as unbound as an absent one.
     assert_eq!(
-        refused(&typed, None, call(SymbolHandle::from_parts(9_999, 1))),
+        refused_foreign(call(SymbolHandle::from_parts(9_999, 1))),
         "call without a bound target"
     );
     // The twin passes target validation and reaches authored-source
@@ -538,6 +552,10 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
         let refusal = Program::new(&statements, false)
             .call_statement_at(machine(), &[], handle)
             .unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
         assert_eq!(refusal.detail, "call without a bound target");
     }
     // Runtime calls intentionally have no declaration target. They still
@@ -598,11 +616,11 @@ fn both_runtime_call_forms_refuse_a_static_target_before_reading_the_callee() {
         let refusal = read.unwrap_err();
         assert_eq!(
             refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
+            terminal_check_tables::RefusalReason::ForeignIdentity
         );
         assert_eq!(
             refusal.detail,
-            "call runtime call with static dispatch or evidence"
+            "runtime call with static dispatch or evidence"
         );
     }
 }
@@ -5012,5 +5030,283 @@ fn spec_ruled_quotient_refusals_reject_as_violations() {
             )
             .unwrap_err(),
         "quotient congruence theorem has unexpected extra parameters",
+    );
+}
+
+#[test]
+fn spec_ruled_family_and_float_meaning_refusals_reject_as_violations() {
+    use crate::read::contracts::{ClauseScope, ResultTerm};
+    use crate::source_state::data::{
+        DataDefinition, DataField, DataMember, TypeParameter, TypeParameterKind,
+    };
+    use crate::source_state::expression::{TableCallExpression, TableNamePath};
+    use crate::source_state::machine::{Machine, MachineBodyStatus};
+    use crate::source_state::signature::StateParameter;
+    use crate::source_state::state::State;
+    use crate::source_state::statement::{StatementNode, TableLocalData};
+    use language_core::BindingRelevance;
+    use terminal_check_tables::RefusalReason;
+
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let src_id = sources
+        .add_checked_instance(
+            "families_and_floats.omg".into(),
+            "caller thm_empty thm_plain IndexedFamily PlainData bad_wrapper",
+            "families_and_floats".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let span =
+        |start, end| source_text::SourceSpan::new(src_id, source_text::Span::new(start, end));
+
+    let mut builder = SymbolTableBuilder::with_sources(Some(std::sync::Arc::new(sources)));
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let children = builder.insert_children(
+        root,
+        builtin_type_symbols().into_iter().chain([
+            (SymbolKind::Machine, SymbolNameRef::Source(span(0, 6))),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(7, 16))),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(17, 26))),
+            (SymbolKind::Data, SymbolNameRef::Source(span(27, 40))),
+            (SymbolKind::Data, SymbolNameRef::Source(span(41, 50))),
+            (SymbolKind::Machine, SymbolNameRef::Source(span(51, 62))),
+            (SymbolKind::Parameter, SymbolNameRef::Static("n")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("ev")),
+            (SymbolKind::Local, SymbolNameRef::Static("local_ev")),
+        ]),
+    );
+    let declared = u32::try_from(symbols::BUILTIN_TYPE_COUNT).unwrap();
+    let caller = children.handle_at(declared);
+    let thm_empty = children.handle_at(declared + 1);
+    let thm_plain = children.handle_at(declared + 2);
+    let indexed_family = children.handle_at(declared + 3);
+    let plain_data = children.handle_at(declared + 4);
+    let bad_wrapper = children.handle_at(declared + 5);
+    let n_param = children.handle_at(declared + 6);
+    let ev_param = children.handle_at(declared + 7);
+    let local_ev = children.handle_at(declared + 8);
+
+    let caller_state = builder
+        .insert_children(caller, [(SymbolKind::State, SymbolNameRef::Static("run"))])
+        .handle_at(0);
+    let bad_wrapper_state = builder
+        .insert_children(
+            bad_wrapper,
+            [(SymbolKind::State, SymbolNameRef::Static("run"))],
+        )
+        .handle_at(0);
+
+    let symbols = builder.finish();
+    let builtin =
+        |atom: symbols::BuiltinTypeAtom| children.handle_at(u32::try_from(atom.ordinal()).unwrap());
+    let u64_sym = builtin(symbols::BuiltinTypeAtom::U64);
+
+    let mut typed = TypedTrees {
+        symbols,
+        ..Default::default()
+    };
+    let named = |typed: &mut TypedTrees, symbol, name: &str| {
+        typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol,
+            name: name.into(),
+        })
+    };
+    let u64_ref = named(&mut typed, u64_sym, "u64");
+    let plain_ref = named(&mut typed, plain_data, "PlainData");
+    let lit_u64 = typed
+        .expression_table
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let const_one_ref = typed
+        .type_reference_table
+        .insert(TypeReferenceNode::ConstExpression(lit_u64));
+    let indexed_args = typed
+        .type_reference_table
+        .insert_type_reference_handles([const_one_ref]);
+    let indexed_ref = typed
+        .type_reference_table
+        .insert(TypeReferenceNode::Generic {
+            base_symbol: indexed_family,
+            base_name: "IndexedFamily".into(),
+            lifetime_arguments: Vec::new(),
+            arguments: indexed_args,
+        });
+
+    let family_tparams = typed.data_type_parameters.insert_many([TypeParameter {
+        name: "N".into(),
+        symbol: n_param,
+        kind: TypeParameterKind::Value {
+            type_reference: u64_ref,
+        },
+        bounds: Default::default(),
+    }]);
+    let family_members = typed
+        .data_members
+        .insert_many([DataMember::Field(DataField {
+            name: "child".into(),
+            type_reference: indexed_ref,
+            ..Default::default()
+        })]);
+    typed.push_data_definition(DataDefinition {
+        symbol: indexed_family,
+        name: "IndexedFamily".into(),
+        type_parameters: family_tparams,
+        members: family_members,
+        ..Default::default()
+    });
+    typed.push_data_definition(DataDefinition {
+        symbol: plain_data,
+        name: "PlainData".into(),
+        ..Default::default()
+    });
+
+    let bad_wrapper_stmts = typed
+        .statement_table
+        .insert_statements([StatementNode::Expression(lit_u64)]);
+    let bad_wrapper_states = typed.machine_states.insert_many([State {
+        symbol: bad_wrapper_state,
+        return_type: u64_ref,
+        statement_nodes: bad_wrapper_stmts,
+        ..Default::default()
+    }]);
+    typed.push_machine(Machine {
+        symbol: bad_wrapper,
+        states: bad_wrapper_states,
+        body_is_present: true,
+        body_status: MachineBodyStatus::Complete,
+        ..Default::default()
+    });
+
+    let empty_state = State::default();
+    let plain_params = typed.state_parameters.insert_many([StateParameter {
+        symbol: ev_param,
+        name: "ev".into(),
+        type_reference: plain_ref,
+        ..Default::default()
+    }]);
+    let plain_state = State {
+        parameters: plain_params,
+        ..Default::default()
+    };
+    let thm_empty_machine = Machine {
+        symbol: thm_empty,
+        ..Default::default()
+    };
+    let thm_plain_machine = Machine {
+        symbol: thm_plain,
+        ..Default::default()
+    };
+
+    let result_expr = typed
+        .expression_table
+        .insert(ExpressionNode::Name(TableNamePath {
+            reserved_result_of: caller_state,
+            ..Default::default()
+        }));
+    let bad_wrapper_call =
+        typed
+            .expression_table
+            .insert(ExpressionNode::Call(TableCallExpression {
+                target_symbol: bad_wrapper,
+                ..Default::default()
+            }));
+
+    let mut program = Program::new(&typed, false);
+    let id = program.reserve_row(caller).unwrap();
+
+    let expect_violation = |refusal: crate::Refusal, expected: &str| {
+        assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+        assert!(
+            refusal.detail.contains(expected),
+            "expected `{expected}` in `{}`",
+            refusal.detail
+        );
+    };
+
+    // 1. `family_theorem`: missing evidence formal and non-indexed evidence formal reject as `Violation`.
+    expect_violation(
+        program
+            .family_theorem(id, &thm_empty_machine, &empty_state)
+            .unwrap_err(),
+        "theorem over indexed data without its evidence",
+    );
+    expect_violation(
+        program
+            .family_theorem(id, &thm_plain_machine, &plain_state)
+            .unwrap_err(),
+        "theorem over data that is not indexed",
+    );
+
+    // 2. `evidence_statement`: positive plain statement succeeds; non-erased indexed local rejects as `Violation`.
+    let plain_local = StatementNode::LocalData(TableLocalData {
+        symbol: local_ev,
+        type_reference: plain_ref,
+        relevance: BindingRelevance::Relevant,
+        ..Default::default()
+    });
+    assert!(
+        !program
+            .check_evidence_statement(id, caller, &plain_local)
+            .unwrap()
+    );
+    let non_erased_indexed_local = StatementNode::LocalData(TableLocalData {
+        symbol: local_ev,
+        type_reference: indexed_ref,
+        relevance: BindingRelevance::Relevant,
+        ..Default::default()
+    });
+    expect_violation(
+        program
+            .check_evidence_statement(id, caller, &non_erased_indexed_local)
+            .unwrap_err(),
+        "indexed data in a local that is not erased",
+    );
+
+    // 3. `float_meaning_identity`: `result` outside return clause and non-FloatMeaning wrapper reject as `Violation`.
+    let scope = ClauseScope {
+        slots: &[],
+        values: &[],
+        bound: &[],
+        owner: caller_state,
+        result: ResultTerm::Absent("result in test"),
+        formal_fields: false,
+        logical: None,
+        subject: None,
+    };
+    expect_violation(
+        program
+            .float_meaning_identity(id, &scope, result_expr, result_expr)
+            .unwrap_err(),
+        "float meaning result outside its return clause",
+    );
+    expect_violation(
+        program
+            .float_meaning_identity(id, &scope, bad_wrapper_call, bad_wrapper_call)
+            .unwrap_err(),
+        "float meaning call returns a different declared type",
+    );
+
+    // 4. `evidence_field_indices` and `family_record`: valid indexed field succeeds; unapplied
+    //    reference and non-case family member reject as `Violation`.
+    let family_data = typed
+        .unique_data_definition_by_symbol(indexed_family)
+        .unwrap();
+    let family_params = typed.data_type_parameters(family_data);
+    assert!(
+        program
+            .evidence_field_indices(id, family_params, indexed_ref)
+            .is_ok()
+    );
+    expect_violation(
+        program
+            .evidence_field_indices(id, family_params, plain_ref)
+            .unwrap_err(),
+        "indexed data named without its indices",
+    );
+    expect_violation(
+        program.family_record(id, family_data).unwrap_err(),
+        "indexed data with a field outside a case",
     );
 }

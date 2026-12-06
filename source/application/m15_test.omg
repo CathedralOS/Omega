@@ -37,6 +37,7 @@ use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/mono.omg as mono;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/emit.omg as emit;
@@ -51,7 +52,7 @@ machine compile_and_check(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     did: u64
 ) -> bool terminates? {
     |mono|::reset_mono(mono);
@@ -67,7 +68,7 @@ machine run_single_psi(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> |psi|::PsiExecResult terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -147,7 +148,7 @@ machine test_g1_float_lex_parse(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     let s1: [u8; 7] = "3.14f32";
     let p1: |lex|::ParsedFloat = |lex|::parse_float_span(@s1[..], 0, 7, false);
@@ -193,7 +194,7 @@ machine test_g2_scalar_arith_fma(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: (1.5 + 2.5) * 3.0 / 2.0 = 6.0 (0x4018_0000_0000_0000)
     let src_ar: [u8; 83] = "machine main() -> u64 { let r: f64 = (1.5 + 2.5) * 3.0 / 2.0; |float|::to_bits(r) }";
@@ -233,7 +234,7 @@ machine test_g3_ieee_cmp_soundness(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: `-0.0 == +0.0` is true (1)
     let src_z: [u8; 38] = "machine main() -> bool { -0.0 == 0.0 }";
@@ -263,7 +264,7 @@ machine test_g4_domains_policies(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive A: `Finite` admission via constant & `is_finite(x)` branch
     let src_fin: [u8; 122] = "machine ok_fin(x: f64) -> f64 in Finite { transition |float|::is_finite(x) { true -> x as +Finite, _ -> 1.0 as +Finite } }";
@@ -286,17 +287,17 @@ machine test_g4_domains_policies(
     // Negative twin C: `NaN as +Finite` refused with CHK_FLOAT_NOT_FINITE
     let bad_nan: [u8; 64] = "machine bad() -> f64 in Finite { |float|::nan_f64() as +Finite }";
     let neg_nan: bool = !compile_and_check(@bad_nan[..], ts, prog, mono, ir, cs, 1)
-        && cs.err_kind == |chk|::CHK_FLOAT_NOT_FINITE;
+        && cs.err_kind == |cst|::CHK_FLOAT_NOT_FINITE;
 
     // Negative twin D: `Finite` division by `0.0` refused with CHK_FLOAT_DIV_ZERO
     let bad_div: [u8; 71] = "machine bad(x: f64 in Finite) -> f64 in Finite { x / (0.0 as +Finite) }";
     let neg_div: bool = !compile_and_check(@bad_div[..], ts, prog, mono, ir, cs, 1)
-        && cs.err_kind == |chk|::CHK_FLOAT_DIV_ZERO;
+        && cs.err_kind == |cst|::CHK_FLOAT_DIV_ZERO;
 
     // Negative twin E: `Trapping` without `crashes Trap` refused with CHK_EFFECT_CRASHES
     let bad_trp: [u8; 80] = "machine bad(a: f64 in Trapping, b: f64 in Trapping) -> f64 in Trapping { a + b }";
     let neg_trp: bool = !compile_and_check(@bad_trp[..], ts, prog, mono, ir, cs, 1)
-        && cs.err_kind == |chk|::CHK_EFFECT_CRASHES;
+        && cs.err_kind == |cst|::CHK_EFFECT_CRASHES;
 
     fin_ok && trp_ok && neg_w && neg_suf && neg_nan && neg_div && neg_trp
 }
@@ -308,7 +309,7 @@ machine test_g5_conversions(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive A: in-range finite constant `42.75 as u8` == 42
     let src_ok: [u8; 36] = "machine main() -> u8 { 42.75 as u8 }";
@@ -328,12 +329,12 @@ machine test_g5_conversions(
     // Negative twin A: unqualified out-of-range `300.0 as u8` refused with CHK_FLOAT_INT_RANGE
     let bad_rng: [u8; 36] = "machine main() -> u8 { 300.0 as u8 }";
     let neg_rng: bool = !compile_and_check(@bad_rng[..], ts, prog, mono, ir, cs, 1)
-        && cs.err_kind == |chk|::CHK_FLOAT_INT_RANGE;
+        && cs.err_kind == |cst|::CHK_FLOAT_INT_RANGE;
 
     // Negative twin B: unqualified non-finite `nan as i32` refused with CHK_FLOAT_NOT_FINITE
     let bad_nf: [u8; 51] = "machine main() -> i32 { |float|::nan_f64() as i32 }";
     let neg_nf: bool = !compile_and_check(@bad_nf[..], ts, prog, mono, ir, cs, 1)
-        && cs.err_kind == |chk|::CHK_FLOAT_NOT_FINITE;
+        && cs.err_kind == |cst|::CHK_FLOAT_NOT_FINITE;
 
     pos_a && pos_b && pos_c && neg_rng && neg_nf
 }
@@ -345,7 +346,7 @@ machine test_g6_simd_int_ops(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: splat + add_wrap + min + shr_arith + extract on `Simd<i16, 8>` -> (20 + 12) >> 2 == 8
     let src_ok: [u8; 197] = "machine main() -> i16 { let a: Simd<i16, 8> = Simd::splat(20i16); let b: i16x8 = Simd::splat(12i16); let c: i16x8 = Simd::add_wrap(a, b); let d: i16x8 = Simd::shr_arith(c, 2); Simd::extract(d, 0) }";
@@ -360,12 +361,12 @@ machine test_g6_simd_int_ops(
     // Negative twin B: shift count >= elem_bits (`shr_arith(v, 16)` on i16x8) refused with CHK_SIMD_LANE_OOB
     let bad_sh: [u8; 83] = "machine bad() -> i16x8 { let a: i16x8 = Simd::splat(8i16); Simd::shr_arith(a, 16) }";
     let neg_sh: bool = !compile_and_check(@bad_sh[..], ts, prog, mono, ir, cs, 1)
-        && cs.err_kind == |chk|::CHK_SIMD_LANE_OOB;
+        && cs.err_kind == |cst|::CHK_SIMD_LANE_OOB;
 
     // Negative twin C: mismatched shapes (`add_wrap(i16x8, i32x4)`) refused with CHK_SIMD_SHAPE_MISMATCH
     let bad_mm: [u8; 115] = "machine bad() -> i16x8 { let a: i16x8 = Simd::splat(1i16); let b: i32x4 = Simd::splat(1i32); Simd::add_wrap(a, b) }";
     let neg_mm: bool = !compile_and_check(@bad_mm[..], ts, prog, mono, ir, cs, 1)
-        && cs.err_kind == |chk|::CHK_SIMD_SHAPE_MISMATCH;
+        && cs.err_kind == |cst|::CHK_SIMD_SHAPE_MISMATCH;
 
     pos_ok && neg_ov && neg_sh && neg_mm
 }
@@ -377,7 +378,7 @@ machine test_g7_simd_shuffle_float(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: packed f32x4 splat + insert + shuffle + packed add + extract -> 1.5f32 + 2.5f32 = 4.0f32 (0x40800000)
     let src_ok: [u8; 221] = "machine main() -> u32 { let a: f32x4 = Simd::splat(1.5f32); let b: f32x4 = Simd::splat(2.5f32); let s: f32x4 = Simd::shuffle(a, b, 0, 4, 1, 5); let c: f32x4 = a + b; let x: f32 = Simd::extract(c, 2); |float|::to_bits(x) }";
@@ -387,12 +388,12 @@ machine test_g7_simd_shuffle_float(
     // Negative twin A: OOB lane extract (`extract(a, 4)` on f32x4) refused with CHK_SIMD_LANE_OOB
     let bad_ext: [u8; 80] = "machine bad() -> f32 { let a: f32x4 = Simd::splat(1.0f32); Simd::extract(a, 4) }";
     let neg_ext: bool = !compile_and_check(@bad_ext[..], ts, prog, mono, ir, cs, 1)
-        && cs.err_kind == |chk|::CHK_SIMD_LANE_OOB;
+        && cs.err_kind == |cst|::CHK_SIMD_LANE_OOB;
 
     // Negative twin B: OOB shuffle index (`8 >= 2*4` on f32x4) refused with CHK_SIMD_LANE_OOB
     let bad_shf: [u8; 94] = "machine bad() -> f32x4 { let a: f32x4 = Simd::splat(1.0f32); Simd::shuffle(a, a, 0, 1, 2, 8) }";
     let neg_shf: bool = !compile_and_check(@bad_shf[..], ts, prog, mono, ir, cs, 1)
-        && cs.err_kind == |chk|::CHK_SIMD_LANE_OOB;
+        && cs.err_kind == |cst|::CHK_SIMD_LANE_OOB;
 
     pos_ok && neg_ext && neg_shf
 }
@@ -404,7 +405,7 @@ machine test_g8_simd_mem_align(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive A: unaligned 16-byte load/store on `[u8; 16]` succeeds
     let src_un: [u8; 109] = "machine ok_un() -> u8 { mutable buf: [u8; 16]; let v: u8x16 = Simd::load(buf, 0); Simd::store(buf, 0, v); 0 }";
@@ -417,17 +418,17 @@ machine test_g8_simd_mem_align(
     // Negative twin A: `load_aligned` on 1-byte aligned `[u8; 16]` refused with CHK_SIMD_ALIGN
     let bad_al: [u8; 87] = "machine bad() -> u8 { let buf: [u8; 16]; let v: u8x16 = Simd::load_aligned(buf, 0); 0 }";
     let neg_al: bool = !compile_and_check(@bad_al[..], ts, prog, mono, ir, cs, 1)
-        && cs.err_kind == |chk|::CHK_SIMD_ALIGN;
+        && cs.err_kind == |cst|::CHK_SIMD_ALIGN;
 
     // Negative twin B: OOB extent (`offset 4 + 16 > 16`) refused with CHK_SIMD_ACCESS_BOUNDS
     let bad_oob: [u8; 79] = "machine bad() -> u8 { let buf: [u8; 16]; let v: u8x16 = Simd::load(buf, 4); 0 }";
     let neg_oob: bool = !compile_and_check(@bad_oob[..], ts, prog, mono, ir, cs, 1)
-        && cs.err_kind == |chk|::CHK_SIMD_ACCESS_BOUNDS;
+        && cs.err_kind == |cst|::CHK_SIMD_ACCESS_BOUNDS;
 
     // Negative twin C: store to immutable buffer refused with CHK_IMMUTABLE_WRITE
     let bad_imm: [u8; 101] = "machine bad() -> u8 { let buf: [u8; 16]; let v: u8x16 = Simd::splat(1u8); Simd::store(buf, 0, v); 0 }";
     let neg_imm: bool = !compile_and_check(@bad_imm[..], ts, prog, mono, ir, cs, 1)
-        && cs.err_kind == |chk|::CHK_IMMUTABLE_WRITE;
+        && cs.err_kind == |cst|::CHK_IMMUTABLE_WRITE;
 
     pos_un && pos_al && neg_al && neg_oob && neg_imm
 }
@@ -439,7 +440,7 @@ machine test_g9_x64_sse2_emit(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     mutable img: |pe64|::Pe64Image;
@@ -511,7 +512,7 @@ machine test_g10_arm64_neon_emit(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     let src_a64: [u8; 161] = "machine main() -> u32 { let a: f32x4 = Simd::splat(1.5f32); let b: f32x4 = a + a; let c: f64 = 1.0 + 2.0; let x: f32 = Simd::extract(b, 0); |float|::to_bits(x) }";
@@ -555,7 +556,7 @@ public machine run_all(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     test_g1_float_lex_parse(ts, prog, mono, ir, cs)

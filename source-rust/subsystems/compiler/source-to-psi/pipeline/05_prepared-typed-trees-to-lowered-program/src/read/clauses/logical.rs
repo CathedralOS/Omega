@@ -571,12 +571,7 @@ impl<'a> LogicalScope<'a> {
         };
         let position = self.inputs.lookup[found];
         let leaf = &self.inputs.leaves[position];
-        let value = ValueId::new(position as u64 + 1).ok_or_else(|| {
-            refuse_at(
-                self.machine,
-                Unserved::Contract("logical value identity overflow"),
-            )
-        })?;
+        let value = ValueId::new(position as u64 + 1).expect("allocated logical leaf count");
         Ok(Some((value, leaf.scalar)))
     }
 
@@ -594,7 +589,7 @@ impl<'a> LogicalScope<'a> {
         fact: &ProofMembershipFact,
     ) -> Checked<(Proposition, crate::ClauseText)> {
         self.inputs
-            .membership_clause(program, self.machine, scope, fact, self.atoms)
+            .membership_clause(program, self.machine, *self, scope, fact, self.atoms)
     }
 
     fn subject_root(&self, root: SymbolHandle) -> SymbolPath {
@@ -631,12 +626,7 @@ impl<'a> LogicalScope<'a> {
             }
         }
         let leaf = &self.inputs.leaves[position];
-        let value = ValueId::new(position as u64 + 1).ok_or_else(|| {
-            refuse_at(
-                self.machine,
-                Unserved::Contract("logical value identity overflow"),
-            )
-        })?;
+        let value = ValueId::new(position as u64 + 1).expect("allocated logical leaf count");
         Ok(Some((value, leaf.scalar)))
     }
 
@@ -724,17 +714,13 @@ impl<'a> LogicalScope<'a> {
             let position = atoms
                 .binary_search_by(|key| key.cmp(&membership.key))
                 .map_err(|_| {
-                    refuse_at(
+                    identity(
                         machine,
-                        Unserved::Contract("logical membership correspondence"),
+                        "logical membership lost its nominal correspondence",
                     )
                 })?;
-            let atom = PropositionId::new(position as u64 + 1).ok_or_else(|| {
-                refuse_at(
-                    machine,
-                    Unserved::Contract("logical membership identity overflow"),
-                )
-            })?;
+            let atom = PropositionId::new(position as u64 + 1)
+                .expect("bounded by allocated membership rows");
             requires.push((
                 Proposition::Atom(atom),
                 crate::ClauseText::from(vec![crate::Piece::Text(format!(
@@ -872,9 +858,9 @@ pub(in crate::read) fn scalar_type(
         .type_reference_table
         .contains_type_reference(reference)
     {
-        return Err(refuse_at(
+        return Err(identity(
             machine,
-            Unserved::Type("logical input without an exact type"),
+            "logical input has an invalid type reference handle",
         ));
     }
     let TypeReferenceNode::Named { symbol, .. } =
@@ -911,9 +897,9 @@ impl Inputs {
         member_arena: &mut Arena<SymbolHandle>,
     ) -> Checked<Self> {
         if parameters.len() != origins.len() {
-            return Err(refuse_at(
+            return Err(identity(
                 machine,
-                Unserved::Contract("logical input projection arity"),
+                "logical input projection arity does not match parameter count",
             ));
         }
         let mut result = Self::default();
@@ -976,10 +962,7 @@ impl Inputs {
             )
             .is_eq()
         }) {
-            return Err(refuse_at(
-                machine,
-                Unserved::Contract("duplicate logical input occurrence"),
-            ));
+            return Err(identity(machine, "duplicate logical input occurrence"));
         }
         Ok(result)
     }
@@ -1001,9 +984,9 @@ impl Inputs {
             .type_reference_table
             .contains_type_reference(reference)
         {
-            return Err(refuse_at(
+            return Err(identity(
                 machine,
-                Unserved::Type("logical input without an exact type"),
+                "logical input has an invalid type reference handle",
             ));
         }
         if let TypeReferenceNode::Named { symbol, .. } =
@@ -1033,17 +1016,27 @@ impl Inputs {
                 )?;
                 let declared = typed.type_reference_table.constraints(*constraints);
                 if declared.len() != constraints.len() {
-                    return Err(refuse_at(
+                    return Err(identity(
                         machine,
-                        Unserved::Type("logical constraint span"),
+                        "logical constraint span is out of bounds",
                     ));
                 }
                 for constraint in declared {
-                    let TypeConstraintNode::Domain(domain) = constraint else {
-                        return Err(refuse_at(
-                            machine,
-                            Unserved::Type("logical constraint theory"),
-                        ));
+                    let domain = match constraint {
+                        TypeConstraintNode::Domain(domain) => domain,
+                        TypeConstraintNode::Named(_) => {
+                            return Err(crate::reject(
+                                machine,
+                                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                                "this type constraint names no visible domain declaration",
+                            ));
+                        }
+                        TypeConstraintNode::ArithmeticDomain(_) => {
+                            return Err(refuse_at(
+                                machine,
+                                Unserved::Type("logical constraint theory"),
+                            ));
+                        }
                     };
                     if domain.subject
                         != crate::source_state::types::DomainConstraintSubject::Declared
@@ -1055,14 +1048,29 @@ impl Inputs {
                             ),
                         ));
                     }
-                    let definition = typed
+                    let definition = match typed
                         .domain_definition_for_instance(domain.symbol, domain.semantic_id)
-                        .ok_or_else(|| {
-                            refuse_at(
+                    {
+                        Some(definition) => definition,
+                        None => {
+                            if let Some(application) =
+                                typed.domain_application(domain.symbol, domain.semantic_id)
+                                && let Some(Err(reason)) = &application.theory
+                            {
+                                let mut refusal = refuse_at(
+                                    machine,
+                                    Unserved::Contract("logical domain without its declaration"),
+                                );
+                                refusal.detail =
+                                    format!("domain application preparation: {reason}");
+                                return Err(refusal);
+                            }
+                            return Err(identity(
                                 machine,
-                                Unserved::Contract("logical domain without its declaration"),
-                            )
-                        })?;
+                                "logical domain is missing its prepared declaration",
+                            ));
+                        }
+                    };
                     if definition.alias.is_some()
                         || !definition.type_parameters.is_empty()
                         || !definition.index_arguments.is_empty()
@@ -1206,9 +1214,9 @@ impl Inputs {
                 }
                 let members = typed.data_members(declaration);
                 if members.len() != declaration.members.len() {
-                    return Err(refuse_at(
+                    return Err(identity(
                         machine,
-                        Unserved::Type("logical data member span"),
+                        "logical data member span is out of bounds",
                     ));
                 }
                 expanding.push(*symbol);
@@ -1282,14 +1290,12 @@ impl Inputs {
         &self,
         program: &mut Program<'_>,
         machine: MachineId,
+        logical: LogicalScope<'_>,
         scope: &ClauseScope<'_>,
         fact: &ProofMembershipFact,
         atoms: &[NominalKey],
     ) -> Checked<(Proposition, crate::ClauseText)> {
         let unserved = |what| refuse_at(machine, Unserved::Contract(what));
-        let logical = scope
-            .logical
-            .ok_or_else(|| unserved("membership without logical inputs"))?;
         let mut suffix = Vec::new();
         let root = source_fields(program.typed, fact.value, &mut suffix)
             .ok_or_else(|| unserved("logical membership without an exact input path"))?;
@@ -1308,7 +1314,12 @@ impl Inputs {
                 .domain_definition(fact.domain_symbol)
                 .filter(|definition| program.typed.domain_type_parameters(definition).is_empty())
                 .map(|definition| definition.semantic_id)
-                .ok_or_else(|| unserved("logical membership lost its applied domain identity"))?
+                .ok_or_else(|| {
+                    identity(
+                        machine,
+                        "logical membership lost its applied domain identity",
+                    )
+                })?
         };
         let position = self
             .membership_lookup
@@ -1411,9 +1422,9 @@ pub(crate) fn projected_arrival(
     let callee = MachineId::new(2).expect("nonzero identity");
     let required_parameters = typed.state_signature_parameters(required);
     if required_parameters.len() != required.parameters.len() {
-        return Err(refuse_at(
+        return Err(identity(
             entry,
-            Unserved::Contract("incomplete source logical parameter inventory"),
+            "incomplete source logical parameter inventory",
         ));
     }
     let mut previous = None;
@@ -1423,9 +1434,9 @@ pub(crate) fn projected_arrival(
             .is_none_or(|parameter| parameter.symbol != occurrence.symbol)
             || previous.is_some_and(|previous| occurrence.ordinal <= previous)
         {
-            return Err(refuse_at(
+            return Err(identity(
                 entry,
-                Unserved::Contract("logical projection lost its exact source occurrence"),
+                "logical projection lost its exact source occurrence",
             ));
         }
         previous = Some(occurrence.ordinal);
@@ -1439,26 +1450,20 @@ pub(crate) fn projected_arrival(
         model,
         &mut member_arena,
     )?;
-    let machine = typed.machine(supplied).ok_or_else(|| {
-        refuse_at(
-            entry,
-            Unserved::Machine("logical callee without a declaration"),
-        )
-    })?;
+    let machine = typed
+        .machine(supplied)
+        .ok_or_else(|| identity(entry, "logical callee without a declaration"))?;
     let state = typed
         .machine_states(machine)
         .first()
-        .ok_or_else(|| refuse_at(entry, Unserved::Machine("logical callee without an entry")))?;
+        .ok_or_else(|| identity(entry, "logical callee without an entry"))?;
     let actual_parameters = typed.state_parameters(state);
     if actual_parameters.len() != state.parameters.len()
         || typed.machine_contracts(machine).len() != machine.contracts.len()
         || typed.state_contracts(state).len() != state.contracts.len()
         || typed.state_signature_contracts(required).len() != required.contracts.len()
     {
-        return Err(refuse_at(
-            entry,
-            Unserved::Contract("incomplete logical callable inventory"),
-        ));
+        return Err(identity(entry, "incomplete logical callable inventory"));
     }
     let mut program = Program::with_captures(typed, false, purpose, captures);
     let required_result = program.result_type(entry, required.return_type)?;
@@ -1573,12 +1578,9 @@ pub(crate) fn projected_arrival(
     let mut nominal = Vec::with_capacity(atoms.len());
     for (position, declaration) in memberships.iter().enumerate() {
         let key = &declaration.key;
-        let occurrence = required_parameters.get(key.formal).ok_or_else(|| {
-            refuse_at(
-                entry,
-                Unserved::Contract("logical nominal subject outside the source projection"),
-            )
-        })?;
+        let occurrence = required_parameters
+            .get(key.formal)
+            .expect("membership formal validated against required_parameters above");
         let domain = crate::source_symbols::retain_declaration(&typed.symbols, key.domain)
             .map_err(|detail| {
                 identity(
@@ -1644,18 +1646,10 @@ pub(crate) fn projected_arrival(
             .binary_search_by(|position| {
                 path_order(&member_arena, required_inputs.leaves[*position].path, path)
             })
-            .map_err(|_| {
-                refuse_at(
-                    entry,
-                    Unserved::Contract("logical argument lost its exact source leaf"),
-                )
-            })?;
+            .map_err(|_| identity(entry, "logical argument lost its exact source leaf"))?;
         let position = required_inputs.lookup[position];
         if required_inputs.leaves[position].scalar != leaf.scalar {
-            return Err(refuse_at(
-                entry,
-                Unserved::Typing("logical argument carrier differs"),
-            ));
+            return Err(identity(entry, "logical argument carrier differs"));
         }
         arguments.push(Expression {
             call_context: None,
@@ -1730,4 +1724,263 @@ pub(crate) fn projected_arrival(
         address_model: model.cloned(),
         members: member_arena,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::name::Identifier;
+    use crate::source_state::types::DomainConstraintSubject;
+    use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+    use numerics::arithmetic::ArithmeticDomain;
+    use numerics::integer_carrier::FixedInteger;
+    use semantic_vocabulary::{IntegerSign, IntegerType, SemanticDomainId};
+    use symbols::{BuiltinTypeAtom, SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
+
+    #[test]
+    fn logical_scalar_type_and_inputs_classify_handoff_errors_and_violations() {
+        let machine = MachineId::new(1).unwrap();
+        let mut builder = SymbolTableBuilder::default();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Parameter, SymbolNameRef::Static("x")),
+                (SymbolKind::Domain, SymbolNameRef::Static("MissingDomain")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let param_x = handles[symbols::BUILTIN_TYPE_COUNT];
+        let missing_domain = handles[symbols::BUILTIN_TYPE_COUNT + 1];
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .unwrap();
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let unit_ref = typed.type_reference_table.insert(TypeReferenceNode::Unit);
+
+        let mut named_constraint_span = HandleSpan::empty();
+        typed.type_reference_table.push_constraint(
+            &mut named_constraint_span,
+            TypeConstraintNode::Named(Identifier::generated("Unknown")),
+        );
+        let unknown_named_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Constrained {
+                base_type: u32_ref,
+                constraints: named_constraint_span,
+            });
+
+        let mut wrapping_span = HandleSpan::empty();
+        typed.type_reference_table.push_constraint(
+            &mut wrapping_span,
+            TypeConstraintNode::ArithmeticDomain(ArithmeticDomain::Wrapping),
+        );
+        let wrapping_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Constrained {
+                base_type: u32_ref,
+                constraints: wrapping_span,
+            });
+
+        let mut missing_domain_span = HandleSpan::empty();
+        let missing_domain_id = typed.semantic_domains.intern("MissingDomain");
+        typed.type_reference_table.push_constraint(
+            &mut missing_domain_span,
+            TypeConstraintNode::Domain(DomainConstraint {
+                subject: DomainConstraintSubject::Declared,
+                symbol: missing_domain,
+                name: Identifier::generated("MissingDomain"),
+                semantic_id: missing_domain_id,
+                ..Default::default()
+            }),
+        );
+        let missing_domain_ref =
+            typed
+                .type_reference_table
+                .insert(TypeReferenceNode::Constrained {
+                    base_type: u32_ref,
+                    constraints: missing_domain_span,
+                });
+
+        // scalar_type: positive twin, invalid handle (ForeignIdentity), non-scalar (Unsupported).
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        assert_eq!(
+            scalar_type(
+                &typed,
+                machine,
+                u32_ref,
+                MathematicalAddressContext::Ordinary
+            ),
+            Ok(u32_scalar)
+        );
+        assert_eq!(
+            scalar_type(
+                &typed,
+                machine,
+                TypeReferenceHandle::invalid(),
+                MathematicalAddressContext::Ordinary,
+            )
+            .unwrap_err()
+            .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            scalar_type(
+                &typed,
+                machine,
+                unit_ref,
+                MathematicalAddressContext::Ordinary
+            )
+            .unwrap_err()
+            .reason,
+            Unsupported
+        );
+
+        let make_param = |symbol, type_reference| StateParameter {
+            symbol,
+            name: Identifier::generated("x"),
+            type_reference,
+            is_const: false,
+            is_mutable: false,
+            relevance: language_core::BindingRelevance::Relevant,
+        };
+
+        // Inputs::prepare: positive twin, arity mismatch (ForeignIdentity), duplicate formal (ForeignIdentity).
+        let valid_params = [make_param(param_x, u32_ref)];
+        let dup_params = [make_param(param_x, u32_ref), make_param(param_x, u32_ref)];
+        let mut member_arena = Arena::new();
+        let prepared = Inputs::prepare(
+            &typed,
+            machine,
+            arena::RootRows::from_slice(&valid_params),
+            &[0],
+            None,
+            &mut member_arena,
+        )
+        .ok()
+        .unwrap();
+        let scope = LogicalScope {
+            type_arguments: &[],
+            carrier_arguments: &[],
+            abstract_values: &[],
+            inputs: &prepared,
+            members: &member_arena,
+            subject: None,
+            address: MathematicalAddressContext::Ordinary,
+            expanding: &[],
+            machine,
+            observation: ContentPlaceVersion::Entry,
+            atoms: &[],
+        };
+        assert_eq!(
+            scope.symbol_input(param_x),
+            Ok(Some((ValueId::new(1).unwrap(), u32_scalar)))
+        );
+
+        assert_eq!(
+            Inputs::prepare(
+                &typed,
+                machine,
+                arena::RootRows::from_slice(&valid_params),
+                &[],
+                None,
+                &mut member_arena,
+            )
+            .err()
+            .unwrap()
+            .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            Inputs::prepare(
+                &typed,
+                machine,
+                arena::RootRows::from_slice(&dup_params),
+                &[0, 1],
+                None,
+                &mut member_arena,
+            )
+            .err()
+            .unwrap()
+            .reason,
+            ForeignIdentity
+        );
+
+        // Inputs::input_type: invalid handle (ForeignIdentity), unknown named constraint (Violation),
+        // arithmetic policy (Unsupported), missing prepared domain declaration (ForeignIdentity).
+        let subject = SymbolPath {
+            root: param_x,
+            members: HandleSpan::empty(),
+        };
+        for (reference, expected) in [
+            (TypeReferenceHandle::invalid(), ForeignIdentity),
+            (unknown_named_ref, Violation),
+            (wrapping_ref, Unsupported),
+            (missing_domain_ref, ForeignIdentity),
+        ] {
+            let mut inputs = Inputs::default();
+            let refusal = inputs
+                .input_type(
+                    &typed,
+                    machine,
+                    reference,
+                    subject,
+                    0,
+                    None,
+                    None,
+                    &mut member_arena,
+                    &mut Vec::new(),
+                )
+                .unwrap_err();
+            assert_eq!(refusal.reason, expected);
+        }
+
+        // LogicalScope::signature: missing nominal atom correspondence reports ForeignIdentity.
+        let mut with_nominal = Inputs::default();
+        with_nominal.memberships.push(Membership {
+            nominal: true,
+            key: NominalKey {
+                formal: 0,
+                fields: Vec::new(),
+                domain: missing_domain,
+                application: SemanticDomainId::NULL,
+            },
+            domain: DomainConstraint {
+                subject: DomainConstraintSubject::Declared,
+                symbol: missing_domain,
+                name: Identifier::generated("MissingDomain"),
+                semantic_id: SemanticDomainId::NULL,
+                ..Default::default()
+            },
+            subject,
+            reference: None,
+        });
+        let mut program = Program::new(&typed, false);
+        let missing_atom = LogicalScope {
+            type_arguments: &[],
+            carrier_arguments: &[],
+            abstract_values: &[],
+            inputs: &with_nominal,
+            members: &member_arena,
+            subject: None,
+            address: MathematicalAddressContext::Ordinary,
+            expanding: &[],
+            machine,
+            observation: ContentPlaceVersion::Entry,
+            atoms: &[],
+        }
+        .signature(&mut program, root, &[])
+        .err()
+        .unwrap();
+        assert_eq!(missing_atom.reason, ForeignIdentity);
+    }
 }

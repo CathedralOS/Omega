@@ -63,7 +63,12 @@ impl<'p> Converter<'p, '_> {
         )? {
             None => {}
             Some(Read::Function(entry)) => return Ok(entry),
-            Some(_) => return Err(unserved(id, "term that calls a machine with no result")),
+            Some(_) => {
+                return Err(reject_signature(
+                    id,
+                    "term that calls a machine with no result",
+                ));
+            }
         }
         let outer = (
             std::mem::take(&mut self.callable_scope),
@@ -92,7 +97,7 @@ impl<'p> Converter<'p, '_> {
         } = self.lift_shape(id, lifted)?;
         let private = program.machine_signature(operation)?;
         if !private.requires.is_empty() || !private.membership_requires.is_empty() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "term that applies an operation lifted to a quotient whose operation on \
                  representatives requires something of them",
@@ -108,14 +113,14 @@ impl<'p> Converter<'p, '_> {
             };
             paired += 1;
             let LiftArgument::Formal(formal) = lifted.arguments[parameter] else {
-                return Err(unserved(id, "quotient operation computes a class"));
+                return Err(reject_signature(id, "quotient operation computes a class"));
             };
             if !taken.iter().any(|&(known, _)| known == formal) {
                 taken.push((formal, class));
             }
         }
         if taken.is_empty() || taken.len() > 2 {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "term that applies an operation lifted to a quotient that takes other than \
                  one or two classes",
@@ -138,7 +143,7 @@ impl<'p> Converter<'p, '_> {
                     shape
                         .is_set(&mut self.signature.arena, result_entry)
                         .ok_or_else(|| {
-                            unserved(
+                            reject_signature(
                                 id,
                                 "term that applies an operation lifted to a quotient whose result \
                                  is data with a payload",
@@ -146,7 +151,7 @@ impl<'p> Converter<'p, '_> {
                         })?
                 }
                 _ => {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "term that applies an operation lifted to a quotient whose result is \
                          neither a class nor data",
@@ -161,7 +166,7 @@ impl<'p> Converter<'p, '_> {
         // use of it.
         let congruence = self.selected(id, lifted.congruence)?;
         let &[law] = self.laws(congruence)?.as_slice() else {
-            return Err(unserved(
+            return Err(reject_signature(
                 congruence,
                 "congruence theorem of a quotient operation that states other than one law",
             ));
@@ -173,7 +178,7 @@ impl<'p> Converter<'p, '_> {
             .find(|&&(known, _)| known == law)
             .map(|&(_, entry)| entry);
         if pointwise.is_none() && stated.premises.len() != paired {
-            return Err(unserved(
+            return Err(reject_signature(
                 congruence,
                 "congruence theorem of a quotient operation that requires more than related \
                  representatives",
@@ -182,7 +187,7 @@ impl<'p> Converter<'p, '_> {
         let statement = pointwise.unwrap_or(stated.statement);
         let result_level = self
             .type_level(result_entry)
-            .ok_or_else(|| unserved(id, "quotient lift result has no type universe"))?;
+            .ok_or_else(|| foreign_signature(id, "quotient lift result has no type universe"))?;
         if let &[first, second] = taken.as_slice() {
             let term = self.lifted_pair(
                 id,
@@ -355,7 +360,9 @@ impl<'p> Converter<'p, '_> {
                     } if known == carrier && by == relation => Some(laws[1]),
                     _ => None,
                 })
-                .ok_or_else(|| unserved(id, "quotient operation over a class with no quotient"))
+                .ok_or_else(|| {
+                    foreign_signature(id, "quotient operation over a class with no quotient")
+                })
         };
         let (outer_reflexive, inner_reflexive) = (
             reflexive(self, outer_carrier, outer_relation)?,
@@ -637,7 +644,9 @@ impl<'p> Converter<'p, '_> {
             .iter()
             .find(|(_, known)| **known == symbol)
             .map(|(machine, _)| machine)
-            .ok_or_else(|| unserved(id, "quotient operation selects a machine that was not read"))
+            .ok_or_else(|| {
+                foreign_signature(id, "quotient operation selects a machine that was not read")
+            })
     }
 
     /// How an operation on a quotient passes its formals to the operation
@@ -653,7 +662,7 @@ impl<'p> Converter<'p, '_> {
         let public = program.machine_signature(id)?;
         let private = program.machine_signature(operation)?;
         if !public.ensures.is_empty() || public.has_structural_guarantees() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "quotient operation that states a guarantee of its own",
             ));
@@ -661,7 +670,7 @@ impl<'p> Converter<'p, '_> {
         let formals = self.formals(id)?;
         let parameters = self.formals(operation)?;
         if lifted.arguments.len() != parameters.len() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "quotient operation with the wrong number of arguments",
             ));
@@ -675,7 +684,7 @@ impl<'p> Converter<'p, '_> {
             match argument {
                 &LiftArgument::Formal(formal) => {
                     let received = receives.get_mut(formal as usize).ok_or_else(|| {
-                        unserved(id, "quotient operation lost one of its formals")
+                        foreign_signature(id, "quotient operation lost one of its formals")
                     })?;
                     bijective &= received.replace(parameter).is_none();
                 }
@@ -692,7 +701,7 @@ impl<'p> Converter<'p, '_> {
                     !matches!(argument, &LiftArgument::Formal(formal) if formal == parameter as u32)
                 }))
         {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "`Quotient::define` that does not pass each formal in its place",
             ));
@@ -707,7 +716,7 @@ impl<'p> Converter<'p, '_> {
                 SignatureEntryKind::Quotient {
                     carrier, relation, ..
                 } if carrier == inner => Ok(Some((carrier, relation))),
-                _ => Err(unserved(
+                _ => Err(reject_signature(
                     id,
                     "quotient operation whose representative takes or returns another type",
                 )),
@@ -719,19 +728,21 @@ impl<'p> Converter<'p, '_> {
                 &LiftArgument::Formal(formal) => {
                     formals
                         .get(formal as usize)
-                        .ok_or_else(|| unserved(id, "quotient operation lost one of its formals"))?
+                        .ok_or_else(|| {
+                            foreign_signature(id, "quotient operation lost one of its formals")
+                        })?
                         .1
                 }
                 LiftArgument::Computed(value) => {
                     let value_type = value.result.ok_or_else(|| {
-                        unserved(
+                        reject_signature(
                             id,
                             "computed argument of a quotient operation with no value",
                         )
                     })?;
                     let (_, entry) = self.ty(id, value_type)?;
                     if entry != parameters[parameter].1 {
-                        return Err(unserved(
+                        return Err(reject_signature(
                             id,
                             "computed argument of a quotient operation that is no value of its \
                              parameter's type: a class is passed only as a formal",
@@ -746,13 +757,13 @@ impl<'p> Converter<'p, '_> {
             id,
             public
                 .result
-                .ok_or_else(|| unserved(id, "quotient operation without a result"))?,
+                .ok_or_else(|| reject_signature(id, "quotient operation without a result"))?,
         )?;
         let (_, value_entry) = self.ty(
             operation,
-            private
-                .result
-                .ok_or_else(|| unserved(id, "quotient operation over a machine with no result"))?,
+            private.result.ok_or_else(|| {
+                reject_signature(id, "quotient operation over a machine with no result")
+            })?,
         )?;
         let result_class = class(self, result_entry, value_entry)?;
         let defined = self.function(operation)?;
@@ -853,7 +864,7 @@ impl<'p> Converter<'p, '_> {
         let own = self.name(program.machine_symbol(id)?);
         let congruence = self.selected(id, lifted.congruence)?;
         let &[law] = self.theorem(id, congruence)?.as_slice() else {
-            return Err(unserved(
+            return Err(reject_signature(
                 congruence,
                 "congruence theorem of a quotient operation that states other than one law",
             ));
@@ -890,7 +901,7 @@ impl<'p> Converter<'p, '_> {
             // stated over the congruence's binders, so each formal must
             // reach exactly one of them.
             let Some(receives) = &receives else {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "transport theorem of a quotient operation that computes, repeats or leaves \
                      out an argument: such a lift owes its transport itself",
@@ -914,7 +925,7 @@ impl<'p> Converter<'p, '_> {
             let transport = self.selected(id, transport)?;
             let laws = self.theorem(id, transport)?;
             if laws.len() != legal.len() {
-                return Err(unserved(
+                return Err(reject_signature(
                     transport,
                     "transport theorem of a quotient operation that does not state each thing its representative requires, for each side",
                 ));
@@ -1039,11 +1050,14 @@ impl<'p> Converter<'p, '_> {
                                 .copied()
                                 .flatten()
                                 .ok_or_else(|| {
-                                    unserved(id, "quotient operation lost a class's representative")
+                                    foreign_signature(
+                                        id,
+                                        "quotient operation lost a class's representative",
+                                    )
                                 })?
                         }
                         None => *values.get(formal).ok_or_else(|| {
-                            unserved(id, "quotient operation lost one of its formals")
+                            foreign_signature(id, "quotient operation lost one of its formals")
                         })?,
                     }
                 }

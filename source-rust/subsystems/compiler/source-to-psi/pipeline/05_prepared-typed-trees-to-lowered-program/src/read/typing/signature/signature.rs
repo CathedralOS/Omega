@@ -114,7 +114,7 @@ impl Program<'_> {
     /// type arguments; the signature resolves trait operations to their satisfiers.
     pub(crate) fn satisfaction(&mut self, id: MachineId) -> Checked<Option<Satisfaction>> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let reject = |what| reject_signature(id, what);
         let symbol = self.machine_symbol(id)?;
         let (machine, _) = self.declaration(id, symbol)?;
         let mut edges = typed.machine_trait_conformances(machine).into_iter();
@@ -122,7 +122,7 @@ impl Program<'_> {
             return Ok(None);
         };
         if edges.next().is_some() {
-            return Err(unserved(
+            return Err(reject(
                 "mathematical machine satisfying several requirements",
             ));
         }
@@ -130,14 +130,14 @@ impl Program<'_> {
             || edge.via_expression.is_valid()
             || !edge.trait_lifetime_arguments.is_empty()
         {
-            return Err(unserved("`satisfies` clause with a binding or lifetimes"));
+            return Err(reject("`satisfies` clause with a binding or lifetimes"));
         }
         let Some(crate::source_state::machine::SatisfiedDeclaration::Trait {
             definition,
             requirement,
         }) = crate::source_state::machine::resolve_satisfied_declaration(typed, machine, edge)
         else {
-            return Err(unserved(
+            return Err(reject(
                 "`satisfies` clause that names no requirement of a trait",
             ));
         };
@@ -145,7 +145,9 @@ impl Program<'_> {
             crate::source_state::trait_definition::AppliedTraitScope::from_machine_conformance(
                 typed, machine, edge,
             )
-            .ok_or_else(|| unserved("`satisfies` clause lost its trait application"))?;
+            .ok_or_else(|| {
+                foreign_signature(id, "`satisfies` clause lost its trait application")
+            })?;
         // Read the requirement with each type parameter bound to this application's argument.
         let scope = self.applied_scope(id, &application)?;
         let required = self
@@ -158,7 +160,7 @@ impl Program<'_> {
             && (!required.ensures.is_empty() || required.has_structural_guarantees())
         {
             return Err(self.read_failure_at(
-                unserved("operation requirement with a guarantee"),
+                reject("operation requirement with a guarantee"),
                 symbol,
                 "the requirement it satisfies",
             ));
@@ -169,7 +171,7 @@ impl Program<'_> {
             || !required.membership_requires.is_empty()
         {
             return Err(self.read_failure_at(
-                unserved("member signature differs from its requirement's"),
+                reject("member signature differs from its requirement's"),
                 symbol,
                 "the requirement it satisfies",
             ));
@@ -407,7 +409,7 @@ impl Program<'_> {
                 Some(Read::Cites { called: false })
             ) {
                 refused.push(self.read_failure_at(
-                    unserved(
+                    reject_signature(
                         id,
                         "mathematical machine that states no law and that no law calls",
                     ),
@@ -788,6 +790,27 @@ fn unserved(id: MachineId, what: &'static str) -> Refusal {
     refuse_at(id, Unserved::Machine(what))
 }
 
+fn reject_signature(id: MachineId, what: &str) -> Refusal {
+    crate::reject(
+        id,
+        crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+        what,
+    )
+}
+
+fn foreign_signature(id: MachineId, what: impl Into<String>) -> Refusal {
+    Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(
+            id,
+            terminal_check_tables::Construct::Machine,
+        ),
+        source_span: None,
+        detail: what.into(),
+        obligation: None,
+    }
+}
+
 /// Resolves slot-to-slot aliases in `body` and returns the remaining statements.
 fn spine(body: &Body) -> (Vec<usize>, Vec<&Statement>) {
     let mut aliases: Vec<usize> = (0..body.slots.len()).collect();
@@ -810,7 +833,8 @@ fn spine(body: &Body) -> (Vec<usize>, Vec<&Statement>) {
 }
 
 fn index(id: MachineId, length: usize) -> Checked<u32> {
-    u32::try_from(length).map_err(|_| unserved(id, "mathematical signature index overflow"))
+    u32::try_from(length)
+        .map_err(|_| foreign_signature(id, "mathematical signature index overflow"))
 }
 
 impl<'p> Converter<'p, '_> {
@@ -818,7 +842,7 @@ impl<'p> Converter<'p, '_> {
     fn body(&self, machine: MachineId) -> Checked<&'p Body> {
         self.bodies
             .get(machine)
-            .ok_or_else(|| unserved(machine, "mathematical machine has no read body"))
+            .ok_or_else(|| foreign_signature(machine, "mathematical machine has no read body"))
     }
 
     fn constant(&mut self, declaration: u32) -> TermHandle {
@@ -875,7 +899,9 @@ impl<'p> Converter<'p, '_> {
             .iter()
             .find(|held| self.signature.arena.structurally_equal(held.ty, goal))
             .and_then(|held| held.proof)
-            .ok_or_else(|| unserved(id, "record evidence requires a proof of this exact premise"))
+            .ok_or_else(|| {
+                reject_signature(id, "record evidence requires a proof of this exact premise")
+            })
     }
 
     fn variable(&mut self, index: u32) -> TermHandle {

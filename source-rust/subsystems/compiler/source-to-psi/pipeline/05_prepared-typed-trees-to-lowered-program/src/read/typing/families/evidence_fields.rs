@@ -5,10 +5,9 @@ use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
 
 use super::FamilyTerm;
+use super::declarations::reject_unpositioned;
 use super::evidence_uses::{Applied, Held, Holders, IndexEquality, WrittenIndex};
-use crate::Unserved;
 use crate::read::Program;
-use crate::read::refuse_at;
 use crate::source_state::data::{DataDefinition, DataMember, TypeParameterKind};
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
@@ -25,17 +24,17 @@ impl Program<'_> {
         reference: TypeReferenceHandle,
     ) -> Checked<()> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
+        let reject = |what| reject_unpositioned(id, what);
         let TypeReferenceNode::Generic {
             arguments,
             lifetime_arguments,
             ..
         } = typed.type_reference_table.type_reference(reference)
         else {
-            return Err(unserved("indexed data named without its indices"));
+            return Err(reject("indexed data named without its indices"));
         };
         if !lifetime_arguments.is_empty() {
-            return Err(unserved("indexed data named through another declaration"));
+            return Err(reject("indexed data named through another declaration"));
         }
         for argument in typed
             .type_reference_table
@@ -51,7 +50,7 @@ impl Program<'_> {
                         )
                 })
             }) {
-                return Err(unserved(
+                return Err(reject(
                     "erased field of evidence at an index other than a value parameter of its data or a number",
                 ));
             }
@@ -114,7 +113,7 @@ impl Program<'_> {
         field: SymbolHandle,
     ) -> Checked<Option<Applied>> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let reject = |what| reject_unpositioned(id, what);
         let Some(data) = self.held_data(holder) else {
             return Ok(None);
         };
@@ -144,7 +143,7 @@ impl Program<'_> {
         let value_type = self.value_type(id, declared)?;
         let family = self
             .family_of(value_type)
-            .ok_or_else(|| unserved("evidence of data that is not indexed"))?
+            .ok_or_else(|| reject("evidence of data that is not indexed"))?
             .clone();
         let at = self
             .family_arguments(id, &family, &[], declared)?
@@ -158,17 +157,17 @@ impl Program<'_> {
                             .find(|(parameter, _)| *parameter == *binder)
                             .map(|(_, written)| written.clone())
                             .ok_or_else(|| {
-                                unserved("evidence in a field at an index its data does not bind")
+                                reject("evidence in a field at an index its data does not bind")
                             })?,
                         FamilyTerm::Index(_) | FamilyTerm::Payload(_) => {
-                            return Err(unserved(
+                            return Err(reject(
                                 "evidence in a field at an index its data does not bind",
                             ));
                         }
                         FamilyTerm::Binary(..) => unreachable!(),
                     };
                     written.to_evidence_term(own, || {
-                        unserved(
+                        reject(
                             "data holding evidence at a value that is neither a number nor one of the machine's value parameters",
                         )
                     })
@@ -227,14 +226,15 @@ impl Program<'_> {
         index_equalities: &mut Vec<IndexEquality>,
     ) -> Checked<()> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
-        let source = Some(typed.expression_table.source_span(literal));
+        let span = typed.expression_table.source_span(literal);
+        let source = Some(span);
+        let reject_literal = |what| crate::reject(id, crate::SourceOrigin::of(span), what);
         let ExpressionNode::StructLiteral(literal) = typed.expression_table.expression(literal)
         else {
             return Ok(());
         };
         if !literal.application_type.is_valid() {
-            return Err(unserved(
+            return Err(reject_literal(
                 "literal of data holding evidence without its type",
             ));
         }
@@ -247,7 +247,11 @@ impl Program<'_> {
             let passed = self
                 .held_evidence(id, own, held, holders, field.value)?
                 .ok_or_else(|| {
-                    unserved("evidence in a field that is no evidence the machine holds")
+                    crate::reject(
+                        id,
+                        crate::SourceOrigin::of(typed.expression_table.source_span(field.value)),
+                        "evidence in a field that is no evidence the machine holds",
+                    )
                 })?;
             Self::require_same_indices(
                 id,
