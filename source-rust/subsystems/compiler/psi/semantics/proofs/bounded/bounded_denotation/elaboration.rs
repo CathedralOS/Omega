@@ -1399,12 +1399,20 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                 )? {
                     Some(ev)
+                } else if let Some(ev) = self.denotation.direct_binary_bound_evidence(
+                    &BINARY_BOUND_SPECS[1],
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
                 } else {
-                    self.denotation.direct_binary_bound_evidence(
-                        &BINARY_BOUND_SPECS[1],
+                    self.denotation.chain_bound_evidence(
                         rb,
                         root,
                         witness,
+                        &defs,
                         &proof.conclusion,
                     )?
                 };
