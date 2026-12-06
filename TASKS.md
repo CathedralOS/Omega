@@ -16,7 +16,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **SCALAR-PROCESS-EXIT-ACCESS.** Check the [portable filesystem rules](source-rust/application/tests/fixtures/filesystem/run/portable_rules/main.omg) through its final `done(code)` call. The Linux fixture should exit 42 after draining the 4,200-entry directory. With the directory cursor access policy enabled, the checker reports unresolved helper memory accesses at `ProcessExit::exit_process(code)` even though its only argument is an `i32`.
 
-- **UEFI-HANDOFF-TERMINATION-FIXTURE.** Restore the [UEFI handoff test](source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/tests/control_flow/branches/uninhabited_results.rs) that checks both terminal operations return `Never` without unreachable loops. Its hand-built source list omits `targets/uefi_x86_64/table_views.omg`, which the handoff modules import. Source typing rejects `EfiPostExitRuntimeServicesTableProvenance` on the represented runtime services table before the test reaches either assertion. Verify the fixture with `mbx test -p lowered-program-to-checked-program --lib uefi_os_handoff_termination_publishes_never_and_checks_without_unreachable_loops`.
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
 ## Bundled system library
