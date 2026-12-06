@@ -589,3 +589,172 @@ machine main() { let _: Box<bool> = Box::<bool> { value: 5u12 }; }",
         );
     }
 }
+
+#[test]
+fn core_fixed_width_queries_cover_every_positive_width_aliases_open_callers_and_reject_invalid() {
+    // Positive: standard (`u8`, `i8`, `u32`), 1-bit (`u1`, `i1`), non-power-of-two
+    // (`u13`, `i13`), wide (`i257`, `u257`), transparent aliases, open callers
+    // constrained to `u8 || i8`, and parameterized `u<N>`.
+    program::assert_silent_return(
+        r"
+use {omega}/language/core/integer/integer.omg;
+
+data Word13 = u13;
+data WideSigned = i257;
+
+machine byte_width<T>() -> u64
+requires T == u8 || T == i8
+ensures result == 8u64
+{
+    |integer|::width_bits::<T>()
+}
+
+machine word13_width<T>() -> u64
+requires T == u13 || T == i13
+ensures result == 13u64
+{
+    |integer|::width_bits::<T>()
+}
+
+machine param_width<const N: u64>() -> u64
+requires N > 0u64
+ensures result == N
+{
+    |integer|::width_bits::<u<N>>()
+}
+
+machine computed_carrier(x: u<|integer|::width_bits::<u13>()>) -> u13 { x }
+
+machine main() crashes? Trap {
+    let min_u1: u1 = |integer|::min::<u1>();
+    let max_u1: u1 = |integer|::max::<u1>();
+    let min_i1: i1 = |integer|::min::<i1>();
+    let max_i1: i1 = |integer|::max::<i1>();
+    let min_u13: u13 = |integer|::min::<Word13>();
+    let max_u13: u13 = |integer|::max::<Word13>();
+    let headroom_u13: u13 = max_u13 - 8191u13;
+    let min_i13: i13 = |integer|::min::<i13>();
+    let max_i13: i13 = |integer|::max::<i13>();
+    let max_u32: u32 = |integer|::max::<u32>();
+    let headroom_u32: u32 = max_u32 - 0xFFFF_FFFFu32;
+    let min_i257: i257 = |integer|::min::<WideSigned>();
+    let max_i257: i257 = |integer|::max::<WideSigned>();
+    let expected_min_i257: i257 =
+        -115792089237316195423570985008687907853269984665640564039457584007913129639936i257;
+    let expected_max_i257: i257 =
+        115792089237316195423570985008687907853269984665640564039457584007913129639935i257;
+
+    let ok: bool =
+        |integer|::width_bits::<u1>() == 1u64
+        && |integer|::width_bits::<i1>() == 1u64
+        && |integer|::width_bits::<u8>() == 8u64
+        && |integer|::width_bits::<Word13>() == 13u64
+        && |integer|::width_bits::<WideSigned>() == 257u64
+        && byte_width::<u8>() == 8u64
+        && byte_width::<i8>() == 8u64
+        && word13_width::<u13>() == 13u64
+        && word13_width::<i13>() == 13u64
+        && param_width::<19u64>() == 19u64
+        && computed_carrier(7u13) == 7u13
+        && !|integer|::is_signed::<u1>()
+        && |integer|::is_signed::<i1>()
+        && !|integer|::is_signed::<Word13>()
+        && |integer|::is_signed::<WideSigned>()
+        && min_u1 == 0u1 && max_u1 == 1u1
+        && min_i1 == -1i1 && max_i1 == 0i1
+        && min_u13 == 0u13 && headroom_u13 == 0u13
+        && min_i13 == -4096i13 && max_i13 == 4095i13
+        && headroom_u32 == 0u32
+        && min_i257 == expected_min_i257
+        && max_i257 == expected_max_i257;
+    match ok {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}",
+    );
+
+    // Negative twins: qualified carriers, qualified aliases, unbounded `i`/`u`,
+    // and nonintegers (`bool`, `f64`, `address`, nominal record) must all reject.
+    for (label, source) in [
+        (
+            "qualified domain on width_bits",
+            r"
+use {omega}/language/core/integer/integer.omg;
+domain u8::Pos requires self > 0u8;
+machine main() { let _: u64 = |integer|::width_bits::<u8 in Pos>(); }",
+        ),
+        (
+            "qualified policy on max",
+            r"
+use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine main() { let _: u8 in |numeric_policy|::Wrapping = |integer|::max::<u8 in |numeric_policy|::Wrapping>(); }",
+        ),
+        (
+            "qualified alias on min",
+            r"
+use {omega}/language/core/integer/integer.omg;
+domain u8::Pos requires self > 0u8;
+data PosByte = u8 in Pos;
+machine main() { let _: PosByte = |integer|::min::<PosByte>(); }",
+        ),
+        (
+            "qualified domain on is_signed",
+            r"
+use {omega}/language/core/integer/integer.omg;
+domain i13::NonZero requires self != 0i13;
+machine main() { let _: bool = |integer|::is_signed::<i13 in NonZero>(); }",
+        ),
+        (
+            "unbounded u on width_bits",
+            r"
+use {omega}/language/core/integer/integer.omg;
+machine main() { let _: u64 = |integer|::width_bits::<u>(); }",
+        ),
+        (
+            "unbounded i on max",
+            r"
+use {omega}/language/core/integer/integer.omg;
+machine main() { let _: i = |integer|::max::<i>(); }",
+        ),
+        (
+            "bool on width_bits",
+            r"
+use {omega}/language/core/integer/integer.omg;
+machine main() { let _: u64 = |integer|::width_bits::<bool>(); }",
+        ),
+        (
+            "f64 on is_signed",
+            r"
+use {omega}/language/core/integer/integer.omg;
+machine main() { let _: bool = |integer|::is_signed::<f64>(); }",
+        ),
+        (
+            "nominal record on width_bits",
+            r"
+use {omega}/language/core/integer/integer.omg;
+data Wrap { value: u8; }
+machine main() { let _: u64 = |integer|::width_bits::<Wrap>(); }",
+        ),
+        (
+            "open fixed_width without unqualified premise",
+            r"
+use {omega}/language/core/integer/integer.omg;
+machine bad<T>() -> u64
+requires |integer|::is_fixed_width_integer::<T>()
+{
+    |integer|::width_bits::<T>()
+}",
+        ),
+    ] {
+        let (out, report) = program::invoke(source, &["--check"]);
+        assert!(!out.status.success(), "{label} must reject:\n{report}");
+        assert!(
+            report.contains("carrier().fixed_width && !carrier().qualified")
+                || report.contains("integer carrier")
+                || report.contains("carrier family"),
+            "{label} rejected for an unexpected reason:\n{report}"
+        );
+    }
+}

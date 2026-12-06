@@ -39,6 +39,7 @@ pub(in crate::read) enum Facet {
     Integer,
     Signed,
     FixedWidth,
+    Qualified,
 }
 
 impl Facet {
@@ -47,9 +48,39 @@ impl Facet {
             "integer" => Some(Self::Integer),
             "signed" => Some(Self::Signed),
             "fixed_width" => Some(Self::FixedWidth),
+            "qualified" => Some(Self::Qualified),
             _ => None,
         }
     }
+}
+
+/// Endpoint field of `integer::Bounds<T>`, matched by its toolchain name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::read) enum BoundsEndpoint {
+    Minimum,
+    Maximum,
+}
+
+impl BoundsEndpoint {
+    fn of_field(name: &str) -> Option<Self> {
+        match name {
+            "minimum" => Some(Self::Minimum),
+            "maximum" => Some(Self::Maximum),
+            _ => None,
+        }
+    }
+}
+
+/// Resolved value of a `carrier::<T>().width_bits`, `bounds::<T>().minimum`/`.maximum`,
+/// or statically satisfied open-width query call.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::read) enum CarrierQuery {
+    WidthBits(u64),
+    WidthParam(semantic_vocabulary::WidthParameter),
+    Bounds {
+        integer: semantic_vocabulary::IntegerType,
+        endpoint: BoundsEndpoint,
+    },
 }
 
 /// Known integer-family properties for a type. Closed types know every facet;
@@ -59,6 +90,7 @@ pub(crate) struct CarrierFacts {
     integer: Option<bool>,
     signed: Option<bool>,
     fixed_width: Option<bool>,
+    qualified: Option<bool>,
 }
 
 impl CarrierFacts {
@@ -67,14 +99,20 @@ impl CarrierFacts {
         integer: Some(false),
         signed: Some(false),
         fixed_width: Some(false),
+        qualified: None,
     };
 
-    fn integer(sign: IntegerSign, fixed_width: bool) -> Self {
+    fn integer(sign: IntegerSign, fixed_width: bool, qualified: Option<bool>) -> Self {
         Self {
             integer: Some(true),
             signed: Some(sign == IntegerSign::Signed),
             fixed_width: Some(fixed_width),
+            qualified,
         }
+    }
+
+    pub(in crate::read) fn assume_unqualified(&mut self) {
+        self.qualified = Some(false);
     }
 
     /// Returns `facet` including direct implications: signed or fixed-width
@@ -88,6 +126,7 @@ impl CarrierFacts {
             Facet::FixedWidth if self.integer == Some(false) => Some(false),
             Facet::Signed => self.signed,
             Facet::FixedWidth => self.fixed_width,
+            Facet::Qualified => self.qualified,
         }
     }
 
@@ -100,6 +139,7 @@ impl CarrierFacts {
             Facet::Integer => &mut self.integer,
             Facet::Signed => &mut self.signed,
             Facet::FixedWidth => &mut self.fixed_width,
+            Facet::Qualified => &mut self.qualified,
         };
         *slot = Some(truth);
         true
@@ -138,11 +178,13 @@ impl CarrierFamily {
                 integer: Some(true),
                 signed: Some(matches!(sign, IntegerSign::Signed)),
                 fixed_width: Some(true),
+                qualified: None,
             },
             Self::Unbounded(sign) => CarrierFacts {
                 integer: Some(true),
                 signed: Some(matches!(sign, IntegerSign::Signed)),
                 fixed_width: Some(false),
+                qualified: None,
             },
             Self::Other => CarrierFacts::NOT_INTEGER,
         }
@@ -190,36 +232,92 @@ impl Program<'_> {
     /// Resolves a written type in `scope`, unwrapping domain constraints and
     /// substituting parameters from the caller's scope (never the callee's).
     pub(in crate::read) fn resolve_written(&self, scope: Scope<'_>, written: Written) -> Bound {
+        self.resolve_written_with_qualification(scope, written).0
+    }
+
+    /// Like `resolve_written`, also reporting whether a non-empty domain or
+    /// policy constraint was unwrapped and whether the resolved parameter has
+    /// open qualification (`open_qualification_params`).
+    fn resolve_written_with_qualification(
+        &self,
+        scope: Scope<'_>,
+        written: Written,
+    ) -> (Bound, bool, bool) {
+        let mut saw_constraint = false;
         let symbol = match written {
             Written::Symbol(symbol) => symbol,
             Written::Reference(mut handle) => {
                 let types = &self.typed.type_reference_table;
                 loop {
                     if !handle.is_valid() || !types.contains_type_reference(handle) {
-                        return Bound::Written(Written::Reference(handle));
+                        return (
+                            Bound::Written(Written::Reference(handle)),
+                            saw_constraint,
+                            false,
+                        );
                     }
                     match types.type_reference(handle) {
-                        TypeReferenceNode::Constrained { base_type, .. } => handle = *base_type,
+                        TypeReferenceNode::Constrained {
+                            base_type,
+                            constraints,
+                        } => {
+                            if !constraints.is_empty() {
+                                saw_constraint = true;
+                            }
+                            handle = *base_type;
+                        }
                         TypeReferenceNode::Named { symbol, .. } => break *symbol,
-                        _ => return Bound::Written(Written::Reference(handle)),
+                        _ => {
+                            return (
+                                Bound::Written(Written::Reference(handle)),
+                                saw_constraint,
+                                false,
+                            );
+                        }
                     }
                 }
             }
         };
+        let open_here =
+            matches!(scope, Scope::Own) && self.open_qualification_params.contains(&symbol);
         match self.bound(scope, symbol) {
-            Some(Bound::Written(inner)) => self.resolve_written(Scope::Own, inner),
-            Some(bound) => bound,
-            None => Bound::Written(Written::Symbol(symbol)),
+            Some(Bound::Written(inner)) => {
+                let (bound, inner_constraint, inner_open) =
+                    self.resolve_written_with_qualification(Scope::Own, inner);
+                (
+                    bound,
+                    saw_constraint || inner_constraint,
+                    open_here || inner_open,
+                )
+            }
+            Some(bound) => (bound, saw_constraint, open_here),
+            None => (
+                Bound::Written(Written::Symbol(symbol)),
+                saw_constraint,
+                open_here,
+            ),
         }
     }
 
-    /// Returns the integer-family facts for a value type, ignoring domain qualifications.
+    /// Returns the integer-family facts for a value type, recording whether it
+    /// carries any domain or arithmetic-policy qualification.
     pub(in crate::read) fn value_carrier(&self, value_type: ValueType) -> CarrierFacts {
         match value_type {
-            ValueType::Scalar(ScalarType::Integer(integer), _) if !integer.is_address() => {
-                CarrierFacts::integer(integer.sign(), integer.carrier() == IntegerCarrier::Fixed)
+            ValueType::Scalar(ScalarType::Integer(integer), qualification)
+                if !integer.is_address() =>
+            {
+                CarrierFacts::integer(
+                    integer.sign(),
+                    integer.carrier() == IntegerCarrier::Fixed,
+                    Some(!qualification.is_none()),
+                )
             }
-            ValueType::Scalar(..) | ValueType::Record(..) => CarrierFacts::NOT_INTEGER,
+            ValueType::Scalar(_, qualification) | ValueType::Record(_, qualification, _) => {
+                CarrierFacts {
+                    qualified: Some(!qualification.is_none()),
+                    ..CarrierFacts::NOT_INTEGER
+                }
+            }
             ValueType::Rigid(rigid) => self
                 .rigid_carriers
                 .iter()
@@ -237,53 +335,95 @@ impl Program<'_> {
         scope: Scope<'_>,
         written: Written,
     ) -> Option<CarrierFacts> {
-        let symbol = match self.resolve_written(scope, written) {
-            Bound::Value(value_type) => return Some(self.value_carrier(value_type)),
-            Bound::Facts(facts) => return Some(facts),
+        let (resolved, saw_constraint, open_qualification) =
+            self.resolve_written_with_qualification(scope, written);
+        let apply = |mut facts: CarrierFacts| {
+            if saw_constraint {
+                facts.qualified = Some(true);
+            } else if open_qualification {
+                facts.qualified = None;
+            }
+            facts
+        };
+        let symbol = match resolved {
+            Bound::Value(value_type) => return Some(apply(self.value_carrier(value_type))),
+            Bound::Facts(facts) => return Some(apply(facts)),
             Bound::Written(Written::Symbol(symbol)) => symbol,
             Bound::Written(Written::Reference(handle)) => {
                 let types = &self.typed.type_reference_table;
                 if !handle.is_valid() || !types.contains_type_reference(handle) {
                     return None;
                 }
-                return match types.type_reference(handle) {
+                let facts = match types.type_reference(handle) {
                     TypeReferenceNode::Generic { base_symbol, .. } => {
                         if let Some(sign) = self.typed.symbols.integer_family(*base_symbol) {
-                            Some(CarrierFacts::integer(integer_sign(sign), true))
+                            CarrierFacts::integer(integer_sign(sign), true, Some(false))
+                        } else if self.is_data(*base_symbol) {
+                            CarrierFacts {
+                                qualified: Some(false),
+                                ..CarrierFacts::NOT_INTEGER
+                            }
                         } else {
-                            self.is_data(*base_symbol)
-                                .then_some(CarrierFacts::NOT_INTEGER)
+                            return None;
                         }
                     }
                     TypeReferenceNode::Callable { .. }
                     | TypeReferenceNode::Reference { .. }
                     | TypeReferenceNode::FixedArray { .. }
                     | TypeReferenceNode::Slice { .. }
-                    | TypeReferenceNode::Unit => Some(CarrierFacts::NOT_INTEGER),
+                    | TypeReferenceNode::Unit => CarrierFacts {
+                        qualified: Some(false),
+                        ..CarrierFacts::NOT_INTEGER
+                    },
                     TypeReferenceNode::Named { .. }
                     | TypeReferenceNode::Constrained { .. }
-                    | TypeReferenceNode::ConstExpression(_) => None,
+                    | TypeReferenceNode::ConstExpression(_) => return None,
                 };
+                return Some(apply(facts));
             }
         };
         if !symbol.is_valid() {
             return None;
         }
         if let Some(atom) = self.typed.symbols.builtin_type_atom(symbol) {
-            return Some(match atom {
+            let facts = match atom {
                 BuiltinTypeAtom::Integer(carrier) => {
-                    CarrierFacts::integer(integer_sign(carrier.sign()), true)
+                    CarrierFacts::integer(integer_sign(carrier.sign()), true, Some(false))
                 }
                 BuiltinTypeAtom::UnboundedInteger(sign) => {
-                    CarrierFacts::integer(integer_sign(sign), false)
+                    CarrierFacts::integer(integer_sign(sign), false, Some(false))
                 }
-                _ => CarrierFacts::NOT_INTEGER,
-            });
+                _ => CarrierFacts {
+                    qualified: Some(false),
+                    ..CarrierFacts::NOT_INTEGER
+                },
+            };
+            return Some(apply(facts));
         }
         if let Some(sign) = self.typed.symbols.integer_family(symbol) {
-            return Some(CarrierFacts::integer(integer_sign(sign), false));
+            return Some(apply(CarrierFacts::integer(
+                integer_sign(sign),
+                false,
+                Some(false),
+            )));
         }
-        self.is_data(symbol).then_some(CarrierFacts::NOT_INTEGER)
+        if let Some(alias) = self
+            .typed
+            .type_aliases()
+            .iter()
+            .find(|alias| alias.symbol == symbol)
+            && alias.type_parameters.is_empty()
+        {
+            return self
+                .written_carrier(Scope::Own, Written::Reference(alias.expansion))
+                .map(apply);
+        }
+        self.is_data(symbol).then(|| {
+            apply(CarrierFacts {
+                qualified: Some(false),
+                ..CarrierFacts::NOT_INTEGER
+            })
+        })
     }
 
     fn is_data(&self, symbol: SymbolHandle) -> bool {
@@ -314,6 +454,18 @@ impl Program<'_> {
             self.typed.core_vocabulary(machine.symbol)
                 == Some(CoreVocabulary::IntegerCarrier(
                     IntegerCarrierDeclaration::Query,
+                ))
+        })
+    }
+
+    /// Returns true if `call` invokes `integer::bounds<T>()` (`CoreVocabulary`),
+    /// including specializations generated by stage 04.
+    pub(in crate::read) fn is_bounds_query(&self, call: &TableCallExpression) -> bool {
+        use language_core::core_vocabulary::{CoreVocabulary, IntegerCarrierDeclaration};
+        self.called_machine(call).is_some_and(|machine| {
+            self.typed.core_vocabulary(machine.symbol)
+                == Some(CoreVocabulary::IntegerCarrier(
+                    IntegerCarrierDeclaration::BoundsQuery,
                 ))
         })
     }
@@ -421,6 +573,437 @@ impl Program<'_> {
         Some((argument, facet))
     }
 
+    /// Extracts `X` when `expression` is `integer::carrier::<X>().width_bits`.
+    pub(in crate::read) fn carrier_width_read(
+        &self,
+        expression: ExpressionHandle,
+    ) -> Option<Written> {
+        let table = &self.typed.expression_table;
+        if !expression.is_valid() {
+            return None;
+        }
+        let ExpressionNode::Member(member) = table.expression(expression) else {
+            return None;
+        };
+        if !member.receiver.is_valid()
+            || member.case_variant.is_some()
+            || member.member.as_str() != "width_bits"
+        {
+            return None;
+        }
+        let ExpressionNode::Call(call) = table.expression(member.receiver) else {
+            return None;
+        };
+        if !self.is_carrier_query(call)
+            || call.receiver.is_valid()
+            || !table.expression_handles(call.arguments).is_empty()
+        {
+            return None;
+        }
+        let [(_, argument)] = self.call_bindings(call)?[..] else {
+            return None;
+        };
+        Some(argument)
+    }
+
+    /// Extracts `(X, endpoint)` when `expression` is `integer::bounds::<X>().minimum`
+    /// or `integer::bounds::<X>().maximum`.
+    pub(in crate::read) fn bounds_endpoint_read(
+        &self,
+        expression: ExpressionHandle,
+    ) -> Option<(Written, BoundsEndpoint)> {
+        let table = &self.typed.expression_table;
+        if !expression.is_valid() {
+            return None;
+        }
+        let ExpressionNode::Member(member) = table.expression(expression) else {
+            return None;
+        };
+        if !member.receiver.is_valid() || member.case_variant.is_some() {
+            return None;
+        }
+        let endpoint = BoundsEndpoint::of_field(member.member.as_str())?;
+        let ExpressionNode::Call(call) = table.expression(member.receiver) else {
+            return None;
+        };
+        if !self.is_bounds_query(call)
+            || call.receiver.is_valid()
+            || !table.expression_handles(call.arguments).is_empty()
+        {
+            return None;
+        }
+        let [(_, argument)] = self.call_bindings(call)?[..] else {
+            return None;
+        };
+        Some((argument, endpoint))
+    }
+
+    /// Resolves `written` in `scope` to its fixed-width `IntegerType` (concrete
+    /// or parameterized width), returning `None` for unbounded, noninteger, or
+    /// still-rigid types.
+    pub(in crate::read) fn resolve_fixed_integer(
+        &self,
+        id: MachineId,
+        scope: Scope<'_>,
+        written: Written,
+    ) -> Option<semantic_vocabulary::IntegerType> {
+        match self.resolve_written(scope, written) {
+            Bound::Value(ValueType::Scalar(ScalarType::Integer(integer), _))
+                if integer.carrier() == IntegerCarrier::Fixed =>
+            {
+                Some(integer)
+            }
+            Bound::Written(Written::Symbol(symbol)) if symbol.is_valid() => {
+                if let Some(BuiltinTypeAtom::Integer(carrier)) =
+                    self.typed.symbols.builtin_type_atom(symbol)
+                {
+                    return semantic_vocabulary::IntegerType::from_fixed(carrier);
+                }
+                if let Some(alias) = self
+                    .typed
+                    .type_aliases()
+                    .iter()
+                    .find(|alias| alias.symbol == symbol)
+                    && alias.type_parameters.is_empty()
+                {
+                    return self.resolve_fixed_integer(
+                        id,
+                        Scope::Own,
+                        Written::Reference(alias.expansion),
+                    );
+                }
+                None
+            }
+            Bound::Written(Written::Reference(handle)) if handle.is_valid() => {
+                match self.scalar_type(id, handle) {
+                    Ok(ScalarType::Integer(integer))
+                        if integer.carrier() == IntegerCarrier::Fixed =>
+                    {
+                        Some(integer)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `machine`'s `requires` clauses establish `!carrier::<parameter>().qualified`.
+    pub(in crate::read) fn machine_requires_unqualified(
+        &self,
+        machine: &crate::source_state::machine::Machine,
+        parameter: SymbolHandle,
+    ) -> bool {
+        use crate::source_state::signature::SignatureContractKind;
+        let Some(contracts) = self.typed.signature_contracts.span(machine.contracts) else {
+            return false;
+        };
+        for contract in contracts {
+            if contract.kind != SignatureContractKind::Requires {
+                continue;
+            }
+            let Some(facts) = self.typed.proof_facts.span(contract.facts) else {
+                continue;
+            };
+            for fact in facts {
+                if let crate::source_state::domain::ProofFact::Expression(expression) = fact
+                    && self.premise_asserts_unqualified(Scope::Own, *expression, true, parameter)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn premise_asserts_unqualified(
+        &self,
+        scope: Scope<'_>,
+        expression: ExpressionHandle,
+        truth: bool,
+        parameter: SymbolHandle,
+    ) -> bool {
+        use crate::source_state::expression::{BinaryOperator, UnaryOperator};
+        if !expression.is_valid() {
+            return false;
+        }
+        if let Some((argument, Facet::Qualified)) = self.carrier_read(expression) {
+            return !truth && self.written_names_parameter(scope, argument, parameter);
+        }
+        match self.typed.expression_table.expression(expression) {
+            ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::And && truth => {
+                self.premise_asserts_unqualified(scope, binary.left, true, parameter)
+                    || self.premise_asserts_unqualified(scope, binary.right, true, parameter)
+            }
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
+                self.premise_asserts_unqualified(scope, unary.operand, !truth, parameter)
+            }
+            ExpressionNode::Call(call) if truth => {
+                self.contract_value(scope, call)
+                    .is_some_and(|(bindings, stated)| {
+                        self.premise_asserts_unqualified(
+                            Scope::Callee(&bindings),
+                            stated,
+                            true,
+                            parameter,
+                        )
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// Resolves `carrier::<T>().width_bits`, `bounds::<T>().minimum`/`.maximum`,
+    /// or a statically satisfied zero-argument query call whose `ensures` reads
+    /// one of those on a `WidthParameter` owned by `id`.
+    pub(in crate::read) fn resolve_carrier_query(
+        &self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        source: crate::SourceOrigin,
+    ) -> Checked<Option<CarrierQuery>> {
+        use semantic_vocabulary::IntegerWidth;
+        if !expression.is_valid() {
+            return Ok(None);
+        }
+        let table = &self.typed.expression_table;
+        match table.expression(expression) {
+            ExpressionNode::Member(_) => {
+                if let Some(written) = self.carrier_width_read(expression) {
+                    let query = match self.resolve_fixed_integer(id, Scope::Own, written) {
+                        Some(integer) => match integer.width() {
+                            Some(IntegerWidth::Bits(bits)) => {
+                                CarrierQuery::WidthBits(u64::from(bits))
+                            }
+                            Some(IntegerWidth::Parameter(param)) => {
+                                if param.owner != id {
+                                    return Err(crate::read::refuse_at(
+                                        id,
+                                        crate::Unserved::Type(
+                                            "integer width parameter from an enclosing caller",
+                                        ),
+                                    ));
+                                }
+                                CarrierQuery::WidthParam(param)
+                            }
+                            None => CarrierQuery::WidthBits(0),
+                        },
+                        None => CarrierQuery::WidthBits(0),
+                    };
+                    return Ok(Some(query));
+                }
+                if let Some((written, endpoint)) = self.bounds_endpoint_read(expression) {
+                    let integer = self
+                        .resolve_fixed_integer(id, Scope::Own, written)
+                        .ok_or_else(|| {
+                            crate::reject(
+                                id,
+                                source,
+                                "integer bounds query requires an unqualified fixed-width integer type",
+                            )
+                        })?;
+                    if matches!(
+                        integer.width(),
+                        Some(IntegerWidth::Parameter(param)) if param.owner != id
+                    ) {
+                        return Err(crate::read::refuse_at(
+                            id,
+                            crate::Unserved::Type(
+                                "integer width parameter from an enclosing caller",
+                            ),
+                        ));
+                    }
+                    return Ok(Some(CarrierQuery::Bounds { integer, endpoint }));
+                }
+            }
+            ExpressionNode::Call(call) => {
+                let Some((bindings, stated)) = self.contract_value_inner(Scope::Own, call, true)
+                else {
+                    return Ok(None);
+                };
+                let target = self.called_machine(call).map(|machine| machine.symbol);
+                if let Some(written) = self.carrier_width_read(stated)
+                    && let Some(integer) =
+                        self.resolve_fixed_integer(id, Scope::Callee(&bindings), written)
+                    && let Some(IntegerWidth::Parameter(param)) = integer.width()
+                    && param.owner == id
+                {
+                    if let Some(target) = target {
+                        self.visible_to(id, target)?;
+                    }
+                    return Ok(Some(CarrierQuery::WidthParam(param)));
+                }
+                if let Some((written, endpoint)) = self.bounds_endpoint_read(stated)
+                    && let Some(integer) =
+                        self.resolve_fixed_integer(id, Scope::Callee(&bindings), written)
+                    && matches!(
+                        integer.width(),
+                        Some(IntegerWidth::Parameter(param)) if param.owner == id
+                    )
+                {
+                    if let Some(target) = target {
+                        self.visible_to(id, target)?;
+                    }
+                    return Ok(Some(CarrierQuery::Bounds { integer, endpoint }));
+                }
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    /// Lowers a resolved `CarrierQuery` to a body expression.
+    pub(in crate::read) fn carrier_query_expression(
+        &self,
+        id: MachineId,
+        query: CarrierQuery,
+        source: crate::SourceOrigin,
+    ) -> Checked<crate::body::Expression> {
+        use crate::body::{Expression, ExpressionKind, Policy, Strict};
+        use semantic_vocabulary::{IntegerType, IntegerValue, IntegerWidth};
+        let u64_int = IntegerType::width_binder();
+        let u64_type = ValueType::plain(ScalarType::Integer(u64_int));
+        let wrap = |kind, result| Expression {
+            call_context: None,
+            kind,
+            result: Some(result),
+            source,
+        };
+        match query {
+            CarrierQuery::WidthBits(bits) => Ok(wrap(
+                ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(bits))),
+                u64_type,
+            )),
+            CarrierQuery::WidthParam(param) => Ok(wrap(
+                ExpressionKind::Slot(self.width_parameter_slot(id, param)?),
+                u64_type,
+            )),
+            CarrierQuery::Bounds { integer, endpoint } => {
+                let target_type = ValueType::plain(ScalarType::Integer(integer));
+                match integer.width() {
+                    Some(IntegerWidth::Bits(_)) => {
+                        let small = match endpoint {
+                            BoundsEndpoint::Minimum => integer.minimum_value(),
+                            BoundsEndpoint::Maximum => integer.maximum_value(),
+                        };
+                        if let Some(value) = small {
+                            return Ok(wrap(ExpressionKind::Integer(value), target_type));
+                        }
+                        let wide =
+                            concrete_endpoint_bigint(integer, endpoint).ok_or_else(|| {
+                                crate::reject(
+                                    id,
+                                    source,
+                                    "fixed-width integer exceeds compiler resource limit",
+                                )
+                            })?;
+                        Ok(wrap(
+                            ExpressionKind::WideInteger(Box::new(wide)),
+                            target_type,
+                        ))
+                    }
+                    Some(IntegerWidth::Parameter(param)) => {
+                        let cast_const = |value: IntegerValue, small_int: IntegerType| {
+                            let small_type = ValueType::plain(ScalarType::Integer(small_int));
+                            wrap(
+                                ExpressionKind::Cast(Box::new(wrap(
+                                    ExpressionKind::Integer(value),
+                                    small_type,
+                                ))),
+                                target_type,
+                            )
+                        };
+                        match (integer.sign(), endpoint) {
+                            (IntegerSign::Unsigned, BoundsEndpoint::Minimum) => {
+                                Ok(cast_const(IntegerValue::Unsigned(0), u64_int))
+                            }
+                            (IntegerSign::Unsigned, BoundsEndpoint::Maximum) => {
+                                let zero = cast_const(IntegerValue::Unsigned(0), u64_int);
+                                Ok(wrap(
+                                    ExpressionKind::BitwiseNot(Box::new(zero)),
+                                    target_type,
+                                ))
+                            }
+                            (IntegerSign::Signed, BoundsEndpoint::Minimum) => {
+                                let i64_int = IntegerType::new(IntegerSign::Signed, 64)
+                                    .expect("i64 is a fixed integer carrier");
+                                let neg_one = cast_const(IntegerValue::Signed(-1), i64_int);
+                                let width_slot = self.width_parameter_slot(id, param)?;
+                                let width_expr = wrap(ExpressionKind::Slot(width_slot), u64_type);
+                                let one_expr = wrap(
+                                    ExpressionKind::Integer(IntegerValue::Unsigned(1)),
+                                    u64_type,
+                                );
+                                let shift = wrap(
+                                    ExpressionKind::Strict {
+                                        operation: Strict::Subtract,
+                                        policy: None,
+                                        left: Box::new(width_expr),
+                                        right: Box::new(one_expr),
+                                    },
+                                    u64_type,
+                                );
+                                Ok(wrap(
+                                    ExpressionKind::Strict {
+                                        operation: Strict::ShiftLeft,
+                                        policy: Some(Policy::Wrapping),
+                                        left: Box::new(neg_one),
+                                        right: Box::new(shift),
+                                    },
+                                    target_type,
+                                ))
+                            }
+                            (IntegerSign::Signed, BoundsEndpoint::Maximum) => {
+                                let min_expr = self.carrier_query_expression(
+                                    id,
+                                    CarrierQuery::Bounds {
+                                        integer,
+                                        endpoint: BoundsEndpoint::Minimum,
+                                    },
+                                    source,
+                                )?;
+                                Ok(wrap(
+                                    ExpressionKind::BitwiseNot(Box::new(min_expr)),
+                                    target_type,
+                                ))
+                            }
+                        }
+                    }
+                    None => Err(crate::reject(
+                        id,
+                        source,
+                        "integer bounds query requires an unqualified fixed-width integer type",
+                    )),
+                }
+            }
+        }
+    }
+
+    fn width_parameter_slot(
+        &self,
+        id: MachineId,
+        param: semantic_vocabulary::WidthParameter,
+    ) -> Checked<usize> {
+        let signature = self
+            .signatures
+            .get(id)
+            .ok_or_else(|| crate::publication::identity(id, "missing signature for width slot"))?;
+        let values = crate::body::formal_values(
+            signature.parameters.iter().enumerate().map(|(pos, ty)| {
+                (
+                    *ty,
+                    signature.is_erased(pos),
+                    signature.borrowed(pos).is_some(),
+                )
+            }),
+            signature.result,
+        );
+        values
+            .iter()
+            .position(|value| *value == Some(param.value))
+            .ok_or_else(|| crate::publication::identity(id, "width parameter without a slot"))
+    }
+
     /// Evaluates `integer::carrier::<X>().field` in `scope`: returns
     /// `Some(None)` if `X` leaves that facet open, or `None` if not such a read.
     pub(in crate::read) fn carrier_member(
@@ -513,6 +1096,16 @@ impl Program<'_> {
         scope: Scope<'_>,
         call: &TableCallExpression,
     ) -> Option<(Vec<(SymbolHandle, Bound)>, ExpressionHandle)> {
+        self.contract_value_inner(scope, call, false)
+    }
+
+    fn contract_value_inner(
+        &self,
+        scope: Scope<'_>,
+        call: &TableCallExpression,
+        admit_satisfied_requires: bool,
+    ) -> Option<(Vec<(SymbolHandle, Bound)>, ExpressionHandle)> {
+        use crate::read::types::{Reading, TypeTruth};
         use crate::source_state::expression::BinaryOperator;
         use crate::source_state::signature::SignatureContractKind;
         let typed = self.typed;
@@ -520,6 +1113,7 @@ impl Program<'_> {
         if call.receiver.is_valid()
             || !table.expression_handles(call.arguments).is_empty()
             || self.is_carrier_query(call)
+            || self.is_bounds_query(call)
         {
             return None;
         }
@@ -544,7 +1138,31 @@ impl Program<'_> {
                 let (Some((_, argument)), None) = (bound.next(), bound.next()) else {
                     return None;
                 };
-                bindings.push((parameter.symbol, self.resolve_written(scope, *argument)));
+                let bound = match scope {
+                    Scope::Own => Bound::Written(*argument),
+                    Scope::Callee(_) => {
+                        let (resolved, saw_constraint, open_qualification) =
+                            self.resolve_written_with_qualification(scope, *argument);
+                        if saw_constraint || open_qualification {
+                            let mut facts = match resolved {
+                                Bound::Value(value_type) => self.value_carrier(value_type),
+                                Bound::Written(inner) => {
+                                    self.written_carrier(Scope::Own, inner).unwrap_or_default()
+                                }
+                                Bound::Facts(facts) => facts,
+                            };
+                            if saw_constraint {
+                                facts.qualified = Some(true);
+                            } else if open_qualification {
+                                facts.qualified = None;
+                            }
+                            Bound::Facts(facts)
+                        } else {
+                            resolved
+                        }
+                    }
+                };
+                bindings.push((parameter.symbol, bound));
             }
         }
         let mut stated = None;
@@ -552,6 +1170,20 @@ impl Program<'_> {
             let facts = typed.proof_facts.span(contract.facts)?;
             match contract.kind {
                 SignatureContractKind::Ensures => {}
+                SignatureContractKind::Requires if admit_satisfied_requires => {
+                    for fact in facts {
+                        let crate::source_state::domain::ProofFact::Expression(expression) = fact
+                        else {
+                            return None;
+                        };
+                        if self.type_truth(Scope::Callee(&bindings), *expression, Reading::Stated)
+                            != Some(TypeTruth::Known(true))
+                        {
+                            return None;
+                        }
+                    }
+                    continue;
+                }
                 _ if facts.is_empty() => continue,
                 _ => return None,
             }
@@ -638,6 +1270,16 @@ impl Program<'_> {
                 continue;
             }
             if let Some((argument, _)) = self.carrier_read(expression)
+                && self.written_names_parameter(Scope::Own, argument, parameter)
+            {
+                return true;
+            }
+            if let Some(argument) = self.carrier_width_read(expression)
+                && self.written_names_parameter(Scope::Own, argument, parameter)
+            {
+                return true;
+            }
+            if let Some((argument, _)) = self.bounds_endpoint_read(expression)
                 && self.written_names_parameter(Scope::Own, argument, parameter)
             {
                 return true;
@@ -757,6 +1399,16 @@ impl Program<'_> {
             {
                 return true;
             }
+            if let Some(argument) = self.carrier_width_read(current)
+                && self.written_names_parameter(scope, argument, parameter)
+            {
+                return true;
+            }
+            if let Some((argument, _)) = self.bounds_endpoint_read(current)
+                && self.written_names_parameter(scope, argument, parameter)
+            {
+                return true;
+            }
             match table.expression(current) {
                 ExpressionNode::Binary(binary) => {
                     pending.push(binary.left);
@@ -796,6 +1448,24 @@ impl Program<'_> {
             _ => false,
         }
     }
+}
+
+pub(in crate::read) fn concrete_endpoint_bigint(
+    integer: semantic_vocabulary::IntegerType,
+    endpoint: BoundsEndpoint,
+) -> Option<bignum::BigInt> {
+    let bits = integer.bits()?;
+    if bits == 0 || bits > semantic_vocabulary::MAXIMUM_FIXED_INTEGER_WIDTH {
+        return None;
+    }
+    let bits = usize::from(bits);
+    let one = bignum::BigInt::from_u64(1);
+    Some(match (integer.sign(), endpoint) {
+        (IntegerSign::Unsigned, BoundsEndpoint::Minimum) => bignum::BigInt::zero(),
+        (IntegerSign::Unsigned, BoundsEndpoint::Maximum) => one.shl_bits(bits).sub(&one),
+        (IntegerSign::Signed, BoundsEndpoint::Minimum) => one.shl_bits(bits - 1).negate(),
+        (IntegerSign::Signed, BoundsEndpoint::Maximum) => one.shl_bits(bits - 1).sub(&one),
+    })
 }
 
 fn integer_sign(sign: numerics::integer_carrier::IntegerSign) -> IntegerSign {

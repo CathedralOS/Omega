@@ -189,6 +189,9 @@ impl<'t> Program<'t> {
                 });
             }
         }
+        if let Some(query) = self.resolve_carrier_query(id, handle, source)? {
+            return self.carrier_query_expression(id, query, source);
+        }
         let type_truth = if matches!(node, ExpressionNode::Binary(_) | ExpressionNode::Member(_)) {
             let owner = self.machine_symbol(id)?;
             self.read_static_truth(id, owner, handle, crate::read::types::Reading::Value)?

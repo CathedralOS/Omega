@@ -115,6 +115,8 @@ impl<'t> Program<'t> {
         self.open_widths.clone_from(&row.context.open_widths);
         self.open_extents.clone_from(&row.context.open_extents);
         self.rigid_carriers.clone_from(&row.context.rigid_carriers);
+        self.open_qualification_params
+            .clone_from(&row.context.open_qualification_params);
         let synthetic_width_binders = row.context.synthetic_width_binders;
         let open_widths = row.context.open_widths.len();
         let open_extents = row.context.open_extents.len();
