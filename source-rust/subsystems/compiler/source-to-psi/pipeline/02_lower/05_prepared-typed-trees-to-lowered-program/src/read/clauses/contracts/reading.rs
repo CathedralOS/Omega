@@ -105,14 +105,24 @@ impl Program<'_> {
             .expression_table
             .expression_handles(application.arguments);
         let read = if self.mathematical_definition(proposition_symbol).is_some() {
-            if !application.binder_arguments.is_empty() {
-                return Err(unserved(
-                    "mathematical family with unapplied static binders",
-                ));
-            }
+            let machine_arguments = application
+                .binder_arguments
+                .iter()
+                .map(
+                    |argument| crate::source_state::expression::StaticMachineArgument {
+                        symbol: argument.symbol,
+                        path: argument.path.clone(),
+                        const_literal: argument.const_literal.clone(),
+                        evidence_projection: argument.evidence_projection.clone(),
+                        ..Default::default()
+                    },
+                )
+                .collect::<Vec<_>>()
+                .into_boxed_slice();
             let call = TableCallExpression {
                 target: application.name.clone(),
                 target_symbol: proposition_symbol,
+                machine_arguments,
                 arguments: application.arguments,
                 ..TableCallExpression::default()
             };
@@ -698,6 +708,22 @@ impl Program<'_> {
                 }
                 return canonical::equal(term, ScalarTerm::Boolean(true), id);
             }
+            ExpressionNode::Integer(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::MachineValue(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {
+                return Err(reject(
+                    id,
+                    expr_origin,
+                    "a contract predicate must have type bool",
+                ));
+            }
             _ => {}
         }
         let ExpressionNode::Binary(binary) = typed.expression_table.expression(expression) else {
@@ -1060,7 +1086,11 @@ impl Program<'_> {
             }));
         }
         if operator == BinaryOperator::CaseMembership {
-            return unserved("case membership");
+            return Err(crate::reject(
+                id,
+                expr_origin,
+                "case membership requires a sum case on the right-hand side",
+            ));
         }
         // Read predicate operands as clauses so short-circuit guards and case
         // tests work identically. Fold static Booleans (like
@@ -1124,17 +1154,30 @@ impl Program<'_> {
             if let ClauseTerm::Place(subject, left_type) = left_term {
                 let right_term = self.clause_term(id, scope, right, ClauseUse::Scalar(None))?;
                 let ClauseTerm::Place(other, right_type) = right_term else {
-                    return unserved("sum comparison needs two operands of the same type");
-                };
-                if !matches!(comparison, BinaryOperator::Equal | BinaryOperator::NotEqual)
-                    || !self.intrinsic_enum_equality(
+                    return Err(crate::reject(
                         id,
-                        Some(left_type),
-                        Some(right_type),
                         expr_origin,
-                    )?
-                {
-                    return unserved("sum comparison needs intrinsic tag equality");
+                        "comparison operands have different types",
+                    ));
+                };
+                if !matches!(comparison, BinaryOperator::Equal | BinaryOperator::NotEqual) {
+                    return Err(crate::reject(
+                        id,
+                        expr_origin,
+                        "sum or record values cannot be ordered without a selected comparison operator",
+                    ));
+                }
+                if !self.intrinsic_enum_equality(
+                    id,
+                    Some(left_type),
+                    Some(right_type),
+                    expr_origin,
+                )? {
+                    return Err(crate::reject(
+                        id,
+                        expr_origin,
+                        "equality on this structural type requires a selected `Equatable` operator",
+                    ));
                 }
                 *operands = [
                     self.operator_operand_reference(left_type),
@@ -1249,7 +1292,7 @@ impl Program<'_> {
                 ],
                 id,
             ),
-            _ => unserved("comparison"),
+            _ => unreachable!("read_comparison_clause handles only comparison operators"),
         }
     }
 }
@@ -1287,6 +1330,21 @@ mod tests {
                     operator: BinaryOperator::Add,
                     left: bool_true,
                     right: bool_false,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+
+        let int_lit = typed.expression_table.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::from_value(42),
+        ));
+        let bad_case_mem =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::CaseMembership,
+                    left: bool_true,
+                    right: int_lit,
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
                     policy_operands: None,
                     negation: false,
@@ -1343,6 +1401,335 @@ mod tests {
         assert_eq!(
             program
                 .read_clause(id, &scope, bool_less, &mut operands)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Non-Boolean literal used as a clause -> Violation.
+        assert_eq!(
+            program
+                .read_clause(id, &scope, int_lit, &mut operands)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Case membership with non-case right-hand side -> Violation.
+        assert_eq!(
+            program
+                .read_clause(id, &scope, bad_case_mem, &mut operands)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+    }
+
+    #[test]
+    fn named_proposition_forwards_static_binders_and_rejects_invalid_structural_comparisons() {
+        use crate::source_state::data::{
+            DataDefinition, DataField, DataMember, TypeParameter, TypeParameterKind,
+        };
+        use crate::source_state::expression::NamePath;
+        use crate::source_state::mathematical::{
+            MathematicalBody, MathematicalDefinition, MathematicalParameter, MathematicalType,
+        };
+        use crate::source_state::name::Identifier;
+        use crate::source_state::proposition::{
+            PropositionBinderArgument, PropositionBinderArgumentKind,
+        };
+        use crate::source_symbols::{
+            SymbolTableBuilder, builtin_function_symbols, builtin_type_symbols,
+            fixed_core_declaration_symbols,
+        };
+        use numerics::integer_carrier::FixedInteger;
+        use semantic_vocabulary::{IntegerSign, IntegerType, ValueId};
+        use symbols::{
+            BuiltinFunction, BuiltinTypeAtom, FixedCoreDeclaration, SymbolKind, SymbolNameRef,
+        };
+
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols()
+                .into_iter()
+                .chain(builtin_function_symbols())
+                .chain(fixed_core_declaration_symbols())
+                .chain([
+                    (SymbolKind::Data, SymbolNameRef::Static("Pair")),
+                    (SymbolKind::Field, SymbolNameRef::Static("x")),
+                    (
+                        SymbolKind::MathematicalDefinition,
+                        SymbolNameRef::Static("eq_typed"),
+                    ),
+                    (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("a")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("b")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("witness")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("lhs")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("rhs")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("p")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("q")),
+                ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let base =
+            symbols::BUILTIN_TYPE_COUNT + BuiltinFunction::COUNT + FixedCoreDeclaration::COUNT;
+        let pair_sym = handles[base];
+        let pair_x = handles[base + 1];
+        let eq_sym = handles[base + 2];
+        let type_t = handles[base + 3];
+        let param_a = handles[base + 4];
+        let param_b = handles[base + 5];
+        let param_w = handles[base + 6];
+        let caller_lhs = handles[base + 7];
+        let caller_rhs = handles[base + 8];
+        let caller_p = handles[base + 9];
+        let caller_q = handles[base + 10];
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .unwrap();
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let pair_members = typed
+            .data_members
+            .insert_many([DataMember::Field(DataField {
+                symbol: pair_x,
+                name: Identifier::generated("x"),
+                type_reference: u32_ref,
+                relevance: language_core::BindingRelevance::Relevant,
+                ..Default::default()
+            })]);
+        typed.push_data_definition(DataDefinition {
+            symbol: pair_sym,
+            name: Identifier::generated("Pair"),
+            members: pair_members,
+            ..Default::default()
+        });
+        let pair_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: pair_sym,
+            name: Identifier::generated("Pair"),
+        });
+
+        let zero = typed.expression_table.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::from_value(0),
+        ));
+        let zero_type = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::ConstExpression(zero));
+        let zero_args = typed
+            .type_reference_table
+            .insert_type_reference_handles([zero_type]);
+        let strict_symbol = typed
+            .symbols
+            .fixed_core_declaration_symbol(FixedCoreDeclaration::Strict)
+            .unwrap();
+        let strict_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: strict_symbol,
+                base_name: Identifier::generated("core::Strict"),
+                lifetime_arguments: Vec::new(),
+                arguments: zero_args,
+            });
+        let strict_math = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(strict_ref));
+        let u32_math = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(u32_ref));
+        let t_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: type_t,
+            name: Identifier::generated("T"),
+        });
+        let t_math = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(t_ref));
+
+        let name_expr = |typed: &mut TypedTrees, symbol, text: &str| {
+            typed.expression_table.insert_name_path(&NamePath::resolved(
+                vec![Identifier::generated(text)],
+                symbol,
+                symbol,
+            ))
+        };
+        let a_expr = name_expr(&mut typed, param_a, "a");
+        let b_expr = name_expr(&mut typed, param_b, "b");
+        let body = typed
+            .expression_table
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                operator: BinaryOperator::Equal,
+                left: a_expr,
+                right: b_expr,
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
+                negation: false,
+            }));
+        let binders = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: type_t,
+            name: Identifier::generated("T"),
+            kind: TypeParameterKind::Type,
+            ..Default::default()
+        }]);
+        let params = typed.mathematical_parameters.insert_many([
+            MathematicalParameter {
+                symbol: param_a,
+                name: Identifier::generated("a"),
+                relevance: language_core::BindingRelevance::Relevant,
+                ty: u32_math,
+            },
+            MathematicalParameter {
+                symbol: param_b,
+                name: Identifier::generated("b"),
+                relevance: language_core::BindingRelevance::Relevant,
+                ty: u32_math,
+            },
+            MathematicalParameter {
+                symbol: param_w,
+                name: Identifier::generated("witness"),
+                relevance: language_core::BindingRelevance::Relevant,
+                ty: t_math,
+            },
+        ]);
+        typed.push_mathematical_definition(MathematicalDefinition {
+            symbol: eq_sym,
+            name: Identifier::generated("eq_typed"),
+            binders,
+            parameters: params,
+            result: strict_math,
+            body: MathematicalBody::Definition(body),
+            ..Default::default()
+        });
+
+        let lhs_expr = name_expr(&mut typed, caller_lhs, "lhs");
+        let rhs_expr = name_expr(&mut typed, caller_rhs, "rhs");
+        let p_expr = name_expr(&mut typed, caller_p, "p");
+        let q_expr = name_expr(&mut typed, caller_q, "q");
+        let call_args = typed
+            .expression_table
+            .insert_expression_handles([lhs_expr, rhs_expr, lhs_expr]);
+        let place_vs_scalar =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::Equal,
+                    left: p_expr,
+                    right: lhs_expr,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+        let place_order =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::Less,
+                    left: p_expr,
+                    right: q_expr,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+
+        let id = MachineId::new(1).unwrap();
+        let mut program = Program::new(&typed, false);
+        let pair_ty = program.value_type(id, pair_ref).unwrap();
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let slots = [
+            Slot {
+                symbol: caller_p,
+                value_type: pair_ty,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+            Slot {
+                symbol: caller_q,
+                value_type: pair_ty,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+        ];
+        let bound = [
+            (
+                caller_lhs,
+                ScalarTerm::value(ValueId::new(1).unwrap(), u32_scalar),
+            ),
+            (
+                caller_rhs,
+                ScalarTerm::value(ValueId::new(2).unwrap(), u32_scalar),
+            ),
+        ];
+        let scope = ClauseScope {
+            slots: &slots,
+            values: &[],
+            bound: &bound,
+            owner: root,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+
+        // Positive twin: `named_proposition` forwards `binder_arguments` to `applied_definition`.
+        let app = PropositionApplication {
+            name: Identifier::generated("eq_typed"),
+            proposition: eq_sym,
+            binder_arguments: Box::new([PropositionBinderArgument {
+                kind: PropositionBinderArgumentKind::Type,
+                path: Box::new([Identifier::generated("u32")]),
+                const_literal: None,
+                evidence_projection: None,
+                symbol: u32_symbol,
+            }]),
+            arguments: call_args,
+        };
+        let (prop, _) = program
+            .named_proposition(id, &scope, &app)
+            .expect("named_proposition with static binder argument must unfold cleanly");
+        assert!(matches!(prop, Proposition::Equal(_, _)));
+
+        // Negative twin 1: missing binder argument rejects as Violation.
+        let missing_binder_app = PropositionApplication {
+            binder_arguments: Box::new([]),
+            ..app
+        };
+        assert_eq!(
+            program
+                .named_proposition(id, &scope, &missing_binder_app)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Negative twin 2: structural place compared to scalar -> Violation.
+        let mut operands = [None, None];
+        assert_eq!(
+            program
+                .read_clause(id, &scope, place_vs_scalar, &mut operands)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Negative twin 3: ordering two structural places without a comparison operator -> Violation.
+        assert_eq!(
+            program
+                .read_clause(id, &scope, place_order, &mut operands)
                 .unwrap_err()
                 .reason,
             Violation
