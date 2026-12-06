@@ -858,11 +858,40 @@ pub(in crate::foundation_validation) fn validate_structural_arguments(
                     parameter.access == StructuralAccess::Owned
                         && parameter.multiplicity == StructuralMultiplicity::Unrestricted
                 }) || result.is_some());
+        let source = terminal_semantics::structural_argument_source(
+            machine,
+            argument.place,
+            expected.position,
+        );
+        let backing = source.as_deref();
         if owned_array_payload {
             let payload_loan =
                 argument.access == expected.access && argument.access != StructuralAccess::Owned;
+            // Borrowing the whole array keeps the membership of every scalar
+            // element on the same storage, including across a mutable loan.
+            let same_element_loan = payload_loan
+                && argument.path.is_empty()
+                && !expected.projected_qualifications.is_empty()
+                && backing.is_some_and(|source| {
+                    source.structural_type == expected.structural_type
+                        && source.qualifications == expected.qualifications
+                        && source.projected_qualifications == expected.projected_qualifications
+                        && source.additional_input_qualifications
+                            == expected.additional_input_qualifications
+                })
+                && terminal_semantics::scalar_qualifications::scalar_array_leaf_projection(
+                    module,
+                    actual_type,
+                )
+                .is_some_and(|(_, path)| {
+                    expected
+                        .projected_qualifications
+                        .iter()
+                        .all(|row| row.path == path)
+                });
             let supported = |carrier, whole: &[_], projected: &[_]| {
                 projected.is_empty()
+                    || same_element_loan
                     || payload_loan
                         && pure_byte_qualifications(
                             module.types.structural_types.iter(),
@@ -913,12 +942,6 @@ pub(in crate::foundation_validation) fn validate_structural_arguments(
                 );
             }
         }
-        let source = terminal_semantics::structural_argument_source(
-            machine,
-            argument.place,
-            expected.position,
-        );
-        let backing = source.as_deref();
         let no_result_claims = !result.is_some_and(|result| {
             !result.claims.is_empty() || !result.qualification_establishments.is_empty()
         }) && !has_entry_claims(machine, argument.place);
