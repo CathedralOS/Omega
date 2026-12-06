@@ -5631,4 +5631,113 @@ mod tests {
             .is_err()
         );
     }
+
+    #[test]
+    fn shift_left_with_opaque_unit_value_preserves_compositional_transport() {
+        use crate::Budget;
+        use crate::bounded_denotation::verify_bounded_certificate;
+        use semantic_vocabulary::IntegerMathTerm;
+
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let v_a = ValueId::new(1).unwrap();
+        let v_b = ValueId::new(2).unwrap();
+        let v_bit = ValueId::new(3).unwrap();
+        let v_cnt = ValueId::new(4).unwrap();
+        let val = |id| ScalarTerm::value(id, ScalarType::Integer(u32_ty));
+        let lit = |n: u128| ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(n)).unwrap();
+        let mlit = |n: u128| IntegerMathTerm::literal(IntegerValue::Unsigned(n));
+        let a = val(v_a);
+        let b = val(v_b);
+        let bit = val(v_bit);
+        let cnt = val(v_cnt);
+        let ctx = PropositionContext::from_value_types([
+            (v_a, ScalarType::Integer(u32_ty)),
+            (v_b, ScalarType::Integer(u32_ty)),
+            (v_bit, ScalarType::Integer(u32_ty)),
+            (v_cnt, ScalarType::Integer(u32_ty)),
+        ])
+        .unwrap();
+
+        // `bit = a ^ b` where `a = 3`, `b = 2` so `bit` evaluates to `1`, yet
+        // contains an opaque `IntegerBitwiseXor`. `ShiftLeft { value: Embed(3 ^ 2), count: 2 }`
+        // must keep the compositional `int_mul(3 ^ 2, pow2(2))` form instead of
+        // collapsing to `pow2(2)` so transport from `bit << cnt` meets it cleanly.
+        let xor = |l: ScalarTerm, r: ScalarTerm| ScalarTerm::IntegerBitwiseXor {
+            scalar_type: u32_ty,
+            left: Box::new(l),
+            right: Box::new(r),
+        };
+        let eqs = vec![
+            Proposition::Equal(a.clone(), lit(3)),
+            Proposition::Equal(b.clone(), lit(2)),
+            Proposition::Equal(bit.clone(), xor(a, b)),
+            Proposition::Equal(cnt.clone(), lit(2)),
+        ];
+        let eq_nodes: Vec<Arc<ProofNode>> = eqs
+            .iter()
+            .enumerate()
+            .map(|(index, eq)| {
+                Arc::new(ProofNode {
+                    conclusion: eq.clone(),
+                    rule: ProofRule::SemanticAxiom { index },
+                })
+            })
+            .collect();
+
+        let closed_shift = IntegerMathTerm::ShiftLeft {
+            value: Box::new(IntegerMathTerm::Embed(Box::new(xor(lit(3), lit(2))))),
+            count: Box::new(mlit(2)),
+        };
+        let open_shift = IntegerMathTerm::ShiftLeft {
+            value: Box::new(IntegerMathTerm::MathValue {
+                source_type: u32_ty,
+                value: v_bit,
+            }),
+            count: Box::new(IntegerMathTerm::MathValue {
+                source_type: u32_ty,
+                value: v_cnt,
+            }),
+        };
+        let ok_bound = mlit(4);
+        let ok_prem = Proposition::IntegerMathLessOrEqual(closed_shift.clone(), ok_bound.clone());
+        let ok_goal = Proposition::IntegerMathLessOrEqual(open_shift.clone(), ok_bound);
+        let ok_proof = ProofNode {
+            conclusion: ok_goal.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: ok_prem,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: eq_nodes.clone(),
+            },
+        };
+        verify_bounded_certificate(&ctx, &ok_goal, &[], &eqs, &ok_proof, &mut Budget::default())
+            .expect("ShiftLeft over opaque closed expression evaluating to 1 must transport");
+
+        // Negative twin: `(3 ^ 2) << 2 = 4`, so `<= 3` must be refused.
+        let bad_bound = mlit(3);
+        let bad_prem = Proposition::IntegerMathLessOrEqual(closed_shift, bad_bound.clone());
+        let bad_goal = Proposition::IntegerMathLessOrEqual(open_shift, bad_bound);
+        let bad_proof = ProofNode {
+            conclusion: bad_goal.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: bad_prem,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: eq_nodes,
+            },
+        };
+        assert!(
+            verify_bounded_certificate(
+                &ctx,
+                &bad_goal,
+                &[],
+                &eqs,
+                &bad_proof,
+                &mut Budget::default()
+            )
+            .is_err()
+        );
+    }
 }

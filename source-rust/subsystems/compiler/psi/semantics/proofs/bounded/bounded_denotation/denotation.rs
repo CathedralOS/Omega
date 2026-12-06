@@ -2565,7 +2565,9 @@ impl Denotation {
                     {
                         let count_t = self.math_term(count)?;
                         let pow = self.pow2_term(count_t)?;
-                        if eval_closed_math(value)? == Some(BigInt::from_u64(1)) {
+                        if is_compositional_closed(value)
+                            && eval_closed_math(value)? == Some(BigInt::from_u64(1))
+                        {
                             return Ok(pow);
                         }
                         let value_t = self.math_term(value)?;
