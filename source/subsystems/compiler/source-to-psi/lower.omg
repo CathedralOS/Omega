@@ -2875,6 +2875,7 @@ machine lower_one_rank_comp(
         let p: |arena|::Param = prog.params[d.first_param];
         let formal: u16 = resolve_type_in_file(src, prog, d.file_id, p.type_start, p.type_len);
         let result: u16 = resolve_type_in_file(src, prog, d.file_id, d.ret_type_start, d.ret_type_len);
+        let saved: u64 = ir.call_arg_count;
         let args: u64 = match formal == subject.type_id && result != |fir|::TY_BOOL && |fir|::int_bit_width(result) > 0 {
             true -> |fir|::push_call_arg(ir, subject.val_id, pos), false -> 0
         };
@@ -2882,6 +2883,8 @@ machine lower_one_rank_comp(
             true -> lower_measure_body(src, prog, d.body_start, d.body_len, result, measure, args, pos, ir),
             false -> err_expr(ir, pos)
         };
+        // Each rank instruction retains the computed value. The formal binding is temporary.
+        ir.call_arg_count = saved;
         match value.val_id > 0 && value.type_id == result { true -> value.val_id, false -> fail_zero(ir, pos) }
     }
     machine do_field(src: @[u8], prog: @|arena|::ProgramArena, comp: |arena|::RankCompSpan,
