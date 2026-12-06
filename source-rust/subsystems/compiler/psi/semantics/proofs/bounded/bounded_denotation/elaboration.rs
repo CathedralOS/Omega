@@ -1332,7 +1332,24 @@ impl<'a> Elaboration<'a> {
                     self.rules.insert(rule);
                     return Ok(ev);
                 }
-                let derived = if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
+                let derived = if let Some(ev) =
+                    self.denotation.correlated_remainder_bound_evidence(
+                        rb,
+                        root,
+                        witness,
+                        &defs,
+                        &proof.conclusion,
+                    )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.direct_remainder_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &defs,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
                     false,
                     rb,
                     root,
