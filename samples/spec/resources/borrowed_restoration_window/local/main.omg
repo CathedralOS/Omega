@@ -19,7 +19,7 @@ machine main() crashes? Trap {
         true -> done(val),
         _ -> bad()
     }
-    machine done(v: u64) {
+    machine done(v: u64) requires v >= 100u64 && v <= 100u64 {
         let diff: u64 = v - 100u64;
     }
     machine bad() crashes Trap {
