@@ -101,3 +101,21 @@ fn weighted_budget_can_exclude_the_digit_counters_upper_endpoint() {
         "{invalid:?}"
     );
 }
+
+#[test]
+fn weighted_bound_uses_both_normal_return_equations() {
+    let source = include_str!(
+        "../../../../tests/fixtures/proofs/positive/weighted_normal_return_bound/main.omg"
+    );
+    let valid = judged(source, false);
+    assert!(matches!(valid, RouteVerdict::Accepted(_)), "{valid:?}");
+
+    // At rest=199 and count=8, subtracting 99 would raise the total to 1000.
+    let invalid = judged(&source.replace(" - 100", " - 99"), false);
+    assert!(
+        matches!(invalid, RouteVerdict::Rejected { ref unproved, .. }
+            if unproved.iter().any(|row| matches!(row.kind,
+                terminal_check_tables::obligations::ObligationKind::CallRequirement { .. }))),
+        "{invalid:?}"
+    );
+}
