@@ -12,9 +12,12 @@ impl Program<'_> {
         let typed = self.typed;
         let table = &typed.expression_table;
         let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let identity = |what| crate::publication::identity(id, what);
         if !expression.is_valid() {
-            return Err(unavailable("missing term"));
+            return Err(identity("missing term"));
         }
+        let origin = SourceOrigin::of(table.source_span(expression));
+        let violation = |what: &str| reject(id, origin, what);
         // A parameter of a named proposition being read is the argument
         // written for it where the proposition was applied, in every use: an
         // operand with or without an expected type, a scalar, or a place.
@@ -37,7 +40,7 @@ impl Program<'_> {
                     .clause_term(id, scope, expression, ClauseUse::Scalar(Some(scalar)))?
                     .scalar(id)?;
                 if !self.agrees(Some(expected), Some(ty)) {
-                    return Err(unavailable(
+                    return Err(violation(
                         "called machine's body differs from its result type",
                     ));
                 }
@@ -54,7 +57,7 @@ impl Program<'_> {
                         self.clause_term(id, scope, expression, ClauseUse::Value(None))?;
                     if !matches!(&returned, ClauseTerm::Constructed(actual, _) if self.agrees(Some(expected), Some(*actual)))
                     {
-                        return Err(unavailable(
+                        return Err(violation(
                             "called machine's body differs from its record result",
                         ));
                     }
@@ -71,10 +74,12 @@ impl Program<'_> {
                 self.record_literal_type(id, expression, literal, Some(expected))?;
             let exact_result = self.agrees(Some(expected), Some(constructed));
             let data = self.data_type(id, record)?;
-            if !exact_result
-                || literal.case_symbol.is_some()
-                || !data.cases().is_empty()
-                || !data.erased.is_empty()
+            if !exact_result {
+                return Err(violation(
+                    "record in a clause differs from its returned field schema",
+                ));
+            }
+            if literal.case_symbol.is_some() || !data.cases().is_empty() || !data.erased.is_empty()
             {
                 return Err(unavailable(
                     "record in a clause differs from its returned field schema",
@@ -82,22 +87,24 @@ impl Program<'_> {
             }
             let mut fields = (0..data.fields().len()).map(|_| None).collect::<Vec<_>>();
             for field in table.struct_fields(literal.fields) {
-                let position = self.field_position(
-                    id,
-                    record,
-                    field.field_symbol,
-                    Unserved::Contract("record literal names a field outside its return type"),
-                )?;
+                let position = self
+                    .source(id, record)?
+                    .fields
+                    .iter()
+                    .position(|declared| *declared == field.field_symbol)
+                    .ok_or_else(|| {
+                        violation("record literal names a field outside its return type")
+                    })?;
                 let ty = self.data_type(id, record)?.fields()[position].value_type;
                 let term = self.clause_term(id, scope, field.value, ClauseUse::Value(Some(ty)))?;
                 if fields[position].replace(term).is_some() {
-                    return Err(unavailable("record literal repeats a returned field"));
+                    return Err(violation("record literal repeats a returned field"));
                 }
             }
             let fields = fields
                 .into_iter()
                 .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| unavailable("record in a clause has an unformed field"))?;
+                .ok_or_else(|| violation("record in a clause has an unformed field"))?;
             return Ok(ClauseTerm::Constructed(expected, fields));
         }
 
@@ -130,14 +137,10 @@ impl Program<'_> {
                         .builtin_function_for_symbol(call.target_symbol)
                         == Some(symbols::BuiltinFunction::IntegerEmbed) =>
                 {
-                    if call.receiver.is_valid()
-                        || call.runtime_call.is_some()
+                    if call.runtime_call.is_some()
                         || call.requirement_application.is_valid()
                         || call.exact_coercion_target.is_valid()
                         || call.build_selection.is_valid()
-                        || call.operational_acknowledgement.acknowledges_suspend
-                        || call.operational_acknowledgement.acknowledges_block
-                        || !call.evidence_arguments.is_empty()
                         || call.static_machine_parameter.is_valid()
                         || call.static_requirement_dispatch.is_some()
                         || call.quotient_operation.is_some()
@@ -146,7 +149,14 @@ impl Program<'_> {
                         || call.layout_query.is_some()
                         || call.native_code_layout.is_some()
                     {
-                        return Err(unavailable("integer embedding has an unformed application"));
+                        return Err(identity("integer embedding has an unformed application"));
+                    }
+                    if call.receiver.is_valid()
+                        || call.operational_acknowledgement.acknowledges_suspend
+                        || call.operational_acknowledgement.acknowledges_block
+                        || !call.evidence_arguments.is_empty()
+                    {
+                        return Err(violation("integer embedding has an unformed application"));
                     }
                     self.applies_nothing(
                         id,
@@ -155,7 +165,7 @@ impl Program<'_> {
                         &call.machine_arguments,
                     )?;
                     let [argument] = table.expression_handles(call.arguments) else {
-                        return Err(unavailable("embed of other than one value"));
+                        return Err(violation("embed of other than one value"));
                     };
                     // Embedding reads an integer's value without invoking a
                     // carrier operator. Domain qualifications do not change
@@ -164,28 +174,24 @@ impl Program<'_> {
                         .clause_term(id, scope, *argument, ClauseUse::Scalar(None))?
                         .scalar(id)?;
                     let ValueType::Scalar(ScalarType::Integer(carrier), _) = value_type else {
-                        return Err(unavailable("embed of a value that is not an integer"));
+                        return Err(violation("embed of a value that is not an integer"));
                     };
                     if term.scalar_type() != ScalarType::Integer(carrier) {
-                        return Err(unavailable(
+                        return Err(identity(
                             "mathematical embedding changed its source carrier",
                         ));
                     }
                     IntegerMathTerm::embed(term)
-                        .ok_or_else(|| unavailable("embed of a value that is not an integer"))?
+                        .ok_or_else(|| identity("embed of a value that is not an integer"))?
                 }
                 ExpressionNode::Call(call) if self.integer_math_operation(call).is_some() => {
                     let operation = self
                         .integer_math_operation(call)
                         .expect("guard matched integer_math_operation");
-                    if call.receiver.is_valid()
-                        || call.runtime_call.is_some()
+                    if call.runtime_call.is_some()
                         || call.requirement_application.is_valid()
                         || call.exact_coercion_target.is_valid()
                         || call.build_selection.is_valid()
-                        || call.operational_acknowledgement.acknowledges_suspend
-                        || call.operational_acknowledgement.acknowledges_block
-                        || !call.evidence_arguments.is_empty()
                         || call.static_machine_parameter.is_valid()
                         || call.static_requirement_dispatch.is_some()
                         || call.quotient_operation.is_some()
@@ -194,7 +200,16 @@ impl Program<'_> {
                         || call.layout_query.is_some()
                         || call.native_code_layout.is_some()
                     {
-                        return Err(unavailable(
+                        return Err(identity(
+                            "mathematical integer quotient or remainder has an unformed application",
+                        ));
+                    }
+                    if call.receiver.is_valid()
+                        || call.operational_acknowledgement.acknowledges_suspend
+                        || call.operational_acknowledgement.acknowledges_block
+                        || !call.evidence_arguments.is_empty()
+                    {
+                        return Err(violation(
                             "mathematical integer quotient or remainder has an unformed application",
                         ));
                     }
@@ -205,7 +220,7 @@ impl Program<'_> {
                         &call.machine_arguments,
                     )?;
                     let [dividend, divisor] = table.expression_handles(call.arguments) else {
-                        return Err(unavailable(
+                        return Err(violation(
                             "mathematical integer quotient or remainder requires two arguments",
                         ));
                     };
@@ -224,12 +239,12 @@ impl Program<'_> {
                         }
                     }
                 }
-                ExpressionNode::Call(_) => return Err(unavailable("call in a mathematical term")),
+                ExpressionNode::Call(_) => return Err(violation("call in a mathematical term")),
                 // A proof integer has no runtime carrier. A literal with a
                 // carrier suffix enters the proof only through `embed`.
                 ExpressionNode::Integer(literal) => {
                     if literal.landing().is_some() {
-                        return Err(unavailable(
+                        return Err(violation(
                             "typed literal in a mathematical term without embed",
                         ));
                     }
@@ -238,7 +253,7 @@ impl Program<'_> {
                     })?;
                     IntegerMathLiteral::new(literal.is_negative() && magnitude != 0, magnitude)
                         .map(IntegerMathTerm::IntegerLiteral)
-                        .map_err(|_| unavailable("invalid mathematical literal"))?
+                        .map_err(|_| identity("invalid mathematical literal"))?
                 }
                 // numeric_values.md: wholly anonymous arithmetic is exact, and
                 // contracts.md: "An anonymous integral final value can land
@@ -272,7 +287,7 @@ impl Program<'_> {
                         self.complete_anonymous_operators(id, owner, &operators)?;
                     }
                     let value = evaluated.value.to_integer_exact().ok_or_else(|| {
-                        unavailable("fractional anonymous value in a mathematical term")
+                        violation("fractional anonymous value in a mathematical term")
                     })?;
                     let literal = match (value.to_u64(), value.to_i64()) {
                         (Some(magnitude), _) => mathematical_literal(false, magnitude),
@@ -294,7 +309,7 @@ impl Program<'_> {
                         crate::policy::suffix(binary.policy),
                         crate::policy::Suffix::Unwritten
                     ) {
-                        return Err(unavailable("policy operator on mathematical integers"));
+                        return Err(violation("policy operator on mathematical integers"));
                     }
                     let operation: fn(
                         Box<IntegerMathTerm>,
@@ -305,10 +320,10 @@ impl Program<'_> {
                         BinaryOperator::Multiply => IntegerMathTerm::Multiply,
                         BinaryOperator::Modulo => IntegerMathTerm::Remainder,
                         BinaryOperator::Divide => {
-                            return Err(unavailable("mathematical division in a clause"));
+                            return Err(violation("mathematical division in a clause"));
                         }
                         _ => {
-                            return Err(unavailable(
+                            return Err(violation(
                                 "mathematical operator other than add, subtract and multiply",
                             ));
                         }
@@ -321,7 +336,7 @@ impl Program<'_> {
                         .integer(id)?;
                     operation(Box::new(left), Box::new(right))
                 }
-                ExpressionNode::Cast(_) => return Err(unavailable("cast in a mathematical term")),
+                ExpressionNode::Cast(_) => return Err(violation("cast in a mathematical term")),
                 // counts_and_addresses.md: valid geometry proves
                 // `embed(base) + embed(length) <= address::Bound` "in unbounded
                 // proof integers". The bound is one past the largest
@@ -341,12 +356,12 @@ impl Program<'_> {
                     IntegerMathTerm::literal(semantic_vocabulary::IntegerValue::Unsigned(bound))
                 }
                 ExpressionNode::Name(_) | ExpressionNode::Member(_) => {
-                    return Err(unavailable(
+                    return Err(violation(
                         "runtime value in a mathematical term without embed",
                     ));
                 }
                 _ => {
-                    return Err(unavailable(
+                    return Err(violation(
                         "mathematical term other than embed, a literal and arithmetic",
                     ));
                 }
@@ -379,30 +394,30 @@ impl Program<'_> {
                     && scope.slots[position].borrowed.is_some()
                     && let ValueType::Record(record, ..) = scope.slots[position].value_type
                 {
-                    let field = self.field_position(
-                        id,
-                        record,
-                        member.selection.field_symbol(),
-                        Unserved::Contract("unknown erased referent field"),
-                    )?;
+                    let field = self
+                        .source(id, record)?
+                        .fields
+                        .iter()
+                        .position(|declared| *declared == member.selection.field_symbol())
+                        .ok_or_else(|| violation("unknown erased referent field"))?;
                     let crate::StorageShape::Record(fields) = &self.data_type(id, record)?.shape
                     else {
-                        return Err(unavailable("erased referent is not a record"));
+                        return Err(identity("erased referent is not a record"));
                     };
                     let value_type = fields
                         .get(field)
-                        .ok_or_else(|| unavailable("erased referent field"))?
+                        .ok_or_else(|| identity("erased referent field"))?
                         .value_type;
                     let scalar_type = value_type
                         .scalar()
-                        .ok_or_else(|| unavailable("erased referent field is not scalar"))?;
+                        .ok_or_else(|| violation("erased referent field is not scalar"))?;
                     let value = scope
                         .values
                         .get(position)
                         .copied()
                         .flatten()
                         .and_then(|first| ValueId::new(first.get() + field as u64))
-                        .ok_or_else(|| unavailable("erased referent field has no proof value"))?;
+                        .ok_or_else(|| identity("erased referent field has no proof value"))?;
                     break 'read (
                         ScalarTerm::Value {
                             id: value,
@@ -517,7 +532,7 @@ impl Program<'_> {
                             && scope.bound.iter().any(|(symbol, _)| *symbol == path.symbol) =>
                     {
                         if table.name_path_members(path.members).len() != 1 {
-                            return Err(unavailable("projected value parameter"));
+                            return Err(violation("projected value parameter"));
                         }
                         let (position, literal) = scope
                             .bound
@@ -525,7 +540,7 @@ impl Program<'_> {
                             .enumerate()
                             .find(|(_, (symbol, _))| *symbol == path.symbol)
                             .map(|(position, (_, literal))| (position, literal.clone()))
-                            .ok_or_else(|| unavailable("value parameter binding"))?;
+                            .ok_or_else(|| identity("value parameter binding"))?;
                         let qualification =
                             self.use_unfolded_argument(id, scope.owner, position)?;
                         let scalar_type = literal.scalar_type();
@@ -560,7 +575,7 @@ impl Program<'_> {
                                 .opened(id, Some(receiver), Access::Read)?
                                 .map(crate::read::authority::Opened::record)
                             else {
-                                return Err(unavailable("extent of non-collection storage"));
+                                return Err(violation("extent of non-collection storage"));
                             };
                             let shape = &self.data_type(id, record)?.shape;
                             if shape.fixed_array_extent().is_some()
@@ -592,7 +607,7 @@ impl Program<'_> {
                             .opened(id, Some(receiver), Access::Read)?
                             .map(crate::read::authority::Opened::record)
                         else {
-                            return Err(unavailable("extent of non-collection storage"));
+                            return Err(violation("extent of non-collection storage"));
                         };
                         let scalar_type = semantic_vocabulary::IntegerType::new(
                             semantic_vocabulary::IntegerSign::Unsigned,
@@ -622,7 +637,7 @@ impl Program<'_> {
                                     let binding = self.extent_input(id, owner, value)?;
                                     let ScalarType::Integer(input_type) = binding.scalar_type
                                     else {
-                                        return Err(unavailable(
+                                        return Err(identity(
                                             "fixed-array length input is not an integer",
                                         ));
                                     };
@@ -646,12 +661,12 @@ impl Program<'_> {
                                         .scalar_applications
                                         .scalar_type(application)
                                         .ok_or_else(|| {
-                                            unavailable(
+                                            identity(
                                                 "fixed-array length has no declared scalar application",
                                             )
                                         })?;
                                     let ScalarType::Integer(input_type) = input_scalar else {
-                                        return Err(unavailable(
+                                        return Err(identity(
                                             "fixed-array length application is not an integer",
                                         ));
                                     };
@@ -678,7 +693,7 @@ impl Program<'_> {
                                 scalar_type,
                             }
                         } else {
-                            return Err(unavailable("extent without its descriptor operation"));
+                            return Err(violation("extent without its descriptor operation"));
                         };
                         (length, ValueType::plain(ScalarType::Integer(scalar_type)))
                     }
@@ -781,7 +796,7 @@ impl Program<'_> {
                                 ..
                             } => referee,
                             crate::source_state::types::TypeReferenceNode::Reference { .. } => {
-                                return Err(unavailable(
+                                return Err(violation(
                                     "a clause reads a representation view other than a shared one",
                                 ));
                             }
@@ -806,7 +821,7 @@ impl Program<'_> {
                             ));
                         }
                         let term = ScalarTerm::ieee_float_bits(format, operand)
-                            .map_err(|_| unavailable("a float bits view reads another format"))?;
+                            .map_err(|_| identity("a float bits view reads another format"))?;
                         (term, target)
                     }
                     ExpressionNode::Unary(unary)
@@ -825,7 +840,7 @@ impl Program<'_> {
                         }
                         let slot = self.slot_of(id, scope.slots, path)?;
                         if scope.slots[slot].borrowed.is_none() {
-                            return Err(unavailable(
+                            return Err(violation(
                                 "dereference of other than a borrowed formal in a clause",
                             ));
                         }
@@ -842,7 +857,7 @@ impl Program<'_> {
                         if scope.slots[slot].erased {
                             let id =
                                 scope.values.get(slot).copied().flatten().ok_or_else(|| {
-                                    unavailable("erased referent has no proof value")
+                                    identity("erased referent has no proof value")
                                 })?;
                             break 'read (
                                 ScalarTerm::Value { id, scalar_type },
@@ -923,7 +938,7 @@ impl Program<'_> {
                             .get(slot)
                             .copied()
                             .flatten()
-                            .ok_or_else(|| unavailable("formal identity"))?;
+                            .ok_or_else(|| identity("formal identity"))?;
                         (
                             ScalarTerm::Value {
                                 id: value,
@@ -1023,7 +1038,7 @@ impl Program<'_> {
                             self.literal_carrier(id, literal, expected, literal_source)?;
                         let value = literal
                             .value_bignum()
-                            .ok_or_else(|| unavailable("invalid integer literal"))?;
+                            .ok_or_else(|| identity("invalid integer literal"))?;
                         let out_of_range = |carrier: semantic_vocabulary::IntegerType| {
                             reject(
                                 id,
@@ -1043,7 +1058,7 @@ impl Program<'_> {
                         ) {
                             let formed_type =
                                 semantic_vocabulary::IntegerType::new(integer.sign(), 64)
-                                    .map_err(|_| unavailable("integer literal carrier"))?;
+                                    .map_err(|_| identity("integer literal carrier"))?;
                             let formed = ScalarTerm::integer_literal(formed_type, value.clone())
                                 .map_err(|_| out_of_range(formed_type))?;
                             ScalarTerm::IntegerExactCast {
@@ -1087,7 +1102,7 @@ impl Program<'_> {
                         }
                         (
                             ScalarTerm::integer_literal(evaluated.integer, evaluated.value)
-                                .map_err(|_| unavailable("invalid landed integer term"))?,
+                                .map_err(|_| identity("invalid landed integer term"))?,
                             ValueType::plain(ScalarType::Integer(evaluated.integer)),
                         )
                     }
@@ -1207,12 +1222,12 @@ impl Program<'_> {
                         // `!=` is the negation of `==`.
                         let term = if comparison {
                             if suffix.is_some() || policy.is_some() {
-                                return Err(unavailable(
+                                return Err(identity(
                                     "comparison under an arithmetic policy as a Boolean value",
                                 ));
                             }
                             let unrelated = |_| {
-                                unavailable(
+                                identity(
                                     "comparison as a Boolean value of operands it does not relate",
                                 )
                             };
@@ -1226,7 +1241,7 @@ impl Program<'_> {
                                             ScalarTerm::boolean_not(equal).map_err(unrelated)?
                                         }
                                         _ => {
-                                            return Err(unavailable("order of two Boolean values"));
+                                            return Err(identity("order of two Boolean values"));
                                         }
                                     }
                                 }
@@ -1300,12 +1315,10 @@ impl Program<'_> {
                             )?
                             .scalar(id)?;
                         if value_type != ValueType::plain(ScalarType::Boolean) {
-                            return Err(unavailable(
-                                "logical negation of a value that is not bool",
-                            ));
+                            return Err(violation("logical negation of a value that is not bool"));
                         }
                         let term = ScalarTerm::boolean_not(operand).map_err(|_| {
-                            unavailable("logical negation of a value that is not bool")
+                            identity("logical negation of a value that is not bool")
                         })?;
                         (term, value_type)
                     }
@@ -1316,12 +1329,12 @@ impl Program<'_> {
                         let Some(result @ ValueType::Scalar(ScalarType::Integer(carrier), _)) =
                             crate::policy::bitwise_not_type(value_type)
                         else {
-                            return Err(unavailable(
+                            return Err(violation(
                                 "bitwise complement on an operand without a core word signature",
                             ));
                         };
                         let term = ScalarTerm::integer_bitwise_not(carrier, operand)
-                            .map_err(|_| unavailable("bitwise complement term"))?;
+                            .map_err(|_| identity("bitwise complement term"))?;
                         (term, result)
                     }
                     ExpressionNode::Cast(cast)
@@ -1356,7 +1369,7 @@ impl Program<'_> {
                                 }
                                 (
                                     ScalarTerm::integer_literal(evaluated.integer, evaluated.value)
-                                        .map_err(|_| unavailable("invalid landed integer term"))?,
+                                        .map_err(|_| identity("invalid landed integer term"))?,
                                     ValueType::plain(ScalarType::Integer(evaluated.integer)),
                                 )
                             }
@@ -1384,7 +1397,7 @@ impl Program<'_> {
                             };
                             break 'read (
                                 converted.map_err(|_| {
-                                    unavailable("integer cast with no exact carrier conversion")
+                                    identity("integer cast with no exact carrier conversion")
                                 })?,
                                 after,
                             );
@@ -1395,11 +1408,14 @@ impl Program<'_> {
                             before,
                             SourceOrigin::of(table.source_span(read)),
                         )?;
-                        return Err(unavailable(
+                        return Err(violation(
                             "value cast in a clause changes its qualification",
                         ));
                     }
                     ExpressionNode::Cast(cast) => {
+                        if cast.form == language_core::cast_form::CastForm::Value {
+                            return Err(identity("value cast in a clause lost its result type"));
+                        }
                         let entry = cast
                             .form
                             .entry()
@@ -1415,7 +1431,7 @@ impl Program<'_> {
                             .clause_term(id, scope, run.value, ClauseUse::Scalar(expected))?
                             .scalar(id)?;
                         if actual != run.input {
-                            return Err(unavailable(
+                            return Err(violation(
                                 "domain cast does not account for the clause operand's qualifications",
                             ));
                         }
@@ -1435,12 +1451,12 @@ impl Program<'_> {
                         if self.builtin_call(call, symbols::BuiltinFunction::ContentOld) =>
                     {
                         if scope.subject.is_some() {
-                            return Err(unavailable(
+                            return Err(violation(
                                 "old in a data or domain predicate, which has no invocation entry",
                             ));
                         }
                         let [argument] = table.expression_handles(call.arguments) else {
-                            return Err(unavailable("old of other than one subject"));
+                            return Err(violation("old of other than one subject"));
                         };
                         let argument = *argument;
                         if let Some(logical) = scope.logical
@@ -1485,7 +1501,7 @@ impl Program<'_> {
                             _ => false,
                         };
                         if !is_input {
-                            return Err(unavailable(
+                            return Err(violation(
                                 "old of a subject without an admitted invocation input",
                             ));
                         }
@@ -1497,7 +1513,7 @@ impl Program<'_> {
                     ExpressionNode::Call(call)
                         if self.builtin_call(call, symbols::BuiltinFunction::IntegerEmbed) =>
                     {
-                        return Err(unavailable(
+                        return Err(violation(
                             "embed where a carrier value is needed: it is a mathematical integer",
                         ));
                     }
@@ -1505,7 +1521,7 @@ impl Program<'_> {
                         let query = call.layout_query.as_ref().expect("matched a layout query");
                         if matches!(query, crate::source_state::expression::DataLayoutQueryRequest::LocationAlignment) {
                             let [operand] = table.expression_handles(call.arguments) else {
-                                return Err(unavailable("location alignment needs one operand"));
+                                return Err(violation("location alignment needs one operand"));
                             };
                             let (root, path) = self.alignment_observation(id, scope, *operand)?;
                             let scalar = ScalarType::Integer(
@@ -1513,7 +1529,7 @@ impl Program<'_> {
                                     .expect("u64 is valid"),
                             );
                             let term = ScalarTerm::structural_read(root, path, scalar)
-                                .map_err(|_| unavailable("invalid alignment observation"))?;
+                                .map_err(|_| identity("invalid alignment observation"))?;
                             break 'read (term, ValueType::plain(scalar));
                         }
                         let source = SourceOrigin::of(table.source_span(read));
@@ -1523,7 +1539,7 @@ impl Program<'_> {
                             Some(ValueType::Scalar(scalar_type, qualification)),
                         ) = (measured.kind, measured.result)
                         else {
-                            return Err(unavailable("layout query has no scalar application"));
+                            return Err(identity("layout query has no scalar application"));
                         };
                         (
                             ScalarTerm::Application {
@@ -1576,7 +1592,7 @@ impl Program<'_> {
         {
             let member = table
                 .static_member(name.static_application)
-                .ok_or_else(|| unavailable("foundation type without its member"))?;
+                .ok_or_else(|| identity("foundation type without its member"))?;
             return self
                 .foundation_type_clause(id, scope, expression, member, None)
                 .map(ClauseTerm::Proposition);
@@ -1601,7 +1617,7 @@ impl Program<'_> {
             {
                 return Ok(ClauseTerm::from_type(body.clone()));
             }
-            return Err(unavailable("expected a proof-relevant mathematical type"));
+            return Err(violation("expected a proof-relevant mathematical type"));
         }
         // A static callback result-relation projection `F::ensures(a1, ..., an, r)`:
         // - Over an abstract callback binder (`MachineParameter`), emit the
@@ -1668,7 +1684,7 @@ impl Program<'_> {
             {
                 typed
                     .bodyless_machine_signature(call.target_symbol)
-                    .map_err(unavailable)?
+                    .map_err(identity)?
             }
             _ => None,
         };
@@ -1739,8 +1755,8 @@ impl Program<'_> {
                     ClauseUse::Operand(boolean, &mut values),
                 )?
                 .operand(id)?;
-            let right = u32::try_from(values.len())
-                .map_err(|_| unavailable("clause term table overflow"))?;
+            let right =
+                u32::try_from(values.len()).map_err(|_| identity("clause term table overflow"))?;
             values.push(ClauseValue {
                 carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
                 operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
@@ -1776,7 +1792,7 @@ impl Program<'_> {
                         .universal_binder(path.symbol)
                         .expect("the guard found the binder");
                     if expected.is_some_and(|expected| expected != value_type) {
-                        return Err(unavailable(
+                        return Err(violation(
                             "for-every binder differs from the written carrier",
                         ));
                     }
@@ -1798,9 +1814,9 @@ impl Program<'_> {
                     let applied = self.open_mathematical_callee(id, expression, call, target)?;
                     let (result, parameters) = if let Some(selected) = applied {
                         let selected = self.machine_signature(selected)?;
-                        let result = selected.result.ok_or_else(|| {
-                            unavailable("mathematical function call has no result")
-                        })?;
+                        let result = selected
+                            .result
+                            .ok_or_else(|| identity("mathematical function call has no result"))?;
                         (result, selected.parameters.clone())
                     } else {
                         self.machine(target)?;
@@ -1809,7 +1825,7 @@ impl Program<'_> {
                         let parameters = typed
                             .state_parameters
                             .span(entry.parameters)
-                            .ok_or_else(|| unavailable("clause application lost its parameters"))?
+                            .ok_or_else(|| identity("clause application lost its parameters"))?
                             .iter()
                             .map(|formal| self.value_type(id, formal.type_reference))
                             .collect::<Checked<Vec<_>>>()?;
@@ -1905,13 +1921,13 @@ impl Program<'_> {
                         None => self.record(id, literal.type_symbol)?,
                     };
                     let ValueType::Record(record, ..) = constructed else {
-                        return Err(unavailable("clause constructor of a scalar type"));
+                        return Err(identity("clause constructor of a scalar type"));
                     };
                     if self.self_containing.binary_search(&record).is_err() {
                         return Err(unavailable("clause constructor of data with storage"));
                     }
                     if expected.is_some_and(|expected| expected != constructed) {
-                        return Err(unavailable(
+                        return Err(violation(
                             "clause constructor differs from the written carrier",
                         ));
                     }
@@ -1922,7 +1938,7 @@ impl Program<'_> {
                         .data_type(id, record)?
                         .cases()
                         .get(case)
-                        .ok_or_else(|| unavailable("clause constructor lost its case"))?
+                        .ok_or_else(|| identity("clause constructor lost its case"))?
                         .fields
                         .iter()
                         .map(|field| field.value_type)
@@ -1936,7 +1952,7 @@ impl Program<'_> {
                                 field
                             }
                             _ => {
-                                return Err(unavailable(
+                                return Err(violation(
                                     "clause constructor names a field of another case",
                                 ));
                             }
@@ -1950,7 +1966,7 @@ impl Program<'_> {
                             )?
                             .operand(id)?;
                         if fields[position].replace(term).is_some() {
-                            return Err(unavailable("clause constructor names a field twice"));
+                            return Err(violation("clause constructor names a field twice"));
                         }
                     }
                     ClauseOperand::Application {
@@ -1961,7 +1977,7 @@ impl Program<'_> {
                         arguments: fields
                             .into_iter()
                             .collect::<Option<_>>()
-                            .ok_or_else(|| unavailable("clause constructor misses a field"))?,
+                            .ok_or_else(|| violation("clause constructor misses a field"))?,
                     }
                 }
                 // An ordinary machine with a body that returns data is the
@@ -2033,7 +2049,7 @@ impl Program<'_> {
                                 actual_places,
                             )?;
                             let Proposition::DeclarationIdentity(rebound) = &rebound else {
-                                return Err(unavailable("clause operand lost its Identity table"));
+                                return Err(identity("clause operand lost its Identity table"));
                             };
                             values.extend(rebound.values.iter().cloned());
                             Ok((position, false))
@@ -2046,9 +2062,7 @@ impl Program<'_> {
                 {
                     let mut target = call.target_symbol;
                     if !typed.symbols.symbols().nodes().is_valid(target) {
-                        return Err(unavailable(
-                            "clause application lost its selected declaration",
-                        ));
+                        return Err(identity("clause application lost its selected declaration"));
                     }
                     let owner = self.contract_operator_owner(id, scope)?;
                     // A member of an implementation names another row by its
@@ -2091,11 +2105,16 @@ impl Program<'_> {
                         }
                         None => invocation.unsupported,
                     };
-                    if unsupported
-                        || call.operational_acknowledgement.acknowledges_suspend
+                    if call.operational_acknowledgement.acknowledges_suspend
                         || call.operational_acknowledgement.acknowledges_block
+                        || !call.evidence_arguments.is_empty()
                     {
-                        return Err(unavailable(
+                        return Err(violation(
+                            "clause application has another dispatch or effect",
+                        ));
+                    }
+                    if unsupported {
+                        return Err(identity(
                             "clause application has another dispatch or effect",
                         ));
                     }
@@ -2206,7 +2225,7 @@ impl Program<'_> {
                             && typed
                                 .static_record_parameter_schema(record_scope, supplier)
                                 .map_err(|_| {
-                                    unavailable("clause application uses a foreign record")
+                                    identity("clause application uses a foreign record")
                                 })?
                                 .is_none()
                         {
@@ -2215,7 +2234,7 @@ impl Program<'_> {
                         typed
                             .static_record_bound_requirement(lexical, supplier, target)
                             .map_err(|_| {
-                                unavailable("clause application lost its applied requirement")
+                                identity("clause application lost its applied requirement")
                             })?
                             .map(|required| required.signature)
                     } else {
@@ -2235,13 +2254,13 @@ impl Program<'_> {
                             // Its signature is the inherited row, read at
                             // the arguments the inheriting trait gives it.
                             let own = typed.trait_definition_by_symbol(declaring).ok_or_else(|| {
-                                unavailable("clause operation has no supplying declaration")
+                                identity("clause operation has no supplying declaration")
                             })?;
                             inherited = Some(
                                 crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(own)
                                     .declaring_scope(typed, schema)
                                     .ok_or_else(|| {
-                                        unavailable("clause operation has no supplying declaration")
+                                        identity("clause operation has no supplying declaration")
                                     })?,
                             );
                             typed.trait_definition_by_symbol(schema).and_then(|schema| {
@@ -2250,7 +2269,7 @@ impl Program<'_> {
                         }
                     }
                     .ok_or_else(|| {
-                        unavailable("clause application has no requirement signature")
+                        identity("clause application has no requirement signature")
                     })?;
                     let mut envelope = self.static_envelope(id, signature, false)?;
                     // A selected member that writes no `reaches` is bounded
@@ -2324,34 +2343,41 @@ impl Program<'_> {
                                 && symbols.sealed_intrinsic(symbols.get(member).parent)
                                     == Some(EqualityProtocol)
                         };
+                    if call.runtime_call.is_some() || call.build_selection.is_valid() {
+                        return Err(identity(
+                            "clause application has a runtime or build dispatch",
+                        ));
+                    }
+                    let Some(contracts) = typed.signature_contracts.span(signature.contracts)
+                    else {
+                        return Err(identity("clause application lost its signature contracts"));
+                    };
                     if !evidence_law
                         && ((runs
-                        && (!matches!(envelope.service_reach, crate::callables::static_contracts::SourceServiceCeiling::Closed(ref row) if row.is_empty())
-                            || !envelope.invocations.is_empty()
-                            || !signature.contract_axes.declares_no_crash_route()))
-                        || !matches!(envelope.termination, terminal_psi::TerminalCallableTermination::Terminates { ref premises } if premises.is_empty())
-                        || envelope.suspends
-                        || envelope.blocks)
+                            && (!matches!(envelope.service_reach, crate::callables::static_contracts::SourceServiceCeiling::Closed(ref row) if row.is_empty())
+                                || !envelope.invocations.is_empty()
+                                || !signature.contract_axes.declares_no_crash_route()))
+                            || !matches!(envelope.termination, terminal_psi::TerminalCallableTermination::Terminates { ref premises } if premises.is_empty())
+                            || envelope.suspends
+                            || envelope.blocks)
                         // What the operation ensures adds nothing a clause
                         // relies on; a precondition would make it partial.
-                        || typed.signature_contracts.span(signature.contracts).is_none_or(
-                            |contracts| contracts.iter().any(|contract| {
-                                !matches!(
-                                    contract.kind,
-                                    crate::source_state::signature::SignatureContractKind::Ensures
-                                )
-                            }),
-                        )
-                        || !call.machine_arguments.is_empty()
-                        || !call.evidence_arguments.is_empty()
-                        || call.runtime_call.is_some()
-                        || call.build_selection.is_valid()
+                        || contracts.iter().any(|contract| {
+                            !matches!(
+                                contract.kind,
+                                crate::source_state::signature::SignatureContractKind::Ensures
+                            )
+                        })
                     {
+                        return Err(violation(
+                            "clause application needs an unconditional pure and total operation",
+                        ));
+                    }
+                    if !call.machine_arguments.is_empty() || !call.evidence_arguments.is_empty() {
                         return Err(unavailable(
                             "clause application needs an unconditional pure and total operation",
                         ));
                     }
-                    let origin = SourceOrigin::of(table.source_span(expression));
                     let result = self.value_type(id, signature.return_type)?;
                     if expected.is_some_and(|expected| expected != result) {
                         return Err(crate::reject(
@@ -2364,7 +2390,7 @@ impl Program<'_> {
                     let parameters = typed
                         .state_parameters
                         .span(signature.parameters)
-                        .ok_or_else(|| unavailable("clause application lost its parameters"))?;
+                        .ok_or_else(|| identity("clause application lost its parameters"))?;
                     let actuals = table.expression_handles(call.arguments);
                     if parameters.len() != actuals.len() {
                         return Err(crate::reject(
@@ -2391,7 +2417,7 @@ impl Program<'_> {
                                 ..
                             } if !formal.is_mutable => *referee,
                             crate::source_state::types::TypeReferenceNode::Reference { .. } => {
-                                return Err(unavailable(
+                                return Err(violation(
                                     "clause application lends a value for change",
                                 ));
                             }
@@ -2424,12 +2450,12 @@ impl Program<'_> {
                                 values.get(argument as usize).map(|value| value.carrier)
                             })
                             .collect::<Option<Vec<_>>>()
-                            .ok_or_else(|| unavailable("clause application lost an operand"))?;
+                            .ok_or_else(|| identity("clause application lost an operand"))?;
                         self.record_applied_operation(
                             id,
                             (
                                 supplier.ok_or_else(|| {
-                                    unavailable("realized operation has no supplier")
+                                    identity("realized operation has no supplier")
                                 })?,
                                 member,
                                 realization.symbol,
@@ -2455,7 +2481,7 @@ impl Program<'_> {
                         .clause_term(id, scope, expression, ClauseUse::Scalar(expected.scalar()))?
                         .scalar(id)?;
                     if expected != actual {
-                        return Err(unavailable(
+                        return Err(violation(
                             "Identity operand differs from the written carrier",
                         ));
                     }
@@ -2471,7 +2497,7 @@ impl Program<'_> {
                             .find(|(symbol, ..)| *symbol == path.symbol) =>
                 {
                     if *ty != expected {
-                        return Err(unavailable(
+                        return Err(violation(
                             "Identity operand differs from the written carrier",
                         ));
                     }
@@ -2488,7 +2514,7 @@ impl Program<'_> {
                         .projected(id, scope, expression)?
                         .ok_or_else(|| unavailable("Identity operand has no bound subject"))?;
                     if ty != expected {
-                        return Err(unavailable(
+                        return Err(violation(
                             "Identity subject differs from the written carrier",
                         ));
                     }
@@ -2526,7 +2552,7 @@ impl Program<'_> {
                     ) {
                         ClauseOperand::Formal(
                             u32::try_from(position)
-                                .map_err(|_| unavailable("formal ordinal overflow"))?,
+                                .map_err(|_| identity("formal ordinal overflow"))?,
                         )
                     } else {
                         ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
@@ -2627,7 +2653,7 @@ impl Program<'_> {
                     let (declaration, carrier) =
                         (quotient.declaration, ValueType::record(quotient.carrier));
                     if self.value_type(id, cast.target_type)? != expected {
-                        return Err(unavailable(
+                        return Err(violation(
                             "Identity operand differs from the written carrier",
                         ));
                     }
@@ -2673,7 +2699,7 @@ impl Program<'_> {
                             unavailable("dynamic selection used as a static structural subject")
                         })?;
                     if ty != expected {
-                        return Err(unavailable(
+                        return Err(violation(
                             "Identity operand differs from the written carrier",
                         ));
                     }
@@ -2696,7 +2722,7 @@ impl Program<'_> {
                             unavailable("Identity operand has no term at its written carrier")
                         })?;
                     if ty != expected {
-                        return Err(unavailable(
+                        return Err(violation(
                             "Identity operand differs from the written carrier",
                         ));
                     }
@@ -2738,21 +2764,21 @@ impl Program<'_> {
                             ExpressionNode::Call(call) => {
                                 let signature =
                                     self.callable_parameter(call.target_symbol).ok_or_else(
-                                        || unavailable("clause member without a field symbol"),
+                                        || identity("clause member without a field symbol"),
                                     )?;
                                 self.value_type(id, signature.return_type)?
                             }
-                            _ => return Err(unavailable("clause member without a field symbol")),
+                            _ => return Err(identity("clause member without a field symbol")),
                         }
                     };
                     let opened = self
                         .opened(id, Some(receiver), Access::Read)?
-                        .ok_or_else(|| unavailable("member of something that is not data"))?;
+                        .ok_or_else(|| violation("member of something that is not data"))?;
                     let (field, position) = if selected.is_valid() {
                         let crate::read::places::Member::Field(position) =
                             self.member_of(id, opened, selected)?
                         else {
-                            return Err(unavailable("clause member of one case of its data"));
+                            return Err(violation("clause member of one case of its data"));
                         };
                         (selected, position)
                     } else {
@@ -2762,7 +2788,7 @@ impl Program<'_> {
                             .iter()
                             .position(|field| field.identity == member.member.as_str())
                             .ok_or_else(|| {
-                                unavailable("clause member names no field of its record")
+                                violation("clause member names no field of its record")
                             })?;
                         let field = terminal_check_tables::row(
                             &self.record_sources,
@@ -2773,13 +2799,13 @@ impl Program<'_> {
                         .fields
                         .get(position)
                         .copied()
-                        .ok_or_else(|| unavailable("clause member names no field of its record"))?;
+                        .ok_or_else(|| identity("clause member names no field of its record"))?;
                         (field, position)
                     };
                     if self.data_type(id, opened.record())?.fields()[position].value_type
                         != expected
                     {
-                        return Err(unavailable(
+                        return Err(violation(
                             "Identity operand differs from the written carrier",
                         ));
                     }
@@ -2811,7 +2837,7 @@ impl Program<'_> {
                         .expect("the guard found it");
                     let (declaration, carrier) = (quotient.declaration, quotient.carrier);
                     if self.value_type(id, cast.target_type)? != expected {
-                        return Err(unavailable(
+                        return Err(violation(
                             "Identity operand differs from the written carrier",
                         ));
                     }
@@ -2841,12 +2867,12 @@ impl Program<'_> {
                     .transpose()?
                     .unwrap_or(written);
                     if constructed != written {
-                        return Err(unavailable(
+                        return Err(violation(
                             "Identity operand differs from the written carrier",
                         ));
                     }
                     let ValueType::Record(record, ..) = written else {
-                        return Err(unavailable("clause constructor of a scalar type"));
+                        return Err(violation("clause constructor of a scalar type"));
                     };
                     if literal.zero_omitted_fields || literal.package.is_some() {
                         return Err(unavailable(
@@ -2865,7 +2891,7 @@ impl Program<'_> {
                                 let fields = data
                                     .cases()
                                     .get(case)
-                                    .ok_or_else(|| unavailable("clause constructor lost its case"))?
+                                    .ok_or_else(|| identity("clause constructor lost its case"))?
                                     .fields
                                     .iter()
                                     .map(|field| field.value_type)
@@ -2882,7 +2908,7 @@ impl Program<'_> {
                             self.data_type(id, record)?
                                 .cases()
                                 .get(case)
-                                .ok_or_else(|| unavailable("clause constructor lost its case"))?
+                                .ok_or_else(|| identity("clause constructor lost its case"))?
                                 .id,
                         ),
                         None => None,
@@ -2897,7 +2923,7 @@ impl Program<'_> {
                                     Some(case),
                                 ) if owner == case => field,
                                 _ => {
-                                    return Err(unavailable(
+                                    return Err(violation(
                                         "clause constructor names a field of another case",
                                     ));
                                 }
@@ -2911,7 +2937,7 @@ impl Program<'_> {
                             )?
                             .operand(id)?;
                         if fields[position].replace(term).is_some() {
-                            return Err(unavailable("clause constructor names a field twice"));
+                            return Err(violation("clause constructor names a field twice"));
                         }
                     }
                     ClauseOperand::Construction {
@@ -2919,7 +2945,7 @@ impl Program<'_> {
                         arguments: fields
                             .into_iter()
                             .collect::<Option<_>>()
-                            .ok_or_else(|| unavailable("clause constructor misses a field"))?,
+                            .ok_or_else(|| violation("clause constructor misses a field"))?,
                     }
                 }
                 _ => {
@@ -2928,7 +2954,7 @@ impl Program<'_> {
                     ));
                 }
             };
-            let expected = expected.ok_or_else(|| unavailable("clause operand lost its type"))?;
+            let expected = expected.ok_or_else(|| identity("clause operand lost its type"))?;
             let carrier = match expected {
                 ValueType::Rigid(parameter) => ClauseCarrier::Parameter(parameter.0),
                 ValueType::Record(record, _, _) => {
@@ -2938,16 +2964,14 @@ impl Program<'_> {
                         }
                         Some(_) => ClauseCarrier::Structural(record),
                         None => {
-                            return Err(unavailable(
-                                "Identity carrier has no structural declaration",
-                            ));
+                            return Err(identity("Identity carrier has no structural declaration"));
                         }
                     }
                 }
                 ValueType::Scalar(scalar, _) => ClauseCarrier::Scalar(scalar),
             };
-            let position = u32::try_from(values.len())
-                .map_err(|_| unavailable("clause term table overflow"))?;
+            let position =
+                u32::try_from(values.len()).map_err(|_| identity("clause term table overflow"))?;
             // An operation of a const record parameter is the same function
             // wherever a clause applies it, so its record keeps it once for
             // the Identity table of a generic check form.
@@ -3004,14 +3028,14 @@ impl Program<'_> {
             let receiver = self.clause_term(id, scope, member.receiver, ClauseUse::Value(None))?;
             let ClauseTerm::Constructed(ValueType::Record(record, _, _), mut fields) = receiver
             else {
-                return Err(unavailable("projected call did not return a record"));
+                return Err(violation("projected call did not return a record"));
             };
-            let position = self.field_position(
-                id,
-                record,
-                member.selection.field_symbol(),
-                Unserved::Contract("projection names a field outside the called result"),
-            )?;
+            let position = self
+                .source(id, record)?
+                .fields
+                .iter()
+                .position(|declared| *declared == member.selection.field_symbol())
+                .ok_or_else(|| violation("projection names a field outside the called result"))?;
             let selected = fields.swap_remove(position);
             // Selecting one field still forms its siblings, including fields
             // of a nested record whose values the caller will never read.
@@ -3019,7 +3043,7 @@ impl Program<'_> {
                 match other {
                     ClauseTerm::Constructed(_, children) => fields.extend(children),
                     ClauseTerm::Scalar(value, _) => self.retain_term_formation(id, [value])?,
-                    _ => return Err(unavailable("record contains an unformed clause field")),
+                    _ => return Err(identity("record contains an unformed clause field")),
                 }
             }
             return Ok(selected);
@@ -3039,7 +3063,7 @@ impl Program<'_> {
                 None => self.record(id, literal.type_symbol)?,
             };
             let ValueType::Record(record, ..) = constructed else {
-                return Err(unavailable("clause record literal of a scalar type"));
+                return Err(identity("clause record literal of a scalar type"));
             };
             let declared: Vec<ValueType> = self
                 .data_type(id, record)?
@@ -3049,23 +3073,23 @@ impl Program<'_> {
                 .collect();
             let mut fields: Vec<Option<ClauseTerm>> = (0..declared.len()).map(|_| None).collect();
             for authored in table.struct_fields(literal.fields) {
-                let position = self.field_position(
-                    id,
-                    record,
-                    authored.field_symbol,
-                    Unserved::Contract("record literal names a field outside the record"),
-                )?;
+                let position = self
+                    .source(id, record)?
+                    .fields
+                    .iter()
+                    .position(|declared| *declared == authored.field_symbol)
+                    .ok_or_else(|| violation("record literal names a field outside the record"))?;
                 let expected = declared.get(position).copied();
                 let term =
                     self.clause_term(id, scope, authored.value, ClauseUse::Value(expected))?;
                 if fields[position].replace(term).is_some() {
-                    return Err(unavailable("clause record literal names a field twice"));
+                    return Err(violation("clause record literal names a field twice"));
                 }
             }
             let fields = fields
                 .into_iter()
                 .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| unavailable("clause record literal misses a field"))?;
+                .ok_or_else(|| violation("clause record literal misses a field"))?;
             return Ok(ClauseTerm::Constructed(constructed, fields));
         }
         let ExpressionNode::Call(call) = table.expression(expression) else {
@@ -3187,9 +3211,14 @@ impl Program<'_> {
         result: ValueType,
     ) -> Checked<Proposition> {
         if result.scalar() != Some(ScalarType::Boolean) {
-            return Err(refuse_at(
+            let origin = body.map_or(
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                |body| SourceOrigin::of(self.typed.expression_table.source_span(body)),
+            );
+            return Err(reject(
                 id,
-                Unserved::Contract("called predicate whose result is not Boolean"),
+                origin,
+                "called predicate whose result is not Boolean",
             ));
         }
         match body {
@@ -3383,5 +3412,252 @@ impl Program<'_> {
                 .filter_map(|(bound, used)| (retain_inputs || !used).then(|| remap_term(&bound.1))),
         )?;
         Ok(term)
+    }
+}
+
+#[cfg(test)]
+mod classification_tests {
+    use super::*;
+    use crate::source_state::expression::{
+        TableBinaryExpression, TableCallExpression, TableCastExpression,
+    };
+    use numeric_literals::{IntegerLanding, IntegerLiteral, IntegerRadix, LandedIntegerType};
+    use numerics::arithmetic::ArithmeticDomain;
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
+
+    #[test]
+    fn clause_term_classifies_handoffs_violations_and_unsupported_capabilities() {
+        let mut builder = crate::source_symbols::SymbolTableBuilder::new();
+        let owner = builder.insert_root(SymbolKind::Root, symbols::SymbolNameRef::Static("check"));
+        builder.insert_children(owner, crate::source_symbols::builtin_function_symbols());
+        let mut typed = crate::source_state::TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let embed_symbol = typed
+            .symbols
+            .builtin_function_symbol(symbols::BuiltinFunction::IntegerEmbed)
+            .expect("embed builtin");
+        let old_symbol = typed
+            .symbols
+            .builtin_function_symbol(symbols::BuiltinFunction::ContentOld)
+            .expect("old builtin");
+
+        let id = MachineId::new(1).expect("valid machine id");
+        let empty_scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner,
+            result: ResultTerm::Absent("result in an entry clause"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+
+        // ForeignIdentity: invalid expression handle, internal ClauseTerm mismatch,
+        // compiler-attached conflicting flag on `embed`, and value cast without `result_type`.
+        let corrupted_embed =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Call(TableCallExpression {
+                    target_symbol: embed_symbol,
+                    static_machine_parameter: owner,
+                    ..Default::default()
+                }));
+
+        let bad_cast = typed
+            .expression_table
+            .insert(ExpressionNode::Cast(TableCastExpression {
+                value: ExpressionHandle::invalid(),
+                target_type: Default::default(),
+                operand_type: Default::default(),
+                recast_storage_type: Default::default(),
+                result_type: Default::default(),
+                target_label: Default::default(),
+                domain: ArithmeticDomain::Exact,
+                semantic_domain: Default::default(),
+                semantic_domain_arguments: Default::default(),
+                semantic_domain_symbol: SymbolHandle::invalid(),
+                semantic_domain_id: Default::default(),
+                form: language_core::cast_form::CastForm::Value,
+            }));
+
+        // Violation: wrong-arity `embed`, `embed` used where a carrier scalar is expected,
+        // typed literal and division in mathematical integer terms, and non-Boolean predicate.
+        let bad_arity_embed =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Call(TableCallExpression {
+                    target_symbol: embed_symbol,
+                    ..Default::default()
+                }));
+
+        let typed_literal = typed.expression_table.insert(ExpressionNode::Integer(
+            IntegerLiteral::from_value(7).with_landing(IntegerLanding {
+                landed_type: LandedIntegerType::U64,
+                domain: ArithmeticDomain::Exact,
+            }),
+        ));
+
+        let zero = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::zero()));
+        let math_div =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::Divide,
+                    policy: ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                    left: typed_literal,
+                    right: zero,
+                }));
+
+        let old_call = typed
+            .expression_table
+            .insert(ExpressionNode::Call(TableCallExpression {
+                target_symbol: old_symbol,
+                ..Default::default()
+            }));
+
+        // Retained Unsupported: mathematical literal exceeding 128 bits.
+        let huge_literal = typed.expression_table.insert(ExpressionNode::Integer(
+            IntegerLiteral::from_parts(
+                false,
+                IntegerRadix::Decimal,
+                "340282366920938463463374607431768211456",
+            )
+            .expect("valid huge literal"),
+        ));
+
+        let mut program = Program::new(&typed, false);
+
+        assert_eq!(
+            program
+                .clause_term(
+                    id,
+                    &empty_scope,
+                    ExpressionHandle::invalid(),
+                    ClauseUse::Integer
+                )
+                .err()
+                .expect("invalid handle")
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            ClauseTerm::Operand(0)
+                .integer(id)
+                .expect_err("non-integer")
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            ClauseTerm::Operand(0)
+                .type_body(id)
+                .expect_err("non-type")
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .clause_term(id, &empty_scope, corrupted_embed, ClauseUse::Integer)
+                .err()
+                .expect("corrupted embed")
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .clause_term(id, &empty_scope, bad_cast, ClauseUse::Scalar(None))
+                .err()
+                .expect("missing cast result_type")
+                .reason,
+            ForeignIdentity
+        );
+
+        assert_eq!(
+            ClauseTerm::Operand(0)
+                .scalar(id)
+                .expect_err("non-scalar")
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            ClauseTerm::TypeParameter(0)
+                .operand(id)
+                .expect_err("non-operand")
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .clause_term(id, &empty_scope, bad_arity_embed, ClauseUse::Integer)
+                .err()
+                .expect("wrong-arity embed")
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .clause_term(id, &empty_scope, bad_arity_embed, ClauseUse::Scalar(None))
+                .err()
+                .expect("embed as carrier")
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .clause_term(id, &empty_scope, typed_literal, ClauseUse::Integer)
+                .err()
+                .expect("typed literal in math")
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .clause_term(id, &empty_scope, math_div, ClauseUse::Integer)
+                .err()
+                .expect("division in math")
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .clause_term(id, &empty_scope, old_call, ClauseUse::Scalar(None))
+                .err()
+                .expect("old without argument")
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .predicate_body(
+                    id,
+                    &empty_scope,
+                    None,
+                    ValueType::plain(ScalarType::Integer(
+                        semantic_vocabulary::IntegerType::new(
+                            semantic_vocabulary::IntegerSign::Signed,
+                            32,
+                        )
+                        .expect("i32"),
+                    )),
+                )
+                .expect_err("non-boolean predicate")
+                .reason,
+            Violation
+        );
+
+        assert_eq!(
+            program
+                .clause_term(id, &empty_scope, huge_literal, ClauseUse::Integer)
+                .err()
+                .expect("huge literal")
+                .reason,
+            Unsupported
+        );
     }
 }

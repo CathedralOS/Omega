@@ -1104,10 +1104,12 @@ fn a_mutable_scalar_formal_keeps_its_input_identity_in_every_clause() {
         values: &[],
         ..scope(&mutable, false)
     };
+    let missing_refusal = read(&missing).unwrap_err();
     assert_eq!(
-        read(&missing).unwrap_err().detail,
-        "contract formal identity"
+        missing_refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
+    assert_eq!(missing_refusal.detail, "formal identity");
     // A borrowed formal named bare is the reference itself; only `$x`
     // reads the scalar it refers to, which is storage at the formal's
     // place rather than an immutable input value.
@@ -1159,9 +1161,14 @@ fn a_mutable_scalar_formal_keeps_its_input_identity_in_every_clause() {
         read(&scope(&borrowed, false)).unwrap_err().detail,
         "contract borrowed formal outside an admitted storage clause"
     );
+    let non_borrowed_refusal = read(&scope(&mutable, true)).unwrap_err();
     assert_eq!(
-        read(&scope(&mutable, true)).unwrap_err().detail,
-        "contract dereference of other than a borrowed formal in a clause"
+        non_borrowed_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        non_borrowed_refusal.detail,
+        "dereference of other than a borrowed formal in a clause"
     );
 }
 
@@ -1430,20 +1437,21 @@ fn old_retains_the_existing_scalar_or_storage_input_and_its_policy() {
             ));
             assert_eq!(refusal.detail, crate::policy::QUALIFIED_OPERAND);
         };
-    let no_input = "contract old of a subject without an admitted invocation input";
+    let no_input = "old of a subject without an admitted invocation input";
+    let literal_refusal = program
+        .clause_term(
+            machine(),
+            &scope,
+            old_literal,
+            ClauseUse::Scalar(Some(scalar_type)),
+        )
+        .and_then(|term| term.scalar(machine()))
+        .unwrap_err();
     assert_eq!(
-        program
-            .clause_term(
-                machine(),
-                &scope,
-                old_literal,
-                ClauseUse::Scalar(Some(scalar_type))
-            )
-            .and_then(|term| term.scalar(machine()))
-            .unwrap_err()
-            .detail,
-        no_input
+        literal_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
     );
+    assert_eq!(literal_refusal.detail, no_input);
     assert_eq!(detail(&mut program, &scope, old_computed), no_input);
     assert_eq!(
         detail(&mut program, &scope, old_result),
@@ -1458,10 +1466,15 @@ fn old_retains_the_existing_scalar_or_storage_input_and_its_policy() {
         "call target is not a machine declaration"
     );
     for expression in [missing_argument, extra_argument] {
+        let refusal = program
+            .clause_term(machine(), &scope, expression, ClauseUse::Scalar(None))
+            .and_then(|term| term.scalar(machine()))
+            .unwrap_err();
         assert_eq!(
-            detail(&mut program, &scope, expression),
-            "contract old of other than one subject"
+            refusal.reason,
+            terminal_check_tables::RefusalReason::Violation
         );
+        assert_eq!(refusal.detail, "old of other than one subject");
     }
     let no_foreign = detail(&mut program, &scope, old_foreign);
     let forged = [(
@@ -1546,7 +1559,7 @@ fn old_retains_the_existing_scalar_or_storage_input_and_its_policy() {
             },
             old
         ),
-        "contract formal identity"
+        "formal identity"
     );
     // `old($x)` is the entry revision of the place `x` refers to. `old(x)`
     // names the reference itself, which is no scalar value.
@@ -2816,20 +2829,24 @@ fn a_comparison_of_embedded_integers_is_a_mathematical_proposition() {
             )),
         })
     );
-    let mut detail = |scope: &ClauseScope<'_>, handle| {
-        let refusal = program.clause(machine(), scope, handle).unwrap_err();
-        assert_eq!(
-            refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
-        );
-        refusal.detail
-    };
+    let mixed_refusal = program.clause(machine(), &served, mixed).unwrap_err();
     assert_eq!(
-        detail(&served, mixed),
-        "contract runtime value in a mathematical term without embed"
+        mixed_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
     );
     assert_eq!(
-        detail(&served, spelled_embed),
+        mixed_refusal.detail,
+        "runtime value in a mathematical term without embed"
+    );
+    let spelled_refusal = program
+        .clause(machine(), &served, spelled_embed)
+        .unwrap_err();
+    assert_eq!(
+        spelled_refusal.reason,
+        terminal_check_tables::RefusalReason::Unsupported
+    );
+    assert_eq!(
+        spelled_refusal.detail,
         "call target is not a machine declaration"
     );
 }

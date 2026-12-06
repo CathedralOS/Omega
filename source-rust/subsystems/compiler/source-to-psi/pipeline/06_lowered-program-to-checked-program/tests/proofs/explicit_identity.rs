@@ -528,15 +528,16 @@ machine check<T, const L: Law<T>>(value: T) {
 ",
     );
     match verdict {
-        Ok(Verdict::Unserved(refusal)) => assert!(
-            refusal
-                .detail
-                .contains("clause application needs an unconditional pure and total operation"),
-            "{refusal:?}"
+        Ok(Verdict::Rejected(rejection)) => assert!(
+            rejection.violations.iter().any(|violation| {
+                violation
+                    .contains("clause application needs an unconditional pure and total operation")
+            }),
+            "{rejection:?}"
         ),
-        other => panic!(
-            "expected an unserved refusal for non-evidence abstract comparison, got {other:?}"
-        ),
+        other => {
+            panic!("expected a rule violation for non-evidence abstract comparison, got {other:?}")
+        }
     }
 }
 
