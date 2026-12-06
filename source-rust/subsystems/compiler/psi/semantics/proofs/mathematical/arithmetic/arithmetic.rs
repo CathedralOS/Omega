@@ -19,6 +19,7 @@ use crate::signature::Declaration;
 use crate::substitution::shift;
 use crate::term::{Level, Sort, Term, TermArena, TermHandle};
 
+mod clamp;
 mod core;
 mod mul;
 mod order;
@@ -161,11 +162,27 @@ pub struct IntegerPow2Laws {
     pub int_pow2_mono: u32,
 }
 
+/// Declaration indices of checked non-negative clamping and strict subtraction
+/// monotonicity/antitonicity theorems over [`IntegerOrderLaws`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegerClampLaws {
+    pub int_clamp_nonneg: u32,
+    pub int_clamp_nonneg_nonneg: u32,
+    pub int_clamp_nonneg_of_nonneg: u32,
+    pub int_le_clamp_nonneg: u32,
+    pub int_clamp_nonneg_le_of_le: u32,
+    pub int_clamp_nonneg_lt_of_lt: u32,
+    pub int_sub_lt_monotone_antitone_left: u32,
+    pub int_sub_lt_monotone_antitone_right: u32,
+    pub int_lt_to_sub_pos: u32,
+}
+
 /// Lazily-emitted checked integer theory in a caller's `(TermArena, Vec<Declaration>)`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IntegerTheory {
     core: Option<IntegerCore>,
     order: Option<IntegerOrderLaws>,
+    clamp: Option<IntegerClampLaws>,
     mul: Option<IntegerMulLaws>,
     pow2: Option<IntegerPow2Laws>,
 }
@@ -177,6 +194,10 @@ impl IntegerTheory {
 
     pub fn pow2_laws(&self) -> Option<IntegerPow2Laws> {
         self.pow2
+    }
+
+    pub fn clamp_laws(&self) -> Option<IntegerClampLaws> {
+        self.clamp
     }
 
     pub fn ensure_core(
@@ -204,6 +225,20 @@ impl IntegerTheory {
         let o = order::emit_order_laws(arena, declarations, c)?;
         self.order = Some(o);
         Some((c, o))
+    }
+
+    pub fn ensure_clamp_laws(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(IntegerCore, IntegerOrderLaws, IntegerClampLaws)> {
+        let (c, o) = self.ensure_order_laws(arena, declarations)?;
+        if let Some(cl) = self.clamp {
+            return Some((c, o, cl));
+        }
+        let cl = clamp::emit_clamp_laws(arena, declarations, c, o)?;
+        self.clamp = Some(cl);
+        Some((c, o, cl))
     }
 
     pub fn ensure_mul_laws(

@@ -297,6 +297,30 @@ impl Denotation {
             .ensure_pow2_laws(&mut self.arena, &mut self.declarations)
             .ok_or(BoundedDenotationError::DepthLimitExceeded)
     }
+    pub(super) fn integer_clamp_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerOrderLaws,
+            mathematical_kernel::arithmetic::IntegerClampLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_clamp_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn clamp_nonneg_term(
+        &mut self,
+        value: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, _, clamp) = self.integer_clamp_laws()?;
+        let op = self.constant(clamp.int_clamp_nonneg);
+        Ok(self.app(op, value))
+    }
     pub(super) fn pow2_term(
         &mut self,
         exponent: TermHandle,
@@ -1513,7 +1537,9 @@ impl Denotation {
         enum Pending<'a> {
             Unary(IntegerOperation),
             Left(Option<BinaryOp>, Option<IntegerOperation>, &'a ScalarTerm),
+            LeftClampSub(&'a ScalarTerm),
             Right(Option<BinaryOp>, Option<IntegerOperation>, TermHandle),
+            RightClampSub(TermHandle),
         }
         let (mut pending, mut cur) = (Vec::new(), term);
         'enter: loop {
@@ -1537,6 +1563,15 @@ impl Denotation {
                     }
                     ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
                         pending.push(Pending::Left(Some(BinaryOp::Sub), None, right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::SaturatingIntegerSubtract {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.sign() == IntegerSign::Unsigned => {
+                        pending.push(Pending::LeftClampSub(right));
                         cur = left;
                         continue 'enter;
                     }
@@ -1577,9 +1612,18 @@ impl Denotation {
                         cur = r;
                         continue 'enter;
                     }
+                    Some(Pending::LeftClampSub(r)) => {
+                        pending.push(Pending::RightClampSub(val));
+                        cur = r;
+                        continue 'enter;
+                    }
                     Some(Pending::Right(Some(b), None, l)) => val = self.binary_terms(b, l, val)?,
                     Some(Pending::Right(None, Some(p), l)) => {
                         val = self.apply_integer_operation(p, l, Some(val))?
+                    }
+                    Some(Pending::RightClampSub(l)) => {
+                        let diff = self.binary_terms(BinaryOp::Sub, l, val)?;
+                        val = self.clamp_nonneg_term(diff)?;
                     }
                     Some(Pending::Right(..)) => unreachable!(),
                     None => return Ok(val),

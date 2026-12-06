@@ -1078,36 +1078,21 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                 )
                 .map_err(BoundedDenotationError::Certificate)?;
-                if let Some(ev) = self.denotation.subtraction_antitone_evidence(
-                    &smaller.conclusion,
-                    se,
-                    &larger.conclusion,
-                    le,
-                    oe,
-                    &proof.conclusion,
-                )? {
-                    self.rules
-                        .insert(AcceptedProofRule::IntegerSubtractAntitone);
-                    return Ok(ev);
-                }
-                let is_saturating = crate::unsigned_difference(&smaller.conclusion)
-                    .zip(crate::unsigned_difference(&larger.conclusion))
-                    .is_some_and(|(a, b)| a.saturated || b.saturated);
-                if !is_saturating {
-                    return Err(BoundedDenotationError::Unsupported(
+                self.rules
+                    .insert(AcceptedProofRule::IntegerSubtractAntitone);
+                self.denotation
+                    .subtraction_antitone_evidence(
+                        &smaller.conclusion,
+                        se,
+                        &larger.conclusion,
+                        le,
+                        &order.conclusion,
+                        oe,
+                        &proof.conclusion,
+                    )?
+                    .ok_or(BoundedDenotationError::Unsupported(
                         "integer subtract antitone",
-                    ));
-                }
-                self.rule_instance(
-                    AcceptedProofRule::IntegerSubtractAntitone,
-                    vec![
-                        smaller.conclusion.clone(),
-                        larger.conclusion.clone(),
-                        order.conclusion.clone(),
-                    ],
-                    vec![se, le, oe],
-                    &proof.conclusion,
-                )
+                    ))
             }
             ProofRule::IntegerOrderDiscreteness { relation } => {
                 let ev = ops.take(relation);

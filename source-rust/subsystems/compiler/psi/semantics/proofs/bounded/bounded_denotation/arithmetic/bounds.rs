@@ -797,15 +797,26 @@ impl Denotation {
         self.ord_subst(true, true, diff, orig, rest, back, below)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn subtraction_antitone_evidence(
         &mut self,
         sm: &Proposition,
         sev: TermHandle,
         lg: &Proposition,
         lev: TermHandle,
+        order: &Proposition,
         oev: TermHandle,
         goal: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if let (Some(after), Some(before)) = (
+            crate::unsigned_difference(sm),
+            crate::unsigned_difference(lg),
+        ) && (after.saturated || before.saturated)
+        {
+            return self.unsigned_saturating_subtraction_antitone_evidence(
+                sm, &after, sev, lg, &before, lev, order, oev,
+            );
+        }
         let (
             Proposition::Equal(
                 sres,
@@ -880,6 +891,247 @@ impl Denotation {
         let left = self.ord_subst(true, true, app_low, st, app_high, eq_low, dec)?;
         self.ord_subst(true, false, app_high, lt, st, eq_high, left)
             .map(Some)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn unsigned_diff_target_eq(
+        &mut self,
+        premise: &Proposition,
+        side: &crate::UnsignedDifference<'_>,
+        res_t: TermHandle,
+        eq_ev: TermHandle,
+        m_t: TermHandle,
+        b_t: TermHandle,
+        diff_t: TermHandle,
+    ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
+        let Proposition::Equal(_, rhs) = premise else {
+            return Ok(None);
+        };
+        let (core, ord_laws, clamp) = self.integer_clamp_laws()?;
+        let int = self.integer_constant()?;
+        let zero = self.constant(core.int_zero);
+        if !side.saturated && rhs == side.result {
+            let sub_zero = self.constant(ord_laws.int_sub_zero);
+            return Ok(Some((diff_t, self.app(sub_zero, res_t))));
+        }
+        let rhs_t = self.fixed_scalar_term(rhs)?;
+        let target = if side.saturated {
+            self.clamp_nonneg_term(diff_t)?
+        } else {
+            diff_t
+        };
+        if self.arena.structurally_equal(target, rhs_t) {
+            return Ok(Some((target, self.symmetry(int, res_t, rhs_t, eq_ev))));
+        }
+        let (Some((_, mv)), Some((_, bv))) = (
+            side.minuend.integer_value(),
+            side.subtrahend.integer_value(),
+        ) else {
+            return Ok(None);
+        };
+        let raw_diff_big = unbounded_integer(mv).sub(&unbounded_integer(bv));
+        let raw_diff_t = self.math_literal(raw_diff_big.clone())?;
+        let Some(raw_diff_iv) = integer_value_of(&raw_diff_big) else {
+            return Ok(None);
+        };
+        let Some(sub_eq) =
+            self.numeral_binary_equation(BinaryOp::Sub, mv, bv, raw_diff_iv, m_t, b_t, raw_diff_t)?
+        else {
+            return Ok(None);
+        };
+        let back = self.symmetry(int, res_t, rhs_t, eq_ev);
+        if !side.saturated {
+            if !self.arena.structurally_equal(raw_diff_t, rhs_t) {
+                return Ok(None);
+            }
+            return Ok(Some((
+                diff_t,
+                self.transitivity(int, diff_t, rhs_t, res_t, sub_eq, back),
+            )));
+        }
+        let clamp_raw = self.clamp_nonneg_term(raw_diff_t)?;
+        // Congruence: `diff_t = raw_diff_t |- clamp(diff_t) = clamp(raw_diff_t)`.
+        let clamp_fn = self.constant(clamp.int_clamp_nonneg);
+        let shifted_target = shift(&mut self.arena, target, 0, 2);
+        let var_w = self.var(1);
+        let clamp_w = self.app(clamp_fn, var_w);
+        let cong_body = self.id(int, shifted_target, clamp_w);
+        let base = self.refl(int, target);
+        let target_eq_clamp_raw = self.id_elim(int, diff_t, raw_diff_t, sub_eq, base, cong_body);
+        let clamp_raw_eq_rhs = if raw_diff_big.is_negative() {
+            if !self.arena.structurally_equal(zero, rhs_t) {
+                return Ok(None);
+            }
+            let lt_zero = self.literal_order(raw_diff_iv, IntegerValue::Unsigned(0))?;
+            let le_zero = self.le_of_lt(raw_diff_t, zero, lt_zero)?;
+            let zero_refl = self.le_refl(zero)?;
+            let le_of_le = self.constant(clamp.int_clamp_nonneg_le_of_le);
+            let hi = self
+                .arena
+                .apply_arguments(le_of_le, &[raw_diff_t, zero, le_zero, zero_refl]);
+            let nonneg_fn = self.constant(clamp.int_clamp_nonneg_nonneg);
+            let lo = self.app(nonneg_fn, raw_diff_t);
+            let antisym = self.constant(ord_laws.int_le_antisym);
+            self.arena
+                .apply_arguments(antisym, &[clamp_raw, zero, hi, lo])
+        } else {
+            if !self.arena.structurally_equal(raw_diff_t, rhs_t) {
+                return Ok(None);
+            }
+            let nonneg = if raw_diff_big.is_zero() {
+                self.le_refl(raw_diff_t)?
+            } else {
+                let lt = self.literal_order(IntegerValue::Unsigned(0), raw_diff_iv)?;
+                self.le_of_lt(zero, raw_diff_t, lt)?
+            };
+            let of_nonneg = self.constant(clamp.int_clamp_nonneg_of_nonneg);
+            self.arena.apply_arguments(of_nonneg, &[raw_diff_t, nonneg])
+        };
+        let target_eq_rhs = self.transitivity(
+            int,
+            target,
+            clamp_raw,
+            rhs_t,
+            target_eq_clamp_raw,
+            clamp_raw_eq_rhs,
+        );
+        Ok(Some((
+            target,
+            self.transitivity(int, target, rhs_t, res_t, target_eq_rhs, back),
+        )))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn unsigned_saturating_subtraction_antitone_evidence(
+        &mut self,
+        sm: &Proposition,
+        after: &crate::UnsignedDifference<'_>,
+        sev: TermHandle,
+        lg: &Proposition,
+        before: &crate::UnsignedDifference<'_>,
+        lev: TermHandle,
+        order: &Proposition,
+        oev: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let ScalarType::Integer(integer) = after.result.scalar_type() else {
+            return Ok(None);
+        };
+        let Proposition::Conjunction(parts) = order else {
+            return Ok(None);
+        };
+        let (core, ord_laws, clamp) = self.integer_clamp_laws()?;
+        let int = self.integer_constant()?;
+        let zero = self.constant(core.int_zero);
+        let (s, m1, b1) = (
+            self.fixed_scalar_term(after.result)?,
+            self.fixed_scalar_term(after.minuend)?,
+            self.fixed_scalar_term(&after.subtrahend)?,
+        );
+        let (l, m2, b2) = (
+            self.fixed_scalar_term(before.result)?,
+            self.fixed_scalar_term(before.minuend)?,
+            self.fixed_scalar_term(&before.subtrahend)?,
+        );
+        let diff1 = self.binary_terms(BinaryOp::Sub, m1, b1)?;
+        let diff2 = self.binary_terms(BinaryOp::Sub, m2, b2)?;
+        let Some((target1, eq1)) =
+            self.unsigned_diff_target_eq(sm, after, s, sev, m1, b1, diff1)?
+        else {
+            return Ok(None);
+        };
+        let Some((target2, eq2)) =
+            self.unsigned_diff_target_eq(lg, before, l, lev, m2, b2, diff2)?
+        else {
+            return Ok(None);
+        };
+        match parts.as_slice() {
+            [minuends, subtrahends] => {
+                let mut h_m = self.fst(oev);
+                if matches!(minuends, Proposition::LessThan(..)) {
+                    h_m = self.le_of_lt(m1, m2, h_m)?;
+                }
+                let mut h_b = self.snd(oev);
+                if matches!(subtrahends, Proposition::LessThan(..)) {
+                    h_b = self.le_of_lt(b2, b1, h_b)?;
+                }
+                let sub_mono = self.constant(ord_laws.int_sub_monotone_antitone);
+                let d_le = self
+                    .arena
+                    .apply_arguments(sub_mono, &[m1, m2, b1, b2, h_m, h_b]);
+                let ord = match (after.saturated, before.saturated) {
+                    (true, true) => {
+                        let le_clamp_fn = self.constant(clamp.int_le_clamp_nonneg);
+                        let d2_le_c2 = self.app(le_clamp_fn, diff2);
+                        let d1_le_c2 =
+                            self.ord_trans(false, false, diff1, diff2, target2, d_le, d2_le_c2)?;
+                        let nonneg_fn = self.constant(clamp.int_clamp_nonneg_nonneg);
+                        let c2_nonneg = self.app(nonneg_fn, diff2);
+                        let clamp_le = self.constant(clamp.int_clamp_nonneg_le_of_le);
+                        self.arena
+                            .apply_arguments(clamp_le, &[diff1, target2, d1_le_c2, c2_nonneg])
+                    }
+                    (true, false) => {
+                        let (_, l_nonneg) = self.carrier_bound(before.result, true, &integer)?;
+                        let l_eq_d2 = self.symmetry(int, target2, l, eq2);
+                        let d2_nonneg =
+                            self.ord_subst(false, false, l, target2, zero, l_eq_d2, l_nonneg)?;
+                        let clamp_le = self.constant(clamp.int_clamp_nonneg_le_of_le);
+                        self.arena
+                            .apply_arguments(clamp_le, &[diff1, target2, d_le, d2_nonneg])
+                    }
+                    (false, true) => {
+                        let le_clamp_fn = self.constant(clamp.int_le_clamp_nonneg);
+                        let d2_le_c2 = self.app(le_clamp_fn, diff2);
+                        self.ord_trans(false, false, diff1, diff2, target2, d_le, d2_le_c2)?
+                    }
+                    (false, false) => unreachable!(),
+                };
+                let left = self.ord_subst(false, true, target1, s, target2, eq1, ord)?;
+                self.ord_subst(false, false, target2, l, s, eq2, left)
+                    .map(Some)
+            }
+            [minuends, subtrahends, _positive] => {
+                let h_m = self.fst(oev);
+                let tail = self.snd(oev);
+                let h_b = self.fst(tail);
+                let h_pos = self.snd(tail);
+                let d_lt = if matches!(minuends, Proposition::LessThan(..)) {
+                    let h_b_le = if matches!(subtrahends, Proposition::LessThan(..)) {
+                        self.le_of_lt(b2, b1, h_b)?
+                    } else {
+                        h_b
+                    };
+                    let f = self.constant(clamp.int_sub_lt_monotone_antitone_left);
+                    self.arena
+                        .apply_arguments(f, &[m1, m2, b1, b2, h_m, h_b_le])
+                } else {
+                    let f = self.constant(clamp.int_sub_lt_monotone_antitone_right);
+                    self.arena.apply_arguments(f, &[m1, m2, b1, b2, h_m, h_b])
+                };
+                let to_pos = self.constant(clamp.int_lt_to_sub_pos);
+                let pos2 = self.arena.apply_arguments(to_pos, &[b2, m2, h_pos]);
+                let lt_diff2 = if after.saturated {
+                    let clamp_lt = self.constant(clamp.int_clamp_nonneg_lt_of_lt);
+                    self.arena
+                        .apply_arguments(clamp_lt, &[diff1, diff2, d_lt, pos2])
+                } else {
+                    d_lt
+                };
+                let ord = if before.saturated {
+                    let nonneg2 = self.le_of_lt(zero, diff2, pos2)?;
+                    let of_nonneg = self.constant(clamp.int_clamp_nonneg_of_nonneg);
+                    let c2_eq_d2 = self.arena.apply_arguments(of_nonneg, &[diff2, nonneg2]);
+                    let d2_eq_c2 = self.symmetry(int, target2, diff2, c2_eq_d2);
+                    self.ord_subst(true, false, diff2, target2, target1, d2_eq_c2, lt_diff2)?
+                } else {
+                    lt_diff2
+                };
+                let left = self.ord_subst(true, true, target1, s, target2, eq1, ord)?;
+                self.ord_subst(true, false, target2, l, s, eq2, left)
+                    .map(Some)
+            }
+            _ => Ok(None),
+        }
     }
 
     /// Elaborates `IntegerMultiplyOrder` using checked `int_mul_le_mono_left`

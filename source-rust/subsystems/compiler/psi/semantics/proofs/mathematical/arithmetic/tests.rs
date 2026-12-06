@@ -13,6 +13,9 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
     let (core, order, mul, pow2) = theory
         .ensure_pow2_laws(&mut arena, &mut declarations)
         .expect("emit full integer theory");
+    let (_, _, clamp) = theory
+        .ensure_clamp_laws(&mut arena, &mut declarations)
+        .expect("emit clamp integer theory");
 
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
     let signature = check_signature_with_attribution(&mut arena, &declarations, &mut budget)
@@ -72,6 +75,15 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         pow2.int_pow2_double,
         pow2.int_pow2_odd,
         pow2.int_pow2_mono,
+        clamp.int_clamp_nonneg,
+        clamp.int_clamp_nonneg_nonneg,
+        clamp.int_clamp_nonneg_of_nonneg,
+        clamp.int_le_clamp_nonneg,
+        clamp.int_clamp_nonneg_le_of_le,
+        clamp.int_clamp_nonneg_lt_of_lt,
+        clamp.int_sub_lt_monotone_antitone_left,
+        clamp.int_sub_lt_monotone_antitone_right,
+        clamp.int_lt_to_sub_pos,
     ];
     for decl in key_theorems {
         let term = arena.insert(Term::Constant {
