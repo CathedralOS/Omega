@@ -808,10 +808,9 @@ pub(super) fn may_spin(module: &TerminalModule, machine: &TerminalMachine) -> bo
         && (machine.operations().any(|op| {
             matches!(op.kind, OperationKind::AtomicAccess { event, .. }
                 if !matches!(event, AtomicAccessEvent::Store { .. }))
-                || op.declared_invocation().is_some_and(|call| {
-                    !call.structural_arguments.is_empty()
-                        && returned::may_observe(module, call.callee)
-                })
+                || op
+                    .declared_invocation()
+                    .is_some_and(|call| returned::may_observe(module, call.callee))
                 || op.kind.callable_invocation().is_some()
         }) || machine.blocks.iter().any(|block| {
             block.terminator.cleanup_rosters().any(|(_, roster)| {
@@ -939,6 +938,34 @@ fn callee_return_uses_scalar_param(
                 if let Some(call) = op.declared_invocation()
                     && call.structural_arguments.is_empty()
                 {
+                    let passes_tainted = call
+                        .arguments
+                        .iter()
+                        .any(|arg| tainted_values.get(arg).is_some());
+                    if passes_tainted {
+                        let callee_may_not_terminate =
+                            match super::selected::SelectedCall::resolve(call.callee, boundary) {
+                                Some(super::selected::SelectedCall::Local(callee_id)) => {
+                                    module.machine(callee_id).is_none_or(|m| {
+                                        m.contract.termination
+                                            != semantic_vocabulary::Termination::Terminates
+                                    })
+                                }
+                                _ => match call.callee {
+                                    TargetMachineCallable::Boundary(slot) => {
+                                        !returned::is_inert_compiler_boundary(module, slot)
+                                            && module
+                                                .boundary_machine(slot)
+                                                .is_none_or(|row| !row.unconditional_termination)
+                                    }
+                                    TargetMachineCallable::Machine(_) => true,
+                                },
+                            };
+                        if callee_may_not_terminate {
+                            result = true;
+                            break 'fixpoint;
+                        }
+                    }
                     uses_tainted_scalar = call.arguments.iter().enumerate().any(|(idx, arg)| {
                         tainted_values.get(arg).is_some()
                             && callee_return_uses_scalar_param(
@@ -1468,15 +1495,18 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
                             is_source = true;
                             origin.private = true;
                         } else if let Some(call) = op.declared_invocation()
-                            && !call.structural_arguments.is_empty()
                             && callee_may_observe(call.callee)
                         {
                             is_source = true;
-                            for arg in call.structural_arguments {
-                                if let Some(root) = place_roots.get(&arg.place) {
-                                    origin.merge(root);
-                                } else {
-                                    origin.private = true;
+                            if call.structural_arguments.is_empty() {
+                                origin.private = true;
+                            } else {
+                                for arg in call.structural_arguments {
+                                    if let Some(root) = place_roots.get(&arg.place) {
+                                        origin.merge(root);
+                                    } else {
+                                        origin.private = true;
+                                    }
                                 }
                             }
                         }
@@ -1598,6 +1628,7 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
                     propagate_edge_args(target, arguments, structural_arguments);
                 }
                 Terminator::Conditional {
+                    condition,
                     when_true,
                     when_false,
                     ..
@@ -1612,6 +1643,23 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
                         &when_false.arguments,
                         &when_false.structural_arguments,
                     );
+                    if let Some(cond_origin) = tainted_values.get(condition).cloned() {
+                        for target in [&when_true.target, &when_false.target] {
+                            if let Some(dest) = machine.block(target) {
+                                for formal in &dest.parameters {
+                                    if taint_value(formal.id, &cond_origin, &mut tainted_values) {
+                                        changed = true;
+                                    }
+                                }
+                                for formal in &dest.structural_parameters {
+                                    if taint_place(formal.place, &cond_origin, &mut tainted_places)
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Terminator::StructuralCase { source, cases, .. } => {
                     for edge in cases {

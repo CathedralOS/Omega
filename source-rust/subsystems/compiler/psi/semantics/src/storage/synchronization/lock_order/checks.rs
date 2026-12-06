@@ -225,15 +225,17 @@ pub(super) fn check_worker_protocols(
                     operation,
                     ..
                 } => {
-                    if let Some(pool_idx) = locks.iter().position(|(r, _)| r == subject) {
-                        steps.push(ProtocolStep::AcquireCapacity {
-                            pool: PoolId(pool_idx as u32),
-                            permits: 1,
-                            machine: *machine,
-                            operation: *operation,
-                        });
-                        if !held_pools.contains(&pool_idx) {
-                            held_pools.push(pool_idx);
+                    for (pool_idx, (r, _)) in locks.iter().enumerate() {
+                        if r.conflicts_with(subject) {
+                            steps.push(ProtocolStep::AcquireCapacity {
+                                pool: PoolId(pool_idx as u32),
+                                permits: 1,
+                                machine: *machine,
+                                operation: *operation,
+                            });
+                            if !held_pools.contains(&pool_idx) {
+                                held_pools.push(pool_idx);
+                            }
                         }
                     }
                 }
@@ -251,10 +253,10 @@ pub(super) fn check_worker_protocols(
                         let signal = SignalId(idx as u32);
                         let mut wait_held_pools = held_pools.clone();
                         for lock in held_locks {
-                            if let Some(pool_idx) = locks.iter().position(|(r, _)| r == lock)
-                                && !wait_held_pools.contains(&pool_idx)
-                            {
-                                wait_held_pools.push(pool_idx);
+                            for (pool_idx, (r, _)) in locks.iter().enumerate() {
+                                if r.conflicts_with(lock) && !wait_held_pools.contains(&pool_idx) {
+                                    wait_held_pools.push(pool_idx);
+                                }
                             }
                         }
                         if !wait_held_pools.is_empty() && !initial_signals.contains(&signal) {
@@ -415,10 +417,13 @@ pub(super) fn bind_constraints(
 
 /// Check a directed constraint graph for self-loops (`Deadlock`) or multi-node
 /// cycles (`LockOrderCycle`) in O(V + E) time.
-pub fn find_cycle<R: Ord>(edges: &[LockOrderEdge<R>]) -> Option<PrivateWaitFailure> {
-    // Check self-loops first: reacquiring a nonrecursive lock is an immediate deadlock.
+pub fn find_cycle<R: Ord + ConflictCheck>(
+    edges: &[LockOrderEdge<R>],
+) -> Option<PrivateWaitFailure> {
+    // Check self-loops first: reacquiring a nonrecursive (or overlapping) lock
+    // is an immediate deadlock.
     for edge in edges {
-        if edge.before == edge.after {
+        if edge.before.conflicts_with(&edge.after) {
             return Some(PrivateWaitFailure {
                 machine: edge.machine,
                 operation: edge.operation,
@@ -444,7 +449,11 @@ pub fn find_cycle<R: Ord>(edges: &[LockOrderEdge<R>]) -> Option<PrivateWaitFailu
     for edge in edges {
         let u = node_index(&edge.before);
         let v = node_index(&edge.after);
-        adj[u].push((v, edge.machine, edge.operation));
+        for (w, node) in nodes.iter().enumerate() {
+            if w == v || nodes[v].conflicts_with(node) {
+                adj[u].push((w, edge.machine, edge.operation));
+            }
+        }
     }
 
     // Iterative 3-color DFS: 0 = unvisited, 1 = on stack, 2 = done.
