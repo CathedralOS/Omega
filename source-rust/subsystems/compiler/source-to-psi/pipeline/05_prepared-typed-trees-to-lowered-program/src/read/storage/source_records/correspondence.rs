@@ -6,10 +6,9 @@ use terminal_check_tables::{Checked, Construct};
 
 use super::applications::{checked_source_application, same_application, same_substitutions};
 use super::{malformed, reference_storage_identity, semantic_reference_with_plan};
-use crate::Unserved;
 use crate::body::RecordType;
+use crate::read::Program;
 use crate::read::places::RecordSource;
-use crate::read::{Program, refuse_at};
 use crate::source_state::data::DataDefinition;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use crate::source_state::{
@@ -866,9 +865,9 @@ impl Program<'_> {
                 let crate::source_state::PlanLaidRealizations::TargetInputs(span) =
                     plan.realizations
                 else {
-                    return Err(refuse_at(
+                    return Err(malformed(
                         machine,
-                        Unserved::Type("source layout without its target input roster"),
+                        "source layout without its target input roster",
                     ));
                 };
                 let members = self

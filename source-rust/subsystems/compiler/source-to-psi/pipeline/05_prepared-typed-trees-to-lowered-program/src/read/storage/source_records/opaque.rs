@@ -4,7 +4,6 @@
 
 use super::{Program, malformed};
 use crate::body::ValueType;
-use crate::read::services::unavailable;
 use crate::source_state::opaque_representations::OpaqueRepresentationSelection;
 use semantic_vocabulary::{MachineId, StructuralCaseId, StructuralFieldId, StructuralTypeId};
 use terminal_check_tables::Checked;
@@ -88,10 +87,10 @@ impl<'t> Program<'t> {
         let graph = terminal_semantics::storage::type_graph::StorageTypeGraph::new(
             &module.types.structural_types,
         )
-        .map_err(|why| unavailable(machine, format!("opaque storage declarations: {why:?}")))?;
+        .map_err(|why| malformed(machine, format!("opaque storage declarations: {why:?}")))?;
         let demand = graph
             .storage_reachable_from(by_value_roots(module, selected))
-            .map_err(|why| unavailable(machine, format!("opaque storage demand: {why:?}")))?;
+            .map_err(|why| malformed(machine, format!("opaque storage demand: {why:?}")))?;
         let mut next_field = self.fields_minted;
         let mut next_case = self.cases_minted;
         for OpaqueCarrier {
@@ -187,7 +186,7 @@ impl<'t> Program<'t> {
                     carrier_storage_identity,
                     application: selection
                         .portable_application(self.typed)
-                        .map_err(|why| unavailable(machine, why))?,
+                        .map_err(|why| malformed(machine, why))?,
                 });
         }
         publish_native_layouts(machine, module)
@@ -288,7 +287,7 @@ fn publish_native_layouts(machine: MachineId, module: &mut TerminalModule) -> Ch
         let layout = old[index];
         let nominal = previous
             .fields(layout)
-            .map_err(|why| unavailable(machine, why))?;
+            .map_err(|why| malformed(machine, why))?;
         if nominal.len() != fields.len() {
             return Err(malformed(
                 machine,
@@ -309,7 +308,7 @@ fn publish_native_layouts(machine: MachineId, module: &mut TerminalModule) -> Ch
                 }),
             previous
                 .realizations(layout)
-                .map_err(|why| unavailable(machine, why))?
+                .map_err(|why| malformed(machine, why))?
                 .iter()
                 .cloned(),
         );

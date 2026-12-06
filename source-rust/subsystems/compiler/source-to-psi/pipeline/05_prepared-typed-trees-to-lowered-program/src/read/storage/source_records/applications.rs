@@ -127,7 +127,12 @@ pub(super) fn checked_source_application(
     let selected = typed
         .data_application_definition(semantic)
         .or_else(|| typed.closed_data_definition(semantic))
-        .ok_or_else(|| unavailable("record application without its exact retained declaration"))?;
+        .ok_or_else(|| {
+            malformed(
+                machine,
+                "record application without its exact retained declaration",
+            )
+        })?;
     if selected != data {
         return Err(malformed(
             machine,
@@ -313,6 +318,7 @@ pub(super) fn checked_source_application(
                                 ),
                                 rule,
                             ),
+                            SelectedMachine::Malformed(what) => malformed(machine, what),
                         })?;
                     binders.push(parameter.symbol);
                     substitutions.push((parameter.symbol, *argument));
@@ -382,7 +388,10 @@ pub(super) fn checked_source_application(
                             typed
                                 .primitive_type_reference(resolved_type)
                                 .ok_or_else(|| {
-                                    unavailable("record const argument has no integer carrier")
+                                    malformed(
+                                        machine,
+                                        "record const argument has no integer carrier",
+                                    )
                                 })?;
                         if !scope.integer_argument_matches(typed, *argument, expected) {
                             if erased_index && is_runtime_value_argument(typed, &scope, *argument) {
