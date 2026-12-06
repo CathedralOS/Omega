@@ -121,6 +121,27 @@ impl Unfolding {
             closed_arguments: Vec::new(),
         }
     }
+    pub(in crate::read) fn checkpoint(&self) -> (usize, usize) {
+        (self.used.len(), self.qualifications.len())
+    }
+
+    pub(in crate::read) fn restore(&mut self, (used_len, qual_len): (usize, usize)) {
+        self.used.truncate(used_len);
+        self.qualifications.truncate(qual_len);
+    }
+
+    pub(in crate::read) fn matches_owner(
+        &self,
+        typed: &crate::source_state::TypedTrees,
+        owner: SymbolHandle,
+    ) -> bool {
+        // Contracts name their machine, while its body names its entry state.
+        self.machine == owner
+            || typed
+                .machine_by_symbol(self.machine)
+                .and_then(|machine| typed.machine_states(machine).first())
+                .is_some_and(|entry| entry.symbol == owner)
+    }
 }
 
 impl Program<'_> {
@@ -201,15 +222,12 @@ impl Program<'_> {
         owner: SymbolHandle,
         position: usize,
     ) -> Checked<Qualification> {
-        if let Some(unfolding) = self.unfolding_calls.last_mut().filter(|frame| {
-            // Contracts name their machine, while its body names its entry state.
-            frame.machine == owner
-                || self
-                    .typed
-                    .machine_by_symbol(frame.machine)
-                    .and_then(|machine| self.typed.machine_states(machine).first())
-                    .is_some_and(|entry| entry.symbol == owner)
-        }) {
+        let typed = self.typed;
+        if let Some(unfolding) = self
+            .unfolding_calls
+            .last_mut()
+            .filter(|frame| frame.matches_owner(typed, owner))
+        {
             let used = unfolding.used.get_mut(position).ok_or_else(|| {
                 identity(id, "called machine argument is outside its unfolding scope")
             })?;
@@ -220,6 +238,11 @@ impl Program<'_> {
             {
                 return Ok(unfolding.qualifications[i].1);
             }
+        }
+        if let Some((_, _, qualification)) = self.clause_bound_qualifications.iter().rev().find(
+            |(bound_owner, bound_position, _)| *bound_owner == owner && *bound_position == position,
+        ) {
+            return Ok(*qualification);
         }
         Ok(Qualification::NONE)
     }
@@ -1754,6 +1777,7 @@ impl Program<'_> {
             .map(|frame| (frame.used.len(), frame.qualifications.len()));
         let saved_enclosing = self.enclosing_requires.len();
         let saved_dispatch_subjects = self.clause_dispatch_subjects.len();
+        let saved_bound_qualifications = self.clause_bound_qualifications.len();
         let outcome = (|| -> Checked<Proposition> {
             let mut bindings = scope.bound.to_vec();
             let boolean_subjects =
@@ -1854,6 +1878,8 @@ impl Program<'_> {
         })();
         self.clause_dispatch_subjects
             .truncate(saved_dispatch_subjects);
+        self.clause_bound_qualifications
+            .truncate(saved_bound_qualifications);
         self.enclosing_requires.truncate(saved_enclosing);
         if let (Some(frame), Some((used_len, qual_len))) =
             (self.unfolding_calls.last_mut(), saved_frame)
@@ -1908,6 +1934,7 @@ impl Program<'_> {
             .map(|frame| (frame.used.len(), frame.qualifications.len()));
         let saved_enclosing = self.enclosing_requires.len();
         let saved_dispatch_subjects = self.clause_dispatch_subjects.len();
+        let saved_bound_qualifications = self.clause_bound_qualifications.len();
         let outcome = (|| -> Checked<Option<Vec<R>>> {
             let mut bindings = scope.bound.to_vec();
             let boolean_subjects =
@@ -1973,6 +2000,8 @@ impl Program<'_> {
         })();
         self.clause_dispatch_subjects
             .truncate(saved_dispatch_subjects);
+        self.clause_bound_qualifications
+            .truncate(saved_bound_qualifications);
         self.enclosing_requires.truncate(saved_enclosing);
         if let (Some(frame), Some((used_len, qual_len))) =
             (self.unfolding_calls.last_mut(), saved_frame)
@@ -2001,7 +2030,6 @@ impl Program<'_> {
         use crate::source_state::statement::StatementNode;
 
         let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
-        let typed = self.typed;
         let mut boolean_subjects = Vec::new();
         for statement in locals {
             let StatementNode::LocalData(local) = statement else {
@@ -2024,51 +2052,33 @@ impl Program<'_> {
                 boolean_subjects.push((local.symbol, local.initial_value));
                 continue;
             }
-            if matches!(expected, ValueType::Record(..)) {
-                let local_scope = ClauseScope {
-                    bound: bindings,
-                    ..*scope
-                };
-                let Some((root, path, ty)) =
-                    self.projected(id, &local_scope, local.initial_value)?
-                else {
-                    return Err(unsupported(
-                        "record local in predicate dispatch has no storage path",
-                    ));
-                };
-                if ty != expected {
-                    return Err(if strict_predicate {
-                        crate::reject(
-                            id,
-                            crate::SourceOrigin::of(
-                                typed.expression_table.source_span(local.initial_value),
-                            ),
-                            "predicate local differs from its declared record type",
-                        )
-                    } else {
-                        unsupported("value dispatch local differs from its declared record type")
-                    });
-                }
-                self.clause_dispatch_subjects.push(ClauseDispatchSubject {
-                    symbol: local.symbol,
-                    root,
-                    path,
-                    value_type: ty,
-                });
-                continue;
-            }
+            self.bind_clause_local(id, scope, local, expected, bindings, strict_predicate)?;
+        }
+        Ok(boolean_subjects)
+    }
+
+    pub(in crate::read) fn bind_clause_local(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        local: &crate::source_state::statement::TableLocalData,
+        expected: ValueType,
+        bindings: &mut Vec<(SymbolHandle, ScalarTerm)>,
+        strict_predicate: bool,
+    ) -> Checked<()> {
+        let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
+        let typed = self.typed;
+        if matches!(expected, ValueType::Record(..)) {
             let local_scope = ClauseScope {
                 bound: bindings,
                 ..*scope
             };
-            let (value, ty) = self
-                .clause_term(
-                    id,
-                    &local_scope,
-                    local.initial_value,
-                    ClauseUse::Scalar(expected.scalar()),
-                )?
-                .scalar(id)?;
+            let Some((root, path, ty)) = self.projected(id, &local_scope, local.initial_value)?
+            else {
+                return Err(unsupported(
+                    "record local in predicate dispatch has no storage path",
+                ));
+            };
             if ty != expected {
                 return Err(if strict_predicate {
                     crate::reject(
@@ -2076,32 +2086,66 @@ impl Program<'_> {
                         crate::SourceOrigin::of(
                             typed.expression_table.source_span(local.initial_value),
                         ),
-                        "predicate local differs from its declared scalar type",
+                        "predicate local differs from its declared record type",
                     )
                 } else {
-                    unsupported("value dispatch local differs from its declared scalar type")
+                    unsupported("value dispatch local differs from its declared record type")
                 });
             }
-            self.retain_term_formation(id, [value.clone()])?;
-            let position = bindings.len();
-            if ty.qualification() != Qualification::NONE {
-                let Some(frame) = self
-                    .unfolding_calls
-                    .last_mut()
-                    .filter(|frame| frame.used.len() == position)
-                else {
-                    return Err(unsupported(
-                        "predicate local carries a domain or arithmetic policy",
-                    ));
-                };
+            self.clause_dispatch_subjects.push(ClauseDispatchSubject {
+                symbol: local.symbol,
+                root,
+                path,
+                value_type: ty,
+            });
+            return Ok(());
+        }
+        let local_scope = ClauseScope {
+            bound: bindings,
+            ..*scope
+        };
+        let (value, ty) = self
+            .clause_term(
+                id,
+                &local_scope,
+                local.initial_value,
+                ClauseUse::Scalar(expected.scalar()),
+            )?
+            .scalar(id)?;
+        if ty != expected {
+            return Err(if strict_predicate {
+                crate::reject(
+                    id,
+                    crate::SourceOrigin::of(
+                        typed.expression_table.source_span(local.initial_value),
+                    ),
+                    "predicate local differs from its declared scalar type",
+                )
+            } else {
+                unsupported("value dispatch local differs from its declared scalar type")
+            });
+        }
+        self.retain_term_formation(id, [value.clone()])?;
+        let position = bindings.len();
+        if ty.qualification() != Qualification::NONE {
+            if let Some(frame) = self.unfolding_calls.last_mut().filter(|frame| {
+                frame.matches_owner(typed, scope.owner) && frame.used.len() == position
+            }) {
                 frame.qualifications.push((position, ty.qualification()));
-            }
-            bindings.push((local.symbol, value));
-            if let Some(frame) = self.unfolding_calls.last_mut() {
-                frame.used.push(false);
+            } else {
+                self.clause_bound_qualifications
+                    .push((scope.owner, position, ty.qualification()));
             }
         }
-        Ok(boolean_subjects)
+        bindings.push((local.symbol, value));
+        if let Some(frame) = self
+            .unfolding_calls
+            .last_mut()
+            .filter(|frame| frame.matches_owner(typed, scope.owner))
+        {
+            frame.used.push(false);
+        }
+        Ok(())
     }
 
     fn collect_dispatch_arms<'a>(

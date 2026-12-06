@@ -1167,3 +1167,188 @@ public machine compute(counter: @Counter) -> i32 { 70 + counter.value }
         "{negative:?}"
     );
 }
+
+#[test]
+fn contract_blocks_and_nonboolean_clauses_are_judged_and_executed() {
+    const POSITIVE: &str = r#"
+domain u32::Small requires self <= 100;
+data Pair [copy] requires lo <= hi {
+    lo: u32;
+    hi: u32;
+}
+data Maybe [copy] {
+    case Some(value: u32);
+    case None;
+}
+data Wrap [copy] {
+    item: u32 in Small;
+}
+machine is_bounded(m: Maybe) -> bool {
+    match m {
+        Maybe::Some { value } -> {
+            let cap: u32 = 49;
+            value <= cap
+        },
+        Maybe::None -> { true }
+    }
+}
+machine is_narrow(p: Pair) -> bool {
+    match p {
+        Pair { lo, hi } -> {
+            let span: u32 = hi - lo;
+            span <= 20
+        }
+    }
+}
+machine is_small_wrap(w: Wrap) -> bool {
+    match w {
+        Wrap { item } -> {
+            let kept: u32 in Small = item;
+            (kept as -Small) <= 20
+        }
+    }
+}
+machine extract_bounded(m: Maybe) -> u32
+requires is_bounded(m)
+ensures result <= 50
+{
+    transition m {
+        Maybe::Some { value } -> { value + 1 },
+        Maybe::None -> 0
+    }
+}
+machine measure_narrow(p: Pair) -> u32
+requires is_narrow(p)
+ensures result <= 20
+{ p.hi - p.lo }
+machine use_qualified_block(w: Wrap) -> u32
+requires is_small_wrap(w)
+ensures result <= 20
+{ w.item as -Small }
+machine build_entry() -> u32
+ensures result <= 140
+{
+    let a: u32 = extract_bounded(Maybe::Some { value: 10 });
+    let b: u32 = extract_bounded(Maybe::None);
+    let c: u32 = use_qualified_block(Wrap { item: 14 as +Small });
+    let d: u32 = measure_narrow(Pair { lo: 3, hi: 8 });
+    a + b + c + d
+}
+"#;
+    let publication = accepted_source(POSITIVE).publish_invocation().unwrap();
+    let program =
+        terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = program.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(matches!(
+        status,
+        terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Scalar(
+                terminal_interpreter::TerminalScalarValue::Integer {
+                    value: IntegerValue::Unsigned(30),
+                    ..
+                }
+            )
+        )
+    ));
+
+    // Negative twin 1: caller violates the block-local predicate `value <= 49`.
+    let violated_block = POSITIVE.replace("Maybe::Some { value: 10 }", "Maybe::Some { value: 60 }");
+    let verdict = source_result(&violated_block);
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { .. }),
+        "violated contract block precondition must reject: {verdict:?}"
+    );
+
+    // Negative twin 1b: caller violates `is_narrow(p)` (`hi - lo <= 20`).
+    let violated_narrow = POSITIVE.replace("Pair { lo: 3, hi: 8 }", "Pair { lo: 3, hi: 30 }");
+    let narrow_verdict = source_result(&violated_narrow);
+    assert!(
+        matches!(narrow_verdict, RouteVerdict::Rejected { .. }),
+        "violated arithmetic block precondition must reject: {narrow_verdict:?}"
+    );
+
+    // Negative twin 2: an unused local initializer with unproved division inside
+    // a block arm of a called predicate machine must still fail well-formedness.
+    const UNSAFE_LOCAL: &str = r#"
+data Maybe [copy] {
+    case Some(value: u32);
+    case None;
+}
+machine unsafe_pred(m: Maybe) -> bool {
+    match m {
+        Maybe::Some { value } -> {
+            let q: u32 = 100 / value;
+            true
+        },
+        Maybe::None -> true
+    }
+}
+machine unsafe_block(m: Maybe) -> u32
+requires unsafe_pred(m)
+{ 0 }
+machine build_entry() -> u32 {
+    unsafe_block(Maybe::Some { value: 5 })
+}
+"#;
+    let unsafe_verdict = source_result(UNSAFE_LOCAL);
+    assert!(
+        matches!(unsafe_verdict, RouteVerdict::Rejected { .. }),
+        "unsafe local initializer in a contract block must reject: {unsafe_verdict:?}"
+    );
+
+    // Negative twin 3: mutable local inside a block arm of a called predicate
+    // machine is a Violation, not Unsupported.
+    const MUTABLE_LOCAL: &str = r#"
+data Maybe [copy] {
+    case Some(value: u32);
+    case None;
+}
+machine bad_mut_pred(m: Maybe) -> bool {
+    match m {
+        Maybe::Some { value } -> {
+            mutable y: u32 = value;
+            y <= 10
+        },
+        Maybe::None -> true
+    }
+}
+machine bad_mut(m: Maybe) -> u32
+requires bad_mut_pred(m)
+{ 0 }
+machine build_entry() -> u32 {
+    bad_mut(Maybe::Some { value: 5 })
+}
+"#;
+    let RouteVerdict::Rejected { violations, .. } = source_result(MUTABLE_LOCAL) else {
+        panic!("mutable local in a contract block must reject as a violation");
+    };
+    assert!(
+        violations
+            .iter()
+            .any(|row| row.statement.contains("mutable local in a contract block")),
+        "{violations:?}"
+    );
+
+    // Negative twin 4: non-boolean bitwise-not unary (`~x`) clause rejects as a
+    // Violation ("a contract predicate must have type bool"), not Unsupported.
+    const NON_BOOL_UNARY: &str = r#"
+machine bad_clause(x: u32) -> u32
+requires ~x
+{ x }
+machine build_entry() -> u32 {
+    bad_clause(1)
+}
+"#;
+    let RouteVerdict::Rejected { violations, .. } = source_result(NON_BOOL_UNARY) else {
+        panic!("non-boolean clause `~x` must reject as a violation");
+    };
+    assert!(
+        violations.iter().any(|row| row
+            .statement
+            .contains("a contract predicate must have type bool")),
+        "`~x` violations: {violations:?}"
+    );
+}

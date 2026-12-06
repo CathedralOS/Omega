@@ -563,6 +563,10 @@ pub(crate) struct Program<'t> {
     /// Lexically active structural local bindings (such as `DispatchSubject`
     /// locals) while unfolding a called predicate or value machine in a clause.
     clause_dispatch_subjects: Vec<clause_calls::ClauseDispatchSubject>,
+    /// Qualifications of immutable scalar locals bound in contract blocks or
+    /// dispatch scopes outside an `unfolding_calls` frame, keyed by
+    /// `(scope.owner, binding_position)`.
+    clause_bound_qualifications: Vec<(SymbolHandle, usize, crate::body::Qualification)>,
     /// Generic trait requirements read on the trait's own form for package review.
     owned_schema_requirements: Vec<SymbolHandle>,
     /// The subject's generic machines, set aside by `subject_declarations`.
@@ -823,6 +827,7 @@ impl<'t> Program<'t> {
             captures: Vec::new(),
             clause_match_subjects: Vec::new(),
             clause_dispatch_subjects: Vec::new(),
+            clause_bound_qualifications: Vec::new(),
             owned_schema_requirements: Vec::new(),
             generic_templates: Vec::new(),
             conformance_witnesses: Vec::new(),

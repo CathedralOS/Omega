@@ -607,6 +607,77 @@ impl Program<'_> {
         ))
     }
 
+    /// Reads a block expression in a contract clause (`{ let ...; tail }`),
+    /// binding immutable local declarations into a nested clause scope before
+    /// reading the tail expression.
+    fn read_clause_block<T>(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        block: &crate::source_state::expression::TableBlockExpression,
+        expr_origin: SourceOrigin,
+        empty_tail_message: &'static str,
+        read_tail: impl FnOnce(&mut Self, &ClauseScope<'_>, ExpressionHandle) -> Checked<T>,
+    ) -> Checked<T> {
+        use crate::source_state::statement::StatementNode;
+
+        if !block.tail.is_valid() {
+            return Err(reject(id, expr_origin, empty_tail_message));
+        }
+        if block.statements.is_empty() {
+            return read_tail(self, scope, block.tail);
+        }
+        let saved_dispatch_subjects = self.clause_dispatch_subjects.len();
+        let saved_bound_qualifications = self.clause_bound_qualifications.len();
+        let saved_frame = self
+            .unfolding_calls
+            .last()
+            .filter(|frame| frame.matches_owner(self.typed, scope.owner))
+            .map(crate::read::clause_calls::Unfolding::checkpoint);
+        let outcome = (|| -> Checked<T> {
+            let mut bindings = scope.bound.to_vec();
+            for statement in self.typed.statement_table.statements(block.statements) {
+                let StatementNode::LocalData(local) = statement else {
+                    return Err(reject(
+                        id,
+                        expr_origin,
+                        "a contract block may contain only immutable local bindings before its value",
+                    ));
+                };
+                if local.is_mutable {
+                    return Err(reject(id, expr_origin, "mutable local in a contract block"));
+                }
+                if !local.role.has_ordinary_initializer() || !local.initial_value.is_valid() {
+                    return Err(reject(
+                        id,
+                        expr_origin,
+                        "local binding in a contract block requires an initializer",
+                    ));
+                }
+                let expected = self.value_type(id, local.type_reference)?;
+                self.bind_clause_local(id, scope, local, expected, &mut bindings, true)?;
+            }
+            let block_scope = ClauseScope {
+                bound: &bindings,
+                ..*scope
+            };
+            read_tail(self, &block_scope, block.tail)
+        })();
+        self.clause_dispatch_subjects
+            .truncate(saved_dispatch_subjects);
+        self.clause_bound_qualifications
+            .truncate(saved_bound_qualifications);
+        if let (Some(frame), Some(saved)) = (
+            self.unfolding_calls
+                .last_mut()
+                .filter(|frame| frame.matches_owner(self.typed, scope.owner)),
+            saved_frame,
+        ) {
+            frame.restore(saved);
+        }
+        outcome
+    }
+
     pub(super) fn read_clause(
         &mut self,
         id: MachineId,
@@ -615,7 +686,6 @@ impl Program<'_> {
         operands: &mut [Option<TypeReferenceHandle>; 2],
     ) -> Checked<Proposition> {
         let typed = self.typed;
-        let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
         if !expression.is_valid() {
             return Err(crate::publication::identity(
                 id,
@@ -628,11 +698,24 @@ impl Program<'_> {
         {
             return self.byte_predicate_clause(id, scope, predicate, argument);
         }
-        match typed.expression_table.expression(expression) {
+        let binary = match typed.expression_table.expression(expression) {
             ExpressionNode::Match(matched) => {
                 return self.contract_match(id, scope, expression, matched, |program, arm| {
                     program.clause(id, scope, arm)
                 });
+            }
+            ExpressionNode::Block(block) => {
+                let (clause, arguments) = self.with_clause_arguments(id, |program| {
+                    program.read_clause_block(
+                        id,
+                        scope,
+                        block,
+                        expr_origin,
+                        "a contract predicate must have type bool",
+                        |program, block_scope, tail| program.clause(id, block_scope, tail),
+                    )
+                })?;
+                return self.form_call_arguments(id, clause, arguments);
             }
             ExpressionNode::Boolean(value) => {
                 return Ok(if *value {
@@ -683,17 +766,11 @@ impl Program<'_> {
             }
             // Read a standalone Boolean clause like any operand: `requires $flag`
             // on `flag: @bool` reads the referent, and `clause_term` rejects bare `flag`.
-            node @ (ExpressionNode::Name(_)
+            ExpressionNode::Name(_)
             | ExpressionNode::Member(_)
             | ExpressionNode::Indexed(_)
             | ExpressionNode::Cast(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::Unary(_))
-                if match node {
-                    ExpressionNode::Unary(unary) => unary.operator == UnaryOperator::Dereference,
-                    _ => true,
-                } =>
-            {
+            | ExpressionNode::SavedSubject(_) => {
                 let (term, value_type) = self
                     .clause_term(
                         id,
@@ -711,6 +788,31 @@ impl Program<'_> {
                 }
                 return canonical::equal(term, ScalarTerm::Boolean(true), id);
             }
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
+                let (term, value_type) = self
+                    .clause_term(
+                        id,
+                        scope,
+                        expression,
+                        ClauseUse::Scalar(Some(ScalarType::Boolean)),
+                    )?
+                    .scalar(id)?;
+                if self.clause_operand_type(id, value_type)? != ScalarType::Boolean {
+                    return Err(reject(
+                        id,
+                        expr_origin,
+                        "a contract predicate must have type bool",
+                    ));
+                }
+                return canonical::equal(term, ScalarTerm::Boolean(true), id);
+            }
+            ExpressionNode::Atomic(_) => {
+                return Err(reject(
+                    id,
+                    expr_origin,
+                    "an atomic operation cannot appear in a contract predicate",
+                ));
+            }
             ExpressionNode::Integer(_)
             | ExpressionNode::Float(_)
             | ExpressionNode::UndeterminedNaN(_)
@@ -720,17 +822,16 @@ impl Program<'_> {
             | ExpressionNode::Borrow(_)
             | ExpressionNode::MachineValue(_)
             | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => {
+            | ExpressionNode::ZeroValue(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::Unary(_) => {
                 return Err(reject(
                     id,
                     expr_origin,
                     "a contract predicate must have type bool",
                 ));
             }
-            _ => {}
-        }
-        let ExpressionNode::Binary(binary) = typed.expression_table.expression(expression) else {
-            return unserved("clause that is not a comparison or conjunction");
+            ExpressionNode::Binary(binary) => binary,
         };
         let operator = binary.operator;
         if operator == BinaryOperator::Equal
@@ -934,6 +1035,56 @@ impl Program<'_> {
                 Ok(prop)
             });
         }
+        if left.is_valid()
+            && let ExpressionNode::Block(block) = typed.expression_table.expression(left)
+        {
+            let (clause, arguments) = self.with_clause_arguments(id, |program| {
+                program.read_clause_block(
+                    id,
+                    scope,
+                    block,
+                    SourceOrigin::of(typed.expression_table.source_span(left)),
+                    "a contract block must end with a value expression",
+                    |program, block_scope, tail| {
+                        program.read_comparison_clause(
+                            id,
+                            block_scope,
+                            operator,
+                            tail,
+                            right,
+                            expr_origin,
+                            operands,
+                        )
+                    },
+                )
+            })?;
+            return self.form_call_arguments(id, clause, arguments);
+        }
+        if right.is_valid()
+            && let ExpressionNode::Block(block) = typed.expression_table.expression(right)
+        {
+            let (clause, arguments) = self.with_clause_arguments(id, |program| {
+                program.read_clause_block(
+                    id,
+                    scope,
+                    block,
+                    SourceOrigin::of(typed.expression_table.source_span(right)),
+                    "a contract block must end with a value expression",
+                    |program, block_scope, tail| {
+                        program.read_comparison_clause(
+                            id,
+                            block_scope,
+                            operator,
+                            left,
+                            tail,
+                            expr_origin,
+                            operands,
+                        )
+                    },
+                )
+            })?;
+            return self.form_call_arguments(id, clause, arguments);
+        }
         // `x in S::C` tests a projected place's case. `x == S::C`, `x != S::C`,
         // `S::C == x`, `S::C != x`, and constant case comparisons are allowed
         // only on payload-free sums (`require_intrinsic_tag_equality`), unless
@@ -1029,7 +1180,7 @@ impl Program<'_> {
                 let position = self.case_position(id, sum, case)?;
                 let case = self.data_type(id, sum.record())?.cases()[position].id;
                 let mut alternatives = Vec::with_capacity(arms.len());
-                for (mut parts, values, root) in arms {
+                for (mut parts, mut values, root) in arms {
                     parts.push(match &values[root as usize].operand {
                         semantic_vocabulary::ClauseOperand::Construction {
                             case: Some(built),
@@ -1047,7 +1198,45 @@ impl Program<'_> {
                                 case,
                             })
                         }
-                        _ => return unserved("case test of a computed value with no case"),
+                        semantic_vocabulary::ClauseOperand::Application { .. }
+                        | semantic_vocabulary::ClauseOperand::MathematicalApplication { .. }
+                        | semantic_vocabulary::ClauseOperand::Formal(_)
+                        | semantic_vocabulary::ClauseOperand::ProjectedInput(_) => {
+                            let boolean =
+                                semantic_vocabulary::ClauseCarrier::Scalar(ScalarType::Boolean);
+                            let left = u32::try_from(values.len()).map_err(|_| {
+                                crate::publication::identity(id, "clause term table overflow")
+                            })?;
+                            values.push(semantic_vocabulary::ClauseValue {
+                                carrier: boolean,
+                                operand: semantic_vocabulary::ClauseOperand::CaseTest {
+                                    case,
+                                    subject: root,
+                                },
+                            });
+                            values.push(semantic_vocabulary::ClauseValue {
+                                carrier: boolean,
+                                operand: semantic_vocabulary::ClauseOperand::Scalar(
+                                    ScalarTerm::Boolean(true),
+                                ),
+                            });
+                            finish(Proposition::DeclarationIdentity(
+                                semantic_vocabulary::ClauseIdentity {
+                                    values,
+                                    left,
+                                    right: left + 1,
+                                },
+                            ))
+                        }
+                        semantic_vocabulary::ClauseOperand::Construction { case: None, .. }
+                        | semantic_vocabulary::ClauseOperand::Scalar(_)
+                        | semantic_vocabulary::ClauseOperand::FloatMeaning(_)
+                        | semantic_vocabulary::ClauseOperand::CaseTest { .. } => {
+                            return Err(crate::publication::identity(
+                                id,
+                                "unfolded sum arm produced a non-sum operand",
+                            ));
+                        }
                     });
                     alternatives.push(canonical::conjunction(parts, id)?);
                 }
