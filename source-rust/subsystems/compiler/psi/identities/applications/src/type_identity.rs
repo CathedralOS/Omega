@@ -563,6 +563,24 @@ pub fn validate_source_type_description(description: &str) -> Result<(), TypeIde
     visit_type_identity_package_owners(description, &mut DeclarationIdentitySyntax::default())
 }
 
+/// Reads the outer carrier of a complete source type description. Qualification
+/// is still part of the original application; arrays, references and nominal
+/// wrappers each remain their own carrier.
+pub fn source_type_carrier(description: &str) -> Result<&str, TypeIdentityVisitError> {
+    validate_source_type_description(description)?;
+    let mut reader = framing::Reader::new(description);
+    while reader.peek::<vocabulary::TypeForm>() == Some(vocabulary::TypeForm::Constrained) {
+        reader.expect_tag(vocabulary::TypeForm::Constrained)?;
+        reader.expect(b'(')?;
+    }
+    let start = reader.position();
+    if start == 0 {
+        return Ok(description);
+    }
+    grammar::type_identity(&mut reader, &mut DeclarationIdentitySyntax::default())?;
+    Ok(&description[start..reader.position()])
+}
+
 /// Checks whether `exact` matches `declared` after stripping toolchain source
 /// revisions from nominal owners. Paths, digests, structure, and constants must match.
 pub fn exact_type_describes(declared: &str, exact: &str) -> bool {
