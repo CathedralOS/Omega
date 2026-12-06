@@ -751,7 +751,7 @@ impl DescriptorContentsQuery {
         if let Some(exact) = self.projected(types, root_type, projection, through_contents) {
             return Some(exact);
         }
-        let input = projection.captured_window_input_path(position_exists)?;
+        let input = projection.enclosing_window_input_path(position_exists)?;
         let array = self.projected(types, root_type, &Projection::new(input), through_contents)?;
         let ty = array.selected_type(types, root_type)??;
         matches!(
