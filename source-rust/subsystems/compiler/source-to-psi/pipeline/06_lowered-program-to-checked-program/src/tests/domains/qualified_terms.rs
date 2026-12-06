@@ -73,6 +73,32 @@ fn saved_scalar_arrays_preserve_the_domains_of_every_element() {
 }
 
 #[test]
+fn saved_array_borrow_preserves_the_element_domain() {
+    use crate::tests::boundary_calls::{lower_boundary, typed};
+
+    let input = typed(
+        "domain i32::Marked;
+         machine store(values: @mutable [i32 in Marked; 2]) {
+             values[0] = 1i32 as +Marked;
+         }
+         machine entry() {
+             mutable values: [i32 in Marked; 2];
+             store(@mutable values);
+         }",
+    );
+    let RouteVerdict::Accepted(accepted) = judge(lower_boundary(
+        input,
+        terminal_codec::TerminalPublication::Portable,
+    ))
+    .unwrap() else {
+        panic!("a mutable loan preserves the array's element domain");
+    };
+    let bytes = terminal_codec::encode_module(&accepted.elaboration.module).unwrap();
+    let received = terminal_codec::decode_module(&bytes).unwrap();
+    terminal_codec::sealing::prepare_received_execution(&received).unwrap();
+}
+
+#[test]
 fn projecting_a_called_record_retains_every_fields_formation() {
     let source = |kept, count| {
         format!(
