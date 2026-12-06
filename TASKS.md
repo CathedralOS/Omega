@@ -14,8 +14,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Lowering, checker, and data-flow
 
-- **SCALAR-PROCESS-EXIT-ACCESS.** Check the [portable filesystem rules](source-rust/application/tests/fixtures/filesystem/run/portable_rules/main.omg) through its final `done(code)` call. The Linux fixture should exit 42 after draining the 4,200-entry directory. With the directory cursor access policy enabled, the checker reports unresolved helper memory accesses at `ProcessExit::exit_process(code)` even though its only argument is an `i32`.
-
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
 ## Bundled system library
