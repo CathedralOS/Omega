@@ -11,16 +11,35 @@ use super::{
     FamilyCase, FamilyChild, FamilyDomain, FamilyRecord, FamilyTerm, FamilyValue, IndexOp,
     index_place,
 };
-use crate::Unserved;
 use crate::body::{CaseType, RecordField, RecordType, StorageShape, ValueType};
 use crate::read::Program;
 use crate::read::contracts::{ClauseScope, DataSubject, ResultTerm};
 use crate::read::places::RecordSource;
-use crate::read::refuse_at;
 use crate::source_state::data::{DataDefinition, DataMember, TypeParameterKind};
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_state::machine::Machine;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+
+pub(super) fn foreign(id: MachineId, what: impl Into<String>) -> crate::Refusal {
+    crate::Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(
+            id,
+            terminal_check_tables::Construct::Machine,
+        ),
+        source_span: None,
+        detail: what.into(),
+        obligation: None,
+    }
+}
+
+pub(super) fn reject_unpositioned(id: MachineId, what: &str) -> crate::Refusal {
+    crate::reject(
+        id,
+        crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+        what,
+    )
+}
 
 impl Program<'_> {
     /// Whether the declaration is a family this module reads: data that
@@ -96,7 +115,7 @@ impl Program<'_> {
         reference: TypeReferenceHandle,
     ) -> Checked<Vec<FamilyTerm>> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
+        let reject = |what| reject_unpositioned(id, what);
         let TypeReferenceNode::Generic {
             base_symbol,
             lifetime_arguments,
@@ -104,16 +123,16 @@ impl Program<'_> {
             ..
         } = typed.type_reference_table.type_reference(reference)
         else {
-            return Err(unserved("indexed data named without its indices"));
+            return Err(reject("indexed data named without its indices"));
         };
         if *base_symbol != family.declaration || !lifetime_arguments.is_empty() {
-            return Err(unserved("indexed data named through another declaration"));
+            return Err(reject("indexed data named through another declaration"));
         }
         let arguments = typed
             .type_reference_table
             .type_reference_handles(*arguments);
         if arguments.len() != family.arity() {
-            return Err(unserved(
+            return Err(reject(
                 "indexed data applied at the wrong number of indices",
             ));
         }
@@ -155,11 +174,11 @@ impl Program<'_> {
         argument: TypeReferenceHandle,
     ) -> Checked<WrittenIndex> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
+        let reject = |what| reject_unpositioned(id, what);
         let literal = |text: &str| {
             text.parse::<i128>()
                 .map(WrittenIndex::Literal)
-                .map_err(|_| unserved("index of indexed data that is no integer"))
+                .map_err(|_| reject("index of indexed data that is no integer"))
         };
         match typed.type_reference_table.type_reference(argument) {
             TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
@@ -175,7 +194,7 @@ impl Program<'_> {
             TypeReferenceNode::ConstExpression(expression) => {
                 self.written_index_expression(id, binders, *expression)
             }
-            _ => Err(unserved(
+            _ => Err(reject(
                 "index of indexed data other than a name, an integer, or integer arithmetic",
             )),
         }
@@ -189,7 +208,8 @@ impl Program<'_> {
     ) -> Checked<WrittenIndex> {
         use crate::source_state::expression::BinaryOperator;
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
+        let origin = crate::SourceOrigin::of(typed.expression_table.source_span(expression));
+        let reject = |what| crate::reject(id, origin, what);
         match typed.expression_table.expression(expression) {
             ExpressionNode::Name(path) if path.symbol.is_valid() => {
                 Ok(WrittenIndex::Name(path.symbol))
@@ -201,9 +221,9 @@ impl Program<'_> {
                         .find(|(binder, _)| binder == word.as_str())
                         .map(|(_, symbol)| WrittenIndex::Name(*symbol))
                         .ok_or_else(|| {
-                            unserved("index of indexed data that names an unresolved binder")
+                            reject("index of indexed data that names an unresolved binder")
                         }),
-                    _ => Err(unserved(
+                    _ => Err(reject(
                         "index of indexed data other than a name, an integer, or integer arithmetic",
                     )),
                 }
@@ -212,14 +232,14 @@ impl Program<'_> {
                 .to_string()
                 .parse::<i128>()
                 .map(WrittenIndex::Literal)
-                .map_err(|_| unserved("index of indexed data that is no integer")),
+                .map_err(|_| reject("index of indexed data that is no integer")),
             ExpressionNode::Binary(binary) => {
                 let op = match binary.operator {
                     BinaryOperator::Add => IndexOp::Add,
                     BinaryOperator::Subtract => IndexOp::Sub,
                     BinaryOperator::Multiply => IndexOp::Mul,
                     _ => {
-                        return Err(unserved(
+                        return Err(reject(
                             "index of indexed data with an operator other than +, -, or *",
                         ));
                     }
@@ -228,7 +248,7 @@ impl Program<'_> {
                 let right = self.written_index_expression(id, binders, binary.right)?;
                 Ok(WrittenIndex::Binary(op, Box::new(left), Box::new(right)))
             }
-            _ => Err(unserved(
+            _ => Err(reject(
                 "index of indexed data other than a name, an integer, or integer arithmetic",
             )),
         }
@@ -261,14 +281,15 @@ impl Program<'_> {
             return Ok(ValueType::record(known.record));
         }
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
+        let reject = |what| reject_unpositioned(id, what);
+        let invalid = |what| foreign(id, what);
         if !data.lifetime_parameters.is_empty()
             || !data.conformance_bounds.is_empty()
             || data.cleanup_selection.is_some()
             || data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque
             || !data.retired_identities.is_empty()
         {
-            return Err(unserved(
+            return Err(reject(
                 "indexed data with lifetimes, bounds, cleanup or opaque storage",
             ));
         }
@@ -276,14 +297,14 @@ impl Program<'_> {
             .normalized_nominal_type_identity(symbol)
             .and_then(|identity| typed.type_identity_text(identity))
             .filter(|identity| !identity.is_empty())
-            .ok_or_else(|| unserved("data without a complete application identity"))?;
+            .ok_or_else(|| invalid("data without a complete application identity"))?;
         let mut indices = Vec::new();
         let mut types = Vec::new();
         for (position, parameter) in typed.data_type_parameters(data).iter().enumerate() {
             match parameter.kind {
                 TypeParameterKind::Value { type_reference } => {
                     if parameter.bounds != crate::source_state::data::DataProperties::default() {
-                        return Err(unserved("indexed data with a constrained parameter"));
+                        return Err(reject("indexed data with a constrained parameter"));
                     }
                     indices.push(FamilyValue {
                         symbol: parameter.symbol,
@@ -294,7 +315,7 @@ impl Program<'_> {
                 }
                 TypeParameterKind::Type => types.push((position as u32, parameter.symbol)),
                 _ => {
-                    return Err(unserved(
+                    return Err(reject(
                         "indexed data with a parameter that is neither a value nor a type",
                     ));
                 }
@@ -344,19 +365,17 @@ impl Program<'_> {
         let mut case_symbols = Vec::new();
         for member in typed.data_members(data) {
             let DataMember::Variant(variant) = member else {
-                return Err(unserved("indexed data with a field outside a case"));
+                return Err(reject("indexed data with a field outside a case"));
             };
             if !variant.symbol.is_valid()
                 || !variant.requires_facts.is_empty()
                 || !variant.retired_payload_identities.is_empty()
             {
-                return Err(unserved(
-                    "case of indexed data with requirements of its own",
-                ));
+                return Err(reject("case of indexed data with requirements of its own"));
             }
             self.cases_minted += 1;
             let case = StructuralCaseId::new(self.cases_minted)
-                .ok_or_else(|| unserved("case identity overflow"))?;
+                .ok_or_else(|| invalid("case identity overflow"))?;
             let mut payload = Vec::new();
             let mut carried = Vec::new();
             let mut children = Vec::new();
@@ -364,7 +383,7 @@ impl Program<'_> {
             let mut symbols = Vec::new();
             for field in typed.data_payload_fields(variant) {
                 if !field.symbol.is_valid() {
-                    return Err(unserved("field without a symbol"));
+                    return Err(invalid("field without a symbol"));
                 }
                 // A payload value of one of the family's type parameters.
                 // No clause can name it and no index depends on it.
@@ -377,11 +396,11 @@ impl Program<'_> {
                 }
                 self.fields_minted += 1;
                 let minted = StructuralFieldId::new(self.fields_minted)
-                    .ok_or_else(|| unserved("field identity overflow"))?;
+                    .ok_or_else(|| invalid("field identity overflow"))?;
                 let name = field.name.as_str().to_owned();
                 let value_type = if self.names_family(field.type_reference) == Some(symbol) {
                     if field.relevance == language_core::BindingRelevance::Relevant {
-                        return Err(unserved(
+                        return Err(reject(
                             "indexed data that holds itself in a field that is not erased",
                         ));
                     }
@@ -429,15 +448,15 @@ impl Program<'_> {
             });
         }
         if cases.is_empty() {
-            return Err(unserved("indexed data without a case"));
+            return Err(reject("indexed data without a case"));
         }
         self.records
             .get_mut(record)
-            .ok_or_else(|| unserved("record identity"))?
+            .ok_or_else(|| invalid("record identity"))?
             .shape = StorageShape::Sum(case_types);
         self.record_sources
             .get_mut(record)
-            .ok_or_else(|| unserved("record identity"))?
+            .ok_or_else(|| invalid("record identity"))?
             .cases = case_symbols;
         self.admitted_declarations.include(symbol);
         // The declaration's `requires`, read as a record's are: the value
@@ -452,9 +471,9 @@ impl Program<'_> {
             .iter()
             .enumerate()
         {
-            let value = Self::index_identity(position)
-                .ok_or_else(|| unserved("index identity overflow"))?;
-            let place = index_place(position).ok_or_else(|| unserved("index place identity"))?;
+            let value =
+                Self::index_identity(position).ok_or_else(|| invalid("index identity overflow"))?;
+            let place = index_place(position).ok_or_else(|| invalid("index place identity"))?;
             bindings.push(index.binding(
                 |integer| ScalarTerm::Value {
                     id: value,
@@ -466,7 +485,7 @@ impl Program<'_> {
         let saved = std::mem::take(&mut self.data_indices);
         let mut bound = Vec::new();
         self.bind(bindings, &mut bound);
-        let root = crate::body::self_place().ok_or_else(|| unserved("self place identity"))?;
+        let root = crate::body::self_place().ok_or_else(|| invalid("self place identity"))?;
         let scope = ClauseScope {
             slots: &[],
             values: &[],
@@ -523,11 +542,9 @@ impl Program<'_> {
             {
                 Ok(FamilyDomain::Data(record))
             }
-            _ => Err(refuse_at(
+            _ => Err(reject_unpositioned(
                 id,
-                Unserved::Type(
-                    "indexed data over a value that is neither an integer nor mathematical data",
-                ),
+                "indexed data over a value that is neither an integer nor mathematical data",
             )),
         }
     }
