@@ -404,6 +404,11 @@ pub struct ReferenceRepeatedField {
     pub element_stride: u64,
 }
 
+enum StorageRegionStep<'p> {
+    Region(StructuralTypeId, &'p [StructuralPathSegment]),
+    ByteElement,
+}
+
 pub struct ReferenceStorageGeometry<Types, Extents, Records = UnselectedRecordStorage> {
     types: Types,
     extents: Extents,
@@ -522,15 +527,11 @@ where
         )
     }
 
-    /// Limit an observation to the geometry of its declared storage region.
-    /// Following a pointer starts a new region. A slice's first element
-    /// belongs to its backing allocation; the descriptor layout says nothing
-    /// about that element's address. This limit alone proves no alignment.
-    pub fn location_alignment_limit(
-        &mut self,
+    fn step_to_storage_region<'p>(
+        &self,
         mut region: StructuralTypeId,
-        path: &[StructuralPathSegment],
-    ) -> Option<u64> {
+        path: &'p [StructuralPathSegment],
+    ) -> Option<StorageRegionStep<'p>> {
         let mut start = 0;
         for (position, segment) in path.iter().enumerate() {
             if !matches!(
@@ -560,13 +561,30 @@ where
                     shape,
                     StructuralPathSegment::FixedIndex(_)
                     | StructuralPathSegment::RuntimeIndex { .. },
-                ) if shape.is_borrowed_byte_carrier() => return Some(1),
+                ) if shape.is_borrowed_byte_carrier() => {
+                    return Some(StorageRegionStep::ByteElement);
+                }
                 (_, StructuralPathSegment::Referent) => return None,
                 _ => continue,
             }
             start = position + 1;
         }
-        let path = &path[start..];
+        Some(StorageRegionStep::Region(region, &path[start..]))
+    }
+
+    /// Limit an observation to the geometry of its declared storage region.
+    /// Following a pointer starts a new region. A slice's first element
+    /// belongs to its backing allocation; the descriptor layout says nothing
+    /// about that element's address. This limit alone proves no alignment.
+    pub fn location_alignment_limit(
+        &mut self,
+        region: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Option<u64> {
+        let (region, path) = match self.step_to_storage_region(region, path)? {
+            StorageRegionStep::ByteElement => return Some(1),
+            StorageRegionStep::Region(region, path) => (region, path),
+        };
         let (_, base) = self.layout(region).ok()?;
         let projected = self
             .region(region, path)
@@ -579,6 +597,23 @@ where
             }
         };
         Some(leaf.min(projected.unwrap_or(base)))
+    }
+
+    /// Guaranteed alignment of `(region, path)` implied by its enclosing
+    /// storage type layout and static byte offset, without clamping to a
+    /// smaller leaf type alignment (for example, a `[u8; 512]` field at offset
+    /// 0 of a 16-byte-aligned `LayoutStorage`).
+    pub fn guaranteed_storage_alignment(
+        &mut self,
+        region: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Option<u64> {
+        let (region, path) = match self.step_to_storage_region(region, path)? {
+            StorageRegionStep::ByteElement => return Some(1),
+            StorageRegionStep::Region(region, path) => (region, path),
+        };
+        let (_, base) = self.layout(region).ok()?;
+        self.region(region, path)?.alignment_at(base)
     }
 
     pub(crate) fn source_compatible(

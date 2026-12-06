@@ -1242,6 +1242,12 @@ impl<'a> Storage<'a> {
                         continue;
                     }
                     let lent = self.argument(argument, concerns)?;
+                    if self.operation_preserves_borrowed_extent_descriptor(
+                        operation,
+                        (0..lent.address_count()).map(|i| lent.address(i).root),
+                    ) {
+                        continue;
+                    }
                     let Shape::Typed(structural_type) = self.shape(&lent, concerns)? else {
                         continue;
                     };
@@ -1420,6 +1426,9 @@ impl<'a> Storage<'a> {
                     if self.operation_preserves_borrowed_extent_descriptor(
                         operation,
                         (0..backing.address_count()).map(|i| backing.address(i).root),
+                    ) || self.result_preserves_borrowed_extent_descriptor(
+                        operation,
+                        (0..backing.address_count()).map(|i| backing.address(i).root),
                     ) {
                         continue;
                     }
@@ -1502,6 +1511,29 @@ impl<'a> Storage<'a> {
         Ok(())
     }
 
+    fn is_borrowed_descriptor_root(
+        &self,
+        root: semantic_vocabulary::PlaceId,
+        allow_run: bool,
+    ) -> bool {
+        let Some(mut ty) = self.lowered.structural_place_type(root) else {
+            return false;
+        };
+        for _ in 0..8 {
+            let Some(decl) = self.module.structural_type(ty) else {
+                return false;
+            };
+            if let StructuralTypeShape::Reference { referent, .. } = decl.shape {
+                ty = referent;
+                continue;
+            }
+            let ident = self.module.identities.text(decl.declaration_identity);
+            return ident == Some("toolchain::Extent")
+                || (allow_run && ident == Some("toolchain::Run"));
+        }
+        false
+    }
+
     fn operation_preserves_borrowed_extent_descriptor(
         &self,
         operation: &Operation,
@@ -1531,16 +1563,87 @@ impl<'a> Storage<'a> {
             return false;
         }
         let mut roots = roots;
-        roots.all(|root| {
-            self.lowered
-                .structural_place_type(root)
-                .and_then(|ty| self.module.structural_type(ty))
-                .is_some_and(|decl| {
-                    let ident = self.module.identities.text(decl.declaration_identity);
-                    ident == Some("toolchain::Extent")
-                        || (is_run_slice && ident == Some("toolchain::Run"))
+        roots.all(|root| self.is_borrowed_descriptor_root(root, is_run_slice))
+    }
+
+    /// A returned value whose only mutable borrows are `AccessView` references
+    /// (such as `view_extent_mut`'s `AccessOutcome<@mutable View,
+    /// AccessBorrowReturn, ...>`) writes only the external backing memory
+    /// described by an `Extent`, never the `Extent` descriptor's own `base` or
+    /// `length` fields after the call returns.
+    fn result_preserves_borrowed_extent_descriptor(
+        &self,
+        operation: &Operation,
+        roots: impl ExactSizeIterator<Item = semantic_vocabulary::PlaceId>,
+    ) -> bool {
+        if roots.len() == 0 {
+            return false;
+        }
+        let Some(result) = operation.result.as_structural() else {
+            return false;
+        };
+        let mut roots = roots;
+        if !roots.all(|root| self.is_borrowed_descriptor_root(root, false)) {
+            return false;
+        }
+        let mut visited = Vec::new();
+        self.type_cannot_mutate_extent_descriptor(result.structural_type, &mut visited)
+    }
+
+    fn type_cannot_mutate_extent_descriptor(
+        &self,
+        ty: semantic_vocabulary::StructuralTypeId,
+        visited: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+    ) -> bool {
+        if visited.contains(&ty) {
+            return true;
+        }
+        visited.push(ty);
+        let Some(decl) = self.module.structural_type(ty) else {
+            return false;
+        };
+        match &decl.shape {
+            StructuralTypeShape::PrimitiveScalar(_) => true,
+            StructuralTypeShape::Reference { referent, access } => match access {
+                StructuralAccess::SharedBorrow => true,
+                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => self
+                    .module
+                    .structural_type(*referent)
+                    .is_some_and(|ref_decl| {
+                        matches!(
+                            ref_decl.shape,
+                            StructuralTypeShape::Record {
+                                storage: terminal_psi::StructuralRecordStorage::AccessView(_),
+                                ..
+                            }
+                        )
+                    }),
+                StructuralAccess::Owned => false,
+            },
+            StructuralTypeShape::FixedArray { element, .. } => {
+                self.type_cannot_mutate_extent_descriptor(*element, visited)
+            }
+            StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {
+                decl.shape.fields().all(|field| match field.field_type {
+                    terminal_psi::StructuralFieldType::Scalar(_)
+                    | terminal_psi::StructuralFieldType::BoundedInteger(_)
+                    | terminal_psi::StructuralFieldType::RefinedScalar(_)
+                    | terminal_psi::StructuralFieldType::IeeeFloat(_)
+                    | terminal_psi::StructuralFieldType::Erased { .. } => true,
+                    terminal_psi::StructuralFieldType::Structural(field_ty) => {
+                        self.type_cannot_mutate_extent_descriptor(field_ty, visited)
+                    }
+                    terminal_psi::StructuralFieldType::Atomic(_)
+                    | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+                    | terminal_psi::StructuralFieldType::ByteSequence(_)
+                    | terminal_psi::StructuralFieldType::PredicateByteSequence { .. } => false,
                 })
-        })
+            }
+            _ => false,
+        }
     }
 
     /// The authenticated store log is immutable once captured addresses and
