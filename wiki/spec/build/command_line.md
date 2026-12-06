@@ -90,7 +90,17 @@ omega run \
 
 Here the parser opens `/input/query.txt` using the guest path written in source. The first mapping allows reading that file and listing `/input`; the second also allows creating, editing, renaming, and deleting files under `/out`, subject to host permissions and the program's admitted operations. The host filesystem governs disk space and entry limits on writable mappings, even during contained runs; Omega adds no per-run disk quota.
 
-A run can combine mappings with different access modes. Live networking and program launch stay off by default and require explicit Product grants from the caller. Pass `--run-allow ProgramLaunch` with one or more `--run-program <logical-path> <executable>` bindings (and optional `--run-program-read <path>`, `--run-program-write <path>`, and `--run-program-timeout <milliseconds>` following each binding) to authorize `ProgramLauncher` for the runtime Product on both `omega run app.omg` and `omega run app.psi`. Each binding follows the same path validation, executable pinning, direct-launch confinement, and timeout rules as Build grants ([Program launch](program_launch.md#runtime-product-launches)). Build and runtime grants stay strictly isolated: `--run-allow ProgramLaunch` and `--run-program*` apply only to the runtime Product and never to `build.omg`, and a Build's `--allow ProgramLaunch` grants never carry over into the runtime Product. The ordered values after `--` form the interpreted program’s UTF-8 argument
+A run can combine mappings with different access modes. Live networking and program launch stay off by default and require explicit Product grants from the caller. Pass `--run-allow ProgramLaunch` with one or more `--run-program <logical-path> <executable>` bindings (and optional `--run-program-read <path>`, `--run-program-write <path>`, and `--run-program-timeout <milliseconds>` following each binding) to authorize `ProgramLauncher` for the runtime Product on both `omega run app.omg` and `omega run app.psi`. Each binding follows the same path validation, executable pinning, direct-launch confinement, and timeout rules as Build grants ([Program launch](program_launch.md#runtime-product-launches)). Build and runtime grants stay strictly isolated: `--run-allow ProgramLaunch` and `--run-program*` apply only to the runtime Product and never to `build.omg`, and a Build's `--allow ProgramLaunch` grants never carry over into the runtime Product.
+
+The driver attaches run mappings only when the Product enters the interpreter; a preparing Build, its dependencies, and its successors receive no access from them. All reads and writes stay confined to the granted roots, even across symlinks and concurrent path changes, and a missing file in a mapped directory never falls through to a wider host filesystem.
+
+Mapped files open on demand without preloading into RAM. A fresh open can see host-side edits even in a read-only mount, and permitted writes update the host directory immediately. Compilation still uses the captured source bytes even if a later runtime read sees modified files ([Local Build inputs](#local-build-inputs)).
+
+The driver validates mappings before entry and rejects any invalid or unenforceable mapping up front. At runtime, each Build or Product resolves filesystem calls against its own view: accessing paths outside that view (including via symlinks) or writing to a read-only mount returns the filesystem API's normal error so the program can handle it. Computed paths need no whole-program precheck.
+
+## Interpreted program arguments
+
+The ordered values after `--` form the interpreted program’s UTF-8 argument
 list. For example, `omega run editor.omg -- "notes draft.txt" ""` supplies
 `["notes draft.txt", ""]`. Omitting the final `""` supplies only the pathname.
 The first forwarded argument has index zero. The driver preserves argument
@@ -98,12 +108,6 @@ boundaries supplied by its launcher and validates the whole list before guest
 entry. An unpaired Windows surrogate or invalid Unix UTF-8 produces a
 diagnostic identifying the offending index. A native program name is separate
 from the forwarded list. See [hosted argument boundaries and encoding](program_launch.md#hosted-argument-boundaries-and-encoding).
-
-The driver attaches run mappings only when the Product enters the interpreter; a preparing Build, its dependencies, and its successors receive no access from them. All reads and writes stay confined to the granted roots, even across symlinks and concurrent path changes, and a missing file in a mapped directory never falls through to a wider host filesystem.
-
-Mapped files open on demand without preloading into RAM. A fresh open can see host-side edits even in a read-only mount, and permitted writes update the host directory immediately. Compilation still uses the captured source bytes even if a later runtime read sees modified files ([Local Build inputs](#local-build-inputs)).
-
-The driver validates mappings before entry and rejects any invalid or unenforceable mapping up front. At runtime, each Build or Product resolves filesystem calls against its own view: accessing paths outside that view (including via symlinks) or writing to a read-only mount returns the filesystem API's normal error so the program can handle it. Computed paths need no whole-program precheck.
 
 ## Build-first entry selection
 
