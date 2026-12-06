@@ -14,6 +14,25 @@ use crate::publication::identity as foreign;
 use crate::read::Program;
 use lowered_source_publication::provider_selections::ProviderSchemaInput;
 
+fn inherited_scopes_refusal(
+    context: MachineId,
+    diagnostic: diagnostics::Diagnostic,
+) -> crate::Refusal {
+    if diagnostic.message.contains("inherited declaration cycle")
+        || diagnostic
+            .message
+            .contains("inherited with different applications")
+    {
+        let origin = diagnostic.source_span.map_or(
+            crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            crate::SourceOrigin::of,
+        );
+        crate::reject(context, origin, diagnostic.message)
+    } else {
+        foreign(context, diagnostic.message)
+    }
+}
+
 impl<'source> Program<'source> {
     /// Record each boundary requirement that every Build selection in this
     /// compilation supplies with one unique fused provider machine. Any
@@ -256,9 +275,9 @@ impl<'source> Program<'source> {
                             crate::read::unavailable(context, diagnostic.message)
                         })?
                     };
-                    projected.validate_correspondence().map_err(|diagnostic| {
-                        crate::read::unavailable(context, diagnostic.message)
-                    })?;
+                    projected
+                        .validate_correspondence()
+                        .map_err(|diagnostic| foreign(context, diagnostic.message))?;
                     let application = projected
                         .declaration
                         .root_application_identity()
@@ -275,7 +294,7 @@ impl<'source> Program<'source> {
                     };
                     let realization = supply
                         .realization(typed, slot_symbol)
-                        .map_err(|reason| crate::read::unavailable(context, reason))?;
+                        .map_err(|reason| foreign(context, reason))?;
                     let declaring = typed
                         .boundary_token_requirement(slot_symbol)
                         .map_or(slot_symbol, |(owner, _)| owner.symbol);
@@ -391,9 +410,7 @@ impl<'source> Program<'source> {
                             crate::publication::selection_questions::declaration_custody(
                                 typed, provider,
                             )
-                            .map_err(|reason| {
-                                crate::read::unavailable(context, reason.to_string())
-                            })?,
+                            .map_err(|reason| foreign(context, reason.to_string()))?,
                     });
                     self.admitted_declarations.include(provider);
                     self.admitted_declarations.include(slot_symbol);
@@ -428,7 +445,7 @@ impl<'source> Program<'source> {
             .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?;
             projected
                 .validate_correspondence()
-                .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?;
+                .map_err(|diagnostic| foreign(context, diagnostic.message))?;
             let application = scope
                 .portable_application_identity(typed)
                 .and_then(|identity| typed.type_identity_text(identity))
@@ -455,7 +472,7 @@ impl<'source> Program<'source> {
                     foreign(context, "provider lost its checked conformance questions")
                 })?;
             let scope_boundary_owners = projection::inherited_scopes(typed, scope.clone())
-                .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?
+                .map_err(|diagnostic| inherited_scopes_refusal(context, diagnostic))?
                 .into_iter()
                 .filter(|inherited| inherited.declaration.is_boundary)
                 .map(|inherited| inherited.declaration.symbol)
@@ -519,11 +536,182 @@ impl<'source> Program<'source> {
                 provider_custody: crate::publication::selection_questions::declaration_custody(
                     typed, provider,
                 )
-                .map_err(|reason| crate::read::unavailable(context, reason.to_string()))?,
+                .map_err(|reason| foreign(context, reason.to_string()))?,
             });
             self.admitted_declarations.include(provider);
             self.admitted_declarations.include(scope.declaration.symbol);
         }
         Ok(prepared)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn inherited_scopes_refusal_distinguishes_violations_from_foreign_defects() {
+        let context = MachineId::new(1).expect("nonzero machine id");
+
+        let cycle = inherited_scopes_refusal(
+            context,
+            diagnostics::Diagnostic::error(
+                "cannot read service contract for `S`: applied trait traversal has an inherited declaration cycle",
+            ),
+        );
+        assert_eq!(cycle.reason, RefusalReason::Violation);
+
+        let conflict = inherited_scopes_refusal(
+            context,
+            diagnostics::Diagnostic::error(
+                "cannot read service contract for `S`: the receiver is inherited with different applications",
+            ),
+        );
+        assert_eq!(conflict.reason, RefusalReason::Violation);
+
+        let missing = inherited_scopes_refusal(
+            context,
+            diagnostics::Diagnostic::error(
+                "cannot read service contract for `S`: applied trait parent has no exact declaration",
+            ),
+        );
+        assert_eq!(missing.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn boundary_requirement_without_unique_provider_realization_refuses_as_foreign_identity() {
+        use crate::declare::provider_selections::ProviderSelections;
+        use crate::source_inputs::SourceMap;
+        use crate::source_state::TypedTrees;
+        use crate::source_state::machine::Machine;
+        use crate::source_state::name::Identifier;
+        use crate::source_state::state::State;
+        use crate::source_state::trait_definition::{Conformance, TraitDefinition};
+        use crate::source_symbols::SymbolTableBuilder;
+        use lowered_source_publication::provider_selections::ProviderSelectionInput;
+        use source_admission::SourceOrigin;
+        use source_text::{SourceSpan, Span};
+        use std::sync::Arc;
+        use symbols::{SymbolKind, SymbolNameRef};
+
+        let mut sources = SourceMap::default();
+        let source = sources
+            .add_with_metadata(
+                "service/main.omg".into(),
+                "slot Schema Provider".into(),
+                "service".into(),
+                semantic_vocabulary::PackageKeyIdentity::from_digest([9; 32]),
+                SourceOrigin::User,
+            )
+            .source_id;
+        let mut symbols = SymbolTableBuilder::with_sources(Some(Arc::new(sources)));
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let module = symbols
+            .insert_children(
+                root,
+                [(SymbolKind::Module, SymbolNameRef::Static("service"))],
+            )
+            .handle_at(0);
+        let decls = symbols.insert_children(
+            module,
+            [
+                (
+                    SymbolKind::Machine,
+                    SymbolNameRef::Source(SourceSpan::new(source, Span::new(0, 4))),
+                ),
+                (
+                    SymbolKind::Trait,
+                    SymbolNameRef::Source(SourceSpan::new(source, Span::new(5, 11))),
+                ),
+                (
+                    SymbolKind::Conformance,
+                    SymbolNameRef::Source(SourceSpan::new(source, Span::new(12, 20))),
+                ),
+            ],
+        );
+        let slot = decls.handle_at(0);
+        let schema_trait = decls.handle_at(1);
+        let provider = decls.handle_at(2);
+        let entry_state = symbols
+            .insert_children(slot, [(SymbolKind::State, SymbolNameRef::Static("slot"))])
+            .handle_at(0);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let unit = typed
+            .type_reference_table
+            .insert(crate::source_state::types::TypeReferenceNode::Unit);
+        let empty_reach = typed.service_reach_rows.intern(Vec::new());
+        typed.authored_service_reach_rows.push(
+            crate::source_state::signature::AuthoredServiceReachRow {
+                owner: slot,
+                keyword_source_spans: vec![SourceSpan::new(source, Span::new(0, 4))],
+                targets: Vec::new(),
+                installation_bound: false,
+            },
+        );
+        let states = typed.machine_states.insert_many([State {
+            symbol: entry_state,
+            name: Identifier::generated("slot"),
+            return_type: unit,
+            ..Default::default()
+        }]);
+        let mut slot_machine = Machine {
+            symbol: slot,
+            name: Identifier::generated("slot"),
+            supply_mode: source_declarations::MachineSupplyMode::TopLevelRequirement,
+            body_is_present: false,
+            service_reach_row: empty_reach,
+            states,
+            ..Default::default()
+        };
+        slot_machine.termination_plan.interface =
+            source_declarations::TerminationInterface::Published(
+                source_declarations::TerminationGuarantee::NoGuarantee,
+            );
+        typed.push_machine(slot_machine);
+        typed.push_trait_definition(TraitDefinition {
+            symbol: schema_trait,
+            name: Identifier::generated("Schema"),
+            is_boundary: true,
+            ..Default::default()
+        });
+        typed.push_conformance(Conformance {
+            symbol: provider,
+            trait_symbol: schema_trait,
+            trait_name: Identifier::generated("Schema"),
+            ..Default::default()
+        });
+
+        let context = MachineId::new(1).expect("nonzero machine id");
+        let mut program = Program::new(&typed, false);
+        let choice = ProviderSelectionInput {
+            use_as: ProviderUse::Export,
+            schema: ProviderSchemaInput::BoundaryRequirement(slot),
+            provider,
+            provider_application: None,
+        };
+        let refusal = program
+            .prepare_provider_selections(
+                context,
+                ProviderSelections {
+                    source: &typed,
+                    choices: &[choice],
+                },
+            )
+            .err()
+            .expect("missing provider realization must refuse");
+        assert_eq!(
+            refusal.reason,
+            RefusalReason::ForeignIdentity,
+            "{refusal:?}"
+        );
+        assert_eq!(
+            refusal.detail,
+            "provider does not give the supplied requirement exactly one machine"
+        );
     }
 }
