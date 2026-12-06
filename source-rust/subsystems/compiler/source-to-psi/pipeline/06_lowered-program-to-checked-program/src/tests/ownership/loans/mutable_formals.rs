@@ -579,12 +579,15 @@ machine build_entry<'storage>(view: @'storage mutable [u8]) {
 }
 "#;
     let verdict = crate::tests::build_purpose::judge_build(source);
-    let Ok(RouteVerdict::FallBack(refusal)) = verdict else {
+    let Ok(RouteVerdict::Rejected { violations, .. }) = verdict else {
         panic!("a view descriptor is not the borrowed record replacement: {verdict:?}");
     };
+    let [violation] = &violations[..] else {
+        panic!("one violation: {violations:?}");
+    };
     assert_eq!(
-        refusal.detail,
-        "statement whole assignment through a reference while reading the body of `build_entry`"
+        violation.statement,
+        "whole assignment through a reference while reading the body of `build_entry`"
     );
 }
 
