@@ -883,6 +883,11 @@ mod layout_size_tests {
     #[test]
     fn typed_expression_and_statement_nodes_stay_compact() {
         assert!(
+            size_of::<crate::source_state::name::Identifier>() <= 24,
+            "Identifier grew to {} bytes",
+            size_of::<crate::source_state::name::Identifier>()
+        );
+        assert!(
             size_of::<ExpressionNode>() <= 104,
             "ExpressionNode grew to {} bytes",
             size_of::<ExpressionNode>()
@@ -893,12 +898,12 @@ mod layout_size_tests {
             size_of::<crate::source_state::statement::StatementNode>()
         );
         assert!(
-            size_of::<crate::source_state::data::DataDefinition>() <= 240,
+            size_of::<crate::source_state::data::DataDefinition>() <= 232,
             "DataDefinition grew to {} bytes",
             size_of::<crate::source_state::data::DataDefinition>()
         );
         assert!(
-            size_of::<crate::source_state::data::TypeParameter>() <= 128,
+            size_of::<crate::source_state::data::TypeParameter>() <= 120,
             "TypeParameter grew to {} bytes",
             size_of::<crate::source_state::data::TypeParameter>()
         );
