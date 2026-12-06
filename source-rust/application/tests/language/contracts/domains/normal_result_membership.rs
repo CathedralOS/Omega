@@ -64,6 +64,30 @@ fn an_unlisted_machine_cannot_promise_another_issuers_result() {
 }
 
 #[test]
+fn an_exact_issuer_still_owes_the_declared_predicate() {
+    let fixture = fixture("run").with_file_name("exact_issuer_result");
+    let source = std::fs::read_to_string(fixture.join("main.omg")).unwrap();
+    for (domain, predicate, issuer) in [
+        ("Ticket::Issued<P>", "self.number >= 100", "issue_ticket"),
+        ("u32::IssuedWord", "self >= 100", "issue_word"),
+    ] {
+        let declaration = format!("{domain} access");
+        assert_eq!(source.matches(&declaration).count(), 1);
+        let source = source.replace(
+            &declaration,
+            &format!("{domain} requires {predicate} access"),
+        );
+        let (output, report) = observations::run(
+            &project(&fixture.join("build.omg"), &source),
+            &["--check"],
+            INPUTS,
+        );
+        assert!(!output.status.success(), "{report}");
+        assert!(report.contains(issuer), "{report}");
+    }
+}
+
+#[test]
 fn the_selected_body_must_establish_its_promised_domain() {
     let fixture = fixture("fail");
     let source = std::fs::read_to_string(fixture.join("main.omg")).unwrap();
