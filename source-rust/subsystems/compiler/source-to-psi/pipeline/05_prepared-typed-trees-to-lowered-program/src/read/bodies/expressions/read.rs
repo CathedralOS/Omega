@@ -18,7 +18,6 @@ impl<'t> Program<'t> {
         id: MachineId,
         slots: &[Slot],
         call: &crate::source_state::expression::TableCallExpression,
-        expected: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         let target = call.target_symbol;
@@ -33,8 +32,43 @@ impl<'t> Program<'t> {
         {
             return Ok(None);
         }
-        let path = self.typed.symbols.display_path(target, "::");
-        if !path.contains("::shl_plain_left_") {
+        let Some(machine) = self.typed.machine_by_own_or_state_symbol(target) else {
+            return Ok(None);
+        };
+        let template = crate::template_of(self.typed, machine.symbol)
+            .and_then(|symbol| self.typed.machine_by_symbol(symbol))
+            .unwrap_or(machine);
+        if template.spelling != Some(language_core::operator_spelling::OperatorSpelling::ShiftLeft)
+        {
+            return Ok(None);
+        }
+        let (_, entry) = self.declaration(id, machine.symbol)?;
+        let Some([value, count]) = self.typed.state_parameters(entry).as_array() else {
+            return Ok(None);
+        };
+        if crate::source_state::operator::operator_operand_is_qualified(
+            self.typed,
+            value.type_reference,
+        ) != Some(false)
+        {
+            return Ok(None);
+        }
+        let value_type = self.value_type(id, value.type_reference)?;
+        let count_type = self.value_type(id, count.type_reference)?;
+        // Only a plain fixed integer shifted by a policy-qualified count uses
+        // this Exact operation. All other overloads use their declared bodies.
+        let qualification = count_type.qualification();
+        let mut domains = qualification.domains.members();
+        let (Some(domain), None) = (domains.next(), domains.next()) else {
+            return Ok(None);
+        };
+        if value_type.qualification() != Qualification::NONE
+            || qualification.policy.is_some()
+            || !self.is_core_policy_marker(domain)
+            || ![value_type, count_type].into_iter().all(|ty| {
+                matches!(ty.scalar(), Some(ScalarType::Integer(integer)) if integer.width().is_some())
+            })
+        {
             return Ok(None);
         }
         let [left_expr, right_expr] = self
@@ -44,8 +78,24 @@ impl<'t> Program<'t> {
         else {
             return Ok(None);
         };
-        let left = self.expression(id, slots, *left_expr, expected)?;
-        let right = self.expression(id, slots, *right_expr, None)?;
+        self.visible_to(id, machine.symbol)?;
+        let mut argument = |operand, formal| {
+            let read = self.expression(id, slots, operand, Some(formal))?;
+            if self.same_type(read.result, formal) {
+                Ok(read)
+            } else {
+                Err(self.mistyped(
+                    id,
+                    read.source,
+                    crate::read::rejections::Destination::Parameter,
+                    Some(formal),
+                    read.result,
+                    "shift operand differs from its declared parameter",
+                ))
+            }
+        };
+        let left = argument(*left_expr, value_type)?;
+        let right = argument(*right_expr, count_type)?;
         let right_result = right
             .result
             .and_then(|ty| ty.qualified(Qualification::NONE));
@@ -532,7 +582,7 @@ impl<'t> Program<'t> {
             }
             ExpressionNode::Call(call) => {
                 if let Some(exact_shift) =
-                    self.core_policy_plain_left_shift(id, slots, call, expected, source)?
+                    self.core_policy_plain_left_shift(id, slots, call, source)?
                 {
                     return Ok(exact_shift);
                 }
@@ -614,7 +664,7 @@ impl<'t> Program<'t> {
             }
             ExpressionNode::Cast(cast) => return self.cast(id, slots, handle, cast, source),
             ExpressionNode::Float(literal) => {
-                let value = self.float_literal(id, literal, expected_scalar)?;
+                let value = self.float_literal(id, literal, expected_scalar, source)?;
                 (
                     ExpressionKind::Float(value),
                     ScalarType::IeeeFloat(value.format()),

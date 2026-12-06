@@ -941,7 +941,7 @@ impl<'a> Storage<'a> {
             } else {
                 references
                     .call_preserves_descriptor_storage(self.machine, at, parameter, &relative.path)
-                    .map_err(|detail| self.unsupported(concerns, detail))?
+                    .map_err(|detail| self.foreign(concerns, detail))?
             };
             if !preserves {
                 return Ok(false);

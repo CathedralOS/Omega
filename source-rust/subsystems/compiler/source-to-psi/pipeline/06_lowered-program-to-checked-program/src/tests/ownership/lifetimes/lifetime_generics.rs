@@ -120,9 +120,8 @@ machine build_entry(source: @Holder) {{
 /// rather than letting one holder keep a view that may outlive its backing.
 #[test]
 fn a_call_that_gives_one_lifetime_two_regions_is_refused() {
-    assert_eq!(
-        refusal(&format!(
-            "{HOLDER}
+    let verdict = judge_build(&format!(
+        "{HOLDER}
 machine adopt<'storage>(holder: @mutable Holder<'storage>, other: @Holder<'storage>) {{
     holder.name = other.name;
 }}
@@ -130,8 +129,55 @@ machine build_entry(holder: @mutable Holder, other: @Holder) {{
     adopt(holder, other);
 }}
 "
-        )),
-        "typing call that gives one lifetime two regions while reading the body of `build_entry`"
+    ));
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Rejected { ref violations, .. })
+        if violations.iter().any(|v| v.statement.contains("distinct input lifetimes"))),
+        "{verdict:?}"
+    );
+}
+
+/// Writing through the first argument can install the second argument's
+/// view in caller storage. Its inner lifetime is therefore fixed even if
+/// the actual destination is borrowed only for the duration of the call.
+#[test]
+fn a_writable_holder_fixes_the_lifetime_of_an_adopted_view() {
+    let source = format!(
+        "{HOLDER}
+         machine adopt<'storage>(holder: @mutable Holder<'storage>, other: @Holder<'storage>) {{
+             holder.name = other.name;
+         }}
+         machine forward<'slot, 'input>(holder: @mutable Holder<'slot>, other: @Holder<'input>) {{
+             adopt(holder, other);
+         }}
+         machine build_entry() crashes? Trap {{
+             mutable destination: Holder = Holder {{ ready: true, name: \"\" }};
+             let source: Holder = Holder {{ ready: true, name: \"read\" }};
+             forward(@mutable destination, @source);
+             transition destination.name.length == 4u64 {{
+                 true -> done(), false -> wrong()
+             }}
+             machine done() {{}}
+             machine wrong() crashes Trap {{ crash Trap; }}
+         }}"
+    );
+    crate::tests::build_purpose::execute_unit(
+        &source.replace("other: @Holder<'input>", "other: @Holder<'slot>"),
+    );
+    let verdict = judge_build(&source);
+    let Ok(RouteVerdict::Rejected { violations, .. }) = &verdict else {
+        panic!("the call cannot establish the destination lifetime: {verdict:?}");
+    };
+    let [violation] = violations.as_slice() else {
+        panic!("expected one lifetime violation: {violations:?}");
+    };
+    let span = violation.site.expect("source operand span").span;
+    assert_eq!(source.get(span.start..span.end), Some("other"));
+    assert!(
+        violation.statement.contains("distinct lifetimes")
+            && violation.statement.contains("'slot")
+            && violation.statement.contains("'input"),
+        "{violation:?}"
     );
 }
 

@@ -553,45 +553,57 @@ machine posix_filesystem_close(filesystem: @mutable PosixFilesystem, file: |file
     rc
 }
 
+data PosixWriteChunk {
+    ok: bool;
+    written: u64;
+    error_code: i64;
+}
+
 // Complete a checked byte view, preserving the OS error and refusing zero
 // progress. A short successful write advances the same original backing.
 machine posix_filesystem_write_descriptor(filesystem: @mutable PosixFilesystem, descriptor: i32, bytes: @[u8]) -> |filesystem|::UnitResult
-terminates?
 reaches |authority|::FilesystemContentWrite
 {
-    transition { _ -> remaining(filesystem, descriptor, bytes, 0) }
-    machine remaining(filesystem: @mutable PosixFilesystem, descriptor: i32, bytes: @[u8], position: u64) -> |filesystem|::UnitResult
-    requires position <= bytes.length terminates?
+    let total: u64 = bytes.length;
+    transition total == 0 {
+        true -> complete(),
+        false -> remaining(filesystem, descriptor, bytes, 0, total)
+    }
+    machine remaining(filesystem: @mutable PosixFilesystem, descriptor: i32, bytes: @[u8], position: u64, rem: u64) -> |filesystem|::UnitResult
+    requires position <= bytes.length, rem <= bytes.length
+    terminates by rem
     {
-        transition position < bytes.length {
-            true -> write(filesystem, descriptor, bytes, position),
-            false -> complete()
+        let chunk: PosixWriteChunk = write_step(descriptor, bytes, position, rem);
+        let n: u64 = chunk.written;
+        transition chunk.ok && n > 0 && n <= rem && n <= bytes.length - position {
+            true -> remaining(filesystem, descriptor, bytes, position + n, rem - n),
+            false -> finish(filesystem, chunk, rem)
         }
     }
-    machine write(filesystem: @mutable PosixFilesystem, descriptor: i32, bytes: @[u8], position: u64) -> |filesystem|::UnitResult
-    requires position < bytes.length terminates?
+    machine finish(filesystem: @mutable PosixFilesystem, chunk: PosixWriteChunk, rem: u64) -> |filesystem|::UnitResult {
+        transition {
+            rem == 0 -> complete(),
+            chunk.ok -> invalid(),
+            _ -> failure(filesystem, chunk.error_code)
+        }
+    }
+    machine write_step(descriptor: i32, bytes: @[u8], position: u64, rem: u64) -> PosixWriteChunk
+    requires position <= bytes.length, rem <= bytes.length
+    {
+        transition rem > 0 && position < bytes.length {
+            true -> write_with_eintr(descriptor, bytes, position, 1024),
+            false -> (PosixWriteChunk { ok: true, written: 0, error_code: 0 })
+        }
+    }
+    machine write_with_eintr(descriptor: i32, bytes: @[u8], position: u64, eintr_left: u64) -> PosixWriteChunk
+    requires position < bytes.length
+    terminates by eintr_left
     {
         let count: i64 = |raw|::PosixFilesystemHost::write(descriptor, @bytes[position..bytes.length]);
-        transition count > 0 {
-            true -> progressed(filesystem, descriptor, bytes, position, count),
-            false -> stalled(filesystem, descriptor, bytes, position, count)
-        }
-    }
-    machine progressed(filesystem: @mutable PosixFilesystem, descriptor: i32, bytes: @[u8], position: u64, count: i64) -> |filesystem|::UnitResult
-    requires position <= bytes.length, count > 0 terminates?
-    {
-        let written: u64 = |numeric|::narrow_i64_to_u64_exact(count);
-        transition written <= bytes.length - position {
-            true -> remaining(filesystem, descriptor, bytes, position + written),
-            false -> invalid()
-        }
-    }
-    machine stalled(filesystem: @mutable PosixFilesystem, descriptor: i32, bytes: @[u8], position: u64, count: i64) -> |filesystem|::UnitResult
-    requires position <= bytes.length terminates?
-    {
-        transition count == -4 {
-            true -> remaining(filesystem, descriptor, bytes, position),
-            false -> failure(filesystem, count)
+        transition {
+            count > 0 -> (PosixWriteChunk { ok: true, written: count as u64, error_code: 0 }),
+            count == -4 && eintr_left > 0 -> write_with_eintr(descriptor, bytes, position, eintr_left - 1),
+            _ -> (PosixWriteChunk { ok: false, written: 0, error_code: count })
         }
     }
     machine failure(filesystem: @mutable PosixFilesystem, count: i64) -> |filesystem|::UnitResult {

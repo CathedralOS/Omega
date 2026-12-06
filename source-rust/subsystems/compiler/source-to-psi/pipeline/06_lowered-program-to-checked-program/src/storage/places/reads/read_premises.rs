@@ -269,7 +269,7 @@ impl<'a> Storage<'a> {
             {
                 return Ok(None);
             }
-            return Err(self.unsupported(
+            return Err(self.foreign(
                 concerns,
                 "a place holds a value of another type than its read",
             ));
@@ -1189,7 +1189,7 @@ impl<'a> Storage<'a> {
                 continue;
             };
             if held_type != bound.parameter.scalar_type {
-                return Err(self.unsupported(
+                return Err(self.foreign(
                     concerns,
                     "a payload holds a value of another type than its parameter",
                 ));

@@ -49,7 +49,10 @@ impl Program<'_> {
             let actual = self.loan_regions(id, slots, place)?;
             self.unify_regions(
                 id,
-                Some(base.source),
+                Some(crate::read::regions::CallRegionSite {
+                    origin: base.source,
+                    fixed: &[],
+                }),
                 &free,
                 formal.regions,
                 actual,
@@ -57,7 +60,17 @@ impl Program<'_> {
             )?;
         }
         if let Some(actual) = base.result {
-            self.unify(id, Some(base.source), &free, declared, actual, &mut bound)?;
+            self.unify(
+                id,
+                Some(crate::read::regions::CallRegionSite {
+                    origin: base.source,
+                    fixed: &[],
+                }),
+                &free,
+                declared,
+                actual,
+                &mut bound,
+            )?;
         }
         let expected = self.substitute(declared, &bound);
         if !self.same_type(base.result, expected) {

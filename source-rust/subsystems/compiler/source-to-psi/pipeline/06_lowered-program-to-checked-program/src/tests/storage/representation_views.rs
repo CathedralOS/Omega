@@ -26,11 +26,14 @@ fn verdict(body: &str) -> String {
 
 /// The program is refused for `detail`, in whichever machine forms the view.
 fn refused(body: &str, detail: &str) {
-    let verdict = verdict(body);
-    assert!(
-        verdict.starts_with(&format!("not supported: {detail}")),
-        "{verdict}"
-    );
+    match crate::tests::entryless::judged(body, false) {
+        RouteVerdict::Rejected { violations, .. }
+            if violations
+                .iter()
+                .any(|violation| violation.statement.starts_with(detail)) => {}
+        RouteVerdict::FallBack(refusal) if refusal.detail.starts_with(detail) => {}
+        other => panic!("expected refusal starting with `{detail}`, got {other:?}"),
+    }
 }
 
 #[test]
@@ -484,12 +487,9 @@ machine take(values: @[Target]) {{ }}"
         )
     };
     assert_eq!(verdict(&source("")), "accepted");
-    let actual = verdict(&source("requires value > 0"));
-    assert!(
-        actual.starts_with(
-            "not supported: an array view without plain element storage and unclaimed backing"
-        ),
-        "the source bits do not establish the target invariant: {actual}"
+    refused(
+        &source("requires value > 0"),
+        "an array view without plain element storage and unclaimed backing",
     );
 }
 
