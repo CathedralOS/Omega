@@ -476,7 +476,18 @@ impl Program<'_> {
                 actual_places.push(actual_place);
                 continue;
             }
-            if erased || borrowed.is_some() || parameter.is_mutable {
+            if parameter.is_mutable
+                || borrowed
+                    .as_ref()
+                    .is_some_and(|borrow| borrow.access != language_core::ReferenceAccess::Shared)
+            {
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(machine),
+                    "called machine in a clause cannot take a mutable or write-only parameter",
+                ));
+            }
+            if erased || borrowed.is_some() {
                 return unserved("called machine in a clause takes a non-value parameter");
             }
             match value_type {
@@ -602,9 +613,13 @@ impl Program<'_> {
                 }
                 continue;
             }
-            if contract.kind != crate::source_state::signature::SignatureContractKind::Requires
-                || contract.binding.is_some()
-            {
+            if contract.binding.is_some() {
+                return Err(identity(
+                    id,
+                    "contract in a clause helper has an unexpected result binding",
+                ));
+            }
+            if contract.kind != crate::source_state::signature::SignatureContractKind::Requires {
                 return unserved("called machine in a clause is not a closed, contract-free body");
             }
             for fact in typed.proof_facts.span_or_empty(contract.facts) {
@@ -1024,11 +1039,11 @@ impl Program<'_> {
         let (_, state) = self.declaration(id, machine)?;
         let body = state
             .returned_expression(typed)
-            .ok_or_else(|| unserved("synthesized comparison is not one value expression"))?;
+            .ok_or_else(|| identity(id, "synthesized comparison is not one value expression"))?;
         let parameters = typed.state_parameters(state);
         let arguments = typed.expression_table.expression_handles(call.arguments);
         if parameters.len() != 2 || arguments.len() != 2 {
-            return Err(unserved("synthesized comparison takes two operands"));
+            return Err(identity(id, "synthesized comparison takes two operands"));
         }
         let mut callee_slots = Vec::with_capacity(parameters.len());
         let mut actual_places = Vec::with_capacity(parameters.len());
@@ -1071,7 +1086,9 @@ impl Program<'_> {
                 || slot.borrowed != lent.then_some(language_core::ReferenceAccess::Shared)
                 || !same_type
             {
-                return Err(unserved(
+                return Err(crate::reject(
+                    id,
+                    crate::SourceOrigin::of(typed.expression_table.source_span(argument)),
                     "operand of a synthesized comparison differs from its parameter type",
                 ));
             }
@@ -1483,7 +1500,18 @@ impl Program<'_> {
         let mut bound = Vec::with_capacity(parameters.len());
         for (position, parameter) in parameters.iter().enumerate() {
             let (value_type, erased, borrowed) = self.formal(id, parameter)?;
-            if erased || borrowed.is_some() || parameter.is_mutable {
+            if parameter.is_mutable
+                || borrowed
+                    .as_ref()
+                    .is_some_and(|borrow| borrow.access != language_core::ReferenceAccess::Shared)
+            {
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(machine),
+                    "called machine in a clause cannot take a mutable or write-only parameter",
+                ));
+            }
+            if erased || borrowed.is_some() {
                 return unserved("called machine in a clause takes a non-value parameter");
             }
             let ValueType::Scalar(scalar_type, qualification) = value_type else {
@@ -1492,8 +1520,8 @@ impl Program<'_> {
             if qualification != Qualification::NONE {
                 return unserved("called machine in a clause takes a qualified parameter");
             }
-            let formal = ValueId::new(position as u64 + 1)
-                .ok_or_else(|| identity(id, "too many clause parameters"))?;
+            let formal =
+                ValueId::new(position as u64 + 1).expect("clause parameter ordinal + 1 is nonzero");
             bound.push((parameter.symbol, ScalarTerm::value(formal, scalar_type)));
         }
         Ok(Unfolded {
@@ -1602,8 +1630,10 @@ impl Program<'_> {
             .published()
             .is_some_and(|g| !g.promises_termination())
         {
-            return Err(unsupported(
-                "predicate dispatch has no termination guarantee",
+            return Err(crate::reject(
+                id,
+                self.declared_at(machine),
+                "predicate dispatch in a clause has no termination guarantee",
             ));
         }
         let statements = typed.statement_table.statements(state.statement_nodes);
@@ -1717,8 +1747,19 @@ impl Program<'_> {
                     ClauseUse::Scalar(expected.scalar()),
                 )?
                 .scalar(id)?;
-            if ty != expected || ty.qualification() != Qualification::NONE {
-                return Err(unsupported("predicate local differs from its scalar type"));
+            if ty != expected {
+                return Err(crate::reject(
+                    id,
+                    crate::SourceOrigin::of(
+                        typed.expression_table.source_span(local.initial_value),
+                    ),
+                    "predicate local differs from its declared scalar type",
+                ));
+            }
+            if ty.qualification() != Qualification::NONE {
+                return Err(unsupported(
+                    "predicate local carries a domain or arithmetic policy",
+                ));
             }
             self.retain_term_formation(id, [value.clone()])?;
             bindings.push((local.symbol, value));
@@ -1988,5 +2029,89 @@ impl Program<'_> {
             arms.push((*expr, premise));
         }
         Ok(Some(arms))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::machine::Machine;
+    use crate::source_state::state::State;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn synthesized_comparison_and_nonterminating_dispatch_classify_handoff_and_violation() {
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Machine, SymbolNameRef::Static("synth_eq")),
+                (SymbolKind::State, SymbolNameRef::Static("entry")),
+                (SymbolKind::Machine, SymbolNameRef::Static("nonterm")),
+                (SymbolKind::State, SymbolNameRef::Static("entry")),
+            ],
+        );
+        let synth_sym = children.handle_at(0);
+        let synth_state_sym = children.handle_at(1);
+        let nonterm_sym = children.handle_at(2);
+        let nonterm_state_sym = children.handle_at(3);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let synth_states = typed.machine_states.insert_many([State {
+            symbol: synth_state_sym,
+            ..Default::default()
+        }]);
+        let nonterm_states = typed.machine_states.insert_many([State {
+            symbol: nonterm_state_sym,
+            ..Default::default()
+        }]);
+        let mut nonterm_machine = Machine {
+            symbol: nonterm_sym,
+            states: nonterm_states,
+            ..Default::default()
+        };
+        nonterm_machine.termination_plan.interface =
+            source_declarations::TerminationInterface::Published(
+                source_declarations::TerminationGuarantee::NoGuarantee,
+            );
+        typed.push_machine(Machine {
+            symbol: synth_sym,
+            states: synth_states,
+            ..Default::default()
+        });
+        typed.push_machine(nonterm_machine);
+
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("1 is nonzero");
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: SymbolHandle::invalid(),
+            result: ResultTerm::Absent("no result"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+        let call = TableCallExpression::default();
+
+        // Bodyless synthesized comparison -> ForeignIdentity.
+        let synth_err = program
+            .unfold_synthesized_comparison(id, &scope, &call, synth_sym)
+            .expect_err("bodyless synthesized comparison must refuse as ForeignIdentity");
+        assert_eq!(synth_err.reason, RefusalReason::ForeignIdentity);
+
+        // Non-terminating predicate dispatch -> Violation.
+        let nonterm_err = program
+            .dispatch_proposition(id, &scope, nonterm_sym)
+            .expect_err("non-terminating predicate dispatch must reject as Violation");
+        assert_eq!(nonterm_err.reason, RefusalReason::Violation);
     }
 }
