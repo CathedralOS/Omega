@@ -207,11 +207,7 @@ impl Program<'_> {
                 "proof citation has an incomplete retained static application",
             ));
         }
-        if argument.evidence_projection.is_some() {
-            return Err(unavailable(
-                "applied stored theorem citation needs its complete explicit theorem citation",
-            ));
-        }
+        debug_assert!(argument.evidence_projection.is_none());
         if argument.type_reference.is_valid() {
             let retained = typed
                 .static_operand_from_type_reference(argument.type_reference)
@@ -427,7 +423,6 @@ impl Program<'_> {
         receiver: symbols::SymbolHandle,
         visited: &mut Vec<symbols::SymbolHandle>,
     ) -> Checked<&'a crate::source_state::expression::TableStructLiteral> {
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let typed = self.typed;
         if !typed.symbols.symbols().nodes().is_valid(receiver) {
             return Err(foreign_at(
@@ -458,7 +453,13 @@ impl Program<'_> {
                 .immutable_local_initializer(receiver)
                 .filter(|initializer| typed.expression_table.expression_is_valid(*initializer))
                 .ok_or_else(|| {
-                    unavailable(
+                    let origin = typed.symbols.symbol_source_span(receiver).map_or(
+                        crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                        crate::SourceOrigin::of,
+                    );
+                    crate::reject(
+                        id,
+                        origin,
                         "stored theorem citation reads a field of a value other than a constant or an immutable local; only those have one possible selection",
                     )
                 })?
@@ -475,7 +476,6 @@ impl Program<'_> {
         visited: &mut Vec<symbols::SymbolHandle>,
     ) -> Checked<&'a crate::source_state::expression::TableStructLiteral> {
         use crate::source_state::expression::ExpressionNode;
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let typed = self.typed;
         if !typed.expression_table.expression_is_valid(initializer) {
             return Err(foreign_at(
@@ -512,9 +512,15 @@ impl Program<'_> {
                 };
                 self.resolve_stored_record_expr(id, field.value, visited)
             }
-            _ => Err(unavailable(
-                "stored theorem citation reads a field of a value whose initializer names no one record",
-            )),
+            _ => {
+                let origin =
+                    crate::SourceOrigin::of(typed.expression_table.source_span(initializer));
+                Err(crate::reject(
+                    id,
+                    origin,
+                    "stored theorem citation reads a field of a value whose initializer names no one record",
+                ))
+            }
         }
     }
 
@@ -726,9 +732,15 @@ impl Program<'_> {
                 "logical theorem contract must guarantee termination",
             ));
         }
+        if source.is_default {
+            return Err(crate::reject(
+                id,
+                no_span,
+                "logical theorem contract cannot be a default state",
+            ));
+        }
         if !source.lifetime_parameters.is_empty()
             || !source.conformance_bounds.is_empty()
-            || source.is_default
             || !matches!(
                 &source.termination_guarantee,
                 source_declarations::TerminationGuarantee::Terminates { premises }
@@ -1912,5 +1924,64 @@ mod tests {
             ho_err.reason,
             terminal_check_tables::RefusalReason::Unsupported
         );
+    }
+
+    #[test]
+    fn stored_theorem_and_default_contract_reject_violations() {
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_symbols::SymbolTableBuilder;
+        use numeric_literals::IntegerLiteral;
+        use symbols::{SymbolKind, SymbolNameRef};
+        use terminal_check_tables::RefusalReason::Violation;
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let param_sym = symbols
+            .insert_children(root, [(SymbolKind::Parameter, SymbolNameRef::Static("p"))])
+            .handles()
+            .next()
+            .unwrap();
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let int_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(7)));
+
+        let id = MachineId::new(1).unwrap();
+        let mut program = Program::new(&typed, false);
+
+        // Default state on a logical theorem contract -> Violation.
+        let default_sig = StateSignature {
+            is_default: true,
+            termination_guarantee: source_declarations::TerminationGuarantee::Terminates {
+                premises: Vec::new(),
+            },
+            ..Default::default()
+        };
+        let default_err = program.theorem_contract(id, &default_sig).unwrap_err();
+        assert_eq!(default_err.reason, Violation);
+        assert!(default_err.detail.contains("default state"));
+
+        // Stored theorem citation on a parameter (not a constant or immutable local) -> Violation.
+        let mut visited = Vec::new();
+        let param_err = program
+            .resolve_stored_record_symbol(id, param_sym, &mut visited)
+            .unwrap_err();
+        assert_eq!(param_err.reason, Violation);
+        assert!(
+            param_err
+                .detail
+                .contains("other than a constant or an immutable local")
+        );
+
+        // Stored theorem citation whose initializer is not a record literal -> Violation.
+        let expr_err = program
+            .resolve_stored_record_expr(id, int_expr, &mut visited)
+            .unwrap_err();
+        assert_eq!(expr_err.reason, Violation);
+        assert!(expr_err.detail.contains("names no one record"));
     }
 }
