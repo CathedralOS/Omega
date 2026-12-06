@@ -291,3 +291,44 @@ public machine main() crashes? Trap {{
         }
     }
 }
+
+#[test]
+fn an_inline_record_returning_an_enum_keeps_the_lenders_access_rules() {
+    let declarations = DECLARATIONS
+        .replace("data Ticket {", "public data Ticket {")
+        .replace("WRITERS", "[]")
+        .replace("count: u32;", "side: Ticket;");
+    for (field, allowed) in [("side", true), ("ticket", false)] {
+        let source = format!(
+            r#"{declarations}
+public data Outcome [copy] {{ case More; case End; }}
+public boundary trait Clock {{ machine tick(cell: @mutable Ticket) -> Outcome reaches none; }}
+public ClockProvider satisfies Clock {{
+    machine tick(cell: @mutable Ticket) -> Outcome {{
+        cell.amount = cell.amount +% 1u32;
+        Outcome::More
+    }}
+}}
+machine advance(row: @mutable Stub) -> Outcome {{ Clock::tick(@mutable row.{field}) }}
+public machine main() crashes? Trap {{
+    let ticket: Ticket in Stamped = stamp(Ticket {{ amount: 8u32 }});
+    mutable row: Stub = Stub {{ ticket: move ticket, side: Ticket {{ amount: 0u32 }} }};
+    let outcome: Outcome = advance(@mutable row);
+    transition outcome {{ Outcome::More -> check(row.side.amount), Outcome::End -> fail() }}
+    machine check(count: u32) crashes? Trap {{ transition count == 1u32 {{ true -> done(), false -> fail() }} }}
+    machine done() {{}}
+    machine fail() crashes? Trap {{ crash Trap; }}
+}}"#
+        );
+        let command = if allowed { "run" } else { "--check" };
+        let (ok, report) = project::check(
+            "inline-provider-input",
+            &[("main.omg", &source), ("build.omg", SELECT_CLOCK)],
+            &[command, "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{report}");
+        }
+    }
+}

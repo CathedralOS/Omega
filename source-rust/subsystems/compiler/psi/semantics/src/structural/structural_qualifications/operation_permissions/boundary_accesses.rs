@@ -8,6 +8,72 @@ pub(super) struct BoundaryAccess {
     pub(super) bytes: Option<ByteSequenceAccess>,
 }
 
+/// Every runtime field belongs to this storage. A descriptor, address,
+/// callable, or alternate layout would need a separate backing account.
+fn inline_data(module: &TerminalModule, root: StructuralTypeId) -> bool {
+    let numeric = |scalar| match scalar {
+        semantic_vocabulary::ScalarType::Boolean
+        | semantic_vocabulary::ScalarType::IeeeFloat(_) => true,
+        semantic_vocabulary::ScalarType::Integer(integer) => !integer.is_address(),
+        semantic_vocabulary::ScalarType::Callable(_) => false,
+    };
+    let owned_bytes = |carrier| {
+        matches!(
+            carrier,
+            terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+        )
+    };
+    let mut pending = vec![root];
+    let mut visited = Vec::new();
+    while let Some(id) = pending.pop() {
+        if visited.contains(&id) {
+            continue;
+        }
+        visited.push(id);
+        let Some(ty) = module.structural_type(id) else {
+            return false;
+        };
+        if ty.has_erased_lifetimes {
+            return false;
+        }
+        match &ty.shape {
+            StructuralTypeShape::PrimitiveScalar(scalar) if numeric(*scalar) => continue,
+            StructuralTypeShape::ByteSequence(carrier) if owned_bytes(*carrier) => continue,
+            StructuralTypeShape::FixedArray { element, .. } => {
+                pending.push(*element);
+                continue;
+            }
+            StructuralTypeShape::Record {
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+                ..
+            }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. } => {}
+            _ => return false,
+        }
+        for (_, field) in ty
+            .shape
+            .fields_with_case()
+            .filter(|(_, f)| !f.relevance.is_erased())
+        {
+            if field.storage.is_some() {
+                return false;
+            }
+            if let Some(child) = field.field_type.as_structural() {
+                pending.push(child);
+            } else if !field.field_type.scalar_type().is_some_and(numeric)
+                && !field
+                    .field_type
+                    .byte_sequence_carrier()
+                    .is_some_and(owned_bytes)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 impl Permissions<'_> {
     /// A closed provider can reach its numeric cells and byte views through
     /// their declared access modes. Replay each displayed argument
@@ -49,6 +115,18 @@ impl Permissions<'_> {
         }
         let header = self.module.boundary_machine(*boundary)?;
         let declaration = header.declaration.as_ref()?;
+        let closed_envelope = || {
+            self.module
+                .execution
+                .callables
+                .boundary_envelope(header.id)
+                .is_some_and(|ceiling| {
+                    ceiling.invocations.is_empty()
+                        && ceiling.service_reach.is_empty()
+                        && !ceiling.suspends
+                        && !ceiling.blocks
+                })
+        };
         if declaration.execution != terminal_psi::CheckedBoundaryExecution::Provider
             || declaration.source.published_may_block
             || declaration.source.published_may_suspend
@@ -71,11 +149,9 @@ impl Permissions<'_> {
             || !header.reference_outputs.is_empty()
             || !header.result_reference_regions.is_empty()
             || !header.program_local_root_introductions.is_empty()
-            || !matches!(
-                header.result,
-                terminal_psi::BoundaryMachineResult::Unit
-                    | terminal_psi::BoundaryMachineResult::Scalar(_)
-            )
+            || matches!(&header.result, terminal_psi::BoundaryMachineResult::Structural(result)
+                if !result.qualifications.is_empty() || !result.projected_qualifications.is_empty()
+                    || !closed_envelope() || type_has_governed_scalar(self.module, result.structural_type) || !inline_data(self.module, result.structural_type))
             || header.structural_parameters.len() != structural_arguments.len()
             || structural_arguments.len() != call.argument_contents.len()
         {
@@ -112,6 +188,14 @@ impl Permissions<'_> {
                         &[],
                     ) != crate::SharedMutation::None,
                     Some(ByteSequenceAccess::Bytes),
+                ),
+                _ if inline_data(self.module, formal.structural_type) && closed_envelope() => (
+                    crate::shared_mutation(
+                        self.module.types.structural_types.iter(),
+                        formal.structural_type,
+                        &[],
+                    ) != crate::SharedMutation::None,
+                    None,
                 ),
                 _ => return None,
             };
