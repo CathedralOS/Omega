@@ -1,5 +1,5 @@
 {
   "role": "intended-invalid",
   "entry": "main.omg",
-  "rejection_contains": ["literal has value 1, which does not fit in `i1`"]
+  "rejection_contains": ["integer literal `1` is outside `i1`"]
 }
