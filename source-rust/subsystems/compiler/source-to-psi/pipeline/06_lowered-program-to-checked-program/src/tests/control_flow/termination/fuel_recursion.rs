@@ -94,10 +94,13 @@ fn a_machine_that_recurses_on_a_computed_value_of_local_data_is_refused() {
     let verdicts = judged(&proofs(DRAIN), &[]);
     let refused: Vec<_> = verdicts
         .iter()
-        .filter_map(|verdict| match verdict {
-            RouteVerdict::FallBack(refusal) => Some(refusal.detail.as_str()),
+        .flat_map(|verdict| match verdict {
+            RouteVerdict::Rejected { violations, .. } => violations
+                .iter()
+                .map(|violation| violation.statement.as_str())
+                .collect::<Vec<_>>(),
             RouteVerdict::Laws(judgment) => panic!("`drain` must not be judged: {judgment:?}"),
-            _ => None,
+            _ => Vec::new(),
         })
         .collect();
     assert!(
@@ -872,9 +875,12 @@ fn a_mathematical_machine_with_another_scalar_result_is_refused() {
     );
     let refused: Vec<_> = verdicts
         .iter()
-        .filter_map(|verdict| match verdict {
-            RouteVerdict::FallBack(refusal) => Some(refusal.detail.as_str()),
-            _ => None,
+        .flat_map(|verdict| match verdict {
+            RouteVerdict::Rejected { violations, .. } => violations
+                .iter()
+                .map(|violation| violation.statement.as_str())
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
         })
         .collect();
     assert!(
