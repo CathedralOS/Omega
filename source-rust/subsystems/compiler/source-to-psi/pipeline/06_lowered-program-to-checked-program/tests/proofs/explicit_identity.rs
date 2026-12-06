@@ -1441,3 +1441,21 @@ fn a_received_identity_names_the_selected_operation() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn an_identity_definition_keeps_its_result_sort_through_named_calls() {
+    let definitions = "use {omega}/language/core/foundation.omg as proof;
+let equal(a: bool, b: bool): |proof|::Type<0> = |proof|::Identity::<bool>(a, b);
+let through(a: bool, b: bool): |proof|::Type<0> = equal(a, b);
+";
+    accepted(&format!(
+        "{definitions}machine demand(a: bool, b: bool) requires equal(a, b) {{}}
+machine forward(a: bool, b: bool) requires through(a, b) {{ demand(a, b); }}"
+    ));
+    for body in ["|proof|::Identity::<bool>(a, b)", "equal(a, b)", "through(a, b)"] {
+        refused_before_checking(
+            &format!("{definitions}let wrong(a: bool, b: bool): |proof|::Strict<0> = {body};"),
+            "sort",
+        );
+    }
+}
