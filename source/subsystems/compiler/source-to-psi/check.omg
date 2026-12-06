@@ -9889,13 +9889,17 @@ machine stored_rank_component(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, slot: 
     }
 }
 
-machine check_rank_capture_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
+machine check_rank_capture_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
     let rv: u64 = ins.arg0;
     let k: u64 = ins.arg1;
     let fv: u64 = ins.imm & 65535;
     let upper: u64 = ins.imm >> 16;
     transition rv > 0 && rv < 1024 && k < 4 && fv < |fir|::MAX_VALS && upper < |fir|::MAX_VALS {
-        true -> verify(ir, ins, idx, rv, k, fv, upper, cs),
+        true -> match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS && prog.term.rank_view[ir.decl_id] == |arena|::RANK_VIEW_DESC
+            && |fir|::is_signed_type(|fir|::strip_domains(prog, ir.vals[rv].type_id)) {
+                true -> reject(cs, |cst|::CHK_TERM_NATURAL_CARRIER, idx, ins.src_tok),
+                false -> verify(ir, ins, idx, rv, k, fv, upper, cs)
+        },
         _ -> reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
     }
     machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, rv: u64, k: u64, fv: u64, upper: u64, cs: @mutable |cst|::CheckState) -> bool
@@ -13726,7 +13730,7 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         59 -> check_admit_domain_inst(prog, ir, ins, idx, cs),     // OP_ADMIT_DOMAIN
         60 -> check_strip_domain_inst(prog, ir, ins, idx, cs),     // OP_STRIP_DOMAIN
         61 -> check_domain_assert_inst(ins, idx, cs),              // OP_DOMAIN_ASSERT
-        62 -> check_rank_capture_inst(ir, ins, idx, cs),           // OP_RANK_CAPTURE
+        62 -> check_rank_capture_inst(prog, ir, ins, idx, cs),           // OP_RANK_CAPTURE
         63 -> check_rank_check_inst(ir, ins, idx, cs),             // OP_RANK_CHECK
         64 -> check_embed_inst(ir, ins, idx, cs),                  // OP_EMBED
         65 -> check_math_binop_inst(ir, ins, idx, cs),             // OP_MATH_BINOP
