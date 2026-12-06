@@ -122,6 +122,7 @@ fn api(shape: PackagePolicyTraitShape) -> PackagePolicyPublicApi {
         operators: Vec::new(),
         data: Vec::new(),
         type_aliases: None,
+        mathematical_definitions: Vec::new(),
     }
 }
 

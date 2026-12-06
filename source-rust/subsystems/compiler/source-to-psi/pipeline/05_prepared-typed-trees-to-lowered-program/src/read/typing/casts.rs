@@ -164,7 +164,11 @@ impl Program<'_> {
             }
             let operand = self.expression(id, slots, cast.value, Some(carrier))?;
             if operand.result != Some(carrier) {
-                return unserved("quotient construction operand does not match its carrier");
+                return Err(reject(
+                    id,
+                    source,
+                    "this quotient cast's operand does not match the quotient's declared carrier",
+                ));
             }
             let kind = match mathematical {
                 Some(record) => ExpressionKind::Applied {
@@ -195,7 +199,12 @@ impl Program<'_> {
             }
             (target @ ValueType::Scalar(..), None) => target,
             (ValueType::Scalar(..), Some(_)) => {
-                return unserved("cast that names a policy for a type that cannot carry one");
+                return Err(reject(
+                    id,
+                    source,
+                    "this cast names an arithmetic policy for a type that cannot carry one: \
+                     arithmetic policies apply only to fixed-width integers",
+                ));
             }
             (ValueType::Record(_, _, _) | ValueType::Rigid(_), _) => {
                 if named.is_none()
@@ -214,7 +223,12 @@ impl Program<'_> {
                         ),
                     ));
                 }
-                return unserved("cast to a type that is not a scalar");
+                return Err(reject(
+                    id,
+                    source,
+                    "this carrier cast targets a non-scalar type: carrier casts convert between \
+                     exact scalar carriers or construct a quotient",
+                ));
             }
         };
         if cast.result_type.is_valid() && self.value_type(id, cast.result_type)? != target {
@@ -254,7 +268,12 @@ impl Program<'_> {
         let source_type = match operand.result {
             Some(source_type @ ValueType::Scalar(..)) => source_type,
             Some(ValueType::Record(_, _, _) | ValueType::Rigid(_)) | None => {
-                return unserved("cast of a non-scalar");
+                return Err(reject(
+                    id,
+                    source,
+                    "this carrier cast's operand is not a scalar: carrier casts convert scalar \
+                     values",
+                ));
             }
         };
         // domains.md, "Carrier casts": "The operand of a carrier cast must
@@ -273,7 +292,16 @@ impl Program<'_> {
             ));
         }
         if !target.qualification().domains.is_empty() {
-            return unserved("carrier cast into a type that carries a declared domain");
+            return Err(reject(
+                id,
+                source,
+                format!(
+                    "this carrier cast targets a type carrying {}: carrier cast targets cannot \
+                     spell a declared domain, so convert the carrier first and add the domain \
+                     explicitly (`(value as T) as +D`)",
+                    self.domains_named(target.qualification()),
+                ),
+            ));
         }
         // Convert the base type first: identical types are a no-op; distinct
         // types use the exact conversion before applying any policy ("`plain as
@@ -452,7 +480,12 @@ impl Program<'_> {
             let (Some(ScalarType::Integer(from)), Some(carrier @ ScalarType::Integer(to))) =
                 (source_type.scalar(), target.scalar())
             else {
-                return unserved("cast whose exact carrier conversion is not supported");
+                return Err(reject(
+                    id,
+                    source,
+                    "this carrier cast has no exact conversion between its operand and target \
+                     scalar types",
+                ));
             };
             if !from.can_widen_to(to) && !from.can_exact_cast_to(to) {
                 return unserved("cast with no exact conversion");
@@ -589,7 +622,7 @@ impl Program<'_> {
         let unavailable = |what| refuse_at(id, Unserved::Expression(what));
         let actual = operand
             .result
-            .ok_or_else(|| unavailable("domain cast of a Unit value"))?;
+            .ok_or_else(|| reject(id, source, "a domain cast cannot qualify a Unit value"))?;
         let slice_formal_match = slice_element
             && self
                 .slice_view_parts(id, actual)?
@@ -1192,15 +1225,28 @@ impl Program<'_> {
         operand: ValueType,
         source: SourceOrigin,
     ) -> Checked<()> {
-        let unavailable = |what| refuse_at(id, Unserved::Expression(what));
         let definition = self.domain_theory(id, domain)?;
         if definition.requires_access_retention() {
-            return Err(unavailable(
-                "removal of a domain governed by an access policy",
+            return Err(reject(
+                id,
+                source,
+                format!(
+                    "removal of a domain governed by an access policy: {} cannot be cast off \
+                     because its access policy must survive",
+                    self.domain_named(domain),
+                ),
             ));
         }
         if definition.cleanup_selection.is_some() {
-            return Err(unavailable("removal of a domain with cleanup obligations"));
+            return Err(reject(
+                id,
+                source,
+                format!(
+                    "removal of a domain with cleanup obligations: {} selects cleanup and cannot \
+                     be cast off",
+                    self.domain_named(domain),
+                ),
+            ));
         }
         // An exclusive view must restore this domain when its loan ends, so its
         // lender needs the same issuer permission as an explicit `+D`.

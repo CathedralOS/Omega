@@ -586,6 +586,54 @@ impl<'a> Storage<'a> {
         Ok(())
     }
 
+    pub(in crate::storage::places) fn canonical_stored_at(
+        &self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        concerns: Construct,
+    ) -> Checked<Lineage> {
+        let place = extended(
+            Lineage {
+                root,
+                segments: Vec::new(),
+            },
+            path,
+        )
+        .map_err(|unbound| unbound.refusal(self.machine, concerns))?;
+        self.shape(&place, concerns)?;
+        Ok(place)
+    }
+
+    pub(in crate::storage::places) fn canonical_observed(
+        &self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        concerns: Construct,
+    ) -> Checked<Lineage> {
+        let place = self.canonical_stored_at(root, path, concerns)?;
+        let crosses = path.iter().any(|step| {
+            matches!(
+                step,
+                CanonicalStructuralPathSegment::Referent
+                    | CanonicalStructuralPathSegment::FixedIndex(_)
+            )
+        });
+        if crosses {
+            let runtime = terminal_semantics::descriptor_lifetimes::descriptor_path(
+                self.types,
+                self.root_type(root, concerns)?,
+                &place.segments,
+            )
+            .ok_or_else(|| {
+                self.foreign(concerns, "a canonical storage read has no storage path")
+            })?;
+            self.require_readable(root, &runtime, concerns)?;
+        } else {
+            self.require_readable(root, &[], concerns)?;
+        }
+        Ok(place)
+    }
+
     pub(in crate::storage::places) fn observed(
         &self,
         root: PlaceId,
@@ -638,34 +686,7 @@ impl<'a> Storage<'a> {
                 path,
                 field,
             } => {
-                let mut leaf = extended(
-                    Lineage {
-                        root: *source,
-                        segments: Vec::new(),
-                    },
-                    path,
-                )
-                .map_err(|unbound| unbound.refusal(self.machine, concerns))?;
-                let crosses = path.iter().any(|step| {
-                    matches!(
-                        step,
-                        CanonicalStructuralPathSegment::Referent
-                            | CanonicalStructuralPathSegment::FixedIndex(_)
-                    )
-                });
-                if crosses {
-                    let runtime = terminal_semantics::descriptor_lifetimes::descriptor_path(
-                        self.types,
-                        self.root_type(*source, concerns)?,
-                        &leaf.segments,
-                    )
-                    .ok_or_else(|| {
-                        self.foreign(concerns, "a scalar field read has no storage path")
-                    })?;
-                    self.require_readable(*source, &runtime, concerns)?;
-                } else {
-                    self.require_readable(*source, &[], concerns)?;
-                }
+                let mut leaf = self.canonical_observed(*source, path, concerns)?;
                 leaf.segments.push(Segment::Field(*field));
                 if !matches!(self.shape(&leaf, concerns)?, Shape::Scalar(_)) {
                     return Err(

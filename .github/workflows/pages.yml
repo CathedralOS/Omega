@@ -41,7 +41,7 @@ jobs:
           for item in index.html styles.css book.js fonts assets; do
             cp -r "wiki/learn/$item" "_site/$item"
           done
-          for item in index.html status.css status.js status.json features.json; do
+          for item in index.html status.css status.js status.json features.json orthogonal.json; do
             cp "wiki/status/$item" "_site/status/$item"
           done
           for item in index.html benchmarks.css benchmarks.js data; do

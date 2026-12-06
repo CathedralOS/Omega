@@ -301,7 +301,7 @@ impl<'a> Storage<'a> {
         match self
             .byte_source_from_contents(references, tables, predicate, actual, concerns, position)
         {
-            Err(crate::Unbound::Unsupported(_) | crate::Unbound::Unproved(_)) => {
+            Err(first @ crate::Unbound::Unproved(_)) => {
                 match self
                     .saved_byte_predicate(references, predicate, actual, concerns, position)
                     .map_err(crate::Unbound::Refused)?
@@ -310,9 +310,7 @@ impl<'a> Storage<'a> {
                     SavedBytePredicate::Retired => Err(crate::Unbound::Unproved(
                         "a write that may overlap the bytes retired the saved byte predicate",
                     )),
-                    SavedBytePredicate::Absent => Err(crate::Unbound::Unsupported(
-                        "a byte result has no admitted predicate source",
-                    )),
+                    SavedBytePredicate::Absent => Err(first),
                 }
             }
             source => source,
@@ -345,12 +343,76 @@ impl<'a> Storage<'a> {
                     concerns,
                 )
                 .map_err(crate::Unbound::Refused)?;
-            return match reached {
-                Reached::BytePredicate(holds) => Ok(ScalarTerm::Boolean(holds)),
-                _ => Err(crate::Unbound::Unproved(
-                    "the stored byte view has no established predicate on every path",
-                )),
+            if let Reached::BytePredicate(holds) = reached {
+                return Ok(ScalarTerm::Boolean(holds));
+            }
+            let (block, before) = position;
+            let operations = &self
+                .block(block)
+                .map_err(crate::Unbound::Refused)?
+                .operations;
+            let used = match before.min(operations.len()).checked_sub(1) {
+                Some(last) => ProgramPoint::AfterOperation(operations[last].id),
+                None => ProgramPoint::BlockEntry(block),
             };
+            // An unchanged shared-byte-view field of a readable formal still
+            // names its entry bytes.
+            let readable_formal = self
+                .lowered
+                .structural_parameter(actual.root)
+                .is_some_and(|formal| formal.access != StructuralAccess::WriteOnlyBorrow);
+            let shared_view = match self
+                .shape(actual, concerns)
+                .map_err(crate::Unbound::Refused)?
+            {
+                Shape::View => true,
+                Shape::Typed(ty) => self
+                    .module
+                    .structural_type(ty)
+                    .is_some_and(|ty| ty.shape.is_shared_readable_byte_view()),
+                _ => false,
+            };
+            if readable_formal
+                && shared_view
+                && self
+                    .payloads_unchanged_at(&[Backing::direct(actual.clone())], None, used)
+                    .map_err(crate::Unbound::Refused)?
+                && let Some(path) = actual
+                    .segments
+                    .iter()
+                    .map(bindings::canonical_segment)
+                    .collect::<Option<Vec<_>>>()
+            {
+                return Ok(ScalarTerm::byte_sequence_predicate(
+                    predicate,
+                    actual.root,
+                    path,
+                ));
+            }
+            // A shared byte view stored in a field keeps the predicate of the
+            // immutable shared input view that supplies it on every path.
+            let mut origin_trace = self.budget();
+            origin_trace.observations = Observations::WholeInput;
+            if let Reached::Input(origin) = self
+                .reaching(
+                    references,
+                    tables,
+                    Asked::Contents(actual),
+                    position,
+                    &mut origin_trace,
+                    concerns,
+                )
+                .map_err(crate::Unbound::Refused)?
+                && self
+                    .lowered
+                    .structural_parameter(origin)
+                    .is_some_and(|formal| formal.access == StructuralAccess::SharedBorrow)
+            {
+                return self.byte_source(predicate, origin, concerns);
+            }
+            return Err(crate::Unbound::Unproved(
+                "the stored byte view has no established predicate on every path",
+            ));
         }
         let mut required = terminal_psi::ByteSequencePredicateSet::EMPTY;
         required.insert(predicate);
@@ -407,7 +469,44 @@ impl<'a> Storage<'a> {
                 let Ok(source) = self.byte_operand_argument(operand, at) else {
                     continue;
                 };
-                if self.argument(&source, at)? != *actual
+                let evaluated_place = self.argument(&source, at)?;
+                let mut aliased = evaluated_place.clone();
+                let mut reborrow_origin: Option<(BlockId, usize)> = None;
+                let mut hops = 0usize;
+                while aliased != *actual && aliased.segments.is_empty() && hops < 8 {
+                    hops += 1;
+                    let StructuralPlaceKind::OperationResult { producer, .. } =
+                        self.root_kind(aliased.root, at)?
+                    else {
+                        break;
+                    };
+                    let producer_op = self.operation(producer, at)?;
+                    let producer_at = Construct::Operation(producer);
+                    let next = match &producer_op.kind {
+                        OperationKind::MoveStructuralValue { source } => {
+                            Some(self.argument(source, producer_at)?)
+                        }
+                        OperationKind::StructuralLeafCopy { source, path } => {
+                            Some(self.stored_at(*source, path, producer_at)?)
+                        }
+                        OperationKind::ByteSequenceSubslice { source, .. }
+                            if terminal_semantics::byte_subslice_is_whole(
+                                self.lowered,
+                                producer_op,
+                            ) =>
+                        {
+                            Some(self.argument(source, producer_at)?)
+                        }
+                        _ => None,
+                    };
+                    let Some(next) = next else {
+                        break;
+                    };
+                    reborrow_origin =
+                        Some(self.graph.locate(ProgramPoint::AfterOperation(producer))?);
+                    aliased = next;
+                }
+                if aliased != *actual
                     || !self
                         .graph
                         .dominates(ProgramPoint::AfterOperation(operation.id), used)?
@@ -430,11 +529,8 @@ impl<'a> Storage<'a> {
                         .iter()
                         .map(|origin| Backing::direct(origin.place().clone())),
                 );
-                if !self.payloads_unchanged_at(
-                    &watched,
-                    Some((candidate_block.id, index + 1)),
-                    used,
-                )? {
+                let since = reborrow_origin.unwrap_or((candidate_block.id, index + 1));
+                if !self.payloads_unchanged_at(&watched, Some(since), used)? {
                     retired = true;
                     continue;
                 }
@@ -479,7 +575,10 @@ impl<'a> Storage<'a> {
                 .map(|place| (place.id, BytePredicateState::Unseen)),
         )
         .map_err(|_| {
-            crate::Unbound::Unsupported("byte source places are not dense in declaration order")
+            crate::Unbound::Refused(self.foreign(
+                concerns,
+                "byte source places are not dense in declaration order",
+            ))
         })?;
         self.byte_source_with(predicate, place, concerns, &mut states)
     }
@@ -491,13 +590,13 @@ impl<'a> Storage<'a> {
         concerns: Construct,
         states: &mut IdTable<PlaceId, BytePredicateState>,
     ) -> Result<ScalarTerm, crate::Unbound> {
-        let state = states.get_mut(place).ok_or(crate::Unbound::Unsupported(
-            "a byte source names no declared place",
-        ))?;
+        let state = states.get_mut(place).ok_or_else(|| {
+            crate::Unbound::Refused(self.foreign(concerns, "a byte source names no declared place"))
+        })?;
         match state {
             BytePredicateState::Resolved(result) => return Ok(result.clone()),
             BytePredicateState::Visiting => {
-                return Err(crate::Unbound::Unsupported(
+                return Err(crate::Unbound::Unproved(
                     "a byte predicate of a view copied in a cycle",
                 ));
             }
@@ -513,9 +612,11 @@ impl<'a> Storage<'a> {
                 let bytes = self
                     .literal_bytes(place, concerns)
                     .map_err(refused)?
-                    .ok_or(crate::Unbound::Unsupported(
-                        "a byte literal has no exact establishment",
-                    ))?;
+                    .ok_or_else(|| {
+                        crate::Unbound::Refused(
+                            self.foreign(concerns, "a byte literal has no exact establishment"),
+                        )
+                    })?;
                 ScalarTerm::Boolean(predicate.holds_for(bytes))
             }
             StructuralPlaceKind::Parameter { .. } => {
@@ -530,22 +631,25 @@ impl<'a> Storage<'a> {
                                 .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
                     });
                 if !shared {
-                    return Err(crate::Unbound::Unsupported(
+                    return Err(crate::Unbound::Unproved(
                         "a byte predicate of an input that is not an immutable shared byte view",
                     ));
                 }
                 ScalarTerm::byte_sequence_predicate(predicate, place, Vec::new())
             }
             StructuralPlaceKind::BlockParameter { .. } => {
-                let formal = terminal_semantics::arrival_parameter(self.lowered, place).ok_or(
-                    crate::Unbound::Unsupported("a byte arrival has no exact formal"),
-                )?;
+                let formal = terminal_semantics::arrival_parameter(self.lowered, place)
+                    .ok_or_else(|| {
+                        crate::Unbound::Refused(
+                            self.foreign(concerns, "a byte arrival has no exact formal"),
+                        )
+                    })?;
                 if !self
                     .module
                     .structural_type(formal.structural_type)
                     .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
                 {
-                    return Err(crate::Unbound::Unsupported(
+                    return Err(crate::Unbound::Unproved(
                         "a byte arrival is not a shared view",
                     ));
                 }
@@ -592,25 +696,25 @@ impl<'a> Storage<'a> {
                         // from its exact source; no annotation proves this term.
                         ScalarTerm::byte_sequence_predicate(predicate, place, Vec::new())
                     } else {
-                        return Err(crate::Unbound::Unsupported(
+                        return Err(crate::Unbound::Unproved(
                             "a byte result does not establish this predicate",
                         ));
                     }
                 } else {
-                    return Err(crate::Unbound::Unsupported(
+                    return Err(crate::Unbound::Unproved(
                         "a byte result has no admitted predicate source",
                     ));
                 }
             }
             _ => {
-                return Err(crate::Unbound::Unsupported(
+                return Err(crate::Unbound::Unproved(
                     "a byte predicate has no established source",
                 ));
             }
         };
-        *states.get_mut(place).ok_or(crate::Unbound::Unsupported(
-            "a byte source lost its declared place",
-        ))? = BytePredicateState::Resolved(result.clone());
+        if let Some(slot) = states.get_mut(place) {
+            *slot = BytePredicateState::Resolved(result.clone());
+        }
         Ok(result)
     }
 

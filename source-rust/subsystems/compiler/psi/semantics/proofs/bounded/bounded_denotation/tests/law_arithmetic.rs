@@ -95,6 +95,10 @@ fn family(law: CoreLaw) -> Family {
         | L::LtTrans
         | L::LtLeTrans
         | L::LeLtTrans
+        | L::LtSubstLeft
+        | L::LtSubstRight
+        | L::LeSubstLeft
+        | L::LeSubstRight
         | L::DoubleZero
         | L::NegateZero
         | L::EvenBeforeOdd
@@ -196,7 +200,7 @@ enum Meaning {
     Less,
     LessOrEqual,
     Binary(BinaryOp),
-    Zero,
+    Constant(i128),
     Numeral(NumeralCtor),
     Operation(IntegerOperation),
     Defined(TermHandle),
@@ -237,7 +241,12 @@ impl<'a> Model<'a> {
         for op in [BinaryOp::Add, BinaryOp::Sub, BinaryOp::Mul] {
             give(t.binary_ops[op.slot()], Meaning::Binary(op));
         }
-        give(t.numeral_zero, Meaning::Zero);
+        give(t.numeral_zero, Meaning::Constant(0));
+        if let Some(core) = t.integer_theory.core() {
+            give(Some(core.int_one), Meaning::Constant(1));
+            give(Some(core.int_neg_one), Meaning::Constant(-1));
+            give(Some(core.int_neg_two), Meaning::Constant(-2));
+        }
         for c in [NumeralCtor::Double, NumeralCtor::Odd, NumeralCtor::Negate] {
             give(t.numeral_ctors[c.slot()], Meaning::Numeral(c));
         }
@@ -396,7 +405,7 @@ impl<'a> Model<'a> {
                 }
             }
             Term::Constant { .. } => match self.meaning(term) {
-                Some(Meaning::Zero) => Some(0),
+                Some(Meaning::Constant(v)) => Some(v),
                 Some(Meaning::Defined(body)) => self.value(body, &[]),
                 _ => self.unreadable(term),
             },

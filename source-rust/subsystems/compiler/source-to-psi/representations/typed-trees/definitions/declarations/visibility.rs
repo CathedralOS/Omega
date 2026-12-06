@@ -137,6 +137,9 @@ pub fn declaration_visibility(
     }
     let direct = match kind {
         SymbolKind::Data => retained_visibility!(data_definitions, "data"),
+        SymbolKind::MathematicalDefinition => {
+            retained_visibility!(mathematical_definitions, "mathematical definition")
+        }
         SymbolKind::TypeAlias => retained_visibility!(type_aliases, "type alias"),
         SymbolKind::Conformance => retained_visibility!(conformances, "conformance"),
         SymbolKind::Domain => retained_visibility!(domain_definitions, "domain"),

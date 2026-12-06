@@ -265,7 +265,7 @@ impl<'t> Program<'t> {
                 return unserved("erased runtime machine construction");
             }
             ExpressionNode::Integer(literal) => {
-                let (value, integer) = self.literal(id, literal, expected)?;
+                let (value, integer) = self.literal(id, literal, expected, source)?;
                 (ExpressionKind::Integer(value), ScalarType::Integer(integer))
             }
             ExpressionNode::Boolean(value) => {

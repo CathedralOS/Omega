@@ -377,6 +377,19 @@ impl FixedCoreDeclaration {
         Self::Box,
     ];
 
+    /// Stable atoms for qualified type identities. Only sealed declarations
+    /// receive these atoms, even if an authored declaration has the same name.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::Level => "proof-level",
+            Self::Type => "proof-type",
+            Self::Strict => "proof-strict",
+            Self::Squash => "proof-squash",
+            Self::Identity => "proof-identity",
+            Self::Box => "proof-box",
+        }
+    }
+
     /// The internal label used for the kernel slot and diagnostics.
     pub const fn name(self) -> &'static str {
         match self {

@@ -1,0 +1,8 @@
+{
+  "role": "program",
+  "entry": "main.omg",
+  "host_fixture": [
+    "retained_shared_borrow",
+    "retained_mutable_borrow"
+  ]
+}

@@ -1,7 +1,7 @@
 # Retained mutable foreign backing
 
 Parents: normalized ABI lowering (completed), Build-owned target selection, and
-Build-owned native bindings in [TASKS.md](../../../../../TASKS.md).
+Build-owned native bindings in [TASKS.md](../../../../TASKS.md).
 
 A mutable foreign registration retains exclusive access to the exact original Buffer backing until completion consumes Pending; completion writes 73 while an earlier copied value remains 37.
 
@@ -10,12 +10,7 @@ and writes 73 during completion. Every place checks the observed value, the
 original Buffer value and the earlier scalar copy. All entries bind
 `ProgramEntry` for Windows x86-64, Linux x86-64, macOS ARM64 and Linux ARM64.
 
-The nine places are [local](local/main.omg), [field](field/main.omg),
-[parameter](parameter/main.omg), [call result](call_result/main.omg), [match
-join](match_join/main.omg), [const name](const_name/main.omg), [nested
-machine](other_state/main.omg), [another machine](other_machine/main.omg) and
-[target body](target_body/main.omg). Each has an `invalid/main.omg` twin which
-inserts one read of the original Buffer before its registration completes.
+The [local program](local/main.omg) checks one registration. Its [negative twin](invalid_local/main.omg) reads the buffer while the writer still holds it. The [reverse-completion](controls/reverse_completion/main.omg) and [mixed-issuer](controls/mixed_issuers/main.omg) programs check what happens when two registrations are live at once.
 
 ## Contracts and requirements
 
@@ -26,19 +21,17 @@ inserts one read of the original Buffer before its registration completes.
 - Identity and lifetime: C retains the original fixed-record cell, with its exact
   allocation, range, access and lease. Registration's first write and completion's
   later write reach that same cell. A scalar copied before registration stays 37.
-- Composition: all nine places transport the debt without a reference field or
-  a new spatial grant. [Mixed issuers](controls/mixed_issuers/main.omg) give the same
+- Composition: the registration carries its borrow through a helper and a record field. [Mixed issuers](controls/mixed_issuers/main.omg) give the same
   Pending type shared and mutable suppliers, both through one helper and field;
   their actual access remains distinct. [Reverse completion](controls/reverse_completion/main.omg)
   keeps two disjoint registrations independent.
-- Soundness: the nine twins reject live reads; [overlapping registration](controls/overlapping_registration/main.omg)
+- Soundness: the checker rejects live reads; [overlapping registration](controls/overlapping_registration/main.omg)
   rejects another mutable registration over live backing; [one remaining registration](controls/other_registration_live/main.omg)
   remains exclusive after the other completes. [Stale completion facts](controls/stale_completion_fact/main.omg)
   cannot reuse registration's value-41 guarantee after completion may write.
-  [An uncovered qualification](controls/uncovered_qualification/main.omg) executes
-  natively but Terminal refuses the mutable call because its normal guarantee
-  does not cover the extra caller qualification. That refusal is an explicit
-  limitation, not a positive execution result.
+  [An uncovered qualification](controls/uncovered_qualification/main.omg) passes a buffer carrying
+  both `Buffer::Owned` and `Buffer::Extra` to a parameter declaring only `Buffer::Owned`.
+  The checker requires an explicit cast to change that domain set.
 - Psi 06–08: checked custody retains the actual supplier access. Normal mutable
   parameter memberships have their own lowered roster, separate from result
   qualifications. Terminal wire format 188 carries that roster. Root and scalar
@@ -58,17 +51,15 @@ inserts one read of the original Buffer before its registration completes.
 
 ## Running
 
-Run the local registration and its premature-read control on a matching host.
+Run all nine programs on a host with matching native bindings.
 
 ```sh
-mbx xtask sample-gate --no-cache --exact --filter samples/spec/build/foreign_retained_mutable_borrow/local,samples/spec/build/foreign_retained_mutable_borrow/invalid_local
+mbx xtask sample-gate --no-cache --filter samples/spec/build/foreign_retained_mutable_borrow
 ```
 
-The gate builds the C writer and runs its lifecycle checks. The writer accepts the initialized buffer, then registers its backing. After completion, both the native executable and Psi check that the buffer contains 73 and the earlier copy still contains 37. The control reads the buffer before completion and must identify the active registration.
+The gate builds the [C writer](fixture/prepare.py) and [C reader](../foreign_retained_shared_borrow/fixture/prepare.py) and exercises each library’s lifecycle checks. Three programs run natively and in Psi. The mixed-issuer program checks that the reader sees 37, the writer and its original buffer both report 73, and the earlier copy still holds 37. The other six programs must fail with their pinned source diagnostics.
 
-The mixed-issuer control uses both the [mutable fixture](fixture/prepare.py) and the [shared fixture](../foreign_retained_shared_borrow/fixture/prepare.py).
-
-## Verification and remaining scope
+## Historical verification and remaining scope
 
 The fixed author base is `29f58e13cc0`. The optimized producer
 `f8d4d2c2c65e` and corpus producer at `355494c10ca` establish the macOS ARM64

@@ -252,6 +252,10 @@ pub(super) enum CoreLaw {
     LtTrans,
     LtLeTrans,
     LeLtTrans,
+    LtSubstLeft,
+    LtSubstRight,
+    LeSubstLeft,
+    LeSubstRight,
     LtIrrefl,
     DoubleZero,
     NegateZero,
@@ -294,13 +298,17 @@ pub(super) enum CoreLaw {
 /// Syntax: variables `0..3`, numeral zero `z`, signed binary literals `#0`, `#1`, `#-1`,
 /// unary numeral constructors `d(e)` / `o(e)` / `n(e)`, parenthesized binary `(a+b)` /
 /// `(a-b)` / `(a*b)` / `(a/b)`, atomic relations `=`, `<`, `<=`, and arrows `->`.
-pub(super) const CORE_LAW_FORMULAS: [(CoreLaw, u8, &str); 29] = [
+pub(super) const CORE_LAW_FORMULAS: [(CoreLaw, u8, &str); 33] = [
     (CoreLaw::EqToLe, 2, "0=1 -> 0<=1"),
     (CoreLaw::LtToLe, 2, "0<1 -> 0<=1"),
     (CoreLaw::LeTrans, 3, "0<=1 -> 1<=2 -> 0<=2"),
     (CoreLaw::LtTrans, 3, "0<1 -> 1<2 -> 0<2"),
     (CoreLaw::LtLeTrans, 3, "0<1 -> 1<=2 -> 0<2"),
     (CoreLaw::LeLtTrans, 3, "0<=1 -> 1<2 -> 0<2"),
+    (CoreLaw::LtSubstLeft, 3, "0=1 -> 0<2 -> 1<2"),
+    (CoreLaw::LtSubstRight, 3, "1=2 -> 0<1 -> 0<2"),
+    (CoreLaw::LeSubstLeft, 3, "0=1 -> 0<=2 -> 1<=2"),
+    (CoreLaw::LeSubstRight, 3, "1=2 -> 0<=1 -> 0<=2"),
     (CoreLaw::DoubleZero, 0, "d(z)=z"),
     (CoreLaw::NegateZero, 0, "n(z)=z"),
     (CoreLaw::EvenBeforeOdd, 1, "d(0)<o(0)"),

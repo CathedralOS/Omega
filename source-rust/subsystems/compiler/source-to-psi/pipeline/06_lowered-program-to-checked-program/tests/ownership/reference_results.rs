@@ -356,123 +356,37 @@ fn a_local_exclusive_view_is_formed_from_the_formal_it_names() {
     }
 }
 
-/// The formal each arm of `match flag` hands to the join, by the Boolean
-/// that selects the arm: the arm's blocks? forms a view of that formal (or
-/// copies it, for a shared view) and passes it to the join on its jump.
-fn arrivals(machine: &TerminalMachine) -> Vec<(bool, PlaceId, StructuralAccess)> {
-    use terminal_psi::Terminator;
-    let Some(Terminator::Conditional {
-        when_true,
-        when_false,
-        ..
-    }) = machine
-        .blocks
-        .iter()
-        .map(|block| &block.terminator)
-        .find(|terminator| matches!(terminator, Terminator::Conditional { .. }))
-    else {
-        panic!("the match tests `flag`")
-    };
-    [(true, when_true.target), (false, when_false.target)]
-        .into_iter()
-        .map(|(taken, target)| {
-            let arm = machine
-                .blocks
-                .iter()
-                .find(|block| block.id == target)
-                .unwrap();
-            let Terminator::Jump {
-                structural_arguments,
-                ..
-            } = &arm.terminator
-            else {
-                panic!("the arm jumps to the join")
-            };
-            let [passed] = structural_arguments.as_slice() else {
-                panic!("the arm passes one view: {structural_arguments:?}")
-            };
-            let formed = arm
-                .operations
-                .iter()
-                .find_map(|operation| match &operation.kind {
-                    OperationKind::EstablishMutableElementView { source, .. }
-                        if operation.result.as_structural().map(|result| result.place)
-                            == Some(passed.place) =>
-                    {
-                        Some((source.place, source.access))
-                    }
-                    OperationKind::StructuralLeafCopy { source, .. }
-                        if operation.result.as_structural().map(|result| result.place)
-                            == Some(passed.place) =>
-                    {
-                        Some((*source, StructuralAccess::SharedBorrow))
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("the arm forms the view it passes: {arm:?}"));
-            (taken, formed.0, formed.1)
-        })
-        .collect()
-}
-
-/// `let chosen: @'a mutable [u32] = match flag { true -> left, false ->
-/// right, };` forms an exclusive view of `left` on the `true` arm and of
-/// `right` on the `false` arm, and each arm hands its own view to the join;
-/// swapping the arms swaps the formals. A shared `@'a [u32]` join copies
-/// each arm's own formal the same way. Forming the `true` arm's view from
-/// `right` in the lowered program is refused.
+/// A mutable slice selected by a match keeps the loan of the input that
+/// supplied it. Redirecting the reborrow to the other input must fail even
+/// when both inputs have the same type and lifetime.
 #[test]
-fn each_arm_of_a_reference_join_hands_the_join_its_own_formal() {
-    for (access, view) in [
-        (StructuralAccess::MutableBorrow, "@'a mutable [u32]"),
-        (StructuralAccess::SharedBorrow, "@'a [u32]"),
-    ] {
-        for (on_true, on_false) in [("left", "right"), ("right", "left")] {
-            let program = Program::of(&format!(
-                "machine pick<'a>(flag: bool, left: {view}, right: {view}) -> u64 {{ \
-                 let chosen: {view} = match flag {{ true -> {on_true}, false -> {on_false}, }}; \
-                 chosen.length }}"
-            ));
-            let pick = program.machine("pick");
-            let place = |name: &str| formal(pick, if name == "left" { 0 } else { 1 });
-            assert_eq!(
-                arrivals(pick),
-                [
-                    (true, place(on_true), access),
-                    (false, place(on_false), access)
-                ],
-                "{view}: true -> {on_true}"
-            );
-            program.judged(|_| {}).accepted();
-        }
-    }
+fn a_join_rejects_a_reborrow_changed_to_the_other_input() {
     let program = Program::of(
         "machine pick<'a>(flag: bool, left: @'a mutable [u32], right: @'a mutable [u32]) \
          -> u64 { let chosen: @'a mutable [u32] = match flag { true -> left, false -> right, }; \
          chosen.length }",
     );
+    program.judged(|_| {}).accepted();
     let pick = program.machine("pick");
-    let right = formal(pick, 1);
-    let left_view = pick
-        .operations()
-        .find(|operation| {
-            matches!(&operation.kind,
-                OperationKind::EstablishMutableElementView { source, .. }
-                    if source.place == formal(pick, 0))
-        })
-        .unwrap()
-        .id;
-    let refusal = program
-        .judged_in("pick", |machine| {
-            let OperationKind::EstablishMutableElementView { source, .. } =
-                &mut operation_mut(machine, left_view).kind
-            else {
-                unreachable!()
-            };
-            source.place = right;
-        })
-        .refused();
-    assert!(refusal.detail.contains(LOAN_ROW), "{refusal:?}");
+    for position in [0, 1] {
+        let input = formal(pick, position);
+        let other = formal(pick, 1 - position);
+        let view = the_operation(pick, |kind| {
+            matches!(kind, OperationKind::EstablishMutableElementView { source, .. }
+                if source.place == input)
+        });
+        let refusal = program
+            .judged_in("pick", |machine| {
+                let OperationKind::EstablishMutableElementView { source, .. } =
+                    &mut operation_mut(machine, view.id).kind
+                else {
+                    unreachable!()
+                };
+                source.place = other;
+            })
+            .refused();
+        assert!(refusal.detail.contains(LOAN_ROW), "{refusal:?}");
+    }
 }
 
 #[test]

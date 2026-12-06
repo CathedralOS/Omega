@@ -752,6 +752,7 @@ impl<'a> Storage<'a> {
             operation.kind,
             OperationKind::PrimitiveScalarRead { .. }
                 | OperationKind::StructuralLeafCopy { .. }
+                | OperationKind::StructuralCaseLeafCopy { .. }
                 | OperationKind::ElementViewRead { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanStructuralField { .. }

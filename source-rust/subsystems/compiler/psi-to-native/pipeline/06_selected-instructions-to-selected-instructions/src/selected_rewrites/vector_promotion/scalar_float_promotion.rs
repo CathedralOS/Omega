@@ -18,14 +18,19 @@ struct ScalarFloatKeys<'a> {
     unary_row: &'a RegisterInstructionConstraint,
     compare_key: RegisterConstraintKey,
     compare_row: &'a RegisterInstructionConstraint,
-    bits_to_f32_key: RegisterConstraintKey,
-    bits_to_f32_row: &'a RegisterInstructionConstraint,
-    f32_to_bits_key: RegisterConstraintKey,
-    f32_to_bits_row: &'a RegisterInstructionConstraint,
-    bits_to_f64_key: RegisterConstraintKey,
-    bits_to_f64_row: &'a RegisterInstructionConstraint,
-    f64_to_bits_key: RegisterConstraintKey,
-    f64_to_bits_row: &'a RegisterInstructionConstraint,
+    bits_use_vec128: bool,
+    gpr_to_vec32_kind: SelectedInstructionKind,
+    gpr_to_vec32_key: RegisterConstraintKey,
+    gpr_to_vec32_row: &'a RegisterInstructionConstraint,
+    vec32_to_gpr_kind: SelectedInstructionKind,
+    vec32_to_gpr_key: RegisterConstraintKey,
+    vec32_to_gpr_row: &'a RegisterInstructionConstraint,
+    gpr_to_vec64_kind: SelectedInstructionKind,
+    gpr_to_vec64_key: RegisterConstraintKey,
+    gpr_to_vec64_row: &'a RegisterInstructionConstraint,
+    vec64_to_gpr_kind: SelectedInstructionKind,
+    vec64_to_gpr_key: RegisterConstraintKey,
+    vec64_to_gpr_row: &'a RegisterInstructionConstraint,
     load_32_key: RegisterConstraintKey,
     load_32_row: &'a RegisterInstructionConstraint,
     load_64_key: RegisterConstraintKey,
@@ -47,32 +52,123 @@ impl<'a> ScalarFloatKeys<'a> {
         let binary_key = keys.scalar_float_binary_reg?;
         let unary_key = keys.scalar_float_unary_reg?;
         let compare_key = keys.scalar_float_compare_reg?;
-        let bits_to_f32_key = keys.bits_to_float32?;
-        let f32_to_bits_key = keys.float32_to_bits?;
-        let bits_to_f64_key = keys.bits_to_float64?;
-        let f64_to_bits_key = keys.float64_to_bits?;
 
         let binary_row = environment.constraint(binary_key)?;
         let unary_row = environment.constraint(unary_key)?;
         let compare_row = environment.constraint(compare_key)?;
-        let bits_to_f32_row = environment.constraint(bits_to_f32_key)?;
-        let f32_to_bits_row = environment.constraint(f32_to_bits_key)?;
-        let bits_to_f64_row = environment.constraint(bits_to_f64_key)?;
-        let f64_to_bits_row = environment.constraint(f64_to_bits_key)?;
         let load_32_row = environment.constraint(packed_keys.load_32)?;
         let load_64_row = environment.constraint(packed_keys.load_64)?;
         let store_32_row = environment.constraint(packed_keys.store_32)?;
         let store_64_row = environment.constraint(packed_keys.store_64)?;
 
-        // Ensure BitsToFloat*/Float*ToBits share the VECTOR128 class with ScalarFloat*Reg
-        // (true on x86-64; AArch64 uses FLOAT64 d-regs for bit transfers).
-        if bits_to_f32_row.operands.get(1)?.class != vec128_class
-            || f32_to_bits_row.operands.first()?.class != vec128_class
-            || bits_to_f64_row.operands.get(1)?.class != vec128_class
-            || f64_to_bits_row.operands.first()?.class != vec128_class
+        // On x86-64, BitsToFloat*/Float*ToBits operate directly on VECTOR128 (xmm).
+        // On AArch64, those bit-transfer instructions use FLOAT64 (d), so we bridge
+        // GPR64 <-> VECTOR128 via PackedFromGpr64ZeroExtend / PackedToGpr64 (`fmov d, x` / `fmov x, d`).
+        let bits_use_vec128 = if let (
+            Some(bits_to_f32_key),
+            Some(f32_to_bits_key),
+            Some(bits_to_f64_key),
+            Some(f64_to_bits_key),
+        ) = (
+            keys.bits_to_float32,
+            keys.float32_to_bits,
+            keys.bits_to_float64,
+            keys.float64_to_bits,
+        ) && let (
+            Some(bits_to_f32_row),
+            Some(f32_to_bits_row),
+            Some(bits_to_f64_row),
+            Some(f64_to_bits_row),
+        ) = (
+            environment.constraint(bits_to_f32_key),
+            environment.constraint(f32_to_bits_key),
+            environment.constraint(bits_to_f64_key),
+            environment.constraint(f64_to_bits_key),
+        ) && bits_to_f32_row.operands.get(1)?.class == vec128_class
+            && f32_to_bits_row.operands.first()?.class == vec128_class
+            && bits_to_f64_row.operands.get(1)?.class == vec128_class
+            && f64_to_bits_row.operands.first()?.class == vec128_class
         {
-            return None;
-        }
+            Some((
+                bits_to_f32_key,
+                bits_to_f32_row,
+                f32_to_bits_key,
+                f32_to_bits_row,
+                bits_to_f64_key,
+                bits_to_f64_row,
+                f64_to_bits_key,
+                f64_to_bits_row,
+            ))
+        } else {
+            None
+        };
+
+        let (
+            bits_use_vec128_flag,
+            gpr_to_vec32_kind,
+            gpr_to_vec32_key,
+            gpr_to_vec32_row,
+            vec32_to_gpr_kind,
+            vec32_to_gpr_key,
+            vec32_to_gpr_row,
+            gpr_to_vec64_kind,
+            gpr_to_vec64_key,
+            gpr_to_vec64_row,
+            vec64_to_gpr_kind,
+            vec64_to_gpr_key,
+            vec64_to_gpr_row,
+        ) = if let Some((
+            bits_to_f32_key,
+            bits_to_f32_row,
+            f32_to_bits_key,
+            f32_to_bits_row,
+            bits_to_f64_key,
+            bits_to_f64_row,
+            f64_to_bits_key,
+            f64_to_bits_row,
+        )) = bits_use_vec128
+        {
+            (
+                true,
+                SelectedInstructionKind::BitsToFloat32,
+                bits_to_f32_key,
+                bits_to_f32_row,
+                SelectedInstructionKind::Float32ToBits,
+                f32_to_bits_key,
+                f32_to_bits_row,
+                SelectedInstructionKind::BitsToFloat64,
+                bits_to_f64_key,
+                bits_to_f64_row,
+                SelectedInstructionKind::Float64ToBits,
+                f64_to_bits_key,
+                f64_to_bits_row,
+            )
+        } else {
+            let from_gpr_key = packed_keys.from_gpr64_zero_extend;
+            let to_gpr_key = keys.packed_to_gpr64?;
+            let from_gpr_row = environment.constraint(from_gpr_key)?;
+            let to_gpr_row = environment.constraint(to_gpr_key)?;
+            if from_gpr_row.operands.get(1)?.class != vec128_class
+                || to_gpr_row.operands.first()?.class != vec128_class
+            {
+                return None;
+            }
+            (
+                false,
+                SelectedInstructionKind::PackedFromGpr64ZeroExtend,
+                from_gpr_key,
+                from_gpr_row,
+                SelectedInstructionKind::PackedToGpr64,
+                to_gpr_key,
+                to_gpr_row,
+                SelectedInstructionKind::PackedFromGpr64ZeroExtend,
+                from_gpr_key,
+                from_gpr_row,
+                SelectedInstructionKind::PackedToGpr64,
+                to_gpr_key,
+                to_gpr_row,
+            )
+        };
         let copy_128 = packed_keys
             .copy_128_reg
             .and_then(|k| Some((k, environment.constraint(k)?)));
@@ -84,14 +180,19 @@ impl<'a> ScalarFloatKeys<'a> {
             unary_row,
             compare_key,
             compare_row,
-            bits_to_f32_key,
-            bits_to_f32_row,
-            f32_to_bits_key,
-            f32_to_bits_row,
-            bits_to_f64_key,
-            bits_to_f64_row,
-            f64_to_bits_key,
-            f64_to_bits_row,
+            bits_use_vec128: bits_use_vec128_flag,
+            gpr_to_vec32_kind,
+            gpr_to_vec32_key,
+            gpr_to_vec32_row,
+            vec32_to_gpr_kind,
+            vec32_to_gpr_key,
+            vec32_to_gpr_row,
+            gpr_to_vec64_kind,
+            gpr_to_vec64_key,
+            gpr_to_vec64_row,
+            vec64_to_gpr_kind,
+            vec64_to_gpr_key,
+            vec64_to_gpr_row,
             load_32_key: packed_keys.load_32,
             load_32_row,
             load_64_key: packed_keys.load_64,
@@ -510,15 +611,15 @@ pub(super) fn promote_scalar_floats(
                 } else {
                     let (kind, key, row) = if double {
                         (
-                            SelectedInstructionKind::BitsToFloat64,
-                            sf.bits_to_f64_key,
-                            sf.bits_to_f64_row,
+                            sf.gpr_to_vec64_kind,
+                            sf.gpr_to_vec64_key,
+                            sf.gpr_to_vec64_row,
                         )
                     } else {
                         (
-                            SelectedInstructionKind::BitsToFloat32,
-                            sf.bits_to_f32_key,
-                            sf.bits_to_f32_row,
+                            sf.gpr_to_vec32_kind,
+                            sf.gpr_to_vec32_key,
+                            sf.gpr_to_vec32_row,
                         )
                     };
                     out.push(build_inst(
@@ -536,6 +637,13 @@ pub(super) fn promote_scalar_floats(
                 xmm
             };
 
+        let can_transfer_to_term = !matches!(
+            function.blocks[b_idx].terminator,
+            SelectedTerminator::OperationInvokeNoNormal { .. }
+                | SelectedTerminator::OperationTrap { .. }
+        ) && !terminator_successors(&function.blocks[b_idx].terminator)
+            .iter()
+            .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
         for mut inst in std::mem::take(&mut function.blocks[b_idx].instructions) {
             if !has_fixed_or_tied(&inst) {
                 match inst.kind {
@@ -545,7 +653,10 @@ pub(super) fn promote_scalar_floats(
                         invalidate_vreg(dst, &mut gpr_to_xmm, &mut pending_loads);
                         if !multi_def_vregs.contains(&dst)
                             && !multi_def_vregs.contains(&base)
-                            && is_pure_provenance(&inst.provenance)
+                            && (is_pure_provenance(&inst.provenance)
+                                || (can_transfer_to_term
+                                    && inst.provenance.obligations.is_empty()
+                                    && inst.provenance.edges.is_empty()))
                         {
                             pending_loads.insert(
                                 dst,
@@ -566,7 +677,10 @@ pub(super) fn promote_scalar_floats(
                         invalidate_vreg(dst, &mut gpr_to_xmm, &mut pending_loads);
                         if !multi_def_vregs.contains(&dst)
                             && !multi_def_vregs.contains(&base)
-                            && is_pure_provenance(&inst.provenance)
+                            && (is_pure_provenance(&inst.provenance)
+                                || (can_transfer_to_term
+                                    && inst.provenance.obligations.is_empty()
+                                    && inst.provenance.edges.is_empty()))
                         {
                             pending_loads.insert(
                                 dst,
@@ -600,7 +714,7 @@ pub(super) fn promote_scalar_floats(
                     }
                     SelectedInstructionKind::Float32ToBits
                     | SelectedInstructionKind::Float64ToBits
-                        if inst.operands.len() == 2 =>
+                        if sf.bits_use_vec128 && inst.operands.len() == 2 =>
                     {
                         let double = matches!(inst.kind, SelectedInstructionKind::Float64ToBits);
                         let xmm = inst.operands[0].virtual_register;
@@ -614,7 +728,7 @@ pub(super) fn promote_scalar_floats(
                     }
                     SelectedInstructionKind::BitsToFloat32
                     | SelectedInstructionKind::BitsToFloat64
-                        if inst.operands.len() == 2 =>
+                        if sf.bits_use_vec128 && inst.operands.len() == 2 =>
                     {
                         let double = matches!(inst.kind, SelectedInstructionKind::BitsToFloat64);
                         let gpr = inst.operands[0].virtual_register;
@@ -684,15 +798,15 @@ pub(super) fn promote_scalar_floats(
                         *next_inst_id += 1;
                         let (conv_kind, conv_key, conv_row) = if double {
                             (
-                                SelectedInstructionKind::Float64ToBits,
-                                sf.f64_to_bits_key,
-                                sf.f64_to_bits_row,
+                                sf.vec64_to_gpr_kind,
+                                sf.vec64_to_gpr_key,
+                                sf.vec64_to_gpr_row,
                             )
                         } else {
                             (
-                                SelectedInstructionKind::Float32ToBits,
-                                sf.f32_to_bits_key,
-                                sf.f32_to_bits_row,
+                                sf.vec32_to_gpr_kind,
+                                sf.vec32_to_gpr_key,
+                                sf.vec32_to_gpr_row,
                             )
                         };
                         out.push(build_inst(
@@ -751,15 +865,15 @@ pub(super) fn promote_scalar_floats(
                         *next_inst_id += 1;
                         let (conv_kind, conv_key, conv_row) = if dst_double {
                             (
-                                SelectedInstructionKind::Float64ToBits,
-                                sf.f64_to_bits_key,
-                                sf.f64_to_bits_row,
+                                sf.vec64_to_gpr_kind,
+                                sf.vec64_to_gpr_key,
+                                sf.vec64_to_gpr_row,
                             )
                         } else {
                             (
-                                SelectedInstructionKind::Float32ToBits,
-                                sf.f32_to_bits_key,
-                                sf.f32_to_bits_row,
+                                sf.vec32_to_gpr_kind,
+                                sf.vec32_to_gpr_key,
+                                sf.vec32_to_gpr_row,
                             )
                         };
                         out.push(build_inst(

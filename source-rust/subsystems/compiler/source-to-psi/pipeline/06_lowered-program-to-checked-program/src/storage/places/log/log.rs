@@ -627,6 +627,12 @@ impl<'a> Storage<'a> {
                     Stored::Moved(self.stored_at(*source, path, concerns)?),
                 ));
             }
+            OperationKind::StructuralCaseLeafCopy { source, path } => {
+                rows.push((
+                    fresh()?,
+                    Stored::Moved(self.canonical_stored_at(*source, path, concerns)?),
+                ));
+            }
             OperationKind::WriteOnlyPrimitiveStore {
                 destination,
                 path,

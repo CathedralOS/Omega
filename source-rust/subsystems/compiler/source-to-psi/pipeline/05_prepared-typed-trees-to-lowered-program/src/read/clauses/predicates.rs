@@ -145,7 +145,8 @@ impl<'t> Program<'t> {
             .type_reference_table
             .type_reference_handles(membership.domain_arguments);
         if definition.requires_access_retention() {
-            let mut refusal = unavailable("runtime contract membership governed by an access policy");
+            let mut refusal =
+                unavailable("runtime contract membership governed by an access policy");
             // A plan the build could not judge says why, so a policy that
             // breaks a route rule names the rule it broke.
             if let Some(crate::source_state::domain::AccessPlanJudgment::Unjudged(reason)) =
@@ -564,13 +565,9 @@ impl<'t> Program<'t> {
         scope: &ClauseScope<'_>,
         predicate: &Predicate<'t>,
     ) -> Checked<Option<Proposition>> {
-        match predicate.fact {
-            PredicateFact::Expression(expression) => self
-                .clause(id, scope, expression)
-                .map(Some)
-                .map_err(|refusal| {
-                    self.read_failure_at(refusal, predicate.domain.symbol, "the domain predicate")
-                }),
+        let outer = self.predicate_instance.replace(predicate.instance);
+        let result = match predicate.fact {
+            PredicateFact::Expression(expression) => self.clause(id, scope, expression).map(Some),
             PredicateFact::Membership(membership) => {
                 let target = crate::body::DomainInstance {
                     declaration: membership.domain_symbol,
@@ -582,25 +579,22 @@ impl<'t> Program<'t> {
                         .contains(&predicate.instance)
                     || self.reading_domain_memberships.contains(&target)
                 {
-                    return Err(refuse_at(
+                    Err(refuse_at(
                         id,
                         Unserved::Contract("recursive membership in a domain predicate"),
-                    ));
+                    ))
+                } else {
+                    self.reading_domain_memberships.push(predicate.instance);
+                    let result = self.runtime_membership_clause(id, scope, membership);
+                    self.reading_domain_memberships.pop();
+                    result.map(|clause| clause.map(|(clause, _)| clause))
                 }
-                self.reading_domain_memberships.push(predicate.instance);
-                let result = self.runtime_membership_clause(id, scope, membership);
-                self.reading_domain_memberships.pop();
-                result
-                    .map(|clause| clause.map(|(clause, _)| clause))
-                    .map_err(|refusal| {
-                        self.read_failure_at(
-                            refusal,
-                            predicate.domain.symbol,
-                            "the domain predicate",
-                        )
-                    })
             }
-        }
+        };
+        self.predicate_instance = outer;
+        result.map_err(|refusal| {
+            self.read_failure_at(refusal, predicate.domain.symbol, "the domain predicate")
+        })
     }
 
     fn predicate_subject_text(

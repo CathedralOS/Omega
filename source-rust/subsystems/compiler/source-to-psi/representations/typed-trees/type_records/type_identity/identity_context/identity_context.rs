@@ -640,6 +640,9 @@ impl TypeIdentityContext<'_> {
         if let Some(builtin_atom) = program.symbols.builtin_type_atom(symbol) {
             return super::builtin_type_name(builtin_atom);
         }
+        if let Some(foundation) = program.symbols.fixed_core_declaration_for_symbol(symbol) {
+            return application_identity::type_identity::compiler_type_name(foundation.identity());
+        }
         let owner = if let Some(package) = program.symbols.symbol_package_identity(symbol) {
             PackageQualifiedNominalOwner::Package(package.digest())
         } else if program

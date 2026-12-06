@@ -40,6 +40,7 @@ pub(super) struct DenotationTables {
     pub(super) content_parameters: HandleKeyMap<String, u32>,
     pub(super) content_terms: HandleKeyMap<(ContentAlgebra, ContentTerm), u32>,
     pub(super) integer: Option<u32>,
+    pub(super) integer_theory: mathematical_kernel::arithmetic::IntegerTheory,
     pub(super) integer_less_than: Option<u32>,
     pub(super) integer_less_or_equal: Option<u32>,
     pub(super) binary_ops: [Option<u32>; 3],
@@ -201,6 +202,9 @@ impl Denotation {
             return Ok(p);
         }
         let ty = ty_fn(self)?;
+        if let Some(p) = *slot(self) {
+            return Ok(p);
+        }
         let p = self.position()?;
         self.declarations.push(Declaration::assumption(0, ty));
         *slot(self) = Some(p);
@@ -224,7 +228,81 @@ impl Denotation {
     }
 
     pub(super) fn integer(&mut self) -> Result<u32, BoundedDenotationError> {
-        self.interned_slot(|s| &mut s.tables.integer, |s| Ok(s.type_zero))
+        if let Some(p) = self.tables.integer {
+            return Ok(p);
+        }
+        let core = self
+            .tables
+            .integer_theory
+            .ensure_core(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)?;
+        self.tables.integer = Some(core.int);
+        self.tables.integer_less_than = Some(core.int_lt);
+        self.tables.integer_less_or_equal = Some(core.int_le);
+        self.tables.binary_ops = [Some(core.int_add), Some(core.int_sub), Some(core.int_mul)];
+        self.tables.numeral_zero = Some(core.int_zero);
+        self.tables.numeral_ctors = [
+            Some(core.int_double),
+            Some(core.int_odd),
+            Some(core.int_neg),
+        ];
+        Ok(core.int)
+    }
+    pub(super) fn ensure_integer_order_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerOrderLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_order_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn ensure_integer_mul_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerOrderLaws,
+            mathematical_kernel::arithmetic::IntegerMulLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_mul_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn ensure_integer_pow2_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerOrderLaws,
+            mathematical_kernel::arithmetic::IntegerMulLaws,
+            mathematical_kernel::arithmetic::IntegerPow2Laws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_pow2_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn pow2_term(
+        &mut self,
+        exponent: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, _, _, pow2) = self.ensure_integer_pow2_laws()?;
+        let head = self.constant(pow2.int_pow2);
+        Ok(self.app(head, exponent))
     }
     pub(super) fn integer_constant(&mut self) -> Result<TermHandle, BoundedDenotationError> {
         let p = self.integer()?;
@@ -287,6 +365,63 @@ impl Denotation {
 
     // --- Table-driven CoreLaw instantiation ---
 
+    pub(super) fn checked_core_law(
+        &mut self,
+        law: CoreLaw,
+    ) -> Result<Option<u32>, BoundedDenotationError> {
+        use CoreLaw as L;
+        if self.tables.integer_theory.core().is_none() {
+            return Ok(None);
+        }
+        let pos = match law {
+            L::EqToLe => self.ensure_integer_order_laws()?.1.int_eq_to_le,
+            L::LtToLe => self.ensure_integer_order_laws()?.1.int_lt_to_le,
+            L::LeTrans => self.ensure_integer_order_laws()?.1.int_le_trans,
+            L::LtTrans => self.ensure_integer_order_laws()?.1.int_lt_trans,
+            L::LtLeTrans => self.ensure_integer_order_laws()?.1.int_lt_le_trans,
+            L::LeLtTrans => self.ensure_integer_order_laws()?.1.int_le_lt_trans,
+            L::LtSubstLeft => self.ensure_integer_order_laws()?.1.int_lt_subst_left,
+            L::LtSubstRight => self.ensure_integer_order_laws()?.1.int_lt_subst_right,
+            L::LeSubstLeft => self.ensure_integer_order_laws()?.1.int_le_subst_left,
+            L::LeSubstRight => self.ensure_integer_order_laws()?.1.int_le_subst_right,
+            L::LtIrrefl => self.ensure_integer_order_laws()?.1.int_lt_irrefl,
+            L::LeAntisym => self.ensure_integer_order_laws()?.1.int_le_antisym,
+            L::DoubleZero => self.ensure_integer_order_laws()?.1.int_double_zero,
+            L::NegateZero => self.ensure_integer_order_laws()?.1.int_negate_zero,
+            L::EvenBeforeOdd => self.ensure_integer_order_laws()?.1.int_even_before_odd,
+            L::OddBeforeNextEven => self.ensure_integer_order_laws()?.1.int_odd_before_next_even,
+            L::NegateOrder => self.ensure_integer_order_laws()?.1.int_negate_order,
+            L::AddMonotone => self.ensure_integer_order_laws()?.1.int_add_monotone,
+            L::AddCancelSub => self.ensure_integer_order_laws()?.1.int_add_cancel_sub,
+            L::AddMonotoneBoth => self.ensure_integer_order_laws()?.1.int_add_monotone_both,
+            L::AddZeroRight => self.ensure_integer_order_laws()?.1.int_add_zero_right,
+            L::AddZeroLeft => self.ensure_integer_order_laws()?.1.int_add_zero_left,
+            L::SubZero => self.ensure_integer_order_laws()?.1.int_sub_zero,
+            L::SubAntitone => self.ensure_integer_order_laws()?.1.int_sub_antitone,
+            L::SubSelfZero => self.ensure_integer_order_laws()?.1.int_sub_self_zero,
+            L::SubLeAntitone => self.ensure_integer_order_laws()?.1.int_sub_le_antitone,
+            L::SubCancelAddLeft => self.ensure_integer_order_laws()?.1.int_sub_cancel_add_left,
+            L::SubCancelAddRight => self.ensure_integer_order_laws()?.1.int_sub_cancel_add_right,
+            L::SubMonotoneAntitone => {
+                self.ensure_integer_order_laws()?
+                    .1
+                    .int_sub_monotone_antitone
+            }
+            L::AddRightInv => self.ensure_integer_order_laws()?.1.int_add_right_inv,
+            L::SubRightInv => self.ensure_integer_order_laws()?.1.int_sub_right_inv,
+            L::DivisorCaseSplit => self.ensure_integer_order_laws()?.1.int_divisor_case_split,
+            L::MulDistributeAdd => self.ensure_integer_mul_laws()?.2.int_mul_distrib_add,
+            L::MulMonotonePos => self.ensure_integer_mul_laws()?.2.int_mul_monotone_pos,
+            L::MulAntitoneNeg => self.ensure_integer_mul_laws()?.2.int_mul_antitone_neg,
+            L::IntegerValueRoundTrip(_)
+            | L::IntegerComparison { .. }
+            | L::DivBound { .. }
+            | L::QuotBound { .. }
+            | L::CastId(_) => return Ok(None),
+        };
+        Ok(Some(pos))
+    }
+
     pub(super) fn law(
         &mut self,
         law: CoreLaw,
@@ -295,9 +430,15 @@ impl Denotation {
         let pos = if let Some(&p) = self.tables.laws.get(&law) {
             p
         } else {
-            let ty = self.build_law_type(law)?;
-            let p = self.position()?;
-            self.declarations.push(Declaration::assumption(0, ty));
+            self.integer()?;
+            let p = if let Some(checked) = self.checked_core_law(law)? {
+                checked
+            } else {
+                let ty = self.build_law_type(law)?;
+                let p = self.position()?;
+                self.declarations.push(Declaration::assumption(0, ty));
+                p
+            };
             self.tables.laws.insert(law, p);
             p
         };
@@ -484,7 +625,16 @@ impl Denotation {
                 let eq = self.id(int, app, x);
                 return Ok(self.pi(int, eq));
             }
-            L::EqToLe | L::LtToLe | L::LeTrans | L::LtTrans | L::LtLeTrans | L::LeLtTrans => {
+            L::EqToLe
+            | L::LtToLe
+            | L::LeTrans
+            | L::LtTrans
+            | L::LtLeTrans
+            | L::LeLtTrans
+            | L::LtSubstLeft
+            | L::LtSubstRight
+            | L::LeSubstLeft
+            | L::LeSubstRight => {
                 self.integer_less_than()?;
                 self.integer_less_or_equal()?;
             }
@@ -593,16 +743,18 @@ impl Denotation {
         eq: TermHandle,
         order: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let carrier = self.integer_constant()?;
-        // The equality motive varies only the selected argument of the comparison.
-        let endpoint = self.var(1);
-        let (left, right) = if left_side {
-            (endpoint, other)
-        } else {
-            (other, endpoint)
+        let law = match (strict, left_side) {
+            (true, true) => CoreLaw::LtSubstLeft,
+            (true, false) => CoreLaw::LtSubstRight,
+            (false, true) => CoreLaw::LeSubstLeft,
+            (false, false) => CoreLaw::LeSubstRight,
         };
-        let body = self.order_term(strict, left, right)?;
-        Ok(self.id_elim(carrier, from, to, eq, order, body))
+        let args = if left_side {
+            [from, to, other, eq, order]
+        } else {
+            [other, from, to, eq, order]
+        };
+        self.law(law, &args)
     }
 
     pub(super) fn ord_trans(
@@ -1230,6 +1382,19 @@ impl Denotation {
                 {
                     let (lt, rt) = (self.math_term(l)?, self.math_term(r)?);
                     return self.binary_terms(op, lt, rt);
+                }
+                if let IntegerMathTerm::ShiftLeft { value, count } = term
+                    && self
+                        .tables
+                        .integer
+                        .is_none_or(|_| self.tables.integer_theory.core().is_some())
+                    && eval_closed_math(value)? == Some(BigInt::from_u64(1))
+                    && ClosedIntegerEvaluator::default()
+                        .evaluate_closed(count)
+                        .is_ok()
+                {
+                    let count_t = self.math_term(count)?;
+                    return self.pow2_term(count_t);
                 }
                 MathTermKey::Open(term.clone())
             }

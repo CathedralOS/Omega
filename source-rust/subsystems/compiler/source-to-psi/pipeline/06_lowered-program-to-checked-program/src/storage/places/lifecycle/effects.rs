@@ -98,8 +98,8 @@ impl<'a> Storage<'a> {
                     self.argument(&self.byte_operand_argument(operand, concerns)?, concerns)
                 })
                 .collect(),
-            OperationKind::StructuralCaseLeafCopy { .. } => {
-                Err(self.unsupported(concerns, "a case leaf copy"))
+            OperationKind::StructuralCaseLeafCopy { source, path } => {
+                Ok(vec![self.canonical_observed(*source, path, concerns)?])
             }
             // A call's record arguments; every other operation reads no
             // storage, by the lowered form's own accessor.
@@ -336,6 +336,9 @@ impl<'a> Storage<'a> {
     ) -> Checked<(Vec<Lineage>, Vec<Lineage>)> {
         let mut reads = Vec::new();
         let mut changes = Vec::new();
+        if let Terminator::StructuralCase { source, path, .. } = &block.terminator {
+            reads.push(self.stored_at(*source, path, Construct::Block(block.id))?);
+        }
         let mut transfer = |argument: &StructuralArgument, concerns: Construct| -> Checked<()> {
             let place = self.argument(argument, concerns)?;
             match argument.access {
@@ -348,10 +351,12 @@ impl<'a> Storage<'a> {
             }
             Ok(())
         };
-        match &block.terminator {
-            Terminator::StructuralCase { source, path, .. } => {
-                reads.push(self.stored_at(*source, path, Construct::Block(block.id))?);
+        for (edge, arguments) in block.terminator.successor_storage_transfers() {
+            for argument in arguments {
+                transfer(argument, Construct::Edge(edge))?;
             }
+        }
+        match &block.terminator {
             Terminator::EliminateEmpty { edge, source, path } => {
                 reads.push(self.stored_at(*source, path, Construct::Edge(*edge))?);
             }
@@ -359,12 +364,7 @@ impl<'a> Storage<'a> {
                 &StructuralArgument::whole(*source, StructuralAccess::Owned),
                 Construct::Edge(*edge),
             )?,
-            Terminator::Jump {
-                edge,
-                structural_arguments,
-                ..
-            }
-            | Terminator::InvokeNoNormal {
+            Terminator::InvokeNoNormal {
                 edge,
                 structural_arguments,
                 ..
@@ -378,18 +378,10 @@ impl<'a> Storage<'a> {
                     transfer(argument, Construct::Edge(*edge))?;
                 }
             }
-            Terminator::Conditional {
-                when_true,
-                when_false,
-                ..
-            } => {
-                for successor in [when_true, when_false] {
-                    for argument in &successor.structural_arguments {
-                        transfer(argument, Construct::Edge(successor.edge))?;
-                    }
-                }
-            }
-            Terminator::Return { .. }
+            Terminator::Jump { .. }
+            | Terminator::Conditional { .. }
+            | Terminator::StructuralCase { .. }
+            | Terminator::Return { .. }
             | Terminator::ReturnUnit { .. }
             | Terminator::Crash { .. } => {}
         }
@@ -543,7 +535,7 @@ impl<'a> Storage<'a> {
                     &home.path,
                 )
                 .ok_or_else(|| {
-                    self.unsupported(
+                    self.foreign(
                         concerns,
                         "the checked local callback input lost its storage path",
                     )
@@ -732,9 +724,6 @@ impl<'a> Storage<'a> {
                 .ok_or_else(|| self.foreign(concerns, "a dispatch lists a case of another sum"))?;
             if std::mem::replace(&mut listed[position], true) {
                 return Err(self.foreign(concerns, "a dispatch lists a case twice"));
-            }
-            if !edge.structural_arguments.is_empty() {
-                return Err(self.unsupported(concerns, "storage passed on a dispatch edge"));
             }
             // An arm that never names the subject again leaves it to its
             // case's edge, which discards it after the payload is bound

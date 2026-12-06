@@ -177,6 +177,60 @@ pub(super) fn result_multiplicity_retained(
     )
 }
 
+/// Expands source-declared domains through transparent aliases and inherited
+/// refinement parents so they match the ancestor-closed sets Terminal Psi
+/// publishes on structural results and fields, checking visibility on every
+/// domain along the chain.
+fn expand_declared_domains(
+    source: &source_compiler::representations::source_state::TypedTrees,
+    roots: impl IntoIterator<Item = (symbols::SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
+    private_owner: Option<PackageKeyIdentity>,
+    declared: &mut BTreeSet<(u32, u32, u32)>,
+) -> bool {
+    let mut pending: Vec<_> = roots.into_iter().collect();
+    let mut visited = BTreeSet::new();
+    while let Some((symbol, identity)) = pending.pop() {
+        let coordinate = (symbol.arena_index(), symbol.generation(), identity.0);
+        if !visited.insert(coordinate) {
+            continue;
+        }
+        let Some(definition) = source.domain_definition(symbol) else {
+            return false;
+        };
+        if !definition.is_public
+            && (private_owner.is_none()
+                || source.symbols.symbol_package_identity(symbol) != private_owner)
+        {
+            return false;
+        }
+        if definition.alias.is_some() {
+            let Ok(members) =
+                source_compiler::representations::source_state::domain::expanded_alias_members(
+                    source, symbol,
+                )
+            else {
+                return false;
+            };
+            pending.extend(
+                members
+                    .into_iter()
+                    .map(|(leaf, identity)| (leaf.symbol, identity)),
+            );
+            continue;
+        }
+        let Some(member) = source.domain_definition_for_instance(symbol, identity) else {
+            return false;
+        };
+        declared.insert(coordinate);
+        pending.extend(
+            source_compiler::representations::source_state::domain::inherited_domain_applications(
+                source, member,
+            ),
+        );
+    }
+    true
+}
+
 pub(super) fn result_domains_retained(
     accepted: &AcceptedTerminalSource,
     result: &BoundaryStructuralResultDeclaration,
@@ -208,7 +262,7 @@ pub(super) fn result_domains_retained(
     {
         current = *referee;
     }
-    let mut declared = BTreeSet::new();
+    let mut roots = Vec::new();
     while let TypeReferenceNode::Constrained {
         base_type,
         constraints,
@@ -218,25 +272,14 @@ pub(super) fn result_domains_retained(
             if let TypeConstraintNode::Domain(domain) = constraint
                 && domain.subject == DomainConstraintSubject::Declared
             {
-                let Some(definition) = source.domain_definition(domain.symbol) else {
-                    return false;
-                };
-                if !definition.is_public
-                    && (private_owner.is_none()
-                        || source.symbols.symbol_package_identity(domain.symbol) != private_owner)
-                {
-                    return false;
-                }
-                if !declared.insert((
-                    domain.symbol.arena_index(),
-                    domain.symbol.generation(),
-                    domain.semantic_id.0,
-                )) {
-                    return false;
-                }
+                roots.push((domain.symbol, domain.semantic_id));
             }
         }
         current = *base_type;
+    }
+    let mut declared = BTreeSet::new();
+    if !expand_declared_domains(source, roots, private_owner, &mut declared) {
+        return false;
     }
     let origins = &accepted.closure().elaboration().domain_sources;
     let mut published = BTreeSet::new();
@@ -520,16 +563,18 @@ impl FieldDomains<'_> {
             // Scalar predicates are accounted for with the primitive storage.
             return Some(());
         }
-        for domain in memberships {
-            let declaration = source.domain_definition(domain.symbol)?;
-            if !declaration.is_public && !self.can_read_private(domain.symbol) {
-                return None;
-            }
-            let coordinate = (
-                domain.symbol.arena_index(),
-                domain.symbol.generation(),
-                domain.semantic_id.0,
-            );
+        let mut expanded = BTreeSet::new();
+        if !expand_declared_domains(
+            source,
+            memberships
+                .into_iter()
+                .map(|domain| (domain.symbol, domain.semantic_id)),
+            self.private_owner,
+            &mut expanded,
+        ) {
+            return None;
+        }
+        for coordinate in expanded {
             self.pending
                 .remove(&(self.path.clone(), coordinate))
                 .then_some(())?;
@@ -596,16 +641,18 @@ impl FieldDomains<'_> {
                 _ => break,
             }
         }
-        for domain in memberships {
-            let declaration = source.domain_definition(domain.symbol)?;
-            if !declaration.is_public && !self.can_read_private(domain.symbol) {
-                return None;
-            }
-            let coordinate = (
-                domain.symbol.arena_index(),
-                domain.symbol.generation(),
-                domain.semantic_id.0,
-            );
+        let mut expanded = BTreeSet::new();
+        if !expand_declared_domains(
+            source,
+            memberships
+                .into_iter()
+                .map(|domain| (domain.symbol, domain.semantic_id)),
+            self.private_owner,
+            &mut expanded,
+        ) {
+            return None;
+        }
+        for coordinate in expanded {
             self.pending
                 .remove(&(self.path.clone(), coordinate))
                 .then_some(())?;

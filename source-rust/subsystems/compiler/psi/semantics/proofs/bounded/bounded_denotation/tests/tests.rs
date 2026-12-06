@@ -223,8 +223,18 @@ fn assert_rechecks_and_rejects_forge(d: &BoundedDenotation) {
 // 1. Core closures, contracts, equality/order/disjunction/semantic axioms
 // ------------------------------------------------------------------------
 
+fn assert_order_theorem_application(checked: &BoundedDenotation, mut term: TermHandle) {
+    while let Term::Apply { function, .. } = checked.arena.get(term) {
+        term = function;
+    }
+    let Term::Constant { declaration, .. } = checked.arena.get(term) else {
+        panic!("expected a checked integer order theorem");
+    };
+    assert!(!checked.certificate.signature[declaration as usize].is_assumption());
+}
+
 #[test]
-fn order_substitution_uses_only_identity_elimination_on_the_selected_endpoint() {
+fn order_substitution_applies_a_checked_theorem_on_the_selected_endpoint() {
     for carrier in [
         u8_ty(),
         IntegerType::unbounded(IntegerSign::Signed),
@@ -257,10 +267,7 @@ fn order_substitution_uses_only_identity_elimination_on_the_selected_endpoint() 
                     },
                 );
                 let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
-                assert!(matches!(
-                    checked.arena.get(checked.certificate.term),
-                    Term::IdElim { .. }
-                ));
+                assert_order_theorem_application(&checked, checked.certificate.term);
                 let both_changed = comparison(y.clone(), y.clone());
                 let invalid = node(both_changed.clone(), proof.rule);
                 expect_err(&context, &both_changed, &assumptions, &[], &invalid);
@@ -287,10 +294,7 @@ fn address_order_substitution_restates_the_bound_on_its_numeric_embedding() {
         },
     );
     let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
-    assert!(matches!(
-        checked.arena.get(checked.certificate.term),
-        Term::IdElim { .. }
-    ));
+    assert_order_theorem_application(&checked, checked.certificate.term);
     let wrong_bound = mle(mlit_u(1), mvar(1, address));
     expect_err(
         &context,
@@ -357,7 +361,7 @@ fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only
         let Term::Apply { function, argument } = checked.arena.get(checked.certificate.term) else {
             panic!("expected the exact-source projection");
         };
-        assert!(matches!(checked.arena.get(argument), Term::IdElim { .. }));
+        assert_order_theorem_application(&checked, argument);
         let Term::Constant { declaration, .. } = checked.arena.get(function) else {
             panic!("the projection takes only the proved mathematical order");
         };
@@ -419,12 +423,12 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         &[],
         &assume(0, p.clone()),
     );
-    assert_eq!(d.certificate.signature.len(), 4);
-    assert!(d.certificate.signature[0].is_assumption());
+    assert!(d.certificate.signature.len() > 2);
     assert_eq!(d.certificate.context.len(), 1);
     assert_eq!(
-        certificate_assumption_closure(&d.arena, &d.certificate),
-        BTreeSet::from([0, 1, 2, 3])
+        certificate_assumption_closure(&d.arena, &d.certificate).len(),
+        2,
+        "only the two integer variables remain as assumptions"
     );
     assert_eq!(d.rules, vec![AcceptedProofRule::Assumption]);
 
@@ -440,7 +444,7 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
     assert!(d_imp.certificate.context.is_empty());
     assert!(d_imp.assumptions.is_empty());
 
-    // Order weakening named citation: signature.len() == 6, closure == {0..=5}
+    // Order weakening uses checked int_lt_to_le: only x and y are assumptions.
     let lt_xy = lt(x.clone(), y.clone());
     let wk = node(
         p.clone(),
@@ -449,13 +453,13 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         },
     );
     let d_wk = verify_and_forge(&ctx, &p, std::slice::from_ref(&lt_xy), &[], &wk);
-    assert_eq!(d_wk.certificate.signature.len(), 6);
     assert_eq!(
-        certificate_assumption_closure(&d_wk.arena, &d_wk.certificate),
-        BTreeSet::from([0, 1, 2, 3, 4, 5])
+        certificate_assumption_closure(&d_wk.arena, &d_wk.certificate).len(),
+        2,
+        "order weakening introduces zero arithmetic law assumptions"
     );
 
-    // Closed equality is Refl in the kernel: signature.len() == 6, closure == {0,1,2,4}
+    // Closed equality is Refl in the kernel with zero assumptions.
     let sum_2_0 =
         ScalarTerm::wrapping_integer_add(u64_ty(), u(u64_ty(), 2), u(u64_ty(), 0)).unwrap();
     let eq_1 = eq(sum_2_0, u(u64_ty(), 2));
@@ -466,18 +470,17 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         &[],
         &prim(PrimitiveJudgment::ClosedIntegerRelation, eq_1.clone()),
     );
-    assert_eq!(d_eq.certificate.signature.len(), 6);
     assert!(d_eq.certificate.context.is_empty());
     assert!(matches!(
         d_eq.arena.get(d_eq.certificate.term),
         Term::Refl { .. }
     ));
-    assert_eq!(
-        certificate_assumption_closure(&d_eq.arena, &d_eq.certificate),
-        BTreeSet::from([0, 1, 2, 4])
+    assert!(
+        certificate_assumption_closure(&d_eq.arena, &d_eq.certificate).is_empty(),
+        "closed integer equality needs zero assumptions"
     );
 
-    // Substitution contributes no assumption to the closed numeral proof.
+    // Closed order checks completely inside the inductive integer theory with zero assumptions.
     let lt_1_2 = lt(u(u8, 1), u(u8, 2));
     let mut d_ord = verify_and_forge(
         &PropositionContext::default(),
@@ -486,22 +489,50 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         &[],
         &prim(PrimitiveJudgment::ClosedIntegerRelation, lt_1_2.clone()),
     );
-    assert_eq!(d_ord.certificate.signature.len(), 12);
-    assert_eq!(
-        certificate_assumption_closure(&d_ord.arena, &d_ord.certificate),
-        BTreeSet::from([0, 1, 2, 4, 6, 8, 10, 11])
+    assert!(
+        certificate_assumption_closure(&d_ord.arena, &d_ord.certificate).is_empty(),
+        "closed literal order uses zero assumed laws"
     );
+    // Find the first numeral prefix definition (1 = int_odd int_zero) and
+    // verify that stripping or tampering its body causes the kernel to reject.
+    let Term::Apply { function, .. } = d_ord.arena.get(d_ord.certificate.expected) else {
+        panic!("expected order application");
+    };
+    let Term::Apply {
+        argument: one_t, ..
+    } = d_ord.arena.get(function)
+    else {
+        panic!("expected left operand of order");
+    };
+    let Term::Constant {
+        declaration: one_decl,
+        ..
+    } = d_ord.arena.get(one_t)
+    else {
+        panic!("expected numeral prefix constant for 1");
+    };
     let mut missing_def = d_ord.certificate.clone();
-    missing_def.signature[3].body = None;
+    missing_def.signature[one_decl as usize].body = None;
     assert!(
         verify_mathematical_certificate(&mut d_ord.arena, &missing_def, &mut budget()).is_err()
     );
     let mut tampered = d_ord.certificate.clone();
+    // Point `1` at `int_zero` so `1 < 2` no longer matches `int_even_before_odd` on `1`.
+    let zero_pos = d_ord
+        .certificate
+        .signature
+        .iter()
+        .position(|d| {
+            d.body.is_some_and(|b| {
+                matches!(d_ord.arena.get(b), Term::Apply { argument, .. } if matches!(d_ord.arena.get(argument), Term::Constant { declaration: 1, .. }))
+            })
+        })
+        .expect("int_zero definition");
     let zero = d_ord.arena.insert(Term::Constant {
-        declaration: 2,
+        declaration: u32::try_from(zero_pos).unwrap(),
         levels: Vec::new(),
     });
-    tampered.signature[3].body = Some(zero);
+    tampered.signature[one_decl as usize].body = Some(zero);
     assert!(verify_mathematical_certificate(&mut d_ord.arena, &tampered, &mut budget()).is_err());
 
     // Truth has empty signature and empty closure
@@ -544,11 +575,11 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
         },
     );
     let d_sym = verify_and_forge(&ctx, &eyx, std::slice::from_ref(&exy), &[], &sym);
-    assert_eq!(d_sym.certificate.signature.len(), 3);
     assert_eq!(d_sym.arena.get(d_sym.certificate.term), Term::Variable(0));
     assert_eq!(
-        certificate_assumption_closure(&d_sym.arena, &d_sym.certificate),
-        BTreeSet::from([0, 1, 2])
+        certificate_assumption_closure(&d_sym.arena, &d_sym.certificate).len(),
+        2,
+        "only the two integer variables remain in the assumption closure"
     );
 
     // Non-canonicalized Boolean equality symmetry becomes IdElim
@@ -707,7 +738,11 @@ fn binary_carry_signed_zero_closures_and_large_opaque_values() {
         &[],
         &prim(PrimitiveJudgment::ClosedIntegerRelation, goal.clone()),
     );
-    assert_eq!(d.certificate.signature.len(), 2);
+    assert_eq!(
+        certificate_assumption_closure(&d.arena, &d.certificate).len(),
+        1,
+        "only the single opaque large value remains as an assumption"
+    );
     assert!(matches!(d.arena.get(d.certificate.term), Term::Refl { .. }));
 }
 
@@ -1987,9 +2022,13 @@ fn source_integer_identity_proofs_agree_without_arithmetic_assumptions() {
 fn legacy_abstract_source_integer_resumes_without_an_identity_proof() {
     let mut arena = TermArena::new();
     let universe = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
-    let mut declarations = vec![Declaration::assumption(0, universe)];
+    let mut declarations = vec![
+        Declaration::assumption(0, universe),
+        Declaration::assumption(0, universe),
+    ];
     let carrier = 1;
     let mut legacy = Denotation::new_in(arena, declarations);
+    legacy.tables.integer = Some(carrier);
     assert_eq!(legacy.integer().unwrap(), carrier);
     let vocabulary = SourceIntegerVocabulary {
         carrier,
@@ -2694,5 +2733,321 @@ fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
         .expect("inhabited sum");
     assert!(
         matches!(den2.arena.get(inh), Term::Pair { first, .. } if den2.arena.get(first) == Term::TwoZero)
+    );
+}
+
+#[test]
+fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_instances() {
+    let u8 = u8_ty();
+    let i32_t = i32_ty();
+    let ctx = ctx_int(&[0, 1, 2, 3], i32_t);
+    let (a, b, c, r) = (val(0, i32_t), val(1, i32_t), val(2, i32_t), val(3, i32_t));
+    let (ma, mb, mc) = (mvar(0, i32_t), mvar(1, i32_t), mvar(2, i32_t));
+    let mlit = |v: i128| IntegerMathTerm::literal(IntegerValue::Signed(v));
+
+    // 1. IntegerMultiplyOrder (left and right): only the three integer variables
+    //    (a, b, c) appear in the assumption closure — zero rule_instance or law axioms.
+    let nonneg_c = mle(mlit(0), mc.clone());
+    let a_le_b = mle(ma.clone(), mb.clone());
+    let mul_right_goal = mle(
+        IntegerMathTerm::Multiply(Box::new(ma.clone()), Box::new(mc.clone())),
+        IntegerMathTerm::Multiply(Box::new(mb.clone()), Box::new(mc.clone())),
+    );
+    let mul_right = verify_and_forge(
+        &ctx,
+        &mul_right_goal,
+        &[nonneg_c.clone(), a_le_b.clone()],
+        &[],
+        &node(
+            mul_right_goal.clone(),
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: Box::new(assume(0, nonneg_c.clone())),
+                relation: Box::new(assume(1, a_le_b.clone())),
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&mul_right.arena, &mul_right.certificate).len(),
+        3,
+        "right IntegerMultiplyOrder must use only the 3 integer variables as assumptions"
+    );
+    assert!(!AcceptedProofRule::IntegerMultiplyOrder.is_provisional());
+
+    let mul_left_goal = mle(
+        IntegerMathTerm::Multiply(Box::new(mc.clone()), Box::new(ma.clone())),
+        IntegerMathTerm::Multiply(Box::new(mc.clone()), Box::new(mb.clone())),
+    );
+    let mul_left = verify_and_forge(
+        &ctx,
+        &mul_left_goal,
+        &[nonneg_c.clone(), a_le_b.clone()],
+        &[],
+        &node(
+            mul_left_goal.clone(),
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: Box::new(assume(0, nonneg_c.clone())),
+                relation: Box::new(assume(1, a_le_b.clone())),
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&mul_left.arena, &mul_left.certificate).len(),
+        3,
+        "left IntegerMultiplyOrder must use only the 3 integer variables as assumptions"
+    );
+    // Negative twin: reversed product order rejected.
+    let bad_mul = mle(
+        IntegerMathTerm::Multiply(Box::new(mb.clone()), Box::new(mc.clone())),
+        IntegerMathTerm::Multiply(Box::new(ma.clone()), Box::new(mc.clone())),
+    );
+    expect_err(
+        &ctx,
+        &bad_mul,
+        &[nonneg_c, a_le_b],
+        &[],
+        &node(
+            bad_mul.clone(),
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: Box::new(assume(0, mle(mlit(0), mc.clone()))),
+                relation: Box::new(assume(1, mle(ma.clone(), mb.clone()))),
+            },
+        ),
+    );
+
+    // 2. IntegerPowerOfTwoOrder (open and closed): zero rule_instance / law axioms.
+    let pow2 = |e: IntegerMathTerm| IntegerMathTerm::ShiftLeft {
+        value: Box::new(mlit(1)),
+        count: Box::new(e),
+    };
+    let exp_prem = mle(mlit(3), ma.clone());
+    let pow_goal = mle(pow2(mlit(3)), pow2(ma.clone()));
+    let d_pow = verify_and_forge(
+        &ctx,
+        &pow_goal,
+        std::slice::from_ref(&exp_prem),
+        &[],
+        &node(
+            pow_goal.clone(),
+            ProofRule::IntegerPowerOfTwoOrder {
+                order: Box::new(assume(0, exp_prem.clone())),
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&d_pow.arena, &d_pow.certificate).len(),
+        1,
+        "open IntegerPowerOfTwoOrder must use only the exponent variable as an assumption"
+    );
+    assert!(!AcceptedProofRule::IntegerPowerOfTwoOrder.is_provisional());
+
+    let closed_exp_prem = mle(mlit(2), mlit(5));
+    let closed_pow_goal = mle(pow2(mlit(2)), pow2(mlit(5)));
+    let d_pow_closed = verify_and_forge(
+        &PropositionContext::default(),
+        &closed_pow_goal,
+        std::slice::from_ref(&closed_exp_prem),
+        &[],
+        &node(
+            closed_pow_goal.clone(),
+            ProofRule::IntegerPowerOfTwoOrder {
+                order: Box::new(assume(0, closed_exp_prem.clone())),
+            },
+        ),
+    );
+    assert!(
+        certificate_assumption_closure(&d_pow_closed.arena, &d_pow_closed.certificate).is_empty(),
+        "closed IntegerPowerOfTwoOrder must have empty assumption closure"
+    );
+    // Negative twin: negative low exponent rejected.
+    let neg_exp = mle(mlit(-1), ma.clone());
+    let neg_pow_goal = mle(pow2(mlit(-1)), pow2(ma.clone()));
+    expect_err(
+        &ctx,
+        &neg_pow_goal,
+        std::slice::from_ref(&neg_exp),
+        &[],
+        &node(
+            neg_pow_goal.clone(),
+            ProofRule::IntegerPowerOfTwoOrder {
+                order: Box::new(assume(0, neg_exp.clone())),
+            },
+        ),
+    );
+
+    // 3. Open IntegerOrderDiscreteness (`a < b |- a + 1 <= b`): only a and b assumed.
+    let a_lt_b = mlt(ma.clone(), mb.clone());
+    let disc_goal = mle(
+        IntegerMathTerm::Add(Box::new(ma.clone()), Box::new(mlit(1))),
+        mb.clone(),
+    );
+    let d_disc = verify_and_forge(
+        &ctx,
+        &disc_goal,
+        std::slice::from_ref(&a_lt_b),
+        &[],
+        &node(
+            disc_goal.clone(),
+            ProofRule::IntegerOrderDiscreteness {
+                relation: Box::new(assume(0, a_lt_b.clone())),
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&d_disc.arena, &d_disc.certificate).len(),
+        2,
+        "open IntegerOrderDiscreteness must use only a and b as assumptions"
+    );
+    // Negative twin: `a < b |- a + 2 <= b` rejected.
+    let bad_disc = mle(
+        IntegerMathTerm::Add(Box::new(ma.clone()), Box::new(mlit(2))),
+        mb.clone(),
+    );
+    expect_err(
+        &ctx,
+        &bad_disc,
+        std::slice::from_ref(&a_lt_b),
+        &[],
+        &node(
+            bad_disc.clone(),
+            ProofRule::IntegerOrderDiscreteness {
+                relation: Box::new(assume(0, a_lt_b.clone())),
+            },
+        ),
+    );
+
+    // 4. IntegerAddOrder (open and closed): zero rule_instance / law axioms.
+    let add_def = eq(
+        r.clone(),
+        ScalarTerm::exact_integer_add(i32_t, a.clone(), b.clone()).unwrap(),
+    );
+    let pos_b = lt(s(i32_t, 0), b.clone());
+    let add_ord_goal = lt(a.clone(), r.clone());
+    let d_add = verify_and_forge(
+        &ctx,
+        &add_ord_goal,
+        &[add_def.clone(), pos_b.clone()],
+        &[],
+        &node(
+            add_ord_goal.clone(),
+            ProofRule::IntegerAddOrder {
+                sum: Box::new(assume(0, add_def)),
+                positive: Box::new(assume(1, pos_b)),
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&d_add.arena, &d_add.certificate).len(),
+        3,
+        "open IntegerAddOrder must use only a, b, and r as assumptions"
+    );
+    let u8_ctx = ctx_int(&[0], u8);
+    let r8 = val(0, u8);
+    let closed_add_def = eq(
+        r8.clone(),
+        ScalarTerm::exact_integer_add(u8, u(u8, 2), u(u8, 3)).unwrap(),
+    );
+    let closed_pos = lt(u(u8, 0), u(u8, 3));
+    let closed_add_goal = lt(u(u8, 2), r8.clone());
+    let d_add_closed = verify_and_forge(
+        &u8_ctx,
+        &closed_add_goal,
+        &[closed_add_def.clone(), closed_pos.clone()],
+        &[],
+        &node(
+            closed_add_goal.clone(),
+            ProofRule::IntegerAddOrder {
+                sum: Box::new(assume(0, closed_add_def)),
+                positive: Box::new(assume(1, closed_pos)),
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&d_add_closed.arena, &d_add_closed.certificate).len(),
+        1,
+        "closed IntegerAddOrder must use only r as an assumption"
+    );
+
+    // 5. IntegerLessOrEqualTransitivity, IntegerStrictOrderTransitivity,
+    //    IntegerOrderAntisymmetry, and IntegerOrderSubstitution: zero law axioms.
+    let le_ab = le(a.clone(), b.clone());
+    let le_bc = le(b.clone(), c.clone());
+    let le_ac = le(a.clone(), c.clone());
+    let d_le_tr = verify_and_forge(
+        &ctx,
+        &le_ac,
+        &[le_ab.clone(), le_bc.clone()],
+        &[],
+        &node(
+            le_ac.clone(),
+            ProofRule::IntegerLessOrEqualTransitivity {
+                left_less_or_equal_middle: Box::new(assume(0, le_ab.clone())),
+                middle_less_or_equal_right: Box::new(assume(1, le_bc)),
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&d_le_tr.arena, &d_le_tr.certificate).len(),
+        3
+    );
+
+    let lt_ab = lt(a.clone(), b.clone());
+    let lt_bc = lt(b.clone(), c.clone());
+    let lt_ac = lt(a.clone(), c.clone());
+    let d_lt_tr = verify_and_forge(
+        &ctx,
+        &lt_ac,
+        &[lt_ab.clone(), lt_bc.clone()],
+        &[],
+        &node(
+            lt_ac.clone(),
+            ProofRule::IntegerStrictOrderTransitivity {
+                left_to_middle: Box::new(assume(0, lt_ab)),
+                middle_to_right: Box::new(assume(1, lt_bc)),
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&d_lt_tr.arena, &d_lt_tr.certificate).len(),
+        3
+    );
+
+    let le_ba = le(b.clone(), a.clone());
+    let eq_ab = eq(a.clone(), b.clone());
+    let d_anti = verify_and_forge(
+        &ctx,
+        &eq_ab,
+        &[le_ab.clone(), le_ba.clone()],
+        &[],
+        &node(
+            eq_ab.clone(),
+            ProofRule::IntegerOrderAntisymmetry {
+                forward: Box::new(assume(0, le_ab)),
+                backward: Box::new(assume(1, le_ba)),
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&d_anti.arena, &d_anti.certificate).len(),
+        2
+    );
+
+    let eq_bc = eq(b.clone(), c.clone());
+    let d_sub = verify_and_forge(
+        &ctx,
+        &le_ac,
+        &[le(a.clone(), b.clone()), eq_bc.clone()],
+        &[],
+        &node(
+            le_ac.clone(),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(assume(0, le(a, b))),
+                equality: Box::new(assume(1, eq_bc)),
+                endpoint: 1,
+            },
+        ),
+    );
+    assert_eq!(
+        certificate_assumption_closure(&d_sub.arena, &d_sub.certificate).len(),
+        3
     );
 }

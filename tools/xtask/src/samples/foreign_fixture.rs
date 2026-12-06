@@ -2,7 +2,7 @@
 use super::{GateMode, SampleProject, execution, host_target, producer};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsStr,
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -28,9 +28,14 @@ impl HostFixture {
 
 pub(super) struct Fixture {
     pub host: PathBuf,
-    pub library: PathBuf,
     pub host_digest: String,
-    pub library_digest: String,
+    pub libraries: Vec<Library>,
+}
+
+#[derive(Clone)]
+pub(super) struct Library {
+    path: PathBuf,
+    pub digest: String,
 }
 
 pub(super) fn prepare(
@@ -39,7 +44,7 @@ pub(super) fn prepare(
     projects: &[SampleProject],
     target: &str,
     mode: GateMode,
-) -> Result<BTreeMap<HostFixture, Fixture>, String> {
+) -> Result<BTreeMap<Vec<HostFixture>, Fixture>, String> {
     let mut fixtures = BTreeMap::new();
     if mode != GateMode::Full
         || target != host_target()
@@ -52,7 +57,8 @@ pub(super) fn prepare(
     }
     let selected: BTreeSet<_> = projects
         .iter()
-        .filter_map(|project| project.host_fixture)
+        .map(|project| &project.host_fixtures)
+        .filter(|kinds| !kinds.is_empty())
         .collect();
     if selected.is_empty() {
         return Ok(fixtures);
@@ -61,23 +67,33 @@ pub(super) fn prepare(
     let directory = evidence.canonicalize().map_err(|e| e.to_string())?;
     let host = producer::fixture_host(root, &directory)?;
     let host_digest = execution::digest(&host)?;
-    for kind in selected {
-        let output = directory.join(kind.family());
-        fs::create_dir_all(&output).map_err(|e| e.to_string())?;
-        let fixture = Fixture::build_library(root, kind, &output, &host, &host_digest)?;
-        fixtures.insert(kind, fixture);
+    let mut libraries = BTreeMap::new();
+    for kinds in selected {
+        let mut group = Vec::with_capacity(kinds.len());
+        for &kind in kinds {
+            let library = match libraries.entry(kind) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    let output = directory.join(kind.family());
+                    fs::create_dir_all(&output).map_err(|e| e.to_string())?;
+                    entry.insert(Library::build(root, kind, &output)?)
+                }
+            };
+            group.push(library.clone());
+        }
+        let fixture = Fixture {
+            host: host.clone(),
+            host_digest: host_digest.clone(),
+            libraries: group,
+        };
+        fixture.verify()?;
+        fixtures.insert(kinds.clone(), fixture);
     }
     Ok(fixtures)
 }
 
-impl Fixture {
-    fn build_library(
-        root: &Path,
-        kind: HostFixture,
-        directory: &Path,
-        host: &Path,
-        host_digest: &str,
-    ) -> Result<Self, String> {
+impl Library {
+    fn build(root: &Path, kind: HostFixture, directory: &Path) -> Result<Self, String> {
         let output = execution::output(
             Command::new(if cfg!(windows) { "python" } else { "python3" })
                 .arg(
@@ -110,53 +126,69 @@ impl Fixture {
         if library.parent() != Some(directory) {
             return Err("C fixture library is outside its output directory".into());
         }
-        let fixture = Self {
-            host_digest: host_digest.to_owned(),
-            host: host.to_owned(),
-            library,
-            library_digest: receipt["library_sha256"]
+        Ok(Self {
+            path: library,
+            digest: receipt["library_sha256"]
                 .as_str()
                 .ok_or("C fixture omitted library digest")?
                 .into(),
-        };
-        fixture.verify()?;
-        Ok(fixture)
+        })
     }
+}
 
+impl Fixture {
     pub fn verify(&self) -> Result<(), String> {
-        if execution::digest(&self.host)? != self.host_digest
-            || execution::digest(&self.library)? != self.library_digest
-        {
-            return Err("sample fixture host or library changed during verification".into());
+        if execution::digest(&self.host)? != self.host_digest {
+            return Err("sample fixture host changed during verification".into());
+        }
+        for library in &self.libraries {
+            if execution::digest(&library.path)? != library.digest {
+                return Err(format!(
+                    "{} changed during verification",
+                    library.path.display()
+                ));
+            }
         }
         Ok(())
     }
 
     pub fn configure_loader(&self, command: &mut Command) -> Result<(), String> {
-        let path = self.library.parent().ok_or("missing fixture directory")?;
-        if cfg!(windows) {
-            let existing = std::env::var_os("PATH").unwrap_or_default();
-            let paths = std::iter::once(path.to_path_buf()).chain(std::env::split_paths(&existing));
-            command.env(
-                "PATH",
-                std::env::join_paths(paths).map_err(|e| e.to_string())?,
-            );
+        let mut paths = self
+            .libraries
+            .iter()
+            .map(|library| {
+                library
+                    .path
+                    .parent()
+                    .map(Path::to_owned)
+                    .ok_or("missing fixture directory")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let key = if cfg!(windows) {
+            paths.extend(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            ));
+            "PATH"
+        } else if cfg!(target_os = "macos") {
+            "DYLD_LIBRARY_PATH"
         } else {
-            command.env(
-                if cfg!(target_os = "macos") {
-                    "DYLD_LIBRARY_PATH"
-                } else {
-                    "LD_LIBRARY_PATH"
-                },
-                path,
-            );
-        }
+            "LD_LIBRARY_PATH"
+        };
+        command.env(key, std::env::join_paths(paths).map_err(|e| e.to_string())?);
         Ok(())
     }
 
-    pub fn name(&self) -> Result<&OsStr, String> {
-        self.library
-            .file_name()
-            .ok_or_else(|| "missing fixture library name".into())
+    pub fn library_names(&self) -> Result<OsString, String> {
+        let names = self
+            .libraries
+            .iter()
+            .map(|library| {
+                library
+                    .path
+                    .file_name()
+                    .ok_or("missing fixture library name")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        std::env::join_paths(names).map_err(|e| e.to_string())
     }
 }

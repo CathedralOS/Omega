@@ -1,4 +1,4 @@
-//! Interpret a sample with the shared library explicitly supplied by its test host.
+//! Interpret a sample with the shared libraries explicitly supplied by its test host.
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -23,7 +23,7 @@ fn run() -> Result<bool, String> {
     let mut argument = |name| args.next().ok_or_else(|| format!("missing {name}"));
     let project = PathBuf::from(argument("Build project")?);
     let directory = PathBuf::from(argument("observation directory")?);
-    let library = argument("fixture library name")?;
+    let libraries: Vec<_> = std::env::split_paths(&argument("fixture library names")?).collect();
     let budget = argument("Psi work budget")?
         .to_str()
         .and_then(|arg| arg.parse::<std::num::NonZeroU64>().ok())
@@ -89,7 +89,9 @@ fn run() -> Result<bool, String> {
             ForeignLocatorCandidate::PeByName { library, .. }
             | ForeignLocatorCandidate::PeByOrdinal { library, .. } => library,
         };
-        name == library.as_encoded_bytes()
+        libraries
+            .iter()
+            .any(|library| name == library.as_os_str().as_encoded_bytes())
     });
     let mut worker = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
     worker.stdin(Stdio::null());
