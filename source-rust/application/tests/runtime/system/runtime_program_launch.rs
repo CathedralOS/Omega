@@ -499,7 +499,7 @@ blocks? {
     );
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn runtime_launcher_round_trips_exact_arguments_to_a_native_omega_reader() {
     let directory = TemporaryDirectory::create("launch-indexed-arguments", false).unwrap();
