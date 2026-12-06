@@ -1258,19 +1258,30 @@ fn application_argument_reference(
                     .type_references
                     .insert(TypeReferenceNode::Named(name)));
             };
-            let definition = selection.data(syntax, &name).map_err(|reason| {
-                Diagnostic::error(reason).with_refusal_kind(
-                    diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
-                )
-            })?;
-            if !application.lifetime_arguments.is_empty()
-                || !definition.lifetime_parameters.is_empty()
-            {
+            if !application.lifetime_arguments.is_empty() {
                 return Err(reject("requires lifetime-free constructor arguments"));
             }
-            let parameters = syntax_items(syntax)
-                .type_parameters(definition.type_parameters)
-                .to_vec();
+            let integer = selection.integer_family(syntax, &name);
+            let parameters = if integer.is_some() {
+                let width = super::integer_widths::width_type(syntax);
+                vec![TypeParameterKind::Const {
+                    type_reference: width,
+                }]
+            } else {
+                let definition = selection.data(syntax, &name).map_err(|reason| {
+                    Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                    )
+                })?;
+                if !definition.lifetime_parameters.is_empty() {
+                    return Err(reject("requires lifetime-free constructor arguments"));
+                }
+                syntax_items(syntax)
+                    .type_parameters(definition.type_parameters)
+                    .iter()
+                    .map(|parameter| parameter.kind.clone())
+                    .collect()
+            };
             if parameters.len() != application.arguments.len() {
                 return Err(reject("requires a complete constructor argument tuple"));
             }
@@ -1279,9 +1290,20 @@ fn application_argument_reference(
                 .iter()
                 .zip(parameters)
                 .map(|(argument, parameter)| {
-                    application_argument_reference(syntax, argument, &parameter.kind, selection)
+                    application_argument_reference(syntax, argument, &parameter, selection)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
+            if let (Some(sign), [width]) = (integer, arguments.as_slice())
+                && super::integer_widths::normalized_carrier(syntax, sign, *width).is_none()
+            {
+                return Err(
+                    Diagnostic::error("integer width requires a positive u64 constant")
+                        .with_source_span(name.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidIntegerWidthApplication,
+                        ),
+                );
+            }
             let arguments = syntax
                 .type_references
                 .insert_type_reference_handles(arguments);

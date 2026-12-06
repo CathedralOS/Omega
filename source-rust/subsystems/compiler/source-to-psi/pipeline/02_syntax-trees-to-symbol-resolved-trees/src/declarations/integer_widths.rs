@@ -28,7 +28,30 @@ use numerics::integer_carrier::{FixedInteger, IntegerSign};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::ExpressionNode;
 use syntax_trees::identifier::Identifier;
-use syntax_trees::types::TypeReferenceNode;
+use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
+
+/// The declared type of the single index on either integer constructor.
+pub(super) fn width_type(syntax: &mut SyntaxTrees) -> TypeReferenceHandle {
+    syntax
+        .type_references
+        .insert(TypeReferenceNode::Named(Identifier::generated("u64")))
+}
+
+/// An argument completed against the width slot carries its canonical numeral.
+pub(super) fn normalized_carrier(
+    syntax: &SyntaxTrees,
+    sign: IntegerSign,
+    width: TypeReferenceHandle,
+) -> Option<FixedInteger> {
+    let index = syntax
+        .type_references
+        .type_reference(width)
+        .as_named()?
+        .as_str(syntax)
+        .parse()
+        .ok()?;
+    FixedInteger::new(sign, index)
+}
 
 /* The sign a family head names, or `None` for any other generic head. */
 fn family_sign(head: &str) -> Option<IntegerSign> {

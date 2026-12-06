@@ -209,3 +209,61 @@ fn rational_const_indices_from_the_toolchain_still_require_a_positive_denominato
         }
     }
 }
+
+#[test]
+fn integer_family_equations_recover_one_width_from_either_sign() {
+    let declaration = "machine width<T, const W: u64>() -> u64
+        requires T == u::<W> || T == i::<W>
+        ensures result == W { W }";
+    for (carrier, width) in [("u13", 13), ("i257", 257), ("u<13>", 13)] {
+        let source = format!(
+            "{declaration}
+            machine check() -> u64 ensures result == {width}u64 {{ width::<{carrier}>() }}"
+        );
+        resolve(source_request(&source)).unwrap_or_else(|errors| panic!("{carrier}: {errors:?}"));
+    }
+    for (arguments, reason) in [
+        ("i257, 13u64", "explicit argument is 13"),
+        ("u", "type predicate does not hold"),
+        ("bool", "type predicate does not hold"),
+        ("u<0>", "positive u64"),
+        ("u<13u8>", "different integer meaning"),
+    ] {
+        let source = format!("{declaration} machine check() -> u64 {{ width::<{arguments}>() }}");
+        let errors = resolve(source_request(&source)).expect_err("invalid width accepted");
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "{arguments}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn a_distinct_constructor_can_determine_the_admitted_alternative() {
+    let declarations = "data First<const N: u64> { value: u8; }
+        data Second<const N: u64> { value: u8; }
+        machine size<T, const N: u64>() -> u64
+        requires T == First::<N> || T == Second::<N>
+        ensures result == N { N }";
+    for family in ["First", "Second"] {
+        let source = format!(
+            "{declarations}
+            machine check() -> u64 ensures result == 6u64 {{ size::<{family}<6>>() }}"
+        );
+        resolve(source_request(&source)).unwrap_or_else(|errors| panic!("{family}: {errors:?}"));
+    }
+}
+
+#[test]
+fn a_disjoint_integer_branch_still_forms_its_width() {
+    let source = "machine width<T, const W: u64>() -> u64
+        requires T == u::<W> || T == i::<0>
+        ensures result == W { W }
+        machine check() -> u64 { width::<u13>() }";
+    let errors = resolve(source_request(source)).expect_err("invalid signed width accepted");
+    assert!(
+        errors.iter().any(|error| error.refusal_kind
+            == Some(diagnostics::ResolutionRefusalKind::InvalidIntegerWidthApplication.into())),
+        "{errors:?}"
+    );
+}
