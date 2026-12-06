@@ -13,7 +13,7 @@ public machine label_regions(image: @mutable |input|::Image) -> bool terminates?
             false -> true
         }
     }
-    machine candidate(image: @mutable |input|::Image, position: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine candidate(image: @mutable |input|::Image, position: i32 in |numeric_policy|::Wrapping) -> bool requires position >= 0 && position < 64 terminates? {
         let intensity: i32 in |numeric_policy|::Wrapping = image.pixels[position as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         let label: i32 = image.labels[position as - |numeric_policy|::Wrapping];
         transition intensity >= image.threshold && label == 0 {
@@ -21,7 +21,7 @@ public machine label_regions(image: @mutable |input|::Image) -> bool terminates?
             false -> scan(image, position + 1)
         }
     }
-    machine seed(image: @mutable |input|::Image, position: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine seed(image: @mutable |input|::Image, position: i32 in |numeric_policy|::Wrapping) -> bool requires position >= 0 && position < 64 terminates? {
         image.components = image.components + 1;
         image.labels[position as - |numeric_policy|::Wrapping] = image.components as - |numeric_policy|::Wrapping as i32;
         image.queue[0] = position as - |numeric_policy|::Wrapping;
@@ -35,7 +35,7 @@ public machine label_regions(image: @mutable |input|::Image) -> bool terminates?
             false -> scan(image, seed + 1)
         }
     }
-    machine cell(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine cell(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping) -> bool requires image.head >= 0 && image.head < 64 terminates? {
         let cell: i32 in |numeric_policy|::Wrapping = image.queue[image.head as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         image.head = image.head + 1;
         transition { _ -> offsets(image, seed, cell, 0 as + |numeric_policy|::Wrapping) }
@@ -52,7 +52,7 @@ public machine label_regions(image: @mutable |input|::Image) -> bool terminates?
             false -> false
         }
     }
-    machine coordinates_valid(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping, cell: i32 in |numeric_policy|::Wrapping, direction: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine coordinates_valid(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping, cell: i32 in |numeric_policy|::Wrapping, direction: i32 in |numeric_policy|::Wrapping) -> bool requires image.width > 0 terminates? {
         let horizontal: i32 in |numeric_policy|::Wrapping = direction % 3 - 1;
         let vertical: i32 in |numeric_policy|::Wrapping = direction / 3 - 1;
         let column: i32 in |numeric_policy|::Wrapping = cell % image.width + horizontal;
@@ -70,7 +70,7 @@ public machine label_regions(image: @mutable |input|::Image) -> bool terminates?
             false -> false
         }
     }
-    machine inspect(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping, cell: i32 in |numeric_policy|::Wrapping, direction: i32 in |numeric_policy|::Wrapping, neighbour: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine inspect(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping, cell: i32 in |numeric_policy|::Wrapping, direction: i32 in |numeric_policy|::Wrapping, neighbour: i32 in |numeric_policy|::Wrapping) -> bool requires neighbour >= 0 && neighbour < 64 terminates? {
         let intensity: i32 in |numeric_policy|::Wrapping = image.pixels[neighbour as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         let label: i32 = image.labels[neighbour as - |numeric_policy|::Wrapping];
         transition intensity >= image.threshold && label == 0 {
@@ -78,13 +78,13 @@ public machine label_regions(image: @mutable |input|::Image) -> bool terminates?
             false -> offsets(image, seed, cell, direction + 1)
         }
     }
-    machine capacity(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping, cell: i32 in |numeric_policy|::Wrapping, direction: i32 in |numeric_policy|::Wrapping, neighbour: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine capacity(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping, cell: i32 in |numeric_policy|::Wrapping, direction: i32 in |numeric_policy|::Wrapping, neighbour: i32 in |numeric_policy|::Wrapping) -> bool requires neighbour >= 0 && neighbour < 64 terminates? {
         transition image.tail >= 0 && image.tail < 64 {
             true -> enqueue(image, seed, cell, direction, neighbour),
             false -> false
         }
     }
-    machine enqueue(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping, cell: i32 in |numeric_policy|::Wrapping, direction: i32 in |numeric_policy|::Wrapping, neighbour: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine enqueue(image: @mutable |input|::Image, seed: i32 in |numeric_policy|::Wrapping, cell: i32 in |numeric_policy|::Wrapping, direction: i32 in |numeric_policy|::Wrapping, neighbour: i32 in |numeric_policy|::Wrapping) -> bool requires neighbour >= 0 && neighbour < 64 && image.tail >= 0 && image.tail < 64 terminates? {
         image.labels[neighbour as - |numeric_policy|::Wrapping] = image.components as - |numeric_policy|::Wrapping as i32;
         image.queue[image.tail as - |numeric_policy|::Wrapping] = neighbour as - |numeric_policy|::Wrapping;
         image.tail = image.tail + 1;
@@ -111,7 +111,7 @@ public machine measure(image: @|input|::Image, label: i32 in |numeric_policy|::W
             false -> stopped()
         }
     }
-    machine inspect(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping, region: @mutable Region, position: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine inspect(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping, region: @mutable Region, position: i32 in |numeric_policy|::Wrapping) requires position >= 0 && position < 64 terminates? {
         let found: i32 in |numeric_policy|::Wrapping = image.labels[position as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         transition found == label {
             true -> add(image, label, region, position),
@@ -124,7 +124,7 @@ public machine measure(image: @|input|::Image, label: i32 in |numeric_policy|::W
             false -> stopped()
         }
     }
-    machine accumulate(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping, region: @mutable Region, position: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine accumulate(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping, region: @mutable Region, position: i32 in |numeric_policy|::Wrapping) requires image.width > 0 terminates? {
         let column: i32 in |numeric_policy|::Wrapping = position % image.width;
         let row: i32 in |numeric_policy|::Wrapping = position / image.width;
         region.area = region.area + 1;

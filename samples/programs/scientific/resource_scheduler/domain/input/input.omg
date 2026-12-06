@@ -25,7 +25,7 @@ public machine parse(text: @Input, length: i32 in |numeric_policy|::Wrapping, to
         }
     }
     machine byte(text: @Input, length: i32 in |numeric_policy|::Wrapping, tokens: @mutable Tokens,
-               position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping, active: bool) -> bool terminates? {
+               position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping, active: bool) -> bool requires position >= 0 && position < 256 terminates? {
         let observed: i32 in |numeric_policy|::Wrapping = text.bytes[position as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         transition observed >= 48 && observed <= 57 {
             true -> digit(text, length, tokens, position, value * 10 + observed - 48),
@@ -62,7 +62,7 @@ public machine parse(text: @Input, length: i32 in |numeric_policy|::Wrapping, to
         }
     }
     machine write(text: @Input, length: i32 in |numeric_policy|::Wrapping, tokens: @mutable Tokens,
-                position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+                position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool requires tokens.count >= 0 && tokens.count < 19 terminates? {
         tokens.values[tokens.count as - |numeric_policy|::Wrapping] = value;
         tokens.count = tokens.count + 1;
         transition { _ -> scan(text, length, tokens, position + 1, 0 as + |numeric_policy|::Wrapping, false) }
@@ -79,7 +79,7 @@ public machine parse(text: @Input, length: i32 in |numeric_policy|::Wrapping, to
             _ -> false
         }
     }
-    machine last_write(tokens: @mutable Tokens, value: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine last_write(tokens: @mutable Tokens, value: i32 in |numeric_policy|::Wrapping) -> bool requires tokens.count >= 0 && tokens.count < 19 {
         tokens.values[tokens.count as - |numeric_policy|::Wrapping] = value;
         tokens.count = tokens.count + 1;
         transition { _ -> true }
@@ -120,7 +120,7 @@ public machine decode(tokens: @Tokens, problem: @mutable |model|::Problem) -> bo
         }
     }
     machine load(tokens: @Tokens, problem: @mutable |model|::Problem, index: i32 in |numeric_policy|::Wrapping,
-               offset: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+               offset: i32 in |numeric_policy|::Wrapping) -> bool requires offset >= 0 && offset < 16 && index >= 0 && index < 4 terminates? {
         problem.durations[index as - |numeric_policy|::Wrapping] = tokens.values[offset as - |numeric_policy|::Wrapping];
         problem.demand_a[index as - |numeric_policy|::Wrapping] = tokens.values[(offset + 1) as - |numeric_policy|::Wrapping];
         problem.demand_b[index as - |numeric_policy|::Wrapping] = tokens.values[(offset + 2) as - |numeric_policy|::Wrapping];
@@ -133,7 +133,7 @@ public machine decode(tokens: @Tokens, problem: @mutable |model|::Problem) -> bo
             _ -> false
         }
     }
-    machine mask(problem: @mutable |model|::Problem, tokens: @Tokens, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine mask(problem: @mutable |model|::Problem, tokens: @Tokens, index: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 4 terminates? {
         let self_edge: bool = |model|::predecessor(problem.predecessors[index as - |numeric_policy|::Wrapping], index);
         let count: i32 in |numeric_policy|::Wrapping = problem.count;
         transition self_edge {
@@ -149,7 +149,7 @@ public machine decode(tokens: @Tokens, problem: @mutable |model|::Problem) -> bo
         }
     }
     machine check_bit(problem: @mutable |model|::Problem, tokens: @Tokens, index: i32 in |numeric_policy|::Wrapping,
-                    other: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+                    other: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 4 && other >= 0 && other < 4 terminates? {
         let exists: bool = |model|::predecessor(problem.predecessors[index as - |numeric_policy|::Wrapping], other);
         transition exists {
             true -> false,
