@@ -117,6 +117,10 @@ terminates?
         }
     }
     machine cleanup() blocks? crashes? Trap terminates? {
+        let opened: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("portable_source.tmp" as + |paths|::Path);
+        transition opened { |filesystem|::OpenDirResult::Error { kind } -> blocks? remove_copies(), _ -> bad() }
+    }
+    machine remove_copies() blocks? crashes? Trap terminates? {
         let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove("portable_copy.tmp" as + |paths|::Path);
         let removed_source: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove("portable_source.tmp" as + |paths|::Path);
         transition ok(removed) && ok(removed_source) { true -> blocks? names(), false -> bad() }
@@ -150,7 +154,14 @@ terminates?
     }
     machine name_end() blocks? crashes? Trap terminates? {
         let selected: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_nth("portable_names.tmp" as + |paths|::Path, 1);
-        transition selected { |filesystem|::DirEntryResult::End -> blocks? streams(), _ -> bad() }
+        transition selected { |filesystem|::DirEntryResult::End -> blocks? missing_directory(), _ -> bad() }
+    }
+    machine missing_directory() blocks? crashes? Trap terminates? {
+        let opened: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("portable_names.tmp/absent" as + |paths|::Path);
+        transition opened { |filesystem|::OpenDirResult::Error { kind } -> blocks? missing(kind), _ -> bad() }
+    }
+    machine missing(kind: |filesystem|::ErrorKind) blocks? crashes? Trap terminates? {
+        transition kind { |filesystem|::ErrorKind::NotFound -> blocks? streams(), _ -> bad() }
     }
     machine streams() blocks? crashes? Trap terminates? {
         let first: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("portable_names.tmp" as + |paths|::Path);
