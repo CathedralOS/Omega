@@ -143,9 +143,11 @@ impl Lowering<'_> {
         let values = self.observe_ranks(&ranking.measures, &inputs)?;
         if recursive_transfer {
             if self.member_rank_bounds.len() != ranking.fixed_bounds.len() {
-                return Err(
-                    self.unserved_rank("recursive transfers must share the fixed ranking bound")
-                );
+                return Err(crate::reject(
+                    self.id,
+                    source,
+                    "recursive transfers must share the fixed ranking bound",
+                ));
             }
             let before_bounds = self.member_rank_bounds.clone();
             let after_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
@@ -179,12 +181,18 @@ impl Lowering<'_> {
         let inputs = self.rank_inputs(&signature, scalars, structural)?;
         let after = self.observe_ranks(&ranking.measures, &inputs)?;
         if before.len() != after.len() || before.is_empty() {
-            return Err(self.unserved_rank("non-tail recursive call changes rank arity"));
+            return Err(crate::reject(
+                self.id,
+                source,
+                "non-tail recursive call changes rank arity",
+            ));
         }
         if self.member_rank_bounds.len() != ranking.fixed_bounds.len() {
-            return Err(
-                self.unserved_rank("recursive transfers must share the fixed ranking bound")
-            );
+            return Err(crate::reject(
+                self.id,
+                source,
+                "recursive transfers must share the fixed ranking bound",
+            ));
         }
         let before_bounds = self.member_rank_bounds.clone();
         let after_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
@@ -202,7 +210,11 @@ impl Lowering<'_> {
         let mut args = Vec::with_capacity(count * 2);
         for (index, (left, right)) in before.iter().zip(&after).enumerate() {
             if left.integer_type != right.integer_type {
-                return Err(self.unserved_rank("non-tail recursive call changes rank carrier"));
+                return Err(crate::reject(
+                    self.id,
+                    source,
+                    "non-tail recursive call changes rank carrier",
+                ));
             }
             let scalar_type = ScalarType::Integer(left.integer_type);
             let before_id = self.value(
@@ -270,7 +282,11 @@ impl Lowering<'_> {
     ) -> Checked<()> {
         use semantic_vocabulary::ScalarTerm;
         if before.integer_type != after.integer_type {
-            return Err(self.unserved_rank("the fixed ranking bound changes carrier"));
+            return Err(crate::reject(
+                self.id,
+                source,
+                "the fixed ranking bound changes carrier",
+            ));
         }
         if before.value == after.value {
             return Ok(());
@@ -361,7 +377,7 @@ impl Lowering<'_> {
     ) -> Checked<TerminalIntegerRankValue> {
         let Some(ValueType::Scalar(ScalarType::Integer(integer_type), _)) = expression.result
         else {
-            return Err(self.unserved_rank("ranking observation is not an integer"));
+            return Err(self.internal("ranking observation is not an integer"));
         };
         let value = self.rank_expression(expression, inputs)?;
         Ok(TerminalIntegerRankValue {
@@ -398,14 +414,12 @@ impl Lowering<'_> {
         match &expression.kind {
             ExpressionKind::Slot(slot) => {
                 let Some(Input::Structural(argument)) = inputs.get(*slot) else {
-                    return Err(self.unserved_rank(
+                    return Err(self.internal(
                         "structural ranking subject does not name a structural argument",
                     ));
                 };
                 let Some(ValueType::Record(record, ..)) = expression.result else {
-                    return Err(
-                        self.unserved_rank("structural ranking subject has no record carrier")
-                    );
+                    return Err(self.internal("structural ranking subject has no record carrier"));
                 };
                 let mut argument = argument.clone();
                 argument.access = StructuralAccess::SharedBorrow;
@@ -421,7 +435,7 @@ impl Lowering<'_> {
                     .id;
                 let identity = self.field_identity(owner_record, *field)?;
                 let Some(ValueType::Record(record, ..)) = expression.result else {
-                    return Err(self.unserved_rank("ranking field base has no record carrier"));
+                    return Err(self.internal("ranking field base has no record carrier"));
                 };
                 argument
                     .path
@@ -436,7 +450,7 @@ impl Lowering<'_> {
         let scalar_type = expression
             .result
             .and_then(ValueType::scalar)
-            .ok_or_else(|| self.unserved_rank("ranking expression has no scalar carrier"))?;
+            .ok_or_else(|| self.internal("ranking expression has no scalar carrier"))?;
         let emitted = match &expression.kind {
             ExpressionKind::Slot(slot) => match inputs.get(*slot) {
                 Some(Input::Scalar(value)) => return Ok(*value),
@@ -461,8 +475,9 @@ impl Lowering<'_> {
                     )?
                 }
                 _ => {
-                    return Err(self
-                        .unserved_rank("integer ranking subject does not name a scalar argument"));
+                    return Err(
+                        self.internal("integer ranking subject does not name a scalar argument")
+                    );
                 }
             },
             ExpressionKind::Referent(inner) => {
@@ -607,7 +622,9 @@ impl Lowering<'_> {
             {
                 let callee = *callee;
                 if callee == self.id || self.heads.iter().any(|head| head.member == callee) {
-                    return Err(self.unserved_rank(
+                    return Err(crate::reject(
+                        self.id,
+                        expression.source,
                         "ranking expression cannot call a machine in the same call cycle",
                     ));
                 }
@@ -632,7 +649,9 @@ impl Lowering<'_> {
                     || !outcome.service_reach.is_empty()
                     || !outcome.synchronous_entries.is_empty()
                 {
-                    return Err(self.unserved_rank(
+                    return Err(crate::reject(
+                        self.id,
+                        expression.source,
                         "ranking call requires a pure, terminating, crash-free scalar machine",
                     ));
                 }
@@ -698,7 +717,7 @@ impl Lowering<'_> {
                         .shape
                         .length_operation()
                         .ok_or_else(|| {
-                            self.unserved_rank("ranking length has no collection descriptor")
+                            self.internal("ranking length has no collection descriptor")
                         })?;
                     read(argument)
                 };
