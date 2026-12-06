@@ -17,12 +17,15 @@ impl Converter<'_, '_> {
         let program = self.program;
         let typed = program.typed;
         if self.satisfactions.iter().any(|row| row.machine == id) {
-            return Err(unserved(id, "named theorem with a separate requirement"));
+            return Err(reject_signature(
+                id,
+                "named theorem with a separate requirement",
+            ));
         }
         let state = typed
             .machine_states(machine)
             .first()
-            .ok_or_else(|| unserved(id, "theorem lacks its entry"))?;
+            .ok_or_else(|| foreign_signature(id, "theorem lacks its entry"))?;
         let (levels, mut scope) = self.named_binders(id, typed.machine_type_parameters(machine))?;
         let parameters = typed.state_parameters.span_or_empty(state.parameters);
         for formal in parameters.iter() {
@@ -52,7 +55,7 @@ impl Converter<'_, '_> {
                 LawProof::Direct(case)
             }
             _ => {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "named theorem needs a finite dispatch on its erased input",
                 ));
@@ -101,10 +104,13 @@ impl Converter<'_, '_> {
     ) -> Checked<LawProof> {
         let &ty = domains
             .last()
-            .ok_or_else(|| unserved(id, "named theorem lacks its subject domain"))?;
+            .ok_or_else(|| foreign_signature(id, "named theorem lacks its subject domain"))?;
         let sum = self.applied_sum(id, ty)?;
         if self.generic[sum.shape].2.cases() != scripts.len() {
-            return Err(unserved(id, "theorem needs one arm per constructor"));
+            return Err(reject_signature(
+                id,
+                "theorem needs one arm per constructor",
+            ));
         }
         // The motive replaces the last (subject) binder. Its other free
         // variables cross the subject still present in the outer context.
@@ -132,12 +138,12 @@ impl Converter<'_, '_> {
         let typed = self.program.typed;
         let data = typed
             .unique_data_definition_by_symbol(sum.source)
-            .ok_or_else(|| unserved(id, "theorem case lacks its data declaration"))?;
+            .ok_or_else(|| foreign_signature(id, "theorem case lacks its data declaration"))?;
         let declarations = typed.data_members(data);
         for (position, script) in scripts.into_iter().enumerate() {
             let crate::source_state::data::DataMember::Variant(case) = &declarations[position]
             else {
-                return Err(unserved(id, "theorem case lacks its constructor"));
+                return Err(foreign_signature(id, "theorem case lacks its constructor"));
             };
             let name = self.name(case.symbol);
             let payload = self.named_payload_types(id, &sum, ty, position)?;
@@ -151,7 +157,7 @@ impl Converter<'_, '_> {
             let recursive = self.generic[sum.shape]
                 .2
                 .fields(position)
-                .ok_or_else(|| unserved(id, "theorem case lacks its fields"))?
+                .ok_or_else(|| foreign_signature(id, "theorem case lacks its fields"))?
                 .iter()
                 .enumerate()
                 .filter_map(|(field, kind)| {

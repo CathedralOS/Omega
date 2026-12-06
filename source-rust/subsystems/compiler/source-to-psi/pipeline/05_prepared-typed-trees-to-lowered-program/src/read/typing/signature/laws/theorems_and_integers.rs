@@ -10,7 +10,7 @@ impl<'p> Converter<'p, '_> {
             .get(theorem)
             .is_none_or(|signature| signature.result.is_some())
         {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "quotient operation that selects a theorem with a result",
             ));
@@ -39,7 +39,7 @@ impl<'p> Converter<'p, '_> {
                 .zip(binders)
                 .all(|(&formal, &binder)| self.signature.arena.structurally_equal(formal, binder))
         {
-            return Err(unserved(
+            return Err(reject_signature(
                 machine,
                 "theorem of a quotient operation over other than two representatives of each class and one value of each other argument",
             ));
@@ -69,7 +69,7 @@ impl<'p> Converter<'p, '_> {
                     .zip(premises)
                     .all(|(&known, &premise)| arena.structurally_equal(known, premise))
         }) {
-            return Err(unserved(
+            return Err(reject_signature(
                 machine,
                 "theorem of a quotient operation that already owes another statement",
             ));
@@ -166,7 +166,7 @@ impl<'p> Converter<'p, '_> {
             &mut self.signature.arena,
             &mut self.signature.declarations,
         )
-        .map_err(|_| unserved(id, "integer vocabulary the kernel cannot declare"))?;
+        .map_err(|_| foreign_signature(id, "integer vocabulary the kernel cannot declare"))?;
         let positions = theory.positions();
         self.signature.integers = Some(IntegerPositions {
             carrier: positions.vocabulary.carrier,
@@ -196,10 +196,9 @@ impl<'p> Converter<'p, '_> {
             &mut Vec<Declaration>,
         ) -> Result<T, proof_admission::BoundedDenotationError>,
     ) -> Checked<T> {
-        let mut theory = self
-            .integers
-            .take()
-            .ok_or_else(|| unserved(id, "integer term in a program without indexed data"))?;
+        let mut theory = self.integers.take().ok_or_else(|| {
+            foreign_signature(id, "integer term in a program without indexed data")
+        })?;
         let done = work(
             &mut theory,
             &mut self.signature.arena,
@@ -207,7 +206,7 @@ impl<'p> Converter<'p, '_> {
         );
         self.integers = Some(theory);
         self.sync("integer");
-        done.map_err(|_| unserved(id, "integer term the integer vocabulary cannot state"))
+        done.map_err(|_| foreign_signature(id, "integer term the integer vocabulary cannot state"))
     }
 
     pub(super) fn integer_literal(
@@ -227,7 +226,7 @@ impl<'p> Converter<'p, '_> {
         self.integers
             .as_ref()
             .map(|theory| theory.vocabulary())
-            .ok_or_else(|| unserved(id, "integer term in a program without indexed data"))
+            .ok_or_else(|| foreign_signature(id, "integer term in a program without indexed data"))
     }
 
     /// A scalar of a clause over indexed data as an integer: an index, a
@@ -248,7 +247,9 @@ impl<'p> Converter<'p, '_> {
                 .indices
                 .get(value.get() as usize - 1)
                 .copied()
-                .ok_or_else(|| unserved(id, "clause over indexed data names another value")),
+                .ok_or_else(|| {
+                    reject_signature(id, "clause over indexed data names another value")
+                }),
             ScalarTerm::IntegerField { root, path, .. }
                 if Some(*root) == crate::body::self_place() =>
             {
@@ -264,12 +265,12 @@ impl<'p> Converter<'p, '_> {
                         .find(|(known, _)| known == field)
                         .map(|(_, term)| *term)
                         .ok_or_else(|| {
-                            unserved(
+                            reject_signature(
                                 id,
                                 "clause over indexed data names a field that is no payload value",
                             )
                         }),
-                    _ => Err(unserved(
+                    _ => Err(reject_signature(
                         id,
                         "clause over indexed data names a payload value of another case",
                     )),
@@ -282,7 +283,7 @@ impl<'p> Converter<'p, '_> {
                     IntegerValue::Unsigned(value) => bignum::BigInt::from_u128(value),
                 },
             ),
-            _ => Err(unserved(
+            _ => Err(reject_signature(
                 id,
                 "clause over indexed data with a term other than an index, a payload value or a literal",
             )),
@@ -333,7 +334,7 @@ impl<'p> Converter<'p, '_> {
             }
             IntegerMathTerm::ShiftLeft { .. }
             | IntegerMathTerm::Quotient(..)
-            | IntegerMathTerm::Remainder(..) => Err(unserved(
+            | IntegerMathTerm::Remainder(..) => Err(reject_signature(
                 id,
                 "clause over indexed data with a shift, quotient, or remainder",
             )),
@@ -411,7 +412,7 @@ impl<'p> Converter<'p, '_> {
                 related(self, vocabulary.less_or_equal, left, right)
             }
             _ => {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "clause over indexed data other than Identities and orders of integers",
                 ));
