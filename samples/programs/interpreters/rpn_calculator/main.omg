@@ -70,7 +70,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine load_token(main: @mutable Main) terminates? blocks? {
+    machine load_token(main: @mutable Main) requires main.pc < 16 terminates? blocks? {
         main.tok = main.program[main.pc];
         transition main.tok >= 0 {
             true -> blocks? push_bound(main),
@@ -85,7 +85,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> blocks? finish(main)
         }
     }
-    machine push_token(main: @mutable Main) terminates? blocks? {
+    machine push_token(main: @mutable Main) requires main.sp < 16 terminates? blocks? {
         main.stack[main.sp] = main.tok;
         main.sp = main.sp + 1;
         transition {
@@ -100,19 +100,19 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> blocks? finish(main)
         }
     }
-    machine op_pop_b(main: @mutable Main) terminates? blocks? {
+    machine op_pop_b(main: @mutable Main) requires main.sp >= 2 terminates? blocks? {
         main.sp = main.sp - 1;
         transition main.sp >= 0 && main.sp < 16 { true -> blocks? op_read_b(main), _ -> blocks? finish(main) }
     }
-    machine op_read_b(main: @mutable Main) terminates? blocks? {
+    machine op_read_b(main: @mutable Main) requires main.sp < 16 terminates? blocks? {
         main.b = main.stack[main.sp];
         transition main.sp >= 1 && main.sp <= 16 { true -> blocks? op_pop_a(main), _ -> blocks? finish(main) }
     }
-    machine op_pop_a(main: @mutable Main) terminates? blocks? {
+    machine op_pop_a(main: @mutable Main) requires main.sp >= 1 terminates? blocks? {
         main.sp = main.sp - 1;
         transition main.sp >= 0 && main.sp < 16 { true -> blocks? op_read_a(main), _ -> blocks? finish(main) }
     }
-    machine op_read_a(main: @mutable Main) terminates? blocks? {
+    machine op_read_a(main: @mutable Main) requires main.sp < 16 terminates? blocks? {
         main.a = main.stack[main.sp];
         transition {
             _ -> blocks? op_dispatch(main)
@@ -157,7 +157,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     // Push the result back (sp points at the freed slot after the two pops).
-    machine op_push(main: @mutable Main) terminates? blocks? {
+    machine op_push(main: @mutable Main) requires main.sp < 16 terminates? blocks? {
         main.stack[main.sp] = main.acc;
         main.sp = main.sp + 1;
         transition {
@@ -173,7 +173,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> blocks? finish(main)
         }
     }
-    machine bump(main: @mutable Main) terminates? blocks? {
+    machine bump(main: @mutable Main) requires main.pc < 16 terminates? blocks? {
         main.pc = main.pc + 1;
         transition {
             _ -> blocks? loop(main)
