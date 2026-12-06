@@ -300,6 +300,10 @@ machine overwrite(raw: @mutable [u8; 4]) { raw[0] = 255; }
         ("", 255, False),
     ]
     subjects = [(body, prelude, permitted) for body, permitted in assignments]
+    restore = """machine restore(value: @mutable [u8; 4])
+    requires value in Text ensures value in Text { value[0] = 65; }
+"""
+    subjects.append(("restore(@mutable owner.text as -Text);", prelude + restore, True))
     for guarantee, octet, permitted in loans:
         helper = f"machine fill(value: @mutable [u8; 4] in Text) {guarantee} {{ (value as -Text)[0] = {octet}; }}\n"
         subjects.append(("fill(@mutable owner.text);", prelude + helper, permitted))
