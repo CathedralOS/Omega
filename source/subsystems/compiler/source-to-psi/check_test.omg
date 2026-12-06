@@ -1254,10 +1254,12 @@ machine test_check_m10_self_recursion_and_signed_measure(
     let no_floor: [u8; 161] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value{transition n>-2i8{true->down(n-1i8),_->n}}";
     let no_floor_ok: bool = compile_and_check_mono(@no_floor[..], ts, prog, mono, ir, cs);
 
+    let below: [u8; 173] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value in -1..=127{transition n>-2i8{true->down(n-1i8),_->n}}";
+    let below_rejected: bool = !compile_and_check_mono(@below[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_TERM_NONNEGATIVE;
     let above: [u8; 171] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value in -2..=5{transition n>-2i8{true->down(n-1i8),_->n}}";
     let above_rejected: bool = !compile_and_check_mono(@above[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_TERM_UPPER_BOUND;
 
-    ok_p && ok1n && ok2n && above_rejected && named_ok && preserving_ok && no_floor_ok
+    ok_p && ok1n && ok2n && below_rejected && above_rejected && named_ok && preserving_ok && no_floor_ok
 }
 
 // M10 Group 41: 2-state mutual tail-call SCC (Kahn's acyclicity) + Lexicographic tuple `(r, c)` (T3, T4).

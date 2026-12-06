@@ -1052,7 +1052,22 @@ requires true terminates? {
     }
 }
 
-// Lower a contract atom (int, bool, `result`, `self.field`, `place.field`, `$place`, substituted callee param, or local/param place read).
+machine lower_contract_index(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream,
+    cur: u64, base: u64, owner: u64, actuals: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    let kind: u16 = ctok_kind(ts, cur);
+    transition {
+        kind == |lex|::TOK_IDENT && owner > 0 && cur < |lex|::TOK_LAST -> {
+            let value: u64 = lookup_callee_param_arg(src, prog, ir, owner, actuals, ctok_abs_start(ts, cur, base), ctok_len(ts, cur));
+            match value > 0 && value < |fir|::MAX_VALS {
+                true -> ExprResult { val_id: value, type_id: ir.vals[value].type_id, next_tok: cur + 1 }, false -> err_expr_d(ir, 112, pos)
+            }
+        },
+        kind == |lex|::TOK_INT || (kind == |lex|::TOK_IDENT && owner == 0) ->
+            lower_leaf_slice(src, @ts.tokens[..], ts.count, cur, base, |fir|::TY_NONE, ir),
+        _ -> err_expr_d(ir, 112, pos)
+    }
+}
+
 machine emit_array_field_read(next: u64, pos: u64, place: u64, index: u64, offset: u64, stride: u64, count: u64, element: u16, expected: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
 requires stride <= 1048575, count <= 16777215 terminates? {
     let value: u64 = match offset <= 1048575 && (expected == |fir|::TY_NONE || expected == element) {
@@ -1064,6 +1079,7 @@ requires stride <= 1048575, count <= 16777215 terminates? {
     }
 }
 
+// Lower a contract atom (int, bool, `result`, `self.field`, `place.field`, `$place`, substituted callee param, or local/param place read).
 machine lower_contract_leaf(
     src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, base: u64,
     expected_ty: u16, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR
@@ -1237,7 +1253,7 @@ machine lower_contract_leaf(
                     let et: u64 = array.elem_ty as u64;
                     let elem: u16 = match et > 0 && et < |arena|::MAX_TYPES { true -> resolve_type_entry_to_fir(prog, et), false -> |fir|::TY_NONE };
                     let stride: u64 = match array.array_len > 0 { true -> array.byte_size / array.array_len, false -> 0 };
-                    let raw: ExprResult = lower_contract_arith(src, prog, ts, cur, base, |fir|::TY_NONE, owner, actuals, 0, ir);
+                    let raw: ExprResult = lower_contract_index(src, prog, ts, cur, base, owner, actuals, pos, ir);
                     let index: ExprResult = widen_index_to_u64(raw, pos, ir);
                     match array.kind == |arena|::TYK_ARRAY && elem != |fir|::TY_NONE && stride > 0 && stride <= 1048575 && array.array_len <= 16777215
                         && index.val_id > 0 && index.next_tok < |lex|::TOK_LAST && ctok_kind(ts, index.next_tok) == |lex|::TOK_RBRACKET {
@@ -1410,13 +1426,47 @@ machine lower_contract_leaf(
     }
 }
 
+machine lower_contract_cast(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, lhs: ExprResult, exp_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+requires lhs.next_tok < 4093 terminates? {
+    let t_i: u64 = lhs.next_tok + 1;
+    let t_pos: u64 = ctok_abs_start(ts, t_i, base);
+    let dst_ty: u16 = resolve_builtin_type(src, t_pos, ctok_len(ts, t_i));
+    let ok_ty: bool = dst_ty != |fir|::TY_NONE && is_int_type(dst_ty) && (exp_ty == |fir|::TY_NONE || exp_ty == dst_ty);
+    let vid: u64 = match ok_ty {
+        true -> emit_val_inst_local(|fir|::OP_CAST, dst_ty, lhs.val_id, 0, 0, t_pos, ir),
+        _ -> 0
+    };
+    transition vid > 0 {
+        true -> ExprResult { val_id: vid, type_id: dst_ty, next_tok: t_i + 1 },
+        _ -> err_expr_d(ir, 113, t_pos)
+    }
+}
+// A parenthesized scalar operand may carry a conversion into the binary operator's carrier.
+machine lower_contract_operand(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, base: u64,
+    expected: u16, owner: u64, actuals: u64, result: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    transition ctok_kind(ts, i) == |lex|::TOK_LPAREN && i < |lex|::TOK_LAST {
+        true -> {
+            let value: ExprResult = lower_contract_leaf(src, prog, ts, i + 1, base, |fir|::TY_NONE, owner, actuals, result, ir);
+            let cast: ExprResult = match value.val_id > 0 && value.next_tok < 4093 && ctok_kind(ts, value.next_tok) == |lex|::TOK_AS {
+                true -> lower_contract_cast(src, prog, ts, value, expected, base, ir), false -> value
+            };
+            match cast.val_id > 0 && (expected == |fir|::TY_NONE || expected == cast.type_id)
+                && cast.next_tok < |lex|::TOK_LAST && ctok_kind(ts, cast.next_tok) == |lex|::TOK_RPAREN {
+                true -> ExprResult { val_id: cast.val_id, type_id: cast.type_id, next_tok: cast.next_tok + 1 },
+                false -> err_expr_d(ir, 113, ctok_abs_start(ts, i, base))
+            }
+        },
+        false -> lower_contract_leaf(src, prog, ts, i, base, expected, owner, actuals, result, ir)
+    }
+}
+
 machine lower_contract_atom(
     src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, base: u64,
     expected_ty: u16, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR
 ) -> ExprResult terminates? {
     let base_res: ExprResult = base_atom(src, prog, ts, i, base, expected_ty, subst_did, subst_ca, res_vid, ir);
     transition base_res.val_id > 0 && base_res.next_tok < 4093 && ctok_kind(ts, base_res.next_tok) == |lex|::TOK_AS {
-        true -> do_as_cast(src, prog, ts, base_res, expected_ty, base, ir),
+        true -> lower_contract_cast(src, prog, ts, base_res, expected_ty, base, ir),
         _ -> base_res
     }
     machine base_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, base: u64, expected_ty: u16, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
@@ -1447,7 +1497,7 @@ machine lower_contract_atom(
             }
         };
         let a1: ExprResult = match l0.val_id > 0 && l0.next_tok < 4093 && ctok_kind(ts, l0.next_tok) == |lex|::TOK_AS {
-            true -> do_as_cast(src, prog, ts, l0, exp_ty, base, ir),
+            true -> lower_contract_cast(src, prog, ts, l0, exp_ty, base, ir),
             _ -> l0
         };
         transition a1.val_id > 0 && a1.next_tok < |lex|::TOK_LAST && ctok_kind(ts, a1.next_tok) == |lex|::TOK_RPAREN {
@@ -1474,7 +1524,7 @@ machine lower_contract_atom(
         }
         machine do_lit_lhs_bin(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, cur: u64, op_k: u16, pos: u64, base: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
         requires cur < 4092 terminates? {
-            let rhs: ExprResult = lower_contract_atom(src, prog, ts, cur + 2, base, |fir|::TY_NONE, subst_did, subst_ca, res_vid, ir);
+            let rhs: ExprResult = lower_contract_operand(src, prog, ts, cur + 2, base, |fir|::TY_NONE, subst_did, subst_ca, res_vid, ir);
             let lhs: ExprResult = match rhs.val_id > 0 {
                 true -> lower_contract_leaf(src, prog, ts, cur, base, rhs.type_id, subst_did, subst_ca, res_vid, ir),
                 _ -> ExprResult { val_id: 0, type_id: 0, next_tok: 0 }
@@ -1495,7 +1545,7 @@ machine lower_contract_atom(
         }
         machine step_b(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, lhs: ExprResult, k: u16, pos: u64, base: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
         requires lhs.next_tok < 4094 terminates? {
-            let rhs: ExprResult = lower_contract_atom(src, prog, ts, lhs.next_tok + 1, base, lhs.type_id, subst_did, subst_ca, res_vid, ir);
+            let rhs: ExprResult = lower_contract_operand(src, prog, ts, lhs.next_tok + 1, base, lhs.type_id, subst_did, subst_ca, res_vid, ir);
             let comb: ExprResult = emit_cbin(lhs, rhs, k, pos, ir);
             transition comb.val_id > 0 && comb.next_tok > lhs.next_tok {
                 true -> loop_b(src, prog, ts, comb, pos, base, subst_did, subst_ca, res_vid, ir),
@@ -1518,21 +1568,6 @@ machine lower_contract_atom(
                 true -> ExprResult { val_id: vid, type_id: lhs.type_id, next_tok: rhs.next_tok },
                 _ -> err_expr_d(ir, 113, pos)
             }
-        }
-    }
-    machine do_as_cast(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, lhs: ExprResult, exp_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
-    requires lhs.next_tok < 4093 terminates? {
-        let t_i: u64 = lhs.next_tok + 1;
-        let t_pos: u64 = ctok_abs_start(ts, t_i, base);
-        let dst_ty: u16 = resolve_builtin_type(src, t_pos, ctok_len(ts, t_i));
-        let ok_ty: bool = dst_ty != |fir|::TY_NONE && is_int_type(dst_ty) && (exp_ty == |fir|::TY_NONE || exp_ty == dst_ty);
-        let vid: u64 = match ok_ty {
-            true -> emit_val_inst_local(|fir|::OP_CAST, dst_ty, lhs.val_id, 0, 0, t_pos, ir),
-            _ -> 0
-        };
-        transition vid > 0 {
-            true -> ExprResult { val_id: vid, type_id: dst_ty, next_tok: t_i + 1 },
-            _ -> err_expr_d(ir, 113, t_pos)
         }
     }
     machine do_embed(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, inner_i: u64, pos: u64, base: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
@@ -2715,6 +2750,20 @@ machine lower_rank_arithmetic(src: @[u8], prog: @|arena|::ProgramArena, s: u64, 
 requires s <= src.length, l <= src.length - s terminates? {
     mutable cts: |lex|::SmallTokenStream;
     let lex_ok: bool = |lex|::lex_slice_small(@src[s .. s + l], @mutable cts);
+    let res: ExprResult = match lex_ok {
+        true -> lower_contract_arith(src, prog, @cts, 1, s, expected, subst_did, subst_ca, 0, ir),
+        false -> err_expr_d(ir, 120, err_pos)
+    };
+    transition res.val_id > 0 && cts.count < |lex|::TOK_CAP && res.next_tok == cts.count + 1 {
+        true -> res,
+        _ -> err_expr_d(ir, 120, err_pos)
+    }
+}
+
+machine lower_measure_body(src: @[u8], prog: @|arena|::ProgramArena, s: u64, l: u64, expected: u16, subst_did: u64, subst_ca: u64, err_pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+requires s <= src.length, l <= src.length - s terminates? {
+    mutable cts: |lex|::SmallTokenStream;
+    let lex_ok: bool = |lex|::lex_slice_small(@src[s .. s + l], @mutable cts);
     let call: bool = lex_ok && subst_did > 0 && subst_did < |arena|::MAX_DECLS
         && prog.decls[subst_did].kind == |arena|::DECL_MEASURE
         && ctok_kind(@cts, 1) == |lex|::TOK_IDENT && ctok_kind(@cts, 2) == |lex|::TOK_LPAREN;
@@ -2821,7 +2870,7 @@ machine lower_one_rank_comp(
             true -> |fir|::push_call_arg(ir, subject.val_id, pos), false -> 0
         };
         let value: ExprResult = match args > 0 && d.body_start <= src.length && d.body_len <= src.length - d.body_start {
-            true -> lower_rank_arithmetic(src, prog, d.body_start, d.body_len, result, measure, args, pos, ir),
+            true -> lower_measure_body(src, prog, d.body_start, d.body_len, result, measure, args, pos, ir),
             false -> err_expr(ir, pos)
         };
         match value.val_id > 0 && value.type_id == result { true -> value.val_id, false -> fail_zero(ir, pos) }
