@@ -1731,6 +1731,7 @@ impl Program<'_> {
                         |program, callee, body, result, places| {
                             let value = program.predicate_body(id, callee, body, result)?;
                             Self::rebind_clause_proposition(id, &value, places)
+                                .map(|value| (value, false))
                         },
                     )?
                 }

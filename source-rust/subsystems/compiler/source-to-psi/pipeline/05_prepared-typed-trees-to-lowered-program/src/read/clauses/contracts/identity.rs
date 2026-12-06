@@ -835,7 +835,7 @@ impl Program<'_> {
                         .collect();
                     arms.push((premises, rebound.values.clone(), root));
                 }
-                Ok((expected, arms))
+                Ok(((expected, arms), false))
             },
         )?;
         self.record_realized_definition(id, member)?;

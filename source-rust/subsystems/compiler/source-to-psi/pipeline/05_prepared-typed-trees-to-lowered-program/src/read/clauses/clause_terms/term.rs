@@ -1634,7 +1634,7 @@ impl Program<'_> {
                 |program, callee, body, expected, actual_places| {
                     let proposition = program.predicate_body(id, callee, body, expected)?;
                     Self::rebind_clause_proposition(id, &proposition, actual_places)
-                        .map(ClauseTerm::Proposition)
+                        .map(|value| (ClauseTerm::Proposition(value), false))
                 },
             )?;
             self.record_realized_definition(id, member)?;
@@ -1996,7 +1996,7 @@ impl Program<'_> {
                                 return Err(unavailable("clause operand lost its Identity table"));
                             };
                             values.extend(rebound.values.iter().cloned());
-                            Ok(position)
+                            Ok((position, false))
                         },
                     )?;
                     return Ok(ClauseTerm::Operand(position));
@@ -3082,16 +3082,13 @@ impl Program<'_> {
                             .reading_dispatch = false;
                         program.enclosing_requires.pop();
                     }
-                    let value = read?;
-                    if matches!(value, ClauseTerm::Constructed(..))
-                        || expected.qualification() != Qualification::NONE
-                    {
-                        program.machine(callee.owner)?;
-                    }
-                    value
+                    read?
                 }
                 _ => unreachable!("every other use was read above"),
             };
+            let admit_result = matches!(usage, ClauseUse::Value(_))
+                && (matches!(value, ClauseTerm::Constructed(..))
+                    || expected.qualification() != Qualification::NONE);
             let mut value = value;
             let mut stack = vec![&mut value];
             while let Some(current) = stack.pop() {
@@ -3107,7 +3104,7 @@ impl Program<'_> {
                     _ => {}
                 }
             }
-            Ok(value)
+            Ok((value, admit_result))
         })
     }
 
@@ -3153,7 +3150,8 @@ impl Program<'_> {
     }
 
     /// Check the callee's premises and read a result in its formal scope.
-    /// Both argument formation and borrowed observations belong to the caller.
+    /// The result reader also reports whether constructing or qualifying the value
+    /// requires checking the callee's full body at this application.
     pub(in crate::read) fn within_clause_call<R>(
         &mut self,
         id: MachineId,
@@ -3169,7 +3167,7 @@ impl Program<'_> {
                 semantic_vocabulary::PlaceId,
                 Vec<CanonicalStructuralPathSegment>,
             )],
-        ) -> Checked<R>,
+        ) -> Checked<(R, bool)>,
     ) -> Checked<R> {
         let actual_places = unfolded.actual_places;
         let remap_prop =
@@ -3207,7 +3205,7 @@ impl Program<'_> {
         let unfolded_machine = unfolded.machine;
         let saved_scope = self.scope.clone();
         self.scope.extend(unfolded.type_scope.iter().copied());
-        let next_source_scope = self.extended_source_scope(unfolded.type_sources);
+        let next_source_scope = self.extended_source_scope(unfolded.type_sources.clone());
         let saved_source_scope = std::mem::replace(&mut self.source_scope, next_source_scope);
         let unfolded_read = self.within_unfolding(
             id,
@@ -3307,9 +3305,23 @@ impl Program<'_> {
         );
         self.source_scope = saved_source_scope;
         self.scope = saved_scope;
-        let (term, used) = unfolded_read?;
-        if admit_closed_callee_for_ensures || unfolded.body.is_none() {
-            self.machine(unfolded_machine)?;
+        let ((term, admit_result), used) = unfolded_read?;
+        if admit_result || admit_closed_callee_for_ensures || unfolded.body.is_none() {
+            if unfolded.type_scope.is_empty() {
+                self.machine(unfolded_machine)?;
+            } else {
+                // The body owes the result qualification at the same types as the clause call.
+                let types = unfolded
+                    .type_scope
+                    .into_iter()
+                    .map(|(_, value)| value)
+                    .collect();
+                self.application(
+                    id,
+                    unfolded_machine,
+                    crate::read::machine::ApplicationTypes::Machine(types, unfolded.type_sources),
+                )?;
+            }
         }
         // A scalar term still contains each used argument. Reading a
         // predicate may discard a branch, so all its arguments must form.
