@@ -171,6 +171,6 @@ fn a_public_signature_naming_a_private_type_is_refused() {
         &text,
         line,
         column,
-        "names the private data declaration `Shown`",
+        "exposes private declaration `Shown` in its interface",
     );
 }

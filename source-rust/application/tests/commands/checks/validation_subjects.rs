@@ -249,37 +249,45 @@ fn an_unused_subject_helper_that_reaches_the_invalid_dependency_body_fails() {
     assert_refused_in(&project.write("subject_helper_reaches_invalid"), "bump");
 }
 
-/// The package's own caller may use what its private helper's body returns
-/// (state_contracts.md, "Local call summaries"): `read` masks its result to
-/// 32 bits, so `read(value) + 4u64` cannot overflow. Importing the package
-/// does not change its verification unit, so the application that reaches
-/// `codes` accepts the same body that `omega --check` on the package root
-/// accepts. Its twin makes `read` public: a public machine publishes only its
-/// written contract, so both checks refuse the addition.
+/// Every checked call — public or private, inside one package or across
+/// packages — relies strictly on the callee's written contract
+/// (`state_contracts.md`, "Explicit call contracts"): when `read` declares
+/// `ensures result <= 4294967295u64`, both the package root and its consumer
+/// accept `read(value) + 4u64`; without that `ensures`, both private and public
+/// `read` are refused at `codes` under both the package root and the consumer.
 #[test]
 fn a_dependency_private_helper_summary_is_the_same_for_its_root_and_a_consumer() {
-    let helper = |visibility: &str| {
+    let helper = |visibility: &str, ensures: &str| {
         format!(
-            "{VENDOR_MAIN}{visibility}machine read(value: u32) -> u64 reaches none {{ ((value as u64) & 4294967295u64) }}\n\
+            "{VENDOR_MAIN}{visibility}machine read(value: u32) -> u64 reaches none{ensures} {{ ((value as u64) & 4294967295u64) }}\n\
              public machine codes(value: u32) -> u64 reaches none {{ let count: u64 = read(value) + 4u64; count }}\n"
         )
     };
     let app_main = format!("{APP_MAIN}public machine coded() -> u64 {{ |vendor|::codes(7u32) }}\n");
-    let private = Project {
+    let private_explicit = Project {
         app_main: app_main.clone(),
-        vendor_main: helper(""),
+        vendor_main: helper("", " ensures result <= 4294967295u64"),
         ..Project::valid()
     };
-    let root = private.write("dependency_private_helper_summary");
+    let root = private_explicit.write("dependency_private_helper_contract");
     assert_accepted(&root.join("../vendor"));
     assert_accepted(&root);
 
-    let public = Project {
-        app_main,
-        vendor_main: helper("public "),
+    let private_unwritten = Project {
+        app_main: app_main.clone(),
+        vendor_main: helper("", ""),
         ..Project::valid()
     };
-    let root = public.write("dependency_public_helper_contract");
+    let root = private_unwritten.write("dependency_private_helper_summary");
+    assert_refused_in(&root.join("../vendor"), "codes");
+    assert_refused_in(&root, "codes");
+
+    let public_unwritten = Project {
+        app_main,
+        vendor_main: helper("public ", ""),
+        ..Project::valid()
+    };
+    let root = public_unwritten.write("dependency_public_helper_contract");
     assert_refused_in(&root.join("../vendor"), "codes");
     assert_refused_in(&root, "codes");
 }
