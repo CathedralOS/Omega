@@ -523,6 +523,102 @@ th.num, td.num {
   color: var(--ink-soft);
 }
 
+/* Orthogonal 10x10 Spec Grids */
+.ortho-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--sans);
+  font-size: 0.74rem;
+}
+
+.ortho-table thead th {
+  padding: 0.55rem 0.4rem;
+  text-align: center;
+  font-size: 0.72rem;
+}
+
+.ortho-table thead th:first-child {
+  text-align: left;
+  padding-left: 0.75rem;
+  min-width: 8.5rem;
+}
+
+.ortho-table tbody td {
+  padding: 0.28rem 0.25rem;
+  text-align: center;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.ortho-table tbody td:first-child {
+  text-align: left;
+  padding: 0.45rem 0.75rem;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--paper-deep);
+  border-right: 1px solid var(--rule);
+}
+
+.ortho-axis-id {
+  display: inline-block;
+  width: 2.1rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--clay);
+}
+
+.ortho-cell-btn {
+  width: 100%;
+  min-width: 4.9rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  padding: 0.28rem 0.38rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-family: var(--sans);
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 120ms ease, transform 100ms ease;
+}
+
+.ortho-cell-btn:hover { border-color: var(--ink-soft); }
+.ortho-cell-btn[aria-selected="true"] {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.ortho-cell-btn.pass { color: var(--sage); background: var(--sage-wash); }
+.ortho-cell-btn.partial { color: var(--amber); background: var(--amber-wash); }
+.ortho-cell-btn.open { color: var(--clay); background: var(--clay-wash); }
+.ortho-cell-btn.not-run { color: var(--ink-soft); background: var(--neutral-wash); }
+
+.ortho-mirror {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 4px,
+    rgba(46, 42, 36, 0.035) 4px,
+    rgba(46, 42, 36, 0.035) 8px
+  );
+}
+
+.detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.detail-text {
+  flex: 1 1 28rem;
+  color: var(--ink);
+}
+
 @media (max-width: 640px) {
   .repro-box { align-items: flex-start; }
 }

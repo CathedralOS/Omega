@@ -1,30 +1,60 @@
 (() => {
   const PROFILES = [
-    { id: "omega-in-rust", name: "Omega in Rust", color: "#3f6b47", priority: "Baseline" },
-    { id: "omega-in-omega-rust", name: "Omega in [Omega in Rust]", color: "#2c5b8f", priority: "Compile" },
-    { id: "omega-in-omega-epsilon", name: "Omega in [Omega in Epsilon]", color: "#7c4a8a", priority: "Compile" },
-    { id: "omega-in-omega-omega-rust", name: "Omega in [Omega in [Omega in Rust]]", color: "#b0403a", priority: "Secondary" },
-    { id: "omega-in-omega-omega-epsilon", name: "Omega in [Omega in [Omega in Epsilon]]", color: "#9e6710", priority: "Target", target: true },
+    { id: "omega-in-rust", name: "Ω in Rust", color: "#4a6b43", priority: "Baseline" },
+    { id: "omega-in-omega-rust", name: "Ω in [Ω in Rust]", color: "#587082", priority: "Compile" },
+    { id: "omega-in-omega-epsilon", name: "Ω in [Ω in Epsilon]", color: "#7d647c", priority: "Compile" },
+    { id: "omega-in-omega-omega-rust", name: "Ω in [Ω in [Ω in Rust]]", color: "#a65d53", priority: "Secondary" },
+    { id: "omega-in-omega-omega-epsilon", name: "Ω in [Ω in [Ω in Epsilon]]", color: "#8f6b29", priority: "Target", target: true },
   ];
 
-  const PHASES = [
-    { key: "build", label: "Build", color: "#8c8273" },
-    { key: "lex_parse", label: "Lex/Parse", color: "#2d8a8a" },
-    { key: "resolve", label: "Resolve", color: "#2c5b8f" },
-    { key: "type", label: "Type", color: "#5856a8" },
-    { key: "prepare", label: "Prepare", color: "#8c4d96" },
-    { key: "lower", label: "Lower", color: "#c96a2b" },
-    { key: "check", label: "Check", color: "#b0403a" },
-    { key: "native", label: "Native", color: "#3f6b47" },
-    { key: "other", label: "Other", color: "#bfb5a2" },
+  // Every Psi stage (00..07) in calm mineral/earthy tones matching wiki/status.
+  const PSI_STAGES = [
+    { key: "psi00_lex", label: "00 lex", color: "#9e9584" },
+    { key: "psi01_parse", label: "01 parse", color: "#7f939e" },
+    { key: "psi02_resolve", label: "02 resolve", color: "#587082" },
+    { key: "psi03_type", label: "03 type", color: "#7d647c" },
+    { key: "psi04_prepare", label: "04 prepare", color: "#b59156" },
+    { key: "psi05_lower", label: "05 lower", color: "#c2845b" },
+    { key: "psi06_check", label: "06 check", color: "#b04d46" },
+    { key: "psi07_publish", label: "07 publish", color: "#4a6b43" },
   ];
 
-  const HIST_WORKLOADS = [
-    { key: "filesystem_ms", label: "filesystem", color: "#b0403a" },
-    { key: "numerical_ms", label: "numerical", color: "#c96a2b" },
-    { key: "generics_heavy_ms", label: "generics_heavy", color: "#8c4d96" },
-    { key: "compiler_snapshot_ms", label: "compiler_snapshot", color: "#2c5b8f" },
-    { key: "floor_ms", label: "floor", color: "#3f6b47" },
+  // Every emitted Native lowering/emission stage (00..15).
+  const NATIVE_STAGES = [
+    { key: "nat00_admit", label: "00 admit", color: "#9e9584" },
+    { key: "nat01_bind", label: "01 bind", color: "#587082" },
+    { key: "nat02_lower", label: "02 lower", color: "#62825b" },
+    { key: "nat04_legalize", label: "04 legalize", color: "#8a9a5b" },
+    { key: "nat05_select", label: "05 select", color: "#b59156" },
+    { key: "nat06_optimize", label: "06 optimize", color: "#c7a65e" },
+    { key: "nat07_allocate", label: "07 allocate", color: "#c2845b" },
+    { key: "nat08_regalloc", label: "08 regalloc", color: "#b86b52" },
+    { key: "nat09_prepare", label: "09 prepare", color: "#b04d46" },
+    { key: "nat11_encode", label: "11 encode", color: "#8f5a6d" },
+    { key: "nat12_layout", label: "12 layout", color: "#7d647c" },
+    { key: "nat13_place", label: "13 place", color: "#676f8a" },
+    { key: "nat14_objects", label: "14 objects", color: "#4f7b7a" },
+    { key: "nat15_link", label: "15 link", color: "#4a6b43" },
+  ];
+
+  const COMPILE_HIST_OPTS = [
+    { key: "build_wall_s", label: "Compiler itself (build)", unit: "s", color: "#587082", scale: 1 },
+    { key: "all_workloads", label: "All workloads (log)", unit: "s", color: "#4a6b43", scale: 0.001 },
+    { key: "filesystem_ms", label: "filesystem", unit: "s", color: "#b5695f", scale: 0.001 },
+    { key: "codegen_heavy_ms", label: "codegen_heavy", unit: "s", color: "#8f5a6d", scale: 0.001 },
+    { key: "numerical_ms", label: "numerical", unit: "s", color: "#c28c68", scale: 0.001 },
+    { key: "proof_heavy_ms", label: "proof_heavy", unit: "s", color: "#7d647c", scale: 0.001 },
+    { key: "generics_heavy_ms", label: "generics_heavy", unit: "s", color: "#b59156", scale: 0.001 },
+    { key: "compiler_snapshot_ms", label: "compiler_snapshot", unit: "s", color: "#6e8291", scale: 0.001 },
+    { key: "floor_ms", label: "floor", unit: "s", color: "#62825b", scale: 0.001 },
+  ];
+
+  const RUNTIME_HIST_OPTS = [
+    { key: "lexer_mibs", label: "omega_lexer (MiB/s)", unit: " MiB/s", color: "#4a6b43" },
+    { key: "call_heavy_ms", label: "call_heavy (M/s)", unit: " M/s", color: "#8f6b29" },
+    { key: "simd_ms", label: "simd (M/s)", unit: " M/s", color: "#587082" },
+    { key: "aggregate_memory_ms", label: "aggregate_memory (M/s)", unit: " M/s", color: "#7d647c" },
+    { key: "numerical_rt_ms", label: "numerical (M/s)", unit: " M/s", color: "#a65d53" },
   ];
 
   const state = {
@@ -33,19 +63,29 @@
     selectedTarget: null,
     selectedMachine: null,
     selectedProfile: "omega-in-rust",
-    phaseMode: "log",
-    compileHistWorkload: "all",
-    otherHistMetric: "lexer",
-    compareSelected: new Set(["omega-in-rust", "rust-psi00-ref"]),
-    compareView: "all",
+    compareOverlays: new Set(),
+    psiMode: "log",
+    nativeMode: "log",
+    appScale: "log",
+    enabledPsi: new Set(PSI_STAGES.map((s) => s.key)),
+    enabledNative: new Set(NATIVE_STAGES.map((s) => s.key)),
+    compileHistKey: "build_wall_s",
+    runtimeHistKey: "lexer_mibs",
   };
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const fmtMs = (ms) => (ms == null ? "—" : ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms.toFixed(0)} ms`);
+  const fmtMs = (ms) => {
+    if (ms == null) return "—";
+    if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
+    if (ms >= 100) return `${ms.toFixed(0)} ms`;
+    return `${ms.toFixed(1)} ms`;
+  };
   const fmtSec = (s) => (s == null ? "—" : s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${s.toFixed(1)} s`);
   const fmtRss = (mib) => (mib == null ? "—" : mib >= 1024 ? `${(mib / 1024).toFixed(2)} GiB` : `${mib.toFixed(0)} MiB`);
+  const fmtKib = (kib) => (kib == null ? "—" : kib >= 1024 ? `${(kib / 1024).toFixed(2)} MiB` : `${kib.toFixed(1)} KiB`);
   const mKey = (t, m) => `${t}/${m}`;
+  const profSpec = (id) => PROFILES.find((p) => p.id === id) || { id, name: id, color: "#4a6b43" };
 
   function currentHost() {
     return state.selectedMachine ? state.machines[mKey(state.selectedTarget, state.selectedMachine)] : null;
@@ -53,6 +93,18 @@
 
   function currentTargetObj() {
     return state.targets.find((t) => t.id === state.selectedTarget);
+  }
+
+  function activeProfileList(host) {
+    const list = [];
+    const primary = host.profiles.find((p) => p.id === state.selectedProfile) || host.profiles[0];
+    if (primary) list.push(primary);
+    for (const p of host.profiles) {
+      if (p.id !== primary?.id && state.compareOverlays.has(p.id)) {
+        list.push(p);
+      }
+    }
+    return list;
   }
 
   async function init() {
@@ -75,7 +127,6 @@
     }
     await Promise.all(jobs);
 
-    // Ignore GitHub theme hashes if someone arrives from an older link.
     const rawHash = window.location.hash.replace(/^#/, "");
     const [hashTarget, hashMachine] = rawHash.startsWith("gh-") ? ["", ""] : rawHash.split("/");
     const firstLive = state.targets.find((t) => (t.machines || []).some((m) => state.machines[mKey(t.id, m.id)]));
@@ -84,10 +135,20 @@
       : firstLive?.id || state.targets[0]?.id;
     pickDefaultMachine(hashMachine);
 
+    initHistorySelects();
     wireControls();
     renderHostTabs();
     renderMachineSelect();
     renderDashboard();
+  }
+
+  function initHistorySelects() {
+    $("compileHistSelect").innerHTML = COMPILE_HIST_OPTS.map(
+      (o) => `<option value="${esc(o.key)}" ${o.key === state.compileHistKey ? "selected" : ""}>${esc(o.label)}</option>`
+    ).join("");
+    $("runtimeHistSelect").innerHTML = RUNTIME_HIST_OPTS.map(
+      (o) => `<option value="${esc(o.key)}" ${o.key === state.runtimeHistKey ? "selected" : ""}>${esc(o.label)}</option>`
+    ).join("");
   }
 
   function pickDefaultMachine(preferredId) {
@@ -106,39 +167,69 @@
       updateHash();
       renderDashboard();
     });
-    $("modeLog").addEventListener("click", () => setPhaseMode("log"));
-    $("modePct").addEventListener("click", () => setPhaseMode("pct"));
 
-    $("otherHistFilter").querySelectorAll(".mode-btn").forEach((b) => {
-      b.addEventListener("click", () => {
-        state.otherHistMetric = b.dataset.metric;
-        $("otherHistFilter").querySelectorAll(".mode-btn").forEach((x) => x.classList.toggle("active", x === b));
-        renderHistory(currentHost());
+    document.querySelectorAll(".mode-btn[data-panel]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const panel = btn.dataset.panel;
+        const mode = btn.dataset.mode;
+        if (panel === "psi") state.psiMode = mode;
+        else state.nativeMode = mode;
+        document.querySelectorAll(`.mode-btn[data-panel="${panel}"]`).forEach((b) => {
+          b.classList.toggle("active", b.dataset.mode === mode);
+        });
+        const host = currentHost();
+        if (host) renderPipelines(activeProfileList(host));
       });
     });
 
-    $("openCompareBtn").addEventListener("click", () => openCompare("all"));
-    document.querySelectorAll(".popout-btn").forEach((b) => {
-      b.addEventListener("click", () => openCompare(b.dataset.compareTab || "all"));
-    });
-    $("closeCompareBtn").addEventListener("click", () => $("compareModal").close());
-    $("compareModal").addEventListener("click", (e) => {
-      if (e.target === $("compareModal")) $("compareModal").close();
-    });
-    $("compareViewTabs").querySelectorAll(".mode-btn").forEach((b) => {
-      b.addEventListener("click", () => {
-        state.compareView = b.dataset.view;
-        syncCompareTabs();
-        renderCompareModal();
+    document.querySelectorAll(".mode-btn[data-app-scale]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.appScale = btn.dataset.appScale;
+        document.querySelectorAll(".mode-btn[data-app-scale]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.appScale === state.appScale);
+        });
+        const host = currentHost();
+        if (host) {
+          const active = host.profiles.find((p) => p.id === state.selectedProfile) || host.profiles[0];
+          renderApps(active);
+        }
       });
     });
-  }
 
-  function setPhaseMode(mode) {
-    state.phaseMode = mode;
-    $("modeLog").classList.toggle("active", mode === "log");
-    $("modePct").classList.toggle("active", mode === "pct");
-    renderDashboard();
+    $("psiAll").addEventListener("click", () => {
+      state.enabledPsi = new Set(PSI_STAGES.map((s) => s.key));
+      const host = currentHost();
+      if (host) renderPipelines(activeProfileList(host));
+    });
+    $("psiNone").addEventListener("click", () => {
+      state.enabledPsi = new Set();
+      const host = currentHost();
+      if (host) renderPipelines(activeProfileList(host));
+    });
+    $("nativeAll").addEventListener("click", () => {
+      state.enabledNative = new Set(NATIVE_STAGES.map((s) => s.key));
+      const host = currentHost();
+      if (host) renderPipelines(activeProfileList(host));
+    });
+    $("nativeNone").addEventListener("click", () => {
+      state.enabledNative = new Set();
+      const host = currentHost();
+      if (host) renderPipelines(activeProfileList(host));
+    });
+
+    $("compileHistSelect").addEventListener("change", (e) => {
+      state.compileHistKey = e.target.value;
+      renderHistory(currentHost());
+    });
+    $("runtimeHistSelect").addEventListener("change", (e) => {
+      state.runtimeHistKey = e.target.value;
+      renderHistory(currentHost());
+    });
+
+    document.addEventListener("click", (e) => {
+      const menu = $("compareMenu");
+      if (menu.open && !menu.contains(e.target)) menu.open = false;
+    });
   }
 
   function renderHostTabs() {
@@ -176,10 +267,52 @@
       .join("");
   }
 
+  function renderCompareDropdown(host) {
+    const box = $("compareChecks");
+    const summary = $("compareSummary");
+    if (!host) {
+      box.innerHTML = `<span class="panel-sub">No profiles available</span>`;
+      summary.textContent = "Compare";
+      return;
+    }
+
+    const items = PROFILES.filter((p) => p.id !== state.selectedProfile).map((p) => ({
+      id: p.id,
+      label: p.name,
+      color: p.color,
+      live: host.profiles.some((hp) => hp.id === p.id),
+    }));
+
+    const activeCount = items.filter((i) => i.live && state.compareOverlays.has(i.id)).length;
+    summary.textContent = activeCount > 0 ? `Compare (${activeCount})` : "Compare";
+
+    box.innerHTML = items
+      .map((item) => {
+        const checked = item.live && state.compareOverlays.has(item.id);
+        return `
+          <label class="cmp-opt ${item.live ? "" : "disabled"}">
+            <input type="checkbox" data-cid="${esc(item.id)}" ${checked ? "checked" : ""} ${item.live ? "" : "disabled"} />
+            <span class="swatch" style="background:${item.color}"></span>
+            <span>${esc(item.label)}</span>
+          </label>`;
+      })
+      .join("");
+
+    box.querySelectorAll("input[type=checkbox]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (cb.checked) state.compareOverlays.add(cb.dataset.cid);
+        else state.compareOverlays.delete(cb.dataset.cid);
+        renderDashboard();
+      });
+    });
+  }
+
   function renderDashboard() {
     const host = currentHost();
     const body = $("dashBody");
     const empty = $("emptyState");
+
+    renderCompareDropdown(host);
 
     if (!host) {
       $("metaPill").textContent = `${state.selectedTarget} · pending`;
@@ -197,33 +330,37 @@
       state.selectedProfile = host.profiles[0]?.id;
     }
     const active = host.profiles.find((p) => p.id === state.selectedProfile) || host.profiles[0];
+    const overlayProfiles = activeProfileList(host);
 
-    renderProfiles(host, active);
+    renderProfiles(host, active, overlayProfiles);
     renderStats(active);
-    renderPipelinePhases(active);
-    renderRuntime(active);
-    renderCompileHistFilter();
+    renderPipelines(overlayProfiles);
+    renderRuntime(overlayProfiles);
+    renderApps(active);
     renderHistory(host);
     renderRawTables(host, active);
   }
 
-  function renderProfiles(host, active) {
+  function renderProfiles(host, active, overlayProfiles) {
     const grid = $("profileGrid");
+    const legendParts = overlayProfiles.map((p) => profSpec(p.id).name);
+    $("overlayLegend").textContent = legendParts.length > 1 ? `Overlaying: ${legendParts.join(" vs ")}` : "";
+
     grid.innerHTML = PROFILES.map((spec) => {
       const found = host.profiles.find((p) => p.id === spec.id);
       const isAct = found && active && found.id === active.id;
+      const isCmp = found && !isAct && state.compareOverlays.has(spec.id);
       if (found) {
-        const lex = found.runtime?.lexer;
         return `
           <button class="profile-card ${isAct ? "active" : ""}" data-prof="${esc(spec.id)}" type="button">
             <div class="profile-top">
               <span class="profile-name">${esc(spec.name)}</span>
-              <span class="badge live">LIVE</span>
+              <span class="badge live">${isCmp ? "OVERLAY" : "LIVE"}</span>
             </div>
             <div class="profile-metrics">
               <span>Build <b>${fmtSec(found.build_wall_s)}</b></span>
               <span>Compile <b>${found.compile ? `${found.compile.passed}/${found.compile.total}` : "—"}</b></span>
-              <span>Lexer <b>${lex ? `${lex.omega_mibs} MiB/s` : "—"}</b></span>
+              <span>Runtime <b>${found.runtime ? `${found.runtime.passed}/${found.runtime.total}` : "—"}</b></span>
             </div>
           </button>`;
       }
@@ -240,6 +377,7 @@
     grid.querySelectorAll("button.profile-card").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.selectedProfile = btn.dataset.prof;
+        state.compareOverlays.delete(state.selectedProfile);
         renderDashboard();
       });
     });
@@ -249,174 +387,354 @@
     const passing = (prof.compile?.workloads || []).filter((w) => w.status === "PASS" && w.wall_ms != null);
     const minW = passing.length ? Math.min(...passing.map((w) => w.wall_ms)) : null;
     const maxW = passing.length ? Math.max(...passing.map((w) => w.wall_ms)) : null;
-    const lex = prof.runtime?.lexer;
+    const rssVals = passing.map((w) => w.rss_mib).filter((v) => v != null);
+    const minRss = rssVals.length ? Math.min(...rssVals) : null;
+    const maxRss = rssVals.length ? Math.max(...rssVals) : null;
     const liveTargets = state.targets.filter((t) => (t.machines || []).some((m) => state.machines[mKey(t.id, m.id)])).length;
 
     $("statGrid").innerHTML = `
       <div class="stat-card">
-        <div class="stat-label">Compiler Build Wall</div>
-        <div class="stat-val cobalt">${fmtSec(prof.build_wall_s)}</div>
-        <div class="stat-sub">${esc(prof.name)} (release)</div>
+        <div class="stat-label">Compiler Build</div>
+        <div class="stat-val">${fmtSec(prof.build_wall_s)}</div>
+        <div class="stat-sub">${esc(profSpec(prof.id).name)} (release)</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Compile Suite</div>
         <div class="stat-val">${prof.compile ? `${prof.compile.passed} / ${prof.compile.total}` : "—"}</div>
-        <div class="stat-sub">range ${fmtMs(minW)} – ${fmtMs(maxW)}</div>
+        <div class="stat-sub">${fmtMs(minW)} – ${fmtMs(maxW)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Peak Compile RSS</div>
+        <div class="stat-val">${fmtRss(maxRss)}</div>
+        <div class="stat-sub">${fmtRss(minRss)} – ${fmtRss(maxRss)}</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Runtime Suite</div>
         <div class="stat-val sage">${prof.runtime ? `${prof.runtime.passed} / ${prof.runtime.total}` : "—"}</div>
         <div class="stat-sub">native/Psi AGREE · ${liveTargets}/${state.targets.length} targets</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">omega_lexer Throughput</div>
-        <div class="stat-val amber">${lex ? `${lex.omega_mibs.toFixed(1)} MiB/s` : "—"}</div>
-        <div class="stat-sub">${lex ? `${lex.omega_mtok_s} M tok/s · ${lex.omega_rss_mib} MiB RSS` : "—"}</div>
       </div>`;
   }
 
-  function renderPipelinePhases(prof) {
-    $("activeProfileLabel").textContent = prof.name;
-    $("phaseLegend").innerHTML = PHASES.map(
-      (ph) => `<span class="legend-chip"><span class="swatch" style="background:${ph.color}"></span>${esc(ph.label)}</span>`
-    ).join("");
+  function renderStagePanel(profs, cfg) {
+    const primary = profs[0];
+    $(cfg.labelId).textContent = profs.map((p) => profSpec(p.id).name).join(" vs ");
 
-    const workloads = prof.compile?.workloads || [];
-    const passing = workloads.filter((w) => w.status === "PASS" && w.wall_ms != null);
-    const failing = workloads.filter((w) => w.status !== "PASS");
-    const maxLog = Math.max(1, ...passing.map((w) => Math.log(w.wall_ms / 1000 + 1)));
-
-    $("phaseRows").innerHTML = passing
-      .map((w) => {
-        const phases = w.phases || {};
-        const knownSum = PHASES.filter((p) => p.key !== "other").reduce((a, p) => a + (phases[p.key] || 0), 0);
-        const otherMs = Math.max(0, w.wall_ms - knownSum);
-        const denom = Math.max(w.wall_ms, knownSum, 1);
-        const barWidthPct = state.phaseMode === "pct" ? 100 : Math.max(8, (Math.log(w.wall_ms / 1000 + 1) / maxLog) * 100);
-
-        const segs = PHASES.map((ph) => {
-          const val = ph.key === "other" ? otherMs : phases[ph.key] || 0;
-          if (val <= 0) return "";
-          const share = (val / denom) * 100;
-          return `<div class="seg" style="width:${share.toFixed(2)}%;background:${ph.color}" title="${esc(ph.label)}: ${fmtMs(val)} (${share.toFixed(1)}%)"></div>`;
-        }).join("");
-
+    const filterEl = $(cfg.filterId);
+    filterEl.innerHTML = cfg.stages
+      .map((st) => {
+        const on = cfg.enabledSet.has(st.key);
         return `
-          <div class="phase-row">
-            <div class="row-name">${esc(w.name)}</div>
-            <div class="stacked-track"><div class="stacked-bar" style="width:${barWidthPct.toFixed(1)}%">${segs}</div></div>
-            <div class="row-val">${fmtMs(w.wall_ms)}<small>${fmtRss(w.rss_mib)}</small></div>
-          </div>`;
+          <label class="stage-chip ${on ? "" : "off"}">
+            <input type="checkbox" data-stage="${esc(st.key)}" ${on ? "checked" : ""} />
+            <span class="swatch" style="background:${st.color}"></span>
+            <span>${esc(st.label)}</span>
+          </label>`;
       })
       .join("");
 
-    const alerts = [];
-    for (const f of failing) {
-      alerts.push(`<span class="alert-pill fail" title="${esc(f.error || "")}">${esc(f.name)} FAIL</span>`);
-    }
-    for (const fl of prof.compile?.scaling_flags || []) {
-      alerts.push(`<span class="alert-pill warn">${esc(fl)}</span>`);
-    }
-    $("alertStrip").innerHTML = alerts.join("");
-    $("alertStrip").hidden = alerts.length === 0;
+    filterEl.querySelectorAll("input[type=checkbox]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (cb.checked) cfg.enabledSet.add(cb.dataset.stage);
+        else cfg.enabledSet.delete(cb.dataset.stage);
+        const host = currentHost();
+        if (host) renderPipelines(activeProfileList(host));
+      });
+    });
+
+    const activeStages = cfg.stages.filter((st) => cfg.enabledSet.has(st.key));
+    const passingNames = (primary.compile?.workloads || [])
+      .filter((w) => w.status === "PASS" && w.wall_ms != null)
+      .map((w) => w.name);
+
+    const sumSelected = (stageMap) => {
+      if (!stageMap) return null;
+      return activeStages.reduce((acc, st) => acc + (stageMap[st.key] || 0), 0);
+    };
+
+    const allTotals = profs.flatMap((p) =>
+      passingNames
+        .map((n) => sumSelected(p.compile?.workloads?.find((w) => w.name === n)?.[cfg.field]))
+        .filter((v) => v != null)
+    );
+    const maxTotal = Math.max(...allTotals, 0);
+    const logUnit = Math.max(maxTotal / 50, 0.05);
+    const maxLog = maxTotal > 0 ? Math.log(maxTotal / logUnit + 1) : 1;
+    const compact = profs.length > 1;
+
+    $(cfg.rowsId).innerHTML = passingNames
+      .map((wname) => {
+        const w0 = primary.compile?.workloads?.find((x) => x.name === wname);
+        const map0 = w0?.[cfg.field];
+
+        if (!map0) {
+          return `
+            <div class="phase-row">
+              <div class="row-name">${esc(wname)}</div>
+              <div class="stacked-track"><span class="track-na">check-only</span></div>
+              <div class="row-val">—</div>
+            </div>`;
+        }
+
+        const bars = profs
+          .map((p) => {
+            const w = p.compile?.workloads?.find((x) => x.name === wname);
+            const stMap = w?.[cfg.field];
+            if (!stMap) return `<div class="stacked-track ${compact ? "compact" : ""}"><span class="track-na">check-only</span></div>`;
+
+            const total = sumSelected(stMap);
+            if (!total || total <= 0) {
+              return `<div class="stacked-track ${compact ? "compact" : ""}"></div>`;
+            }
+
+            let barWidthPct = 100;
+            if (cfg.mode === "linear") {
+              barWidthPct = maxTotal > 0 ? Math.max(2, (total / maxTotal) * 100) : 0;
+            } else if (cfg.mode === "log") {
+              barWidthPct = Math.max(4, (Math.log(total / logUnit + 1) / maxLog) * 100);
+            }
+
+            const segs = activeStages
+              .map((st) => {
+                const val = stMap[st.key] || 0;
+                if (val <= 0) return "";
+                const share = (val / total) * 100;
+                return `<div class="seg" style="width:${share.toFixed(2)}%;background:${st.color}" title="${esc(profSpec(p.id).name)} · ${esc(cfg.prefix)} ${esc(st.label)}: ${fmtMs(val)} (${share.toFixed(1)}%)"></div>`;
+              })
+              .join("");
+
+            return `<div class="stacked-track ${compact ? "compact" : ""}"><div class="stacked-bar" style="width:${barWidthPct.toFixed(1)}%">${segs}</div></div>`;
+          })
+          .join("");
+
+        const primarySum = sumSelected(map0);
+        return `
+          <div class="phase-row">
+            <div class="row-name">${esc(wname)}</div>
+            <div class="overlay-stack">${bars}</div>
+            <div class="row-val">${fmtMs(primarySum)}</div>
+          </div>`;
+      })
+      .join("");
   }
 
-  function renderRuntime(prof) {
-    const rt = prof.runtime;
+  function renderPipelines(profs) {
+    renderStagePanel(profs, {
+      prefix: "Psi",
+      field: "psi_stages",
+      stages: PSI_STAGES,
+      enabledSet: state.enabledPsi,
+      mode: state.psiMode,
+      labelId: "psiProfileLabel",
+      filterId: "psiStageFilter",
+      rowsId: "psiPhaseRows",
+    });
+
+    renderStagePanel(profs, {
+      prefix: "Native",
+      field: "native_stages",
+      stages: NATIVE_STAGES,
+      enabledSet: state.enabledNative,
+      mode: state.nativeMode,
+      labelId: "nativeProfileLabel",
+      filterId: "nativeStageFilter",
+      rowsId: "nativePhaseRows",
+    });
+  }
+
+  function renderRuntime(profs) {
+    const primary = profs[0];
+    const rt = primary?.runtime;
     if (!rt) {
       $("kernelRows").innerHTML = "";
       return;
     }
 
     const rows = [];
-    if (rt.lexer) {
-      rows.push({
-        name: "omega_lexer",
-        rate: rt.lexer.omega_mibs,
-        label: `${rt.lexer.omega_mibs.toFixed(1)} MiB/s`,
-        sub: `${rt.lexer.omega_ms.toFixed(0)} ms · ${rt.lexer.omega_bin_kib} KiB`,
-        pct: 100,
-        cls: "sage",
-      });
-    }
-    const kernels = rt.kernels || [];
-    const maxRate = Math.max(1, ...kernels.map((k) => k.rate));
-    for (const k of kernels) {
-      rows.push({
-        name: k.name,
-        rate: k.rate,
-        label: `${k.rate.toFixed(1)} ${k.unit}`,
-        sub: `${k.ms.toFixed(0)} ms · ${k.bin_kib} KiB`,
-        pct: (k.rate / maxRate) * 100,
-        cls: "amber",
-      });
-    }
-
-    $("kernelRows").innerHTML = rows
-      .map(
-        (r) => `
+    const lexBars = profs
+      .filter((p) => p.runtime?.lexer)
+      .map((p) => ({
+        label: profSpec(p.id).name,
+        val: p.runtime.lexer.omega_mibs,
+        color: profSpec(p.id).color,
+        sub: `${p.runtime.lexer.omega_ms.toFixed(0)} ms · ${p.runtime.lexer.omega_rss_mib} MiB`,
+      }));
+    if (lexBars.length) {
+      const maxLex = Math.max(1, ...lexBars.map((b) => b.val));
+      const compact = lexBars.length > 1;
+      rows.push(`
         <div class="bar-row">
-          <div class="row-name">${esc(r.name)}</div>
-          <div class="bar-track"><div class="bar-fill ${r.cls}" style="width:${r.pct.toFixed(1)}%"></div></div>
-          <div class="row-val">${esc(r.label)}<small>${esc(r.sub)}</small></div>
-        </div>`
-      )
+          <div class="row-name">omega_lexer</div>
+          <div class="overlay-stack">
+            ${lexBars
+              .map(
+                (b) =>
+                  `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(b.label)}: ${b.val.toFixed(1)} MiB/s (${esc(b.sub)})"><div class="bar-fill" style="width:${((b.val / maxLex) * 100).toFixed(1)}%;background:${b.color}"></div></div>`
+              )
+              .join("")}
+          </div>
+          <div class="row-val">${rt.lexer.omega_mibs.toFixed(1)} MiB/s<small>${rt.lexer.omega_ms.toFixed(0)} ms · ${rt.lexer.omega_bin_kib} KiB</small></div>
+        </div>`);
+    }
+
+    const kernelNames = (rt.kernels || []).map((k) => k.name);
+    const maxKernelRate = Math.max(
+      1,
+      ...profs.flatMap((p) => (p.runtime?.kernels || []).map((k) => k.rate))
+    );
+    const kCompact = profs.length > 1;
+
+    for (const kname of kernelNames) {
+      const k0 = rt.kernels.find((k) => k.name === kname);
+      const bars = profs
+        .map((p) => {
+          const k = p.runtime?.kernels?.find((x) => x.name === kname);
+          if (!k) return "";
+          return `<div class="bar-track ${kCompact ? "compact" : ""}" title="${esc(profSpec(p.id).name)}: ${k.rate.toFixed(1)} ${esc(k.unit)} (${k.ms.toFixed(0)} ms)"><div class="bar-fill" style="width:${((k.rate / maxKernelRate) * 100).toFixed(1)}%;background:${profSpec(p.id).color}"></div></div>`;
+        })
+        .join("");
+      rows.push(`
+        <div class="bar-row">
+          <div class="row-name">${esc(kname)}</div>
+          <div class="overlay-stack">${bars}</div>
+          <div class="row-val">${k0.rate.toFixed(1)} ${esc(k0.unit)}<small>${k0.ms.toFixed(0)} ms · ${k0.bin_kib} KiB</small></div>
+        </div>`);
+    }
+
+    $("kernelRows").innerHTML = rows.join("");
+  }
+
+  function renderApps(prof) {
+    const apps = prof?.apps || [];
+    const section = $("appSection");
+    if (!apps.length) {
+      section.hidden = true;
+      return;
+    }
+    section.hidden = false;
+    $("appProfileLabel").textContent = profSpec(prof.id).name;
+
+    const omColor = profSpec(prof.id).color;
+    const cmpColor = "#6b7c8a";
+
+    $("appGrid").innerHTML = apps
+      .map((app) => {
+        const b = app.build || {};
+        const kpiParts = [];
+        if (b.omega_wall_s != null && b.rust_wall_s != null) {
+          kpiParts.push(`<span>Build <b>${fmtSec(b.omega_wall_s)}</b> vs ${fmtSec(b.rust_wall_s)}</span>`);
+        }
+        if (b.omega_bin_kib != null && b.rust_bin_kib != null) {
+          const ratio = (b.rust_bin_kib / Math.max(b.omega_bin_kib, 0.1)).toFixed(1);
+          kpiParts.push(`<span>Binary <b>${fmtKib(b.omega_bin_kib)}</b> vs ${fmtKib(b.rust_bin_kib)} (${ratio}× smaller)</span>`);
+        } else if (b.omega_bin_kib != null) {
+          kpiParts.push(`<span>Binary <b>${fmtKib(b.omega_bin_kib)}</b></span>`);
+        }
+        if (b.omega_rss_mib != null && b.rust_rss_mib != null) {
+          kpiParts.push(`<span>RSS <b>${b.omega_rss_mib.toFixed(1)} MiB</b> vs ${b.rust_rss_mib.toFixed(1)} MiB</span>`);
+        }
+
+        const wlist = app.workloads || [];
+        const rowsHtml = wlist
+          .map((w) => {
+            const maxVal = Math.max(w.omega_rate || 0, w.rust_rate || 0, 1);
+            const pctWidth = (v) => {
+              if (!v || v <= 0) return 0;
+              if (state.appScale === "linear") return Math.max(2, (v / maxVal) * 100);
+              return Math.max(4, (Math.log(v + 1) / Math.log(maxVal + 1)) * 100);
+            };
+            const sharePct = w.rust_rate > 0 ? ((w.omega_rate / w.rust_rate) * 100).toFixed(1) : "—";
+            return `
+              <div class="app-row">
+                <div class="app-row-name" title="${esc(w.label)}">${esc(w.label)}</div>
+                <div class="overlay-stack">
+                  <div class="bar-track compact" title="Omega · ${esc(w.label)}: ${w.omega_rate.toFixed(1)} ${esc(w.unit)} (${fmtMs(w.omega_ms)})">
+                    <div class="bar-fill" style="width:${pctWidth(w.omega_rate).toFixed(1)}%;background:${omColor}"></div>
+                  </div>
+                  <div class="bar-track compact" title="${esc(app.comparator)} · ${esc(w.label)}: ${w.rust_rate.toFixed(1)} ${esc(w.unit)} (${fmtMs(w.rust_ms)})">
+                    <div class="bar-fill" style="width:${pctWidth(w.rust_rate).toFixed(1)}%;background:${cmpColor}"></div>
+                  </div>
+                </div>
+                <div class="row-val">${w.omega_rate.toFixed(1)} ${esc(w.unit)}<small>vs ${w.rust_rate.toFixed(1)} · ${sharePct}%</small></div>
+              </div>`;
+          })
+          .join("");
+
+        return `
+          <div class="app-card">
+            <div class="panel-head">
+              <span class="panel-title">${esc(app.name)} <span class="panel-sub">vs ${esc(app.comparator)}</span></span>
+              <span class="badge live">${esc(app.verify || "VERIFIED")}</span>
+            </div>
+            <div class="app-legend">
+              <span class="legend-chip"><span class="swatch" style="background:${omColor}"></span>${esc(profSpec(prof.id).name)}</span>
+              <span class="legend-chip"><span class="swatch" style="background:${cmpColor}"></span>${esc(app.comparator)}</span>
+              <span class="panel-sub">${esc(app.summary || "")}</span>
+            </div>
+            ${kpiParts.length ? `<div class="app-kpis">${kpiParts.join("")}</div>` : ""}
+            <div class="app-rows">${rowsHtml}</div>
+          </div>`;
+      })
       .join("");
   }
 
-  function renderCompileHistFilter() {
-    const el = $("compileHistFilter");
-    const opts = [{ key: "all", label: "All" }, ...HIST_WORKLOADS.map((w) => ({ key: w.key, label: w.label }))];
-    el.innerHTML = opts
-      .map((o) => `<button class="mode-btn ${state.compileHistWorkload === o.key ? "active" : ""}" data-wk="${esc(o.key)}" type="button">${esc(o.label)}</button>`)
-      .join("");
-    el.querySelectorAll(".mode-btn").forEach((b) => {
-      b.addEventListener("click", () => {
-        state.compileHistWorkload = b.dataset.wk;
-        renderCompileHistFilter();
-        renderHistory(currentHost());
-      });
-    });
-  }
-
-  function renderMultiLineSvg(points, seriesList, unit) {
+  function renderSeriesSvg(points, seriesList, unit, logScale) {
     const w = 520;
     const h = 175;
-    const pL = 50;
+    const pL = 52;
     const pR = 24;
     const pT = 16;
     const pB = 28;
     const pw = w - pL - pR;
     const ph = h - pT - pB;
 
-    const allVals = seriesList.flatMap((s) => points.map(s.fn).filter((v) => v != null));
-    const maxV = Math.max(...allVals, 1) * 1.15;
+    const allVals = seriesList.flatMap((s) => (s.points || points).map(s.fn).filter((v) => v != null));
+    const maxRaw = Math.max(...allVals, 1) * 1.15;
+    const mapY = (v) => {
+      if (logScale) {
+        const frac = Math.log(v + 1) / Math.log(maxRaw + 1);
+        return pT + ph - frac * ph;
+      }
+      return pT + ph - (v / maxRaw) * ph;
+    };
 
-    const grid = [0, 0.5, 1]
-      .map((f) => {
-        const y = pT + ph - f * ph;
-        const lbl = (f * maxV).toFixed(maxV >= 20 ? 0 : 1);
+    const ticks = logScale ? [0, 1, 5, Math.ceil(maxRaw)] : [0, maxRaw * 0.5, maxRaw];
+    const grid = ticks
+      .map((val) => {
+        const y = mapY(val);
+        const lbl = val >= 20 ? val.toFixed(0) : val.toFixed(1);
         return `
-          <line x1="${pL}" y1="${y.toFixed(1)}" x2="${w - pR}" y2="${y.toFixed(1)}" stroke="rgba(46,42,36,0.13)" stroke-dasharray="3 3"/>
-          <text x="${pL - 7}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" fill="#867b6c">${lbl}${esc(unit)}</text>`;
+          <line x1="${pL}" y1="${y.toFixed(1)}" x2="${w - pR}" y2="${y.toFixed(1)}" stroke="rgba(46,42,36,0.12)" stroke-dasharray="3 3"/>
+          <text x="${pL - 7}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" fill="#8a7f70">${lbl}${esc(unit)}</text>`;
       })
       .join("");
 
-    const xLabels = points
-      .map((pt, i) => {
-        const x = points.length === 1 ? pL + pw / 2 : pL + (i / (points.length - 1)) * pw;
-        return `<text x="${x.toFixed(1)}" y="${h - 8}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" fill="#867b6c">${esc(pt.revision.slice(0, 7))} (${esc(pt.date.slice(5))})</text>`;
-      })
+    const uniqueRevs = [];
+    for (const pt of points) {
+      if (!uniqueRevs.some((r) => r.revision === pt.revision && r.date === pt.date)) {
+        uniqueRevs.push(pt);
+      }
+    }
+    const xPos = (pt) => {
+      const idx = uniqueRevs.findIndex((r) => r.revision === pt.revision && r.date === pt.date);
+      return uniqueRevs.length === 1 ? pL + pw / 2 : pL + (idx / (uniqueRevs.length - 1)) * pw;
+    };
+
+    const xLabels = uniqueRevs
+      .map(
+        (pt) =>
+          `<text x="${xPos(pt).toFixed(1)}" y="${h - 8}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" fill="#8a7f70">${esc(pt.revision.slice(0, 7))} (${esc(pt.date.slice(5))})</text>`
+      )
       .join("");
 
     const drawn = seriesList
       .map((s, sIdx) => {
-        const pts = points
-          .map((pt, i) => {
+        const pts = (s.points || points)
+          .map((pt) => {
             const v = s.fn(pt);
             if (v == null) return null;
-            const x = points.length === 1 ? pL + pw / 2 + (sIdx - (seriesList.length - 1) / 2) * 34 : pL + (i / (points.length - 1)) * pw;
-            const y = pT + ph - (v / maxV) * ph;
+            const baseX = xPos(pt);
+            const x = uniqueRevs.length === 1 ? baseX + (sIdx - (seriesList.length - 1) / 2) * 38 : baseX;
+            const y = mapY(v);
             return { x, y, v, pt };
           })
           .filter(Boolean);
@@ -425,10 +743,10 @@
         const dots = pts
           .map(
             (c) => `
-            <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.5" fill="${s.color}" stroke="#faf6ed" stroke-width="1.5">
-              <title>${esc(s.label)} · ${esc(c.pt.date)} (${esc(c.pt.revision)}): ${c.v.toFixed(2)}${esc(unit)}</title>
+            <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.2" fill="${s.color}" stroke="#f8f4ea" stroke-width="1.5">
+              <title>${esc(s.label)} · ${esc(c.pt.date)} (${esc(c.pt.revision)}): ${c.v.toFixed(1)}${esc(unit)}</title>
             </circle>
-            <text x="${c.x.toFixed(1)}" y="${(c.y - 8).toFixed(1)}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700" fill="${s.color}">${c.v.toFixed(maxV >= 50 ? 0 : 1)}${esc(unit)}</text>`
+            <text x="${c.x.toFixed(1)}" y="${(c.y - 8).toFixed(1)}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" font-weight="600" fill="${s.color}">${c.v.toFixed(c.v >= 50 ? 0 : 1)}${esc(unit)}</text>`
           )
           .join("");
         return `${pts.length > 1 ? `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linecap="round"/>` : ""}${dots}`;
@@ -444,220 +762,71 @@
 
   function renderHistory(host) {
     if (!host) return;
-    const h = host.history || [];
-    if (!h.length) {
+    const hist = host.history || [];
+    if (!hist.length) {
       $("compileHistChart").innerHTML = "";
-      $("otherHistChart").innerHTML = "";
+      $("runtimeHistChart").innerHTML = "";
       return;
     }
 
-    const activeSeries =
-      state.compileHistWorkload === "all"
-        ? HIST_WORKLOADS.map((w) => ({ label: w.label, color: w.color, fn: (pt) => (pt[w.key] != null ? pt[w.key] / 1000 : null) }))
-        : HIST_WORKLOADS.filter((w) => w.key === state.compileHistWorkload).map((w) => ({
-            label: w.label,
-            color: w.color,
-            fn: (pt) => (pt[w.key] != null ? pt[w.key] / 1000 : null),
-          }));
+    const activeIds = activeProfileList(host).map((p) => p.id);
+    const cOpt = COMPILE_HIST_OPTS.find((o) => o.key === state.compileHistKey) || COMPILE_HIST_OPTS[0];
 
-    $("compileHistChart").innerHTML = renderMultiLineSvg(h, activeSeries, "s");
-
-    if (state.otherHistMetric === "build") {
-      $("otherHistChart").innerHTML = renderMultiLineSvg(
-        h,
-        [{ label: "Compiler Build Wall", color: "#2c5b8f", fn: (pt) => pt.build_wall_s }],
-        "s"
-      );
+    if (cOpt.key === "all_workloads") {
+      const primPts = hist.filter((pt) => pt.profile === state.selectedProfile);
+      const series = COMPILE_HIST_OPTS.filter((o) => o.key !== "build_wall_s" && o.key !== "all_workloads").map((o) => ({
+        label: o.label,
+        color: o.color,
+        points: primPts,
+        fn: (pt) => (pt[o.key] != null ? pt[o.key] * o.scale : null),
+      }));
+      $("compileHistChart").innerHTML = renderSeriesSvg(primPts, series, "s", true);
     } else {
-      $("otherHistChart").innerHTML = renderMultiLineSvg(
-        h,
-        [{ label: "omega_lexer", color: "#3f6b47", fn: (pt) => pt.lexer_mibs }],
-        " MiB/s"
-      );
-    }
-  }
-
-  function openCompare(view) {
-    state.compareView = view;
-    syncCompareTabs();
-    renderCompareModal();
-    $("compareModal").showModal();
-  }
-
-  function syncCompareTabs() {
-    $("compareViewTabs").querySelectorAll(".mode-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.view === state.compareView);
-    });
-  }
-
-  function renderCompareModal() {
-    const host = currentHost();
-    if (!host) return;
-    $("compareMeta").textContent = `${host.target} · ${host.host}`;
-
-    const available = [
-      ...PROFILES.map((spec) => ({
-        id: spec.id,
-        name: spec.name,
-        color: spec.color,
-        live: host.profiles.some((p) => p.id === spec.id),
-      })),
-      {
-        id: "rust-psi00-ref",
-        name: "Rust Psi 00 (lexer ref)",
-        color: "#2c5b8f",
-        live: host.profiles.some((p) => p.runtime?.lexer?.rust_mibs != null),
-      },
-    ];
-
-    $("compareChecks").innerHTML = available
-      .map((item) => {
-        const checked = item.live && state.compareSelected.has(item.id);
-        return `
-          <label class="check-chip ${item.live ? "" : "disabled"}">
-            <input type="checkbox" data-cid="${esc(item.id)}" ${checked ? "checked" : ""} ${item.live ? "" : "disabled"} />
-            <span class="swatch" style="background:${item.color}"></span>
-            <span>${esc(item.name)}</span>
-          </label>`;
-      })
-      .join("");
-
-    $("compareChecks").querySelectorAll("input[type=checkbox]").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        if (cb.checked) state.compareSelected.add(cb.dataset.cid);
-        else state.compareSelected.delete(cb.dataset.cid);
-        renderCompareModal();
-      });
-    });
-
-    const selectedProfs = host.profiles.filter((p) => state.compareSelected.has(p.id));
-    const includeRustRef = state.compareSelected.has("rust-psi00-ref");
-    const sections = [];
-
-    if (state.compareView === "all" || state.compareView === "compile") {
-      // Compiler build wall comparison + workload compile comparison
-      const maxBuild = Math.max(1, ...selectedProfs.map((p) => p.build_wall_s || 0));
-      const buildBars = selectedProfs
-        .map((p) => {
-          const sp = PROFILES.find((x) => x.id === p.id);
-          const pct = p.build_wall_s ? (p.build_wall_s / maxBuild) * 100 : 0;
-          return `
-            <div class="bar-row">
-              <div class="row-name">${esc(p.name)}</div>
-              <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%;background:${sp?.color || "#3f6b47"}"></div></div>
-              <div class="row-val">${fmtSec(p.build_wall_s)}</div>
-            </div>`;
-        })
-        .join("");
-
-      const workloadNames = ["floor", "compiler_snapshot", "generics_heavy", "numerical", "filesystem"];
-      const maxWl = Math.max(
-        1000,
-        ...selectedProfs.flatMap((p) =>
-          workloadNames.map((n) => p.compile?.workloads?.find((w) => w.name === n)?.wall_ms || 0)
-        )
-      );
-      const maxLog = Math.log(maxWl / 1000 + 1);
-
-      const wlRows = workloadNames
-        .map((wname) => {
-          const lines = selectedProfs
-            .map((p) => {
-              const sp = PROFILES.find((x) => x.id === p.id);
-              const row = p.compile?.workloads?.find((w) => w.name === wname);
-              const pct = row?.wall_ms ? Math.max(6, (Math.log(row.wall_ms / 1000 + 1) / maxLog) * 100) : 0;
-              return `
-                <div class="group-bar-line">
-                  <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%;background:${sp?.color || "#3f6b47"}"></div></div>
-                  <div class="group-val">${fmtMs(row?.wall_ms)} · ${esc(p.name.replace("Omega in ", ""))}</div>
-                </div>`;
-            })
-            .join("");
-          return `<div class="bar-row"><div class="row-name">${esc(wname)}</div><div class="group-stack" style="grid-column:2 / 4">${lines}</div></div>`;
-        })
-        .join("");
-
-      sections.push(`
-        <div class="panel">
-          <div class="panel-head"><span class="panel-title">Compiler Build Wall Time</span></div>
-          <div class="kernel-rows">${buildBars || "<span class='panel-sub'>Select at least one profile.</span>"}</div>
-        </div>
-        <div class="panel">
-          <div class="panel-head"><span class="panel-title">Compile Cost by Workload (log scale)</span></div>
-          <div class="kernel-rows">${wlRows}</div>
-        </div>`);
+      const series = activeIds.map((pid) => ({
+        label: `${profSpec(pid).name} · ${cOpt.label}`,
+        color: profSpec(pid).color,
+        points: hist.filter((pt) => pt.profile === pid),
+        fn: (pt) => (pt[cOpt.key] != null ? pt[cOpt.key] * cOpt.scale : null),
+      }));
+      $("compileHistChart").innerHTML = renderSeriesSvg(hist, series, cOpt.unit, false);
     }
 
-    if (state.compareView === "all" || state.compareView === "runtime") {
-      // Cross-profile Lexer comparison (including Rust Psi 00 reference)
-      const lexEntries = [];
-      for (const p of selectedProfs) {
-        if (p.runtime?.lexer) {
-          const sp = PROFILES.find((x) => x.id === p.id);
-          lexEntries.push({
-            label: `${p.name} (omega_lexer)`,
-            mibs: p.runtime.lexer.omega_mibs,
-            rss: p.runtime.lexer.omega_rss_mib,
-            color: sp?.color || "#3f6b47",
-          });
-        }
-      }
-      const refLex = host.profiles.find((p) => p.runtime?.lexer?.rust_mibs != null)?.runtime?.lexer;
-      if (includeRustRef && refLex) {
-        lexEntries.push({
-          label: "Rust Psi 00 (reference)",
-          mibs: refLex.rust_mibs,
-          rss: refLex.rust_rss_mib,
-          color: "#2c5b8f",
-        });
-      }
-      const maxLex = Math.max(1, ...lexEntries.map((e) => e.mibs));
-      const rustBase = refLex?.rust_mibs || null;
-
-      const lexBars = lexEntries
-        .map((e) => {
-          const ratio = rustBase && e.label !== "Rust Psi 00 (reference)" ? ` · ${((e.mibs / rustBase) * 100).toFixed(1)}% of Rust` : "";
-          return `
-            <div class="bar-row">
-              <div class="row-name" title="${esc(e.label)}">${esc(e.label)}</div>
-              <div class="bar-track"><div class="bar-fill" style="width:${((e.mibs / maxLex) * 100).toFixed(1)}%;background:${e.color}"></div></div>
-              <div class="row-val">${e.mibs.toFixed(1)} MiB/s<small>${e.rss} MiB RSS${esc(ratio)}</small></div>
-            </div>`;
-        })
-        .join("");
-
-      sections.push(`
-        <div class="panel">
-          <div class="panel-head">
-            <span class="panel-title">Cross-Profile Lexer Throughput (65.07 MB frozen source)</span>
-            <span class="panel-sub">Higher is better</span>
-          </div>
-          <div class="kernel-rows">${lexBars || "<span class='panel-sub'>Select at least one profile.</span>"}</div>
-        </div>`);
-    }
-
-    $("compareBody").innerHTML = sections.join("");
+    const rOpt = RUNTIME_HIST_OPTS.find((o) => o.key === state.runtimeHistKey) || RUNTIME_HIST_OPTS[0];
+    const rtSeries = activeIds.map((pid) => ({
+      label: `${profSpec(pid).name}`,
+      color: profSpec(pid).color,
+      points: hist.filter((pt) => pt.profile === pid),
+      fn: (pt) => pt[rOpt.key],
+    }));
+    $("runtimeHistChart").innerHTML = renderSeriesSvg(hist, rtSeries, rOpt.unit, false);
   }
 
   function renderRawTables(host, prof) {
-    const wRows = (prof.compile?.workloads || [])
+    const passing = (prof.compile?.workloads || []).filter((w) => w.status === "PASS");
+
+    const psiRows = passing
       .map((w) => {
-        const ph = w.phases || {};
-        return `
-          <tr>
-            <td>${esc(w.name)}</td>
-            <td><span class="badge ${w.status === "PASS" ? "live" : "fail"}">${esc(w.status)}</span></td>
-            <td class="num">${fmtMs(w.wall_ms)}</td>
-            <td class="num">${fmtRss(w.rss_mib)}</td>
-            <td class="num">${fmtMs(ph.build)}</td>
-            <td class="num">${fmtMs(ph.resolve)}</td>
-            <td class="num">${fmtMs(ph.type)}</td>
-            <td class="num">${fmtMs(ph.prepare)}</td>
-            <td class="num">${fmtMs(ph.lower)}</td>
-            <td class="num">${fmtMs(ph.check)}</td>
-            <td class="num">${fmtMs(ph.native)}</td>
-          </tr>`;
+        const s = w.psi_stages || {};
+        const cells = PSI_STAGES.map((st) => `<td class="num">${fmtMs(s[st.key])}</td>`).join("");
+        return `<tr><td>${esc(w.name)}</td><td class="num">${fmtMs(w.wall_ms)}</td><td class="num">${fmtRss(w.rss_mib)}</td>${cells}</tr>`;
       })
+      .join("");
+
+    const natRows = passing
+      .map((w) => {
+        const s = w.native_stages;
+        const cells = NATIVE_STAGES.map((st) => `<td class="num">${s ? fmtMs(s[st.key]) : "—"}</td>`).join("");
+        return `<tr><td>${esc(w.name)}</td>${cells}</tr>`;
+      })
+      .join("");
+
+    const appRows = (prof.apps || [])
+      .flatMap((app) =>
+        (app.workloads || []).map((w) => {
+          const pct = w.rust_rate > 0 ? `${((w.omega_rate / w.rust_rate) * 100).toFixed(1)}%` : "—";
+          return `<tr><td>${esc(app.name)}</td><td>${esc(w.label)}</td><td class="num">${w.omega_rate.toFixed(1)} ${esc(w.unit)}</td><td class="num">${w.rust_rate.toFixed(1)} ${esc(w.unit)}</td><td class="num">${pct}</td><td class="num">${fmtMs(w.omega_ms)}</td><td class="num">${fmtMs(w.rust_ms)}</td></tr>`;
+        })
+      )
       .join("");
 
     const hRows = [...(host.history || [])]
@@ -667,7 +836,7 @@
         <tr>
           <td>${esc(r.date)}</td>
           <td><a href="https://github.com/CathedralOS/Omega/commit/${esc(r.revision)}" target="_blank" rel="noopener">${esc(r.revision.slice(0, 10))}</a></td>
-          <td>${esc(r.profile)}</td>
+          <td>${esc(profSpec(r.profile).name)}</td>
           <td class="num">${fmtSec(r.build_wall_s)}</td>
           <td class="num">${fmtMs(r.floor_ms)}</td>
           <td class="num">${fmtMs(r.compiler_snapshot_ms)}</td>
@@ -683,14 +852,38 @@
         <table class="raw-table">
           <thead>
             <tr>
-              <th>Workload</th><th>Status</th><th class="num">Wall</th><th class="num">RSS</th>
-              <th class="num">Build</th><th class="num">Resolve</th><th class="num">Type</th>
-              <th class="num">Prepare</th><th class="num">Lower</th><th class="num">Check</th><th class="num">Native</th>
+              <th>Psi Stages</th><th class="num">Wall</th><th class="num">RSS</th>
+              ${PSI_STAGES.map((st) => `<th class="num">${esc(st.label)}</th>`).join("")}
             </tr>
           </thead>
-          <tbody>${wRows}</tbody>
+          <tbody>${psiRows}</tbody>
         </table>
       </div>
+      <div class="table-wrap">
+        <table class="raw-table">
+          <thead>
+            <tr>
+              <th>Native Lowering</th>
+              ${NATIVE_STAGES.map((st) => `<th class="num">${esc(st.label)}</th>`).join("")}
+            </tr>
+          </thead>
+          <tbody>${natRows}</tbody>
+        </table>
+      </div>
+      ${
+        appRows
+          ? `<div class="table-wrap">
+              <table class="raw-table">
+                <thead>
+                  <tr>
+                    <th>App</th><th>Workload</th><th class="num">Omega</th><th class="num">Comparator</th><th class="num">Ratio</th><th class="num">Omega ms</th><th class="num">Comparator ms</th>
+                  </tr>
+                </thead>
+                <tbody>${appRows}</tbody>
+              </table>
+            </div>`
+          : ""
+      }
       <div class="table-wrap">
         <table class="raw-table">
           <thead>

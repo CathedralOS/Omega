@@ -294,6 +294,7 @@ pub enum SelectedInstructionKind {
     },
     PackedMaterializeZero,
     PackedFromGpr64ZeroExtend,
+    PackedToGpr64,
     PackedFromGpr64Pair,
     PackedAddI16x8Reg,
     PackedSubI16x8Reg,
@@ -748,6 +749,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedStore32 { .. }
             | $crate::SelectedInstructionKind::PackedMaterializeZero
             | $crate::SelectedInstructionKind::PackedFromGpr64ZeroExtend
+            | $crate::SelectedInstructionKind::PackedToGpr64
             | $crate::SelectedInstructionKind::PackedFromGpr64Pair
             | $crate::SelectedInstructionKind::PackedAddI16x8Reg
             | $crate::SelectedInstructionKind::PackedSubI16x8Reg

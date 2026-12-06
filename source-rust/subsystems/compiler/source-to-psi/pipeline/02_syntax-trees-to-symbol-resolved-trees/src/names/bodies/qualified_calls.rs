@@ -6,7 +6,7 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::data::{TypeParameter, TypeParameterKind};
 use crate::source_resolved::expression::ExpressionNode;
 use crate::source_resolved::name::DiagnosticName;
-use crate::source_resolved::statement::{Statement, TransitionTarget};
+use crate::source_resolved::statement::Statement;
 use crate::source_resolved::types::TypeReference;
 use crate::source_symbols::{SymbolLookup, SymbolTable};
 use diagnostics::Diagnostic;
@@ -96,43 +96,20 @@ pub(in crate::names) fn validate_from(
         );
     }
     for (_, statement) in declarations.state_statements.iter_from(first_statement) {
-        match statement {
-            Statement::Call(call) => {
-                let prefix = match declarations
-                    .statement_path_members
-                    .span_or_empty(call.receiver)
-                {
-                    [name] if call.target_is_static => Some(name),
-                    _ => None,
-                };
-                check(
-                    call.receiver_symbol,
-                    prefix,
-                    &call.target,
-                    !call.target_symbol.is_valid(),
-                );
-            }
-            Statement::Transition(transition) => {
-                for target in
-                    std::iter::once(&transition.target).chain(transition.continuation.as_ref())
-                {
-                    let TransitionTarget::Named(named) = target else {
-                        continue;
-                    };
-                    let path = declarations
-                        .statement_path_members
-                        .span_or_empty(named.path);
-                    if let [owner, rest @ .., leaf] = path {
-                        check(
-                            named.receiver_symbol,
-                            rest.is_empty().then_some(owner),
-                            leaf,
-                            true,
-                        );
-                    }
-                }
-            }
-            _ => {}
+        if let Statement::Call(call) = statement {
+            let prefix = match declarations
+                .statement_path_members
+                .span_or_empty(call.receiver)
+            {
+                [name] if call.target_is_static => Some(name),
+                _ => None,
+            };
+            check(
+                call.receiver_symbol,
+                prefix,
+                &call.target,
+                !call.target_symbol.is_valid(),
+            );
         }
     }
     if diagnostics.is_empty() {

@@ -108,6 +108,9 @@ impl Storage<'_> {
                         OperationKind::StructuralLeafCopy { source, path } => {
                             self.stored_at(*source, path, concerns)?
                         }
+                        OperationKind::StructuralCaseLeafCopy { source, path } => {
+                            self.canonical_stored_at(*source, path, concerns)?
+                        }
                         _ => return Ok(false),
                     };
                     if element_of(&source) != Some(selected) {

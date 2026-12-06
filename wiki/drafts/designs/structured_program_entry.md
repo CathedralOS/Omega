@@ -95,10 +95,10 @@ compares its bytes. The parameterless program above needs none of this.
 On Windows x86-64, the OS passes no command-line parameter to the entry point.
 The proposed `command_line` calls `GetCommandLineW`, scans the OS-owned UTF-16
 buffer up to its first zero code unit, and returns a borrowed read-only slice.
-The matcher applies a documented quoting rule (Microsoft C quoting here). A
-portable reader can yield arguments one by one while keeping boundaries and
-empty arguments intact. Converting to Unicode needs an explicit policy for
-invalid input, and even a validated filename grants no file or directory access.
+The portable reader applies Microsoft’s wide C rules, preserves empty arguments,
+and reports the index of an argument containing an unpaired surrogate. A decoded
+pathname still needs a separate filesystem grant.
+[Hosted argument boundaries and encoding](../../spec/build/program_launch.md#hosted-argument-boundaries-and-encoding) ·
 [Windows physical entry](../../../source/library/system/targets/windows_x86_64/entry.omg) ·
 [Windows command-line buffer](https://learn.microsoft.com/en-us/windows/win32/api/processenv/nf-processenv-getcommandlinew) ·
 [Microsoft argument quoting](https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments)

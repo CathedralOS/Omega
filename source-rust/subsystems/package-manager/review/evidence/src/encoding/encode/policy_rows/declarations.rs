@@ -23,6 +23,7 @@ pub(super) fn project(
         operators,
         data,
         type_aliases: _,
+        mathematical_definitions: _,
     } = api;
     for value in traits {
         let has_projected_borrows = value
@@ -135,6 +136,23 @@ pub(super) fn project(
             false,
             |encoder| encode_nominal(encoder, &alias.identity),
             |encoder| encode::type_alias(encoder, alias),
+        )?;
+    }
+    for definition in api
+        .mathematical_definitions_for_version(baseline_schema)
+        .map_err(PackageReviewEncodingError::new)?
+        .into_iter()
+        .flatten()
+    {
+        builder.push_versioned(
+            (
+                PackagePolicyRowKind::PublicMathematicalDefinition,
+                crate::encoding::BASELINE_WITH_MATHEMATICAL_DEFINITIONS,
+            ),
+            false,
+            false,
+            |encoder| encode_nominal(encoder, &definition.identity),
+            |encoder| encode::mathematical_definition(encoder, definition),
         )?;
     }
     Ok(())

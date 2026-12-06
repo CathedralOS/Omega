@@ -58,12 +58,14 @@ checking into a shared crate does not make it right.
 [control flow](../../spec/terminal-psi/control_flow.md) define these rules.
 
 Facts cannot pick another operator, rename a type, or alter a specialization
-key; canonical identity and proved compatibility stay separate. Extra private
-body facts apply only under the fixed verification unit's
+key. Canonical identity and proved compatibility stay separate.
+
+The checker uses a machine's declared parameter types, domains and written
+preconditions to check its body. This includes private helpers with a single caller.
+At a call, the caller proves the callee's preconditions and may rely on its
+written guarantees. Calls through an abstract requirement use that requirement's
+contract even when its implementation is visible. See the
 [explicit call-contract rules](../../spec/language/state_contracts.md#explicit-call-contracts).
-Abstract requirements stay abstract even when an implementation is visible.
-Written preconditions stand alone; allowed private-entry inference covers every
-call site and callable conversion.
 
 ## The gate
 

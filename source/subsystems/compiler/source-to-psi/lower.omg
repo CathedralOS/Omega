@@ -334,7 +334,14 @@ machine resolve_type_in_file(src: @[u8], prog: @|arena|::ProgramArena, fid: u64,
 
 // Pre-intern domain-qualified data field types into `prog.qual_types[]` so immutable field lookups succeed.
 machine ensure_data_field_qual_types(src: @[u8], prog: @mutable |arena|::ProgramArena) terminates? {
-    walk(src, prog, 1)
+    let start_slot: u64 = prog.qual_fields_ensured;
+    transition start_slot < prog.member_count && start_slot < 512 {
+        true -> {
+            walk(src, prog, start_slot + 1);
+            prog.qual_fields_ensured = prog.member_count;
+        },
+        _ -> {}
+    }
     machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, slot: u64) terminates? {
         transition slot <= prog.member_count && slot < 512 {
             true -> step(src, prog, slot),
@@ -17780,22 +17787,10 @@ public machine lower_machine_mono_prov(
     // Cap lexing of an outer machine body at its first direct nested `machine` declaration
     // (`child.name_start` includes the preceding `machine` keyword so `stmt_loop` sees `TOK_MACHINE`).
     machine effective_body_len(prog: @|arena|::ProgramArena, decl_id: u64, b_start: u64, b_len: u64) -> u64 terminates? {
-        scan_ch(prog, decl_id, b_start, b_len, 1)
-        machine scan_ch(prog: @|arena|::ProgramArena, decl_id: u64, b_start: u64, best: u64, k: u64) -> u64 terminates? {
-            transition k <= prog.decl_count && k < 512 {
-                true -> step_ch(prog, decl_id, b_start, best, k),
-                _ -> best
-            }
-        }
-        machine step_ch(prog: @|arena|::ProgramArena, decl_id: u64, b_start: u64, best: u64, k: u64) -> u64
-        requires k < 512 terminates? {
-            let cd: |arena|::Decl = prog.decls[k];
-            let is_dir_child: bool = cd.parent_decl == decl_id && cd.kind == |arena|::DECL_MACHINE && cd.name_start > b_start;
-            let next_best: u64 = match is_dir_child {
-                true -> match (cd.name_start - b_start) < best { true -> cd.name_start - b_start, _ -> best },
-                _ -> best
-            };
-            transition { _ -> scan_ch(prog, decl_id, b_start, next_best, k + 1) }
+        let fcs: u64 = match decl_id > 0 && decl_id < 512 { true -> prog.first_child_start[decl_id], _ -> 0 };
+        match fcs > b_start && (fcs - b_start) < b_len {
+            true -> fcs - b_start,
+            _ -> b_len
         }
     }
 

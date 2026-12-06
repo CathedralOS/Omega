@@ -12,15 +12,18 @@
       <a class="brand" href="../">OMEGA</a>
       <span class="slash">/</span>
       <span class="title">Benchmarks</span>
-      <div class="host-tabs" id="hostTabs" role="tablist" aria-label="Host target"></div>
-      <select class="hw-select" id="machineSelect" aria-label="Hardware profile"></select>
+      <div class="host-tabs" id="hostTabs" role="tablist" aria-label="Target"></div>
+      <select class="ctrl-select" id="machineSelect" aria-label="Hardware profile"></select>
+      <details class="compare-menu" id="compareMenu">
+        <summary class="ctrl-btn" id="compareSummary">Compare</summary>
+        <div class="compare-popover" id="compareChecks"></div>
+      </details>
     </div>
     <div class="toolbar-right">
-      <button class="compare-trigger" id="openCompareBtn" type="button">Compare Profiles ↗</button>
       <span class="meta-pill" id="metaPill">loading…</span>
       <a class="nav-link" href="../status/">Status</a>
-      <a class="nav-link" href="https://github.com/CathedralOS/Omega/blob/main/tools/bench/README.md" target="_blank" rel="noopener">Runner ↗</a>
-      <a class="nav-link" href="https://github.com/CathedralOS/Omega" target="_blank" rel="noopener">GitHub ↗</a>
+      <a class="nav-link" href="https://github.com/CathedralOS/Omega/blob/main/tools/bench/README.md" target="_blank" rel="noopener">Runner</a>
+      <a class="nav-link" href="https://github.com/CathedralOS/Omega" target="_blank" rel="noopener">GitHub</a>
     </div>
   </header>
 
@@ -32,96 +35,107 @@
       <section class="panel">
         <div class="panel-head">
           <span class="panel-title">Profiles</span>
-          <span class="panel-sub">Select a profile to inspect · use Compare ↗ for multi-profile graphs</span>
+          <span class="panel-sub" id="overlayLegend"></span>
         </div>
         <div class="profile-grid" id="profileGrid"></div>
       </section>
 
-      <!-- Row 2: 4 Stat Tiles -->
+      <!-- Row 2: 4 High-Level Stat Tiles -->
       <section class="stat-grid" id="statGrid"></section>
 
-      <!-- Row 3: Pipeline Phases + Runtime Kernels -->
-      <section class="split-main">
+      <!-- Row 3: Full-Width Pipeline Phases (Psi vs. Native Lowering) -->
+      <section class="split-even">
         <div class="panel">
           <div class="panel-head">
-            <span class="panel-title">Pipeline Phases · <span id="activeProfileLabel" class="accent"></span></span>
-            <div class="panel-actions">
-              <div class="mode-switch" role="group" aria-label="Scale mode">
-                <button class="mode-btn active" id="modeLog" type="button">Wall (log)</button>
-                <button class="mode-btn" id="modePct" type="button">100% Share</button>
+            <span class="panel-title">Psi Pipeline · <span id="psiProfileLabel" class="accent"></span></span>
+            <div class="head-controls">
+              <div class="stage-bulk">
+                <button class="text-btn" id="psiAll" type="button">All</button>
+                <span class="sep">/</span>
+                <button class="text-btn" id="psiNone" type="button">None</button>
               </div>
-              <button class="popout-btn" data-compare-tab="compile" type="button" title="Compare profiles">Compare ↗</button>
+              <div class="mode-switch" role="group" aria-label="Psi scale mode">
+                <button class="mode-btn active" data-panel="psi" data-mode="log" type="button">Log</button>
+                <button class="mode-btn" data-panel="psi" data-mode="linear" type="button">Linear</button>
+                <button class="mode-btn" data-panel="psi" data-mode="pct" type="button">100%</button>
+              </div>
             </div>
           </div>
-          <div class="phase-legend" id="phaseLegend"></div>
-          <div class="phase-rows" id="phaseRows"></div>
-          <div class="alert-strip" id="alertStrip"></div>
+          <div class="stage-filter" id="psiStageFilter"></div>
+          <div class="phase-rows" id="psiPhaseRows"></div>
         </div>
 
         <div class="panel">
           <div class="panel-head">
-            <span class="panel-title">Runtime Benchmarks</span>
-            <div class="panel-actions">
-              <span class="panel-sub">native/Psi AGREE</span>
-              <button class="popout-btn" data-compare-tab="runtime" type="button" title="Compare profiles">Compare ↗</button>
+            <span class="panel-title">Native Lowering · <span id="nativeProfileLabel" class="accent"></span></span>
+            <div class="head-controls">
+              <div class="stage-bulk">
+                <button class="text-btn" id="nativeAll" type="button">All</button>
+                <span class="sep">/</span>
+                <button class="text-btn" id="nativeNone" type="button">None</button>
+              </div>
+              <div class="mode-switch" role="group" aria-label="Native scale mode">
+                <button class="mode-btn active" data-panel="native" data-mode="log" type="button">Log</button>
+                <button class="mode-btn" data-panel="native" data-mode="linear" type="button">Linear</button>
+                <button class="mode-btn" data-panel="native" data-mode="pct" type="button">100%</button>
+              </div>
             </div>
           </div>
-          <div class="kernel-rows" id="kernelRows"></div>
+          <div class="stage-filter" id="nativeStageFilter"></div>
+          <div class="phase-rows" id="nativePhaseRows"></div>
         </div>
       </section>
 
-      <!-- Row 4: History Time Series -->
+      <!-- Row 4: Runtime Benchmarks -->
+      <section class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Runtime Benchmarks</span>
+          <span class="panel-sub">native/Psi AGREE</span>
+        </div>
+        <div class="kernel-grid" id="kernelRows"></div>
+      </section>
+
+      <!-- Row 5: App Carveouts (Specialized Head-to-Head App Sections) -->
+      <section id="appSection" hidden>
+        <div class="section-bar">
+          <span class="section-label">App Benchmarks · <span id="appProfileLabel" class="accent"></span></span>
+          <div class="mode-switch" role="group" aria-label="App scale mode">
+            <button class="mode-btn active" data-app-scale="log" type="button">Log</button>
+            <button class="mode-btn" data-app-scale="linear" type="button">Linear</button>
+          </div>
+        </div>
+        <div class="app-grid" id="appGrid"></div>
+      </section>
+
+      <!-- Row 6: History Time Series (dropdowns) -->
       <section class="split-even">
         <div class="panel">
           <div class="panel-head">
             <span class="panel-title">Compile Time History</span>
-            <div class="mode-switch" id="compileHistFilter" role="group" aria-label="Workload filter"></div>
+            <select class="ctrl-select" id="compileHistSelect" aria-label="Compile history series"></select>
           </div>
           <div id="compileHistChart"></div>
         </div>
 
         <div class="panel">
           <div class="panel-head">
-            <span class="panel-title">Build &amp; Runtime History</span>
-            <div class="mode-switch" id="otherHistFilter" role="group" aria-label="Metric filter">
-              <button class="mode-btn active" data-metric="lexer" type="button">omega_lexer (MiB/s)</button>
-              <button class="mode-btn" data-metric="build" type="button">Compiler Build (s)</button>
-            </div>
+            <span class="panel-title">Runtime History</span>
+            <select class="ctrl-select" id="runtimeHistSelect" aria-label="Runtime history series"></select>
           </div>
-          <div id="otherHistChart"></div>
+          <div id="runtimeHistChart"></div>
         </div>
       </section>
 
-      <!-- Row 5: Collapsible Raw Tables -->
+      <!-- Row 7: Collapsible Raw Tables -->
       <details class="panel raw-details">
         <summary class="panel-head raw-summary">
-          <span class="panel-title">Raw Tables (Workloads, Kernels, History)</span>
+          <span class="panel-title">Raw Tables</span>
           <span class="panel-sub">expand</span>
         </summary>
         <div class="raw-body" id="rawTables"></div>
       </details>
     </div>
   </main>
-
-  <!-- Cross-Profile Comparison Pop-Out -->
-  <dialog class="compare-dialog" id="compareModal">
-    <div class="modal-head">
-      <div>
-        <span class="modal-title">Cross-Profile Comparison</span>
-        <span class="panel-sub" id="compareMeta"></span>
-      </div>
-      <button class="close-btn" id="closeCompareBtn" type="button" aria-label="Close">✕</button>
-    </div>
-    <div class="compare-controls">
-      <div class="compare-checks" id="compareChecks"></div>
-      <div class="mode-switch" id="compareViewTabs" role="group" aria-label="Comparison view">
-        <button class="mode-btn active" data-view="all" type="button">All</button>
-        <button class="mode-btn" data-view="compile" type="button">Compile Cost</button>
-        <button class="mode-btn" data-view="runtime" type="button">Runtime &amp; Lexer</button>
-      </div>
-    </div>
-    <div class="compare-body" id="compareBody"></div>
-  </dialog>
 
   <script src="benchmarks.js"></script>
 </body>

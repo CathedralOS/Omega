@@ -1,12 +1,15 @@
 use super::*;
 
-const MAX_HOISTED_PER_LOOP: usize = 6;
+const MAX_HOISTED_PER_LOOP: usize = 16;
 
 fn is_licm_hoistable_kind(kind: &SelectedInstructionKind) -> bool {
     matches!(
         kind,
         SelectedInstructionKind::MaterializeI64 { .. }
             | SelectedInstructionKind::PackedMaterializeZero
+            | SelectedInstructionKind::PackedFromGpr64ZeroExtend
+            | SelectedInstructionKind::PackedToGpr64
+            | SelectedInstructionKind::PackedFromGpr64Pair
             | SelectedInstructionKind::BitsToFloat32
             | SelectedInstructionKind::BitsToFloat64
             | SelectedInstructionKind::Float32ToBits

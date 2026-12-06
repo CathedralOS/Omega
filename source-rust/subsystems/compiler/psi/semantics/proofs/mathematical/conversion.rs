@@ -62,121 +62,93 @@ pub fn weak_head_normalize_retaining(
     if !matches!(first_node, Term::Constant { .. }) && weak_head_focus(first_node).is_none() {
         return Ok(term);
     }
+    struct PendingMajor {
+        frames: Vec<(TermHandle, usize)>,
+        recursor_term: TermHandle,
+        recursor_index: u32,
+        levels: Vec<super::term::Level>,
+        needed: usize,
+    }
     let mut current = term;
     let mut frames = Vec::new();
+    let mut pending_majors: Vec<PendingMajor> = Vec::new();
+    let mut focus = true;
     'normalize: loop {
-        loop {
-            match arena.node(current) {
-                Term::Constant {
-                    declaration,
-                    levels,
-                } => {
-                    let index = *declaration;
-                    let Some(declaration) = signature.get(index) else {
-                        return Err(CoreError::UnknownDeclaration {
-                            declaration: index,
-                            signature_len: signature.len(),
-                        });
-                    };
-                    if retained(index) {
-                        break;
-                    }
-                    if let Some(body) = declaration.body {
-                        budget.consume()?;
-                        if levels.is_empty() || arena.has_level_params(body) == Some(false) {
-                            current = body;
-                        } else {
-                            let levels = levels.clone();
-                            current =
-                                instantiate_levels(arena, body, &levels).map_err(|index| {
-                                    CoreError::UnboundLevelParameter {
-                                        index,
-                                        arity: declaration.level_arity,
-                                    }
-                                })?;
+        if focus {
+            loop {
+                match arena.node(current) {
+                    Term::Constant {
+                        declaration,
+                        levels,
+                    } => {
+                        let index = *declaration;
+                        let Some(declaration) = signature.get(index) else {
+                            return Err(CoreError::UnknownDeclaration {
+                                declaration: index,
+                                signature_len: signature.len(),
+                            });
+                        };
+                        if retained(index) {
+                            break;
                         }
-                    } else if let Some(recursor) = signature.get_recursor(index) {
-                        let needed = recursor.total_args();
-                        if frames.len() >= needed
-                            && levels.len() == recursor.inductive_level_arity as usize + 1
-                            && frames[frames.len() - needed..]
-                                .iter()
-                                .all(|&(parent, slot)| {
-                                    slot == 0 && matches!(arena.node(parent), Term::Apply { .. })
-                                })
-                        {
-                            let levels = levels.clone();
-                            let Term::Apply {
-                                argument: major, ..
-                            } = *arena.node(frames[frames.len() - needed].0)
-                            else {
-                                unreachable!()
-                            };
-                            let major_whnf = weak_head_normalize_retaining(
-                                arena, signature, major, budget, retained,
-                            )?;
-                            if let Some((ctor_index, ctor_fields)) =
-                                super::inductive::match_constructor(
-                                    arena, signature, recursor, major_whnf,
-                                )
-                            {
-                                budget.consume()?;
-                                let prefix_len =
-                                    recursor.num_params + recursor.num_mutual + recursor.num_minors;
-                                let rec_prefix = if prefix_len == 0 {
-                                    Some(current)
-                                } else {
-                                    let start = frames.len() - prefix_len;
-                                    let mut expected_fn = current;
-                                    let mut chain_ok = true;
-                                    for i in (start..frames.len()).rev() {
-                                        if let Term::Apply { function, .. } =
-                                            *arena.node(frames[i].0)
-                                            && function == expected_fn
-                                        {
-                                            expected_fn = frames[i].0;
-                                        } else {
-                                            chain_ok = false;
-                                            break;
+                        if let Some(body) = declaration.body {
+                            budget.consume()?;
+                            if levels.is_empty() || arena.has_level_params(body) == Some(false) {
+                                current = body;
+                            } else {
+                                let levels = levels.clone();
+                                current =
+                                    instantiate_levels(arena, body, &levels).map_err(|index| {
+                                        CoreError::UnboundLevelParameter {
+                                            index,
+                                            arity: declaration.level_arity,
                                         }
-                                    }
-                                    chain_ok.then_some(frames[start].0)
+                                    })?;
+                            }
+                        } else if let Some(recursor) = signature.get_recursor(index) {
+                            let needed = recursor.total_args();
+                            if frames.len() >= needed
+                                && levels.len() == recursor.inductive_level_arity as usize + 1
+                                && frames[frames.len() - needed..]
+                                    .iter()
+                                    .all(|&(parent, slot)| {
+                                        slot == 0
+                                            && matches!(arena.node(parent), Term::Apply { .. })
+                                    })
+                            {
+                                let levels = levels.clone();
+                                let Term::Apply {
+                                    argument: major, ..
+                                } = *arena.node(frames[frames.len() - needed].0)
+                                else {
+                                    unreachable!()
                                 };
-                                let mut rec_args = Vec::with_capacity(needed);
-                                for _ in 0..needed {
-                                    let (parent, _) = frames.pop().unwrap();
-                                    let Term::Apply { argument, .. } = *arena.node(parent) else {
-                                        unreachable!()
-                                    };
-                                    rec_args.push(argument);
-                                }
-                                current = super::inductive::reduce_recursor(
-                                    arena,
-                                    index,
-                                    &levels,
-                                    recursor,
-                                    rec_prefix,
-                                    &rec_args,
-                                    ctor_index,
-                                    &ctor_fields,
-                                )?;
+                                pending_majors.push(PendingMajor {
+                                    frames: std::mem::take(&mut frames),
+                                    recursor_term: current,
+                                    recursor_index: index,
+                                    levels,
+                                    needed,
+                                });
+                                current = major;
                                 continue 'normalize;
                             }
+                            break;
+                        } else {
+                            break;
                         }
-                        break;
-                    } else {
-                        break;
                     }
+                    node => match weak_head_focus(node) {
+                        Some((child, slot)) => {
+                            frames.push((current, slot));
+                            current = child;
+                        }
+                        None => break,
+                    },
                 }
-                node => match weak_head_focus(node) {
-                    Some((child, slot)) => {
-                        frames.push((current, slot));
-                        current = child;
-                    }
-                    None => break,
-                },
             }
         }
+        focus = true;
         while let Some((parent, slot)) = frames.pop() {
             match (arena.node(parent), arena.node(current)) {
                 (Term::Apply { argument, .. }, Term::Lambda { body, .. }) => {
@@ -230,6 +202,61 @@ pub fn weak_head_normalize_retaining(
                 _ => {}
             }
             current = replace_head_focus(arena, parent, slot, current);
+        }
+        if let Some(pending) = pending_majors.pop() {
+            let major_whnf = current;
+            frames = pending.frames;
+            current = pending.recursor_term;
+            let index = pending.recursor_index;
+            let needed = pending.needed;
+            let recursor = signature
+                .get_recursor(index)
+                .expect("pending recursor exists in signature");
+            if let Some((ctor_index, ctor_fields)) =
+                super::inductive::match_constructor(arena, signature, recursor, major_whnf)
+            {
+                budget.consume()?;
+                let prefix_len = recursor.num_params + recursor.num_mutual + recursor.num_minors;
+                let rec_prefix = if prefix_len == 0 {
+                    Some(current)
+                } else {
+                    let start = frames.len() - prefix_len;
+                    let mut expected_fn = current;
+                    let mut chain_ok = true;
+                    for i in (start..frames.len()).rev() {
+                        if let Term::Apply { function, .. } = *arena.node(frames[i].0)
+                            && function == expected_fn
+                        {
+                            expected_fn = frames[i].0;
+                        } else {
+                            chain_ok = false;
+                            break;
+                        }
+                    }
+                    chain_ok.then_some(frames[start].0)
+                };
+                let mut rec_args = Vec::with_capacity(needed);
+                for _ in 0..needed {
+                    let (parent, _) = frames.pop().unwrap();
+                    let Term::Apply { argument, .. } = *arena.node(parent) else {
+                        unreachable!()
+                    };
+                    rec_args.push(argument);
+                }
+                current = super::inductive::reduce_recursor(
+                    arena,
+                    index,
+                    &pending.levels,
+                    recursor,
+                    rec_prefix,
+                    &rec_args,
+                    ctor_index,
+                    &ctor_fields,
+                )?;
+                continue 'normalize;
+            }
+            focus = false;
+            continue 'normalize;
         }
         return Ok(current);
     }

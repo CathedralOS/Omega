@@ -6,7 +6,8 @@ machine build(builder: @mutable BuildPlan) {
  builder.product = BuildProduct::Application { name: "independent_opaque_local" };
  mutable renamed_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "producer" });
  |dependency|::with_alias(@mutable renamed_dependency, "renamed");
- let renamed_registration: DependencyRegistration = Build::dependency(builder, renamed_dependency);
+ let renamed_reach: [BoundaryServiceReference; 1] = [Build::service::<|renamed|::AddressParts>(builder)];
+ let renamed_registration: DependencyRegistration = |dependency|::add(builder, renamed_dependency, @renamed_reach[..]);
  Build::select_representation::<|renamed|::InternetAddress, |renamed|::AddressRepresentation>(builder);
  Build::select_provider::<|renamed|::AddressBridge, |renamed|::AddressBridgeProvider>(builder, linux_arm64, CompositionMode::Independent);
  Build::select_provider::<|renamed|::AddressBridge, |renamed|::AddressBridgeProvider>(builder, windows_arm64, CompositionMode::Independent);

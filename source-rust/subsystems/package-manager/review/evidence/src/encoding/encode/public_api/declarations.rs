@@ -41,6 +41,24 @@ use crate::record::PackageReviewDomainObservationDemand;
 use crate::record::PackageReviewDomainRequirements;
 use crate::record::PackageReviewDomainSemanticRole;
 
+pub(in crate::encoding::encode) fn mathematical_definition(
+    encoder: &mut Encoder,
+    definition: &crate::record::PackagePolicyMathematicalDefinition,
+) -> Result<(), PackageReviewEncodingError> {
+    encoder.field_by("identity", &definition.identity, encode_nominal)?;
+    encoder.sequence_field(
+        "parameter_types",
+        &definition.parameter_types,
+        encode_type_identity,
+    )?;
+    encoder.field_by("result_type", &definition.result_type, encode_type_identity)?;
+    encoder.field_by(
+        "body",
+        &definition.body,
+        super::super::values::expressions::encode_contract_expression,
+    )
+}
+
 pub(in crate::encoding::encode) fn type_alias(
     encoder: &mut Encoder,
     alias: &crate::record::PackagePolicyTypeAlias,

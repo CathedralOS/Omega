@@ -693,9 +693,14 @@ mod statement_nodes {
                     syntax_trees,
                     syntax_trees.expressions.expression_handles(call.arguments),
                 )?;
-                let receiver = syntax_trees
-                    .expression_identifier_path(call.receiver)
-                    .expect("a named transition has a static receiver path");
+                // Stage 01 classifies only bare unqualified calls as named
+                // transition targets (`classify_transition_target_handle`).
+                debug_assert!(
+                    syntax_trees
+                        .expression_identifier_path(call.receiver)
+                        .is_some_and(|path| path.is_empty()),
+                    "a named transition target carries no receiver path"
+                );
                 for offset in 0..if unconditional { arguments.count() } else { 0 } {
                     let argument =
                         expression_table(lowerer).expression_handles(arguments)[offset as usize];
@@ -718,11 +723,7 @@ mod statement_nodes {
                         callee,
                         unresolved_name: Default::default(),
                         operational_acknowledgement: call.operational_acknowledgement,
-                        path: lower_statement_path_members(
-                            lowerer,
-                            syntax_trees,
-                            receiver.into_iter().chain([&call.target]),
-                        ),
+                        path: lower_statement_path_members(lowerer, syntax_trees, [&call.target]),
                         arguments,
                         evidence_arguments: lower_names(syntax_trees, &call.evidence_arguments)
                             .into_boxed_slice(),

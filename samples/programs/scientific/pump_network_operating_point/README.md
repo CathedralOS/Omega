@@ -76,32 +76,17 @@ roots, exact and fractional tangencies, shutoff, no intersection, unmet demands,
 invalid model fields and malformed runtime records. `data/freeze.sha256` freezes
 its artifact before compiler check or runtime execution.
 
-From the repository root, with a compiler built from the recorded base and
-`OMEGA_LIBRARY_ROOT` set to this checkout's `source/library`:
+The regular sample gate uses the frozen `rational` case. It sends the nine input
+integers in `input.txt` to the native program and to Psi, then compares each
+run with `expected_stdout.txt` and `expected_native_exit.txt`. The expected
+`ROOT` row encloses Q=4 exactly, and the `SUMMARY` row counts one feasible root.
+Run it and both fixed-array controls from the repository root:
 
-```
-omega --check --target linux_x86_64 samples/cli/independent/pump_network_operating_point/main.omg
-omega packages update --project samples/cli/independent/pump_network_operating_point --target linux_x86_64
-```
-
-Inspect every pending package review. Accept only if authorized, then use the
-ordinary `omega packages update --resume --project ...` route. Package denial is a
-remaining blocker, not permission to retry acceptance or bypass review.
-
-```
-omega run --keep samples/cli/scientific/pump_network_operating_point/main.omg < samples/cli/scientific/pump_network_operating_point/data/rational.in
-omega psi inspect --machine main --target linux_x86_64 samples/cli/scientific/pump_network_operating_point/main.omg
-omega --check samples/cli/scientific/pump_network_operating_point/controls/intended_invalid/main.omg
-omega --check samples/cli/scientific/pump_network_operating_point/controls/valid_extent/main.omg
+```sh
+mbx xtask sample-gate --filter samples/programs/scientific/pump_network_operating_point
 ```
 
-The intended-invalid command must reject the fixed-array extent rule pinned in the control's
-`expected.txt`; rejection for another reason is not acceptance. It has its own
-complete root, takes no runtime input and is never imported by the application.
-The positive extent control must check successfully. The Terminal matrix stages
-unchanged application modules temporarily under the repository test tree and
-uses its documented fixture acceptance policy. It requires all 76 authored
-native and Terminal outputs and exits; it does not rewrite any corpus golden.
-Supporting immutable evidence and command results belong in `evidence/`;
-generated artifacts belong in ignored `build/`. `evidence/assignment.txt` retains
-the isolated scope and base. See `evidence/validation.md` for actual route results.
+The invalid control calls `branch_total` with a one-element array where the
+machine requires two. Its `expected.txt` pins that diagnostic. The positive control passes a two-element array to the
+same helper and must check successfully. A full solver verification compares
+stdout and exit status on both engines for all 76 cases in `data/expected.json`.

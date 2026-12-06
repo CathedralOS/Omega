@@ -189,6 +189,13 @@ envelope. Projection limits: 65,536 rows, 128 MiB row-table/buffer storage,
 only lower caps). Sizing and charging happen before allocation, and one budget
 can span both compared graphs (excluding allocator overhead and borrowed policy).
 
+Baseline version 79 adds a public mathematical definition inventory after type
+aliases. Each row (tag 29) records its package-owned declaration, the ordered
+parameter types, the declared result type and its checked source expression.
+Names in the expression refer to parameters by position. Changing a parameter
+name preserves the row, while changing the body or a type changes it. Baselines
+through version 78 keep their original encoding.
+
 ## Current capture support
 
 [The V1 capture implementation](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/source-rust/subsystems/package-manager/review/evidence/v1-product-capture/capture.md)
