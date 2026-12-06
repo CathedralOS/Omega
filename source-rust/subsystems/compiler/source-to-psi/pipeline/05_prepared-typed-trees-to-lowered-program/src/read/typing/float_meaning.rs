@@ -98,13 +98,18 @@ impl Program<'_> {
         if !typed.expression_table.expression_is_valid(term) {
             return Err(unavailable(id, "missing float meaning subject"));
         }
+        let term_source = crate::SourceOrigin::of(typed.expression_table.source_span(term));
         let call = match typed.expression_table.expression(term) {
             ExpressionNode::Name(name)
                 if name.reserved_result_of.is_valid() && !name.static_application.is_valid() =>
             {
                 self.require_result_owner(id, scope, name.reserved_result_of)?;
                 let (body_scope, body) = result.ok_or_else(|| {
-                    unavailable(id, "float meaning result outside its return clause")
+                    crate::reject(
+                        id,
+                        term_source,
+                        "float meaning result outside its return clause",
+                    )
                 })?;
                 return self.meaning_term(id, body_scope, body, values, None);
             }
@@ -120,14 +125,19 @@ impl Program<'_> {
         match self.meaning_primitive(id, machine, call.target_symbol)? {
             Some(Primitive::Projection(projection, expected)) => {
                 let [argument] = typed.expression_table.expression_handles(call.arguments) else {
-                    return Err(unavailable(id, "float projection without its one operand"));
+                    return Err(crate::reject(
+                        id,
+                        term_source,
+                        "float projection without its one operand",
+                    ));
                 };
                 let (source, supplied) = self
                     .clause_term(id, scope, *argument, ClauseUse::Scalar(Some(expected)))?
                     .scalar(id)?;
                 if supplied.scalar() != Some(expected) {
-                    return Err(unavailable(
+                    return Err(crate::reject(
                         id,
+                        crate::SourceOrigin::of(typed.expression_table.source_span(*argument)),
                         "float projection changes its source carrier",
                     ));
                 }
@@ -141,7 +151,7 @@ impl Program<'_> {
                 )
             }
             Some(Primitive::Application(operation)) => {
-                self.meaning_application(id, scope, operation, call, values, result)
+                self.meaning_application(id, scope, operation, call, term_source, values, result)
             }
             None => self.unfold_meaning(id, scope, call, values),
         }
@@ -339,19 +349,25 @@ impl Program<'_> {
             .ok_or_else(unknown)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn meaning_application(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
         operation: FloatSemanticOperation,
         call: &TableCallExpression,
+        call_source: crate::SourceOrigin,
         values: &mut Vec<Value>,
         result: Option<(&ClauseScope<'_>, ExpressionHandle)>,
     ) -> Checked<Slot> {
         let typed = self.typed;
         let args = typed.expression_table.expression_handles(call.arguments);
         if operation.parameters().len() != args.len() {
-            return Err(unavailable(id, "incomplete float semantic signature"));
+            return Err(crate::reject(
+                id,
+                call_source,
+                "incomplete float semantic signature",
+            ));
         }
         let mut operands = Vec::with_capacity(args.len());
         let mut declared_format = None;
@@ -380,8 +396,9 @@ impl Program<'_> {
                         .clause_term(id, scope, argument, ClauseUse::Scalar(Some(expected)))?
                         .scalar(id)?;
                     if supplied.scalar() != Some(expected) {
-                        return Err(unavailable(
+                        return Err(crate::reject(
                             id,
+                            crate::SourceOrigin::of(typed.expression_table.source_span(argument)),
                             "float semantic integer operand changes carrier",
                         ));
                     }
@@ -431,8 +448,9 @@ impl Program<'_> {
                 .and_then(|symbol| typed.core_vocabulary(symbol))
                 != Some(CoreVocabulary::FloatMeaning)
             {
-                return Err(unavailable(
+                return Err(crate::reject(
                     id,
+                    crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                     "float meaning call returns a different declared type",
                 ));
             }
@@ -559,9 +577,12 @@ impl Program<'_> {
                     }
                     let (ty, [left, right], _) =
                         program.identity_inputs(id, &nested, expression, call)?;
+                    let expr_source =
+                        crate::SourceOrigin::of(typed.expression_table.source_span(expression));
                     if typed.core_vocabulary(ty) != Some(CoreVocabulary::FloatMeaning) {
-                        return Err(unavailable(
+                        return Err(crate::reject(
                             id,
+                            expr_source,
                             "float meaning guarantee changes its subject type",
                         ));
                     }
@@ -572,8 +593,9 @@ impl Program<'_> {
                     let left = program.meaning_term(id, &nested, left, &mut values, result)?;
                     let right = program.meaning_term(id, &nested, right, &mut values, result)?;
                     if left != right {
-                        return Err(unavailable(
+                        return Err(crate::reject(
                             id,
+                            expr_source,
                             "float meaning wrapper does not establish its result identity",
                         ));
                     }
