@@ -1205,6 +1205,35 @@ fn unjudged_refusal(line: &str) -> bool {
         || line.contains("the checker does not support this construct yet")
 }
 
+/// The lexer and parser prefix the reason with `path:line:column: `.
+/// Later stages print the location on a separate line. Keep filenames in
+/// the actual error, including qualified declarations and missing imports.
+fn rejection_message(line: &str) -> Option<&str> {
+    fn source_at_position(location: &str) -> Option<&str> {
+        let (prefix, column) = location.rsplit_once(':')?;
+        let (path, line) = prefix.rsplit_once(':')?;
+        let decimal = |s: &str| !s.is_empty() && s.bytes().all(|byte| byte.is_ascii_digit());
+        (decimal(line) && decimal(column) && !path.is_empty()).then_some(path)
+    }
+
+    let message = line.trim_start();
+    if (message.starts_with("at ") || message.starts_with("in package `"))
+        && source_at_position(message).is_some()
+    {
+        return None;
+    }
+    if let Some(error) = message.strip_prefix("error: ") {
+        for (end, _) in error.match_indices(": ") {
+            if let Some(path) = source_at_position(&error[..end])
+                && (path.ends_with(".omg") || Path::new(path).is_absolute())
+            {
+                return Some(&error[end + 2..]);
+            }
+        }
+    }
+    Some(line)
+}
+
 /// Whether a negative sample's `--check` was refused for the reason it pins:
 /// a normal rejection (exit 1) whose diagnostics hold every
 /// `rejection_contains` fragment and, when given, one `rejection_any_contains`
@@ -1227,7 +1256,12 @@ pub fn judge_rejection(
     // supported yet ... with no claim that it is wrong", or no product
     // route) says nothing about the fact a negative pins, even when its text
     // happens to contain the pinned fragment.
-    if let Some(line) = diagnostics.lines().find(|line| unjudged_refusal(line)) {
+    let reasons = diagnostics
+        .lines()
+        .filter_map(rejection_message)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if let Some(line) = reasons.lines().find(|line| unjudged_refusal(line)) {
         return Err(format!("refused without a verdict: {}", line.trim()));
     }
     let fold = |text: &str| {
@@ -1237,11 +1271,11 @@ pub fn judge_rejection(
             text.to_owned()
         }
     };
-    let haystack = fold(diagnostics);
+    let haystack = fold(&reasons);
     for frag in &project.rejection {
         if !haystack.contains(&fold(frag)) {
             return Err(format!(
-                "missing rejection fragment {frag:?} in: {haystack}"
+                "missing rejection fragment {frag:?} in: {diagnostics}"
             ));
         }
     }
@@ -1252,7 +1286,7 @@ pub fn judge_rejection(
             .any(|frag| haystack.contains(&fold(frag)))
     {
         return Err(format!(
-            "missing any rejection fragment {:?} in: {haystack}",
+            "missing any rejection fragment {:?} in: {diagnostics}",
             project.rejection_any
         ));
     }
@@ -2276,6 +2310,30 @@ mod tests {
         )
         .unwrap();
         project_at(directory, directory).unwrap()
+    }
+
+    #[test]
+    fn locations_cannot_satisfy_a_sample_rejection() {
+        let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let mut sample = invalid_sample(&directory);
+        sample.rejection = vec!["lifetime".to_owned()];
+        for diagnostic in [
+            "error: /samples/caller_lifetime/main.omg:1:33: expected expression",
+            r"error: C:\samples\caller_lifetime\main.omg:1:33: expected expression",
+            "  error: expected expression\n    at caller_lifetime/main.omg:1:33",
+            "  error: expected expression\n    in package `caller_lifetime`, main.omg:1:33",
+        ] {
+            let reason = judge_rejection(&sample, Some(1), diagnostic).unwrap_err();
+            assert!(reason.contains("missing rejection fragment") && reason.contains(diagnostic));
+        }
+        let message = "error: path: with space/main.omg:2:3: lifetime differs in main.omg::view";
+        sample.rejection_any = vec!["main.omg::view".to_owned()];
+        assert!(judge_rejection(&sample, Some(1), message).is_ok());
+        sample.rejection_any = vec!["with space".to_owned()];
+        assert!(judge_rejection(&sample, Some(1), message).is_err());
+        sample.rejection_any.clear();
+        assert!(judge_rejection(&sample, Some(1), "error: lifetime ID 1:2:3: invalid").is_ok());
+        fs::remove_dir_all(directory).unwrap();
     }
 
     /// A negative earns credit for a verdict that holds its pinned fragment,
