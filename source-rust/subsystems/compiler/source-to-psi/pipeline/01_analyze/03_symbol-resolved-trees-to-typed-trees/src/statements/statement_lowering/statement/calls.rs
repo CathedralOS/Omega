@@ -17,7 +17,9 @@ pub(crate) fn lower_call_statement(
         &lowerer.source_trees.tables.bodies.expressions,
         call.callee,
     ) {
-        return Ok(StatementNode::Call(lower_ordinary_call(lowerer, call)?));
+        return Ok(StatementNode::Call(Box::new(lower_ordinary_call(
+            lowerer, call,
+        )?)));
     }
     let table = resolved_statements(lowerer.source_trees);
     let arguments = table.expression_handles(call.arguments);
@@ -109,7 +111,7 @@ pub(crate) fn lower_call_statement(
             // protocol call typing spells is not that call.
             lowered.authored_call_selection = None;
         }
-        return Ok(StatementNode::Call(lowered));
+        return Ok(StatementNode::Call(Box::new(lowered)));
     }
     if let Some(request) = crate::expressions::product_selections::request(
         lowerer.source_trees,
@@ -156,7 +158,9 @@ pub(crate) fn lower_call_statement(
             .attach_authored_selection_occurrences(expression, occurrences);
         return Ok(StatementNode::Expression(expression));
     }
-    Ok(StatementNode::Call(lower_ordinary_call(lowerer, call)?))
+    Ok(StatementNode::Call(Box::new(lower_ordinary_call(
+        lowerer, call,
+    )?)))
 }
 
 fn lower_ordinary_call(

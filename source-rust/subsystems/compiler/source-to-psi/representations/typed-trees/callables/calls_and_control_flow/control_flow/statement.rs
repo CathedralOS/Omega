@@ -342,7 +342,7 @@ pub enum StatementNode {
     Assembly(AssemblyControlPoint),
     AssemblyFact(TableAssemblyFact),
     Assignment(TableAssignment),
-    Call(TableCall),
+    Call(Box<TableCall>),
     Expression(ExpressionHandle),
     Evaluate {
         expression: ExpressionHandle,
@@ -357,7 +357,7 @@ impl StatementNode {
         let StatementNode::Call(call) = self else {
             return None;
         };
-        Some(call)
+        Some(call.as_ref())
     }
 
     pub fn as_expression(&self) -> Option<&ExpressionHandle> {

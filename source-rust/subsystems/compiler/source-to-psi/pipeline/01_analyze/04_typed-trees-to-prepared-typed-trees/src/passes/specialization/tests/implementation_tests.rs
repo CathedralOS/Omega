@@ -345,7 +345,7 @@ fn source_with_record_children(typed_record: bool, with_children: bool) -> Sourc
     };
     let through = program
         .expression_table
-        .insert(ExpressionNode::Call(through));
+        .insert(ExpressionNode::Call(Box::new(through)));
     let target = program
         .statement_table
         .insert_transition_target(TransitionTargetNode::Value(through));
@@ -361,7 +361,9 @@ fn source_with_record_children(typed_record: bool, with_children: bool) -> Sourc
                 ..Default::default()
             }),
         );
-        let value = program.expression_table.insert(ExpressionNode::Call(call));
+        let value = program
+            .expression_table
+            .insert(ExpressionNode::Call(Box::new(call)));
         program
             .statement_table
             .insert_transition_target(TransitionTargetNode::Value(value))
@@ -426,7 +428,9 @@ fn source_with_record_children(typed_record: bool, with_children: bool) -> Sourc
                     ..Default::default()
                 }),
             );
-            let value = program.expression_table.insert(ExpressionNode::Call(call));
+            let value = program
+                .expression_table
+                .insert(ExpressionNode::Call(Box::new(call)));
             let child_target = program
                 .statement_table
                 .insert_transition_target(TransitionTargetNode::Value(value));
@@ -465,7 +469,7 @@ fn source_with_record_children(typed_record: bool, with_children: bool) -> Sourc
             let applied = call(program, holder, advance_state, "advance", Some(argument));
             let initial_value = program
                 .expression_table
-                .insert(ExpressionNode::Call(applied));
+                .insert(ExpressionNode::Call(Box::new(applied)));
             StatementNode::LocalData(TableLocalData {
                 symbol: local,
                 name: Identifier::generated(spelled),
@@ -543,7 +547,7 @@ fn calls(program: &TypedTrees, machine: SymbolHandle) -> Vec<&TableCallExpressio
                 _ => return None,
             };
             match program.expression_table.expression(value) {
-                ExpressionNode::Call(call) => Some(call),
+                ExpressionNode::Call(call) => Some(call.as_ref()),
                 _ => None,
             }
         })
@@ -922,7 +926,7 @@ fn a_typed_const_record_keeps_its_value_binding_and_exact_named_call() {
                     .expression_table
                     .iter_expressions()
                     .find_map(|(handle, node)| {
-                        matches!(node, ExpressionNode::Call(call) if std::ptr::eq(call, member))
+                        matches!(node, ExpressionNode::Call(call) if std::ptr::eq(call.as_ref(), member))
                             .then_some(handle)
                     })
                     .unwrap(),

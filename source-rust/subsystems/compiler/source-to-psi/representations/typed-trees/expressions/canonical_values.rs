@@ -212,7 +212,7 @@ fn materialize_static_callable(
             symbols::SymbolHandle::invalid(),
         ),
     };
-    Some(ExpressionNode::MachineValue(
+    Some(ExpressionNode::MachineValue(Box::new(
         crate::source_state::callable_values::MachineValue {
             type_reference: declared_type,
             selected: crate::source_state::expression::StaticMachineArgument {
@@ -225,7 +225,7 @@ fn materialize_static_callable(
             requirement,
             requirement_binding: None,
         },
-    ))
+    )))
 }
 
 fn materialize_carrier(
@@ -581,7 +581,7 @@ fn matches_materialized(
                         ..Default::default()
                     },
                     application: crate::source_state::static_applications::StaticMachineApplicationHandle::invalid(),
-                    ..first_row.clone()
+                    ..(**first_row).clone()
                 };
                 return program
                     .canonical_static_callable_value(&synthetic, sources)

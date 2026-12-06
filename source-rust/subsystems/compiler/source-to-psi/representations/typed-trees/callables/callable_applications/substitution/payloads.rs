@@ -915,14 +915,16 @@ impl CallableApplication {
             .static_machine_application_mut(application);
         row.lexical_owner = self.region_scope;
         row.binding_declaration = target;
-        Ok(expression::ExpressionNode::MachineValue(MachineValue {
-            type_reference,
-            selected,
-            application,
-            conformance,
-            requirement,
-            requirement_binding,
-        }))
+        Ok(expression::ExpressionNode::MachineValue(Box::new(
+            MachineValue {
+                type_reference,
+                selected,
+                application,
+                conformance,
+                requirement,
+                requirement_binding,
+            },
+        )))
     }
 
     /// Copied statements, expressions and stored selections retain the same

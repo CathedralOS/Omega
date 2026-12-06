@@ -263,7 +263,7 @@ fn source() -> Source {
             );
         let value = name(&mut program, symbol);
         let arguments = program.statement_table.insert_expression_handles([value]);
-        statements.push(StatementNode::Call(
+        statements.push(StatementNode::Call(Box::new(
             crate::source_state::statement::TableCall {
                 authored_machine_application: application,
                 target_symbol: root_entry,
@@ -273,7 +273,7 @@ fn source() -> Source {
                 discards_result: true,
                 ..Default::default()
             },
-        ));
+        )));
         applications.push(application);
     }
     let parameters = program.state_parameters.insert_many(formals);

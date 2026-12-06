@@ -1671,18 +1671,18 @@ mod fixed_canonical_index_identity_tests {
             .program
             .expression_table
             .insert_expression_handles([ty_e, tx_e]);
-        let call_xy = fixture.expression(ExpressionNode::Call(TableCallExpression {
+        let call_xy = fixture.expression(ExpressionNode::Call(Box::new(TableCallExpression {
             target_symbol: add_fn,
             target: Identifier::generated("Selected"),
             arguments: args_xy,
             ..Default::default()
-        }));
-        let call_yx = fixture.expression(ExpressionNode::Call(TableCallExpression {
+        })));
+        let call_yx = fixture.expression(ExpressionNode::Call(Box::new(TableCallExpression {
             target_symbol: add_fn,
             target: Identifier::generated("Selected"),
             arguments: args_yx,
             ..Default::default()
-        }));
+        })));
         assert_ne!(
             render_index(&mut fixture, owner, &binders, &[], call_xy),
             render_index(&mut fixture, owner, &binders, &[], call_yx)

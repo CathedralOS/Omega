@@ -1056,14 +1056,14 @@ mod header_reading_tests {
                 },
             ));
             let arguments = typed.expression_table.insert_expression_handles([field]);
-            typed.expression_table.insert(ExpressionNode::Call(
+            typed.expression_table.insert(ExpressionNode::Call(Box::new(
                 crate::source_state::expression::TableCallExpression {
                     target_symbol: helper,
                     target: "clause_helper".into(),
                     arguments,
                     ..Default::default()
                 },
-            ))
+            )))
         } else {
             left
         };

@@ -102,7 +102,7 @@ fn lower_body_statements(
             } else if proof_output_call_requires_execution(lowerer, call) {
                 let statement_index = pending.len();
                 let call = proof_output_runtime_call(lowerer, call)?;
-                pending.push(typed::statement::StatementNode::Call(call));
+                pending.push(typed::statement::StatementNode::Call(Box::new(call)));
                 Some(statement_index)
             } else {
                 None

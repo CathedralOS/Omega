@@ -133,15 +133,14 @@ mod tests {
 
         // Add a `ConstExpression` holding a generic call and verify it is found
         // with the enclosing state's lexical owner.
-        let generic_call =
-            program
-                .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
-                    target_symbol: helper,
-                    target: Identifier::generated("helper"),
-                    machine_arguments: Box::from([StaticMachineArgument::default()]),
-                    ..Default::default()
-                }));
+        let generic_call = program
+            .expression_table
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                target_symbol: helper,
+                target: Identifier::generated("helper"),
+                machine_arguments: Box::from([StaticMachineArgument::default()]),
+                ..Default::default()
+            })));
         let call_ty = program
             .type_reference_table
             .insert(TypeReferenceNode::ConstExpression(generic_call));

@@ -117,7 +117,7 @@ impl TypedTreeTables {
                     let runtime_call = call.runtime_call.as_ref().map(|binding| {
                         self.copy_runtime_callable_binding_from(source_tables, binding, expressions)
                     });
-                    StatementNode::Call(TableCall {
+                    StatementNode::Call(Box::new(TableCall {
                         runtime_call,
                         unresolved_name: call.unresolved_name,
                         installed_interrupt_operation,
@@ -146,7 +146,7 @@ impl TypedTreeTables {
                         source_span: call.source_span,
                         authored_call_selection: call.authored_call_selection,
                         reflected_field_origin,
-                    })
+                    }))
                 }
                 StatementNode::Evaluate {
                     expression,

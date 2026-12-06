@@ -74,7 +74,7 @@ impl crate::source_state::TypedTrees {
             }
             match self.expression_table.expression(initializer) {
                 ExpressionNode::MachineValue(value) if value.requirement.is_valid() => {
-                    return Ok(Some(value.clone()));
+                    return Ok(Some((**value).clone()));
                 }
                 ExpressionNode::Name(path) if path.symbol.is_valid() => {
                     symbol = path.symbol;
