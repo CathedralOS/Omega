@@ -1,0 +1,193 @@
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use flat_ir.omg as ir;
+
+// A window is expressed in the coordinates of one owned byte array. Slot zero
+// means that the instructions do not identify a window.
+data Window [copy] { backing: u64; start: u64; end: u64; }
+
+machine block_start(body: @|ir|::FlatIR, at: u64, b: u64) -> u64 terminates? {
+    transition b > 0 && b <= body.block_count && b < 512 {
+        true -> inspect(body, at, b),
+        _ -> 0
+    }
+    machine inspect(body: @|ir|::FlatIR, at: u64, b: u64) -> u64 requires b < 512 terminates? {
+        let block: |ir|::Block = body.blocks[b];
+        transition block.first_inst > 0 && block.first_inst <= at && at <= block.term_inst {
+            true -> block.first_inst,
+            _ -> block_start(body, at, b + 1)
+        }
+    }
+}
+
+machine defining_inst(body: @|ir|::FlatIR, value: u64, before: u64) -> u64 terminates? {
+    let def: u64 = match value > 0 && value <= body.val_count && value < |ir|::MAX_VALS {
+        true -> body.vals[value].def_inst, _ -> 0
+    };
+    transition def > 0 && def < before && def < |ir|::MAX_INSTS && body.insts[def].dst == value {
+        true -> def, _ -> 0
+    }
+}
+
+machine constant_inst(body: @|ir|::FlatIR, value: u64, before: u64) -> u64 terminates? {
+    let def: u64 = defining_inst(body, value, before);
+    transition def > 0 && def < |ir|::MAX_INSTS && body.insts[def].op == |ir|::OP_CONST_INT {
+        true -> def, _ -> 0
+    }
+}
+
+// Follow the value which supplied a slice at its read. Other memory effects
+// end the straight-line reaching definition.
+machine stored_view(body: @|ir|::FlatIR, place: u64, first: u64, before: u64) -> Window terminates? {
+    transition before > first && before <= |ir|::MAX_INSTS {
+        true -> inspect(body, place, first, before - 1),
+        _ -> Window { .. }
+    }
+    machine inspect(body: @|ir|::FlatIR, place: u64, first: u64, i: u64) -> Window
+    requires i < |ir|::MAX_INSTS terminates? {
+        let op: |ir|::Inst = body.insts[i];
+        transition {
+            op.op == |ir|::OP_STORE && op.dst == place -> view_window(body, op.arg0, first, i),
+            |ir|::observed_place_unchanged(body, i, i + 1) || op.op == |ir|::OP_NOP -> stored_view(body, place, first, i),
+            _ -> Window { .. }
+        }
+    }
+}
+
+machine array_window(body: @|ir|::FlatIR, place: u64) -> Window terminates? {
+    transition place > 0 && place <= body.place_count && place < |ir|::MAX_PLACES
+        && body.places[place].kind == |ir|::PLACE_LOCAL && body.places[place].type_id == |ir|::TY_ARRAY
+        && body.places[place].elem_type == |ir|::TY_U8 {
+        true -> Window { backing: place, start: 0, end: body.places[place].field_count },
+        _ -> Window { .. }
+    }
+}
+
+machine view_window(body: @|ir|::FlatIR, value: u64, first: u64, before: u64) -> Window terminates? {
+    let def: u64 = defining_inst(body, value, before);
+    transition first > 0 && def >= first && def < |ir|::MAX_INSTS {
+        true -> inspect(body, first, def, body.insts[def]),
+        _ -> Window { .. }
+    }
+    machine inspect(body: @|ir|::FlatIR, first: u64, i: u64, op: |ir|::Inst) -> Window terminates? {
+        let backing: Window = array_window(body, op.arg0);
+        transition {
+            op.op == |ir|::OP_MAKE_SLICE && backing.backing > 0 && op.imm == backing.end -> backing,
+            op.op == |ir|::OP_MAKE_SUBSLICE -> subview(body, first, i, op, backing),
+            op.op == |ir|::OP_READ -> stored_view(body, op.arg0, first, i),
+            op.op == |ir|::OP_ADMIT_DOMAIN || op.op == |ir|::OP_STRIP_DOMAIN -> view_window(body, op.arg0, first, i),
+            _ -> Window { .. }
+        }
+    }
+    machine subview(body: @|ir|::FlatIR, first: u64, i: u64, op: |ir|::Inst, array: Window) -> Window terminates? {
+        let parent: Window = match array.backing > 0 { true -> array, _ -> stored_view(body, op.arg0, first, i) };
+        let lo: u64 = constant_inst(body, (op.imm >> 16) & 65535, i);
+        let hi: u64 = constant_inst(body, op.imm & 65535, i);
+        transition lo > 0 && lo < |ir|::MAX_INSTS && hi > 0 && hi < |ir|::MAX_INSTS {
+            true -> cut(parent, body.insts[lo].imm, body.insts[hi].imm),
+            _ -> Window { .. }
+        }
+    }
+    machine cut(parent: Window, lo: u64, hi: u64) -> Window terminates? {
+        transition parent.backing > 0 && parent.start <= parent.end && lo <= hi && hi <= parent.end - parent.start {
+            true -> Window { backing: parent.backing, start: parent.start + lo, end: parent.start + hi },
+            _ -> Window { .. }
+        }
+    }
+}
+
+// Only bytes written in this block can contribute evidence. Known writes
+// extend a contiguous prefix and replace its overwritten bytes. An unmodeled
+// effect drops the prefix, so a call or indirect write cannot leave stale data.
+machine read_window(body: @|ir|::FlatIR, win: Window, first: u64, at: u64, out: @mutable [u8]) -> bool terminates? {
+    transition win.backing > 0 && first > 0 && first <= at && at < |ir|::MAX_INSTS
+        && win.start <= win.end && win.end - win.start <= out.length {
+        true -> scan(body, win, first, at, win.start, out),
+        _ -> false
+    }
+    machine scan(body: @|ir|::FlatIR, win: Window, i: u64, at: u64, prefix: u64, out: @mutable [u8]) -> bool terminates? {
+        transition {
+            i == at -> (prefix == win.end),
+            i < at && i < |ir|::MAX_INSTS -> step(body, win, i, at, prefix, out),
+            _ -> false
+        }
+    }
+    machine step(body: @|ir|::FlatIR, win: Window, i: u64, at: u64, prefix: u64, out: @mutable [u8]) -> bool
+    requires i < |ir|::MAX_INSTS terminates? {
+        let op: |ir|::Inst = body.insts[i];
+        let descriptor_store: bool = op.op == |ir|::OP_STORE && op.dst > 0 && op.dst < |ir|::MAX_PLACES
+            && op.dst != win.backing && body.places[op.dst].kind == |ir|::PLACE_LOCAL && body.places[op.dst].type_id == |ir|::TY_SLICE;
+        let next: u64 = match {
+            op.op == |ir|::OP_FIELD_WRITE && op.dst == win.backing && (body.inst_flags[i] & |ir|::INST_ERASED) == 0 -> write_field(body, win, i, op, prefix, out),
+            op.op == |ir|::OP_INDEX_WRITE && op.dst == win.backing && op.type_id == |ir|::TY_U8 && op.imm == 0
+                && (body.inst_flags[i] & |ir|::INST_ERASED) == 0 -> write_index(body, win, i, op, prefix, out),
+            descriptor_store || op.op == |ir|::OP_NOP || |ir|::observed_place_unchanged(body, i, i + 1) -> prefix,
+            _ -> win.start
+        };
+        scan(body, win, i + 1, at, next, out)
+    }
+    machine write_field(body: @|ir|::FlatIR, win: Window, i: u64, op: |ir|::Inst, prefix: u64, out: @mutable [u8]) -> u64 terminates? {
+        let width: u64 = match op.type_id { |ir|::TY_U8 -> 1, |ir|::TY_U64 -> 8, _ -> 0 };
+        let def: u64 = constant_inst(body, op.arg0, i);
+        transition width > 0 && def > 0 && def < |ir|::MAX_INSTS {
+            true -> deposit(win, op.imm, width, body.insts[def].imm, prefix, out),
+            _ -> win.start
+        }
+    }
+    machine write_index(body: @|ir|::FlatIR, win: Window, i: u64, op: |ir|::Inst, prefix: u64, out: @mutable [u8]) -> u64 terminates? {
+        let ix: u64 = constant_inst(body, op.arg0, i);
+        let val: u64 = constant_inst(body, op.arg1, i);
+        transition ix > 0 && ix < |ir|::MAX_INSTS && val > 0 && val < |ir|::MAX_INSTS {
+            true -> deposit(win, body.insts[ix].imm, 1, body.insts[val].imm, prefix, out),
+            _ -> win.start
+        }
+    }
+    machine deposit(win: Window, offset: u64, width: u64, word: u64, prefix: u64, out: @mutable [u8]) -> u64 terminates? {
+        transition {
+            width == 0 || offset >= win.end || offset > prefix -> prefix,
+            offset < win.start && offset < 18446744073709551615 -> deposit(win, offset + 1, width - 1, word >> 8, prefix, out),
+            offset >= win.start && offset - win.start < out.length && offset < 18446744073709551615 -> {
+                out[offset - win.start] = (word & 255) as u8;
+                let next: u64 = match offset == prefix { true -> offset + 1, _ -> prefix };
+                deposit(win, offset + 1, width - 1, word >> 8, next, out)
+            },
+            _ -> win.start
+        }
+    }
+}
+
+public machine read_array(body: @|ir|::FlatIR, place: u64, at: u64, out: @mutable [u8]) -> bool terminates? {
+    let win: Window = array_window(body, place);
+    read_window(body, win, block_start(body, at, 1), at, out)
+}
+
+
+// Evaluate the compiler's byte primitives on the reconstructed octets. Two
+// means that no Boolean is known on this arrival.
+public machine observation(body: @|ir|::FlatIR, value: u64, at: u64, predicate: u64) -> u64 terminates? {
+    let first: u64 = block_start(body, at, 1);
+    let win: Window = view_window(body, value, first, at);
+    transition win.backing > 0 && win.start <= win.end {
+        true -> evaluate(body, win, first, at, win.end - win.start, predicate),
+        _ -> 2
+    }
+    machine evaluate(body: @|ir|::FlatIR, win: Window, first: u64, at: u64, len: u64, predicate: u64) -> u64 terminates? {
+        mutable buffer: [u8; 2048];
+        transition {
+            predicate == 8 -> match len > 0 { true -> 1, _ -> 0 },
+            len <= 2048 && read_window(body, win, first, at, @mutable buffer[..]) -> apply(@buffer[..len], predicate),
+            _ -> 2
+        }
+    }
+    machine apply(view: @[u8], predicate: u64) -> u64 terminates? {
+        let answer: bool = match predicate {
+            1 -> |bytes|::no_nul(view),
+            2 -> |bytes|::valid_utf8(view),
+            4 -> |bytes|::ascii_only(view),
+            _ -> false
+        };
+        transition predicate == 1 || predicate == 2 || predicate == 4 {
+            true -> match answer { true -> 1, _ -> 0 },
+            _ -> 2
+        }
+    }
+}
