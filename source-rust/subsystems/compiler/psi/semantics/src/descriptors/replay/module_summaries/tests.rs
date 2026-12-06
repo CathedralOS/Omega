@@ -72,7 +72,10 @@ fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
             place: returned.root,
             definition: DescriptorDefinition::Local,
         }],
-        place_types: BTreeMap::from([(returned.root, StructuralTypeId::new(2).unwrap())]),
+        place_types: crate::descriptors::descriptor_results::FlatIdMap::from([(
+            returned.root,
+            StructuralTypeId::new(2).unwrap(),
+        )]),
         entry: point(0),
         flow: BTreeMap::from([
             (
@@ -104,7 +107,7 @@ fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
         unsigned_index_literals: Vec::new(),
         payload_scalar_definitions: BTreeMap::new(),
         payload_scalar_postconditions: BTreeMap::new(),
-        payload_scalar_parameters: BTreeMap::new(),
+        payload_scalar_parameters: crate::descriptors::descriptor_results::FlatIdMap::new(),
         scalar_payload_reads: BTreeMap::new(),
         payload_edge_predicates: BTreeMap::new(),
         payload_scalar_bindings: BTreeMap::new(),

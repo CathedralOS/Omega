@@ -1,5 +1,6 @@
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{DescriptorFlowBinding, DescriptorFlowEdge};
+use crate::descriptors::descriptor_results::FlatIdMap;
 use semantic_vocabulary::BlockId;
 
 fn position(value: u64) -> DescriptorPosition {
@@ -59,7 +60,7 @@ fn copy_graph() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine) {
                 definition: DescriptorDefinition::Local,
             })
             .collect(),
-        place_types: BTreeMap::from([(original.root, carrier), (copy.root, carrier)]),
+        place_types: FlatIdMap::from([(original.root, carrier), (copy.root, carrier)]),
         entry: position(1),
         flow,
         case_constructors: BTreeMap::new(),
@@ -73,7 +74,7 @@ fn copy_graph() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine) {
         unsigned_index_literals: Vec::new(),
         payload_scalar_definitions: BTreeMap::new(),
         payload_scalar_postconditions: BTreeMap::new(),
-        payload_scalar_parameters: BTreeMap::new(),
+        payload_scalar_parameters: FlatIdMap::new(),
         scalar_payload_reads: BTreeMap::new(),
         payload_edge_predicates: BTreeMap::new(),
         payload_scalar_bindings: BTreeMap::new(),
@@ -181,7 +182,7 @@ fn scalar_formal_renews_on_arrival_not_between_operations_in_its_block() {
         (middle, step(Some(observation))),
         (observation, step(None)),
     ]);
-    machine.payload_scalar_parameters = BTreeMap::from([(capture.0, vec![parameter])]);
+    machine.payload_scalar_parameters = FlatIdMap::from([(capture.0, vec![parameter])]);
     machine.payload_scalar_definitions.clear();
     let capture_at = |source| {
         require_completed_scalar_capture(

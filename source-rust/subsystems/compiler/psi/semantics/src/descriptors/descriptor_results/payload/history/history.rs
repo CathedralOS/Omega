@@ -17,7 +17,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 #[derive(Clone, Default, PartialEq, Eq)]
-struct PayloadContracts(BTreeMap<PlaceId, Arc<PayloadMembershipContract>>);
+struct PayloadContracts(FlatIdMap<PlaceId, Arc<PayloadMembershipContract>>);
 
 impl PayloadContracts {
     fn len(&self) -> usize {
@@ -43,11 +43,11 @@ impl PayloadContracts {
 #[cfg(test)]
 impl<const N: usize> From<[(PlaceId, PayloadMembershipContract); N]> for PayloadContracts {
     fn from(rows: [(PlaceId, PayloadMembershipContract); N]) -> Self {
-        Self(
-            rows.into_iter()
-                .map(|(root, contract)| (root, Arc::new(contract)))
-                .collect(),
-        )
+        let mut contracts = Self::default();
+        for (root, contract) in rows {
+            contracts.insert(root, contract);
+        }
+        contracts
     }
 }
 
