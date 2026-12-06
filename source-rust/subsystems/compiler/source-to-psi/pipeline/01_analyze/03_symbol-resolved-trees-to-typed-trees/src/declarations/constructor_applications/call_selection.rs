@@ -430,10 +430,25 @@ fn ordinary_call_target(
     } else {
         None
     };
+    let conformance_candidates = if !call.target.is_valid()
+        && call.binding.is_none()
+        && explicit_arity.is_none()
+        && !call.trait_receiver.is_valid()
+        && call.ordinary
+        && !call.name.as_str().contains("::")
+    {
+        conformance_requirement_candidates(source, program, source_owner, call.name.as_str())
+    } else {
+        None
+    };
     if !call.target.is_valid()
         && call.binding.is_none()
         && match explicit_arity {
-            None => call.trait_receiver.is_valid() || (call.ordinary && ordinary_scope),
+            None => {
+                call.trait_receiver.is_valid()
+                    || conformance_candidates.is_some()
+                    || (call.ordinary && ordinary_scope)
+            }
             Some(_) => call.explicit_nominal && ordinary_scope,
         }
     {
@@ -443,6 +458,7 @@ fn ordinary_call_target(
             caller,
             call.expected_result,
             explicit_arity,
+            conformance_candidates,
             mutated,
         )?;
         // The written application now names its declaration, as it does
@@ -674,6 +690,115 @@ pub(crate) fn source_call_candidates(
     )
 }
 
+fn collect_visible_traits(
+    program: &TypedTrees,
+    trait_symbol: SymbolHandle,
+    visited: &mut Vec<SymbolHandle>,
+) {
+    if !trait_symbol.is_valid() || visited.contains(&trait_symbol) {
+        return;
+    }
+    visited.push(trait_symbol);
+    let Some(definition) = program.trait_definition_by_symbol(trait_symbol) else {
+        return;
+    };
+    let parents: Vec<SymbolHandle> = program
+        .trait_requirements(definition)
+        .iter()
+        .chain(definition.refines.iter())
+        .map(|parent| parent.symbol)
+        .collect();
+    for parent in parents {
+        collect_visible_traits(program, parent, visited);
+    }
+}
+
+/// Sibling requirement rows visible to a bare call inside an inline conformance
+/// member or an instantiated trait default (`conformances.md`: "Default bodies
+/// call sibling requirements through the same selected map"). Local nested
+/// declarations shadow trait requirements; otherwise an overloaded requirement
+/// family selects among this implementation's own rows by operand types without
+/// escaping to outer free machines.
+fn conformance_requirement_candidates(
+    source: &crate::source_resolved::SymbolResolvedTrees,
+    program: &TypedTrees,
+    caller_machine: SymbolHandle,
+    name: &str,
+) -> Option<Vec<(SymbolHandle, SymbolHandle)>> {
+    use symbols::SymbolKind;
+    if !program.symbols.symbols().nodes().is_valid(caller_machine) {
+        return None;
+    }
+    let lexical = program.symbols.lexical_declaration_candidates(
+        caller_machine,
+        name,
+        &[
+            SymbolKind::Machine,
+            SymbolKind::Operator,
+            SymbolKind::Proposition,
+            SymbolKind::MathematicalDefinition,
+        ],
+    );
+    if !lexical.is_empty() {
+        return None;
+    }
+    let source_root = source
+        .machine(caller_machine)
+        .map(|machine| machine.lexical_root(&source.machines))?;
+    let root_symbol = source_root.symbol;
+    let implementation = program.conformances().iter().find(|conformance| {
+        conformance
+            .rows
+            .iter()
+            .any(|row| row.source.owns_realization() && row.realization_machine == root_symbol)
+    })?;
+    let declaring_trait = source_root.trait_default_origin.declaring_trait;
+    let allowed_traits = declaring_trait.is_valid().then(|| {
+        let mut visible = Vec::new();
+        collect_visible_traits(program, declaring_trait, &mut visible);
+        visible
+    });
+    let owner_trait = if declaring_trait.is_valid() {
+        declaring_trait
+    } else {
+        implementation.trait_symbol
+    };
+    let mut own = Vec::new();
+    let mut inherited = Vec::new();
+    for row in &implementation.rows {
+        if !row.realization_machine.is_valid() || !row.realization_state.is_valid() {
+            continue;
+        }
+        if let Some(allowed) = &allowed_traits
+            && !allowed.contains(&row.declaring_trait)
+        {
+            continue;
+        }
+        let Some((_, signature)) = program.trait_machine_signature(row.requirement) else {
+            continue;
+        };
+        if signature.name.as_str() != name {
+            continue;
+        }
+        if row.declaring_trait == owner_trait {
+            own.push((row.realization_machine, row.realization_state));
+        } else {
+            inherited.push((row.realization_machine, row.realization_state));
+        }
+    }
+    let rows = if !own.is_empty() { own } else { inherited };
+    (!rows.is_empty()).then_some(rows)
+}
+
+enum OverloadCandidate {
+    TraitRequirement(SymbolHandle),
+    ConformanceRow {
+        machine: SymbolHandle,
+        state: SymbolHandle,
+    },
+    OrdinaryMachine(SymbolHandle),
+}
+
 // A family is not an invocation target. Read every source-visible declaration
 // and the whole actual operand list before retaining one exact public header.
 // Unsupported members keep the family unresolved; they cannot be discarded to
@@ -684,26 +809,35 @@ fn select_overload(
     caller: SymbolHandle,
     expected_result: Option<TypeReferenceHandle>,
     explicit_arity: Option<usize>,
+    conformance_candidates: Option<Vec<(SymbolHandle, SymbolHandle)>>,
     mutated: &mut Vec<ExpressionHandle>,
 ) -> Result<Option<SymbolHandle>, Diagnostic> {
-    let candidates = if let Some(owner) = program.trait_definition_by_symbol(call.trait_receiver) {
-        if !owner.type_parameters.is_empty() || !owner.lifetime_parameters.is_empty() {
-            return Ok(None);
-        }
-        program
-            .trait_machine_signatures(owner)
-            .iter()
-            .filter(|signature| signature.name == call.name)
-            .map(|signature| signature.symbol)
-            .collect()
-    } else {
-        let Some(candidates) =
-            source_call_candidates(program, caller, call.name.as_str(), call.source_span)
-        else {
-            return Ok(None);
+    let candidates: Vec<OverloadCandidate> =
+        if let Some(owner) = program.trait_definition_by_symbol(call.trait_receiver) {
+            if !owner.type_parameters.is_empty() || !owner.lifetime_parameters.is_empty() {
+                return Ok(None);
+            }
+            program
+                .trait_machine_signatures(owner)
+                .iter()
+                .filter(|signature| signature.name == call.name)
+                .map(|signature| OverloadCandidate::TraitRequirement(signature.symbol))
+                .collect()
+        } else if let Some(rows) = conformance_candidates {
+            rows.into_iter()
+                .map(|(machine, state)| OverloadCandidate::ConformanceRow { machine, state })
+                .collect()
+        } else {
+            let Some(candidates) =
+                source_call_candidates(program, caller, call.name.as_str(), call.source_span)
+            else {
+                return Ok(None);
+            };
+            candidates
+                .into_iter()
+                .map(OverloadCandidate::OrdinaryMachine)
+                .collect()
         };
-        candidates
-    };
     let expected_dispatch = program.normalized_result_dispatch_set(
         expected_result.unwrap_or_else(TypeReferenceHandle::invalid),
     );
@@ -725,30 +859,57 @@ fn select_overload(
             })
     };
     for candidate in candidates {
-        let (parameters, result, generic, machine_owner) = if call.trait_receiver.is_valid() {
-            let Some((_, signature)) = program.trait_machine_signature(candidate) else {
-                return Ok(None);
+        let (target_symbol, parameters, result, generic, machine_owner, allow_conformance_owner) =
+            match candidate {
+                OverloadCandidate::TraitRequirement(symbol) => {
+                    let Some((_, signature)) = program.trait_machine_signature(symbol) else {
+                        return Ok(None);
+                    };
+                    (
+                        symbol,
+                        program.state_signature_parameters(signature),
+                        signature.return_type,
+                        !signature.type_parameters.is_empty(),
+                        None,
+                        false,
+                    )
+                }
+                OverloadCandidate::ConformanceRow { machine, state } => {
+                    let Some(owner) = program.machine_by_symbol(machine) else {
+                        return Ok(None);
+                    };
+                    let Some(entry) = program
+                        .state_by_symbol(state)
+                        .or_else(|| program.machine_states(owner).first())
+                    else {
+                        return Ok(None);
+                    };
+                    (
+                        state,
+                        program.state_parameters(entry),
+                        entry.return_type,
+                        !program.machine_type_parameters(owner).is_empty(),
+                        Some(owner),
+                        true,
+                    )
+                }
+                OverloadCandidate::OrdinaryMachine(symbol) => {
+                    let Some(machine) = program.machine_by_symbol(symbol) else {
+                        return Ok(None);
+                    };
+                    let Some(state) = program.machine_states(machine).first() else {
+                        return Ok(None);
+                    };
+                    (
+                        symbol,
+                        program.state_parameters(state),
+                        state.return_type,
+                        !program.machine_type_parameters(machine).is_empty(),
+                        Some(machine),
+                        false,
+                    )
+                }
             };
-            (
-                program.state_signature_parameters(signature),
-                signature.return_type,
-                !signature.type_parameters.is_empty(),
-                None,
-            )
-        } else {
-            let Some(machine) = program.machine_by_symbol(candidate) else {
-                return Ok(None);
-            };
-            let Some(state) = program.machine_states(machine).first() else {
-                return Ok(None);
-            };
-            (
-                program.state_parameters(state),
-                state.return_type,
-                !program.machine_type_parameters(machine).is_empty(),
-                Some(machine),
-            )
-        };
         if parameters.len() != call.arguments.len()
             || program.normalized_result_dispatch_set(result) != expected_dispatch
         {
@@ -756,7 +917,12 @@ fn select_overload(
         }
         if machine_owner.is_some_and(|machine| {
             machine.has_data_owner()
-                || program.symbols.get(candidate).declaration_owner.is_valid()
+                || (!allow_conformance_owner
+                    && program
+                        .symbols
+                        .get(machine.symbol)
+                        .declaration_owner
+                        .is_valid())
                 || !program.machine_callable_identity(machine).is_valid()
         }) {
             return Ok(None);
@@ -778,7 +944,7 @@ fn select_overload(
             }) {
                 return Ok(None);
             }
-            headers.push((candidate, parameters));
+            headers.push((target_symbol, parameters));
             continue;
         }
         if explicit_arity.is_some() {
@@ -789,11 +955,13 @@ fn select_overload(
                 continue;
             }
             // Free generic machines require a previously retained source application.
-            if !call.trait_receiver.is_valid() || generic_requirement.replace(candidate).is_some() {
+            if !call.trait_receiver.is_valid()
+                || generic_requirement.replace(target_symbol).is_some()
+            {
                 return Ok(None);
             }
         } else {
-            headers.push((candidate, parameters));
+            headers.push((target_symbol, parameters));
         }
     }
     if let Some(requirement) = generic_requirement {

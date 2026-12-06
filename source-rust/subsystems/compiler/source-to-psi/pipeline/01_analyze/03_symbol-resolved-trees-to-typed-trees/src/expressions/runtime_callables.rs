@@ -2180,6 +2180,7 @@ machine entry(scale: @Scale) -> u64 {
 "#;
         let (definitions, client) = TEXT.split_once("data ScaleOperation").unwrap();
         let definitions = definitions
+            .replace("trait Shrink", "public trait Shrink")
             .replace("data Scale", "public data Scale")
             .replace("TrimOne satisfies", "public TrimOne satisfies");
         let client = format!("use kit/values.omg as kit;\ndata ScaleOperation{client}")
