@@ -1,6 +1,5 @@
 use super::*;
 use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, PlaceId, StructuralTypeId};
-use std::collections::BTreeMap;
 use terminal_psi::{
     Block, BoundaryCompletion, MachineContract, NominalDeclarationIdentity, Operation,
     OperationResult, OwnedCleanupInvocation, StructuralAccess, StructuralArgument,
@@ -433,7 +432,7 @@ fn processor_state_serves_system_control_registers_msrs_ports_and_interrupt_cont
         processor_state: Some(partial_state),
         code_identity: prog.identity.clone(),
         entry: None,
-        supplies: BTreeMap::new(),
+        supplies: crate::SortedIdMap::new(),
         folded_constant_target: None,
         target_machines: None,
         target_layouts: None,
@@ -475,7 +474,7 @@ fn processor_state_serves_system_control_registers_msrs_ports_and_interrupt_cont
         processor_state: Some(full_state),
         code_identity: prog.identity.clone(),
         entry: None,
-        supplies: BTreeMap::new(),
+        supplies: crate::SortedIdMap::new(),
         folded_constant_target: None,
         target_machines: None,
         target_layouts: None,
@@ -652,7 +651,7 @@ fn processor_state_serves_descriptor_tables_segments_and_task_register() {
         processor_state: Some(state),
         code_identity: prog.identity.clone(),
         entry: None,
-        supplies: BTreeMap::new(),
+        supplies: crate::SortedIdMap::new(),
         folded_constant_target: None,
         target_machines: None,
         target_layouts: None,
@@ -1190,7 +1189,10 @@ fn installation_bound_calls_require_a_selected_row_within_the_bound() {
         processor_state: None,
         code_identity: program.identity.clone(),
         entry: None,
-        supplies: BTreeMap::from([(boundary, AdmittedBoundarySupply::CheckedProvider(selected))]),
+        supplies: crate::SortedIdMap::from([(
+            boundary,
+            AdmittedBoundarySupply::CheckedProvider(selected),
+        )]),
         folded_constant_target: None,
         target_machines: None,
         target_layouts: None,
@@ -1346,7 +1348,10 @@ fn native_address_formation_is_refused_only_when_reachable() {
         processor_state: None,
         code_identity: program.identity.clone(),
         entry: None,
-        supplies: BTreeMap::from([(boundary, AdmittedBoundarySupply::CheckedProvider(helper))]),
+        supplies: crate::SortedIdMap::from([(
+            boundary,
+            AdmittedBoundarySupply::CheckedProvider(helper),
+        )]),
         folded_constant_target: None,
         target_machines: None,
         target_layouts: None,
@@ -1810,7 +1815,10 @@ fn capability_graph_separates_imports_and_provider_installations() {
         processor_state: None,
         code_identity: program.identity.clone(),
         entry: None,
-        supplies: BTreeMap::from([(boundary, AdmittedBoundarySupply::CheckedProvider(target))]),
+        supplies: crate::SortedIdMap::from([(
+            boundary,
+            AdmittedBoundarySupply::CheckedProvider(target),
+        )]),
         folded_constant_target: None,
         target_machines: None,
         target_layouts: None,
@@ -1864,7 +1872,7 @@ fn capability_check_over_a_prepared_callable_analysis_answers_as_a_fresh_one() {
             processor_state: None,
             code_identity: program.identity.clone(),
             entry: None,
-            supplies: BTreeMap::from([(
+            supplies: crate::SortedIdMap::from([(
                 provided,
                 AdmittedBoundarySupply::CheckedProvider(MachineId::new(2).unwrap()),
             )]),

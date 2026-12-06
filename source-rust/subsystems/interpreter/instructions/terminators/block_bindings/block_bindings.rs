@@ -13,7 +13,7 @@ use crate::engine::custody::{
 };
 use crate::storage::runtime_rows::RuntimeRows;
 use crate::storage::scalar_storage::ScalarCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use semantic_vocabulary::{
     BlockId, ClaimId, EdgeId, PlaceId, StructuralPlaceKind, StructuralTypeId, ValueId,
@@ -42,9 +42,9 @@ pub(crate) struct BlockBindings {
     byte_sequences: RuntimeRows<PlaceId, ByteSequenceBinding>,
     primitive_loans: RuntimeRows<PlaceId, crate::storage::primitive_storage::PrimitiveLoan>,
     element_views: RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
-    owned_sources: BTreeSet<PlaceId>,
-    claims: BTreeMap<ClaimId, LiveClaim>,
-    pub(crate) projected_sources: BTreeSet<PlaceId>,
+    owned_sources: crate::SortedIdSet<PlaceId>,
+    claims: crate::SortedIdMap<ClaimId, LiveClaim>,
+    pub(crate) projected_sources: crate::SortedIdSet<PlaceId>,
     affine_destinations: BTreeSet<StructuralAffineDiscard>,
     aggregate_payload: crate::storage::record::storage::ConstructorStorage,
     identity_cursor: Option<u64>,
@@ -59,9 +59,9 @@ impl Default for BlockBindings {
             byte_sequences: RuntimeRows::new(None),
             primitive_loans: RuntimeRows::new(None),
             element_views: RuntimeRows::new(None),
-            owned_sources: BTreeSet::new(),
-            claims: BTreeMap::new(),
-            projected_sources: BTreeSet::new(),
+            owned_sources: crate::SortedIdSet::new(),
+            claims: crate::SortedIdMap::new(),
+            projected_sources: crate::SortedIdSet::new(),
             affine_destinations: BTreeSet::new(),
             aggregate_payload: crate::storage::record::storage::ConstructorStorage::new(None),
             identity_cursor: None,
@@ -547,9 +547,9 @@ impl TerminalExecution<'_> {
         let mut byte_loans = RuntimeRows::new(self.account.as_ref());
         let mut local_array_roots = RuntimeRows::new(self.account.as_ref());
         let mut identity_cursor = self.local_structural_identities.cursor();
-        let mut owned_sources = BTreeSet::new();
-        let mut claims = BTreeMap::new();
-        let mut projected_sources = BTreeSet::new();
+        let mut owned_sources = crate::SortedIdSet::new();
+        let mut claims = crate::SortedIdMap::new();
+        let mut projected_sources = crate::SortedIdSet::new();
         for (position, (parameter, argument)) in block
             .structural_parameters
             .iter()
@@ -987,7 +987,7 @@ impl TerminalExecution<'_> {
         }
         error.in_argument_preparation("bind captured state arrivals")
     })?;
-        let mut bound_claims = BTreeMap::new();
+        let mut bound_claims = crate::SortedIdMap::new();
         for parameter in descriptor_parameters {
             let catalogue = machine
                 .block_entry_claims

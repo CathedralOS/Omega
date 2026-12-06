@@ -211,7 +211,7 @@ pub struct TerminalRuntimeSupplies {
     pub(crate) processor_state: Option<TerminalProcessorStateEnvironment>,
     pub(crate) entry: Option<terminal_psi::TargetMachineCallable>,
     pub(crate) code_identity: terminal_codec::TerminalExecutionIdentity,
-    pub(crate) supplies: BTreeMap<BoundaryMachineId, AdmittedBoundarySupply>,
+    pub(crate) supplies: crate::SortedIdMap<BoundaryMachineId, AdmittedBoundarySupply>,
     pub(crate) folded_constant_target: Option<String>,
     pub(crate) target_machines: Option<TerminalTargetContext>,
     pub(crate) target_layouts: Option<std::sync::Arc<AdmittedTargetLayouts>>,
