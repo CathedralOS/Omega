@@ -7,7 +7,6 @@ use artifact_lowering::VerifiedNativeArtifactInput;
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
 use function_layout::FunctionRelativeOptimizationRealizationError;
 use instruction_selection::OptimizedSelectionPipelineError;
-use machine::OptimizedPostAllocationMachinePipelineError;
 use optimization_core::{OptimizationWorkBudget, PostTerminalOptimizationSelections};
 use selected_rewrites::SelectedInstructionOptimizationError;
 use target_lowering::{
@@ -61,7 +60,7 @@ struct PhysicalPlanningOriginals {
     target_operations: RetainedTargetOperations,
     selected_optimization: Option<selected_rewrites::SelectedOptimizationReplay>,
     allocation: allocation::RetainedAllocation,
-    machine: machine::RetainedPostAllocationMachine,
+    machine: allocation::RetainedPostAllocationMachine,
 }
 
 #[derive(Debug)]
@@ -70,7 +69,6 @@ pub(crate) enum OptimizedVerifiedPhysicalPipelineError {
     RegisterEnvironment(register_environment::TargetRegisterEnvironmentValidationError),
     Selection(OptimizedSelectionPipelineError),
     RegisterAllocation(allocation::RegisterAllocationError),
-    PostAllocationMachine(OptimizedPostAllocationMachinePipelineError),
     Encoding(encoding_admission::OptimizedSelectedFormEncodingError),
     Layout(placement::LayoutError),
     FunctionRelativeRealization(FunctionRelativeOptimizationRealizationError),
@@ -86,9 +84,6 @@ impl std::fmt::Display for OptimizedVerifiedPhysicalPipelineError {
             Self::RegisterEnvironment(error) => write!(formatter, "RegisterEnvironment({error:?})"),
             Self::Selection(error) => write!(formatter, "Selection({error:?})"),
             Self::RegisterAllocation(error) => write!(formatter, "RegisterAllocation({error:?})"),
-            Self::PostAllocationMachine(error) => {
-                write!(formatter, "PostAllocationMachine({error:?})")
-            }
             Self::Encoding(error) => write!(formatter, "Encoding({error:?})"),
             Self::Layout(error) => write!(formatter, "Layout({error:?})"),
             Self::FunctionRelativeRealization(error) => {
@@ -106,7 +101,7 @@ impl OptimizedVerifiedPhysicalPipelineError {
     pub(crate) fn unimplemented_optimization(&self) -> Option<optimization_core::Optimization> {
         match self {
             Self::SelectedOptimization(error) => error.unimplemented_optimization(),
-            Self::PostAllocationMachine(error) => error.unimplemented_optimization(),
+            Self::RegisterAllocation(error) => error.unimplemented_optimization(),
             Self::Layout(error) => error.unimplemented_optimization(),
             _ => None,
         }
@@ -262,7 +257,11 @@ pub(crate) fn prepare_physical_body(
     let allocation = observation
         .timings
         .measure_counted(
-            StageMeta::new("Native 07", "OptimizedInstructions", "RegisterHomes"),
+            StageMeta::new(
+                "Native 07",
+                "OptimizedInstructions",
+                "PostAllocationMachine",
+            ),
             || allocation::stage_register_allocation(optimized.program),
             |result| {
                 let input = optimized_instructions.unwrap_or(0);
@@ -270,7 +269,7 @@ pub(crate) fn prepare_physical_body(
                     Ok(allocation) => BoundaryCounts::new(
                         input,
                         "machine_instructions",
-                        allocation.program.facts().selected.plan.instruction_count(),
+                        allocation.program.current().instruction_count(),
                         "machine_instructions",
                     ),
                     Err(_) => BoundaryCounts::input(input, "machine_instructions"),
@@ -278,34 +277,11 @@ pub(crate) fn prepare_physical_body(
             },
         )
         .map_err(OptimizedVerifiedPhysicalPipelineError::RegisterAllocation)?;
-    observation.enter(NativePipelineStage::PostAllocationMachine);
-    let allocated_instructions = observation
-        .timings
-        .is_enabled()
-        .then(|| allocation.program.facts().selected.plan.instruction_count());
-    let machine = observation
-        .timings
-        .measure_counted(
-            StageMeta::new("Native 08", "RegisterHomes", "PostAllocationMachine"),
-            || machine::stage_optimized_post_allocation_machine_plan(&allocation.program),
-            |result| {
-                let input = allocated_instructions.unwrap_or(0);
-                match result {
-                    Ok(machine) => BoundaryCounts::new(
-                        input,
-                        "machine_instructions",
-                        machine.program.current().instruction_count(),
-                        "machine_instructions",
-                    ),
-                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
-                }
-            },
-        )
-        .map_err(OptimizedVerifiedPhysicalPipelineError::PostAllocationMachine)?;
-    // Release liveness, live ranges, legality, and register homes before frame planning.
-    let allocation_replay = allocation.replay;
-    drop(allocation.program);
-    let originals = match (target_operations, machine.replay, allocation_replay) {
+    let originals = match (
+        target_operations,
+        allocation.machine_replay,
+        allocation.replay,
+    ) {
         (Some(target_operations), Some(machine), Some(allocation)) => {
             Some(PhysicalPlanningOriginals {
                 target_operations,
@@ -327,12 +303,12 @@ pub(crate) fn prepare_physical_body(
     let machine_instructions = observation
         .timings
         .is_enabled()
-        .then(|| machine.program.current().instruction_count());
+        .then(|| allocation.program.current().instruction_count());
     let stage = observation
         .timings
         .measure_counted(
             StageMeta::new("Native 09", "PostAllocationMachine", "PreparedBody"),
-            || entry_planning::plan(entry_planning::FunctionBodyPlanning(machine.program)),
+            || entry_planning::plan(entry_planning::FunctionBodyPlanning(allocation.program)),
             |result| {
                 let input = machine_instructions.unwrap_or(0);
                 match result {
