@@ -641,11 +641,17 @@ machine identity_verdict(ks: @mutable |cert|::MathKernelState, body: u32, import
 
 // Keep the mathematical type of an identity separate from evidence for it.
 // Even different Boolean endpoints form a type. Neither endpoint can be a type.
-machine test_authored_identity(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
+machine test_authored_foundation(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     verdict(ks, "f |f|::Type<0> |f|::Identity::<bool>(false,true)", 12) == |lvl|::ERR_OK
         && verdict(ks, "f |f|::Strict<0> |f|::Identity::<bool>(false,true)", 14) == |lvl|::ERR_TYPE_MISMATCH
         && verdict(ks, "f |f|::Type<0> |f|::Identity::<bool>(bool,true)", 12) != |lvl|::ERR_OK
         && verdict(ks, "f |f|::Type<0> Two", 12) == |lvl|::ERR_UNBOUND_VARIABLE
+        && verdict(ks, "f |f|::Strict<0> |f|::Squash::<|f|::Identity::<bool>(true,false)>", 14) == |lvl|::ERR_OK
+        && verdict(ks, "f |f|::Type<0> |f|::Box::<|f|::Squash::<bool>>", 12) == |lvl|::ERR_OK
+        && verdict(ks, "f |f|::Type<0> |f|::Box::<bool>", 12) != |lvl|::ERR_OK
+        && verdict(ks, "f |f|::Strict<0> |f|::Squash::<|f|::Squash::<bool>>", 14) != |lvl|::ERR_OK
+        && verdict(ks, "f |f|::Type<0> |other|::Box::<|f|::Squash::<bool>>", 12) == |lvl|::ERR_UNBOUND_VARIABLE
+        && verdict(ks, "f |f|::Strict<0> Squash(bool)", 14) == |lvl|::ERR_UNBOUND_VARIABLE
 
     machine verdict(ks: @mutable |cert|::MathKernelState, source: @[u8], type_length: u32) -> u8 terminates? {
         let body: u64 = 3 + (type_length as u64);
@@ -709,7 +715,7 @@ public machine run_all_diag() -> u32 terminates? {
         transition test_g13_ast_lowering_and_quotient_wiring(ks) { true -> g14(ks), _ -> 13 }
     }
     machine g14(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_authored_identity(ks) { true -> 0, _ -> 14 }
+        transition test_authored_foundation(ks) { true -> 0, _ -> 14 }
     }
 }
 
