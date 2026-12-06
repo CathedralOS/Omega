@@ -587,9 +587,8 @@ fn the_field_carries_its_predicates_on_its_type() {
 }
 
 /// What this slice does not judge is refused by name, never accepted: the
-/// literal without its named cast, incompatible loan lifetimes, or a
-/// primitive domain the empty view is not in. Removing a qualification
-/// must still check the cast that originally established it.
+/// literal without its named cast or incompatible loan lifetimes. Removing a
+/// qualification must still check the cast that originally established it.
 #[test]
 fn what_no_bytes_decide_is_refused() {
     let declarations = r#"
@@ -651,11 +650,7 @@ requires
 data Named<'name> { name: @'name [u8] in Filled; }
 machine build_entry() { let n: Named = Named { name: "x" as +Filled }; }
 "#;
-    let refused = verdict(non_empty);
-    assert!(
-        refused.starts_with("type byte view in a domain the empty view is not in"),
-        "{refused}"
-    );
+    assert_eq!(verdict(non_empty), "accepted");
 
     // The default owner must distinguish an empty descriptor from the one
     // zero octet in this actual parsed and lowered fixed-array field.
@@ -1697,4 +1692,139 @@ fn a_saved_byte_verdict_outlives_a_disjoint_write_only() {
             other => panic!("{overlapping} must retire the saved verdict: {other:?}"),
         }
     }
+}
+
+#[test]
+fn non_empty_byte_domain_checks_runs_and_rejects_empty_and_zero() {
+    use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram};
+
+    let declarations = r#"
+domain [u8]::Filled
+requires
+    |byte_observation|::non_empty(@self[..]);
+data Named<'name> {
+    name: @'name [u8] in Filled;
+}
+"#;
+
+    // Positive: non-empty byte-view parameter, local, record field, field store,
+    // runtime non_empty guard, and Psi execution returning the summed lengths.
+    let valid = format!(
+        r#"{declarations}
+machine measure(text: @[u8] in Filled) -> u64
+requires text.length < 100
+ensures result == text.length
+{{
+    text.length
+}}
+machine need_non_empty(bytes: @[u8]) -> u64
+requires |byte_observation|::non_empty(bytes) && bytes.length < 100
+ensures result == bytes.length
+{{
+    bytes.length
+}}
+machine guarded(bytes: @[u8]) -> u64
+requires bytes.length < 100
+ensures result <= bytes.length
+{{
+    let ok: bool = |byte_observation|::non_empty(bytes);
+    transition ok {{
+        true -> need_non_empty(bytes),
+        false -> 0
+    }}
+}}
+machine build_entry() -> u64 {{
+    mutable named: Named = Named {{ name: "a" as +Filled }};
+    let first: u64 = measure(named.name);
+    named.name = "xyz" as +Filled;
+    let second: u64 = measure(named.name);
+    let empty_check: u64 = guarded("");
+    let filled_check: u64 = guarded("hi");
+    first + second + empty_check + filled_check
+}}
+"#
+    );
+    let accepted = match judge_build(&valid) {
+        Ok(RouteVerdict::Accepted(accepted)) => accepted,
+        other => panic!("non-empty byte-view domain must pass: {other:?}"),
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let terminal = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = terminal.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                terminal_interpreter::TerminalScalarValue::Integer {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(6),
+                    ..
+                }
+            ))
+        ),
+        "{status:?}"
+    );
+
+    // Negative twin 1: empty byte literal cannot establish `Filled`.
+    let empty_literal = format!(
+        r#"{declarations}
+machine build_entry() {{ let n: Named = Named {{ name: "" as +Filled }}; }}
+"#
+    );
+    let empty_judged = judge_build(&empty_literal);
+    assert!(
+        matches!(&empty_judged, Ok(RouteVerdict::Rejected { unestablished, .. }) if !unestablished.is_empty()),
+        "empty literal cast to NonEmpty domain must reject as unestablished: {empty_judged:?}"
+    );
+
+    // Negative twin 2: uninitialized record holding a NonEmpty byte view cannot zero-initialize.
+    let uninit_record = format!(
+        r#"{declarations}
+machine build_entry() {{ let n: Named; }}
+"#
+    );
+    let uninit_verdict = verdict(&uninit_record);
+    assert!(
+        uninit_verdict.contains("zero supplies no non-empty byte view"),
+        "uninitialized record holding NonEmpty view must reject: {uninit_verdict}"
+    );
+
+    // Negative twin 3: `zero_value::<Named>()` cannot construct a NonEmpty byte view.
+    let zero_expr = format!(
+        r#"{declarations}
+machine build_entry() {{ let n: Named = zero_value::<Named>(); }}
+"#
+    );
+    let zero_verdict = verdict(&zero_expr);
+    assert!(
+        zero_verdict.contains("zero supplies no non-empty byte view"),
+        "zero_value of record holding NonEmpty view must reject: {zero_verdict}"
+    );
+
+    // Negative twin 4: omitted `..` field default cannot establish a NonEmpty byte view.
+    let omitted_field = format!(
+        r#"{declarations}
+machine build_entry() {{ let n: Named = Named {{ .. }}; }}
+"#
+    );
+    let omitted_judged = judge_build(&omitted_field);
+    assert!(
+        matches!(&omitted_judged, Ok(RouteVerdict::Rejected { .. })),
+        "omitted NonEmpty byte view field must reject: {omitted_judged:?}"
+    );
+
+    // Negative twin 5: unguarded runtime slice cast to `Filled` must reject.
+    let unguarded = format!(
+        r#"{declarations}
+machine measure(text: @[u8] in Filled) -> u64 {{ text.length }}
+machine build_entry(bytes: @[u8]) -> u64 {{ measure(bytes as +Filled) }}
+"#
+    );
+    let unguarded_judged = judge_build(&unguarded);
+    assert!(
+        matches!(&unguarded_judged, Ok(RouteVerdict::Rejected { unestablished, .. }) if !unestablished.is_empty()),
+        "unguarded runtime cast to NonEmpty domain must reject: {unguarded_judged:?}"
+    );
 }
