@@ -28,15 +28,19 @@ class ByteCallRejectionTests(unittest.TestCase):
                 result = subprocess.CompletedProcess([], code, stdout="", stderr=stderr)
                 self.assertEqual(byte_call_outcome(result, reason, 142), expected)
 
-    def test_scalar_checker_limitation_is_distinct_from_a_refusal(self):
-        message = "error: " + SCALAR_ARGUMENT_LIMIT + " while reading the body of `main`"
-        for stderr, stdout, reason, expected in [
-            (message, "", SCALAR_ARGUMENT_LIMIT, "checker limitation"),
-            (message, "", "this call has no visible declaration", None),
-            (message, "error: compiler defect: invalid term", SCALAR_ARGUMENT_LIMIT, None),
-            (message + "\nerror: unexpected token", "", SCALAR_ARGUMENT_LIMIT, None),
-            ("error: not supported yet: another construct", "", SCALAR_ARGUMENT_LIMIT, None),
+    def test_scalar_borrow_rule_and_older_checker_limitation(self):
+        reason = "argument for a borrowed formal that is not a borrow"
+        current = "error: main.omg:2:70: " + reason
+        older = "error: " + SCALAR_ARGUMENT_LIMIT + " while reading the body of `main`"
+        for stderr, stdout, expected_reason, expected in [
+            (current, "", reason, "refused"),
+            (older, "", reason, "checker limitation"),
+            (older, "", "this call has no visible declaration", None),
+            (current, "error: compiler defect: invalid term", reason, None),
+            (older, "error: compiler defect: invalid term", reason, None),
+            (older + "\nerror: unexpected token", "", reason, None),
+            ("error: not supported yet: another construct", "", reason, None),
         ]:
-            with self.subTest(stderr=stderr, stdout=stdout, reason=reason):
+            with self.subTest(stderr=stderr, stdout=stdout, reason=expected_reason):
                 result = subprocess.CompletedProcess([], 1, stdout=stdout, stderr=stderr)
-                self.assertEqual(byte_call_outcome(result, reason, 165), expected)
+                self.assertEqual(byte_call_outcome(result, expected_reason, 165), expected)
