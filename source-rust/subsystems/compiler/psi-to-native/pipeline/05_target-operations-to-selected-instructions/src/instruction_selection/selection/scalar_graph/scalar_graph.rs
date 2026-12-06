@@ -589,6 +589,7 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::ReloadSegmentDescriptors { .. }
                     | LegalizedScalarInstructionKind::ReadSegmentSelector { .. }
                     | LegalizedScalarInstructionKind::GlobalDescriptorTable { .. }
+                    | LegalizedScalarInstructionKind::FxState { .. }
                     | LegalizedScalarInstructionKind::RegisterAccess { .. }
                     | LegalizedScalarInstructionKind::AtomicFence { .. }
                     | LegalizedScalarInstructionKind::AtomicAccess { .. }

@@ -708,6 +708,7 @@ pub(super) fn must_execute_without_crash(
                 | Terminator::Return { .. }
                 | Terminator::ReturnStructural { .. }
                 | Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. }
                 | Terminator::ExternalCompletion { .. }
                 | Terminator::InvokeNoNormal { .. } => None,
             };

@@ -60,6 +60,32 @@ pub(super) fn validate_encoded_effects(
             Err(())
         };
     }
+    if matches!(
+        declaration.semantic,
+        MachineSemanticKind::PrivilegeInterruptReturn | MachineSemanticKind::PrivilegeSystemReturn
+    ) {
+        let expected_reads: &[u16] =
+            if declaration.semantic == MachineSemanticKind::PrivilegeInterruptReturn {
+                &[0, 1, 2, 3, 4]
+            } else {
+                &[0, 1]
+            };
+        return if encoded.external_operand_reads == expected_reads
+            && encoded.external_operand_writes.is_empty()
+            && encoded.implicit_unit_uses == constraint.implicit_uses
+            && encoded.implicit_unit_defs == constraint.implicit_defs
+            && encoded.implicit_unit_clobbers == constraint.clobbers
+            && encoded.memory == MachineEncodedMemoryEffect::NoneV1
+            && encoded.stack == MachineEncodedStackEffect::UnchangedV1
+            && encoded.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+            && encoded.control == MachineEncodedControlEffect::PrivilegedStopV1
+            && applicability == MachineAlternativeApplicability::Always
+        {
+            Ok(())
+        } else {
+            Err(())
+        };
+    }
     if declaration.semantic == MachineSemanticKind::Crash {
         return if constraint.operands.is_empty()
             && !constraint.implicit_uses.is_empty()

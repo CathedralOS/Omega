@@ -959,6 +959,7 @@ fn check_inline_eligibility(
             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
             | SelectedTerminator::OperationTrap { .. } => {}
             SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
             | SelectedTerminator::EliminateEmpty { .. }
             | SelectedTerminator::InvokeNoNormal { .. }
             | SelectedTerminator::OperationInvokeNoNormal { .. }

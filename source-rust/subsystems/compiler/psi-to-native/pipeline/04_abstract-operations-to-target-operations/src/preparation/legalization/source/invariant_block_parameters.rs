@@ -171,6 +171,7 @@ fn terminator_targets(terminator: &Terminator) -> Vec<BlockId> {
         | Terminator::InvokeNoNormal { .. }
         | Terminator::ExternalCompletion { .. }
         | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. }
         | Terminator::Return(_)
         | Terminator::ReturnCleanup { .. } => Vec::new(),
     }
@@ -1170,6 +1171,7 @@ fn audit_instruction_places(
         }
         Kind::ObserveStorageLocation { source, .. }
         | Kind::GlobalDescriptorTable { source, .. }
+        | Kind::FxState { source, .. }
         | Kind::ReleaseReference { source, .. }
         | Kind::PrimitiveLocalStore {
             destination: source,
@@ -1350,7 +1352,7 @@ fn audit_terminator_places(
                 audit_call_places(call, use_block_idx, cfg, candidates, resolved, rejected);
             }
         }
-        Terminator::Crash { .. } => {}
+        Terminator::Crash { .. } | Terminator::PrivilegeExit { .. } => {}
     }
 }
 
@@ -1599,7 +1601,8 @@ fn rewrite_terminator_places(
         }
         Terminator::EliminateEmpty { .. }
         | Terminator::ExternalCompletion { .. }
-        | Terminator::Crash { .. } => {}
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. } => {}
     }
 }
 
@@ -2247,6 +2250,11 @@ fn audit_terminator_scalar_uses(
             }
         }
         Terminator::Crash { .. } => {}
+        Terminator::PrivilegeExit { operands, .. } => {
+            for operand in operands {
+                reject(*operand, rejected);
+            }
+        }
     }
 }
 
@@ -2352,6 +2360,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 remap_runtime_indices(indices, map);
             }
             Kind::GlobalDescriptorTable { path, indices, .. }
+            | Kind::FxState { path, indices, .. }
             | Kind::ObserveStorageLocation { path, indices, .. }
             | Kind::PrimitiveScalarRead { path, indices, .. }
             | Kind::StructuralCaseMembership { path, indices, .. }
@@ -2652,6 +2661,11 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 for (_, call) in &mut case.cleanup_calls {
                     remap_call_scalars(call, map);
                 }
+            }
+        }
+        Terminator::PrivilegeExit { operands, .. } => {
+            for operand in operands {
+                remap_val(operand, map);
             }
         }
         Terminator::EliminateEmpty { .. }

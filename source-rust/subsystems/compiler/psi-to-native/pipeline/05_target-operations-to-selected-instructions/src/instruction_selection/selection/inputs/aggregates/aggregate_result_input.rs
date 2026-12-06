@@ -133,6 +133,7 @@ pub(crate) fn parameter_homes(
                 }
                 LegalizedScalarInstructionKind::ObserveStorageLocation { source, .. }
                 | LegalizedScalarInstructionKind::GlobalDescriptorTable { source, .. }
+                | LegalizedScalarInstructionKind::FxState { source, .. }
                 | LegalizedScalarInstructionKind::PrimitiveScalarRead { source, .. }
                 | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. } => {
                     mark(*source)

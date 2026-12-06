@@ -4,6 +4,7 @@ mod counted_collection_bound_tests;
 mod descriptor_operation_tests;
 mod external_provider_tests;
 mod format_marker_tests;
+mod fx_state_and_privilege_exit_tests;
 mod global_descriptor_table_tests;
 mod normal_qualification_tests;
 mod numeric_intrinsic_tests;

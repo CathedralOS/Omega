@@ -226,6 +226,10 @@ fn classify_builtin_function(function: BuiltinFunction) -> TerminalAuthorityDisp
         BuiltinFunction::AsmDisableInterrupts | BuiltinFunction::AsmEnableInterrupts => {
             disposition([TerminalAuthorityClass::InterruptControl])
         }
+        BuiltinFunction::AsmInterruptReturn | BuiltinFunction::AsmSystemReturn => disposition([
+            TerminalAuthorityClass::MachineControl,
+            TerminalAuthorityClass::InterruptControl,
+        ]),
         BuiltinFunction::AsmHlt
         | BuiltinFunction::AsmRestoreFlags
         | BuiltinFunction::AsmReadMsr
@@ -282,6 +286,8 @@ fn classify_builtin_function(function: BuiltinFunction) -> TerminalAuthorityDisp
         | BuiltinFunction::AsmSendEvent
         | BuiltinFunction::AsmSendEventLocal
         | BuiltinFunction::AsmSnapshotFlags
+        | BuiltinFunction::AsmFxSave64
+        | BuiltinFunction::AsmFxRstor64
         | BuiltinFunction::FloatIsNan
         | BuiltinFunction::FloatMultiplyThenAddF32
         | BuiltinFunction::FloatMultiplyThenAddF64

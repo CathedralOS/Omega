@@ -813,6 +813,7 @@ pub(super) fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstr
         | SelectedTerminator::OperationInvokeNoNormal { instruction, .. }
         | SelectedTerminator::OperationTrap { instruction, .. }
         | SelectedTerminator::Crash { instruction, .. }
+        | SelectedTerminator::PrivilegeExit { instruction, .. }
         | SelectedTerminator::HostedExitProcess { instruction, .. }
         | SelectedTerminator::Jump { instruction, .. }
         | SelectedTerminator::ConditionalBranch { instruction, .. }

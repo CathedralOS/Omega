@@ -211,6 +211,13 @@ fn control_provenance(
             psi_edge: *psi_edge,
             cause: *cause,
         },
+        SelectedTerminator::PrivilegeExit {
+            instruction: terminal,
+            psi_edge,
+            ..
+        } if terminal.id == instruction.id => FunctionFragmentControlProvenance::PrivilegeExit {
+            psi_edge: *psi_edge,
+        },
         SelectedTerminator::Jump {
             instruction: jump,
             successor,
@@ -399,6 +406,19 @@ fn check_control_provenance(
                 require(
                     matches!(actual, Control::Crash { psi_edge: edge, cause: actual_cause }
                     if edge == psi_edge && actual_cause == cause),
+                )
+            } else {
+                require(matches!(actual, Control::None))
+            };
+        }
+        SelectedTerminator::PrivilegeExit {
+            instruction: terminal,
+            psi_edge,
+            ..
+        } => {
+            return if terminal.id == instruction.id {
+                require(
+                    matches!(actual, Control::PrivilegeExit { psi_edge: edge } if edge == psi_edge),
                 )
             } else {
                 require(matches!(actual, Control::None))

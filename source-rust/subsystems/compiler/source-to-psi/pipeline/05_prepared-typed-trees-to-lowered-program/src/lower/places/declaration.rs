@@ -939,8 +939,18 @@ fn statement_homes<'b>(
                 expression_homes(input, slots, homes);
             }
         }
-        Statement::GlobalDescriptorTable { operand, .. } => {
+        Statement::GlobalDescriptorTable { operand, .. } | Statement::FxState { operand, .. } => {
             expression_homes(operand, slots, homes);
+        }
+        Statement::PrivilegeExit {
+            operands, frame, ..
+        } => {
+            for operand in operands {
+                expression_homes(operand, slots, homes);
+            }
+            if let Some((frame_expr, _)) = frame {
+                expression_homes(frame_expr, slots, homes);
+            }
         }
         // An uninitialized scalar local allocates its own storage.
         Statement::AssemblyAdjacent { .. } | Statement::AssemblyRegister { .. } => {}

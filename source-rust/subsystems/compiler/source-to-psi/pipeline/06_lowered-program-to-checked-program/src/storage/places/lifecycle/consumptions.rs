@@ -206,9 +206,9 @@ impl<'a> Storage<'a> {
                         .collect::<Checked<Vec<_>>>()?,
                 ),
                 Terminator::Jump { .. } | Terminator::Conditional { .. } => continue,
-                Terminator::Return { edge, .. } | Terminator::ReturnUnit { edge, .. } => {
-                    (*edge, Vec::new())
-                }
+                Terminator::Return { edge, .. }
+                | Terminator::ReturnUnit { edge, .. }
+                | Terminator::PrivilegeExit { edge, .. } => (*edge, Vec::new()),
                 // A crash may abandon an open window (dependent_values.md:
                 // "A crash may abandon an open window but supplies no
                 // survivor-safety theorem"): it consumes nothing.
@@ -222,6 +222,7 @@ impl<'a> Storage<'a> {
                     | Terminator::ReturnUnit { .. }
                     | Terminator::ReturnStructural { .. }
                     | Terminator::InvokeNoNormal { .. }
+                    | Terminator::PrivilegeExit { .. }
             );
             let judged = !used.is_empty();
             if !judged && !releases {

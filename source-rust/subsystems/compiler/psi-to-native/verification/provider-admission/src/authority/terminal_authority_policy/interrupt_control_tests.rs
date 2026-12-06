@@ -16,15 +16,20 @@ fn mask_intrinsics_have_only_interrupt_control() {
     use TerminalAuthorityClass::*;
     let policy = current_terminal_authority_policy();
     for (function, expected) in [
-        (AsmDisableInterrupts, Some(InterruptControl)),
-        (AsmEnableInterrupts, Some(InterruptControl)),
-        (AsmHlt, Some(MachineControl)),
-        (AsmRestoreFlags, Some(MachineControl)),
-        (AsmWriteCr3, Some(MachineControl)),
-        (AsmPortIn, Some(PortIo)),
-        (AsmPortOut, Some(PortIo)),
-        (AsmFullFence, None),
-        (AsmSnapshotFlags, None),
+        (AsmDisableInterrupts, vec![InterruptControl]),
+        (AsmEnableInterrupts, vec![InterruptControl]),
+        (AsmInterruptReturn, vec![MachineControl, InterruptControl]),
+        (AsmSystemReturn, vec![MachineControl, InterruptControl]),
+        (AsmHlt, vec![MachineControl]),
+        (AsmRestoreFlags, vec![MachineControl]),
+        (AsmReadCr3, vec![MachineControl]),
+        (AsmWriteCr3, vec![MachineControl]),
+        (AsmPortIn, vec![PortIo]),
+        (AsmPortOut, vec![PortIo]),
+        (AsmFullFence, vec![]),
+        (AsmSnapshotFlags, vec![]),
+        (AsmFxSave64, vec![]),
+        (AsmFxRstor64, vec![]),
     ] {
         let mechanism = CompilerIntrinsicExecutionIdentity::BuiltinFunction(function);
         assert_eq!(
@@ -61,6 +66,38 @@ fn mask_receiving_permissions_use_exact_classes_and_rows() {
             None,
         ),
         (AsmWriteCr3, vec![InterruptControl], Some(MachineControl)),
+        (
+            AsmInterruptReturn,
+            vec![MachineControl],
+            Some(InterruptControl),
+        ),
+        (
+            AsmInterruptReturn,
+            vec![InterruptControl],
+            Some(MachineControl),
+        ),
+        (
+            AsmInterruptReturn,
+            vec![MachineControl, InterruptControl],
+            None,
+        ),
+        (
+            AsmSystemReturn,
+            vec![MachineControl],
+            Some(InterruptControl),
+        ),
+        (
+            AsmSystemReturn,
+            vec![InterruptControl],
+            Some(MachineControl),
+        ),
+        (
+            AsmSystemReturn,
+            vec![MachineControl, InterruptControl],
+            None,
+        ),
+        (AsmFxSave64, vec![], None),
+        (AsmFxRstor64, vec![], None),
     ] {
         let permissions = terminal_authority_permission_policy_with_rows(
             vec![TerminalAuthorityPermissionPolicyRow::new(

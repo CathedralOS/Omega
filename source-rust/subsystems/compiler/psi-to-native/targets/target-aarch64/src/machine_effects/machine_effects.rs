@@ -1251,6 +1251,10 @@ fn encoded_effects(
         | S::ControlRegisterWrite
         | S::GlobalDescriptorTableLoad
         | S::GlobalDescriptorTableStore
+        | S::FxStateSave
+        | S::FxStateRestore
+        | S::PrivilegeInterruptReturn
+        | S::PrivilegeSystemReturn
         | S::TaskRegisterActivate
         | S::TaskRegisterRead
         | S::InstalledInterruptCpuCheck

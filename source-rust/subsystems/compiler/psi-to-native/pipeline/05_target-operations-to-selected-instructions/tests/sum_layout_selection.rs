@@ -756,6 +756,7 @@ fn term_instruction(terminator: &SelectedTerminator) -> &SelectedInstruction {
         | SelectedTerminator::OperationInvokeNoNormal { instruction, .. }
         | SelectedTerminator::OperationTrap { instruction, .. }
         | SelectedTerminator::Crash { instruction, .. }
+        | SelectedTerminator::PrivilegeExit { instruction, .. }
         | SelectedTerminator::HostedExitProcess { instruction, .. }
         | SelectedTerminator::Jump { instruction, .. }
         | SelectedTerminator::ConditionalBranch { instruction, .. }

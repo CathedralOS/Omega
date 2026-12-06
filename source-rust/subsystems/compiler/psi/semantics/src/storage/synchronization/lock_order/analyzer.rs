@@ -1479,6 +1479,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }
                 }
                 Terminator::EliminateEmpty { .. } | Terminator::ExternalCompletion { .. } => {}
+                Terminator::PrivilegeExit { .. } => {
+                    enables_interrupts = true;
+                    if !held.is_empty() {
+                        unknown_while_holding.get_or_insert((machine.id, cleanup_op));
+                    }
+                }
             }
             if events.iter().any(|ev| {
                 matches!(

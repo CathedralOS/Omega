@@ -4,7 +4,7 @@ use crate::{
 };
 use semantic_vocabulary::{
     BlockId, BoundaryMachineId, ClaimId, EdgeId, ExternalCompletionKind, MachineId, ObligationId,
-    PlaceId, ProofTerm, ScalarTerm, StructuralCaseId, StructuralFieldId, ValueId,
+    PlaceId, ProofTerm, ScalarTerm, ServiceId, StructuralCaseId, StructuralFieldId, ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +79,18 @@ pub enum Terminator {
         site_guard: Vec<CrashPredicateTerm>,
         frontier_lower_bound: Vec<ClaimId>,
     },
+    /// Privileged x86-64 non-local trap/privilege-transition block exit (`iretq`
+    /// or `sysret`/`sysretq`) with no fall-through. Requires `MachineControl`
+    /// and `InterruptControl` authority and carries its checked architectural
+    /// operands (`[rip, cs, rflags, rsp, ss]` for `InterruptReturn`;
+    /// `[rip, rflags]` for `SystemReturn`).
+    PrivilegeExit {
+        edge: EdgeId,
+        machine_control: ServiceId,
+        interrupt_control: ServiceId,
+        kind: language_core::inline_assembly::AsmPrivilegeExitKind,
+        operands: Vec<ValueId>,
+    },
 }
 
 pub use semantic_vocabulary::CrashCause;
@@ -141,7 +153,10 @@ impl Terminator {
                     path: &[],
                 });
             }
-            Self::Return { .. } | Self::ReturnUnit { .. } | Self::Crash { .. } => {}
+            Self::Return { .. }
+            | Self::ReturnUnit { .. }
+            | Self::Crash { .. }
+            | Self::PrivilegeExit { .. } => {}
         }
         for edge in self.successors() {
             projections.extend(
@@ -213,7 +228,10 @@ impl Terminator {
             Self::ReturnStructural { source, .. } | Self::EliminateEmpty { source, .. } => {
                 *source = map(*source);
             }
-            Self::Return { .. } | Self::ReturnUnit { .. } | Self::Crash { .. } => {}
+            Self::Return { .. }
+            | Self::ReturnUnit { .. }
+            | Self::Crash { .. }
+            | Self::PrivilegeExit { .. } => {}
         }
     }
 
@@ -251,6 +269,7 @@ impl Terminator {
             ),
             Self::StructuralCase { cases, .. } => (None, None, cases),
             Self::Crash { .. }
+            | Self::PrivilegeExit { .. }
             | Self::EliminateEmpty { .. }
             | Self::ExternalCompletion { .. }
             | Self::InvokeNoNormal { .. } => (None, None, &[]),
@@ -296,6 +315,7 @@ impl Terminator {
             ),
             Self::StructuralCase { cases, .. } => (None, None, cases),
             Self::Crash { .. }
+            | Self::PrivilegeExit { .. }
             | Self::EliminateEmpty { .. }
             | Self::ExternalCompletion { .. }
             | Self::InvokeNoNormal { .. } => (None, None, &mut []),
@@ -316,6 +336,7 @@ impl Terminator {
             | Self::ReturnUnit { edge, .. }
             | Self::ReturnStructural { edge, .. }
             | Self::Crash { edge, .. }
+            | Self::PrivilegeExit { edge, .. }
             | Self::ExternalCompletion { edge, .. } => *edge,
             Self::Conditional { .. } | Self::StructuralCase { .. } => {
                 panic!("a branching terminator has multiple successor edges")
@@ -332,6 +353,7 @@ impl Terminator {
             | Self::ReturnUnit { edge, .. }
             | Self::ReturnStructural { edge, .. }
             | Self::Crash { edge, .. }
+            | Self::PrivilegeExit { edge, .. }
             | Self::ExternalCompletion { edge, .. } => vec![*edge],
             Self::Conditional {
                 when_true,
@@ -347,7 +369,11 @@ impl Terminator {
         match self {
             Self::Jump { arguments, .. }
             | Self::ExternalCompletion { arguments, .. }
-            | Self::InvokeNoNormal { arguments, .. } => {
+            | Self::InvokeNoNormal { arguments, .. }
+            | Self::PrivilegeExit {
+                operands: arguments,
+                ..
+            } => {
                 for argument in arguments {
                     *argument = map(*argument);
                 }
@@ -408,6 +434,7 @@ impl Terminator {
             | Self::ReturnUnit { .. }
             | Self::ReturnStructural { .. }
             | Self::Crash { .. }
+            | Self::PrivilegeExit { .. }
             | Self::ExternalCompletion { .. }
             | Self::InvokeNoNormal { .. } => (None, None, &[][..]),
         };

@@ -383,7 +383,8 @@ impl<'a> Storage<'a> {
             | Terminator::StructuralCase { .. }
             | Terminator::Return { .. }
             | Terminator::ReturnUnit { .. }
-            | Terminator::Crash { .. } => {}
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {}
         }
         Ok((reads, changes))
     }

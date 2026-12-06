@@ -17,6 +17,8 @@ pub(crate) fn emit(
     let keys = &builder.constraints.keys;
     let key = match operation {
         RegisterOperation::GlobalDescriptorTable(_)
+        | RegisterOperation::FxState(_)
+        | RegisterOperation::PrivilegeExit(_)
         | RegisterOperation::TaskRegisterActivate
         | RegisterOperation::TaskRegisterRead
         | RegisterOperation::SegmentReload(_)

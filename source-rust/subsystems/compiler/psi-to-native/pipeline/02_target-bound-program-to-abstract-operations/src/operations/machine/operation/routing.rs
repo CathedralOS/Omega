@@ -663,6 +663,7 @@ pub(super) fn lower(
         | OperationKind::ReloadSegmentDescriptors { .. }
         | OperationKind::ReadSegmentSelector { .. }
         | OperationKind::GlobalDescriptorTable { .. }
+        | OperationKind::FxState { .. }
         | OperationKind::WriteOnlyPrimitiveStore { .. } => {
             effects::lower(operation, machine, structural_types, value_types)
         }
