@@ -347,3 +347,112 @@ fn callable_locals_can_be_borrowed_and_invoked_through_references() {
     let verdict = judge(concrete(valid)).expect("source has a valid reconstruction");
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
 }
+
+/// Wholly anonymous calculations, decimal literals with integral values, wide
+/// literals, and 128-bit mathematical anonymous expressions lower in contract
+/// clauses targeting `u<N>` / `i<N>` and keep their kernel range obligations.
+#[test]
+fn parametric_width_anonymous_calculations_in_contracts() {
+    let valid_implicit = "machine entry<const N: u64>(x: u<N>) -> u<N>
+         requires N >= 4u64
+         requires x < 1 + 2
+         ensures result == 1 + 2
+     { 1 + 2 }";
+    let verdict = judge(Ok(generic(valid_implicit))).expect("source has a valid reconstruction");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let valid_explicit_as = "machine entry<const N: u64>() -> u<N>
+         requires N >= 4u64
+         ensures result == (((7 / 2) * 2) as u<N>)
+     { ((7 / 2) * 2) as u<N> }";
+    let verdict = judge(Ok(generic(valid_explicit_as))).expect("source has a valid reconstruction");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let valid_decimal = "machine entry<const N: u64>() -> u<N>
+         requires N > 0u64
+         ensures result == 1.0e0
+     { 1.0e0 }";
+    let verdict = judge(Ok(generic(valid_decimal))).expect("source has a valid reconstruction");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let valid_signed_negative = "machine entry<const N: u64>() -> i<N>
+         requires N >= 4u64
+         ensures result == 1 - 2
+     { 1 - 2 }";
+    let verdict =
+        judge(Ok(generic(valid_signed_negative))).expect("source has a valid reconstruction");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let concrete = |text: &str| {
+        let typed = try_typed(text).expect("source types cleanly");
+        let entry = crate::tests::boundary_calls::entry(&typed);
+        crate::lowering::elaborate_closure(&typed, entry)
+    };
+    let valid_math_128 = "machine entry() -> u128
+         ensures embed(result) == 18446744073709551615 + 1
+     { 18446744073709551616u128 }";
+    let verdict = judge(concrete(valid_math_128)).expect("source has a valid reconstruction");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let valid_math_128_negative = "machine entry() -> i128
+         ensures embed(result) == 0 - 18446744073709551616
+     { -18446744073709551616i128 }";
+    let verdict =
+        judge(concrete(valid_math_128_negative)).expect("source has a valid reconstruction");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let unformed_contract = |text: &str| match judge(Ok(generic(text)))
+        .expect("source has a valid reconstruction")
+    {
+        RouteVerdict::Rejected { violations, .. } => assert!(
+            !violations.is_empty(),
+            "contract term whose value exceeds parametric width must reject during contract formation"
+        ),
+        other => panic!("an unproved parametric contract literal must reject: {other:?}"),
+    };
+
+    // Negative twin: `requires x < 1 + 2` cannot form when `N = 1` does not
+    // admit `3` in `u<N>`.
+    unformed_contract(
+        "machine entry<const N: u64>(x: u<N>) -> u<N>
+             requires N > 0u64
+             requires x < 1 + 2
+         { x }",
+    );
+
+    // Negative twin: `ensures result == (((7 / 2) * 2) as u<N>)` cannot form
+    // when `N = 2` does not admit `7`.
+    unformed_contract(
+        "machine entry<const N: u64>() -> u<N>
+             requires N >= 2u64
+             ensures result == (((7 / 2) * 2) as u<N>)
+         { 0 }",
+    );
+
+    // Negative twins: fractional decimal, unsigned negative anonymous
+    // calculation, and non-exact anonymous remainder in a mathematical clause
+    // are source violations rather than unserved lowering refusals.
+    for (label, source) in [
+        (
+            "fractional decimal in integer contract",
+            "machine entry<const N: u64>() -> u<N> requires N >= 4u64 ensures result == 1.5 { 1 }",
+        ),
+        (
+            "negative anonymous calculation in unsigned parametric contract",
+            "machine entry<const N: u64>() -> u<N> requires N >= 4u64 ensures result == 1 - 2 { 0 }",
+        ),
+        (
+            "non-exact anonymous remainder in mathematical contract",
+            "machine entry<const N: u64>() -> u<N> requires N >= 4u64 ensures embed(result) == 7 % 2 { 1 }",
+        ),
+    ] {
+        let typed = try_typed(source).expect(label);
+        let entry = crate::tests::boundary_calls::entry(&typed);
+        let refusal = crate::lowering::elaborate_generic(&typed, entry).expect_err(label);
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::Violation,
+            "{label}: {refusal:?}"
+        );
+    }
+}
