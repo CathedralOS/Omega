@@ -2,8 +2,14 @@ machine consume(count: u64)
 requires count <= 9
 {}
 
+machine advance(count: u64) -> u64
+requires count <= 9
+ensures embed(result) == embed(count) + 1
+{ count + 1 }
+
 machine budget(rest: u64, count: u64)
 requires rest >= 100 && count <= 9 && embed(rest) + 100 * embed(count) <= 999
 {
     consume(count + 1);
+    consume(advance(count));
 }
