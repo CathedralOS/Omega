@@ -3,6 +3,7 @@ use crate::read::refuse_at;
 
 use super::{
     Checked, MachineId, Program, Qualification, SourceOrigin, TypeReferenceHandle, Unserved,
+    identity,
 };
 
 impl Program<'_> {
@@ -16,12 +17,13 @@ impl Program<'_> {
         schema: TypeReferenceHandle,
     ) -> Checked<Qualification> {
         let typed = self.typed;
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
+        let foreign = |reason| identity(id, reason);
         let placed = self.qualified_storage_placement(id, source, placement)?;
         let value = self.local_type(id, schema)?;
         if matches!(value, crate::body::ValueType::Rigid(_)) {
-            return Err(unavailable(
-                "resident placement needs a closed type index and value",
+            return Err(refuse_at(
+                id,
+                Unserved::Call("resident placement needs a closed type index and value"),
             ));
         }
         let domains = placed.qualification().domains;
@@ -41,15 +43,15 @@ impl Program<'_> {
         let supplied = self
             .source_scope
             .supplied_type_reference(typed, schema)
-            .map_err(unavailable)?;
+            .map_err(foreign)?;
         let index = self
             .source_scope
             .supplied_type_reference(typed, placement)
-            .map_err(unavailable)?;
+            .map_err(foreign)?;
         let supplied_reference = supplied.reference;
         let (Some(placed_carrier), Some(value_carrier)) = (carrier(index), carrier(supplied))
         else {
-            return Err(unavailable(
+            return Err(foreign(
                 "resident placement needs the closed source carriers of its index and value",
             ));
         };
