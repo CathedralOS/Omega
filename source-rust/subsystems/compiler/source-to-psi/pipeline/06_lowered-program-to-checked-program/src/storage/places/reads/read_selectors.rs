@@ -190,7 +190,7 @@ pub(in crate::storage::places) fn indexed_place<'a>(
     at: ProgramPoint,
 ) -> Result<Lineage, crate::Unbound> {
     use semantic_vocabulary::ScalarReadProjection;
-    for step in path {
+    for (offset, step) in path.iter().enumerate() {
         let segment = match step {
             ScalarReadProjection::Static(segment) => {
                 actual = extended(actual, std::slice::from_ref(segment))?;
@@ -218,7 +218,8 @@ pub(in crate::storage::places) fn indexed_place<'a>(
                     actual = cell;
                     continue;
                 }
-                index_segment(storage, tables, &actual, term, at)?
+                let crosses_referent = path[offset + 1..].contains(&ScalarReadProjection::Referent);
+                index_segment(storage, tables, &actual, term, at, crosses_referent)?
             }
         };
         actual.segments.push(segment);
@@ -279,39 +280,50 @@ pub(in crate::storage::places) fn index_segment(
     parent: &Lineage,
     term: &ScalarTerm,
     at: ProgramPoint,
+    crosses_referent: bool,
 ) -> Result<Segment, crate::Unbound> {
     use crate::Unbound;
     let value = match term {
         ScalarTerm::Value { id, .. } => Some(*id),
         _ => None,
     };
+    let (extent, is_view) = match storage.shape(parent, Construct::Machine) {
+        Ok(Shape::View) => (None, true),
+        Ok(Shape::Typed(owner)) => match storage
+            .declaration(owner, Construct::Machine)
+            .map_err(Unbound::Refused)?
+            .shape
+        {
+            StructuralTypeShape::FixedArray {
+                length: terminal_psi::ArrayExtent::Literal(length),
+                ..
+            } => (Some(length), false),
+            StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BoundedView {
+                capacity,
+                ..
+            }) => (Some(capacity), false),
+            StructuralTypeShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
+            )
+            | StructuralTypeShape::ElementView { .. } => (None, true),
+            _ => (None, false),
+        },
+        _ => (None, false),
+    };
+    // Dynamic views have no per-index descriptor slots in `terminal-semantics`,
+    // so crossing a stored reference beneath a dynamic view element has no
+    // `Storage::backing` resolution. Keep it unbound here so entry, call, and
+    // return bindings use `entry_read` with input-stability and write checks.
+    if is_view && crosses_referent {
+        return Err(Unbound::Unproved(
+            "reference beneath a dynamic view element has no captured descriptor slot",
+        ));
+    }
     let literal = index_literal(storage, tables, term);
     Ok(if let Some(literal) = literal {
         let position = fixed_index(literal).ok_or(Unbound::Unproved(
             "contract selector is outside the collection index range",
         ))?;
-        let (extent, is_view) = match storage.shape(parent, Construct::Machine) {
-            Ok(Shape::View) => (None, true),
-            Ok(Shape::Typed(owner)) => match storage
-                .declaration(owner, Construct::Machine)
-                .map_err(Unbound::Refused)?
-                .shape
-            {
-                StructuralTypeShape::FixedArray {
-                    length: terminal_psi::ArrayExtent::Literal(length),
-                    ..
-                } => (Some(length), false),
-                StructuralTypeShape::ByteSequence(
-                    terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
-                ) => (Some(capacity), false),
-                StructuralTypeShape::ByteSequence(
-                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
-                )
-                | StructuralTypeShape::ElementView { .. } => (None, true),
-                _ => (None, false),
-            },
-            _ => (None, false),
-        };
         match extent {
             Some(length) if position < length => Segment::FixedIndex(position),
             Some(_) => {
@@ -319,7 +331,9 @@ pub(in crate::storage::places) fn index_segment(
                     "contract selector is outside the actual collection extent",
                 ));
             }
-            None if is_view => Segment::FixedIndex(position),
+            None if is_view && !parent.segments.contains(&Segment::Referent) => {
+                Segment::FixedIndex(position)
+            }
             None => Segment::RuntimeIndex {
                 selector: value
                     .or_else(|| storage.captured_read_selector(tables, term, at))
