@@ -215,9 +215,10 @@ impl ServiceMap {
                         "service schema changed its exact namespace application",
                     ));
                 }
-                let declaration = schema.nominal_identity.as_ref().map_err(|error| {
-                    crate::read::services::unavailable(context, error.message.clone())
-                })?;
+                let declaration = schema
+                    .nominal_identity
+                    .as_ref()
+                    .map_err(|error| identity(context, error.message.clone()))?;
                 let application = identities.intern(&source.identity);
                 schemas.push(terminal_psi::TerminalServiceSchema {
                     declaration: identities.intern(declaration),
