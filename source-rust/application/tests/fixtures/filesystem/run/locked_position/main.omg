@@ -68,5 +68,5 @@ machine ok(result: |fs|::UnitResult) -> bool {
     transition result { |fs|::UnitResult::Ok -> true, _ -> false }
 }
 machine count(result: |fs|::IoResult, expected: u64) -> bool {
-    transition result { |fs|::IoResult::Ok { count } -> count == expected, _ -> false }
+    transition result { |fs|::IoResult::Ok { count } -> (count == expected), _ -> false }
 }
