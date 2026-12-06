@@ -52,15 +52,22 @@ impl Program<'_> {
         argument: ExpressionHandle,
     ) -> Checked<(PlaceId, Vec<CanonicalStructuralPathSegment>, ValueType)> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let source = crate::SourceOrigin::of(self.typed.expression_table.source_span(argument));
         let subject = crate::source_state::byte_predicates::whole_byte_observation_subject(
             self.typed, argument,
         )
         .ok_or_else(|| unserved("logical byte observation requires a shared exact whole view"))?;
         let Some((root, path, value_type)) = self.projected(id, scope, subject)? else {
-            return Err(unserved("byte predicate of something that is not storage"));
+            return Err(crate::reject(
+                id,
+                source,
+                "byte predicate of something that is not storage",
+            ));
         };
         let ValueType::Record(row, _, _) = value_type else {
-            return Err(unserved(
+            return Err(crate::reject(
+                id,
+                source,
                 "byte predicate of something that is not a byte carrier",
             ));
         };
@@ -82,7 +89,7 @@ impl Program<'_> {
             StorageShape::ByteSequence(_) if explicit_loan => true,
             StorageShape::FixedArray { .. } if explicit_loan => {
                 let Some(array) = self.opened(id, Some(value_type), Access::Read)? else {
-                    return Err(unserved("byte array is not readable"));
+                    return Err(crate::reject(id, source, "byte array is not readable"));
                 };
                 let (element, qualification, _) = self.array_element(id, array)?;
                 matches!(self.storage_value_type(id, element, qualification)?,
@@ -92,7 +99,9 @@ impl Program<'_> {
             _ => false,
         };
         if !valid {
-            return Err(unserved(
+            return Err(crate::reject(
+                id,
+                source,
                 "byte predicate requires a byte view or fixed u8 array",
             ));
         }
@@ -229,17 +238,21 @@ impl Program<'_> {
             .typed
             .expression_table
             .expression_handles(call.arguments);
-        let [left, right] = arguments else {
+        let [left_expr, right_expr] = arguments else {
             return Err(identity("float comparison needs exactly two arguments"));
         };
         let (left, left_type) = self
-            .clause_term(id, scope, *left, ClauseUse::Scalar(Some(operand)))?
+            .clause_term(id, scope, *left_expr, ClauseUse::Scalar(Some(operand)))?
             .scalar(id)?;
         let (right, right_type) = self
-            .clause_term(id, scope, *right, ClauseUse::Scalar(Some(operand)))?
+            .clause_term(id, scope, *right_expr, ClauseUse::Scalar(Some(operand)))?
             .scalar(id)?;
         if left_type != ValueType::plain(operand) || right_type != ValueType::plain(operand) {
-            return Err(unavailable(
+            let source =
+                crate::SourceOrigin::of(self.typed.expression_table.source_span(*left_expr));
+            return Err(crate::reject(
+                id,
+                source,
                 "numeric predicate changes its selected carrier or qualification",
             ));
         }
@@ -560,8 +573,9 @@ impl Program<'_> {
         }
         let subject = capture.subject;
         let arms = table.match_arms(matched.arms);
+        let match_source = crate::SourceOrigin::of(table.source_span(match_expr));
         if arms.is_empty() {
-            return Err(unserved("empty mathematical match"));
+            return Err(crate::reject(id, match_source, "empty mathematical match"));
         }
         let mut prior_failures: Vec<Proposition> = Vec::new();
         let mut arm_clauses: Vec<Proposition> = Vec::with_capacity(arms.len());
@@ -639,7 +653,11 @@ impl Program<'_> {
             prior_failures.push(arm_failure);
         }
         if !exhaustive {
-            return Err(unserved("mathematical match must be exhaustive"));
+            return Err(crate::reject(
+                id,
+                match_source,
+                "mathematical match must be exhaustive",
+            ));
         }
         canonical::conjunction(arm_clauses, id)
     }
@@ -704,9 +722,11 @@ impl Program<'_> {
             );
         }
         if left_type != right_type {
-            return Err(refuse_at(
+            let source = crate::SourceOrigin::of(self.typed.expression_table.source_span(pattern));
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("match pattern type differs from subject"),
+                source,
+                "match pattern type differs from subject",
             ));
         }
         canonical::equal(left, right, id)
@@ -905,7 +925,12 @@ impl Program<'_> {
                     crate::policy::suffix(binary.policy),
                     crate::policy::Suffix::Unwritten
                 ) {
-                    return Err(unavailable("policy operator on mathematical rationals"));
+                    let source = crate::SourceOrigin::of(table.source_span(expression));
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "policy operator on mathematical rationals",
+                    ));
                 }
                 let left = self.rational_clause_term(id, scope, binary.left, divisors)?;
                 let right = self.rational_clause_term(id, scope, binary.right, divisors)?;
