@@ -108,19 +108,25 @@ machine retain_quotients(proofs: @mutable DeclarationProofs, source: @[u8], prog
         i < 16 && out < 64 -> {
             let did: u64 = program.quotients.decl_id[i] as u64;
             match did > 0 && did < 512 {
-                true -> {
-                    let d: |arena|::Decl = program.decls[did];
-                    let name: u32 = retain(proofs, source, d.name_start, d.name_len);
-                    match name < INVALID && d.name_len <= 262144 {
-                        true -> {
-                            proofs.declarations[out] = |kernel|::math_decl_quotient(name, d.name_len as u32, program.quotients.flags[i], 0, 0);
-                            proofs.count = out + 1;
-                            retain_quotients(proofs, source, program, i + 1)
-                        }, false -> false
-                    }
-                }, false -> false
+                true -> append(proofs, source, program, i, out, did),
+                false -> false
             }
         }, _ -> false
+    }
+    machine append(proofs: @mutable DeclarationProofs, source: @[u8], program: @|arena|::ProgramArena,
+        i: u64, out: u64, did: u64) -> bool
+    requires i < 16, out < 64, did < 512 terminates? {
+        let d: |arena|::Decl = program.decls[did];
+        let name: u32 = retain(proofs, source, d.name_start, d.name_len);
+        transition name < INVALID && d.name_len <= 262144 {
+            true -> {
+                let decl: |kernel|::MathDeclDesc = |kernel|::math_decl_quotient(name, d.name_len as u32, program.quotients.flags[i], 0, 0);
+                proofs.declarations[out] = decl;
+                proofs.count = out + 1;
+                retain_quotients(proofs, source, program, i + 1)
+            },
+            false -> false
+        }
     }
 }
 
