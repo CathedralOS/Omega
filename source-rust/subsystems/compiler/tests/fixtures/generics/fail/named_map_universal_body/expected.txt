@@ -1,1 +1,1 @@
-expression anonymous integer literal without an expected type
+this anonymous integer literal has no expected integer type: add a type suffix or supply an integer destination
