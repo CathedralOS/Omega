@@ -1,0 +1,9 @@
+machine consume(count: u64)
+requires count <= 9
+{}
+
+machine budget(rest: u64, count: u64)
+requires rest >= 100 && count <= 9 && embed(rest) + 100 * embed(count) <= 999
+{
+    consume(count + 1);
+}
