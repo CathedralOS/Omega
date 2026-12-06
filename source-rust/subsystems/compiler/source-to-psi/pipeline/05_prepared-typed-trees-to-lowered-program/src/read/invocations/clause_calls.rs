@@ -264,7 +264,7 @@ impl Program<'_> {
         let table = &typed.expression_table;
         let owner_state = typed
             .state_by_symbol(scope.owner)
-            .ok_or_else(unselected)?
+            .ok_or_else(|| identity(id, "clause owner state has no declaration row"))?
             .clone();
         let formals = typed
             .state_parameters(&owner_state)
@@ -338,7 +338,11 @@ impl Program<'_> {
                 continue;
             }
             if selected.replace(candidate).is_some() {
-                return Err(unselected());
+                return Err(crate::reject(
+                    id,
+                    crate::SourceOrigin::of(source),
+                    "ambiguous overloaded call in a clause",
+                ));
             }
         }
         let selected = selected.ok_or_else(unselected)?;
@@ -406,10 +410,18 @@ impl Program<'_> {
                 ),
             ));
         }
-        if !declaration.body_is_present || static_count != declaration.type_parameters.len() {
-            return unserved(
-                "called machine in a clause has an unbound input or operational effect",
-            );
+        if !declaration.body_is_present {
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::of(source),
+                "called machine in a clause has no body to unfold",
+            ));
+        }
+        if static_count != declaration.type_parameters.len() {
+            return Err(identity(
+                id,
+                "called machine in a clause has an incomplete static argument binding",
+            ));
         }
         let body = state.returned_expression(typed);
         let parameters = typed.state_parameters(state);
@@ -1360,6 +1372,19 @@ impl Program<'_> {
         if let Some(provider_machine) = self.selected_boundary_provider_call(id, source, call)? {
             return Ok(provider_machine);
         }
+        let origin = source.map_or(
+            crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            crate::SourceOrigin::of,
+        );
+        if call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(crate::reject(
+                id,
+                origin,
+                "call in a clause cannot acknowledge suspend or block",
+            ));
+        }
         let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
         if call.receiver.is_valid()
             || call.runtime_call.is_some()
@@ -1373,15 +1398,9 @@ impl Program<'_> {
             || call.installed_interrupt_operation.is_some()
             || call.layout_query.is_some()
             || call.native_code_layout.is_some()
-            || call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
         {
             return unserved("call in a clause with a receiver, evidence or another selection");
         }
-        let origin = source.map_or(
-            crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
-            crate::SourceOrigin::of,
-        );
         let target = call.target_symbol;
         if !target.is_valid() || !self.typed.symbols.symbols().nodes().is_valid(target) {
             return Err(crate::reject(
@@ -1489,7 +1508,14 @@ impl Program<'_> {
                 ),
             ));
         }
-        if !declaration.body_is_present || !declaration.type_parameters.is_empty() {
+        if !declaration.body_is_present {
+            return Err(crate::reject(
+                id,
+                self.declared_at(machine),
+                "called machine in a clause has no body to unfold",
+            ));
+        }
+        if !declaration.type_parameters.is_empty() {
             return unserved("called machine in a clause is not a closed, contract-free body");
         }
         let result = result(self, declaration, state)?;
@@ -1722,10 +1748,14 @@ impl Program<'_> {
             let StatementNode::LocalData(local) = statement else {
                 return Err(unsupported("effect in predicate dispatch"));
             };
-            if local.is_mutable
-                || !local.role.has_ordinary_initializer()
-                || !local.initial_value.is_valid()
-            {
+            if local.is_mutable {
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(machine),
+                    "mutable local in a clause predicate dispatch",
+                ));
+            }
+            if !local.role.has_ordinary_initializer() || !local.initial_value.is_valid() {
                 return Err(unsupported("non-value binding in predicate dispatch"));
             }
             if local.role == language_core::LocalBindingRole::DispatchSubject
@@ -2084,6 +2114,7 @@ mod tests {
         typed.push_machine(Machine {
             symbol: synth_sym,
             states: synth_states,
+            body_is_present: false,
             ..Default::default()
         });
         typed.push_machine(nonterm_machine);
@@ -2113,5 +2144,41 @@ mod tests {
             .dispatch_proposition(id, &scope, nonterm_sym)
             .expect_err("non-terminating predicate dispatch must reject as Violation");
         assert_eq!(nonterm_err.reason, RefusalReason::Violation);
+
+        // Missing clause owner state in scoped_overload -> ForeignIdentity.
+        let owner_err = program
+            .scoped_overload(id, &scope, source_text::SourceSpan::default(), &[], &call)
+            .expect_err("missing owner state must refuse as ForeignIdentity");
+        assert_eq!(owner_err.reason, RefusalReason::ForeignIdentity);
+
+        // Operational acknowledgement on a clause call -> Violation.
+        let mut ack_call = TableCallExpression::default();
+        ack_call.operational_acknowledgement.acknowledges_suspend = true;
+        let ack_err = program
+            .selected_clause_machine(id, None, &ack_call)
+            .expect_err("clause call acknowledging suspend must reject as Violation");
+        assert_eq!(ack_err.reason, RefusalReason::Violation);
+
+        // Bodyless machine in unfold_machine and unfold_definition -> Violation.
+        let unfold_err = program
+            .unfold_machine(
+                id,
+                &scope,
+                source_text::SourceSpan::default(),
+                &[],
+                &call,
+                synth_sym,
+            )
+            .err()
+            .expect("bodyless machine in unfold_machine must reject as Violation");
+        assert_eq!(unfold_err.reason, RefusalReason::Violation);
+        assert!(unfold_err.detail.contains("no body to unfold"));
+
+        let def_err = program
+            .unfold_definition(id, synth_sym, synth_sym, |_, _, _| Ok(()))
+            .err()
+            .expect("bodyless machine in unfold_definition must reject as Violation");
+        assert_eq!(def_err.reason, RefusalReason::Violation);
+        assert!(def_err.detail.contains("no body to unfold"));
     }
 }
