@@ -1359,6 +1359,12 @@ public data SuspensionCrossing [copy] {
     reply_tag: u32;
 }
 
+public data FieldBorrow [copy] {
+    carrier: u16;
+    view_place: u16; // Erased address of the actual field for post-call observations.
+    domains: u64;
+}
+
 public data FlatIR {
     // Lowered IR for one machine (reset between machines):
     borrowed_array_params: [bool; 128]; // For these places, elem_type and field_count describe the referent array.
@@ -1375,7 +1381,7 @@ public data FlatIR {
     val_count: u64;       // Always <= 1023.
     insts: [Inst; 1024];   // :IrSentinelZero — live entries 1..=inst_count.
     inst_flags: [u8; 1024]; // Parallel INST_* flags (INST_ERASED = 1, INST_ACK_SUSPEND = 2, INST_ACK_BLOCK = 4).
-    field_borrow_carriers: [u16; 1024]; // Referent TypeId for a projected borrow created by source lowering.
+    field_borrows: [FieldBorrow; 1024]; // Projected referent and any declared storage debt.
     inst_contract: [u64; 1024]; // Parallel boundary contract DeclId for OP_CALL (0 = use callee DeclId).
     inst_invoke_bit: [u8; 1024]; // Parallel 1-based callback invoke bit (1..63, 0 = none).
     inst_count: u64;      // Always <= 1023.
@@ -1970,7 +1976,7 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 te
         ir.insts[next] = ins;
         ir.inst_flags[next] = ir.erased_mode;
         ir.inst_contract[next] = 0;
-        ir.field_borrow_carriers[next] = TY_NONE;
+        ir.field_borrows[next] = FieldBorrow { .. };
         ir.inst_invoke_bit[next] = 0;
         ir.inst_count = next;
         match ins.op {

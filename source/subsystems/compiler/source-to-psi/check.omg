@@ -9369,6 +9369,11 @@ machine check_slice_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
                 || (flen > 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_hi[idx_v] < flen));
         transition {
             |fir|::strip_domains(prog, p.type_id) != |fir|::TY_SLICE -> reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+            in_b && p.elem_type == |fir|::TY_U8 && p.kind == |fir|::PLACE_PARAM && p.mutable_flag == 0 -> {
+                let lo: u64 = match known_observation(ir, cs, pid, 1, idx) == 1 { true -> 1, _ -> 0 };
+                let hi: u64 = match known_observation(ir, cs, pid, 4, idx) == 1 { true -> 127, _ -> 255 };
+                set_val_bounds(dst, SmInt { neg: 0, mag: lo }, SmInt { neg: 0, mag: hi }, cs)
+            },
             in_b -> set_val_bounds(dst, carrier_min_p(prog, p.elem_type), carrier_max_sm_p(prog, p.elem_type), cs),
             _ -> reject(cs, |cst|::CHK_INDEX_OOB, idx, ins.src_tok)
         }
@@ -11860,6 +11865,23 @@ machine check_fclass_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins:
     }
 }
 
+// A preceding observation is evidence only where the CFG establishes its Boolean result. Two denotes an unknown Boolean.
+machine known_observation(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, place: u64, bit: u64, before: u64) -> u64 terminates? {
+    transition before > 1 && before <= |fir|::MAX_INSTS {
+        true -> inspect(ir, cs, place, bit, before - 1),
+        _ -> 2
+    }
+    machine inspect(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, place: u64, bit: u64, i: u64) -> u64
+    requires i < |fir|::MAX_INSTS terminates? {
+        let prior: |fir|::Inst = ir.insts[i];
+        let v: u64 = prior.dst;
+        let proven: bool = prior.op == |fir|::OP_BYTE_OBS && prior.imm == bit && v > 0 && v < |fir|::MAX_VALS
+            && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_lo[v] <= 1
+            && cs.val_hi_neg[v] == 0 && cs.val_hi[v] == cs.val_lo[v] && val_read_place(ir, prior.arg0) == place;
+        transition proven && v < |fir|::MAX_VALS { true -> cs.val_lo[v], _ -> known_observation(ir, cs, place, bit, i) }
+    }
+}
+
 machine check_byte_obs_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
     let pred_ok: bool = ins.imm == 1 || ins.imm == 2 || ins.imm == 4 || ins.imm == 8;
     transition ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.type_id == |fir|::TY_BOOL && pred_ok {
@@ -11873,7 +11895,7 @@ machine check_byte_obs_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         // Only a shared input with a fixed binding denotes the same bytes across arbitrary control flow.
         let fixed_input: bool = place > 0 && place < |fir|::MAX_PLACES
             && ir.places[place].kind == |fir|::PLACE_PARAM && ir.places[place].mutable_flag == 0
-            && ir.places[place].type_id == |fir|::TY_SLICE && ir.places[place].elem_type == |fir|::TY_U8;
+            && |fir|::strip_domains(prog, ir.places[place].type_id) == |fir|::TY_SLICE && ir.places[place].elem_type == |fir|::TY_U8;
         let known: u64 = match fixed_input { true -> known_observation(ir, cs, place, ins.imm, idx), _ -> 2 };
         let literal: u64 = |constant_bytes|::observation(ir, a0, idx, ins.imm);
         transition {
@@ -11908,17 +11930,28 @@ machine check_byte_obs_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
             let whole: bool = parent > 0 && parent < |fir|::MAX_INSTS && ir.insts[parent].op == |fir|::OP_MAKE_SLICE
                 && ir.insts[parent].arg0 == child.arg0 && ir.insts[parent].imm == ir.places[child.arg0].field_count;
             let earliest: u64 = match parent < def { true -> parent, _ -> def };
-            let stable: bool = whole && stable_to(ir, child.arg0, earliest, i);
+            let stable: bool = whole && stable_to(ir, cs, child.arg0, bit, earliest, i);
             transition {
                 stable && (bit == 1 || bit == 4 || (child.op == |fir|::OP_MAKE_SLICE && child.imm == ir.places[child.arg0].field_count)) -> true,
-                |fir|::byte_contents_unchanged(ir, child.arg0, i) -> seek(ir, cs, first, i, child, def, bit),
+                preserves(ir, cs, child.arg0, bit, i) -> seek(ir, cs, first, i, child, def, bit),
                 _ -> false
             }
         }
-        machine stable_to(ir: @|fir|::FlatIR, backing: u64, i: u64, end: u64) -> bool terminates? {
+        machine preserves(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, backing: u64, bit: u64, i: u64) -> bool
+        requires i < |fir|::MAX_INSTS terminates? {
+            let op: |fir|::Inst = ir.insts[i];
+            let byte: u64 = op.arg1;
+            let write: bool = op.op == |fir|::OP_INDEX_WRITE && op.dst == backing && op.type_id == |fir|::TY_U8 && op.imm == 0
+                && byte > 0 && byte < |fir|::MAX_VALS && cs.val_known[byte] == 1 && cs.val_lo_neg[byte] == 0 && cs.val_hi_neg[byte] == 0;
+            transition write && byte < |fir|::MAX_VALS {
+                true -> (bit == 8 || (bit == 4 && cs.val_hi[byte] < 128) || (bit == 1 && cs.val_lo[byte] > 0)),
+                _ -> |fir|::byte_contents_unchanged(ir, backing, i)
+            }
+        }
+        machine stable_to(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, backing: u64, bit: u64, i: u64, end: u64) -> bool terminates? {
             transition {
                 i == end -> true,
-                i < end && i < |fir|::MAX_INSTS && |fir|::byte_contents_unchanged(ir, backing, i) -> stable_to(ir, backing, i + 1, end),
+                i < end && i < |fir|::MAX_INSTS && preserves(ir, cs, backing, bit, i) -> stable_to(ir, cs, backing, bit, i + 1, end),
                 _ -> false
             }
         }
@@ -11943,22 +11976,7 @@ machine check_byte_obs_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
             }
         }
     }
-    // A preceding observation is evidence only where the CFG establishes its Boolean result. Two denotes an unknown Boolean.
-    machine known_observation(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, place: u64, bit: u64, before: u64) -> u64 terminates? {
-        transition before > 1 && before <= |fir|::MAX_INSTS {
-            true -> inspect(ir, cs, place, bit, before - 1),
-            _ -> 2
-        }
-        machine inspect(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, place: u64, bit: u64, i: u64) -> u64
-        requires i < |fir|::MAX_INSTS terminates? {
-            let prior: |fir|::Inst = ir.insts[i];
-            let v: u64 = prior.dst;
-            let proven: bool = prior.op == |fir|::OP_BYTE_OBS && prior.imm == bit && v > 0 && v < |fir|::MAX_VALS
-                && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_lo[v] <= 1
-                && cs.val_hi_neg[v] == 0 && cs.val_hi[v] == cs.val_lo[v] && val_read_place(ir, prior.arg0) == place;
-            transition proven && v < |fir|::MAX_VALS { true -> cs.val_lo[v], _ -> known_observation(ir, cs, place, bit, i) }
-        }
-    }
+
 }
 
 machine check_simd_splat_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {

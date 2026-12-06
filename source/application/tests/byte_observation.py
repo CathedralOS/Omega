@@ -277,6 +277,34 @@ machine main() {{}}
                     raise AssertionError(f"{primitive} on {field}[..{end}] ({compiler}): {result.returncode}\n{output}")
 
 
+def check_qualified_storage(compilers):
+    prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+domain [u8; 4]::Text requires |bytes|::ascii_only(@self[..]);
+data Owner { text: [u8; 4] in Text; raw: [u8; 4]; }
+machine overwrite(raw: @mutable [u8; 4]) { raw[0] = 255; }
+"""
+    assignments = [
+        ('owner.text = "good" as +Text;', True),
+        ('owner.text = "good";', False),
+        (r'owner.text = "\xFFxyz" as +Text;', False),
+        ('owner.text = "abc" as +Text;', False),
+        ('owner.raw = "longer";', False),
+        ('owner.raw = "abcd";', True),
+        ('overwrite(@mutable owner.raw);', True),
+        ('overwrite(@mutable owner.text);', False),
+        ('overwrite(@mutable owner.text as -Text);', False),
+    ]
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        for body, permitted in assignments:
+            (root / "main.omg").write_text(prelude + "machine assign(owner: @mutable Owner) { " + body + " }\nmachine main() {}\n")
+            for compiler in compilers:
+                result = subprocess.run([compiler, "--check", "--target", "linux_x86_64", "main.omg"],
+                                        cwd=root, capture_output=True, text=True, timeout=120)
+                if result.returncode != int(not permitted):
+                    raise AssertionError(f"{body} ({compiler}): exit {result.returncode}\n{result.stdout}{result.stderr}")
+
+
 def check_contracts(compilers):
     prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 machine consume(view: @[u8]) requires |bytes|::ascii_only(view) {}
@@ -337,6 +365,7 @@ def main():
     compilers = [rust, omega]
     native_tgt = host_target()
     check_qualified_prefixes(compilers)
+    check_qualified_storage(compilers)
     check_contracts(compilers)
 
     # 1. Existing UTF-8 witness fixture must exit 0 under both CLIs (Psi + .psi replay).
