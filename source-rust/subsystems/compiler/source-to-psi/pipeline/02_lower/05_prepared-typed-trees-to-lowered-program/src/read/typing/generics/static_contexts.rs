@@ -291,7 +291,6 @@ mod tests {
     use crate::source_state::data::{MachineParameterContract, TypeParameterKind};
     use crate::source_state::expression::ExpressionNode;
     use crate::source_state::machine::Machine;
-    use crate::source_state::signature::StateSignature;
     use crate::source_state::{SourceNode, TypedTrees};
     use crate::source_symbols::SymbolTableBuilder;
     use arena::NumericId;
@@ -357,7 +356,7 @@ mod tests {
             name: "F".into(),
             symbol: callback,
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(StateSignature::default()),
+                contract: MachineParameterContract::Structural(Box::default()),
             },
             bounds: Default::default(),
         }]);

@@ -82,10 +82,10 @@ pub(crate) mod tests {
             symbol,
             name,
             TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(StateSignature {
+                contract: MachineParameterContract::Structural(Box::new(StateSignature {
                     name: Identifier::generated(name),
                     ..Default::default()
-                }),
+                })),
             },
         )
     }

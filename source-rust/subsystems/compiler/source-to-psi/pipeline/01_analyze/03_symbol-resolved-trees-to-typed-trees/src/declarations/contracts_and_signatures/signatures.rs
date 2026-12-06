@@ -419,7 +419,7 @@ pub(crate) mod type_parameters {
             }
             resolved::data::TypeParameterKind::Proof { contract } => {
                 Ok(typed::data::TypeParameterKind::Proof {
-                    contract: lower_state_signature(lowerer, contract)?,
+                    contract: Box::new(lower_state_signature(lowerer, contract)?),
                 })
             }
             resolved::data::TypeParameterKind::Machine { contract } => {
@@ -436,9 +436,9 @@ pub(crate) mod type_parameters {
                         typed::data::MachineParameterContract::RequirementIdentity
                     }
                     resolved::data::MachineParameterContract::Structural(signature) => {
-                        typed::data::MachineParameterContract::Structural(lower_state_signature(
-                            lowerer, signature,
-                        )?)
+                        typed::data::MachineParameterContract::Structural(Box::new(
+                            lower_state_signature(lowerer, signature)?,
+                        ))
                     }
                     resolved::data::MachineParameterContract::AuthoredNominal { .. } => {
                         return Err(Diagnostic::error(

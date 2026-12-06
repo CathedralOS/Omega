@@ -539,7 +539,7 @@ impl Expansion<'_, '_> {
                             let mut signature = syntax.items.state_signature(*signature).clone();
                             signature.name = parameter.name;
                             Some(syntax_trees::item::MachineParameterContract::Structural(
-                                signature,
+                                Box::new(signature),
                             ))
                         }
                         _ => super::callable_types::nominal_contract(
@@ -569,7 +569,9 @@ impl Expansion<'_, '_> {
                         let mut contract = syntax.items.state_signature(*signature).clone();
                         contract.name = parameter.name;
                         syntax.items.type_parameters_mut(parameter_span)[index].kind =
-                            TypeParameterKind::Proof { contract };
+                            TypeParameterKind::Proof {
+                                contract: Box::new(contract),
+                            };
                     }
                 }
                 TypeParameterKind::Machine {

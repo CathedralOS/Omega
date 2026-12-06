@@ -182,7 +182,7 @@ pub enum TypeParameterKind {
         type_reference: TypeReferenceHandle,
     },
     Proof {
-        contract: crate::source_state::signature::StateSignature,
+        contract: Box<crate::source_state::signature::StateSignature>,
     },
     Machine {
         contract: MachineParameterContract,
@@ -201,7 +201,7 @@ impl TypeParameterKind {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum MachineParameterContract {
     RequirementIdentity,
-    Structural(crate::source_state::signature::StateSignature),
+    Structural(Box<crate::source_state::signature::StateSignature>),
     Nominal {
         receiving_trait: SymbolHandle,
         receiving_arguments: Vec<crate::source_state::types::TypeReferenceHandle>,
@@ -214,7 +214,7 @@ pub enum MachineParameterContract {
 
 impl Default for MachineParameterContract {
     fn default() -> Self {
-        Self::Structural(crate::source_state::signature::StateSignature::default())
+        Self::Structural(Box::default())
     }
 }
 

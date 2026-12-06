@@ -337,7 +337,7 @@ pub(crate) fn lower_type_parameters(
                 let lowered_contract = lower_parameter_contract(lowerer, syntax_trees, contract)?;
                 (
                     TypeParameterKind::Proof {
-                        contract: lowered_contract.signature,
+                        contract: Box::new(lowered_contract.signature),
                     },
                     Some((
                         lowered_contract.service_reach_keyword_source_spans,
@@ -372,7 +372,7 @@ pub(crate) fn lower_type_parameters(
                         (
                             TypeParameterKind::Machine {
                                 contract: crate::source_resolved::data::MachineParameterContract::Structural(
-                                    lowered_contract.signature,
+                                    Box::new(lowered_contract.signature),
                                 ),
                             },
                             Some((
