@@ -494,3 +494,55 @@ public machine call_direct(value: u64) -> u64 reaches none {
         "forwarding const C: Child<T> to const P: Parent<T> must match inherited Parent"
     );
 }
+
+#[test]
+fn layout_storage_domain_in_trait_preceding_core_layout_types_and_rejects_mismatch() {
+    let files = bundled_core_sources();
+    let base = r#"
+        use {omega}/language/core/layout.omg as layout;
+
+        public data Packet { value: u64; }
+        public data Other { value: u64; }
+        public domain Packet::Ready;
+        public domain Other::OtherReady;
+
+        public PacketLayout satisfies |layout|::FixedLayout<Packet> {
+            machine plan(
+                schema: |layout|::Schema,
+                target: |layout|::LayoutTarget
+            ) -> |layout|::LayoutPlan reaches none {
+                |layout|::layout_plan_empty()
+            }
+        }
+
+        public data LaidPacket = |layout|::LayoutStorage<Packet, PacketLayout>;
+
+        public boundary trait Service {
+            machine inspect(packet: @LaidPacket in __DOMAIN__) reaches none;
+        }
+    "#;
+
+    let run = |domain: &str| {
+        let app = base.replace("__DOMAIN__", domain);
+        // Place `main.omg` before bundled `core/layout.omg` so `Service` is
+        // lowered before `|layout|::FixedLayout` appears in `typed.traits()`.
+        let mut units = vec![(31, "main.omg", app.as_str())];
+        units.extend(
+            files
+                .iter()
+                .map(|(name, text)| (0, name.as_str(), text.as_str())),
+        );
+        packages(&units, &[])
+    };
+
+    run("Packet::Ready").expect(
+        "domain on LayoutStorage's semantic type must apply regardless of file parse order",
+    );
+
+    let err = run("Other::OtherReady")
+        .expect_err("domain on an unrelated carrier must still be rejected");
+    assert!(
+        err.contains("does not apply to type"),
+        "unexpected diagnostic: {err}"
+    );
+}
