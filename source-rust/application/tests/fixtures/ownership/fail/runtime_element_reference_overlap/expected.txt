@@ -1,1 +1,1 @@
-storage is changed while a conflicting reference remains live
+mutates `grid.cells[0].x` while local borrow `chosen` is still active (conflicting loans)
