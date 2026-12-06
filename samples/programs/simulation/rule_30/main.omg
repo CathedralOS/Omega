@@ -55,7 +55,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         |console|::Console::write_byte(0x20);
         transition main.i >= 0 && main.i < 31 { true -> blocks? render_bump(main), _ -> blocks? render_loop(main) }
     }
-    machine render_bump(main: @mutable Main) terminates? blocks? {
+    machine render_bump(main: @mutable Main) requires main.i < 31 terminates? blocks? {
         main.i = main.i + 1;
         transition { _ -> blocks? render_loop(main) }
     }
@@ -74,7 +74,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine gen_next(main: @mutable Main) terminates? blocks? {
         transition main.g < 16 { true -> blocks? g_bump(main), _ -> blocks? gen_loop(main) }
     }
-    machine g_bump(main: @mutable Main) terminates? blocks? {
+    machine g_bump(main: @mutable Main) requires main.g < 16 terminates? blocks? {
         main.g = main.g + 1;
         transition { _ -> blocks? gen_loop(main) }
     }
