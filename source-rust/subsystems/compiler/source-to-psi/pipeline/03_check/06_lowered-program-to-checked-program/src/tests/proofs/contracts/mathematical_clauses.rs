@@ -501,3 +501,132 @@ fn a_copied_cut_keeps_its_exact_size_when_recombining_returned_lengths() {
         }
     }
 }
+
+#[test]
+fn named_propositions_work_in_data_invariants_and_domain_predicates() {
+    use crate::tests::build_purpose::judge_build;
+    use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram};
+
+    const HEADER: &str = r#"
+use {omega}/language/core/foundation.omg as proof;
+let ordered(lo: u32, hi: u32): |proof|::Strict<0> = lo <= hi;
+let is_positive(value: i64): |proof|::Strict<0> = value > 0i64;
+
+data Interval [copy] requires ordered(lo, hi) {
+    lo: u32;
+    hi: u32;
+}
+
+data Pair [copy] {
+    lo: u32;
+    hi: u32;
+}
+
+domain i64::Positive requires is_positive(self);
+domain Pair::Ordered requires ordered(self.lo, self.hi);
+
+machine interval_span(interval: Interval) -> u32
+ensures result == interval.hi - interval.lo
+{
+    interval.hi - interval.lo
+}
+
+machine decrement_positive(value: i64 in Positive) -> i64
+ensures result >= 0i64
+{
+    (value as -Positive) - 1i64
+}
+
+machine pair_span(pair: Pair in Ordered) -> u32
+ensures result == (pair as -Ordered).hi - (pair as -Ordered).lo
+{
+    let raw: Pair = pair as -Ordered;
+    raw.hi - raw.lo
+}
+"#;
+
+    // Positive: construct and consume values governed by named-proposition data
+    // invariants, scalar domains, and record domains, then run under Psi.
+    let valid = format!(
+        r#"{HEADER}
+machine build_entry() -> u32 {{
+    let interval: Interval = Interval {{ lo: 3u32, hi: 10u32 }};
+    let positive: i64 in Positive = 5i64 as +Positive;
+    let dec: i64 = decrement_positive(positive);
+    let ordered_pair: Pair in Ordered = Pair {{ lo: 2u32, hi: 8u32 }} as +Ordered;
+    let total: u32 = interval_span(interval) + pair_span(ordered_pair);
+    transition dec >= 0i64 {{
+        true -> total,
+        false -> 0u32
+    }}
+}}
+"#
+    );
+    let accepted = match judge_build(&valid).unwrap() {
+        RouteVerdict::Accepted(accepted) => accepted,
+        other => panic!("named propositions in data/domain requires must pass: {other:?}"),
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let terminal = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = terminal.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                terminal_interpreter::TerminalScalarValue::Integer {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(13),
+                    ..
+                }
+            ))
+        ),
+        "{status:?}"
+    );
+
+    // Negative twin 1: violating the named-proposition data invariant must reject.
+    let bad_interval = format!(
+        r#"{HEADER}
+machine build_entry() -> u32 {{
+    let interval: Interval = Interval {{ lo: 10u32, hi: 3u32 }};
+    interval_span(interval)
+}}
+"#
+    );
+    let verdict = judge_build(&bad_interval).unwrap();
+    assert!(
+        matches!(&verdict, RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty()),
+        "violated named-proposition data invariant must reject: {verdict:?}"
+    );
+
+    // Negative twin 2: violating the named-proposition scalar domain predicate must reject.
+    let bad_scalar_domain = format!(
+        r#"{HEADER}
+machine build_entry() -> i64 {{
+    let zero: i64 in Positive = 0i64 as +Positive;
+    decrement_positive(zero)
+}}
+"#
+    );
+    let verdict = judge_build(&bad_scalar_domain).unwrap();
+    assert!(
+        matches!(&verdict, RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty()),
+        "violated named-proposition scalar domain predicate must reject: {verdict:?}"
+    );
+
+    // Negative twin 3: violating the named-proposition record domain predicate must reject.
+    let bad_record_domain = format!(
+        r#"{HEADER}
+machine build_entry() -> u32 {{
+    let bad: Pair in Ordered = Pair {{ lo: 9u32, hi: 2u32 }} as +Ordered;
+    pair_span(bad)
+}}
+"#
+    );
+    let verdict = judge_build(&bad_record_domain).unwrap();
+    assert!(
+        matches!(&verdict, RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty()),
+        "violated named-proposition record domain predicate must reject: {verdict:?}"
+    );
+}
