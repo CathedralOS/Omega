@@ -663,8 +663,11 @@ impl<'a> Prover<'a> {
                 // A non-local disjunction (such as `stride < 0 || 0 < stride`
                 // from `stride != 0` on an unsigned value) may connect to the
                 // goal through call-contract equalities rather than `definitions`.
-                // Remember it so we can unit-propagate it before branching.
-                if parts.len() >= 2 && parts.iter().any(can_refute_assumption) {
+                // Remember it so we can unit-propagate it before branching,
+                // outside `--floor-only` mode (which only splits disjunctions
+                // sharing a subject with the goal).
+                if !self.floor_only() && parts.len() >= 2 && parts.iter().any(can_refute_assumption)
+                {
                     unrelated_refutable.push(index);
                 }
                 continue;
