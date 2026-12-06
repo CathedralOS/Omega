@@ -2,6 +2,11 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "cannot prove"
-  ]
+    "cannot prove index is within length 4"
+  ],
+  "rejection_at": {
+    "file": "main.omg",
+    "line": 28,
+    "column": 28
+  }
 }
