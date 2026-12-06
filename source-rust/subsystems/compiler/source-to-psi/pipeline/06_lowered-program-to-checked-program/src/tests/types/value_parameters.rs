@@ -190,9 +190,9 @@ fn a_machine_whose_contract_is_no_instance_of_the_generic_contract_is_refused() 
     let (mut form, found) = checked_once(clamp(), 1);
     let (_, verdicts, started) = carried(&mut form, &found, clamp_at(7, 9));
     assert_eq!(started, 0);
-    assert_eq!(verdicts.unwrap_err().reason, RefusalReason::Unsupported);
+    assert_eq!(verdicts.unwrap_err().reason, RefusalReason::ForeignIdentity);
     let (_, verdicts, _) = carried(&mut form, &found, clamp());
-    assert_eq!(verdicts.unwrap_err().reason, RefusalReason::Unsupported);
+    assert_eq!(verdicts.unwrap_err().reason, RefusalReason::ForeignIdentity);
 }
 
 #[test]
@@ -218,7 +218,7 @@ fn a_body_that_reads_the_parameter_as_an_operand_is_not_carried() {
     };
     let (_, verdicts, started) = carried(&mut form, &found, specialization);
     assert_eq!(started, 0);
-    assert_eq!(verdicts.unwrap_err().reason, RefusalReason::Unsupported);
+    assert_eq!(verdicts.unwrap_err().reason, RefusalReason::ForeignIdentity);
 }
 
 fn width_identity() -> Machine {

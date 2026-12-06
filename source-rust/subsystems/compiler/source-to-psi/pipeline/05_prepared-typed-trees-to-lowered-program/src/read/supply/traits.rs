@@ -14,6 +14,7 @@ use crate::callables::static_contracts::{
     SourceConformance, SourceImplementation, SourceSchema, SourceSchemaRequirement,
     SourceServiceCeiling, StaticProviderCandidate, StaticSourceEnvelope,
 };
+use crate::publication::identity as foreign;
 use crate::read::{Program, services};
 
 fn key(symbol: SymbolHandle) -> (u32, u32) {
@@ -51,7 +52,7 @@ fn implementation_members<'program, 'row>(
                 .insert(signature.symbol, (receiver, signature))
                 .is_some()
             {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "two declarations claim the same implementation requirement",
                 ));
@@ -59,7 +60,7 @@ fn implementation_members<'program, 'row>(
         }
     }
     if declaration.rows.len() != requirements.len() {
-        return Err(crate::read::unavailable(
+        return Err(foreign(
             context,
             "implementation rows do not cover the complete schema",
         ));
@@ -72,7 +73,7 @@ fn implementation_members<'program, 'row>(
                 .remove(&row.requirement)
                 .filter(|(owner, _)| owner.declaration.symbol == row.declaring_trait)
                 .ok_or_else(|| {
-                    crate::read::unavailable(
+                    foreign(
                         context,
                         "implementation row repeats or changes an exact declaring requirement",
                     )
@@ -81,10 +82,7 @@ fn implementation_members<'program, 'row>(
                 == crate::source_state::trait_definition::ConformanceRowSource::TraitDefault
                 && !requirement.is_default
             {
-                return Err(crate::read::unavailable(
-                    context,
-                    "selected requirement has no default body",
-                ));
+                return Err(foreign(context, "selected requirement has no default body"));
             }
             Ok(ImplementationMember {
                 receiver: receiver.clone(),
@@ -262,16 +260,12 @@ impl<'program> Program<'program> {
             .typed
             .signature_invokes
             .span(signature.invokes)
-            .ok_or_else(|| {
-                crate::read::unavailable(context, "static invocation ceiling has a stale span")
-            })?;
+            .ok_or_else(|| foreign(context, "static invocation ceiling has a stale span"))?;
         let parameters = self
             .typed
             .state_parameters
             .span(signature.parameters)
-            .ok_or_else(|| {
-                crate::read::unavailable(context, "static signature has a stale formal span")
-            })?;
+            .ok_or_else(|| foreign(context, "static signature has a stale formal span"))?;
         Ok(StaticSourceEnvelope {
             service_reach,
             invocations: services::invocations(self.typed, context, authored, parameters)?,
@@ -302,10 +296,7 @@ impl<'program> Program<'program> {
         declaration: &TraitDefinition,
     ) -> Checked<()> {
         if !declaration.is_boundary {
-            return Err(crate::read::unavailable(
-                context,
-                "boundary schema names an ordinary trait",
-            ));
+            return Err(foreign(context, "boundary schema names an ordinary trait"));
         }
         self.read_trait_schema(context, declaration).map(|_| ())
     }
@@ -360,9 +351,7 @@ impl<'program> Program<'program> {
         let parameters = typed
             .data_type_parameters
             .span(declaration.type_parameters)
-            .ok_or_else(|| {
-                crate::read::unavailable(context, "trait has a stale generic telescope")
-            })?;
+            .ok_or_else(|| foreign(context, "trait has a stale generic telescope"))?;
         let values = parameters
             .iter()
             .enumerate()
@@ -375,10 +364,7 @@ impl<'program> Program<'program> {
                     parameter.symbol,
                     ValueType::Rigid(terminal_check_tables::values::RigidType(
                         u32::try_from(ordinal).map_err(|_| {
-                            crate::read::unavailable(
-                                context,
-                                "trait type telescope exceeds its ordinal width",
-                            )
+                            foreign(context, "trait type telescope exceeds its ordinal width")
                         })?,
                     )),
                 ))
@@ -399,16 +385,14 @@ impl<'program> Program<'program> {
         let signatures = typed
             .trait_machine_signatures
             .span(declaration.machines)
-            .ok_or_else(|| {
-                crate::read::unavailable(context, "trait has a stale requirement span")
-            })?;
+            .ok_or_else(|| foreign(context, "trait has a stale requirement span"))?;
         let mut requirements = Vec::with_capacity(signatures.len());
         let mut symbols = Vec::with_capacity(signatures.len());
         for signature in signatures {
             if !typed.symbols.symbols().nodes().is_valid(signature.symbol)
                 || symbols.contains(&signature.symbol)
             {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "trait repeats or loses an exact requirement declaration",
                 ));
@@ -418,16 +402,13 @@ impl<'program> Program<'program> {
                 .state_parameters
                 .span(signature.parameters)
                 .ok_or_else(|| {
-                    crate::read::unavailable(
-                        context,
-                        "schema requirement has a stale formal telescope",
-                    )
+                    foreign(context, "schema requirement has a stale formal telescope")
                 })?;
             if formals.iter().any(|formal| {
                 !typed.symbols.symbols().nodes().is_valid(formal.symbol)
                     || typed.symbols.get(formal.symbol).parent != signature.symbol
             }) {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "schema requirement borrows another declaration's formal scope",
                 ));
@@ -557,10 +538,7 @@ impl<'program> Program<'program> {
                 .max()
                 .map_or(Ok(0), |last| {
                     last.checked_add(1).ok_or_else(|| {
-                        crate::read::unavailable(
-                            context,
-                            "abstract type namespace exceeds its ordinal width",
-                        )
+                        foreign(context, "abstract type namespace exceeds its ordinal width")
                     })
                 })?;
             let envelope = self.static_envelope(context, signature, declaration.is_boundary)?;
@@ -602,7 +580,7 @@ impl<'program> Program<'program> {
         );
         let parents = AppliedTraitScope::abstract_scope(declaration)
             .parent_scopes(typed)
-            .map_err(|reason| crate::read::unavailable(context, reason))?;
+            .map_err(|reason| foreign(context, reason))?;
         for parent in parents {
             self.read_trait_schema(context, parent.declaration)?;
         }
@@ -631,7 +609,7 @@ impl<'program> Program<'program> {
         scope: &AppliedTraitScope<'_>,
     ) -> Checked<bool> {
         if !scope.declaration.is_boundary {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "boundary parent contract has no boundary owner",
             ));
@@ -650,11 +628,11 @@ impl<'program> Program<'program> {
                 needs_contract_owner = true;
                 if view
                     .parent_scopes(typed)
-                    .map_err(|reason| crate::read::unavailable(context, reason))?
+                    .map_err(|reason| foreign(context, reason))?
                     .iter()
                     .any(|parent| parent.declaration.is_boundary)
                 {
-                    return Err(crate::read::unavailable(
+                    return Err(foreign(
                         context,
                         "ordinary contract trait inherits a boundary service",
                     ));
@@ -691,7 +669,7 @@ impl<'program> Program<'program> {
                 for signature in signatures {
                     typed
                         .requirement_definition_types(view, signature)
-                        .ok_or_else(|| crate::read::unavailable(
+                        .ok_or_else(|| foreign(
                             context,
                             "inherited boundary call lost its complete declared parameter and result types",
                         ))?;
@@ -710,7 +688,7 @@ impl<'program> Program<'program> {
     ) -> Checked<()> {
         use crate::source_state::data::TypeParameterKind;
         let typed = self.typed;
-        let unavailable = |reason| crate::read::unavailable(context, reason);
+        let defect = |reason| foreign(context, reason);
         let scopes = crate::source_state::service_declarations::projection::inherited_scopes(
             typed,
             root.clone(),
@@ -728,9 +706,7 @@ impl<'program> Program<'program> {
                         .schemas
                         .iter()
                         .find(|schema| schema.declaration == declaration.symbol)
-                        .ok_or_else(|| {
-                            unavailable("inherited service lost its admitted declaration")
-                        })?;
+                        .ok_or_else(|| defect("inherited service lost its admitted declaration"))?;
                     for requirement in typed.trait_machine_signatures(declaration) {
                         let header = typed
                             .applied_callable_signature(parent, requirement.symbol)
@@ -740,16 +716,14 @@ impl<'program> Program<'program> {
                                     .then_some(requirement)
                             })
                             .ok_or_else(|| {
-                                unavailable(
-                                    "inherited boundary call has no complete applied header",
-                                )
+                                defect("inherited boundary call has no complete applied header")
                             })?;
                         if !schema
                             .requirements
                             .iter()
                             .any(|row| row.declaration == header.symbol)
                         {
-                            return Err(unavailable(
+                            return Err(defect(
                                 "inherited call is absent from the declaring service's contract",
                             ));
                         }
@@ -769,7 +743,10 @@ impl<'program> Program<'program> {
                 .iter()
                 .any(|(calling, _)| calling.symbol == declaration.symbol)
             {
-                return Err(unavailable("inherited Calling has no prepared policy"));
+                return Err(crate::read::unavailable(
+                    context,
+                    "inherited Calling has no prepared policy",
+                ));
             }
             self.read_trait_schema(context, declaration)?;
             // The service schema retains this exact parent application. Its
@@ -785,7 +762,7 @@ impl<'program> Program<'program> {
                 if is_implementation_binder {
                     let selected = parent
                         .named_implementation_argument(typed, parameter.symbol)
-                        .map_err(unavailable)?;
+                        .map_err(defect)?;
                     let formed = if let Some(capture) = selected.capture {
                         let record = &typed
                             .captured_machine_applications
@@ -793,9 +770,7 @@ impl<'program> Program<'program> {
                             .conformance_application;
                         let identity = std::str::from_utf8(record.identity_encoding.as_ref())
                             .map_err(|_| {
-                                unavailable(
-                                    "boundary parent capture has non-UTF-8 application identity",
-                                )
+                                defect("boundary parent capture has non-UTF-8 application identity")
                             })?;
                         self.applied_conformance_declaration(
                             context,
@@ -806,7 +781,7 @@ impl<'program> Program<'program> {
                         self.conformance_declaration(context, selected.conformance.symbol)?
                     };
                     if !formed {
-                        return Err(unavailable(
+                        return Err(defect(
                             "boundary parent argument lost its implementation declaration",
                         ));
                     }
@@ -891,7 +866,8 @@ impl<'program> Program<'program> {
             .type_reference_table
             .type_reference_handles(declaration.arguments);
         if formals.len() != arguments.len() {
-            return Err(unserved(
+            return Err(foreign(
+                context,
                 "implementation header supplies another number of trait arguments",
             ));
         }
@@ -1067,28 +1043,28 @@ impl<'program> Program<'program> {
         argument: crate::source_state::types::TypeReferenceHandle,
     ) -> Checked<()> {
         let typed = self.typed;
-        let unserved = |what| crate::read::unavailable(context, what);
+        let defect = |what| foreign(context, what);
         let selected_symbol = match typed.type_reference_table.type_reference(argument) {
             crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => *symbol,
             crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. } => {
                 *base_symbol
             }
             _ => {
-                return Err(unserved(
+                return Err(defect(
                     "implementation family argument is not a named record",
                 ));
             }
         };
         let selected = typed
             .conformance_by_symbol(selected_symbol)
-            .ok_or_else(|| unserved("implementation family argument is not a named record"))?;
+            .ok_or_else(|| defect("implementation family argument is not a named record"))?;
         let bound = application
             .bound_scope(typed, formal.symbol)
-            .ok_or_else(|| unserved("implementation binder has no unique exact bound"))?;
+            .ok_or_else(|| defect("implementation binder has no unique exact bound"))?;
         let actual =
             AppliedTraitScope::from_conformance_type_reference(typed, argument, declaration.symbol)
                 .ok_or_else(|| {
-                    unserved("implementation family argument has no complete application")
+                    defect("implementation family argument has no complete application")
                 })?;
         let mut expected = bound.clone();
         let fits = loop {
@@ -1128,12 +1104,13 @@ impl<'program> Program<'program> {
             && typed.conformance_type_parameters(selected).is_empty()
         {
             if !self.conformance_declaration(context, selected.symbol)? {
-                return Err(unserved(
+                return Err(defect(
                     "implementation argument lost its implementation declaration",
                 ));
             }
         } else if !typed.conformance_type_parameters(selected).is_empty() {
-            return Err(unserved(
+            return Err(crate::read::unavailable(
+                context,
                 "generic implementation argument needs closed source preparation",
             ));
         }
@@ -1152,7 +1129,6 @@ impl<'program> Program<'program> {
         if bound.declaration.refines.is_none() {
             return Ok(());
         }
-        let unserved = |reason| crate::read::unavailable(context, reason);
         bound
             .try_visit(typed, &mut |scope| {
                 for original in typed.trait_machine_signatures(scope.declaration) {
@@ -1179,7 +1155,7 @@ impl<'program> Program<'program> {
                 }
                 Ok(())
             })
-            .map_err(unserved)
+            .map_err(|reason| foreign(context, reason))
     }
 
     pub(in crate::read) fn conformance_declaration(
@@ -1223,9 +1199,7 @@ impl<'program> Program<'program> {
         }
         let schema = typed
             .trait_definition_by_symbol(declaration.trait_symbol)
-            .ok_or_else(|| {
-                crate::read::unavailable(context, "implementation has no exact schema declaration")
-            })?;
+            .ok_or_else(|| foreign(context, "implementation has no exact schema declaration"))?;
         if typed.core_vocabulary(schema.symbol)
             == Some(language_core::core_vocabulary::CoreVocabulary::AccessCustody)
         {
@@ -1255,7 +1229,7 @@ impl<'program> Program<'program> {
                 || schema.refines.is_some()
                 || !schema.refinement_clauses.is_empty()
             {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "private callback slot has additional requirements",
                 ));
@@ -1288,7 +1262,7 @@ impl<'program> Program<'program> {
             None => AppliedTraitScope::from_conformance(typed, declaration),
         }
         .ok_or_else(|| {
-            crate::read::unavailable(
+            foreign(
                 context,
                 "implementation has no complete exact trait application",
             )
@@ -1301,7 +1275,7 @@ impl<'program> Program<'program> {
                         .iter()
                         .filter(|bound| bound.binder == parameter.symbol);
                     let (Some(bound), None) = (bounds.next(), bounds.next()) else {
-                        return Err(crate::read::unavailable(
+                        return Err(foreign(
                             context,
                             "implementation binder has no unique exact bound",
                         ));
@@ -1320,7 +1294,7 @@ impl<'program> Program<'program> {
             };
             let argument = application.parameter_argument(typed, parameter.symbol);
             if !typed.type_reference_table.contains_type_reference(argument) {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "implementation argument is not closed in its source scope",
                 ));
@@ -1331,7 +1305,7 @@ impl<'program> Program<'program> {
             {
                 crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => {
                     let Some(selected_impl) = typed.conformance_by_symbol(*symbol) else {
-                        return Err(crate::read::unavailable(
+                        return Err(foreign(
                             context,
                             "implementation argument does not name an exact operation record",
                         ));
@@ -1340,7 +1314,7 @@ impl<'program> Program<'program> {
                 }
                 crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. } => {
                     let Some(selected_impl) = typed.conformance_by_symbol(*base_symbol) else {
-                        return Err(crate::read::unavailable(
+                        return Err(foreign(
                             context,
                             "implementation argument does not name an exact operation record",
                         ));
@@ -1398,7 +1372,7 @@ impl<'program> Program<'program> {
             let selected_capture = if is_generic {
                 application
                     .named_implementation_argument(typed, parameter.symbol)
-                    .map_err(|reason| crate::read::unavailable(context, reason))?
+                    .map_err(|reason| foreign(context, reason))?
                     .capture
             } else {
                 None
@@ -1410,7 +1384,7 @@ impl<'program> Program<'program> {
                     .conformance_application;
                 let identity =
                     std::str::from_utf8(record.identity_encoding.as_ref()).map_err(|_| {
-                        crate::read::unavailable(
+                        foreign(
                             context,
                             "implementation argument capture has non-UTF-8 application identity",
                         )
@@ -1437,12 +1411,10 @@ impl<'program> Program<'program> {
             };
             let bound = application
                 .bound_scope(typed, parameter.symbol)
-                .ok_or_else(|| {
-                    crate::read::unavailable(context, "implementation binder lost its exact bound")
-                })?;
+                .ok_or_else(|| foreign(context, "implementation binder lost its exact bound"))?;
             self.selected_record_bound(context, selected_impl, &bound)?;
             if !formed {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "implementation argument lost its implementation declaration",
                 ));
@@ -1460,7 +1432,7 @@ impl<'program> Program<'program> {
                         });
                 match (groups.next(), groups.next()) {
                     (Some((_, group)), None) => Ok(group),
-                    _ => Err(crate::read::unavailable(
+                    _ => Err(foreign(
                         context,
                         "selected provider has no unique set of prepared member bodies",
                     )),
@@ -1495,7 +1467,7 @@ impl<'program> Program<'program> {
                 .and_then(|identity| typed.type_identity_text(identity))
                 .filter(|identity| !identity.is_empty())
                 .ok_or_else(|| {
-                    crate::read::unavailable(
+                    foreign(
                         context,
                         "implementation requirement has no portable receiver identity",
                     )
@@ -1515,7 +1487,7 @@ impl<'program> Program<'program> {
                                 owner,
                                 required.symbol,
                             )
-                            .map_err(|reason| crate::read::unavailable(context, reason))?
+                            .map_err(|reason| foreign(context, reason))?
                     } else {
                         None
                     };
@@ -1563,13 +1535,13 @@ impl<'program> Program<'program> {
                 }
             }
             let Some([state]) = typed.machine_states(supplied).as_array() else {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "implementation row has no unique selected entry",
                 ));
             };
             if state.symbol != row.realization_state {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "implementation row changes the selected entry state",
                 ));
@@ -1578,13 +1550,13 @@ impl<'program> Program<'program> {
                 let (owner, owned) = typed
                     .owned_conformance_realization(supplied.symbol)
                     .ok_or_else(|| {
-                        crate::read::unavailable(
+                        foreign(
                             context,
                             "implementation body lost its exact owning conformance row",
                         )
                     })?;
                 if owner.symbol != declaration.symbol || owned != row {
-                    return Err(crate::read::unavailable(
+                    return Err(foreign(
                         context,
                         "implementation body changes its exact owning conformance row",
                     ));
@@ -1595,7 +1567,7 @@ impl<'program> Program<'program> {
             {
                 capture
                     .declaration(original.symbol)
-                    .map_err(|reason| crate::read::unavailable(context, reason))?
+                    .map_err(|reason| foreign(context, reason))?
                     .filter(|body| {
                         typed
                             .captured_conformance_owner(capture, body)
@@ -1603,10 +1575,7 @@ impl<'program> Program<'program> {
                     })
                     .and_then(|body| typed.machine_by_symbol(body.instance))
                     .ok_or_else(|| {
-                        crate::read::unavailable(
-                            context,
-                            "selected provider lost its checked member body",
-                        )
+                        foreign(context, "selected provider lost its checked member body")
                     })?
             } else {
                 supplied
@@ -1666,13 +1635,13 @@ impl<'program> Program<'program> {
                                 && closed.local_arguments.is_empty()
                         });
                         let selected = closed.next().ok_or_else(|| {
-                            crate::read::unavailable(
+                            foreign(
                                 context,
                                 "boundary implementation lost its prepared exact receiving application",
                             )
                         })?;
                         if closed.next().is_some() {
-                            return Err(crate::read::unavailable(
+                            return Err(foreign(
                                 context,
                                 "boundary implementation has ambiguous receiving applications",
                             ));
@@ -1687,7 +1656,7 @@ impl<'program> Program<'program> {
                         .next()
                         .map_or(original.symbol, |receipt| receipt.template);
                     if templates.next().is_some() {
-                        return Err(crate::read::unavailable(
+                        return Err(foreign(
                             context,
                             "provider body has ambiguous specialization provenance",
                         ));
@@ -1699,7 +1668,7 @@ impl<'program> Program<'program> {
                             .normalized_hermetic_symbol_identity(
                                 typed.implementation_value_head(symbol),
                             )
-                            .map_err(|reason| crate::read::unavailable(context, reason))?,
+                            .map_err(|reason| foreign(context, reason))?,
                     };
                     let source_requirement = typed.trait_requirement_callable_identity_text(
                         application.declaration,
@@ -1708,10 +1677,7 @@ impl<'program> Program<'program> {
                     let source_candidate = typed
                         .machine_callable_identity_text(original)
                         .ok_or_else(|| {
-                            crate::read::unavailable(
-                                context,
-                                "provider body has no original callable identity",
-                            )
+                            foreign(context, "provider body has no original callable identity")
                         })?;
                     let package = typed.symbols.symbol_package_identity(template);
                     let target_slots: Vec<Option<SymbolHandle>> =
@@ -1730,7 +1696,7 @@ impl<'program> Program<'program> {
                                 .collect()
                         };
                     if target_slots.is_empty() {
-                        return Err(crate::read::unavailable(
+                        return Err(foreign(
                             context,
                             "boundary implementation lost its owning boundary slot",
                         ));
@@ -1739,7 +1705,7 @@ impl<'program> Program<'program> {
                         let (boundary, _) = self
                             .read_slot_boundary_declaration(context, slot, requirement)?
                             .ok_or_else(|| {
-                                crate::read::unavailable(
+                                foreign(
                                     context,
                                     "boundary implementation lost its genuine required header",
                                 )
@@ -1876,17 +1842,22 @@ fn schema_local_shape(
     let parameters = typed
         .data_type_parameters
         .span(schema.type_parameters)
-        .ok_or_else(|| crate::read::unavailable(context, "trait type telescope is stale"))?;
+        .ok_or_else(|| foreign(context, "trait type telescope is stale"))?;
     let mut seen = Vec::with_capacity(parameters.len());
     for parameter in parameters {
         if !typed.symbols.symbols().nodes().is_valid(parameter.symbol)
             || seen.contains(&parameter.symbol)
-            || parameter.bounds.multiplicity != language_core::Multiplicity::Affine
             || typed.symbols.get(parameter.symbol).parent != schema.symbol
         {
+            return Err(foreign(
+                context,
+                "trait type telescope has a stale, duplicate, or foreign binder",
+            ));
+        }
+        if parameter.bounds.multiplicity != language_core::Multiplicity::Affine {
             return Err(crate::read::unavailable(
                 context,
-                "trait type telescope has an unsupported family or duplicate binder",
+                "trait type telescope has an unsupported multiplicity bound",
             ));
         }
         seen.push(parameter.symbol);
@@ -1986,9 +1957,9 @@ fn validate_references(
         error: None,
     };
     crate::source_state::references::visit_signature(typed, &mut references, signature);
-    references.error.map_or(Ok(()), |reason| {
-        Err(crate::read::unavailable(context, reason))
-    })
+    references
+        .error
+        .map_or(Ok(()), |reason| Err(foreign(context, reason)))
 }
 
 /// A trait binder that holds a named record (`const Model:
@@ -2127,5 +2098,23 @@ mod parent_contract_tests {
         program
             .require_complete_boundary_parent_contracts(context, &policies)
             .unwrap();
+    }
+
+    #[test]
+    fn ordinary_trait_as_boundary_schema_refuses_as_foreign_identity() {
+        let typed = crate::source_state::TypedTrees::default();
+        let mut program = Program::new(&typed, false);
+        let ordinary = TraitDefinition {
+            is_boundary: false,
+            ..Default::default()
+        };
+        let refusal = program
+            .boundary_trait_declaration(MachineId::new(1).unwrap(), &ordinary)
+            .unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
+        assert_eq!(refusal.detail, "boundary schema names an ordinary trait");
     }
 }

@@ -6333,6 +6333,8 @@ public const STREAM_FAIL_INDEX: u8 = 2;
 public const STREAM_FAIL_LOWER: u8 = 3;
 public const STREAM_FAIL_CHECK: u8 = 4;
 public const STREAM_FAIL_EMIT: u8  = 5;
+// Lowering records internal details separately from language diagnostics with the same number.
+public const STREAM_FAIL_LOWER_DETAIL: u8 = 6;
 
 public const STREAM_CODE_CAP: u64    = 16777216; // 16 MiB of linked machine code across all emitted batches
 public const STREAM_MAX_SYMS: u64    = 16384;    // Global symbol-offset table (1..16383)
@@ -7917,8 +7919,10 @@ reaches |fsauth|::FilesystemContentRead
                     _ -> {}
                 };
                 let ld: |arena|::Decl = prog.decls[did];
-                let diag_ek: u8 = match ir.err_kind != 0 { true -> ir.err_kind, _ -> ir.err_diag };
-                fail_p2_named_ir(stats, src, ld.name_start, ld.name_len, fidx, STREAM_FAIL_LOWER, diag_ek, ir.err_pos, ir)
+                let detail: bool = ir.err_kind == 0 && ir.err_diag != 0;
+                let stage: u8 = match detail { true -> STREAM_FAIL_LOWER_DETAIL, _ -> STREAM_FAIL_LOWER };
+                let code: u8 = match detail { true -> ir.err_diag, _ -> ir.err_kind };
+                fail_p2_named_ir(stats, src, ld.name_start, ld.name_len, fidx, stage, code, ir.err_pos, ir)
             },
             _ -> {
                 match round == 0 && stats.pass2_machines < 1000000000 {

@@ -21,6 +21,30 @@ use crate::{
     Expression, ExpressionKind, RecordType, SourceOrigin, StorageShape, Unserved, ValueType,
 };
 
+fn foreign(machine: MachineId, what: impl Into<String>) -> terminal_check_tables::Refusal {
+    terminal_check_tables::Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(
+            machine,
+            terminal_check_tables::Construct::Machine,
+        ),
+        source_span: None,
+        detail: what.into(),
+        obligation: None,
+    }
+}
+
+fn reject_unpositioned(
+    machine: MachineId,
+    what: impl Into<String>,
+) -> terminal_check_tables::Refusal {
+    crate::reject(
+        machine,
+        SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+        what,
+    )
+}
+
 // Keeps the scoped type and region identity used by byte views. A bare
 // sequence is affine, while a shared borrow is unrestricted.
 pub(in crate::read) struct SourceSequenceView {
@@ -36,7 +60,6 @@ pub(in crate::read) fn source_sequence_view(
     lexical_owner: SymbolHandle,
     machine: MachineId,
 ) -> Checked<Option<SourceSequenceView>> {
-    let fail = |reason| refuse_at(machine, Unserved::Type(reason));
     let domains = crate::read::bytes::byte_view_domains(typed, &view.referent, machine)?;
     let access = match view.access {
         None => None,
@@ -47,7 +70,7 @@ pub(in crate::read) fn source_sequence_view(
             Some(terminal_psi::StructuralAccess::MutableBorrow)
         }
         Some(language_core::ReferenceAccess::WriteOnly) => {
-            return Err(fail("write-only typed sequence"));
+            return Err(reject_unpositioned(machine, "write-only typed sequence"));
         }
     };
     if !domains.is_empty() && access != Some(terminal_psi::StructuralAccess::SharedBorrow) {
@@ -70,7 +93,12 @@ pub(in crate::read) fn source_sequence_view(
         typed.type_identity_text(application.type_identity(typed))
     }
     .filter(|identity| !identity.is_empty())
-    .ok_or_else(|| fail("sequence has no complete owned type/region identity"))?;
+    .ok_or_else(|| {
+        foreign(
+            machine,
+            "sequence has no complete owned type/region identity",
+        )
+    })?;
     Ok(Some(SourceSequenceView {
         access,
         identity,
@@ -159,7 +187,7 @@ impl Program<'_> {
         use language_core::ReferenceAccess;
         use terminal_psi::{ByteSequenceCarrier, StructuralAccess};
 
-        let unavailable = |detail| refuse_at(machine, Unserved::Expression(detail));
+        let reject_here = |detail| crate::reject(machine, source, detail);
         // A bare range `items[start..end]` forms a shared view when received as
         // a reference (`expressions.md`), matching `@items[start..end]`. Fixed
         // arrays build a descriptor; byte views use a checked subslice.
@@ -213,7 +241,10 @@ impl Program<'_> {
             let Some(ValueType::Record(actual, Qualification::NONE, _)) =
                 self.view_type(machine, reference)?
             else {
-                return Err(unavailable("array view without its retained source type"));
+                return Err(foreign(
+                    machine,
+                    "array view without its retained source type",
+                ));
             };
             if !matches!(
                 self.data_type(machine, actual)?.shape,
@@ -249,7 +280,7 @@ impl Program<'_> {
             ReferenceAccess::Shared => StructuralAccess::SharedBorrow,
             ReferenceAccess::Mutable => StructuralAccess::MutableBorrow,
             ReferenceAccess::WriteOnly => {
-                return Err(unavailable("write-only array view formation"));
+                return Err(reject_here("write-only array view formation"));
             }
         };
         if access != requested {
@@ -271,19 +302,23 @@ impl Program<'_> {
             let Some(ValueType::Record(actual, Qualification::NONE, _)) =
                 self.view_type(machine, reference)?
             else {
-                return Err(unavailable("array view without its retained source type"));
+                return Err(foreign(
+                    machine,
+                    "array view without its retained source type",
+                ));
             };
             if self.data_type(machine, actual)?.shape
                 != StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                     access: Some(requested),
                 })
             {
-                return Err(unavailable(
+                return Err(foreign(
+                    machine,
                     "array view differs from its written source type",
                 ));
             }
             if typed_element.is_some() {
-                return Err(unavailable(
+                return Err(reject_here(
                     "typed array view whose written access differs from its destination",
                 ));
             }
@@ -298,7 +333,7 @@ impl Program<'_> {
         if let Some((referent, _)) = self.reference_referent(
             machine,
             base.result
-                .ok_or_else(|| unavailable("array view without backing storage"))?,
+                .ok_or_else(|| foreign(machine, "array view without backing storage"))?,
         )? {
             base = Expression {
                 call_context: None,
@@ -308,7 +343,7 @@ impl Program<'_> {
             };
         }
         let Some(backing_type @ ValueType::Record(backing, _, _)) = base.result else {
-            return Err(unavailable("array view without a plain closed u8 array"));
+            return Err(reject_here("array view without a plain closed u8 array"));
         };
         self.complete_executable_range(machine, target, indexed.collection, &base)?;
         let byte_view = typed_element.is_none() && self.is_readable_byte_view(machine, backing)?;
@@ -319,7 +354,7 @@ impl Program<'_> {
             if typed_element.is_some()
                 || !(byte_view || self.byte_array_element(base.result).is_some())
             {
-                return Err(unavailable(
+                return Err(reject_here(
                     "qualified range backing is not served byte storage",
                 ));
             }
@@ -329,7 +364,7 @@ impl Program<'_> {
         };
         if expected_qualification != Qualification::NONE {
             if typed_element.is_some() || requested != StructuralAccess::SharedBorrow {
-                return Err(unavailable(
+                return Err(reject_here(
                     "qualified range without a shared byte descriptor",
                 ));
             }
@@ -340,7 +375,7 @@ impl Program<'_> {
             };
             let required = self.byte_qualification_predicates(machine, expected_qualification)?;
             if !retained.implies(required) {
-                return Err(unavailable(
+                return Err(reject_here(
                     "range domains not preserved by its actual byte backing",
                 ));
             }
@@ -350,7 +385,7 @@ impl Program<'_> {
         let present = |reader: &mut Self, expression: Expression| -> Checked<Expression> {
             let Some(ValueType::Record(row, Qualification::NONE, regions)) = expression.result
             else {
-                return Err(unavailable("range lost its actual descriptor"));
+                return Err(foreign(machine, "range lost its actual descriptor"));
             };
             if expected_qualification == Qualification::NONE {
                 return Ok(expression);
@@ -399,11 +434,11 @@ impl Program<'_> {
             }
             None => self
                 .byte_array_element(base.result)
-                .ok_or_else(|| unavailable("array view without a plain closed u8 array"))?,
+                .ok_or_else(|| reject_here("array view without a plain closed u8 array"))?,
             Some((element, qualification)) => self
                 .typed_array_element(&base, element, qualification)
                 .ok_or_else(|| {
-                    unavailable("typed array view without a closed array of its exact element")
+                    reject_here("typed array view without a closed array of its exact element")
                 })?,
         };
         self.collection_range_selection(machine, target, backing)?;
@@ -555,9 +590,10 @@ impl Program<'_> {
             // mutable here.
             let slot = crate::read::storage_path::root_slot(machine, base, &self.captures)?
                 .ok_or_else(|| {
-                    refuse_at(
+                    crate::reject(
                         machine,
-                        Unserved::Expression("array view without an existing backing place"),
+                        base.source,
+                        "array view without an existing backing place",
                     )
                 })?;
             if slots[slot].borrowed == Some(ReferenceAccess::Shared)
@@ -625,7 +661,7 @@ impl Program<'_> {
         if let Some((referent, _)) = self.reference_referent(
             machine,
             base.result
-                .ok_or_else(|| unavailable("window recast without backing storage"))?,
+                .ok_or_else(|| foreign(machine, "window recast without backing storage"))?,
         )? {
             base = Expression {
                 call_context: None,
@@ -670,12 +706,15 @@ impl Program<'_> {
                 ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(first)),
                 ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(last)),
             ) => {
-                let start = u64::try_from(*first)
-                    .map_err(|_| unavailable("window recast whose start exceeds u64"))?;
+                let start = u64::try_from(*first).map_err(|_| {
+                    crate::reject(machine, source, "window recast whose start exceeds u64")
+                })?;
                 let end = u64::try_from(*last)
                     .ok()
                     .and_then(|end| end.checked_add(u64::from(range.end_inclusive)))
-                    .ok_or_else(|| unavailable("window recast whose end overflows"))?;
+                    .ok_or_else(|| {
+                        crate::reject(machine, source, "window recast whose end overflows")
+                    })?;
                 if start > end || end > length {
                     return Err(crate::reject(
                         machine,
@@ -689,7 +728,9 @@ impl Program<'_> {
             }
             _ => {
                 if self.byte_array_element(base.result).is_none() {
-                    return Err(unavailable(
+                    return Err(crate::reject(
+                        machine,
+                        source,
                         "runtime storage recast requires a fixed byte array",
                     ));
                 }
@@ -822,7 +863,9 @@ impl Program<'_> {
                 } if integer == IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid")
             ),
             _ => {
-                return Err(unavailable(
+                return Err(crate::reject(
+                    machine,
+                    source,
                     "fixed-array reference to a view that is not a plain view of the same access",
                 ));
             }
@@ -831,7 +874,9 @@ impl Program<'_> {
             if let Some(reference) = self.window_recast(machine, slots, cast, expected, source)? {
                 return Ok(Some(reference));
             }
-            return Err(unavailable(
+            return Err(crate::reject(
+                machine,
+                source,
                 "fixed-array reference whose element differs from its view's",
             ));
         }
@@ -850,12 +895,16 @@ impl Program<'_> {
             None => self.expression(machine, slots, cast.value, Some(view))?,
         };
         let Some(viewed @ ValueType::Record(backing, Qualification::NONE, _)) = base.result else {
-            return Err(unavailable("fixed-array reference without a plain view"));
+            return Err(foreign(
+                machine,
+                "fixed-array reference without a plain view",
+            ));
         };
         if !self.is_borrowed_view(viewed)
             || self.data_type(machine, backing)?.shape != self.data_type(machine, view_row)?.shape
         {
-            return Err(unavailable(
+            return Err(foreign(
+                machine,
                 "fixed-array reference without its shared element view",
             ));
         }
@@ -891,9 +940,9 @@ impl Program<'_> {
     ) -> Checked<Expression> {
         use language_core::ReferenceAccess;
         use terminal_psi::{ByteSequenceCarrier, StructuralAccess};
-        let unavailable = |detail| refuse_at(machine, Unserved::Expression(detail));
+        let reject_here = |detail| crate::reject(machine, source, detail);
         if cast.form.recast_access() != Some(ReferenceAccess::Shared) {
-            return Err(unavailable(
+            return Err(reject_here(
                 "exclusive storage view without establishment and handback evidence",
             ));
         }
@@ -901,10 +950,10 @@ impl Program<'_> {
             || !cast.semantic_domain.is_empty()
             || cast.domain != numerics::arithmetic::ArithmeticDomain::Exact
         {
-            return Err(unavailable("storage view that also changes a domain"));
+            return Err(reject_here("storage view that also changes a domain"));
         }
         let ValueType::Record(view, Qualification::NONE, _) = target else {
-            return Err(unavailable(
+            return Err(reject_here(
                 "collection recast without a plain view destination",
             ));
         };
@@ -923,19 +972,22 @@ impl Program<'_> {
                     self.lifetime_owner,
                     machine,
                 )?
-                .ok_or_else(|| unavailable("collection recast lost its byte element"))?;
+                .ok_or_else(|| foreign(machine, "collection recast lost its byte element"))?;
                 if !matches!(
                     view.kind,
                     crate::read::source_views::SourceViewKind::Bytes(_)
                 ) {
-                    return Err(unavailable("collection recast changed its byte carrier"));
+                    return Err(foreign(
+                        machine,
+                        "collection recast changed its byte carrier",
+                    ));
                 }
                 let element = view.slice.element.reference;
                 let value = self.value_type(machine, element)?;
                 self.storage_type(machine, element, value)?
             }
             _ => {
-                return Err(unavailable(
+                return Err(reject_here(
                     "collection recast without a shared destination",
                 ));
             }
@@ -945,9 +997,9 @@ impl Program<'_> {
         // elements of the same backing.
         let base = match self.fixed_array_backing(machine, slots, base)? {
             Ok(fixed) => {
-                let backing = fixed
-                    .result
-                    .ok_or_else(|| unavailable("fixed array recast without backing storage"))?;
+                let backing = fixed.result.ok_or_else(|| {
+                    foreign(machine, "fixed array recast without backing storage")
+                })?;
                 self.authorized(machine, backing, Access::Read)?;
                 self.representation_read_authorized(machine, &fixed)?;
                 let regions = self.formed_loan_regions(machine, slots, &fixed)?;
@@ -966,7 +1018,7 @@ impl Program<'_> {
             Err(base) => base,
         };
         let Some(viewed @ ValueType::Record(backing, Qualification::NONE, _)) = base.result else {
-            return Err(unavailable(
+            return Err(reject_here(
                 "collection recast without plain collection backing",
             ));
         };
@@ -980,7 +1032,7 @@ impl Program<'_> {
                 }
             )
         {
-            return Err(unavailable(
+            return Err(reject_here(
                 "collection recast without a shared collection descriptor",
             ));
         }
@@ -1045,9 +1097,10 @@ impl Program<'_> {
                 )
             } else {
                 let Some(&first_handle) = supplied.first() else {
-                    return Err(refuse_at(
+                    return Err(crate::reject(
                         machine,
-                        Unserved::Type("array literal without a closed contextual type"),
+                        source,
+                        "array literal without a closed contextual type",
                     ));
                 };
                 let first = self.expression(machine, slots, first_handle, None)?;
@@ -1065,17 +1118,17 @@ impl Program<'_> {
                     _ => first,
                 };
                 let Some(first_type) = first.result else {
-                    return Err(refuse_at(
+                    return Err(crate::reject(
                         machine,
-                        Unserved::Type("array literal without a closed contextual type"),
+                        source,
+                        "array literal without a closed contextual type",
                     ));
                 };
                 let (array, regions) = self.inferred_fixed_array_type(
                     machine,
                     first_type,
-                    u64::try_from(supplied.len()).map_err(|_| {
-                        refuse_at(machine, Unserved::Typing("array literal extent"))
-                    })?,
+                    u64::try_from(supplied.len())
+                        .map_err(|_| foreign(machine, "array literal extent"))?,
                 )?;
                 let mut elements = Vec::with_capacity(supplied.len());
                 elements.push(first);
@@ -1115,9 +1168,9 @@ impl Program<'_> {
                 (self.plain_scalar_storage(machine, scalar)?, qualification)
             }
             _ => {
-                return Err(refuse_at(
+                return Err(reject_unpositioned(
                     machine,
-                    Unserved::Type("array literal without a closed contextual type"),
+                    "array literal without a closed contextual type",
                 ));
             }
         };
@@ -1197,9 +1250,10 @@ impl Program<'_> {
             base
         };
         let Some(array) = self.opened_place(machine, &base, access)? else {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 machine,
-                Unserved::Typing("index into non-array storage"),
+                source,
+                "index into non-array storage",
             ));
         };
         let byte_view = self.is_readable_byte_view(machine, array.record())?;
@@ -1220,9 +1274,10 @@ impl Program<'_> {
                 self.collection_range_selection(machine, handle, array.record())?;
                 return self.collection_window(machine, slots, base, range, source);
             }
-            return Err(refuse_at(
+            return Err(crate::reject(
                 machine,
-                Unserved::Expression("range of a collection that is not a shared view"),
+                source,
+                "range of a collection that is not a shared view",
             ));
         }
         if byte_view {
@@ -1238,9 +1293,10 @@ impl Program<'_> {
             && element_read == ElementRead::Whole
             && !self.data_type(machine, element)?.is_copyable()
         {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 machine,
-                Unserved::Typing("copying a slice element requires a copyable element type"),
+                source,
+                "copying a slice element requires a copyable element type",
             ));
         }
         let regions = base
@@ -1257,7 +1313,7 @@ impl Program<'_> {
             element_regions,
         );
         let index_type = IntegerType::new(IntegerSign::Unsigned, 64)
-            .map_err(|_| refuse_at(machine, Unserved::Type("u64 index carrier")))?;
+            .map_err(|_| foreign(machine, "u64 index carrier"))?;
         if stored_length {
             let operands = self.collection_index_operand_types(machine, array.record());
             if !crate::source_state::operator::builtin_index_read_is_spelled(
@@ -1266,9 +1322,9 @@ impl Program<'_> {
                 handle,
                 &operands,
             ) {
-                return Err(refuse_at(
+                return Err(foreign(
                     machine,
-                    Unserved::Typing("slice index without its selected core operation"),
+                    "slice index without its selected core operation",
                 ));
             }
         }
@@ -1283,9 +1339,10 @@ impl Program<'_> {
         )?;
         if !matches!(index.result.and_then(ValueType::scalar), Some(ScalarType::Integer(integer)) if !integer.is_address())
         {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 machine,
-                Unserved::Typing("array index is not a fixed integer"),
+                source,
+                "array index is not a fixed integer",
             ));
         }
         let index = if stored_length {
@@ -1297,12 +1354,10 @@ impl Program<'_> {
         } else {
             index
         };
-        let index_scalar = index.result.and_then(ValueType::scalar).ok_or_else(|| {
-            refuse_at(
-                machine,
-                Unserved::Typing("array index is not a fixed integer"),
-            )
-        })?;
+        let index_scalar = index
+            .result
+            .and_then(ValueType::scalar)
+            .ok_or_else(|| foreign(machine, "array index is not a fixed integer"))?;
         let primitive = {
             use language_core::sealed_intrinsics::CollectionPrimitive;
             if stored_length {
@@ -1322,7 +1377,7 @@ impl Program<'_> {
         let target_symbol = self.sealed_collection_declaration(machine, primitive)?;
         let collection_type = base
             .result
-            .ok_or_else(|| refuse_at(machine, Unserved::Typing("indexed base has no type")))?;
+            .ok_or_else(|| foreign(machine, "indexed base has no type"))?;
         let contract = self.read_collection_contract(
             machine,
             target_symbol,
@@ -1386,9 +1441,9 @@ impl Program<'_> {
                 qualification,
                 ..
             } => Ok((*element, *qualification, CollectionExtent::StoredLength)),
-            _ => Err(refuse_at(
+            _ => Err(reject_unpositioned(
                 machine,
-                Unserved::Typing("index or literal of a non-array type"),
+                "index or literal of a non-array type",
             )),
         }
     }
@@ -1429,19 +1484,16 @@ impl Program<'_> {
             domains,
         }) = view.kind
         else {
-            return Err(refuse_at(
+            return Err(foreign(
                 machine,
-                Unserved::Type("element view changed its selected carrier"),
+                "element view changed its selected carrier",
             ));
         };
         let mut slice_qualification = Qualification::NONE;
         for domain in domains {
             slice_qualification.domains =
                 slice_qualification.domains.with(domain).ok_or_else(|| {
-                    refuse_at(
-                        machine,
-                        Unserved::Type("element view in more than four domains"),
-                    )
+                    reject_unpositioned(machine, "element view in more than four domains")
                 })?;
         }
         let application = view.source;
@@ -1460,9 +1512,9 @@ impl Program<'_> {
         let (element, qualification, element_regions) = if access.is_some() {
             let value = self.value_type(machine, view.slice.slice.reference)?;
             let ValueType::Record(record, _, _) = value else {
-                return Err(refuse_at(
+                return Err(foreign(
                     machine,
-                    Unserved::Type("sequence loan lost its element descriptor"),
+                    "sequence loan lost its element descriptor",
                 ));
             };
             let StorageShape::ElementView {
@@ -1471,9 +1523,9 @@ impl Program<'_> {
                 access: None,
             } = self.data_type(machine, record)?.shape
             else {
-                return Err(refuse_at(
+                return Err(foreign(
                     machine,
-                    Unserved::Type("sequence loan requires its exact unborrowed slice type"),
+                    "sequence loan requires its exact unborrowed slice type",
                 ));
             };
             if formal_access && access == Some(terminal_psi::StructuralAccess::MutableBorrow) {
@@ -1852,7 +1904,7 @@ impl Program<'_> {
         self.typed
             .type_identity_text(application.type_identity(self.typed))
             .filter(|identity| !identity.is_empty())
-            .ok_or_else(|| refuse_at(machine, Unserved::Spelling("storage type identity")))
+            .ok_or_else(|| foreign(machine, "storage type identity"))
     }
 
     pub(in crate::read) fn storage_source_application(

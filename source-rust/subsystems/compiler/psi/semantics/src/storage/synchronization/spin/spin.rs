@@ -854,6 +854,74 @@ fn callee_return_uses_scalar_param(
         return false;
     };
     visiting.push((id, param_idx));
+    let mut parent_places = Facts::<PlaceId, Vec<PlaceId>>::default();
+    let mut add_parent = |child: PlaceId, parent: PlaceId| {
+        if child != parent {
+            let entry = parent_places.get_or_insert_with(child, Vec::new);
+            if !entry.contains(&parent) {
+                entry.push(parent);
+            }
+        }
+    };
+    for block in &body.blocks {
+        for op in &block.operations {
+            if let Some(res) = op.result.as_structural() {
+                op.kind.clone().map_structural_uses(&mut |p| {
+                    add_parent(res.place, p);
+                    p
+                });
+            }
+            if let OperationKind::StoreStructuralField {
+                destination, value, ..
+            } = &op.kind
+            {
+                add_parent(*destination, value.place);
+            }
+        }
+        let mut record_edge_aliases =
+            |target: &BlockId, structural_arguments: &[StructuralArgument]| {
+                if let Some(dest) = body.block(target) {
+                    for (formal, arg) in dest.structural_parameters.iter().zip(structural_arguments)
+                    {
+                        add_parent(formal.place, arg.place);
+                    }
+                }
+            };
+        match &block.terminator {
+            Terminator::Jump {
+                target,
+                structural_arguments,
+                ..
+            } => record_edge_aliases(target, structural_arguments),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                record_edge_aliases(&when_true.target, &when_true.structural_arguments);
+                record_edge_aliases(&when_false.target, &when_false.structural_arguments);
+            }
+            Terminator::StructuralCase { cases, .. } => {
+                for case in cases {
+                    record_edge_aliases(&case.target, &case.structural_arguments);
+                }
+            }
+            _ => {}
+        }
+    }
+    let taint_place = |start: PlaceId, tainted: &mut Facts<PlaceId, ()>| -> bool {
+        let mut added = false;
+        let mut stack = vec![start];
+        while let Some(p) = stack.pop() {
+            if tainted.insert(p, ()).is_none() {
+                added = true;
+                if let Some(parents) = parent_places.get(&p) {
+                    stack.extend(parents.iter().copied());
+                }
+            }
+        }
+        added
+    };
     let mut tainted_values = Facts::<ValueId, ()>::default();
     let mut tainted_places = Facts::<PlaceId, ()>::default();
     tainted_values.insert(param.id, ());
@@ -903,14 +971,51 @@ fn callee_return_uses_scalar_param(
                         changed = true;
                     }
                     if let Some(res) = op.result.as_structural()
-                        && tainted_places.insert(res.place, ()).is_none()
+                        && taint_place(res.place, &mut tainted_places)
                     {
                         changed = true;
                     }
                     if let OperationKind::StoreStructuralField { destination, .. } = &op.kind
-                        && tainted_places.insert(*destination, ()).is_none()
+                        && taint_place(*destination, &mut tainted_places)
                     {
                         changed = true;
+                    }
+                    for (use_kind, access) in op.kind.storage_uses() {
+                        if access.is_some_and(|a| a.reads_and_writes().1) {
+                            let dest = match use_kind {
+                                terminal_psi::StructuralStorageUse::Place(p) => Some(p),
+                                terminal_psi::StructuralStorageUse::Projection(proj) => {
+                                    Some(proj.root)
+                                }
+                                terminal_psi::StructuralStorageUse::Element {
+                                    descriptor, ..
+                                } => Some(descriptor.root),
+                                _ => None,
+                            };
+                            if let Some(dest) = dest
+                                && taint_place(dest, &mut tainted_places)
+                            {
+                                changed = true;
+                            }
+                        }
+                    }
+                    if let Some(call) = op.declared_invocation() {
+                        for arg in call.structural_arguments {
+                            if taint_place(arg.place, &mut tainted_places) {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            for (_, roster) in block.terminator.cleanup_rosters() {
+                for action in roster {
+                    if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
+                        action
+                        && tainted_places.get(&invocation.subject.place).is_some()
+                    {
+                        result = true;
+                        break 'fixpoint;
                     }
                 }
             }
@@ -975,7 +1080,7 @@ fn callee_return_uses_scalar_param(
                             dest.structural_parameters.iter().zip(structural_arguments)
                         {
                             if tainted_places.get(&arg.place).is_some()
-                                && tainted_places.insert(formal.place, ()).is_none()
+                                && taint_place(formal.place, &mut tainted_places)
                             {
                                 changed = true;
                             }

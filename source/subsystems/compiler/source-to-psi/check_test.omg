@@ -1231,7 +1231,7 @@ machine test_check_m9_dropped_by_cleanup(
     ok_p && ok9na && ok9nb
 }
 
-// M10 Group 40: Self-recursion (`u64` descending) + Signed `i64` measure non-negativity (T1, T2).
+// M10 Group 40: natural and declared signed ranking views on recursive calls.
 machine test_check_m10_self_recursion_and_signed_measure(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -1239,14 +1239,26 @@ machine test_check_m10_self_recursion_and_signed_measure(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    let pos: [u8; 181] = "machine sum_down(n:u64)->u64 terminates by n{transition n==0{true->0,_->sum_down(n-1)}} machine down(n:i64)->i64 requires n>=0 terminates by n{transition n==0{true->0,_->down(n-1)}}";
-    let ok_p: bool = compile_and_check_mono(@pos[..], ts, prog, mono, ir, cs);
+    let natural: [u8; 79] = "machine down(n:u64)->u64 terminates by n{transition n==0{true->0,_->down(n-1)}}";
+    let natural_ok: bool = compile_and_check_mono(@natural[..], ts, prog, mono, ir, cs);
 
-    let t1_n: [u8; 55] = "machine sum_bad(n:u64)->u64 terminates by n{sum_bad(n)}";
-    let ok1n: bool = !compile_and_check(@t1_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
+    let unchanged: [u8; 49] = "machine down(n:u64)->u64 terminates by n{down(n)}";
+    let unchanged_ok: bool = !compile_and_check_mono(@unchanged[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
 
-    let t2_n: [u8; 57] = "machine down_bad(n:i64)->i64 terminates by n{down_bad(n)}";
-    let ok2n: bool = !compile_and_check(@t2_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NONNEGATIVE;
+    let signed: [u8; 93] = "machine down(n:i64)->i64 requires n>=0 terminates by n{transition n==0{true->0,_->down(n-1)}}";
+    let signed_ok: bool = !compile_and_check_mono(@signed[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NATURAL_CARRIER;
+
+    let core_alias: [u8; 152] = "use {omega}/language/core/nat.omg as order; machine down(n:u8)->u8 terminates by n -> |order|::Nat::Descending{transition n>0u8{true->down(n-1u8),_->n}}";
+    let core_alias_ok: bool = compile_and_check_mono(@core_alias[..], ts, prog, mono, ir, cs);
+
+    let different_file: [u8; 125] = "use other/nat.omg; machine down(n:u8)->u8 terminates by n -> |nat|::Nat::Descending{transition n>0u8{true->down(n-1u8),_->n}}";
+    let different_file_ok: bool = !compile_and_check_mono(@different_file[..], ts, prog, mono, ir, cs) && prog.err_kind == |arena|::CHK_TERM_UNRESOLVED_VIEW;
+
+    let local_measure: [u8; 155] = "data Steps{} measure Steps::Descending(v:u8)->u8{0u8} machine down(n:u8)->u8 terminates by n -> Steps::Descending{transition n>0u8{true->down(n-1u8),_->n}}";
+    let local_measure_ok: bool = !compile_and_check_mono(@local_measure[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
+
+    let shadow: [u8; 149] = "data Nat{} measure Nat::Descending(v:u8)->u8{0u8} machine down(n:u8)->u8 terminates by n -> Nat::Descending{transition n>0u8{true->down(n-1u8),_->n}}";
+    let shadow_ok: bool = !compile_and_check_mono(@shadow[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
 
     let named: [u8; 186] = "data Steps{} measure Steps::Complement(v:i8)->i8{5i8-v} machine up(n:i8)->i8 requires n>=4i8,n<=7i8 terminates by n -> Steps::Complement in -2..=1{transition n<7i8{true->up(n+1i8),_->n}}";
     let named_ok: bool = compile_and_check_mono(@named[..], ts, prog, mono, ir, cs);
@@ -1263,7 +1275,7 @@ machine test_check_m10_self_recursion_and_signed_measure(
     let outside_carrier: [u8; 175] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value in -129..=127{transition n>-2i8{true->down(n-1i8),_->n}}";
     let bad_carrier: bool = !compile_and_check_mono(@outside_carrier[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CONST_RANGE;
 
-    ok_p && ok1n && ok2n && below_rejected && above_rejected && named_ok && preserving_ok && no_floor_ok && bad_carrier
+    natural_ok && unchanged_ok && signed_ok && core_alias_ok && different_file_ok && local_measure_ok && shadow_ok && below_rejected && above_rejected && named_ok && preserving_ok && no_floor_ok && bad_carrier
 }
 
 // M10 Group 41: 2-state mutual tail-call SCC (Kahn's acyclicity) + Lexicographic tuple `(r, c)` (T3, T4).

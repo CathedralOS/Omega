@@ -2738,7 +2738,9 @@ machine emit_slice_write(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: 
 
 // Win32 I/O runtime call: legacy fixed PE32+ stubs (1..5) + Win64 multi-DLL FIXUP_DLL_IMPORT calls (6..13).
 machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64) -> bool terminates? {
-    let is_con: bool = ins.imm == |fir|::IO_CONSOLE_WRITE || ins.imm == |fir|::IO_CONSOLE_WRITE_LINE;
+    let is_con: bool = |fir|::is_stream_write(ins.imm);
+    let is_line: bool = ins.imm == |fir|::IO_CONSOLE_WRITE_LINE || ins.imm == |fir|::IO_ERROR_WRITE_LINE;
+    let is_error: bool = ins.imm == |fir|::IO_ERROR_WRITE || ins.imm == |fir|::IO_ERROR_WRITE_LINE;
     let tgt_rva: u64 = match ins.imm == |fir|::IO_READ_IN {
         true -> 4128, // 0x1020
         _ -> match ins.imm == |fir|::IO_WRITE_OUT {
@@ -2759,10 +2761,10 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
     let arg2: u64 = ins.imm >> 8;
     transition {
         vb > 16777216 || ins.arg0 > |fir|::MAX_VALS || ins.arg1 > |fir|::MAX_VALS || ins.dst > |fir|::MAX_VALS -> false,
-        is_con && abi == ABI_SYSV64 -> do_con_io_sysv(out, vb, ins),
+        is_con && abi == ABI_SYSV64 -> do_con_io_sysv(out, vb, ins, is_line, is_error),
         // The remaining operations call Windows imports or fixed PE runtime stubs.
         abi != ABI_WIN64 -> false,
-        is_con -> do_con_io_win64(out, vb, ins),
+        is_con -> do_con_io_win64(out, vb, ins, is_line, is_error),
         io_kind == |fir|::IO_CMDLINE_READ -> do_cmdline_win64(out, vb, ins),
         (io_kind == |fir|::IO_FS_OPEN || io_kind == |fir|::IO_FS_CREATE || io_kind == |fir|::IO_FS_CREATE_NEW) && call_sret_off > 8 -> do_fs_open_win64(out, vb, ins, call_sret_off),
         (io_kind == |fir|::IO_FS_READ || io_kind == |fir|::IO_FS_WRITE) && call_sret_off > 8 -> do_fs_rw_win64(out, vb, ins, call_sret_off),
@@ -2783,21 +2785,21 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
         out.dll_imp_mask = out.dll_imp_mask | (1u64 << (imp_id as u8));
         ok
     }
-    machine do_con_io_sysv(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool
+    machine do_con_io_sysv(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, is_line: bool, is_error: bool) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS terminates? {
-        let nl: u8 = match ins.imm == |fir|::IO_CONSOLE_WRITE_LINE { true -> 1, _ -> 0 };
+        let fd: u8 = match is_error { true -> 2, _ -> 1 };
         let ok0: bool = ins.arg0 > 0
             && emit_rbp_rex_byte(out, 72, 139, 181, val_off(vb, ins.arg0))
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 86) && push_u8(out, 8)
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 54)
-            && push_u8(out, 191) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
+            && push_u8(out, 191) && push_u8(out, fd) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
             && push_u8(out, 184) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
             && push_u8(out, 15) && push_u8(out, 5);
-        ok0 && match nl == 1 {
+        ok0 && match is_line {
             true -> (
                 push_u8(out, 106) && push_u8(out, 10)
                 && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 230)
-                && push_u8(out, 191) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
+                && push_u8(out, 191) && push_u8(out, fd) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
                 && push_u8(out, 186) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
                 && push_u8(out, 184) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
                 && push_u8(out, 15) && push_u8(out, 5)
@@ -2806,9 +2808,9 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
             _ -> true
         }
     }
-    machine do_con_io_win64(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool
+    machine do_con_io_win64(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, is_line: bool, is_error: bool) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS terminates? {
-        let nl: u8 = match ins.imm == |fir|::IO_CONSOLE_WRITE_LINE { true -> 1, _ -> 0 };
+        let standard_handle: u32 = match is_error { true -> 4294967284, _ -> 4294967285 }; // STD_ERROR_HANDLE / STD_OUTPUT_HANDLE
         let ok0: bool = ins.arg0 > 0
             // sub rsp, 80
             && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 236) && push_u8(out, 80)
@@ -2818,8 +2820,8 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
             && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 40)
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 65) && push_u8(out, 8)
             && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 48)
-            // mov ecx, -11; call GetStdHandle
-            && push_u8(out, 185) && push_u8(out, 245) && push_u8(out, 255) && push_u8(out, 255) && push_u8(out, 255)
+            // mov ecx, standard_handle; call GetStdHandle
+            && push_u8(out, 185) && push_u32_le(out, standard_handle)
             && emit_dll_imp_call(out, WIN32_IMP_GET_STD_HANDLE as u64)
             // mov [rsp+64], rax; mov rcx, rax; mov rdx, [rsp+40]; mov r8, [rsp+48]; lea r9, [rsp+56]; mov qword [rsp+32], 0; call WriteFile
             && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 64)
@@ -2830,7 +2832,7 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
             && push_u8(out, 72) && push_u8(out, 199) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 32)
             && push_u32_le(out, 0)
             && emit_dll_imp_call(out, WIN32_IMP_WRITE_FILE as u64);
-        let ok1: bool = ok0 && match nl == 1 {
+        let ok1: bool = ok0 && match is_line {
             true -> (
                 // mov byte [rsp+72], 10; mov rcx, [rsp+64]; lea rdx, [rsp+72]; mov r8d, 1; lea r9, [rsp+56]; mov qword [rsp+32], 0; call WriteFile
                 push_u8(out, 198) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 72) && push_u8(out, 10)

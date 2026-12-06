@@ -13,6 +13,7 @@ use super::{
     static_callback_boolean_bounds, termination, unavailable,
 };
 use crate::body::{Body, CallTarget};
+use crate::publication::identity as foreign;
 use crate::publication::reach::{SourceEnvelope, SourceInvocation as Invocation};
 use crate::read::Program;
 use crate::source_state::signature::StateSignature;
@@ -27,12 +28,12 @@ impl Program<'_> {
             .typed
             .signature_invokes
             .span(signature.invokes)
-            .ok_or_else(|| unavailable(context, "callable invocation permission span is stale"))?;
+            .ok_or_else(|| foreign(context, "callable invocation permission span is stale"))?;
         let parameters = self
             .typed
             .state_parameters
             .span(signature.parameters)
-            .ok_or_else(|| unavailable(context, "callable parameter permission span is stale"))?;
+            .ok_or_else(|| foreign(context, "callable parameter permission span is stale"))?;
         Ok(SourceEnvelope {
             service_reach: finite_reach(self.typed, context, signature.service_reach_row)?,
             invocations: invocations(self.typed, context, authored, parameters)?,
@@ -195,7 +196,7 @@ impl Program<'_> {
             let signature = self
                 .signatures
                 .get(id)
-                .ok_or_else(|| unavailable(id, "callable has no retained signature"))?;
+                .ok_or_else(|| foreign(id, "callable has no retained signature"))?;
             let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
             calls.push(CallCollector::for_body(id, signature, body, &self.records)?);
         }
@@ -205,7 +206,7 @@ impl Program<'_> {
             if *is_downgraded && authored_terminates.get(id) == Some(&true) {
                 self.signatures
                     .get_mut(id)
-                    .ok_or_else(|| unavailable(id, "downgraded termination lost its signature"))?
+                    .ok_or_else(|| foreign(id, "downgraded termination lost its signature"))?
                     .termination = crate::body::Termination::Silent;
             } else if !*is_downgraded
                 && authored_terminates.get(id) == Some(&true)
@@ -217,7 +218,7 @@ impl Program<'_> {
             {
                 self.signatures
                     .get_mut(id)
-                    .ok_or_else(|| unavailable(id, "nested termination lost its signature"))?
+                    .ok_or_else(|| foreign(id, "nested termination lost its signature"))?
                     .termination = crate::body::Termination::Promised;
             }
         }
@@ -241,7 +242,7 @@ impl Program<'_> {
             let signature = self
                 .signatures
                 .get(id)
-                .ok_or_else(|| unavailable(id, "callable has no retained signature"))?;
+                .ok_or_else(|| foreign(id, "callable has no retained signature"))?;
             let operational = signature.operational;
             let policy = if let Some(policy) = self
                 .declared_envelope_policies
@@ -254,23 +255,20 @@ impl Program<'_> {
                     .typed
                     .signature_invokes
                     .span(machine.invokes)
-                    .ok_or_else(|| unavailable(id, "named invocation permission span is stale"))?;
+                    .ok_or_else(|| foreign(id, "named invocation permission span is stale"))?;
                 let states = self
                     .typed
                     .machine_states
                     .span(machine.states)
-                    .ok_or_else(|| unavailable(id, "named callable has a stale state span"))?;
+                    .ok_or_else(|| foreign(id, "named callable has a stale state span"))?;
                 let Some([state]) = states.as_array() else {
-                    return Err(unavailable(
-                        id,
-                        "named callable needs one exact entry state",
-                    ));
+                    return Err(foreign(id, "named callable needs one exact entry state"));
                 };
                 let parameters = self
                     .typed
                     .state_parameters
                     .span(state.parameters)
-                    .ok_or_else(|| unavailable(id, "named callable has a stale parameter span"))?;
+                    .ok_or_else(|| foreign(id, "named callable has a stale parameter span"))?;
                 let termination = match &machine.termination_plan.interface {
                     // A named machine's progress premises are its lowered
                     // contract's `termination_premises`; the callable catalog
@@ -303,7 +301,7 @@ impl Program<'_> {
                     .get(id)
                     .and_then(Option::as_ref)
                     .ok_or_else(|| {
-                        unavailable(id, "abstract callable has no retained operational contract")
+                        foreign(id, "abstract callable has no retained operational contract")
                     })?;
                 Policy {
                     reach: Some(envelope.service_reach.clone()),
@@ -322,7 +320,7 @@ impl Program<'_> {
             let original = self
                 .declared_envelope_policies
                 .get_mut(id)
-                .ok_or_else(|| unavailable(id, "callable lost its source policy coordinate"))?;
+                .ok_or_else(|| foreign(id, "callable lost its source policy coordinate"))?;
             if original.is_none() {
                 *original = Some(policy.clone());
             }
@@ -430,7 +428,7 @@ impl Program<'_> {
             }
             let policy = policies
                 .get_mut(id)
-                .ok_or_else(|| unavailable(id, "callable has no header policy"))?;
+                .ok_or_else(|| foreign(id, "callable has no header policy"))?;
             if !depends[0].is_empty() && policy.suspends == Some(true) {
                 policy.suspends = None;
             }
@@ -439,7 +437,7 @@ impl Program<'_> {
             }
             let row = published
                 .get_mut(id)
-                .ok_or_else(|| unavailable(id, "callable has no envelope row"))?;
+                .ok_or_else(|| foreign(id, "callable has no envelope row"))?;
             *row = policy.initial();
         }
         loop {
@@ -458,7 +456,7 @@ impl Program<'_> {
                         )?);
                     } else if let CallTarget::Machine(callee) = invocation.target {
                         reached_known.intersect(*known.get(*callee).ok_or_else(|| {
-                            unavailable(id, "callee lost its operational inference state")
+                            foreign(id, "callee lost its operational inference state")
                         })?);
                     }
                     let target_signature = self.source_call_signature(
@@ -494,7 +492,7 @@ impl Program<'_> {
                                     .contracts
                                     .get(*contract)
                                     .ok_or_else(|| {
-                                        unavailable(
+                                        foreign(
                                             id,
                                             "invocation lost its retained callable contract",
                                         )
@@ -506,7 +504,7 @@ impl Program<'_> {
                                     .boundaries
                                     .row(*boundary)
                                     .ok_or_else(|| {
-                                        unavailable(
+                                        foreign(
                                             id,
                                             "invocation lost its retained boundary contract",
                                         )
@@ -529,17 +527,11 @@ impl Program<'_> {
                                 let source_position = target_signature
                                     .source_parameter_position(position as usize)
                                     .ok_or_else(|| {
-                                        unavailable(
-                                            id,
-                                            "invocation permission names no runtime formal",
-                                        )
+                                        foreign(id, "invocation permission names no runtime formal")
                                     })?;
                                 let actual =
                                     invocation.arguments.get(source_position).ok_or_else(|| {
-                                        unavailable(
-                                            id,
-                                            "invocation permission lost its exact actual",
-                                        )
+                                        foreign(id, "invocation permission lost its exact actual")
                                     })?;
                                 // An actual that joins several callable
                                 // formals hands the callee each of them.
@@ -548,10 +540,15 @@ impl Program<'_> {
                                     .iter()
                                     .filter(|(argument, _)| *argument == source_position)
                                     .map(|(_, parameter)| {
-                                        let borrowed = target_signature.borrowed.iter()
+                                        let borrowed = target_signature
+                                            .borrowed
+                                            .iter()
                                             .any(|formal| formal.position == source_position);
                                         parameter.invocation(suffix, borrowed).ok_or_else(|| {
-                                            unavailable(id, "the invocation path does not reach the borrowed callable")
+                                            foreign(
+                                                id,
+                                                "the invocation path does not reach the borrowed callable",
+                                            )
                                         })
                                     })
                                     .collect::<Checked<_>>()?;
@@ -560,13 +557,15 @@ impl Program<'_> {
                                     continue;
                                 }
                                 let contract = callable_at(&self.records, actual.result, suffix)
-                                    .ok_or_else(|| unavailable(
-                                        id,
-                                        "invocation permission selects no callable in its actual",
-                                    ))?;
+                                    .ok_or_else(|| {
+                                        foreign(
+                                            id,
+                                            "invocation permission selects no callable in its actual",
+                                        )
+                                    })?;
                                 let actual =
                                     self.callables.contracts.get(contract).ok_or_else(|| {
-                                        unavailable(
+                                        foreign(
                                             id,
                                             "invoked actual has no retained callable contract",
                                         )
@@ -604,22 +603,22 @@ impl Program<'_> {
                     }
                     for parameter in &invocation.selected_parameters {
                         let selection = parameter.invocation(&[], false).ok_or_else(|| {
-                            unavailable(id, "the selected reference has no callable value")
+                            foreign(id, "the selected reference has no callable value")
                         })?;
                         union(&mut reached.invocations, &[selection]);
                     }
                 }
                 let policy = policies
                     .get(id)
-                    .ok_or_else(|| unavailable(id, "callable has no header policy"))?;
+                    .ok_or_else(|| foreign(id, "callable has no header policy"))?;
                 let next_known = if abstract_requirements.binary_search(&id).is_ok() {
                     KnownAxes::of_policy(policy)
                 } else {
                     reached_known.with_policy(policy)
                 };
-                let previous_known = known.get_mut(id).ok_or_else(|| {
-                    unavailable(id, "callable lost its operational inference state")
-                })?;
+                let previous_known = known
+                    .get_mut(id)
+                    .ok_or_else(|| foreign(id, "callable lost its operational inference state"))?;
                 if *previous_known != next_known {
                     *previous_known = next_known;
                     changed = true;
@@ -627,7 +626,7 @@ impl Program<'_> {
                 let next = policy.complete(reached);
                 let previous = published
                     .get_mut(id)
-                    .ok_or_else(|| unavailable(id, "callable has no envelope row"))?;
+                    .ok_or_else(|| foreign(id, "callable has no envelope row"))?;
                 if *previous != next {
                     *previous = next;
                     changed = true;
@@ -635,7 +634,7 @@ impl Program<'_> {
             }
             for (contract, policy) in declaration_policies.iter() {
                 let declaration = self.declarations.get_mut(contract).ok_or_else(|| {
-                    unavailable(
+                    foreign(
                         MachineId::new(1).expect("nonzero diagnostic"),
                         "public contract lost its selection coordinate",
                     )
@@ -646,7 +645,7 @@ impl Program<'_> {
                 let reached = published
                     .get(selection.body)
                     .ok_or_else(|| {
-                        unavailable(
+                        foreign(
                             selection.caller,
                             "selected public contract has no actual body envelope",
                         )
@@ -733,11 +732,11 @@ impl Program<'_> {
             if *downgraded && authored_terminates.get(id) == Some(&true) {
                 published
                     .get_mut(id)
-                    .ok_or_else(|| unavailable(id, "downgraded termination subject has no row"))?
+                    .ok_or_else(|| foreign(id, "downgraded termination subject has no row"))?
                     .termination = TerminalCallableTermination::NotGuaranteed;
                 self.signatures
                     .get_mut(id)
-                    .ok_or_else(|| unavailable(id, "downgraded termination lost its signature"))?
+                    .ok_or_else(|| foreign(id, "downgraded termination lost its signature"))?
                     .termination = crate::body::Termination::Silent;
             } else if !*downgraded
                 && authored_terminates.get(id) == Some(&true)
@@ -753,13 +752,13 @@ impl Program<'_> {
             {
                 published
                     .get_mut(id)
-                    .ok_or_else(|| unavailable(id, "nested termination subject has no row"))?
+                    .ok_or_else(|| foreign(id, "nested termination subject has no row"))?
                     .termination = TerminalCallableTermination::Terminates {
                     premises: Vec::new(),
                 };
                 self.signatures
                     .get_mut(id)
-                    .ok_or_else(|| unavailable(id, "nested termination lost its signature"))?
+                    .ok_or_else(|| foreign(id, "nested termination lost its signature"))?
                     .termination = crate::body::Termination::Promised;
             }
         }
@@ -783,7 +782,7 @@ impl Program<'_> {
             for &id in members {
                 let uses = calls
                     .get(id)
-                    .ok_or_else(|| unavailable(id, "progress subject has no invocation row"))?;
+                    .ok_or_else(|| foreign(id, "progress subject has no invocation row"))?;
                 // Only an authored promise has its callees' progress premises
                 // covered at each call; a derived one cannot assume them.
                 let authored = matches!(
@@ -811,8 +810,7 @@ impl Program<'_> {
                     {
                         *local_termination
                             .get_mut(id)
-                            .ok_or_else(|| unavailable(id, "termination subject has no row"))? =
-                            false;
+                            .ok_or_else(|| foreign(id, "termination subject has no row"))? = false;
                     }
                 }
             }
@@ -821,7 +819,7 @@ impl Program<'_> {
             if *eligible && local_termination.get(id) == Some(&true) {
                 published
                     .get_mut(id)
-                    .ok_or_else(|| unavailable(id, "private progress subject has no envelope"))?
+                    .ok_or_else(|| foreign(id, "private progress subject has no envelope"))?
                     .termination = TerminalCallableTermination::Terminates {
                     premises: Vec::new(),
                 };
@@ -834,7 +832,7 @@ impl Program<'_> {
                 TerminalCallableTermination::Terminates { .. }
             ) && let Some(invocation) = calls
                 .get(id)
-                .ok_or_else(|| unavailable(id, "termination subject has no invocations"))?
+                .ok_or_else(|| foreign(id, "termination subject has no invocations"))?
                 .sites
                 .iter()
                 .find(|invocation| {
@@ -846,13 +844,13 @@ impl Program<'_> {
             }
             let complete = *known
                 .get(id)
-                .ok_or_else(|| unavailable(id, "callable lost its operational inference state"))?;
+                .ok_or_else(|| foreign(id, "callable lost its operational inference state"))?;
             // An inferred boolean is useful even when an unrelated reach axis
             // remains open. Never turn that partial result into a full envelope.
             let signature = self
                 .signatures
                 .get_mut(id)
-                .ok_or_else(|| unavailable(id, "callable lost its retained signature"))?;
+                .ok_or_else(|| foreign(id, "callable lost its retained signature"))?;
             if complete.suspends {
                 signature.operational.suspension = Some(envelope.suspends);
             }
@@ -885,7 +883,7 @@ impl Program<'_> {
             }
             self.callables
                 .bind_machine_envelope(id, envelope.clone())
-                .map_err(|reason| unavailable(id, reason))?;
+                .map_err(|reason| foreign(id, reason))?;
         }
         self.checking_envelopes = checking_envelopes;
         Ok(())

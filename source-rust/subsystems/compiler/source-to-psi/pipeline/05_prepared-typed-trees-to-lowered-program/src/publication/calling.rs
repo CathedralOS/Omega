@@ -9,9 +9,10 @@ use terminal_psi::{
     CallingStaticOperand, ProofCallableAssociation, TargetMachineCallable,
 };
 
+use super::identity;
+use crate::Elaboration;
 use crate::read::calling::SourceCallingPolicies;
 use crate::read::storage_metadata::PreparedCallingDescriptions;
-use crate::{Elaboration, read::services};
 
 /// Canonical storage produced by the common source metadata owner. The key
 /// remains the complete ABI application's compact coordinate; the producer
@@ -126,7 +127,7 @@ pub(crate) fn join_abi_declarations(
         ordered.sort_unstable_by_key(|row| row.id);
         for pair in ordered.windows(2) {
             if pair[0].id == pair[1].id {
-                return Err(services::unavailable(
+                return Err(identity(
                     context,
                     format!(
                         "duplicate calling ABI {} in {roster} publication",
@@ -136,10 +137,15 @@ pub(crate) fn join_abi_declarations(
             }
         }
         for row in &ordered {
-            row.identity(identities).map_err(|reason| services::unavailable(
-                context,
-                format!("calling ABI {} in {roster} publication has an invalid complete identity: {reason}", row.id.get()),
-            ))?;
+            row.identity(identities).map_err(|reason| {
+                identity(
+                    context,
+                    format!(
+                        "calling ABI {} in {roster} publication has an invalid complete identity: {reason}",
+                        row.id.get()
+                    ),
+                )
+            })?;
         }
         Ok(ordered)
     }
@@ -202,7 +208,7 @@ pub(crate) fn join_abi_declarations(
                     } else {
                         String::new()
                     };
-                    return Err(services::unavailable(
+                    return Err(identity(
                         context,
                         format!(
                             "calling ABI {} conflicts in {field} between retained metadata and selected policy publication{detail}",
@@ -236,14 +242,14 @@ fn policy_declaration(
             && *associated == callable
             && declaration.replace(*candidate).is_some()
         {
-            return Err(services::unavailable(
+            return Err(identity(
                 context,
                 "calling policy has competing proof declaration associations",
             ));
         }
     }
     let declaration = declaration.ok_or_else(|| {
-        services::unavailable(
+        identity(
             context,
             "calling policy has no actual proof-scope declaration",
         )
@@ -256,7 +262,7 @@ fn policy_declaration(
             .iter()
             .any(|(_, row)| row.machine == declaration)
     {
-        return Err(services::unavailable(
+        return Err(identity(
             context,
             "calling policy has no exact callable declaration and body graph in its own proof scope",
         ));
@@ -283,13 +289,10 @@ pub(crate) fn publish(
             .program_entry_contracts
             .is_empty()
     {
-        return Err(services::unavailable(
-            context,
-            "competing calling-policy publication",
-        ));
+        return Err(identity(context, "competing calling-policy publication"));
     }
     if storage.len() != source.signatures.len() {
-        return Err(services::unavailable(
+        return Err(identity(
             context,
             "calling ABI storage differs from its admitted signature roster",
         ));
@@ -307,7 +310,7 @@ pub(crate) fn publish(
                 .count()
                 != 1
         {
-            return Err(services::unavailable(
+            return Err(identity(
                 context,
                 "calling ABI storage has a missing, extra or duplicate application",
             ));
@@ -322,7 +325,7 @@ pub(crate) fn publish(
     let prepared = (|| {
         for request in &source.requests {
             if request.declaration.is_empty() {
-                return Err(services::unavailable(
+                return Err(identity(
                     context,
                     "calling request has no exact schema identity",
                 ));
@@ -340,7 +343,7 @@ pub(crate) fn publish(
                         .get(instance.policy)
                         .is_some_and(|symbol| symbol.is_valid())
                 {
-                    return Err(services::unavailable(
+                    return Err(identity(
                         context,
                         "calling policy has no actual source-produced executable row",
                     ));
@@ -351,14 +354,14 @@ pub(crate) fn publish(
                     .filter(|machine| !machine.blocks.is_empty())
                     .and_then(|machine| machine.declaration.as_ref())
                     .ok_or_else(|| {
-                        services::unavailable(
+                        identity(
                             context,
                             "calling policy has no actual source-produced callable body",
                         )
                     })?;
                 let declaration = policy_declaration(context, scope, callable, actual)?;
                 if instance.declaring_application.is_empty() {
-                    return Err(services::unavailable(
+                    return Err(identity(
                         context,
                         "calling instance lost its full declaring application",
                     ));
@@ -371,7 +374,7 @@ pub(crate) fn publish(
                         .count()
                         != 1
                 }) {
-                    return Err(services::unavailable(
+                    return Err(identity(
                         context,
                         "calling instance names an ABI key outside its admitted roster",
                     ));
@@ -379,7 +382,7 @@ pub(crate) fn publish(
                 if instance.schema.root_application_identity()
                     != Some(instance.declaring_application.as_str())
                 {
-                    return Err(services::unavailable(
+                    return Err(identity(
                         context,
                         "normalized calling schema changed its full root application",
                     ));
@@ -415,7 +418,7 @@ pub(crate) fn publish(
                     .get(entry.entry)
                     .is_some_and(|symbol| symbol.is_valid())
             {
-                return Err(services::unavailable(
+                return Err(identity(
                     context,
                     "selected entry contract lost its actual declared machine",
                 ));
@@ -436,10 +439,9 @@ pub(crate) fn publish(
                 declaring_application: source.declaring_application.clone(),
                 operands: source.operands.clone(),
             };
-            key.validate()
-                .map_err(|reason| services::unavailable(context, reason))?;
+            key.validate().map_err(|reason| identity(context, reason))?;
             if key.id() != source.id {
-                return Err(services::unavailable(
+                return Err(identity(
                     context,
                     "calling ABI coordinate disagrees with its complete application key",
                 ));
@@ -447,9 +449,7 @@ pub(crate) fn publish(
             let prepared = storage
                 .iter()
                 .find(|row| row.id == source.id)
-                .ok_or_else(|| {
-                    services::unavailable(context, "calling ABI lost its canonical storage")
-                })?;
+                .ok_or_else(|| identity(context, "calling ABI lost its canonical storage"))?;
             declarations.push(CallingAbiDeclaration {
                 id: source.id,
                 requirement_identity: identities.intern(&source.requirement_identity),
@@ -496,7 +496,7 @@ pub(crate) fn publish(
         &elaboration.module.interfaces.service_schemas,
         &schemas,
     )
-    .map_err(|reason| services::unavailable(context, reason))?;
+    .map_err(|reason| identity(context, reason))?;
     elaboration.module.interfaces.program_entry_contracts = entries;
     Ok(())
 }
@@ -554,6 +554,10 @@ mod tests {
             Some(semantic_vocabulary::StructuralTypeId::new(1).unwrap());
         let error = join_abi_declarations(context, &identities, &[], &existing, &[conflicting])
             .unwrap_err();
+        assert_eq!(
+            error.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
         assert!(
             error.detail.contains(&selected.id.get().to_string()),
             "{error:?}"
@@ -698,10 +702,20 @@ mod policy_scope_tests {
         );
         let mut foreign = actual.clone();
         foreign.contract = [8; 32];
-        assert!(policy_declaration(context, &scope, callable, &foreign).is_err());
+        assert_eq!(
+            policy_declaration(context, &scope, callable, &foreign)
+                .unwrap_err()
+                .reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
         let mut no_graph = scope.clone();
         no_graph.calls = Default::default();
-        assert!(policy_declaration(context, &no_graph, callable, &actual).is_err());
+        assert_eq!(
+            policy_declaration(context, &no_graph, callable, &actual)
+                .unwrap_err()
+                .reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
         let mut unavailable = ProofApplicationScope::default();
         unavailable
             .declarations

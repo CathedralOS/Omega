@@ -2330,12 +2330,10 @@ machine scan_rank_view(src: @[u8], ts: @|lex|::TokenStream, arrow_i: u64) -> Ran
     requires cur < 4093 terminates? {
         let s: u64 = ts.tokens[cur].start;
         let l: u64 = ts.tokens[cur].len;
-        let s_desc: [u8; 10] = "Descending";
         let s_inc: [u8; 12] = "IncreasingTo";
         let s_bd: [u8; 15] = "BoundedDistance";
         let s_len: [u8; 6] = "Length";
         transition {
-            span_eq_lit(src, s, l, @s_desc[..]) -> RankViewRes { next_tok: cur + 1, view: |arena|::RANK_VIEW_DESC, aux_s: 0, aux_l: 0 },
             span_eq_lit(src, s, l, @s_inc[..]) && tok_kind(ts, cur + 1) == |lex|::TOK_LPAREN -> scan_inc_arg(ts, cur + 2),
             span_eq_lit(src, s, l, @s_bd[..]) -> RankViewRes { next_tok: cur + 1, view: |arena|::RANK_VIEW_BOUNDED_DIST, aux_s: 0, aux_l: 0 },
             span_eq_lit(src, s, l, @s_len[..]) -> RankViewRes { next_tok: cur + 1, view: |arena|::RANK_VIEW_SLICE_LEN, aux_s: 0, aux_l: 0 },
@@ -8425,18 +8423,50 @@ machine resolve_named_ranks(src: @[u8], prog: @mutable |arena|::ProgramArena, di
     requires did < |arena|::MAX_DECLS, vs <= src.length, vl <= src.length - vs terminates? {
         mutable sel: |lex|::SmallTokenStream;
         let parsed: bool = |lex|::lex_slice_small(@src[vs .. vs + vl], @mutable sel);
-        transition parsed && sel.count == 3 && sel.tokens[1].kind == |lex|::TOK_IDENT
+        let imported: bool = parsed && sel.count == 7 && sel.tokens[1].kind == |lex|::TOK_PIPE
+            && sel.tokens[2].kind == |lex|::TOK_IDENT && sel.tokens[3].kind == |lex|::TOK_PIPE
+            && sel.tokens[4].kind == |lex|::TOK_COLON2 && sel.tokens[5].kind == |lex|::TOK_IDENT
+            && sel.tokens[6].kind == |lex|::TOK_COLON2 && sel.tokens[7].kind == |lex|::TOK_IDENT;
+        transition {
+            imported && sel.tokens[2].start <= vl && sel.tokens[5].start <= vl && sel.tokens[7].start <= vl
+                && is_natural_descending_name(src, vs + sel.tokens[5].start, sel.tokens[5].len, vs + sel.tokens[7].start, sel.tokens[7].len)
+                -> imported_natural(src, prog, did, comp, vs + sel.tokens[2].start, sel.tokens[2].len),
+            parsed && sel.count == 3 && sel.tokens[1].kind == |lex|::TOK_IDENT
             && sel.tokens[2].kind == |lex|::TOK_COLON2 && sel.tokens[3].kind == |lex|::TOK_IDENT
-            && sel.tokens[1].start <= vl && sel.tokens[3].start <= vl {
-            true -> candidates(src, prog, did, comp, vs + sel.tokens[1].start, sel.tokens[1].len,
-                vs + sel.tokens[3].start, sel.tokens[3].len, 1), false -> true
+            && sel.tokens[1].start <= vl && sel.tokens[3].start <= vl -> candidates(src, prog, did, comp, vs + sel.tokens[1].start, sel.tokens[1].len,
+                vs + sel.tokens[3].start, sel.tokens[3].len, 1),
+            _ -> true
+        }
+    }
+    machine is_natural_descending_name(src: @[u8], os: u64, ol: u64, ns: u64, nl: u64) -> bool terminates? {
+        let owner: [u8; 3] = "Nat";
+        let member: [u8; 10] = "Descending";
+        span_eq_lit(src, os, ol, @owner[..]) && span_eq_lit(src, ns, nl, @member[..])
+    }
+    machine imported_natural(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, comp: |arena|::RankCompSpan, alias_s: u64, alias_l: u64) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let fid: u64 = prog.decls[did].file_id;
+        let imp: u64 = |arena|::find_file_import(src, prog, fid, alias_s, alias_l);
+        let module_path: [u8; 21] = "language/core/nat.omg";
+        transition fid < 64 && imp > 0 && imp < |arena|::MAX_IMPORTS
+            && |arena|::resolve_pkg_dep(src, prog, prog.mods.file_pkg_id[fid], prog.mods.imp_root_start[imp], prog.mods.imp_root_len[imp]) == |arena|::PKG_OMEGA
+            && span_eq_lit(src, prog.mods.imp_rel_start[imp], prog.mods.imp_rel_len[imp], @module_path[..]) {
+            true -> { prog.term.rank_view[did] = |arena|::RANK_VIEW_DESC; true },
+            false -> |arena|::fail_program_kind(prog, |arena|::CHK_TERM_UNRESOLVED_VIEW, comp.aux_start)
         }
     }
     machine candidates(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, comp: |arena|::RankCompSpan,
         os: u64, ol: u64, ns: u64, nl: u64, m: u64) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         transition m > 0 && m <= prog.decl_count && m < 512 {
-            true -> candidate(src, prog, did, comp, os, ol, ns, nl, m), false -> true
+            true -> candidate(src, prog, did, comp, os, ol, ns, nl, m),
+            false -> {
+                // An ordinary selected measure takes precedence over the bundled unqualified row.
+                match is_natural_descending_name(src, os, ol, ns, nl) {
+                    true -> { prog.term.rank_view[did] = |arena|::RANK_VIEW_DESC; }, false -> {}
+                };
+                true
+            }
         }
     }
     machine candidate(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, comp: |arena|::RankCompSpan,
@@ -8446,14 +8476,32 @@ machine resolve_named_ranks(src: @[u8], prog: @mutable |arena|::ProgramArena, di
         let fid: u64 = prog.decls[did].file_id;
         let same_pkg: bool = d.file_id == fid || (d.file_id < 64 && fid < 64
             && prog.mods.file_pkg_id[d.file_id] == prog.mods.file_pkg_id[fid]);
-        transition d.kind == |arena|::DECL_MEASURE && same_pkg && spans_eq(src, d.name_start, d.name_len, ns, nl)
-            && spans_eq(src, d.alias_type_start, d.alias_type_len, os, ol) {
-            true -> match {
+        transition {
+            same_pkg && d.kind == |arena|::DECL_MACHINE && is_natural_descending_name(src, os, ol, ns, nl)
+                && ordinary_descending_machine(src, prog, d)
+                -> |arena|::fail_program_kind(prog, |arena|::CHK_TERM_UNRESOLVED_VIEW, comp.aux_start),
+            d.kind == |arena|::DECL_MEASURE && same_pkg && spans_eq(src, d.name_start, d.name_len, ns, nl)
+                && spans_eq(src, d.alias_type_start, d.alias_type_len, os, ol) -> match {
                 prog.term.rank_arity[did] != 1 -> |arena|::fail_program_kind(prog, |arena|::CHK_TERM_MISSING_MEASURE, comp.start),
                 d.param_count == 0 -> resolve_fields(src, prog, did, comp, d),
                 _ -> resolve_scalar(prog, did, m)
             },
-            false -> candidates(src, prog, did, comp, os, ol, ns, nl, m + 1)
+            _ -> candidates(src, prog, did, comp, os, ol, ns, nl, m + 1)
+        }
+    }
+    machine ordinary_descending_machine(src: @[u8], prog: @|arena|::ProgramArena, d: |arena|::Decl) -> bool terminates? {
+        let module_path: [u8; 21] = "language/core/nat.omg";
+        let canonical: bool = d.body_len == 0 && d.file_id > 0 && d.file_id < 64 && prog.mods.file_pkg_id[d.file_id] == |arena|::PKG_OMEGA
+            && span_eq_lit(src, prog.files[d.file_id].path_start, prog.files[d.file_id].path_len, @module_path[..]);
+        let s: u64 = d.name_start;
+        let n: u64 = d.name_len;
+        transition !canonical && n >= 15 && s <= src.length && n <= src.length - s
+            && is_natural_descending_name(src, s, 3, s + (n - 10), 10) {
+            true -> {
+                mutable name: |lex|::SmallTokenStream;
+                |lex|::lex_slice_small(@src[s .. s + n], @mutable name) && name.count == 3
+                    && name.tokens[1].len == 3 && name.tokens[2].kind == |lex|::TOK_COLON2 && name.tokens[3].len == 10
+            }, false -> false
         }
     }
     machine resolve_scalar(prog: @mutable |arena|::ProgramArena, did: u64, measure: u64) -> bool
