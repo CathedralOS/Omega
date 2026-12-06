@@ -502,3 +502,152 @@ fn a_closed_false_data_requirement_is_reported_as_false() {
     );
     accepted(&program.replace("count: -1", "count: 1"));
 }
+
+#[test]
+fn clause_calls_unfold_locals_guarded_transitions_and_scalar_patterns() {
+    // 1. Multi-arm guarded predicate helper (`in_band`) and guarded division (`safe_ratio`).
+    let guarded_predicates = |call_arg: u64, bound: u64| {
+        format!(
+            r#"
+machine in_band(x: u64) -> bool {{
+    transition {{
+        x < 10 -> false,
+        x <= 20 -> true,
+        _ -> false
+    }}
+}}
+machine safe_ratio(d: u64) -> bool {{
+    transition {{
+        d == 0 -> false,
+        10 / d >= 2 -> true,
+        _ -> false
+    }}
+}}
+machine check_band(x: u64) -> u64 requires in_band(x) ensures result <= {bound} {{ x }}
+machine check_ratio(d: u64) requires safe_ratio(d) {{ }}
+machine build_entry() {{
+    let _v: u64 = check_band({call_arg});
+    check_ratio(5);
+}}
+"#
+        )
+    };
+    accepted(&guarded_predicates(15, 20));
+    assert!(
+        !unproved(&guarded_predicates(25, 20)).is_empty(),
+        "out-of-band argument must fail `in_band` requirement"
+    );
+    assert!(
+        !unproved(&guarded_predicates(15, 19)).is_empty(),
+        "stricter bound than `in_band` proves must fail"
+    );
+    assert!(
+        !unproved(&guarded_predicates(15, 20).replace("check_ratio(5)", "check_ratio(0)"))
+            .is_empty(),
+        "zero denominator must fail `safe_ratio` requirement"
+    );
+
+    // 2. Straight-line predicate and value helpers with immutable scalar locals.
+    let local_helpers = |claim: &str| {
+        format!(
+            r#"
+machine fits_window(x: u64, w: u64) -> bool requires x <= 100 && w <= 100 {{
+    let end: u64 = x + w;
+    end <= 100
+}}
+machine doubled_plus_one(x: u64) -> u64 requires x <= 100 {{
+    let d: u64 = x + x;
+    d + 1
+}}
+machine use_helpers(x: u64, w: u64) -> u64
+    requires x <= 50 && w <= 50 && fits_window(x, w)
+    ensures {claim}
+{{
+    x + w
+}}
+machine build_entry() {{
+    let _v: u64 = use_helpers(20, 30);
+}}
+"#
+        )
+    };
+    accepted(&local_helpers(
+        "result <= 100 && doubled_plus_one(x) <= 101",
+    ));
+    assert!(
+        !unproved(&local_helpers(
+            "result <= 100 && doubled_plus_one(x) <= 100"
+        ))
+        .is_empty(),
+        "stricter bound on `doubled_plus_one(x)` must fail"
+    );
+
+    // 3. Closed scalar pattern dispatch (`weight`), closed guarded value dispatch with locals
+    // (`clamp_band`), and open multi-arm guarded/pattern conformance dispatch (`Bands`).
+    let value_dispatches = |closed_weight: u64, closed_clamp: u64, open_case: &str| {
+        format!(
+            r#"
+data Band [copy] {{ case Low; case Mid; case High; }}
+trait Classifier {{
+    machine classify(x: u64) -> Band reaches none;
+    machine label(tag: u64) -> Band reaches none;
+}}
+Bands satisfies Classifier {{
+    machine classify(x: u64) -> Band reaches none {{
+        let hi: u64 = 10;
+        transition {{
+            x == 0 -> Band::Low,
+            x > hi -> Band::High,
+            _ -> Band::Mid
+        }}
+    }}
+    machine label(tag: u64) -> Band reaches none {{
+        transition tag {{
+            0 -> Band::Low,
+            1 -> Band::Mid,
+            _ -> Band::High
+        }}
+    }}
+}}
+machine weight(tag: u64) -> u64 {{
+    transition tag {{
+        0 -> 1,
+        1 -> 4,
+        _ -> 8
+    }}
+}}
+machine clamp_band(x: u64) -> u64 {{
+    let hi: u64 = 10;
+    transition {{
+        x > hi -> hi,
+        _ -> x
+    }}
+}}
+machine check_open(x: u64, tag: u64)
+    requires x > 10 && tag == 1
+    ensures Bands::classify(x) in Band::{open_case} && Bands::label(tag) in Band::Mid
+{{ }}
+machine check_closed()
+    ensures weight(1) == {closed_weight} && clamp_band(15) == {closed_clamp} && clamp_band(7) == 7
+{{ }}
+machine build_entry() {{
+    check_open(12, 1);
+    check_closed();
+}}
+"#
+        )
+    };
+    accepted(&value_dispatches(4, 10, "High"));
+    assert!(
+        !unproved(&value_dispatches(8, 10, "High")).is_empty(),
+        "wrong closed `weight(1)` claim must fail"
+    );
+    assert!(
+        !unproved(&value_dispatches(4, 15, "High")).is_empty(),
+        "wrong closed `clamp_band(15)` claim must fail"
+    );
+    assert!(
+        !unproved(&value_dispatches(4, 10, "Mid")).is_empty(),
+        "wrong open `Bands::classify(x)` case claim must fail"
+    );
+}
