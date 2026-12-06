@@ -371,17 +371,17 @@ impl Program<'_> {
         let layout_report = geometry
             .validated_layout
             .record()
-            .map_err(unavailable)?
+            .map_err(|detail| foreign(id, detail))?
             .clone();
         let layout_size = layout_report
             .size
-            .ok_or_else(|| unavailable("placed access view layout has no fixed byte size"))?;
+            .ok_or_else(|| foreign(id, "placed access view layout has no fixed byte size"))?;
         let layout_align = layout_report.align;
 
         // 2. Resolve the semantic schema record.
         let schema_value = self.value_type(id, storage.semantic_type)?;
         let ValueType::Record(schema_record, _, _) = schema_value else {
-            return Err(unavailable("placed access view schema is not a record"));
+            return Err(foreign(id, "placed access view schema is not a record"));
         };
         let schema_fields_info: Vec<(StructuralFieldId, String, ValueType, SymbolHandle)> = {
             let schema_row = self.data_type(id, schema_record)?;
@@ -392,7 +392,7 @@ impl Program<'_> {
                 Construct::Machine,
             )?;
             let StorageShape::Record(fields) = &schema_row.shape else {
-                return Err(unavailable("placed access view schema is not a record"));
+                return Err(foreign(id, "placed access view schema is not a record"));
             };
             fields
                 .iter()
@@ -821,16 +821,16 @@ impl Program<'_> {
                     Some(width) => u64::from(width),
                     None => {
                         let (size, _) = field_geometry.ok_or_else(|| {
-                            unavailable("placed accessor scalar has no fixed width")
+                            foreign(id, "placed accessor scalar has no fixed width")
                         })?;
                         let count = dimensions
                             .iter()
                             .try_fold(1u64, |acc, dim| acc.checked_mul(*dim))
                             .ok_or_else(|| {
-                                unavailable("placed access array byte length overflows")
+                                foreign(id, "placed access array byte length overflows")
                             })?;
                         if count == 0 || size == 0 || size % count != 0 {
-                            return Err(unavailable("placed accessor scalar has no fixed width"));
+                            return Err(foreign(id, "placed accessor scalar has no fixed width"));
                         }
                         size / count
                     }
@@ -876,7 +876,7 @@ impl Program<'_> {
                 let length = dimensions
                     .iter()
                     .try_fold(bytes, |length, dim| length.checked_mul(*dim))
-                    .ok_or_else(|| unavailable("placed access array byte length overflows"))?;
+                    .ok_or_else(|| foreign(id, "placed access array byte length overflows"))?;
                 (length, bytes, bytes)
             } else {
                 if !matches!(observation, ObservationDemand::Stable { .. }) {
@@ -885,7 +885,10 @@ impl Program<'_> {
                     ));
                 }
                 let (size, align) = field_geometry.ok_or_else(|| {
-                    unavailable("placed structural field needs its fixed schema geometry")
+                    foreign(
+                        id,
+                        "placed structural field needs its fixed schema geometry",
+                    )
                 })?;
                 (size, align, align.min(8))
             };
@@ -1308,7 +1311,9 @@ impl Program<'_> {
             AccessorPrimitive::Write | AccessorPrimitive::Swap => (ReferenceAccess::Mutable, 2),
         };
         if arguments.len() != expected_argc {
-            return Err(unavailable(
+            return Err(crate::reject(
+                id,
+                source,
                 "placed accessor primitive received wrong argument count",
             ));
         }
@@ -1670,7 +1675,6 @@ impl Program<'_> {
         {
             return Ok(());
         }
-        let unavailable = |reason| refuse_at(context, Unserved::Call(reason));
         let Some(SealedIntrinsic::PlacementLifecycle {
             operation: placement_op,
             content,
@@ -1745,7 +1749,8 @@ impl Program<'_> {
                         let (Some(view_ref), Some(role_ref)) =
                             (bound_type(view_param.symbol), bound_type(role_param.symbol))
                         else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "borrowed access lifecycle needs concrete View and Role arguments",
                             ));
                         };
@@ -1786,7 +1791,8 @@ impl Program<'_> {
                             bound_type(storage_param.symbol),
                             bound_type(role_param.symbol),
                         ) else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "resident access lifecycle needs concrete P, T, Storage, and Role arguments",
                             ));
                         };
@@ -1898,7 +1904,8 @@ impl Program<'_> {
                             bound_type(schema_param.symbol),
                             bound_type(role_param.symbol),
                         ) else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "run access lifecycle needs concrete P, T, and Role arguments",
                             ));
                         };
@@ -1931,7 +1938,8 @@ impl Program<'_> {
                             bound_type(destination_role_param.symbol),
                         )
                         else {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                context,
                                 "run relocation lifecycle needs concrete P, T, SourceRole, and DestinationRole arguments",
                             ));
                         };
@@ -2014,9 +2022,6 @@ impl Program<'_> {
             return Ok(());
         }
         let malformed = |detail: &'static str| foreign(machine, detail);
-        let unserved = |detail: &'static str| {
-            refuse(machine, Construct::Machine, Unserved::Declaration(detail))
-        };
         let mut identities = std::mem::take(&mut module.identities).into_builder();
         let result = (|| -> Checked<()> {
             let mut plans = Vec::with_capacity(self.access_lifecycles.len());
@@ -2058,7 +2063,7 @@ impl Program<'_> {
                     let supply_id = match (supply_matches.next(), supply_matches.next()) {
                         (Some(id), None) => id,
                         (None, _) => {
-                            return Err(unserved(
+                            return Err(malformed(
                                 "access lifecycle has no published ResourceProfileSupply::<Role>::profile boundary",
                             ));
                         }
@@ -2474,9 +2479,14 @@ impl Program<'_> {
                             vacant: Some(vacant),
                             resident: Some(live),
                         };
-                        let realizations =
-                            build_native_run_placements(module, &identities, *schema)
-                                .map_err(unserved)?;
+                        let realizations = build_native_run_placements(
+                            module,
+                            &identities,
+                            *schema,
+                        )
+                        .map_err(|detail| {
+                            refuse(machine, Construct::Machine, Unserved::Declaration(detail))
+                        })?;
                         for (target_input, image_fields, placement) in realizations {
                             plans.push(TerminalAccessLifecyclePlan {
                                 boundary: lifecycle.boundary,
@@ -2788,8 +2798,10 @@ mod tests {
     use super::*;
     use crate::source_state::TypedTrees;
     use crate::source_symbols::SymbolTableBuilder;
+    use semantic_vocabulary::ScalarType;
     use symbols::{SymbolKind, SymbolNameRef};
     use terminal_check_tables::RefusalReason;
+    use terminal_check_tables::program::Unpositioned;
 
     #[test]
     fn malformed_extent_carrier_refuses_as_foreign_identity() {
@@ -2828,5 +2840,133 @@ mod tests {
             .extent_geometry_fields(id, empty_record)
             .expect_err("extent missing base/length fields must refuse as ForeignIdentity");
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn build_field_access_reports_foreign_identity_for_missing_geometry_and_overflow() {
+        let mut symbols = SymbolTableBuilder::new();
+        let _root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("nonzero machine id");
+
+        let empty_source = || crate::read::places::RecordSource {
+            constant_input_owner: None,
+            declaration: SymbolHandle::invalid(),
+            cleanup: None,
+            application: None,
+            region_owner: SymbolHandle::invalid(),
+            fields: Vec::new(),
+            cases: Vec::new(),
+            erased: Vec::new(),
+        };
+        let struct_id = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "Nested".to_owned(),
+                shape: StorageShape::Record(Vec::new()),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            empty_source(),
+        );
+        let stable = ObservationDemand::Stable {
+            read: true,
+            take: false,
+            write: false,
+            swap: false,
+        };
+        let missing_geometry = program
+            .build_field_access(
+                id,
+                ValueType::record(struct_id),
+                None,
+                stable,
+                AccessExposure::Exported,
+            )
+            .expect_err("structural field without schema geometry must refuse as ForeignIdentity");
+        assert_eq!(missing_geometry.reason, RefusalReason::ForeignIdentity);
+
+        let u64_scalar = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let u64_record = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "u64".to_owned(),
+                shape: StorageShape::PrimitiveScalar {
+                    scalar_type: u64_scalar,
+                    qualification: Qualification::NONE,
+                },
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            empty_source(),
+        );
+        let huge_array = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "HugeArray".to_owned(),
+                shape: StorageShape::FixedArray {
+                    element: u64_record,
+                    qualification: Qualification::NONE,
+                    length: terminal_psi::ArrayExtent::Literal(u64::MAX),
+                },
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            empty_source(),
+        );
+        let overflow = program
+            .build_field_access(
+                id,
+                ValueType::record(huge_array),
+                None,
+                stable,
+                AccessExposure::Exported,
+            )
+            .expect_err("overflowing array byte length must refuse as ForeignIdentity");
+        assert_eq!(overflow.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn accessor_primitive_wrong_arity_rejects_as_violation() {
+        let mut symbols = SymbolTableBuilder::new();
+        let _root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("nonzero machine id");
+        let source = SourceOrigin::Unpositioned(Unpositioned::SpanAbsent);
+        let u32_scalar = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
+                .unwrap(),
+        );
+        let wrong_arity = program
+            .accessor_primitive_call(
+                id,
+                &[],
+                crate::source_state::AccessorPrimitive::Read,
+                ValueType::plain(u32_scalar),
+                &[],
+                source,
+            )
+            .expect_err("wrong argument count on placed accessor primitive must reject");
+        assert_eq!(wrong_arity.reason, RefusalReason::Violation);
     }
 }
