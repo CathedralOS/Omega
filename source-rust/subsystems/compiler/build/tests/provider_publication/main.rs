@@ -684,8 +684,8 @@ fn folded_product(path: &Path, profile: TargetProfile) -> product_publication::C
 
 #[test]
 fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
-    let sample = fixture_repository::root()
-        .join("samples/spec/build/target_layout_derived_constant");
+    let sample =
+        fixture_repository::root().join("samples/spec/build/target_layout_derived_constant");
     let temporary =
         platform_custody::temporary_directory::TemporaryDirectory::create("provider-fold", false)
             .unwrap();
@@ -860,7 +860,7 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
 
 #[test]
 fn root_and_private_callable_enforce_the_selected_process_exit() {
-    use artifact_lowering::{
+    use provider_realization::abstract_lowering::{
         NativeCallableLowering, NativeRealizationAdmission, RetainedNativeProviderInputs, lower,
         test_support::{lower_native_execution, prepare_native_providers},
     };
@@ -2147,8 +2147,7 @@ fn selected_provider_review_preserves_declared_crash_suspend_and_stack_contracts
         false,
     )
     .unwrap();
-    let source = fixture_repository::root()
-        .join("samples/spec/support/scalar_lending_producer");
+    let source = fixture_repository::root().join("samples/spec/support/scalar_lending_producer");
     std::fs::copy(source.join("build.omg"), temporary.path().join("build.omg")).unwrap();
     let program = std::fs::read_to_string(source.join("main.omg")).unwrap();
     let observation = "machine seen(value: @Token) reaches none;";
@@ -2451,8 +2450,8 @@ fn selected_provider_review_keeps_a_guarded_crash_route_over_formal_positions() 
         PackagePolicyCrashGuard, PackageReviewContractExpression as Expression,
         PackageReviewCrashCause,
     };
-    let source = fixture_repository::root()
-        .join("samples/spec/language/indexed_crash_guard/target_body");
+    let source =
+        fixture_repository::root().join("samples/spec/language/indexed_crash_guard/target_body");
     let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
         "review-guarded-crash",
         false,
@@ -2628,8 +2627,7 @@ fn generic_provider_method_review_reads_its_reach_at_the_instance_arguments() {
 fn selected_applied_provider_review_preserves_provider_static_arguments() {
     use review_evidence::record::PackagePolicyBaseline;
 
-    let source =
-        fixture_repository::root().join("samples/spec/support/reading_provider");
+    let source = fixture_repository::root().join("samples/spec/support/reading_provider");
     let build = source.join("build.omg");
     for (target, expected_provider, expected_element) in [
         (

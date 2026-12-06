@@ -47,7 +47,7 @@ fn authorize_fixture(
 }
 
 fn emit_body<'execution>(
-    admitted: artifact_lowering::AdmittedNativeRealization<'execution>,
+    admitted: provider_realization::abstract_lowering::AdmittedNativeRealization<'execution>,
     retain_native_stage_inputs: bool,
     inspect_target: impl FnOnce(&native_body_plan::NativeBodyPlan),
 ) -> (
@@ -65,7 +65,7 @@ fn emit_body<'execution>(
 }
 
 fn emit_body_inspecting_physical<'execution>(
-    admitted: artifact_lowering::AdmittedNativeRealization<'execution>,
+    admitted: provider_realization::abstract_lowering::AdmittedNativeRealization<'execution>,
     profile: target::TargetProfile,
     retain_native_stage_inputs: bool,
     selections: &optimization_core::PostTerminalOptimizationSelections,
@@ -86,7 +86,7 @@ fn emit_body_inspecting_physical<'execution>(
 }
 
 fn emit_body_with_target<'execution>(
-    mut admitted: artifact_lowering::AdmittedNativeRealization<'execution>,
+    mut admitted: provider_realization::abstract_lowering::AdmittedNativeRealization<'execution>,
     profile: target::TargetProfile,
     retain_native_stage_inputs: bool,
     selections: &optimization_core::PostTerminalOptimizationSelections,
@@ -1032,7 +1032,7 @@ fn admit_fixture(
     MachineId,
     TerminalBoundaryApplicationCoverage,
     build_providers::selections::SelectedProviderPlanFacts,
-    artifact_lowering::AdmittedNativeRealization<'static>,
+    provider_realization::abstract_lowering::AdmittedNativeRealization<'static>,
 ) {
     use provider_admission::{ProviderAdmissionRequest, current_terminal_authority_policy};
     let entry = artifact.semantic_module().entry.unwrap();
@@ -1055,7 +1055,7 @@ fn admit_fixture(
     let adapters = provider_admission::retain_selected_provider_adapters(&selected).unwrap();
     let policy = current_terminal_authority_policy();
     let exclusions = native_behavior_exclusions::BehaviorExclusions::default();
-    let admission = artifact_lowering::NativeAdmissionRequest {
+    let admission = provider_realization::abstract_lowering::NativeAdmissionRequest {
         entry,
         private_entry_ram: &[],
         providers: ProviderAdmissionRequest {
@@ -1083,7 +1083,7 @@ fn admit_fixture(
         verified_component_exclusions: &[],
         isolated_execution_grant: None,
     };
-    let admitted = artifact_lowering::test_support::admit_native_realization(
+    let admitted = provider_realization::abstract_lowering::test_support::admit_native_realization(
         &authorize_fixture(artifact).into(),
         &admission,
     )

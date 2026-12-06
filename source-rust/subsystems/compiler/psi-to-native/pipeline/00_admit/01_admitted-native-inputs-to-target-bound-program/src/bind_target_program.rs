@@ -47,6 +47,8 @@
 // to the source coordinator; missing provider permission never falls back to
 // source or fabricates a proof.
 
+#[path = "abstract_lowering/lower_program.rs"]
+pub mod abstract_lowering;
 #[path = "calling_policy_plans/calling_policy_plans.rs"]
 mod calling_policy_plans;
 mod execution;

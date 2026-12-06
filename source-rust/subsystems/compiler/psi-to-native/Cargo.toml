@@ -8,7 +8,7 @@ version.workspace = true
 path = "psi_to_native.rs"
 
 [features]
-test-support = ["artifact-lowering/test-support"]
+test-support = ["provider-realization/test-support"]
 
 [dependencies]
 artifacts = { path = "../foundation/measurements" }
@@ -30,7 +30,6 @@ host-provider-inputs = { path = "representations/admitted-native-inputs/host-pro
 declaration-scope = { path = "../foundation/declaration-scope" }
 native-scalar-inputs = { path = "pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program/scalar-applications" }
 published-object-verification = { path = "verification/published-objects" }
-artifact-lowering = { package = "target-bound-program-to-abstract-operations", path = "pipeline/01_select/02_target-bound-program-to-abstract-operations" }
 entry-planning = { path = "pipeline/02_allocate/07_selected-instructions-to-register-homes/entry-planning" }
 provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program" }
 target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/01_select/04_abstract-operations-to-target-operations" }

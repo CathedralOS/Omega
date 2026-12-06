@@ -3,11 +3,11 @@
 //! Validators can request the original stage inputs for independent replay.
 
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
-use artifact_lowering::VerifiedNativeArtifactInput;
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
 use instruction_selection::OptimizedSelectionPipelineError;
 use optimization_core::{OptimizationWorkBudget, PostTerminalOptimizationSelections};
 use placement::FunctionRelativeOptimizationRealizationError;
+use provider_realization::abstract_lowering::VerifiedNativeArtifactInput;
 use selected_rewrites::SelectedInstructionOptimizationError;
 use target_lowering::{
     OptimizedTargetLoweringRequest, RetainedTargetOperations, TargetLoweringOutput,
