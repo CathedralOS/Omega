@@ -72,6 +72,20 @@ pub(in crate::read) struct ApplicationBindings<'source> {
     >,
 }
 
+fn caller_origin(
+    typed: &crate::source_state::TypedTrees,
+    caller: SymbolHandle,
+) -> crate::SourceOrigin {
+    typed
+        .symbols
+        .symbol_provenance_source_span(caller)
+        .or_else(|| typed.symbols.symbol_source_span(caller))
+        .map_or(
+            crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            crate::SourceOrigin::of,
+        )
+}
+
 impl<'source> Program<'source> {
     pub(in crate::read) fn application_bindings(
         &self,
@@ -317,10 +331,16 @@ impl<'source> Program<'source> {
                 })?;
             if typed.normalized_type_identity(supplied)
                 != typed.normalized_type_identity(type_reference)
-                || !crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
             {
-                return Err(unavailable(
+                return Err(crate::reject(
+                    id,
+                    caller_origin(typed, caller),
                     "structural static argument has another carrier",
+                ));
+            }
+            if !crate::source_state::canonical_const_carrier_is_supported(typed, type_reference) {
+                return Err(unavailable(
+                    "structural static argument uses an unsupported const carrier",
                 ));
             }
             return Ok(ValueArgument::Structural { formal, carrier });
@@ -560,7 +580,11 @@ impl<'source> Program<'source> {
                                 actual,
                             )
                             .ok_or_else(|| {
-                                unavailable("record actual has another exact schema application")
+                                crate::reject(
+                                    id,
+                                    caller_origin(typed, caller),
+                                    "record actual has another exact schema application",
+                                )
                             })?;
                         for binding in inferred {
                             match lifetimes
@@ -569,7 +593,9 @@ impl<'source> Program<'source> {
                                     known.parameter == binding.parameter
                                 }) {
                                 Some(known) if known.argument != binding.argument => {
-                                    return Err(unavailable(
+                                    return Err(crate::reject(
+                                        id,
+                                        caller_origin(typed, caller),
                                         "record actuals bind one lifetime to different regions",
                                     ));
                                 }
@@ -611,48 +637,46 @@ impl<'source> Program<'source> {
                                 )
                             }
                         });
-                    let admitted =
-                        required_scope
-                            .zip(actual_scope)
-                            .is_some_and(|(required, actual)| {
-                                let actual = actual
-                                    .declaring_scope(typed, required.declaration.symbol)
-                                    .unwrap_or(actual);
-                                if required.same_application(typed, &actual) {
-                                    return true;
-                                }
-                                let Some(diffs) =
-                                    required.same_family_index_differences(typed, &actual)
-                                else {
-                                    return false;
-                                };
-                                let expected_scope =
-                                    std::sync::Arc::new(crate::source_state::SourceTypeScope {
-                                        parent: Some(self.source_scope.clone()),
-                                        substitutions: required.substitutions.clone(),
-                                        rigid_parameters: Vec::new(),
-                                    });
-                                let actual_scope =
-                                    std::sync::Arc::new(crate::source_state::SourceTypeScope {
-                                        parent: Some(self.source_scope.clone()),
-                                        substitutions: actual.substitutions.clone(),
-                                        rigid_parameters: Vec::new(),
-                                    });
-                                self.admit_same_family_trait_differences(
-                                    id,
-                                    &diffs,
-                                    &expected_scope,
-                                    &actual_scope,
-                                    crate::SourceOrigin::of(
-                                        typed
-                                            .symbols
-                                            .symbol_source_span(caller)
-                                            .unwrap_or_default(),
-                                    ),
-                                )
+                    let Some((required, actual)) = required_scope.zip(actual_scope) else {
+                        return Err(foreign(
+                            id,
+                            "record actual lost its exact schema application",
+                        ));
+                    };
+                    let actual = actual
+                        .declaring_scope(typed, required.declaration.symbol)
+                        .unwrap_or(actual);
+                    let admitted = if required.same_application(typed, &actual) {
+                        true
+                    } else if let Some(diffs) =
+                        required.same_family_index_differences(typed, &actual)
+                    {
+                        let expected_scope =
+                            std::sync::Arc::new(crate::source_state::SourceTypeScope {
+                                parent: Some(self.source_scope.clone()),
+                                substitutions: required.substitutions.clone(),
+                                rigid_parameters: Vec::new(),
                             });
+                        let actual_scope =
+                            std::sync::Arc::new(crate::source_state::SourceTypeScope {
+                                parent: Some(self.source_scope.clone()),
+                                substitutions: actual.substitutions.clone(),
+                                rigid_parameters: Vec::new(),
+                            });
+                        self.admit_same_family_trait_differences(
+                            id,
+                            &diffs,
+                            &expected_scope,
+                            &actual_scope,
+                            caller_origin(typed, caller),
+                        )
+                    } else {
+                        false
+                    };
                     if !admitted {
-                        return Err(unavailable(
+                        return Err(crate::reject(
+                            id,
+                            caller_origin(typed, caller),
                             "record actual has another exact schema application",
                         ));
                     }
@@ -722,5 +746,128 @@ mod tests {
             .expect("missing generic callee must refuse as ForeignIdentity");
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
         assert_eq!(refused.detail, "generic application has no actual callee");
+    }
+
+    #[test]
+    fn structural_static_argument_accepts_same_carrier_and_rejects_mismatch_as_violation() {
+        use crate::source_state::data::{
+            DataDefinition, DataMember, DataProperties, DataVariant, TypeParameter,
+            TypeParameterKind,
+        };
+        use crate::source_state::machine::Machine;
+        use crate::source_state::name::Identifier;
+        use crate::source_state::types::TypeReferenceNode;
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolKind, SymbolNameRef};
+
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let decls = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Data, SymbolNameRef::Static("TagA")),
+                (SymbolKind::Data, SymbolNameRef::Static("TagB")),
+                (SymbolKind::Machine, SymbolNameRef::Static("caller")),
+            ],
+        );
+        let tag_a = decls.handle_at(0);
+        let tag_b = decls.handle_at(1);
+        let caller = decls.handle_at(2);
+        let case_a = symbols
+            .insert_children(tag_a, [(SymbolKind::Variant, SymbolNameRef::Static("One"))])
+            .handle_at(0);
+        let case_b = symbols
+            .insert_children(tag_b, [(SymbolKind::Variant, SymbolNameRef::Static("One"))])
+            .handle_at(0);
+        let caller_formal = symbols
+            .insert_children(
+                caller,
+                [(SymbolKind::TypeParameter, SymbolNameRef::Static("Tag"))],
+            )
+            .handle_at(0);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let tag_a_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: tag_a,
+            name: Identifier::generated("TagA"),
+        });
+        let tag_b_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: tag_b,
+            name: Identifier::generated("TagB"),
+        });
+        let formal_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: caller_formal,
+            name: Identifier::generated("Tag"),
+        });
+        let members_a = typed
+            .data_members
+            .insert_many([DataMember::Variant(DataVariant {
+                symbol: case_a,
+                name: Identifier::generated("One"),
+                ..Default::default()
+            })]);
+        let members_b = typed
+            .data_members
+            .insert_many([DataMember::Variant(DataVariant {
+                symbol: case_b,
+                name: Identifier::generated("One"),
+                ..Default::default()
+            })]);
+        let copy_props = DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        };
+        typed.push_data_definition(DataDefinition {
+            symbol: tag_a,
+            name: Identifier::generated("TagA"),
+            properties: copy_props,
+            members: members_a,
+            ..Default::default()
+        });
+        typed.push_data_definition(DataDefinition {
+            symbol: tag_b,
+            name: Identifier::generated("TagB"),
+            properties: copy_props,
+            members: members_b,
+            ..Default::default()
+        });
+        let caller_params = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: caller_formal,
+            name: Identifier::generated("Tag"),
+            kind: TypeParameterKind::Const {
+                type_reference: tag_a_ref,
+            },
+            ..Default::default()
+        }]);
+        typed.push_machine(Machine {
+            symbol: caller,
+            name: Identifier::generated("caller"),
+            type_parameters: caller_params,
+            ..Default::default()
+        });
+
+        let id = MachineId::new(1).expect("nonzero machine id");
+        let mut program = Program::new(&typed, false);
+
+        // Positive: forwarding a structural const formal whose carrier matches succeeds.
+        let matched = program
+            .application_value(id, caller, caller_formal, tag_a_ref, Some(formal_ref))
+            .expect("matching structural const carrier must succeed");
+        assert!(matches!(
+            matched,
+            ValueArgument::Structural { formal, .. } if formal == caller_formal
+        ));
+
+        // Negative: forwarding a structural const formal of TagA for a TagB parameter is a Violation.
+        let mismatched = program
+            .application_value(id, caller, caller_formal, tag_b_ref, Some(formal_ref))
+            .expect_err("mismatched structural const carrier must refuse");
+        assert_eq!(mismatched.reason, RefusalReason::Violation);
+        assert_eq!(
+            mismatched.detail,
+            "structural static argument has another carrier"
+        );
     }
 }
