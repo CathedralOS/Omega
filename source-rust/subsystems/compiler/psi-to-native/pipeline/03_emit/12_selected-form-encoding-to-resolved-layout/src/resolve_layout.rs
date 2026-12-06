@@ -1,61 +1,104 @@
 //! Resolve the function-relative offsets of encoded instructions and entry
-//! fixups, including selected branch rewrites.
+//! fixups, apply encoded frame fragments, and place function text before object
+//! construction.
 //!
-//! [`resolve`] is the single entry point for stage 12. It accepts any sealed
-//! [`EncodedForm`] issued by stage 11 — either an
-//! [`encoded_body::EncodedFunctionBody`] or one of the encoded entry records
-//! under [`encoded_body::entries`] — and returns the corresponding resolved
-//! layout issued by [`resolved_layout`].
+//! [`resolve`] accepts any sealed entry record under [`encoded_body::entries`]
+//! issued by stage 11 and returns the corresponding resolved entry record under
+//! [`resolved_layout::entries`]. [`place_function_text`] accepts a sealed
+//! [`encoded_body::EncodedFunctionBody`] from stage 11, resolves and settles
+//! its function-relative layout, applies frame fragments, and returns a
+//! [`placed_body::FunctionPlacement`] issued by [`placed_body`]. Independent
+//! replay verification enters through
+//! [`validate_optimized_fixed_frame_text_section`] and
+//! [`verify_frame_requirements`].
 //!
 //! Module layout:
 //! - [`ordinary`]: baseline function-relative offset derivation and block ordering.
 //! - [`settled`] and [`x86_branch_relaxation`]: branch relaxation policy settlement.
 //! - [`entry_layout`] and [`program_entry_layout`]: adapter, callable, hosted, and physical entry fixup layout.
+//! - `exit_contract` and `function_realization`: whole-function exit contract and frame-geometry verification.
+//! - `fragment_emission`: project resolved instructions and fixups into framed function coordinates.
+//! - `frame_application` and `relative_branches`: emit frame bytes, widen displaced branches, and check branch spans.
+//! - `text_placement` and `code_layout`: concatenate framed fragments into one text section and resolve internal calls.
 //!
-//! Only an encoded body issued by stage 11 can enter layout resolution:
+//! Only an encoded entry record issued by stage 11 can enter entry layout resolution:
 //! ```compile_fail,E0277
 //! fn skip_encoding(raw: machine_code::EncodedMachineProgram) {
 //!     let _ = selected_form_encoding_to_resolved_layout::resolve(raw);
+//! }
+//! ```
+//! Only an encoded function body issued by stage 11 can enter function placement:
+//! ```compile_fail,E0308
+//! fn skip_layout(raw: machine_code::EncodedMachineProgram, count: &std::sync::atomic::AtomicU64) {
+//!     let _ = selected_form_encoding_to_resolved_layout::place_function_text(raw, count);
 //! }
 //! ```
 //! Only stage 11 imports the encoding issuer:
 //! ```compile_fail,E0432
 //! use encoded_body_issuer::ENCODER;
 //! ```
-//! Internal entry layout modules are not part of stage 12's public surface:
+//! Internal entry layout and placement modules are not part of stage 12's public surface:
 //! ```compile_fail,E0603
 //! use selected_form_encoding_to_resolved_layout::entry_layout::resolve_private_entry;
 //! ```
 //! ```compile_fail,E0603
 //! use selected_form_encoding_to_resolved_layout::program_entry_layout::resolve_hosted_program;
 //! ```
+//! ```compile_fail,E0603
+//! use selected_form_encoding_to_resolved_layout::code_layout::requested_native_code_layouts;
+//! ```
+//! ```compile_fail,E0603
+//! use selected_form_encoding_to_resolved_layout::frame_application::capture_placed_body_evidence;
+//! ```
+//! ```compile_fail,E0603
+//! use selected_form_encoding_to_resolved_layout::text_placement::place_fixed_frame;
+//! ```
 
 #![forbid(unsafe_code)]
 
 use encoding_admission::layout::OptimizedResolvedSelectedFormLayoutError;
 use encoding_admission::layout::geometry::{InstructionRows, declared_size_matches};
+use machine_code::fragment_origins::ResolvedFragmentEmissionError;
 use machine_code::{
     ResolvedBranchEvidence, ResolvedConditionalBranchEvidence, ResolvedJumpEvidence,
     ResolvedMachineLayout, ResolvedSelectedBlockLayout, ResolvedSelectedFormRow,
     ResolvedSelectedFunctionLayout, SelectedFormEncoding, SelectedFunctionLayoutPolicy,
 };
-use resolved_layout::ResolvedFunctionLayout;
+use placed_body::{FunctionPlacement, PlacedFunctionText, RetainedFrameApplication};
 use std::sync::Arc;
 
+mod code_layout;
 mod entry_layout;
+#[path = "exit_contract/exit_contract.rs"]
+mod exit_contract;
+#[path = "fragment_emission/fragment_emission.rs"]
+mod fragment_emission;
+#[path = "frame_application/frame_application.rs"]
+mod frame_application;
+mod function_realization;
 mod jump_threading;
 #[cfg(test)]
 mod order_suite;
 mod ordinary;
 mod program_entry_layout;
+mod relative_branches;
 mod settled;
+#[cfg(test)]
+mod test_plans;
+#[path = "text_placement/text_placement.rs"]
+mod text_placement;
 #[cfg(test)]
 mod validation_tests;
 mod x86_branch_relaxation;
 mod x86_fallthrough;
 
 pub use entry_layout::BridgePlacementError;
+pub use frame_application::{FunctionFragmentFrameApplicationError, verify_frame_requirements};
+pub use function_realization::FunctionRelativeOptimizationRealizationError;
 pub use settled::ResolvedLayoutOptimizationError;
+pub use text_placement::{
+    RelocationFreeTextSectionPlacementError, validate_optimized_fixed_frame_text_section,
+};
 
 mod sealed {
     pub trait EncodedFormSealed {
@@ -65,12 +108,12 @@ mod sealed {
     }
 }
 
-/// An encoded function body or entry record issued by stage 11 that stage 12
-/// resolves into a [`resolved_layout`] representation.
+/// An encoded entry record issued by stage 11 that stage 12 resolves into a
+/// [`resolved_layout::entries`] representation.
 pub trait EncodedForm: sealed::EncodedFormSealed {}
 
-/// Resolve one encoded function body or encoded entry record to its final
-/// function-relative offsets and fixup fields.
+/// Resolve one encoded entry record to its final function-relative offsets and
+/// fixup fields.
 pub fn resolve<T: EncodedForm>(input: T) -> Result<T::Resolved, T::Error> {
     input.resolve_encoded()
 }
@@ -95,42 +138,118 @@ impl LayoutError {
     }
 }
 
-/// The issued function layout and the optional input to independent replay.
-pub struct LayoutResolution<Contracts> {
-    pub layout: ResolvedFunctionLayout<Contracts>,
+/// The issued placed function text and the optional baseline layout captured
+/// for independent replay.
+pub struct PlacedBodyResolution<Contracts> {
+    pub placed: FunctionPlacement<Contracts>,
     pub baseline_for_audit: Option<machine_code::ResolvedMachineProgram>,
 }
 
-impl<Contracts> sealed::EncodedFormSealed for encoded_body::EncodedFunctionBody<Contracts> {
-    type Resolved = LayoutResolution<Contracts>;
-    type Error = LayoutError;
-
-    fn resolve_encoded(self) -> Result<Self::Resolved, Self::Error> {
-        resolve_program(self)
-    }
-}
-
-impl<Contracts> EncodedForm for encoded_body::EncodedFunctionBody<Contracts> {}
-
-fn resolve_program<Contracts>(
+/// Resolve an encoded function body's function-relative layout, settle branch
+/// relaxation, apply frame fragments, and place functions into one closed text
+/// section including internal calls and external relocations.
+pub fn place_function_text<Contracts>(
     issued: encoded_body::EncodedFunctionBody<Contracts>,
-) -> Result<LayoutResolution<Contracts>, LayoutError> {
+    fragments_entered: &std::sync::atomic::AtomicU64,
+) -> Result<PlacedBodyResolution<Contracts>, FunctionTextLayoutError> {
+    use FunctionTextLayoutError::*;
     let (encoding, contracts, fixed_activations) = issued.into_parts();
-    let program = baseline(encoding).map_err(LayoutError::Baseline)?;
-    let baseline_for_audit = if contracts.audit_requested() {
+    let program = baseline(encoding).map_err(|error| Layout(LayoutError::Baseline(error)))?;
+    let audit = contracts.audit_requested();
+    let baseline_for_audit = if audit {
         encoding_admission::layout::validate_baseline_resolved_layout(&program)
-            .map_err(LayoutError::Baseline)?;
+            .map_err(|error| Layout(LayoutError::Baseline(error)))?;
         Some(program.clone())
     } else {
         None
     };
     let layout =
-        settled::settle(program, contracts, fixed_activations).map_err(LayoutError::Relaxation)?;
-    Ok(LayoutResolution {
-        layout,
+        settled::settle(program, audit).map_err(|error| Layout(LayoutError::Relaxation(error)))?;
+    let contracts = contracts.into_placement(&layout.program).ok_or(Placement(
+        RelocationFreeTextSectionPlacementError::ArtifactMismatch,
+    ))?;
+    let exits = function_realization::checked_exits(&layout).map_err(Realization)?;
+    let program = &layout.program;
+    fragments_entered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let selections = program.context.publication.selections().identity();
+    let fragment_emission::FramedFunctions {
+        application,
+        unframed,
+        branches,
+    } = fragment_emission::emit_functions(
+        program,
+        contracts.retain_original,
+        contracts.check_installed_branches,
+    )?;
+    let application = Arc::new(application);
+    let body = Arc::new(frame_application::capture_placed_body_evidence(
+        program,
+        &application,
+        &branches,
+        contracts.check_installed_branches,
+    ));
+    let section = text_placement::place_fixed_frame(&application.fragments).map_err(Placement)?;
+    let native_layouts =
+        code_layout::requested_native_code_layouts(&section, &application.functions);
+    let text = PlacedFunctionText::from_placement(
+        placed_body_issuer::PLACER,
+        contracts.publication,
+        contracts.encoded,
+        Arc::clone(&body),
+        Arc::new(section),
+        native_layouts,
+        fixed_activations,
+        selections,
+    );
+    let frame_application = unframed.map(|unframed| {
+        RetainedFrameApplication::from_placement(
+            placed_body_issuer::PLACER,
+            layout,
+            exits,
+            unframed,
+            body,
+        )
+    });
+    let placed =
+        FunctionPlacement::from_placement(placed_body_issuer::PLACER, text, frame_application);
+    Ok(PlacedBodyResolution {
+        placed,
         baseline_for_audit,
     })
 }
+
+#[derive(Debug)]
+pub enum FunctionTextLayoutError {
+    Layout(LayoutError),
+    Realization(FunctionRelativeOptimizationRealizationError),
+    Fragment(ResolvedFragmentEmissionError),
+    Frame(FunctionFragmentFrameApplicationError),
+    Placement(RelocationFreeTextSectionPlacementError),
+}
+
+impl std::fmt::Display for FunctionTextLayoutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Layout(error) => write!(f, "resolved layout failed: {error:?}"),
+            Self::Realization(error) => {
+                write!(f, "function-relative realization failed: {error:?}")
+            }
+            Self::Fragment(error) => write!(
+                f,
+                "native artifact function-fragment emission failed: {error}"
+            ),
+            Self::Frame(error) => write!(
+                f,
+                "native artifact function-fragment frame application failed: {error}"
+            ),
+            Self::Placement(error) => {
+                write!(f, "native artifact framed text placement failed: {error}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for FunctionTextLayoutError {}
 
 fn baseline(
     encoding: machine_code::EncodedMachineProgram,

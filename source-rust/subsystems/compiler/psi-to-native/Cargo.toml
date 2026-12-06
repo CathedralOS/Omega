@@ -55,7 +55,6 @@ boundary-applications = { path = "representations/operation-evidence/boundary-ap
 diagnostics = { path = "../../../foundation/diagnostics" }
 image-emission = { path = "pipeline/03_emit/15_objects-to-image/image-emission" }
 machine-code = { path = "representations/machine-code" }
-function-layout = { path = "pipeline/03_emit/13_resolved-layout-to-placed-functions" }
 native-artifact = { path = "pipeline/03_emit/15_objects-to-image/native-artifact" }
 optimization-core = { path = "representations/optimization-records" }
 register-environment = { path = "targets/register-environment" }

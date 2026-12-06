@@ -903,35 +903,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "function-layout"
-version = "0.1.0"
-dependencies = [
- "calling-conventions",
- "diagnostics",
- "encoding-admission",
- "frame-admission",
- "isa-aarch64",
- "isa-x86_64",
- "layout-plans",
- "machine-code",
- "optimization-core",
- "placed-body",
- "placed-body-issuer",
- "post-allocation-machine",
- "rayon",
- "register-environment",
- "register-homes",
- "register-model",
- "resolved-layout",
- "selected-instructions",
- "semantic-vocabulary",
- "target",
- "target-vocabulary",
- "terminal-psi",
- "worker-budget",
-]
-
-[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1553,7 +1524,6 @@ dependencies = [
  "encoding-admission",
  "entry-planning",
  "function-identity",
- "function-layout",
  "host-provider-inputs",
  "iced-x86",
  "image-emission",
@@ -2668,7 +2638,6 @@ dependencies = [
  "encoding-admission",
  "frame-admission",
  "function-identity",
- "function-layout",
  "image-emission",
  "installation-admission",
  "machine-code",
@@ -2680,6 +2649,7 @@ dependencies = [
  "register-environment",
  "register-homes",
  "register-model",
+ "selected-form-encoding-to-resolved-layout",
  "selected-instruction-analyses",
  "selected-instructions-to-register-homes",
  "selected-instructions-to-selected-instructions",
@@ -2969,15 +2939,23 @@ version = "0.1.0"
 name = "selected-form-encoding-to-resolved-layout"
 version = "0.1.0"
 dependencies = [
+ "calling-conventions",
  "diagnostics",
  "encoded-body",
  "encoding-admission",
+ "frame-admission",
  "isa-aarch64",
  "isa-x86_64",
+ "layout-plans",
  "machine-code",
  "optimization-core",
  "physical-recipes",
+ "placed-body",
+ "placed-body-issuer",
  "post-allocation-machine",
+ "rayon",
+ "register-environment",
+ "register-homes",
  "register-model",
  "resolved-layout",
  "resolved-layout-issuer",
@@ -2985,7 +2963,10 @@ dependencies = [
  "semantic-vocabulary",
  "target",
  "target-aarch64",
+ "target-vocabulary",
  "target-x86_64",
+ "terminal-psi",
+ "worker-budget",
 ]
 
 [[package]]

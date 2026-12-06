@@ -8,6 +8,8 @@ version.workspace = true
 path = "src/resolve_layout.rs"
 
 [dependencies]
+rayon = "1.11"
+worker-budget = { path = "../../../../foundation/worker-budget" }
 optimization-core = { path = "../../../representations/optimization-records" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
 target-aarch64 = { path = "../../../targets/target-aarch64" }
@@ -16,11 +18,17 @@ physical-recipes = { path = "../../../representations/selected-instructions/phys
 encoded-body = { path = "../../../representations/machine-code/encoded" }
 resolved-layout = { path = "../../../representations/machine-code/resolved" }
 resolved-layout-issuer = { path = "../../../representations/machine-code/resolved/issuer" }
+placed-body = { path = "../../../representations/machine-code/placed" }
+placed-body-issuer = { path = "../../../representations/machine-code/placed/issuer" }
+frame-admission = { path = "../../../representations/machine-code/frame-admission" }
 machine-code = { path = "../../../representations/machine-code" }
 post-allocation-machine = { path = "../../../representations/post-allocation-machine" }
+register-environment = { path = "../../../targets/register-environment" }
+register-homes = { path = "../../../representations/register-homes" }
 register-model = { path = "../../../targets/register-model" }
 selected-instructions = { path = "../../../representations/selected-instructions" }
 target = { path = "../../../targets/target" }
+target-vocabulary = { path = "../../../representations/target-operations/target-vocabulary" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 encoding-admission = { path = "../../../representations/machine-code/encoding-admission" }
 
@@ -29,3 +37,6 @@ post-allocation-machine = { path = "../../../representations/post-allocation-mac
 machine-code = { path = "../../../representations/machine-code", features = ["test-support"] }
 isa-aarch64 = { path = "../../../targets/isa-aarch64" }
 isa-x86_64 = { path = "../../../targets/isa-x86_64" }
+layout-plans = { path = "../../../../psi/layouts/geometry" }
+calling-conventions = { path = "../../../targets/calling-conventions" }
+terminal-psi = { path = "../../../../psi" }

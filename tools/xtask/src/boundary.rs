@@ -505,7 +505,6 @@ const AFTER_PREPARATION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/13_resolved-layout-to-placed-functions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/14_placed-functions-to-objects",
 ];
 
@@ -538,7 +537,6 @@ const AFTER_SELECTION: &[&str] = &[
     PROGRAM_ENTRY_CONTRACTS,
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/13_resolved-layout-to-placed-functions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/14_placed-functions-to-objects",
     native_stages::IMAGE_EMISSION,
 ];
@@ -589,7 +587,6 @@ const SELECTION_REPRESENTATIONS: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/13_resolved-layout-to-placed-functions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/14_placed-functions-to-objects",
 ];
 
@@ -1094,7 +1091,7 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/13_resolved-layout-to-placed-functions/src/place_function_text.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout/src/resolve_layout.rs",
         "place_function_text",
         2,
     ),
@@ -1937,12 +1934,12 @@ mod tests {
 
     #[test]
     fn only_the_native_driver_runs_omega_stages() {
-        let library = linear_pipeline::NATIVE_STAGES[9];
+        let library = linear_pipeline::NATIVE_STAGES[8];
         let stages = linear_pipeline::NATIVE_STAGES;
         for (owner, dependency, kind, permitted) in [
             (native_stages::DRIVER, stages[5], None, true),
+            (stages[9], stages[8], None, false),
             (stages[10], stages[8], None, false),
-            (stages[11], stages[8], None, false),
             (
                 linear_pipeline::PSI_STAGES[7],
                 SOURCE_PROVIDER_PUBLICATION,

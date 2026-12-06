@@ -5,9 +5,9 @@
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
 use artifact_lowering::VerifiedNativeArtifactInput;
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
-use function_layout::FunctionRelativeOptimizationRealizationError;
 use instruction_selection::OptimizedSelectionPipelineError;
 use optimization_core::{OptimizationWorkBudget, PostTerminalOptimizationSelections};
+use placement::FunctionRelativeOptimizationRealizationError;
 use selected_rewrites::SelectedInstructionOptimizationError;
 use target_lowering::{
     OptimizedTargetLoweringRequest, RetainedTargetOperations, TargetLoweringOutput,
@@ -435,34 +435,44 @@ pub(crate) fn layout_encoded_body(
         .timings
         .is_enabled()
         .then(|| program.current().encoding.rows().len() as u64);
-    let placement::LayoutResolution {
-        layout: output,
+    let placement::PlacedBodyResolution {
+        placed,
         baseline_for_audit,
     } = observation
         .timings
         .measure_counted(
-            StageMeta::new("Native 12", "EncodedBody", "ResolvedLayout"),
-            || placement::resolve(program),
+            StageMeta::new("Native 12", "EncodedBody", "PlacedFunctions"),
+            || {
+                placement::place_function_text(
+                    program,
+                    observation.counter(NativePipelineStage::FragmentEmission),
+                )
+            },
             |result| {
                 let input = encoded_instructions.unwrap_or(0);
                 match result {
                     Ok(resolution) => BoundaryCounts::new(
                         input,
                         "machine_instructions",
-                        resolution
-                            .layout
-                            .layout_for_audit()
-                            .program
-                            .encoding
-                            .rows()
-                            .len() as u64,
-                        "machine_instructions",
+                        resolution.placed.text_byte_count(),
+                        "emitted_bytes",
                     ),
                     Err(_) => BoundaryCounts::input(input, "machine_instructions"),
                 }
             },
         )
-        .map_err(OptimizedVerifiedPhysicalPipelineError::Layout)?;
+        .map_err(|error| match error {
+            placement::FunctionTextLayoutError::Layout(error) => {
+                OptimizedVerifiedPhysicalPipelineError::Layout(error).into()
+            }
+            placement::FunctionTextLayoutError::Realization(error) => {
+                BodyEmissionError::from(error)
+            }
+            error => BodyEmissionError::Object(vec![
+                diagnostics::Diagnostic::error(error.to_string())
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
+            ]),
+        })?;
     let retained = match (originals, baseline_for_audit) {
         (Some((earlier, encoding)), Some(baseline_layout)) => Some(Box::new(
             published_object_verification::RetainedPhysicalInputs {
@@ -484,9 +494,10 @@ pub(crate) fn layout_encoded_body(
             ]));
         }
     };
-    if retained
-        .as_ref()
-        .is_some_and(|originals| !originals.belongs_to(output.layout_for_audit()))
+    if let Some(originals) = retained.as_ref()
+        && placed
+            .relaxed_layout_for_audit()
+            .is_none_or(|layout| !originals.belongs_to(layout))
     {
         return Err(BodyEmissionError::Object(vec![
             diagnostics::Diagnostic::error(
@@ -495,42 +506,6 @@ pub(crate) fn layout_encoded_body(
             .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
         ]));
     }
-    let resolved_instructions = observation
-        .timings
-        .is_enabled()
-        .then(|| output.layout_for_audit().program.encoding.rows().len() as u64);
-    let placed = observation
-        .timings
-        .measure_counted(
-            StageMeta::new("Native 13", "ResolvedLayout", "PlacedFunctions"),
-            || {
-                function_layout::place_function_text(
-                    output,
-                    observation.counter(NativePipelineStage::FragmentEmission),
-                )
-            },
-            |result| {
-                let input = resolved_instructions.unwrap_or(0);
-                match result {
-                    Ok(placed) => BoundaryCounts::new(
-                        input,
-                        "machine_instructions",
-                        placed.text_byte_count(),
-                        "emitted_bytes",
-                    ),
-                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
-                }
-            },
-        )
-        .map_err(|error| match error {
-            function_layout::FunctionTextLayoutError::Realization(error) => {
-                BodyEmissionError::from(error)
-            }
-            error => BodyEmissionError::Object(vec![
-                diagnostics::Diagnostic::error(error.to_string())
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
-            ]),
-        })?;
     Ok(LaidOutBody {
         originals: retained,
         placed,

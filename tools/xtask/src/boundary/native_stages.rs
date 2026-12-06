@@ -81,8 +81,8 @@ pub(super) fn scoped_readers() -> Vec<Allowance> {
         stages[4],
         stages[5],
         stages[6],
+        stages[8],
         stages[9],
-        stages[10],
         IMAGE_EMISSION,
     ] {
         readers.push((OBJECT_REPLAY, dependency));
@@ -195,7 +195,7 @@ pub(super) fn rules() -> Vec<Rule> {
         owners: vec![""],
         forbidden: vec![],
         forbidden_packages: vec![RESOLVED_LAYOUT_ISSUER],
-        reason: "only layout resolution may issue resolved layouts and entries",
+        reason: "only layout resolution may issue resolved entry records",
         except_package: Some(RESOLVED_LAYOUT),
         except_owners: vec![],
         allowed: vec![Allowance {
@@ -207,11 +207,11 @@ pub(super) fn rules() -> Vec<Rule> {
         owners: vec![""],
         forbidden: vec![],
         forbidden_packages: vec![PLACED_BODY_ISSUER],
-        reason: "only function placement may issue placed bodies and frame applications",
+        reason: "only layout resolution and function placement may issue placed bodies and frame applications",
         except_package: Some(PLACED_BODY),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[9],
+            owner: stages[8],
             dependency: PLACED_BODY_ISSUER,
         }],
     });
@@ -223,7 +223,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: Some(PUBLISHED_OBJECT),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[10],
+            owner: stages[9],
             dependency: PUBLISHED_OBJECT_ISSUER,
         }],
     });
@@ -507,15 +507,12 @@ mod tests {
     }
 
     #[test]
-    fn placement_and_object_construction_read_resolved_layout_without_stage_12_or_issuer() {
+    fn object_construction_reads_resolved_layout_without_stage_12_or_issuer() {
         for (owner, dependency, permitted) in [
             (NATIVE_STAGES[9], RESOLVED_LAYOUT, true),
-            (NATIVE_STAGES[10], RESOLVED_LAYOUT, true),
-            (NATIVE_STAGES[10], ENCODED_BODY, true),
+            (NATIVE_STAGES[9], ENCODED_BODY, true),
             (NATIVE_STAGES[9], NATIVE_STAGES[8], false),
-            (NATIVE_STAGES[10], NATIVE_STAGES[8], false),
             (NATIVE_STAGES[9], RESOLVED_LAYOUT_ISSUER, false),
-            (NATIVE_STAGES[10], RESOLVED_LAYOUT_ISSUER, false),
             (DRIVER, RESOLVED_LAYOUT_ISSUER, false),
             (NATIVE_STAGES[8], RESOLVED_LAYOUT_ISSUER, true),
             (RESOLVED_LAYOUT, RESOLVED_LAYOUT_ISSUER, true),
@@ -534,15 +531,15 @@ mod tests {
     }
 
     #[test]
-    fn object_construction_reads_placed_body_without_stage_13_or_issuer() {
+    fn object_construction_reads_placed_body_without_stage_12_or_issuer() {
         for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[10], PLACED_BODY, true),
-            (NATIVE_STAGES[10], NATIVE_STAGES[9], false),
-            (NATIVE_STAGES[10], PLACED_BODY_ISSUER, false),
+            (NATIVE_STAGES[9], PLACED_BODY, true),
+            (NATIVE_STAGES[9], NATIVE_STAGES[8], false),
+            (NATIVE_STAGES[9], PLACED_BODY_ISSUER, false),
             (DRIVER, PLACED_BODY_ISSUER, false),
-            (OBJECT_REPLAY, NATIVE_STAGES[9], true),
+            (OBJECT_REPLAY, NATIVE_STAGES[8], true),
             (OBJECT_REPLAY, PLACED_BODY_ISSUER, false),
-            (NATIVE_STAGES[9], PLACED_BODY_ISSUER, true),
+            (NATIVE_STAGES[8], PLACED_BODY_ISSUER, true),
             (PLACED_BODY, PLACED_BODY_ISSUER, true),
         ] {
             let metadata = Metadata {
@@ -572,7 +569,7 @@ mod tests {
             for (dependency, permitted) in [
                 (native_object, true),
                 (PUBLISHED_OBJECT, true),
-                (NATIVE_STAGES[10], false),
+                (NATIVE_STAGES[9], false),
                 (PUBLISHED_OBJECT_ISSUER, false),
             ] {
                 let metadata = Metadata {
@@ -589,9 +586,9 @@ mod tests {
         }
         for (owner, dependency, permitted) in [
             (DRIVER, PUBLISHED_OBJECT_ISSUER, false),
-            (OBJECT_REPLAY, NATIVE_STAGES[10], true),
+            (OBJECT_REPLAY, NATIVE_STAGES[9], true),
             (OBJECT_REPLAY, PUBLISHED_OBJECT_ISSUER, false),
-            (NATIVE_STAGES[10], PUBLISHED_OBJECT_ISSUER, true),
+            (NATIVE_STAGES[9], PUBLISHED_OBJECT_ISSUER, true),
             (PUBLISHED_OBJECT, PUBLISHED_OBJECT_ISSUER, true),
         ] {
             let metadata = Metadata {

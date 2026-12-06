@@ -21,7 +21,7 @@ frame-admission = { path = "../../representations/machine-code/frame-admission" 
 register-allocation = { package = "selected-instructions-to-register-homes", path = "../../pipeline/02_allocate/07_selected-instructions-to-register-homes" }
 encoding-admission = { path = "../../representations/machine-code/encoding-admission" }
 frame-planning = { package = "post-allocation-machine-to-framed-machine", path = "../../pipeline/02_allocate/09_post-allocation-machine-to-framed-machine" }
-function-layout = { path = "../../pipeline/03_emit/13_resolved-layout-to-placed-functions" }
+placement = { package = "selected-form-encoding-to-resolved-layout", path = "../../pipeline/03_emit/12_selected-form-encoding-to-resolved-layout" }
 object-file = { path = "../../pipeline/03_emit/14_placed-functions-to-objects" }
 target-lowering = { package = "abstract-operations-to-target-operations", path = "../../pipeline/01_select/04_abstract-operations-to-target-operations" }
 installation-admission = { path = "../installation-admission" }
