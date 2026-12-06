@@ -47,7 +47,7 @@ Owns ONLY `PsiBuffer`, `PsiModule`, `PsiExecState`, `PsiExecResult`,
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as chk;
 
 // --- Wire constants & error codes ---
 
