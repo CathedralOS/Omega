@@ -783,6 +783,72 @@ fn a_static_value_types_the_captured_selector_only_in_its_own_scope() {
 }
 
 #[test]
+fn conformance_method_resolves_enclosing_const_parameter_for_domain_casts() {
+    let (_, typed) = source(
+        "domain u64::Tagged;
+         machine * Tagged::mul_plain(left: u64 in Tagged, right: u64) -> u64 in Tagged {
+             ((left as -Tagged) *% right) as +Tagged
+         }
+         trait Scale<const Factor: u64> {
+             machine apply(x: u64) -> u64;
+         }
+         MulScale<const Factor: u64> satisfies Scale<Factor> {
+             machine apply(x: u64) -> u64 {
+                 ((x as u64 + Tagged) * Factor) as -Tagged
+             }
+         }
+         machine other() -> u64 { 0u64 }",
+    );
+    let conformance = typed
+        .conformances()
+        .iter()
+        .find(|conformance| {
+            conformance
+                .alias
+                .as_ref()
+                .is_some_and(|alias| alias.as_str() == "MulScale")
+        })
+        .expect("MulScale conformance");
+    let parameters = typed.conformance_type_parameters(conformance);
+    assert_eq!(parameters.len(), 1);
+    let factor = &parameters[0];
+    let crate::source_state::data::TypeParameterKind::Const { type_reference } = factor.kind else {
+        panic!("Factor must keep its declared integer carrier");
+    };
+    let apply_symbol = conformance.rows[0].realization_machine;
+    let apply = typed.machine_by_symbol(apply_symbol).unwrap();
+    let state = &typed.machine_states(apply)[0];
+    let (use_of_factor, _) = typed
+        .expression_table
+        .iter_backing_expressions()
+        .find(|(_, node)| {
+            matches!(node, ExpressionNode::Name(path)
+                if path.resolved_symbol() == Some(factor.symbol))
+        })
+        .expect("apply body uses enclosing conformance parameter Factor");
+    for owner in [apply.symbol, state.symbol] {
+        assert_eq!(
+            declared_callable_value_type(&typed, owner, use_of_factor).unwrap(),
+            type_reference
+        );
+    }
+    assert!(declared_callable_value_type(&typed, machine(&typed, "other"), use_of_factor).is_err());
+    let mut casts = 0;
+    for (_, node) in typed.expression_table.iter_backing_expressions() {
+        if let ExpressionNode::Cast(cast) = node
+            && cast.form.entry().is_some()
+        {
+            casts += 1;
+            assert!(
+                cast.result_type.is_valid(),
+                "all domain cast entries in apply must be accounted for"
+            );
+        }
+    }
+    assert!(casts >= 2);
+}
+
+#[test]
 fn a_selected_index_constant_keeps_its_carrier_before_evaluation() {
     let domain = "domain<const N: u8> u32::At<N>;";
     for (holder, applied) in [
