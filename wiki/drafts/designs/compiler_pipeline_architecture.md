@@ -4,7 +4,7 @@ This plan defines the shared pipeline structure for both the Rust compiler in
 [source-rust/](../../../source-rust/README.md) and the Omega-written product
 compiler in [source/](../../../source/README.md). Both compilers keep one
 architecture with numbered `NN_x-to-y` and `NN_x-to-x` stages, allocate only
-two full-program frontend representations (`Ast` and `TerminalPsi`), pass prior
+two frontend representations (`Ast` and `TerminalPsi`), pass prior
 tables forward by zero-copy ownership move with additive side-tables, and
 backport measured improvements from `source/` into `source-rust/` when they pay
 back during active maintenance (with large Rust-side structural rewrites gated
@@ -54,10 +54,13 @@ Both phase order and inner stage order form a strict one-way DAG enforced by
 
 ## 2. Frontend Pipeline (`source-to-psi`)
 
-Only **two** full-program representations are allocated in the frontend:
+Only **two** frontend representations are allocated:
 
-1. **`Ast`** — allocated once during parsing, frozen immediately after, and
-   indexed by dense integer handles (`FileId`, `DeclId`, `ExprId`, `StmtId`,
+1. **`Ast`** — headers, signatures, and body byte spans live whole-program in
+   `ProgramArena`; each machine body's `BodyAst` streams through a reused
+   per-machine `ScratchArena` (retained across machines only when cross-body
+   comptime evaluation or generic specialization demands it; see §5.7), indexed
+   by dense integer handles (`FileId`, `DeclId`, `ExprId`, `StmtId`,
    `TypeSyntaxId`).
 2. **`TerminalPsi`** — flat, canonical lowered IR consumed by the lowered-form
    checker, interpreter, and native backend.
@@ -240,7 +243,7 @@ correctness stages without introducing new IR types or DTO marshalling.
 Self-hosting `source/` is ~10 MB across ~400 `.omg` files (~25 KB/file average).
 At that scale, a single file's working set fits in L1/L2 cache and the whole
 self-hosting frontend fits inside L3 cache (~20–30 MB) **if** the data layout
-stays compact. Lock these six invariants in from the start rather than
+stays compact. Lock these seven invariants in from the start rather than
 retrofitting them after porting:
 
 1. **Cold byte-offset spans only:** Store spans as `(start_byte: u32, len: u32)`
