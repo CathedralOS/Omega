@@ -57,8 +57,14 @@ impl<'t> Program<'t> {
         let count_type = self.value_type(id, count.type_reference)?;
         // Only a plain fixed integer shifted by a policy-qualified count uses
         // this Exact operation. All other overloads use their declared bodies.
+        let qualification = count_type.qualification();
+        let mut domains = qualification.domains.members();
+        let (Some(domain), None) = (domains.next(), domains.next()) else {
+            return Ok(None);
+        };
         if value_type.qualification() != Qualification::NONE
-            || count_type.policy().is_none()
+            || qualification.policy.is_some()
+            || !self.is_core_policy_marker(domain)
             || ![value_type, count_type].into_iter().all(|ty| {
                 matches!(ty.scalar(), Some(ScalarType::Integer(integer)) if integer.width().is_some())
             })
