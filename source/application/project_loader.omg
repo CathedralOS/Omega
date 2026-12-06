@@ -2107,6 +2107,9 @@ machine lookup_build_use(buf: @[u8; 262144], uses: @BuildUseMap, alias_s: u64, a
 
 public machine is_scannable_omega_rel(buf: @[u8; 262144], rel_s: u64, rel_l: u64) -> bool terminates? {
     rel_l >= 5 && rel_s <= POOL_CAP && rel_l <= POOL_CAP - rel_s
+        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/numeric_policy/numeric_policy.omg")
+        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/nat.omg")
+        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/foundation.omg")
 }
 
 public machine is_emittable_bundled_rel(buf: @[u8; 262144], rel_s: u64, rel_l: u64) -> bool terminates? {

@@ -425,10 +425,10 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
     }
     machine do_p4(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
     requires i <= 124 terminates? {
-        cs.place_live[i] = 0; cs.place_val[i] = 0; cs.place_lo[i] = 0; cs.place_hi[i] = 0; cs.place_lo_neg[i] = 0; cs.place_hi_neg[i] = 0; cs.place_case[i] = |cst|::CaseValue { .. }; cs.place_state[i] = 0; cs.place_init_mask[i] = 0; cs.place_linear_mask[i] = 0; cs.place_rest_mask[i] = 0; cs.place_loan_id[i] = 0; cs.slice_len_val[i] = 0; cs.place_le_val[i] = 0; cs.place_ge_val[i] = 0; cs.place_subterm_of[i] = 0;
-        cs.place_live[i + 1] = 0; cs.place_val[i + 1] = 0; cs.place_lo[i + 1] = 0; cs.place_hi[i + 1] = 0; cs.place_lo_neg[i + 1] = 0; cs.place_hi_neg[i + 1] = 0; cs.place_case[i + 1] = |cst|::CaseValue { .. }; cs.place_state[i + 1] = 0; cs.place_init_mask[i + 1] = 0; cs.place_linear_mask[i + 1] = 0; cs.place_rest_mask[i + 1] = 0; cs.place_loan_id[i + 1] = 0; cs.slice_len_val[i + 1] = 0; cs.place_le_val[i + 1] = 0; cs.place_ge_val[i + 1] = 0; cs.place_subterm_of[i + 1] = 0;
-        cs.place_live[i + 2] = 0; cs.place_val[i + 2] = 0; cs.place_lo[i + 2] = 0; cs.place_hi[i + 2] = 0; cs.place_lo_neg[i + 2] = 0; cs.place_hi_neg[i + 2] = 0; cs.place_case[i + 2] = |cst|::CaseValue { .. }; cs.place_state[i + 2] = 0; cs.place_init_mask[i + 2] = 0; cs.place_linear_mask[i + 2] = 0; cs.place_rest_mask[i + 2] = 0; cs.place_loan_id[i + 2] = 0; cs.slice_len_val[i + 2] = 0; cs.place_le_val[i + 2] = 0; cs.place_ge_val[i + 2] = 0; cs.place_subterm_of[i + 2] = 0;
-        cs.place_live[i + 3] = 0; cs.place_val[i + 3] = 0; cs.place_lo[i + 3] = 0; cs.place_hi[i + 3] = 0; cs.place_lo_neg[i + 3] = 0; cs.place_hi_neg[i + 3] = 0; cs.place_case[i + 3] = |cst|::CaseValue { .. }; cs.place_state[i + 3] = 0; cs.place_init_mask[i + 3] = 0; cs.place_linear_mask[i + 3] = 0; cs.place_rest_mask[i + 3] = 0; cs.place_loan_id[i + 3] = 0; cs.slice_len_val[i + 3] = 0; cs.place_le_val[i + 3] = 0; cs.place_ge_val[i + 3] = 0; cs.place_subterm_of[i + 3] = 0;
+        cs.place_live[i] = 0; cs.place_val[i] = 0; cs.place_lo[i] = 0; cs.place_hi[i] = 0; cs.place_lo_neg[i] = 0; cs.place_hi_neg[i] = 0; cs.place_case[i] = |cst|::CaseValue { .. }; cs.place_state[i] = 0; cs.place_init_mask[i] = 0; cs.place_linear_mask[i] = 0; cs.place_rest_mask[i] = 0; cs.place_loan_id[i] = 0; cs.slice_len_val[i] = 0; cs.place_le_val[i] = 0; cs.place_ge_val[i] = 0; cs.place_subterm_of[i] = 0; cs.work_scratch.dfr_seen_mask[i] = 0;
+        cs.place_live[i + 1] = 0; cs.place_val[i + 1] = 0; cs.place_lo[i + 1] = 0; cs.place_hi[i + 1] = 0; cs.place_lo_neg[i + 1] = 0; cs.place_hi_neg[i + 1] = 0; cs.place_case[i + 1] = |cst|::CaseValue { .. }; cs.place_state[i + 1] = 0; cs.place_init_mask[i + 1] = 0; cs.place_linear_mask[i + 1] = 0; cs.place_rest_mask[i + 1] = 0; cs.place_loan_id[i + 1] = 0; cs.slice_len_val[i + 1] = 0; cs.place_le_val[i + 1] = 0; cs.place_ge_val[i + 1] = 0; cs.place_subterm_of[i + 1] = 0; cs.work_scratch.dfr_seen_mask[i + 1] = 0;
+        cs.place_live[i + 2] = 0; cs.place_val[i + 2] = 0; cs.place_lo[i + 2] = 0; cs.place_hi[i + 2] = 0; cs.place_lo_neg[i + 2] = 0; cs.place_hi_neg[i + 2] = 0; cs.place_case[i + 2] = |cst|::CaseValue { .. }; cs.place_state[i + 2] = 0; cs.place_init_mask[i + 2] = 0; cs.place_linear_mask[i + 2] = 0; cs.place_rest_mask[i + 2] = 0; cs.place_loan_id[i + 2] = 0; cs.slice_len_val[i + 2] = 0; cs.place_le_val[i + 2] = 0; cs.place_ge_val[i + 2] = 0; cs.place_subterm_of[i + 2] = 0; cs.work_scratch.dfr_seen_mask[i + 2] = 0;
+        cs.place_live[i + 3] = 0; cs.place_val[i + 3] = 0; cs.place_lo[i + 3] = 0; cs.place_hi[i + 3] = 0; cs.place_lo_neg[i + 3] = 0; cs.place_hi_neg[i + 3] = 0; cs.place_case[i + 3] = |cst|::CaseValue { .. }; cs.place_state[i + 3] = 0; cs.place_init_mask[i + 3] = 0; cs.place_linear_mask[i + 3] = 0; cs.place_rest_mask[i + 3] = 0; cs.place_loan_id[i + 3] = 0; cs.slice_len_val[i + 3] = 0; cs.place_le_val[i + 3] = 0; cs.place_ge_val[i + 3] = 0; cs.place_subterm_of[i + 3] = 0; cs.work_scratch.dfr_seen_mask[i + 3] = 0;
         transition { _ -> clear_places(cs, i + 4, lim) }
     }
     machine do_p(cs: @mutable |cst|::CheckState, i: u64, lim: u64)
@@ -450,6 +450,7 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
         cs.place_ge_val[i] = 0;
         cs.place_subterm_of[i] = 0;
         cs.place_ver[i] = 0;
+        cs.work_scratch.dfr_seen_mask[i] = 0;
         transition { _ -> clear_places(cs, i + 1, lim) }
     }
 
@@ -1104,8 +1105,29 @@ machine data_rec_leaf_count(prog: @|arena|::ProgramArena, ty: u16, _depth: u64) 
     }
 }
 
+machine cached_data_leaf_count(prog: @|arena|::ProgramArena, ty: u16, cs: @mutable |cst|::CheckState) -> u64 terminates? {
+    let bty: u16 = match ty > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, ty), _ -> ty };
+    let did: u64 = |fir|::data_decl_id(bty);
+    transition |fir|::is_data_type(bty) && did > 0 && did < |arena|::MAX_DECLS {
+        true -> lookup(prog, bty, did, cs),
+        _ -> 1
+    }
+    machine lookup(prog: @|arena|::ProgramArena, bty: u16, did: u64, cs: @mutable |cst|::CheckState) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        let c: u16 = cs.work_scratch.leaf_cnt_cache[did];
+        transition c != 0 {
+            true -> (c as u64),
+            _ -> {
+                let v: u64 = data_rec_leaf_count(prog, bty, 0);
+                cs.work_scratch.leaf_cnt_cache[did] = match v < 65535 { true -> (v as u16), _ -> 65535 };
+                v
+            }
+        }
+    }
+}
+
 machine field_span_mask(prog: @|arena|::ProgramArena, f_ty: u16, f_idx: u64) -> u64 terminates? {
-    let cnt: u64 = data_rec_leaf_count(prog, f_ty, 0);
+    let cnt: u64 = match f_ty > 18 { true -> data_rec_leaf_count(prog, f_ty, 0), _ -> 1 };
     transition {
         f_idx >= 63 -> (1u64 << 63),
         cnt <= 1 -> (1u64 << f_idx),
@@ -1174,7 +1196,10 @@ machine loan_masks_overlap(m1: u64, hf1: u16, m2: u64, hf2: u16) -> bool termina
 
 // 2-state loop checking if any active loan on `root` overlaps `(mask, hf)` and conflicts with `need_excl`.
 machine has_loan_conflict_hf(cs: @|cst|::CheckState, root: u64, mask: u64, hf: u16, need_excl: bool) -> bool terminates? {
-    walk(cs, root, mask, hf, need_excl, 1)
+    transition cs.has_nonparam_loan != 0 {
+        true -> walk(cs, root, mask, hf, need_excl, 1),
+        _ -> false
+    }
     machine walk(cs: @|cst|::CheckState, root: u64, mask: u64, hf: u16, need_excl: bool, lid: u64) -> bool terminates? {
         transition lid <= cs.loan_count && lid < 32 {
             true -> step(cs, root, mask, hf, need_excl, lid),
@@ -1871,10 +1896,15 @@ machine check_issuance_policy(prog: @|arena|::ProgramArena, caller_did: u64, add
 }
 
 machine check_rw_access_policy(prog: @|arena|::ProgramArena, caller_did: u64, subj_ty: u16, want_read: bool, want_write: bool) -> bool terminates? {
-    let dmask: u64 = |fir|::type_domain_mask(prog, subj_ty);
-    transition prog.access_policies.dirty == 0 || (dmask & (~7u64)) == 0 {
+    transition prog.access_policies.dirty == 0 {
         true -> true,
-        _ -> walk(prog, caller_did, dmask, want_read, want_write, 4)
+        _ -> check_mask(prog, caller_did, |fir|::type_domain_mask(prog, subj_ty), want_read, want_write)
+    }
+    machine check_mask(prog: @|arena|::ProgramArena, caller_did: u64, dmask: u64, want_read: bool, want_write: bool) -> bool terminates? {
+        transition (dmask & (~7u64)) == 0 {
+            true -> true,
+            _ -> walk(prog, caller_did, dmask, want_read, want_write, 4)
+        }
     }
     machine walk(prog: @|arena|::ProgramArena, caller_did: u64, mask: u64, rd: bool, wr: bool, bit: u64) -> bool terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
@@ -1912,8 +1942,8 @@ machine check_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
         let erased: bool = idx < |fir|::MAX_INSTS && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         transition {
             ir.has_device_op != 0 && has_dma_conflict(cs, pid, false) -> reject(cs, |cst|::CHK_DMA_CONFINEMENT, idx, ins.src_tok),
-            !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, true, false) -> reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
-            !erased && cs.loan_count > 0 && has_loan_conflict(cs, pid, all_m, false) -> reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            prog.access_policies.dirty != 0 && !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, true, false) -> reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
+            !erased && cs.has_nonparam_loan != 0 && has_loan_conflict(cs, pid, all_m, false) -> reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             !is_init -> reject(cs, miss_err, idx, ins.src_tok),
             slot > 0 && slot < |fir|::MAX_PLACES -> copy_live(prog, ir, ins, idx, dst, pid, slot, cs),
             _ -> reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
@@ -2157,8 +2187,8 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         transition {
             ir.has_device_op != 0 && has_dma_conflict(cs, pid, true) -> reject(cs, |cst|::CHK_DMA_CONFINEMENT, idx, ins.src_tok),
             cs.witness_loan_count > 0 && is_witness_loaned(cs, pid) -> reject(cs, |cst|::CHK_WITNESS_LOAN_MUTATED, idx, ins.src_tok),
-            cs.place_state[pid] != |cst|::PSTATE_UNINIT && !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, false, true) -> reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
-            cs.loan_count > 0 && has_loan_conflict(cs, pid, all_m, true) -> reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            prog.access_policies.dirty != 0 && cs.place_state[pid] != |cst|::PSTATE_UNINIT && !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, false, true) -> reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
+            cs.has_nonparam_loan != 0 && has_loan_conflict(cs, pid, all_m, true) -> reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             (cs.place_linear_mask[pid] & all_m) != 0 -> reject(cs, |cst|::CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
             cs.val_known[vid] == 1 && allowed -> apply_store_m16(prog, ir, pid, slot, vid, idx, all_m, cs),
             _ -> reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok)
@@ -2217,10 +2247,10 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         cs.slice_len_val[pid] = match sub_hdr > 0 && sub_hdr < 128 { true -> cs.slice_len_val[sub_hdr], _ -> 0 };
         let ple_rhs: u64 = find_store_le_rhs(ir, cs, pid, vid);
         cs.place_le_val[slot] = (ple_rhs & 65535) as u16;
-        let pge_lhs: u64 = find_store_ge_lhs(ir, cs, pid, vid);
+        let pge_lhs: u64 = match cs.rel_le_count > 0 || cs.rel_count > 0 { true -> find_store_ge_lhs(ir, cs, pid, vid), _ -> 0 };
         cs.place_ge_val[slot] = (pge_lhs & 65535) as u16;
-        invalidate_elem_cache_place(pid, cs);
-        cs.place_init_mask[pid] = match |fir|::is_data_type(bty) && data_rec_leaf_count(prog, bty, 0) > p.field_count {
+        match cs.elem_cnt > 0 { true -> invalidate_elem_cache_place(pid, cs), _ -> {} };
+        cs.place_init_mask[pid] = match |fir|::is_data_type(bty) && cached_data_leaf_count(prog, bty, cs) > p.field_count {
             true -> U64_MAX,
             _ -> all_m
         };
@@ -2264,7 +2294,7 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
     }
     machine store_record(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, slot: u64, vid: u64, idx: u64, count: u64, ty: u16, extent: bool, cs: @mutable |cst|::CheckState) -> bool
     requires slot < |fir|::MAX_PLACES, vid < |fir|::MAX_VALS terminates? {
-        let source: u64 = match ty == |fir|::strip_domains(prog, ir.vals[vid].type_id) && !has_sum_cases(prog, ty) && data_rec_leaf_count(prog, ty, 0) == count {
+        let source: u64 = match ty == |fir|::strip_domains(prog, ir.vals[vid].type_id) && !has_sum_cases(prog, ty) && cached_data_leaf_count(prog, ty, cs) == count {
             true -> record_source_slot(ir, vid, idx, count),
             false -> 0
         };
@@ -2396,7 +2426,7 @@ machine check_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
         let fc: u64 = ir.places[pid].field_count;
         let pty_raw: u16 = ir.places[pid].type_id;
         let pbty: u16 = match pty_raw > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, pty_raw), _ -> pty_raw };
-        let real_fc: u64 = match |fir|::is_data_type(pbty) { true -> data_rec_leaf_count(prog, pbty, 0), _ -> fc };
+        let real_fc: u64 = match |fir|::is_data_type(pbty) { true -> cached_data_leaf_count(prog, pbty, cs), _ -> fc };
         let collapsed_1: bool = real_fc > fc;
         let eff_fc: u64 = match collapsed_1 { true -> real_fc, _ -> fc };
         let mask: u64 = match collapsed_1 { true -> all_fields_mask(ir, pid), _ -> field_span_mask(prog, ins.type_id, f_idx) };
@@ -2405,10 +2435,10 @@ machine check_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
         let erased: bool = idx < |fir|::MAX_INSTS && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         transition {
             ir.has_device_op != 0 && has_dma_conflict(cs, pid, false) -> reject(cs, |cst|::CHK_DMA_CONFINEMENT, idx, ins.src_tok),
-            !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, true, false) -> reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
+            prog.access_policies.dirty != 0 && !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, true, false) -> reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             f_idx >= eff_fc || base == 0 || base >= 128 || f_idx >= 256 || mask == 0 -> reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             (cs.place_init_mask[pid] & mask) != mask -> reject(cs, miss_err, idx, ins.src_tok),
-            !erased && cs.loan_count > 0 && has_loan_conflict(cs, pid, mask, false) -> reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            !erased && cs.has_nonparam_loan != 0 && has_loan_conflict(cs, pid, mask, false) -> reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             collapsed_1 || fc > 16 || (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) != 0 -> check_large_slot(prog, ir, ins, idx, dst, pid, f_idx, base, cs),
             true -> check_slot(prog, ins, idx, dst, base + f_idx, cs)
         }
@@ -2423,7 +2453,13 @@ machine check_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
     }
     machine reuse_large(ir: @|fir|::FlatIR, idx: u64, dst: u64, pid: u64, f_idx: u64, byte_off: u64, raw_ty: u16, ty: u16, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS terminates? {
-        set_bounds_from_prior_field_reads(ir, idx, |fir|::OP_FIELD_READ, dst, pid, f_idx, byte_off, raw_ty, ty, cs)
+        let bit: u64 = 1u64 << (f_idx & 63);
+        let seen: bool = pid < 128 && (cs.work_scratch.dfr_seen_mask[pid] & bit) != 0;
+        match pid < 128 { true -> { cs.work_scratch.dfr_seen_mask[pid] = cs.work_scratch.dfr_seen_mask[pid] | bit; }, _ -> {} };
+        transition seen {
+            true -> set_bounds_from_prior_field_reads(ir, idx, |fir|::OP_FIELD_READ, dst, pid, f_idx, byte_off, raw_ty, ty, cs),
+            _ -> set_val_bounds(dst, carrier_min(ty), carrier_max_sm(ty), cs)
+        }
     }
     machine check_slot(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, dst: u64, slot: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS terminates? {
@@ -4778,19 +4814,23 @@ machine record_cmp_cg(ir: @|fir|::FlatIR, g_slot: u8, wz: u8, vid: u64, cs: @mut
     }
     machine dispatch_root(ir: @|fir|::FlatIR, g_slot: u8, wz: u8, v: u64, di: u64, ins: |fir|::Inst, cs: @mutable |cst|::CheckState)
     requires g_slot < 128, v < |fir|::MAX_VALS, di < |fir|::MAX_INSTS terminates? {
-        let is_eq1_l: bool = ins.op == |fir|::OP_CMP_EQ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS
+        let op: u8 = ins.op;
+        let is_cmp: bool = op >= |fir|::OP_CMP_LT && op <= |fir|::OP_CMP_NEQ;
+        let is_eq1_l: bool = op == |fir|::OP_CMP_EQ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS
             && is_const_one_cg(ir, ins.arg1);
-        let is_eq1_r: bool = ins.op == |fir|::OP_CMP_EQ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS
+        let is_eq1_r: bool = op == |fir|::OP_CMP_EQ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS
             && is_const_one_cg(ir, ins.arg0);
         let cur_lim0: u64 = cs.cg_cnt as u64;
         transition {
             is_eq1_l && ins.arg0 < |fir|::MAX_VALS -> unwrap_eq1(ir, g_slot, wz, ins.arg0, cs),
             is_eq1_r && ins.arg1 < |fir|::MAX_VALS -> unwrap_eq1(ir, g_slot, wz, ins.arg1, cs),
-            ins.op == |fir|::OP_READ && di >= 3 && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> {
+            op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> {
                 copy_cg_from_slot(g_slot, wz, place_slot(ir, ins.arg0), cur_lim0, 0, cs);
-                peel_wl_cg(ir, g_slot, wz, v, cs)
+                match di >= 3 { true -> peel_wl_cg(ir, g_slot, wz, v, cs), _ -> {} }
             },
-            _ -> peel_wl_cg(ir, g_slot, wz, v, cs)
+            op == |fir|::OP_LOG_AND -> peel_wl_cg(ir, g_slot, wz, v, cs),
+            is_cmp -> { rec_cmp(ir, g_slot, wz, ins, cs); },
+            _ -> {}
         }
         machine is_const_one_cg(ir: @|fir|::FlatIR, cv: u64) -> bool
         requires cv < 1024 terminates? {
@@ -7693,7 +7733,7 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
     machine record_and_check(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, callee_id: u64, eff_cid: u64, first_a: u64, argc: u64, r_start: u64, r_end: u64, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool
     requires callee_id < |arena|::MAX_DECLS, eff_cid < 512 terminates? {
         let p_decl: u64 = prog.decls[callee_id].parent_decl;
-        let top_c: u64 = top_owner_decl(prog, callee_id);
+        let top_c: u64 = match p_decl > 0 { true -> top_owner_decl(prog, callee_id), _ -> 0 };
         match p_decl > 0 && (p_decl == ir.decl_id || top_c == (cs.nested_owner_did as u64)) {
             true -> record_nested_call_args(ir, callee_id, first_a, argc, idx, cs),
             _ -> {}
@@ -7794,7 +7834,7 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
 
     machine finish_call(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
         let ret_lid: u8 = compute_ret_loan(prog, ir, first_a, argc, ins, cs);
-        release_call_loans(ir, first_a, argc, ret_lid, cs);
+        match argc > 0 && cs.loan_count > 0 { true -> release_call_loans(ir, first_a, argc, ret_lid, cs), _ -> {} };
         record_ret(prog, ir, ins, ret_lid, idx, cs)
     }
 
@@ -9086,7 +9126,13 @@ machine check_deref_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::Fl
     }
     machine reuse_prior(ir: @|fir|::FlatIR, idx: u64, dst: u64, pid: u64, f_idx: u64, byte_off: u64, raw_ty: u16, ty: u16, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS terminates? {
-        set_bounds_from_prior_field_reads(ir, idx, |fir|::OP_DEREF_FIELD_READ, dst, pid, f_idx, byte_off, raw_ty, ty, cs)
+        let bit: u64 = 1u64 << (f_idx & 63);
+        let seen: bool = pid < 128 && (cs.work_scratch.dfr_seen_mask[pid] & bit) != 0;
+        match pid < 128 { true -> { cs.work_scratch.dfr_seen_mask[pid] = cs.work_scratch.dfr_seen_mask[pid] | bit; }, _ -> {} };
+        transition seen {
+            true -> set_bounds_from_prior_field_reads(ir, idx, |fir|::OP_DEREF_FIELD_READ, dst, pid, f_idx, byte_off, raw_ty, ty, cs),
+            _ -> set_val_bounds(dst, carrier_min(ty), carrier_max_sm(ty), cs)
+        }
     }
     machine read_sl(dst: u64, sl: u64, ty: u16, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, sl < |fir|::MAX_PLACES terminates? {
@@ -13894,7 +13940,9 @@ requires idx < |fir|::MAX_INSTS terminates? {
                 true -> { cs.cur_val_max = ins.dst; },
                 _ -> {}
             };
-            match cs.any_erased != 0 || cs.has_subterm != 0 || ins.type_id > 18 || op == 2 || op == 14 {
+            let need_prop: bool = cs.any_erased != 0 || cs.has_subterm != 0 || ins.type_id > 18 || op == 14
+                || (op == 2 && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES && (ir.place_flags[ins.arg0] & |fir|::PLACE_ERASED) != 0);
+            match need_prop {
                 true -> propagate_val_erased(prog, ir, ins, cs),
                 _ -> {}
             };
@@ -14461,17 +14509,66 @@ requires slot < 16 terminates? {
         let bcg: u64 = slot * 32;
         let c1: u64 = cs.cfg.cg_cnt[slot] as u64;
         let c2: u64 = cs.cg_cnt as u64;
-        mutable og: [u8; 32];
-        mutable og2: [u8; 32];
-        mutable oq: [u8; 32];
-        mutable ofl: [u8; 32];
-        mutable olo: [u64; 32];
-        mutable ohi: [u64; 32];
-        let n1: u64 = keep_from_s1(bcg, c1, c2, 0, 0, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs);
-        let n2: u64 = keep_from_s2(bp, max_p, c2, 0, n1, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs);
-        let n3: u64 = derive_witnesses(bp, max_p, 1, n2, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs);
-        cs.cfg.cg_cnt[slot] = match n3 <= 32 { true -> (n3 as u8), _ -> 32 };
-        write_out(bcg, n3, 0, @og, @og2, @oq, @ofl, @olo, @ohi, cs);
+        mutable diff_q: [u8; 32];
+        mutable wit_g: [u8; 32];
+        let packed: u64 = collect_diffs(bp, max_p, 1, 0, 0, @mutable diff_q, @mutable wit_g, cs);
+        let dq_cnt: u64 = packed & 63;
+        let wg_cnt: u64 = (packed >> 8) & 63;
+        transition c1 == 0 && c2 == 0 && (dq_cnt == 0 || wg_cnt == 0) {
+            true -> { cs.cfg.cg_cnt[slot] = 0; },
+            _ -> run_merge(slot, bcg, bp, max_p, c1, c2, packed, @diff_q, @wit_g, cs)
+        }
+
+        machine collect_diffs(bp: u64, max_p: u64, p: u64, dqc: u64, wgc: u64, diff_q: @mutable [u8; 32], wit_g: @mutable [u8; 32], cs: @|cst|::CheckState) -> u64
+        requires bp <= 1920, dqc <= 32, wgc <= 32 terminates? {
+            transition p <= max_p && p < 128 {
+                true -> step_cd(bp, max_p, p, dqc, wgc, diff_q, wit_g, cs),
+                _ -> (dqc | (wgc << 8))
+            }
+        }
+        machine step_cd(bp: u64, max_p: u64, p: u64, dqc: u64, wgc: u64, diff_q: @mutable [u8; 32], wit_g: @mutable [u8; 32], cs: @|cst|::CheckState) -> u64
+        requires bp <= 1920, p < 128, dqc <= 32, wgc <= 32 terminates? {
+            let f1: u8 = cs.cfg.place_flags[bp + p];
+            let l1: bool = (f1 & 1) == 1;
+            let l2: bool = cs.place_live[p] == 1;
+            let same_b: bool = l1 && l2
+                && ((f1 >> 1) & 1) == cs.place_lo_neg[p]
+                && ((f1 >> 2) & 1) == cs.place_hi_neg[p]
+                && cs.cfg.place_lo[bp + p] == cs.place_lo[p]
+                && cs.cfg.place_hi[bp + p] == cs.place_hi[p];
+            let ndq: u64 = match l1 && l2 && !same_b && dqc < 32 {
+                true -> { diff_q[dqc] = p as u8; dqc + 1 },
+                _ -> dqc
+            };
+            let maybe_w: bool = (!same_b && (l1 || l2)) && wgc < 32;
+            let is_w: bool = maybe_w && (
+                (is_s1_zero(bp, p, cs) && !is_s2_zero(p, cs))
+                || (is_s2_zero(p, cs) && !is_s1_zero(bp, p, cs))
+                || (is_s1_nz(bp, p, cs) && is_s2_zero(p, cs))
+                || (is_s2_nz(p, cs) && is_s1_zero(bp, p, cs))
+            );
+            let nwg: u64 = match is_w && wgc < 32 {
+                true -> { wit_g[wgc] = p as u8; wgc + 1 },
+                _ -> wgc
+            };
+            transition { _ -> collect_diffs(bp, max_p, p + 1, ndq, nwg, diff_q, wit_g, cs) }
+        }
+        machine run_merge(slot: u64, bcg: u64, bp: u64, max_p: u64, c1: u64, c2: u64, packed: u64, diff_q: @[u8; 32], wit_g: @[u8; 32], cs: @mutable |cst|::CheckState)
+        requires slot < 16, bcg <= 480, bp <= 1920 terminates? {
+            mutable og: [u8; 32];
+            mutable og2: [u8; 32];
+            mutable oq: [u8; 32];
+            mutable ofl: [u8; 32];
+            mutable olo: [u64; 32];
+            mutable ohi: [u64; 32];
+            let dq_cnt: u64 = packed & 63;
+            let wg_cnt: u64 = (packed >> 8) & 63;
+            let n1: u64 = match c1 > 0 { true -> keep_from_s1(bcg, c1, c2, 0, 0, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs), _ -> 0 };
+            let n2: u64 = match c2 > 0 { true -> keep_from_s2(bp, max_p, c2, 0, n1, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs), _ -> n1 };
+            let n3: u64 = match dq_cnt > 0 && wg_cnt > 0 { true -> derive_witnesses(bp, packed, 0, n2, diff_q, wit_g, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs), _ -> n2 };
+            cs.cfg.cg_cnt[slot] = match n3 <= 32 { true -> (n3 as u8), _ -> 32 };
+            match n3 > 0 { true -> write_out(bcg, n3, 0, @og, @og2, @oq, @ofl, @olo, @ohi, cs), _ -> {} };
+        }
 
         machine has_out(g: u8, g2: u8, q: u8, wz: u8, wz2: u8, cnt: u64, k: u64, og: @[u8; 32], og2: @[u8; 32], oq: @[u8; 32], ofl: @[u8; 32]) -> bool terminates? {
             transition k < cnt && k < 32 {
@@ -14620,61 +14717,48 @@ requires slot < 16 terminates? {
             };
             transition { _ -> keep_from_s2(bp, max_p, c2, k + 1, nc, og, og2, oq, ofl, olo, ohi, cs) }
         }
-        machine derive_witnesses(bp: u64, max_p: u64, g: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @|cst|::CheckState) -> u64
+        machine derive_witnesses(bp: u64, packed: u64, wi: u64, cnt: u64, diff_q: @[u8; 32], wit_g: @[u8; 32], og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @|cst|::CheckState) -> u64
         requires bp <= 1920 terminates? {
-            transition g <= max_p && g < 128 && cnt < 32 {
-                true -> step_w(bp, max_p, g, cnt, og, og2, oq, ofl, olo, ohi, cs),
+            let wg_cnt: u64 = (packed >> 8) & 63;
+            transition wi < wg_cnt && wi < 32 && cnt < 32 {
+                true -> step_w_diff(bp, packed, wi, cnt, diff_q, wit_g, og, og2, oq, ofl, olo, ohi, cs),
                 _ -> cnt
             }
         }
-        machine step_w(bp: u64, max_p: u64, g: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @|cst|::CheckState) -> u64
-        requires bp <= 1920, g < 128 terminates? {
-            let f1: u8 = cs.cfg.place_flags[bp + g];
-            let l1: bool = (f1 & 1) == 1;
-            let l2: bool = cs.place_live[g] == 1;
-            let same_b: bool = l1 && l2
-                && ((f1 >> 1) & 1) == cs.place_lo_neg[g]
-                && ((f1 >> 2) & 1) == cs.place_hi_neg[g]
-                && cs.cfg.place_lo[bp + g] == cs.place_lo[g]
-                && cs.cfg.place_hi[bp + g] == cs.place_hi[g];
-            transition (!l1 && !l2) || same_b {
-                true -> derive_witnesses(bp, max_p, g + 1, cnt, og, og2, oq, ofl, olo, ohi, cs),
-                _ -> step_w_diff(bp, max_p, g, cnt, og, og2, oq, ofl, olo, ohi, cs)
-            }
-        }
-        machine step_w_diff(bp: u64, max_p: u64, g: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @|cst|::CheckState) -> u64
-        requires bp <= 1920, g < 128 terminates? {
-            let z1: bool = is_s1_zero(bp, g, cs);
-            let z2: bool = is_s2_zero(g, cs);
-            let nz1: bool = is_s1_nz(bp, g, cs);
-            let nz2: bool = is_s2_nz(g, cs);
-            let c1: u64 = match z1 && !z2 { true -> scan_q(bp, max_p, g, 0, true, 1, cnt, og, og2, oq, ofl, olo, ohi, cs), _ -> cnt };
-            let c2: u64 = match z2 && !z1 { true -> scan_q(bp, max_p, g, 0, false, 1, c1, og, og2, oq, ofl, olo, ohi, cs), _ -> c1 };
-            let c3: u64 = match nz1 && z2 { true -> scan_q(bp, max_p, g, 1, true, 1, c2, og, og2, oq, ofl, olo, ohi, cs), _ -> c2 };
-            let c4: u64 = match nz2 && z1 { true -> scan_q(bp, max_p, g, 1, false, 1, c3, og, og2, oq, ofl, olo, ohi, cs), _ -> c3 };
-            transition { _ -> derive_witnesses(bp, max_p, g + 1, c4, og, og2, oq, ofl, olo, ohi, cs) }
-        }
-        machine scan_q(bp: u64, max_p: u64, g: u64, wz: u8, take_s2: bool, q: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @|cst|::CheckState) -> u64
-        requires bp <= 1920, g < 128 terminates? {
-            transition q <= max_p && q < 128 && cnt < 32 {
-                true -> step_q(bp, max_p, g, wz, take_s2, q, cnt, og, og2, oq, ofl, olo, ohi, cs),
-                _ -> cnt
-            }
-        }
-        machine step_q(bp: u64, max_p: u64, g: u64, wz: u8, take_s2: bool, q: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @|cst|::CheckState) -> u64
-        requires bp <= 1920, g < 128, q < 128, cnt < 32 terminates? {
-            let f1: u8 = cs.cfg.place_flags[bp + q];
-            let both_live: bool = q != g && (f1 & 1) == 1 && cs.place_live[q] == 1;
-            let same_q: bool = both_live
-                && cs.cfg.place_lo[bp + q] == cs.place_lo[q]
-                && cs.cfg.place_hi[bp + q] == cs.place_hi[q]
-                && ((f1 >> 1) & 1) == cs.place_lo_neg[q]
-                && ((f1 >> 2) & 1) == cs.place_hi_neg[q];
-            let nc: u64 = match both_live && !same_q {
-                true -> step_q_live(bp, f1, g, wz, take_s2, q, cnt, og, og2, oq, ofl, olo, ohi, cs),
+        machine step_w_diff(bp: u64, packed: u64, wi: u64, cnt: u64, diff_q: @[u8; 32], wit_g: @[u8; 32], og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @|cst|::CheckState) -> u64
+        requires bp <= 1920, wi < 32 terminates? {
+            let g: u64 = wit_g[wi] as u64;
+            let dq_cnt: u64 = packed & 63;
+            let nc: u64 = match g < 128 {
+                true -> {
+                    let z1: bool = is_s1_zero(bp, g, cs);
+                    let z2: bool = is_s2_zero(g, cs);
+                    let nz1: bool = is_s1_nz(bp, g, cs);
+                    let nz2: bool = is_s2_nz(g, cs);
+                    let c1: u64 = match z1 && !z2 { true -> scan_q(bp, dq_cnt, g, 0, true, 0, cnt, diff_q, og, og2, oq, ofl, olo, ohi, cs), _ -> cnt };
+                    let c2: u64 = match z2 && !z1 { true -> scan_q(bp, dq_cnt, g, 0, false, 0, c1, diff_q, og, og2, oq, ofl, olo, ohi, cs), _ -> c1 };
+                    let c3: u64 = match nz1 && z2 { true -> scan_q(bp, dq_cnt, g, 1, true, 0, c2, diff_q, og, og2, oq, ofl, olo, ohi, cs), _ -> c2 };
+                    match nz2 && z1 { true -> scan_q(bp, dq_cnt, g, 1, false, 0, c3, diff_q, og, og2, oq, ofl, olo, ohi, cs), _ -> c3 }
+                },
                 _ -> cnt
             };
-            transition { _ -> scan_q(bp, max_p, g, wz, take_s2, q + 1, nc, og, og2, oq, ofl, olo, ohi, cs) }
+            transition { _ -> derive_witnesses(bp, packed, wi + 1, nc, diff_q, wit_g, og, og2, oq, ofl, olo, ohi, cs) }
+        }
+        machine scan_q(bp: u64, dq_cnt: u64, g: u64, wz: u8, take_s2: bool, qi: u64, cnt: u64, diff_q: @[u8; 32], og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @|cst|::CheckState) -> u64
+        requires bp <= 1920, g < 128 terminates? {
+            transition qi < dq_cnt && qi < 32 && cnt < 32 {
+                true -> step_q(bp, dq_cnt, g, wz, take_s2, qi, cnt, diff_q, og, og2, oq, ofl, olo, ohi, cs),
+                _ -> cnt
+            }
+        }
+        machine step_q(bp: u64, dq_cnt: u64, g: u64, wz: u8, take_s2: bool, qi: u64, cnt: u64, diff_q: @[u8; 32], og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @|cst|::CheckState) -> u64
+        requires bp <= 1920, g < 128, qi < 32, cnt < 32 terminates? {
+            let q: u64 = diff_q[qi] as u64;
+            let nc: u64 = match q != g && q < 128 {
+                true -> step_q_live(bp, cs.cfg.place_flags[bp + q], g, wz, take_s2, q, cnt, og, og2, oq, ofl, olo, ohi, cs),
+                _ -> cnt
+            };
+            transition { _ -> scan_q(bp, dq_cnt, g, wz, take_s2, qi + 1, nc, diff_q, og, og2, oq, ofl, olo, ohi, cs) }
         }
         machine step_q_live(bp: u64, f1: u8, g: u64, wz: u8, take_s2: bool, q: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @|cst|::CheckState) -> u64
         requires bp <= 1920, g < 128, q < 128, cnt < 32 terminates? {
@@ -14738,9 +14822,24 @@ requires slot < 16 terminates? {
         let i_lin: u64 = cs.place_linear_mask[i];
         let d_rst: u64 = cs.cfg.place_rest_mask[idx];
         let i_rst: u64 = cs.place_rest_mask[i];
+        let cur_pf: u8 = (cs.place_live[i] & 1) | ((cs.place_lo_neg[i] & 1) << 1) | ((cs.place_hi_neg[i] & 1) << 2) | ((cs.place_state[i] & 3) << 4);
+        let d_ple: u16 = cs.cfg.place_le_val[idx];
+        let d_pv: u16 = cs.cfg.place_val[idx];
+        let unchanged: bool = cs.cfg.place_flags[idx] == cur_pf
+            && cs.cfg.place_lo[idx] == cs.place_lo[i]
+            && cs.cfg.place_hi[idx] == cs.place_hi[i]
+            && (d_pv as u64) == cs.place_val[i]
+            && cs.cfg.place_init_mask[idx] == cs.place_init_mask[i]
+            && cs.cfg.place_loan_id[idx] == cs.place_loan_id[i]
+            && cs.cfg.place_case[idx].mask == cs.place_case[i].mask
+            && (cs.cfg.slice_len_val[idx] as u64) == cs.slice_len_val[i]
+            && d_ple == cs.place_le_val[i]
+            && cs.cfg.place_ge_val[idx] == cs.place_ge_val[i]
+            && !(d_ple == 0 && d_pv > 0 && cs.place_hi_neg[i] == 0 && cs.place_hi[i] == 0);
         transition {
             is_real_p && d_lin != i_lin -> reject(cs, |cst|::CHK_LINEAR_JOIN_MISMATCH, 0, 0),
             is_real_p && d_rst != i_rst -> reject(cs, |cst|::CHK_RESTORE_JOIN_MISMATCH, 0, 0),
+            unchanged -> merge_p(ir, bp, bv, cs, max_p, i + 1),
             true -> commit_p(ir, bp, bv, idx, cs, max_p, i)
         }
     }
@@ -15514,18 +15613,17 @@ requires blk_id < |fir|::MAX_BLOCKS terminates? {
 
     machine step_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, end_i: u64, acc: u64, ws: @mutable |cst|::WorkScratch)
     requires idx < |fir|::MAX_INSTS terminates? {
-        let ins: |fir|::Inst = ir.insts[idx];
-        let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-        let op_w: u64 = match is_er { true -> 0, _ -> 1 };
-        let w1: u64 = work_add_cap(acc, op_w);
-        let w2: u64 = match ins.op == |fir|::OP_CALL {
-            true -> add_callee_work(prog, ir.decl_id, ins.arg0, w1, ws),
+        let op: u8 = ir.insts[idx].op;
+        let op_w: u64 = match (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0 { true -> 0, _ -> 1 };
+        let w1: u64 = match acc < 1000000000000 { true -> acc + op_w, _ -> 1000000000000 };
+        let w2: u64 = match op == |fir|::OP_CALL {
+            true -> add_callee_work(prog, ir.decl_id, ir.insts[idx].arg0, w1, ws),
             _ -> w1
         };
         transition {
-            ins.op == |fir|::OP_BRANCH -> finish_br(ins.arg1, ins.imm, w1, ws),
-            ins.op == |fir|::OP_JUMP   -> finish_jmp(ins.arg0, w1, ws),
-            ins.op == |fir|::OP_RETURN -> finish_fallthrough(w1, ws),
+            op == |fir|::OP_BRANCH -> finish_br(ir.insts[idx].arg1, ir.insts[idx].imm, w1, ws),
+            op == |fir|::OP_JUMP   -> finish_jmp(ir.insts[idx].arg0, w1, ws),
+            op == |fir|::OP_RETURN -> finish_fallthrough(w1, ws),
             _ -> walk_i(prog, ir, idx + 1, end_i, w2, ws)
         }
     }
@@ -15737,6 +15835,7 @@ machine sync_ret_sum_cache(prog: @|arena|::ProgramArena, cs: @mutable |cst|::Che
     }
     machine step(prog: @|arena|::ProgramArena, cs: @mutable |cst|::CheckState, i: u64)
     requires i < 512 terminates? {
+        cs.work_scratch.leaf_cnt_cache[i] = 0;
         let is_seeded: bool = i > 0 && i <= prog.decl_count
             && prog.decls[i].kind == |arena|::DECL_MACHINE
             && (prog.decls[i].flags & |arena|::FLAG_HAS_BODY) == 0
