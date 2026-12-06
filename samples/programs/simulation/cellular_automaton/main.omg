@@ -55,7 +55,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine zero_loop(main: @mutable Main) terminates? blocks? {
         transition main.x >= 0 && main.x < 64 { true -> blocks? zero_cell(main), _ -> blocks? seed(main) }
     }
-    machine zero_cell(main: @mutable Main) terminates? blocks? {
+    machine zero_cell(main: @mutable Main) requires main.x < 64 terminates? blocks? {
         main.cells[main.x] = 0;
         main.x = main.x + 1;
         transition { _ -> blocks? zero_loop(main) }
@@ -78,7 +78,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine render_loop(main: @mutable Main) terminates? blocks? {
         transition main.x >= 0 && main.x < 64 { true -> blocks? render_cell(main), _ -> blocks? emit(main) }
     }
-    machine render_cell(main: @mutable Main) terminates? blocks? {
+    machine render_cell(main: @mutable Main) requires main.x < 64 terminates? blocks? {
         let value: i32 = main.cells[main.x];
         transition value >= 0 && value <= 1 { true -> blocks? render_value(main, value), _ -> blocks? bad(main) }
     }
@@ -91,7 +91,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         main.glyph = match main.cv == 1 { true -> 35, _ -> 32 };
         transition main.x >= 0 && main.x < 64 { true -> blocks? render_emit(main), _ -> blocks? bad(main) }
     }
-    machine render_emit(main: @mutable Main) terminates? blocks? {
+    machine render_emit(main: @mutable Main) requires main.x < 64 terminates? blocks? {
         main.line[main.x] = main.glyph;
         main.x = main.x + 1;
         transition { _ -> blocks? render_loop(main) }
@@ -117,7 +117,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine scan_real(main: @mutable Main) terminates? blocks? {
         transition main.rp >= 0 && main.rp < 64 { true -> blocks? scan_got(main), _ -> blocks? bad(main) }
     }
-    machine scan_got(main: @mutable Main) terminates? blocks? {
+    machine scan_got(main: @mutable Main) requires main.rp < 64 terminates? blocks? {
         let value: i32 = main.cells[main.rp];
         transition value >= 0 && value <= 1 { true -> blocks? scan_value(main, value), _ -> blocks? bad(main) }
     }
@@ -137,7 +137,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine scan_write(main: @mutable Main) terminates? blocks? {
         transition main.op >= 0 && main.op < 64 { true -> blocks? scan_do(main), _ -> blocks? scan_advance(main) }
     }
-    machine scan_do(main: @mutable Main) terminates? blocks? {
+    machine scan_do(main: @mutable Main) requires main.op >= 0 && main.op < 64 terminates? blocks? {
         main.nv = (90i32 >> main.window) & 1; // Rule 90: next = left XOR right
         main.next[main.op] = main.nv;
         transition { _ -> blocks? scan_advance(main) }
@@ -148,7 +148,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         main.op = main.rp;
         transition main.rp < 65 { true -> blocks? rp_bump(main), _ -> blocks? scan_loop(main) }
     }
-    machine rp_bump(main: @mutable Main) terminates? blocks? {
+    machine rp_bump(main: @mutable Main) requires main.rp < 65 terminates? blocks? {
         main.rp = main.rp + 1;
         transition { _ -> blocks? scan_loop(main) }
     }
@@ -161,7 +161,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine copy_loop(main: @mutable Main) terminates? blocks? {
         transition main.x >= 0 && main.x < 64 { true -> blocks? copy_cell(main), _ -> blocks? gen_next(main) }
     }
-    machine copy_cell(main: @mutable Main) terminates? blocks? {
+    machine copy_cell(main: @mutable Main) requires main.x < 64 terminates? blocks? {
         let value: i32 = main.next[main.x];
         transition value >= 0 && value <= 1 && main.x >= 0 && main.x < 64 { true -> blocks? copy_value(main, value), _ -> blocks? bad(main) }
     }
@@ -169,7 +169,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         main.cv = value;
         transition main.x >= 0 && main.x < 64 { true -> blocks? copy_put(main), _ -> blocks? bad(main) }
     }
-    machine copy_put(main: @mutable Main) terminates? blocks? {
+    machine copy_put(main: @mutable Main) requires main.x < 64 terminates? blocks? {
         main.cells[main.x] = main.cv;
         main.x = main.x + 1;
         transition { _ -> blocks? copy_loop(main) }
@@ -180,7 +180,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         blocks? |clock|::Clock::sleep(50);
         transition main.gen < 32 { true -> blocks? gen_bump(main), _ -> blocks? gen_loop(main) }
     }
-    machine gen_bump(main: @mutable Main) terminates? blocks? {
+    machine gen_bump(main: @mutable Main) requires main.gen < 32 terminates? blocks? {
         main.gen = main.gen + 1;
         transition { _ -> blocks? gen_loop(main) }
     }
