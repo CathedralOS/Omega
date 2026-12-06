@@ -1067,6 +1067,7 @@ pub struct TableCallExpression {
     pub callback_result_relation: SymbolHandle,
     pub target: DiagnosticName,
     pub requirement_application: arena::Handle<crate::source_resolved::types::TypeReference>,
+    pub lifetime_arguments: Box<[DiagnosticName]>,
     pub machine_arguments: Box<[StaticMachineArgument]>,
     pub arguments: HandleSpan<ExpressionHandle>,
     pub evidence_arguments: Box<[DiagnosticName]>,

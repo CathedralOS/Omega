@@ -281,6 +281,7 @@ fn parse_fact_list<'tokens, 'source>(
                         target_is_static: false,
                         receiver: value,
                         target: predicate,
+                        lifetime_arguments: Box::default(),
                         machine_arguments: Box::default(),
                         arguments: HandleSpan::empty(),
                         evidence_arguments: Box::default(),

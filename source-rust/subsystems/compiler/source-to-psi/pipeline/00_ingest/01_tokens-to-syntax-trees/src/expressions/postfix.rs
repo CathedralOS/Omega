@@ -348,10 +348,16 @@ pub(crate) fn take_range_separator<'tokens, 'source>(
     }
 }
 
+#[derive(Default)]
+pub(crate) struct StaticCallArguments {
+    pub lifetimes: Box<[Identifier]>,
+    pub arguments: Box<[StaticMachineArgument]>,
+}
+
 pub(crate) fn build_call_expression_handle(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
-    machine_arguments: Box<[StaticMachineArgument]>,
+    static_arguments: StaticCallArguments,
     arguments: HandleSpan<ExpressionHandle>,
     evidence_arguments: Box<[Identifier]>,
     source: source_text::SourceSpan,
@@ -379,7 +385,8 @@ pub(crate) fn build_call_expression_handle(
                 target_is_static: true,
                 receiver,
                 target,
-                machine_arguments,
+                lifetime_arguments: static_arguments.lifetimes,
+                machine_arguments: static_arguments.arguments,
                 arguments,
                 evidence_arguments,
                 operational_acknowledgement: Default::default(),
@@ -390,7 +397,8 @@ pub(crate) fn build_call_expression_handle(
             target_is_static: false,
             receiver: member.receiver,
             target: member.member.clone(),
-            machine_arguments,
+            lifetime_arguments: static_arguments.lifetimes,
+            machine_arguments: static_arguments.arguments,
             arguments,
             evidence_arguments,
             operational_acknowledgement: Default::default(),
@@ -400,7 +408,8 @@ pub(crate) fn build_call_expression_handle(
             receiver: ExpressionHandle::invalid(),
             target: Identifier::new("$callable", syntax_trees.expressions.source_span(callee)),
             target_is_static: false,
-            machine_arguments,
+            lifetime_arguments: static_arguments.lifetimes,
+            machine_arguments: static_arguments.arguments,
             arguments,
             evidence_arguments,
             operational_acknowledgement: Default::default(),
@@ -418,7 +427,7 @@ pub(crate) fn build_call_expression_handle(
 pub(crate) fn try_parse_static_machine_arguments<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-) -> Result<Option<(Box<[StaticMachineArgument]>, Input<'tokens, 'source>)>, ParseError> {
+) -> Result<Option<(StaticCallArguments, Input<'tokens, 'source>)>, ParseError> {
     if !input.at_expression_arguments() {
         return Ok(None);
     }
@@ -430,43 +439,19 @@ pub(crate) fn try_parse_static_machine_arguments<'tokens, 'source>(
         return Ok(None);
     }
     let checkpoint = syntax_trees.append_checkpoint();
-    if let Ok(Some((arguments, rest))) = parse_static_call_arguments(syntax_trees, input)
+    if let Ok(Some((arguments, rest))) = parse_static_symbol_application(syntax_trees, input)
         && rest.at_punctuation(PunctuationKind::LeftParen)
     {
-        return Ok(Some((arguments, rest)));
+        return Ok(Some((
+            StaticCallArguments {
+                lifetimes: arguments.lifetime_arguments,
+                arguments: arguments.arguments,
+            },
+            rest,
+        )));
     }
     syntax_trees.rewind_appended(checkpoint);
     Ok(None)
-}
-
-fn parse_static_call_arguments<'tokens, 'source>(
-    syntax_trees: &mut SyntaxTrees,
-    input: Input<'tokens, 'source>,
-) -> Result<Option<(Box<[StaticMachineArgument]>, Input<'tokens, 'source>)>, ParseError> {
-    if input.after_static_argument_list().is_none() {
-        return Ok(None);
-    }
-    let mut cursor = input.take_punctuation(PunctuationKind::Less, "<")?;
-    let mut arguments = Vec::new();
-    loop {
-        let Some((argument, rest)) = try_parse_static_argument(syntax_trees, cursor)? else {
-            return Ok(None);
-        };
-        arguments.push(argument);
-        cursor = rest;
-
-        if cursor.at_punctuation(PunctuationKind::Comma) {
-            cursor = cursor.take_punctuation(PunctuationKind::Comma, ",")?;
-            if !cursor.at_punctuation(PunctuationKind::Greater) {
-                continue;
-            }
-        }
-        if !cursor.at_punctuation(PunctuationKind::Greater) {
-            return Ok(None);
-        }
-        cursor = cursor.take_punctuation(PunctuationKind::Greater, ">")?;
-        return Ok(Some((arguments.into_boxed_slice(), cursor)));
-    }
 }
 
 /*

@@ -143,6 +143,7 @@ fn call_acknowledgement_preserves_shared_forest_and_call_payload() {
         receiver: ExpressionHandle::invalid(),
         target: Identifier::generated("operation"),
         target_is_static: true,
+        lifetime_arguments: Box::default(),
         machine_arguments: Box::default(),
         arguments,
         evidence_arguments: vec![Identifier::generated("evidence")].into_boxed_slice(),

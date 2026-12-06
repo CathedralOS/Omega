@@ -12,6 +12,45 @@ pub(crate) fn lower_call_statement(
     lowerer: &mut Lowerer,
     call: &resolved::statement::TableCall,
 ) -> Result<StatementNode, Diagnostic> {
+    let mut node = lower_call(lowerer, call)?;
+    if !call.lifetime_arguments.is_empty() {
+        let source = Some(lowerer.source_trees);
+        match &mut node {
+            StatementNode::Call(typed_call) => {
+                typed_call.authored_machine_application =
+                    crate::signatures::lexical_context::pin_call_lifetimes(
+                        source,
+                        &mut lowerer.typed_trees,
+                        lowerer.source_owner,
+                        typed::references::StaticArgumentCall::Statement(typed_call),
+                        &call.lifetime_arguments,
+                    )?;
+            }
+            StatementNode::Expression(expression) => {
+                crate::signatures::lexical_context::pin_expression_lifetimes(
+                    source,
+                    &mut lowerer.typed_trees,
+                    lowerer.source_owner,
+                    *expression,
+                    &call.lifetime_arguments,
+                )?;
+            }
+            _ => {
+                return Err(
+                    Diagnostic::error("explicit call lifetimes need a declared target")
+                        .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
+                        .with_source_span(call.target.source_span()),
+                );
+            }
+        }
+    }
+    Ok(node)
+}
+
+fn lower_call(
+    lowerer: &mut Lowerer,
+    call: &resolved::statement::TableCall,
+) -> Result<StatementNode, Diagnostic> {
     if crate::expressions::runtime_callables::callee_is_value(
         Some(lowerer.source_trees),
         &lowerer.source_trees.tables.bodies.expressions,
