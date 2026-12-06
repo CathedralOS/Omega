@@ -550,6 +550,16 @@ machine g5_build_parsing(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let wg2: bool = write_pool_src(@mutable pool, g_neg) && |lex|::lex_slice(@pool.buf[0..g_neg.length], ts);
     let ok_gn: bool = wg2 && ts.ok && !|loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.err_code == |loader|::LOAD_ERR_BUILD_PARSE;
 
+    ok_b1 && ok_sh && ok_pp && ok_gp && ok_gr && ok_gn
+}
+
+machine g5_build_parsing_b(ts: @mutable |lex|::TokenStream) -> bool terminates? {
+    mutable pool: |loader|::ProjectPool;
+    mutable buses: |loader|::BuildUseMap;
+    mutable info: |loader|::BuildParseInfo;
+    mutable deps: |cli|::BuildDepList;
+    |loader|::project_pool_init(@mutable pool);
+
     // 4. Bare `input("other")` does NOT overwrite alias (`P4-isolated`); `|dependency|::input(d, ...)` / `d.input(...)` DOES; scoped `let` with `[u8; N]` ignores prior helper machine (`P8b`)
     let p4: @[u8] = "machine input(s: @[u8]) -> u64 { 0 } machine helper() -> @[u8] { let dep: [u8; 7] = \"../bad!\"; dep } machine build(builder: @mutable BuildPlan) { let dep: [u8; 8] = \"../good!\"; mutable d: DependencyDescription = |dependency|::from_source(Source::Path { location: dep }); _ = input(\"bad_in\"); |dependency|::with_alias(@mutable d, \"dep\"); _ = |dependency|::add(builder, d); }";
     let wp4: bool = write_pool_src(@mutable pool, p4) && |lex|::lex_slice(@pool.buf[0..p4.length], ts);
@@ -571,13 +581,25 @@ machine g5_build_parsing(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let b_all6: @[u8] = "use lx.omg as lx; use la.omg as la; use ma.omg as ma; use mx.omg as mx; use wx.omg as wx; use wa.omg as wa; machine build(b: @mutable BuildPlan) { b.product = BuildProduct::Application { name: \"app\" }; Build::bind(b, linux_x86_64::ProgramEntry, |lx|::f1); Build::bind(b, linux_arm64::ProgramEntry, |la|::f2); Build::bind(b, macos_arm64::ProgramEntry, |ma|::f3); Build::bind(b, macos_x86_64::ProgramEntry, |mx|::f4); Build::bind(b, windows_x86_64::ProgramEntry, |wx|::f5); Build::bind(b, windows_arm64::ProgramEntry, |wa|::f6); }";
     let wa6: bool = write_pool_src(@mutable pool, b_all6) && |lex|::lex_slice(@pool.buf[0..b_all6.length], ts);
     |loader|::inspect_build_tokens(@pool.buf, ts, @mutable buses, @mutable info);
+    let t_lx: u64 = |cli|::TGT_LINUX_X86_64 as u64;
+    let t_la: u64 = |cli|::TGT_LINUX_ARM64 as u64;
+    let t_ma: u64 = |cli|::TGT_MACOS_ARM64 as u64;
+    let t_mx: u64 = |cli|::TGT_MACOS_X86_64 as u64;
+    let t_wx: u64 = |cli|::TGT_WINDOWS_X86_64 as u64;
+    let t_wa: u64 = |cli|::TGT_WINDOWS_ARM64 as u64;
+    let s_lx: u64 = info.tgt_fn_s[t_lx];
+    let s_la: u64 = info.tgt_fn_s[t_la];
+    let s_ma: u64 = info.tgt_fn_s[t_ma];
+    let s_mx: u64 = info.tgt_fn_s[t_mx];
+    let s_wx: u64 = info.tgt_fn_s[t_wx];
+    let s_wa: u64 = info.tgt_fn_s[t_wa];
     let ok_all6: bool = wa6 && ts.ok && info.has_bind
-        && info.tgt_bound[|cli|::TGT_LINUX_X86_64 as u64] && info.tgt_fn_l[|cli|::TGT_LINUX_X86_64 as u64] == 2 && info.tgt_fn_s[|cli|::TGT_LINUX_X86_64 as u64] < 262140 && pool.buf[info.tgt_fn_s[|cli|::TGT_LINUX_X86_64 as u64] + 1] == 49
-        && info.tgt_bound[|cli|::TGT_LINUX_ARM64 as u64] && info.tgt_fn_l[|cli|::TGT_LINUX_ARM64 as u64] == 2 && info.tgt_fn_s[|cli|::TGT_LINUX_ARM64 as u64] < 262140 && pool.buf[info.tgt_fn_s[|cli|::TGT_LINUX_ARM64 as u64] + 1] == 50
-        && info.tgt_bound[|cli|::TGT_MACOS_ARM64 as u64] && info.tgt_fn_l[|cli|::TGT_MACOS_ARM64 as u64] == 2 && info.tgt_fn_s[|cli|::TGT_MACOS_ARM64 as u64] < 262140 && pool.buf[info.tgt_fn_s[|cli|::TGT_MACOS_ARM64 as u64] + 1] == 51
-        && info.tgt_bound[|cli|::TGT_MACOS_X86_64 as u64] && info.tgt_fn_l[|cli|::TGT_MACOS_X86_64 as u64] == 2 && info.tgt_fn_s[|cli|::TGT_MACOS_X86_64 as u64] < 262140 && pool.buf[info.tgt_fn_s[|cli|::TGT_MACOS_X86_64 as u64] + 1] == 52
-        && info.tgt_bound[|cli|::TGT_WINDOWS_X86_64 as u64] && info.tgt_fn_l[|cli|::TGT_WINDOWS_X86_64 as u64] == 2 && info.tgt_fn_s[|cli|::TGT_WINDOWS_X86_64 as u64] < 262140 && pool.buf[info.tgt_fn_s[|cli|::TGT_WINDOWS_X86_64 as u64] + 1] == 53
-        && info.tgt_bound[|cli|::TGT_WINDOWS_ARM64 as u64] && info.tgt_fn_l[|cli|::TGT_WINDOWS_ARM64 as u64] == 2 && info.tgt_fn_s[|cli|::TGT_WINDOWS_ARM64 as u64] < 262140 && pool.buf[info.tgt_fn_s[|cli|::TGT_WINDOWS_ARM64 as u64] + 1] == 54;
+        && info.tgt_bound[t_lx] && info.tgt_fn_l[t_lx] == 2 && s_lx < 262140 && pool.buf[s_lx + 1] == 49
+        && info.tgt_bound[t_la] && info.tgt_fn_l[t_la] == 2 && s_la < 262140 && pool.buf[s_la + 1] == 50
+        && info.tgt_bound[t_ma] && info.tgt_fn_l[t_ma] == 2 && s_ma < 262140 && pool.buf[s_ma + 1] == 51
+        && info.tgt_bound[t_mx] && info.tgt_fn_l[t_mx] == 2 && s_mx < 262140 && pool.buf[s_mx + 1] == 52
+        && info.tgt_bound[t_wx] && info.tgt_fn_l[t_wx] == 2 && s_wx < 262140 && pool.buf[s_wx + 1] == 53
+        && info.tgt_bound[t_wa] && info.tgt_fn_l[t_wa] == 2 && s_wa < 262140 && pool.buf[s_wa + 1] == 54;
 
     // 6. Bug 5: Unrelated `h.input("wrong_alias")` does NOT hijack `Build::dependency(...)` alias
     let e2_src: @[u8] = "machine build(builder: @mutable BuildPlan) { let d1: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../dep_one\" })); let d2: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../dep_two\" })); let h: Helper = Helper {}; h.input(\"wrong_alias\"); d1.input(\"alpha\"); d2.input(\"bravo\"); }";
@@ -588,7 +610,7 @@ machine g5_build_parsing(ts: @mutable |lex|::TokenStream) -> bool terminates? {
         && deps.entries[0].alias_len == 5 && deps.entries[0].alias_start < 262144 && pool.buf[deps.entries[0].alias_start] == 97  // 'a' of "alpha"
         && deps.entries[1].alias_len == 5 && deps.entries[1].alias_start < 262144 && pool.buf[deps.entries[1].alias_start] == 98; // 'b' of "bravo"
 
-    ok_b1 && ok_sh && ok_pp && ok_gp && ok_gr && ok_gn && ok_p4_p8 && ok_di && ok_all6 && ok_e2
+    ok_p4_p8 && ok_di && ok_all6 && ok_e2
 }
 
 machine g5_mono_array_field(
@@ -596,7 +618,7 @@ machine g5_mono_array_field(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -619,9 +641,9 @@ machine g5_loader_stdlib_and_build_omg(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    g5_uses_and_omega_rel(ts) && g5_build_parsing(ts) && g5_mono_array_field(ts, prog, mono, ir, cs)
+    g5_uses_and_omega_rel(ts) && g5_build_parsing(ts) && g5_build_parsing_b(ts) && g5_mono_array_field(ts, prog, mono, ir, cs)
 }
 
 public machine run_all_diag(

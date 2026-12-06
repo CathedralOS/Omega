@@ -1295,6 +1295,19 @@ machine test_g11_iter3_parity(
     };
     let ok_arr_param_neg: bool = r_apn.outcome == |psi|::PSI_OUTCOME_RETURNED && r_apn.exit_code == 0;
 
+    ok_two_sm && ok_two_sm_neg && ok_two_big && ok_arr_param && ok_arr_param_neg
+}
+
+machine test_g11_iter3_parity_b(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
+
     // 3. Holder { pad: 99, arr: a, tail: 77 } construction + h.arr = tmp + set_arr(@mutable h, tmp) + negative 1B check
     let s_hold: @[u8] = "data Holder [copy] { pad: u64; arr: [u64; 3]; tail: u64; } machine set_arr(h: @mutable Holder, v: [u64; 3]) { h.arr = v; } machine main() -> u64 { let a: [u64; 3] = [10, 20, 30]; mutable h: Holder = Holder { pad: 99, arr: a, tail: 77 }; let ok0: bool = h.pad == 99 && h.arr[0] == 10 && h.arr[1] == 20 && h.arr[2] == 30 && h.tail == 77; let t1: [u64; 3] = [11, 22, 33]; h.arr = t1; let ok1: bool = h.pad == 99 && h.arr[0] == 11 && h.arr[1] == 22 && h.arr[2] == 33 && h.tail == 77; let t2: [u64; 3] = [44, 55, 66]; set_arr(@mutable h, t2); let ok2: bool = h.pad == 99 && h.arr[0] == 44 && h.arr[1] == 55 && h.arr[2] == 66 && h.tail == 77; transition ok0 && ok1 && ok2 { true -> 42, _ -> 0 } }";
     |psi|::reset_psi_module(@mutable pm);
@@ -1334,7 +1347,7 @@ machine test_g11_iter3_parity(
     };
     let ok_deep: bool = r_deep.outcome == |psi|::PSI_OUTCOME_RETURNED && r_deep.exit_code == 100;
 
-    ok_two_sm && ok_two_sm_neg && ok_two_big && ok_arr_param && ok_arr_param_neg && ok_holder && ok_holder_neg && ok_deep
+    ok_holder && ok_holder_neg && ok_deep
 }
 
 machine test_g11_iter4_parity(
@@ -1445,6 +1458,7 @@ machine test_group11_psi_parity_ops(
         && test_g11_iter2_aggregates(ts, prog, ir, cs)
         && test_g11_iter2_ops_and_bounds(ts, prog, ir, cs)
         && test_g11_iter3_parity(ts, prog, ir, cs)
+        && test_g11_iter3_parity_b(ts, prog, ir, cs)
         && test_g11_iter4_parity(ts, prog, ir, cs)
 }
 

@@ -1240,41 +1240,51 @@ machine os_verify_math_certs_leaf(src: @[u8], prog: @|arena|::ProgramArena) -> b
     machine collect_parameters(prog: @|arena|::ProgramArena, out: @mutable [|mcert|::MathParameter; 1024], i: u64, last: u64) -> bool terminates? {
         transition {
             i > last -> true,
-            i < 1024 -> {
-                let p: |arena|::Param = prog.params[i];
-                transition p.name_start <= 4294967295 && p.name_len <= 4294967295 && p.type_start <= 4294967295 && p.type_len <= 4294967295 {
-                    true -> {
-                        out[i] = |mcert|::MathParameter { name_start: p.name_start as u32, name_len: p.name_len as u32,
-                            type_start: p.type_start as u32, type_len: p.type_len as u32 };
-                        collect_parameters(prog, out, i + 1, last)
-                    },
-                    false -> false
-                }
-            },
+            i < 1024 -> step_cp(prog, out, i, last),
             _ -> false
+        }
+        machine step_cp(prog: @|arena|::ProgramArena, out: @mutable [|mcert|::MathParameter; 1024], i: u64, last: u64) -> bool
+        requires i < 1024 terminates? {
+            let p: |arena|::Param = prog.params[i];
+            transition p.name_start <= 4294967295 && p.name_len <= 4294967295 && p.type_start <= 4294967295 && p.type_len <= 4294967295 {
+                true -> {
+                    let mp: |mcert|::MathParameter = |mcert|::MathParameter {
+                        name_start: p.name_start as u32, name_len: p.name_len as u32,
+                        type_start: p.type_start as u32, type_len: p.type_len as u32
+                    };
+                    out[i] = mp;
+                    collect_parameters(prog, out, i + 1, last)
+                },
+                false -> false
+            }
         }
     }
 
     machine collect_foundation_aliases(src: @[u8], prog: @|arena|::ProgramArena, imports: @mutable [|mcert|::FoundationAlias; 128], i: u64, used: u64) -> u64 terminates? {
         transition i <= prog.import_count && i < 128 && used < 128 {
-            true -> {
-                let root: u64 = prog.mods.imp_root_start[i];
-                let rel: u64 = prog.mods.imp_rel_start[i];
-                let len: u64 = prog.mods.imp_rel_len[i];
-                let start: u64 = prog.mods.imp_eff_alias_start[i];
-                let size: u64 = prog.mods.imp_eff_alias_len[i];
-                let exact: bool = prog.mods.imp_root_len[i] == 5 && root <= src.length && 5 <= src.length - root
-                    && slice_eq(@src[root..root + 5], "omega") && rel <= src.length && len <= src.length - rel
-                    && slice_eq(@src[rel..rel + len], "language/core/foundation.omg");
-                transition exact && size > 0 && start <= 4294967295 && size <= 4294967295 {
-                    true -> {
-                        imports[used] = |mcert|::FoundationAlias { file_id: prog.imports[i].file_id, name_start: start as u32, name_len: size as u32 };
-                        collect_foundation_aliases(src, prog, imports, i + 1, used + 1)
-                    },
-                    false -> collect_foundation_aliases(src, prog, imports, i + 1, used)
-                }
-            },
+            true -> step_fa(src, prog, imports, i, used),
             false -> used
+        }
+        machine step_fa(src: @[u8], prog: @|arena|::ProgramArena, imports: @mutable [|mcert|::FoundationAlias; 128], i: u64, used: u64) -> u64
+        requires i < 128, used < 128 terminates? {
+            let root: u64 = prog.mods.imp_root_start[i];
+            let rel: u64 = prog.mods.imp_rel_start[i];
+            let len: u64 = prog.mods.imp_rel_len[i];
+            let start: u64 = prog.mods.imp_eff_alias_start[i];
+            let size: u64 = prog.mods.imp_eff_alias_len[i];
+            let exact: bool = prog.mods.imp_root_len[i] == 5 && root <= src.length && 5 <= src.length - root
+                && slice_eq(@src[root..root + 5], "omega") && rel <= src.length && len <= src.length - rel
+                && slice_eq(@src[rel..rel + len], "language/core/foundation.omg");
+            transition exact && size > 0 && start <= 4294967295 && size <= 4294967295 {
+                true -> {
+                    let fa: |mcert|::FoundationAlias = |mcert|::FoundationAlias {
+                        file_id: prog.imports[i].file_id, name_start: start as u32, name_len: size as u32
+                    };
+                    imports[used] = fa;
+                    collect_foundation_aliases(src, prog, imports, i + 1, used + 1)
+                },
+                false -> collect_foundation_aliases(src, prog, imports, i + 1, used)
+            }
         }
     }
 

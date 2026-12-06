@@ -9875,7 +9875,7 @@ machine rank_field_unchanged(ir: @|fir|::FlatIR, pid: u64, field: u64, i: u64, e
             match disjoint || control || |fir|::observed_place_unchanged(ir, i, i + 1) {
                 true -> rank_field_unchanged(ir, pid, field, i + 1, end, allow_control), false -> false
             }
-        }, false -> i == end
+        }, false -> (i == end)
     }
 }
 

@@ -11,9 +11,9 @@ machine block_start(body: @|ir|::FlatIR, at: u64, b: u64) -> u64 terminates? {
         _ -> 0
     }
     machine inspect(body: @|ir|::FlatIR, at: u64, b: u64) -> u64 requires b < 512 terminates? {
-        let block: |ir|::Block = body.blocks[b];
-        transition block.first_inst > 0 && block.first_inst <= at && at <= block.term_inst {
-            true -> block.first_inst,
+        let blk: |ir|::Block = body.blocks[b];
+        transition blk.first_inst > 0 && blk.first_inst <= at && at <= blk.term_inst {
+            true -> blk.first_inst,
             _ -> block_start(body, at, b + 1)
         }
     }
@@ -44,7 +44,7 @@ machine array_window(body: @|ir|::FlatIR, place: u64) -> Window terminates? {
         && body.places[place].kind == |ir|::PLACE_LOCAL && body.places[place].type_id == |ir|::TY_ARRAY
         && body.places[place].elem_type == |ir|::TY_U8 {
         true -> Window { backing: place, start: 0, end: body.places[place].field_count },
-        _ -> Window { .. }
+        _ -> Window { backing: 0, start: 0, end: 0 }
     }
 }
 
@@ -52,7 +52,7 @@ machine view_window(body: @|ir|::FlatIR, value: u64, first: u64, before: u64, ra
     let def: u64 = defining_inst(body, value, before);
     transition first > 0 && def >= first && def < |ir|::MAX_INSTS {
         true -> inspect(body, first, def, body.insts[def], range),
-        _ -> Window { .. }
+        _ -> Window { backing: 0, start: 0, end: 0 }
     }
     machine inspect(body: @|ir|::FlatIR, first: u64, i: u64, op: |ir|::Inst, range: RequestedRange) -> Window terminates? {
         transition {
@@ -60,15 +60,15 @@ machine view_window(body: @|ir|::FlatIR, value: u64, first: u64, before: u64, ra
             op.op == |ir|::OP_MAKE_SUBSLICE -> bounds(body, first, i, op, range),
             op.op == |ir|::OP_READ -> stored(body, op.arg0, first, i, range),
             op.op == |ir|::OP_ADMIT_DOMAIN || op.op == |ir|::OP_STRIP_DOMAIN -> view_window(body, op.arg0, first, i, range),
-            _ -> Window { .. }
+            _ -> Window { backing: 0, start: 0, end: 0 }
         }
     }
     machine whole(array: Window, len: u64, range: RequestedRange) -> Window terminates? {
         transition {
-            array.backing == 0 || len != array.end -> Window { .. },
+            array.backing == 0 || len != array.end -> Window { backing: 0, start: 0, end: 0 },
             !range.bounded -> array,
             range.start <= range.end && range.end <= len -> Window { backing: array.backing, start: range.start, end: range.end },
-            _ -> Window { .. }
+            _ -> Window { backing: 0, start: 0, end: 0 }
         }
     }
     machine bounds(body: @|ir|::FlatIR, first: u64, i: u64, op: |ir|::Inst, range: RequestedRange) -> Window terminates? {
@@ -76,17 +76,17 @@ machine view_window(body: @|ir|::FlatIR, value: u64, first: u64, before: u64, ra
         let hi: u64 = constant_inst(body, op.imm & 65535, i);
         transition lo > 0 && lo < |ir|::MAX_INSTS && hi > 0 && hi < |ir|::MAX_INSTS {
             true -> compose(body, op.arg0, first, i, body.insts[lo].imm, body.insts[hi].imm, range),
-            _ -> Window { .. }
+            _ -> Window { backing: 0, start: 0, end: 0 }
         }
     }
     machine compose(body: @|ir|::FlatIR, place: u64, first: u64, i: u64, lo: u64, hi: u64, range: RequestedRange) -> Window terminates? {
         transition {
-            lo > hi -> Window { .. },
+            lo > hi -> Window { backing: 0, start: 0, end: 0 },
             !range.bounded -> parent(body, place, first, i, RequestedRange { bounded: true, start: lo, end: hi }),
             range.start <= range.end && lo <= hi && range.end <= hi - lo
                 && lo <= 18446744073709551615 - range.start && lo <= 18446744073709551615 - range.end
                 -> parent(body, place, first, i, RequestedRange { bounded: true, start: lo + range.start, end: lo + range.end }),
-            _ -> Window { .. }
+            _ -> Window { backing: 0, start: 0, end: 0 }
         }
     }
     machine parent(body: @|ir|::FlatIR, place: u64, first: u64, i: u64, range: RequestedRange) -> Window terminates? {
@@ -101,7 +101,7 @@ machine view_window(body: @|ir|::FlatIR, value: u64, first: u64, before: u64, ra
         transition place > 0 && place < |ir|::MAX_PLACES && body.places[place].kind == |ir|::PLACE_LOCAL
             && body.places[place].type_id == |ir|::TY_SLICE && before > first && before <= |ir|::MAX_INSTS {
             true -> binding(body, place, first, before - 1, range),
-            _ -> Window { .. }
+            _ -> Window { backing: 0, start: 0, end: 0 }
         }
     }
     machine binding(body: @|ir|::FlatIR, place: u64, first: u64, i: u64, range: RequestedRange) -> Window
@@ -110,7 +110,7 @@ machine view_window(body: @|ir|::FlatIR, value: u64, first: u64, before: u64, ra
         transition {
             op.op == |ir|::OP_STORE && op.dst == place -> view_window(body, op.arg0, first, i, range),
             |ir|::observed_place_unchanged(body, i, i + 1) || op.op == |ir|::OP_NOP -> stored(body, place, first, i, range),
-            _ -> Window { .. }
+            _ -> Window { backing: 0, start: 0, end: 0 }
         }
     }
 }
@@ -136,17 +136,27 @@ machine read_window(body: @|ir|::FlatIR, win: Window, first: u64, at: u64, out: 
         let op: |ir|::Inst = body.insts[i];
         let descriptor_store: bool = op.op == |ir|::OP_STORE && op.dst > 0 && op.dst < |ir|::MAX_PLACES
             && op.dst != win.backing && body.places[op.dst].kind == |ir|::PLACE_LOCAL && body.places[op.dst].type_id == |ir|::TY_SLICE;
-        let next: u64 = match {
-            op.op == |ir|::OP_FIELD_WRITE && op.dst == win.backing && (body.inst_flags[i] & |ir|::INST_ERASED) == 0 -> write_field(body, win, i, op, prefix, out),
-            op.op == |ir|::OP_INDEX_WRITE && op.dst == win.backing && op.type_id == |ir|::TY_U8 && op.imm == 0
-                && (body.inst_flags[i] & |ir|::INST_ERASED) == 0 -> write_index(body, win, i, op, prefix, out),
-            descriptor_store || op.op == |ir|::OP_NOP || |ir|::observed_place_unchanged(body, i, i + 1) -> prefix,
-            _ -> win.start
+        let is_fw: bool = op.op == |ir|::OP_FIELD_WRITE && op.dst == win.backing && (body.inst_flags[i] & |ir|::INST_ERASED) == 0;
+        let is_iw: bool = op.op == |ir|::OP_INDEX_WRITE && op.dst == win.backing && op.type_id == |ir|::TY_U8 && op.imm == 0
+            && (body.inst_flags[i] & |ir|::INST_ERASED) == 0;
+        let is_keep: bool = descriptor_store || op.op == |ir|::OP_NOP || |ir|::observed_place_unchanged(body, i, i + 1);
+        let next: u64 = match is_fw {
+            true -> write_field(body, win, i, op, prefix, out),
+            _ -> match is_iw {
+                true -> write_index(body, win, i, op, prefix, out),
+                _ -> match is_keep {
+                    true -> prefix,
+                    _ -> win.start
+                }
+            }
         };
         scan(body, win, i + 1, at, next, out)
     }
     machine write_field(body: @|ir|::FlatIR, win: Window, i: u64, op: |ir|::Inst, prefix: u64, out: @mutable [u8]) -> u64 terminates? {
-        let width: u64 = match op.type_id { |ir|::TY_U8 -> 1, |ir|::TY_U64 -> 8, _ -> 0 };
+        let width: u64 = match op.type_id == |ir|::TY_U8 {
+            true -> 1,
+            _ -> match op.type_id == |ir|::TY_U64 { true -> 8, _ -> 0 }
+        };
         let def: u64 = constant_inst(body, op.arg0, i);
         transition width > 0 && def > 0 && def < |ir|::MAX_INSTS {
             true -> deposit(win, op.imm, width, body.insts[def].imm, prefix, out),
@@ -185,7 +195,7 @@ public machine read_array(body: @|ir|::FlatIR, place: u64, at: u64, out: @mutabl
 // means that no Boolean is known on this arrival.
 public machine observation(body: @|ir|::FlatIR, value: u64, at: u64, predicate: u64) -> u64 terminates? {
     let first: u64 = block_start(body, at, 1);
-    let win: Window = view_window(body, value, first, at, RequestedRange { .. });
+    let win: Window = view_window(body, value, first, at, RequestedRange { bounded: false, start: 0, end: 0 });
     transition win.backing > 0 && win.start <= win.end {
         true -> evaluate(body, win, first, at, win.end - win.start, predicate),
         _ -> 2
@@ -194,7 +204,7 @@ public machine observation(body: @|ir|::FlatIR, value: u64, at: u64, predicate: 
         mutable buffer: [u8; 2048];
         transition {
             predicate == 8 -> match len > 0 { true -> 1, _ -> 0 },
-            len <= 2048 && read_window(body, win, first, at, @mutable buffer[..]) -> apply(@buffer[..len], predicate),
+            len <= 2048 && read_window(body, win, first, at, @mutable buffer[..]) -> apply(@buffer[0..len], predicate),
             _ -> 2
         }
     }
