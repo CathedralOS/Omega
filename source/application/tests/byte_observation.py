@@ -294,13 +294,13 @@ def main():
         ]
         for compiler in compilers:
             check_literal_proofs(compiler, root, literals)
-        array = r'let data: [u8; 5] = "A\xE2\x82\xAC!";'
+        array = r'let octets: [u8; 5] = "A\xE2\x82\xAC!";'
         check_literal_proofs(omega, root, [
-            ("complete UTF-8 scalar", array, "@data[1..4]", "valid_utf8", True),
-            ("slice through a scalar", array, "@data[1..3]", "valid_utf8", False),
-            ("empty window", array, "@data[3..3]", "non_empty", False),
-            ("overwritten byte", 'mutable data: [u8; 1] = "A"; data[0] = 255;', "@data[..]", "ascii_only", False),
-            ("unknown replacement", 'mutable data: [u8; 1] = "A"; data[0] = value;', "@data[..]", "ascii_only", None),
+            ("complete UTF-8 scalar", array, "@octets[1..4]", "valid_utf8", True),
+            ("slice through a scalar", array, "@octets[1..3]", "valid_utf8", False),
+            ("empty window", array, "@octets[3..3]", "non_empty", False),
+            ("overwritten byte", 'mutable octets: [u8; 1] = "A"; octets[0] = 255;', "@octets[..]", "ascii_only", False),
+            ("unknown replacement", 'mutable octets: [u8; 1] = "A"; octets[0] = value;', "@octets[..]", "ascii_only", None),
         ])
 
     # 3. Compile-time rejections: unknown member, unknown alias, unrelated module, wrong arg type.
