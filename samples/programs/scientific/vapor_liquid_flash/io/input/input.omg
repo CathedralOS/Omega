@@ -15,7 +15,9 @@ public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::Sta
             false -> bad()
         }
     }
-    machine receive(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32) -> bool blocks? terminates? {
+    machine receive(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32) -> bool
+    requires bytes < 1024
+    blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> bad(),
@@ -23,48 +25,64 @@ public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::Sta
             |console|::ByteRead::Byte { value as character } -> blocks? classify(raw, value, scale, active, dot, digits, length, bytes, character)
         }
     }
-    machine classify(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32, character: i32) -> bool terminates? blocks? {
+    machine classify(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32, character: i32) -> bool
+    requires bytes < 1024
+    terminates? blocks? {
         transition length < 32 && character >= 48 && character <= 57 {
             true -> blocks? digit(raw, value, scale, dot, length, bytes, character),
             false -> blocks? punctuation(raw, value, scale, active, dot, digits, length, bytes, character)
         }
     }
-    machine digit(raw: @mutable Raw, value: f64, scale: f64, dot: bool, length: u32, bytes: u32, character: i32) -> bool terminates? blocks? {
+    machine digit(raw: @mutable Raw, value: f64, scale: f64, dot: bool, length: u32, bytes: u32, character: i32) -> bool
+    requires length < 32 && bytes < 1024
+    terminates? blocks? {
         let digit: f64 = (character as f64) - 48.0;
         transition dot {
             true -> blocks? fractional(raw, value, scale, digit, length, bytes),
             false -> blocks? integral(raw, value, digit, length, bytes)
         }
     }
-    machine fractional(raw: @mutable Raw, value: f64, scale: f64, digit: f64, length: u32, bytes: u32) -> bool terminates? blocks? {
+    machine fractional(raw: @mutable Raw, value: f64, scale: f64, digit: f64, length: u32, bytes: u32) -> bool
+    requires length < 32 && bytes < 1024
+    terminates? blocks? {
         transition { _ -> blocks? read(raw, value + digit * scale / 10.0, scale / 10.0, true, true, true, length + 1, bytes + 1) }
     }
-    machine integral(raw: @mutable Raw, value: f64, digit: f64, length: u32, bytes: u32) -> bool terminates? blocks? {
+    machine integral(raw: @mutable Raw, value: f64, digit: f64, length: u32, bytes: u32) -> bool
+    requires length < 32 && bytes < 1024
+    terminates? blocks? {
         let next: f64 = value * 10.0 + digit;
         transition next <= 20.0 {
             true -> blocks? read(raw, next, 1.0, true, false, true, length + 1, bytes + 1),
             false -> bad()
         }
     }
-    machine punctuation(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32, character: i32) -> bool terminates? blocks? {
+    machine punctuation(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32, character: i32) -> bool
+    requires bytes < 1024
+    terminates? blocks? {
         transition character == 46 && !dot && length < 32 {
             true -> blocks? read(raw, value, scale, true, true, digits, length + 1, bytes + 1),
             false -> blocks? delimiter(raw, value, active, digits, bytes, character)
         }
     }
-    machine delimiter(raw: @mutable Raw, value: f64, active: bool, digits: bool, bytes: u32, character: i32) -> bool terminates? blocks? {
+    machine delimiter(raw: @mutable Raw, value: f64, active: bool, digits: bool, bytes: u32, character: i32) -> bool
+    requires bytes < 1024
+    terminates? blocks? {
         transition character == 32 || character == 9 || character == 10 || character == 13 {
             true -> blocks? separate(raw, value, active, digits, bytes),
             false -> bad()
         }
     }
-    machine separate(raw: @mutable Raw, value: f64, active: bool, digits: bool, bytes: u32) -> bool terminates? blocks? {
+    machine separate(raw: @mutable Raw, value: f64, active: bool, digits: bool, bytes: u32) -> bool
+    requires bytes < 1024
+    terminates? blocks? {
         transition active {
             true -> blocks? capacity(raw, value, digits, bytes),
             false -> blocks? read(raw, 0.0, 1.0, false, false, false, 0, bytes + 1)
         }
     }
-    machine capacity(raw: @mutable Raw, value: f64, digits: bool, bytes: u32) -> bool terminates? blocks? {
+    machine capacity(raw: @mutable Raw, value: f64, digits: bool, bytes: u32) -> bool
+    requires bytes < 1024
+    terminates? blocks? {
         transition raw.count < 17 && digits {
             true -> blocks? store(raw, value, bytes),
             false -> bad()
