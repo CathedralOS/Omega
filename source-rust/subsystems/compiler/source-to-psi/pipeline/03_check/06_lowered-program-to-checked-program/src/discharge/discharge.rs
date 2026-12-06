@@ -18,8 +18,8 @@ mod verification;
 
 pub(crate) use goals::{
     ArrivalDisposition, ArrivalOutcome, VerifiedArrivalEvidence,
-    contains_non_integer_declaration_identity, decide_identity, decide_indexed_with_arrivals, goal,
-    split_mixed_identity_conjunction, unproved_conservation,
+    contains_non_integer_declaration_identity, decide_identity, decide_indexed,
+    decide_indexed_with_arrivals, goal, split_mixed_identity_conjunction, unproved_conservation,
 };
 #[cfg(test)]
 pub(crate) use knowledge_index::NarrowedKnowledge;
@@ -33,7 +33,7 @@ use machine::machine;
 pub(crate) use preparation::prepare;
 pub(crate) use preparation::{
     FormedMachine, InferenceAnalyses, MachineStructure, MachineStructures, ModuleReplays,
-    prepare_inhabitation,
+    prepare_inhabitation, with_prepared_machine,
 };
 #[cfg(test)]
 pub(crate) use substitution::published;
@@ -779,6 +779,12 @@ pub(crate) fn prepare_discharge<'l>(
         .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity"));
     let inhabitation = prepare_inhabitation(&elaboration.module, diagnostic)?;
     let unreached = Unreached::new(elaboration);
+    crate::effects::crashes::eliminate_impossible_undeclared_routes(
+        &mut scope,
+        &unreached,
+        &inhabitation,
+        activity,
+    )?;
     scope.finalize_callable_refinements(activity)?;
     let mut law_instances = scope
         .source()
