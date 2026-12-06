@@ -440,14 +440,18 @@ impl<'a> Prover<'a> {
         let ScalarType::Integer(integer) = left.scalar_type() else {
             return None;
         };
+        let mut bounds = self
+            .facts
+            .iter()
+            .map(Fact::proposition)
+            .filter(|fact| math_order_with_closed_endpoint(fact).is_some())
+            .peekable();
+        bounds.peek()?;
         let mut operands = Vec::new();
         for subject in self.definition_closure(proposition_subjects(goal)) {
             collect_term_values(&subject, &mut operands);
         }
-        if !self.facts.iter().any(|fact| {
-            math_order_with_closed_endpoint(fact.proposition()).is_some()
-                && fact.proposition().any_value_id(|id| operands.contains(&id))
-        }) {
+        if !bounds.any(|bound| bound.any_value_id(|id| operands.contains(&id))) {
             return None;
         }
         let (lower, upper) = if strict { (left, right) } else { (right, left) };
