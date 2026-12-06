@@ -710,6 +710,29 @@ fn a_nested_state_conserves_the_content_its_body_returns() {
     );
 }
 
+#[test]
+fn an_issuer_must_conserve_content_when_it_splits_a_claim() {
+    let imports = "use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;";
+    let source = format!(
+        "{imports}\n{}",
+        AUTHORED_INTERVAL_LAWS.replace(
+            "domain Region::Owned;",
+            "domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(split)>;",
+        )
+    );
+    let (accepted, report) = check_authored_law(&source, "split");
+    assert!(accepted, "{report}");
+
+    let gapped = source.replace("length: whole.length - cut } as +Owned", "length: 0 } as +Owned");
+    assert_ne!(gapped, source);
+    let (accepted, report) = check_authored_law(&gapped, "split");
+    assert!(
+        !accepted && report.contains("interval pieces") && report.contains("no proof found"),
+        "{report}"
+    );
+}
+
 /// A cast never introduces content, even for a domain that declares no
 /// access policy or backing: the root must come from an admitted provider.
 #[test]

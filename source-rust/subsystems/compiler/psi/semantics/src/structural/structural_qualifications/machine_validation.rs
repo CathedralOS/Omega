@@ -233,6 +233,15 @@ pub(super) fn validate_change(
                 "transferring conserved content cannot also introduce it",
             );
         }
+        if conserved && (subject != DisplayedSubject::Whole || !forwarded) {
+            if membership != Some(true) && !names_projection() {
+                return fresh();
+            }
+            return malformed(
+                machine,
+                "a structural cast needs a proved transfer of this exact content projection",
+            );
+        }
         match (&declared.establishment_routes, establishment) {
             (None, None) => {}
             (None, Some(_)) => {
@@ -280,15 +289,6 @@ pub(super) fn validate_change(
                     );
                 }
             }
-        }
-        if conserved && (subject != DisplayedSubject::Whole || !forwarded) {
-            if membership != Some(true) && !names_projection() {
-                return fresh();
-            }
-            return malformed(
-                machine,
-                "a structural cast needs a proved transfer of this exact content projection",
-            );
         }
     }
     if change
