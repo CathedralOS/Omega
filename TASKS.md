@@ -71,7 +71,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** Verify the 3 remaining programs from the [plain-to-qualified argument failures](https://github.com/CathedralOS/Omega/pull/8509) against their own expectations. A later refusal may expose a different obligation.
   - [Task activation](samples/spec/language/task_activation_surface) checks a token across suspension and transfers a linear task to its lifecycle operation.
-  - Replay two [retired probes](https://github.com/CathedralOS/Omega/pull/8780) from the parent of `5210ea784ff`. `calibration_monomial_power` stops at the recursive call to `show::tens`, and `decimal_state_contract` stops at `decimal::hundreds`. Both need a termination proof.
+  - Replay two [retired probes](https://github.com/CathedralOS/Omega/pull/8780) from the parent of `5210ea784ff`. `calibration_monomial_power` stops at the recursive call to `show::tens` and needs a termination proof. In `decimal_state_contract` with explicit private contracts, the trapping counter increment now satisfies `count <= 9`. The recursive call to `decimal::hundreds` still cannot prove `embed(rest) + embed(count) * 100 <= 999` after trapping subtraction and addition. The primitive-arithmetic replay checks. The trapping replay still needs the full sample gate.
 
 - **SAMPLE-SECTOR-REACH-AND-RESULT-DOMAIN.** Recheck the remaining historical result-domain failures.
   - Verify [the pump solver](samples/programs/scientific/pump_network_operating_point).
