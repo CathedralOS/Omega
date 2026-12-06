@@ -1,5 +1,5 @@
-//! The bitwise-within-prefix form of `IntegerAffineBound`, a provisional
-//! rule (`wiki/spec/proofs/foundation.md`, "Admitting an arithmetic rule").
+//! The bitwise-within-prefix form of `IntegerAffineBound`, derived in the
+//! checked mathematical kernel via power-of-two bitwise block splitting.
 //!
 //! For `result = operand & literal` or `result = operand | literal` with a
 //! nonnegative literal, the kernel bounds the result from both bounds of the
@@ -375,7 +375,7 @@ fn one_bound_alone_still_takes_the_one_endpoint_step() {
 }
 
 #[test]
-fn an_acceptance_records_the_provisional_row_and_its_definition() {
+fn an_acceptance_records_the_checked_row_and_its_definition() {
     for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
         let integer = carrier(sign);
         let (facts, axioms, proof) = mask_case(integer);
@@ -397,7 +397,7 @@ fn an_acceptance_records_the_provisional_row_and_its_definition() {
                 .rules
                 .contains(&AcceptedProofRule::IntegerAffineBound)
         );
-        assert!(AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix.is_provisional());
+        assert!(!AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix.is_provisional());
         let cited: Vec<usize> = accepted
             .semantic_axioms
             .iter()
