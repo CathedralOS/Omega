@@ -8,11 +8,12 @@ use {compiler_source_to_psi}/index_test.omg as index_test;
 use {compiler_source_to_psi}/mono.omg as mono;
 use {compiler_source_to_psi}/lower_test.omg as lower_test;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/check_test.omg as check_test;
 use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_test.omg as emit_test;
+use emit_test.omg as emit_test;
 use {compiler_psi_to_native}/pe64.omg as pe64;
-use {compiler_psi_to_native}/pe64_test.omg as pe64_test;
+use pe64_test.omg as pe64_test;
 use m14_test.omg as m14_test;
 use m15_test.omg as m15_test;
 use m16_test.omg as m16_test;
@@ -180,7 +181,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             let code: u64 = |check_test|::run_shard_0_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs);
             code
         }
@@ -190,7 +191,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             let code: u64 = |check_test|::run_shard_1_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs);
             code
         }
@@ -200,7 +201,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             let code: u64 = |check_test|::run_shard_2_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs);
             code
         }
@@ -210,7 +211,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             mutable out: |emit|::OutputBuffer;
             let code: u64 = |emit_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out) as u64;
             code
@@ -221,7 +222,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             mutable out: |emit|::OutputBuffer;
             mutable img: |pe64|::Pe64Image;
             let code: u64 = bool_to_code(|pe64_test|::run_shard_0(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img));
@@ -233,7 +234,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             mutable out: |emit|::OutputBuffer;
             mutable img: |pe64|::Pe64Image;
             let code: u64 = bool_to_code(|pe64_test|::run_shard_1(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img));
@@ -245,7 +246,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             mutable out: |emit|::OutputBuffer;
             mutable img: |pe64|::Pe64Image;
             let code: u64 = bool_to_code(|pe64_test|::run_shard_2(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img));
@@ -257,7 +258,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             mutable out: |emit|::OutputBuffer;
             mutable img: |pe64|::Pe64Image;
             let code: u64 = bool_to_code(|pe64_test|::run_shard_3(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img));
@@ -268,7 +269,7 @@ terminates? {
             mutable ts: |lex|::TokenStream;
             mutable prog: |arena|::ProgramArena;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             mutable out: |emit|::OutputBuffer;
             let code: u64 = bool_to_code(|m14_test|::run_all(@mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out));
             code
@@ -279,7 +280,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             mutable out: |emit|::OutputBuffer;
             let code: u64 = bool_to_code(|m15_test|::run_all(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out));
             code
@@ -290,7 +291,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             mutable out: |emit|::OutputBuffer;
             let code: u64 = |m16_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out);
             code
@@ -301,7 +302,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             mutable out: |emit|::OutputBuffer;
             let code: u64 = |m17_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out);
             code
@@ -312,7 +313,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             mutable out: |emit|::OutputBuffer;
             let code: u64 = |m18_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out);
             code
@@ -321,7 +322,7 @@ terminates? {
         machine exec_layer12() -> u64 reaches none terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             let code: u64 = |m19_test|::run_all_diag(@mutable prog, @mutable ir, @mutable cs);
             code
         }
@@ -339,7 +340,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             mutable out: |emit|::OutputBuffer;
             let code: u64 = |m21_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out) as u64;
             code
@@ -349,7 +350,7 @@ terminates? {
             mutable ts: |lex|::TokenStream;
             mutable prog: |arena|::ProgramArena;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             mutable out: |emit|::OutputBuffer;
             let code: u64 = |m22_test|::run_all_diag(@mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out) as u64;
             code
@@ -370,7 +371,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             let code: u64 = |mod_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs) as u64;
             code
         }
@@ -379,7 +380,7 @@ terminates? {
             mutable ts: |lex|::TokenStream;
             mutable prog: |arena|::ProgramArena;
             mutable ir: |fir|::FlatIR;
-            mutable cs: |chk|::CheckState;
+            mutable cs: |cst|::CheckState;
             let code: u64 = |m25_test|::run_all_diag(@mutable ts, @mutable prog, @mutable ir, @mutable cs);
             code
         }

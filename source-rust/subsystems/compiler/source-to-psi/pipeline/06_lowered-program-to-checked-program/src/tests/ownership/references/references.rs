@@ -863,10 +863,10 @@ machine entry() {
     let detail = graph_refusal.in_module(module);
     assert!(detail.starts_with(reason), "{detail}");
     let rejected = crate::judge_compilation(missing_lifetimes).remove(0);
-    let Ok(RouteVerdict::FallBack(refused)) = rejected else {
+    let Err(crate::CompilationRefusal::Elaboration(refused)) = rejected else {
         panic!("missing lifetime evidence must refuse the selected call: {rejected:?}");
     };
-    assert_eq!(refused.reason, RefusalReason::Unsupported);
+    assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
     assert_eq!(refused.site.in_machine().unwrap().0, caller);
     assert_eq!(
         refused.site.in_machine().unwrap().1,
@@ -1059,7 +1059,7 @@ fn an_original_returned_reference_keeps_its_backing_and_excludes_its_parent() {
     ));
     assert_eq!(
         conflicts[0].statement,
-        "storage is changed while a conflicting reference remains live"
+        "mutates `original` while local borrow `child` is still active"
     );
 }
 

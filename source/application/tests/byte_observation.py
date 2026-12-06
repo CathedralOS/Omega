@@ -117,6 +117,27 @@ def check_rejected(compilers, directory, entry, label):
             raise AssertionError(f"{label} ({compiler}): unexpectedly accepted")
 
 
+def check_literal_proofs(compiler, directory, cases):
+    for name, setup, argument, predicate, truth in cases:
+        for required in (True, False):
+            condition = "result" if required else "!result"
+            (directory / "main.omg").write_text(
+                "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
+                f"machine proof(value: u8) -> bool ensures {condition} {{ {setup} |bytes|::{predicate}({argument}) }}\n"
+                "machine main() { let ignored: bool = proof(65); }\n"
+            )
+            result = subprocess.run(
+                [str(compiler), "--check", "--target", "linux_x86_64", "main.omg"],
+                cwd=directory, capture_output=True, text=True, timeout=120,
+            )
+            output = result.stdout + result.stderr
+            accepted = truth is not None and required == truth
+            if result.returncode != int(not accepted) or (
+                not accepted and "cannot prove ensures" not in output and "postcondition not proved" not in output
+            ):
+                raise AssertionError(f"{name}, ensures {condition} ({compiler}): exit {result.returncode}\n{output}")
+
+
 def write_build(directory, target_entry_target):
     (directory / "build.omg").write_text(
         "use main.omg as app;\n\n"
@@ -225,6 +246,47 @@ machine main() crashes? Trap {
 """
 
 
+def check_contracts(compilers):
+    prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+machine consume(view: @[u8]) requires |bytes|::ascii_only(view) {}
+machine non_ascii(view: @[u8]) requires !|bytes|::ascii_only(view) {}
+"""
+    cases = [
+        ("forwarded requirement", "requires |bytes|::ascii_only(view)", "consume(view);", True),
+        ("successful guard", "", "match |bytes|::ascii_only(view) { true -> { consume(view); }, _ -> {} };", True),
+        ("guard proves its negation", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> { non_ascii(view); } };", True),
+        ("ignored observation", "", "let ignored: bool = |bytes|::ascii_only(view); consume(view);", False),
+        ("false arm", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> { consume(view); } };", False),
+        ("unchecked join", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> {} }; consume(view);", False),
+        (
+            "observation on only one incoming path", "",
+            "let allowed: bool = match other.length == 0 { true -> |bytes|::ascii_only(view), _ -> true }; "
+            "match allowed { true -> { consume(view); }, _ -> {} };", False,
+        ),
+        ("different view", "requires |bytes|::ascii_only(other)", "consume(view);", False),
+        ("justified postcondition", "requires |bytes|::ascii_only(view) ensures |bytes|::ascii_only(view)", "", True),
+        ("unjustified postcondition", "ensures |bytes|::ascii_only(view)", "", False),
+        ("different predicate", "requires |bytes|::no_nul(view)", "consume(view);", False),
+    ]
+    with scratch_dir() as tmp:
+        directory = Path(tmp)
+        for label, clause, body, accepted in cases:
+            (directory / "main.omg").write_text(
+                prelude + f"machine caller(view: @[u8], other: @[u8]) {clause} {{ {body} }}\n"
+            )
+            for compiler in compilers:
+                run = subprocess.run(
+                    [str(compiler), "--check", "--target", "linux_x86_64", "main.omg"],
+                    cwd=directory, capture_output=True, text=True, timeout=120,
+                )
+                output = run.stdout + run.stderr
+                messages = ("cannot prove ensures", "ensures postcondition not proved") if clause.startswith("ensures") else (
+                    "cannot prove requires", "callee requires precondition not proved",
+                )
+                if run.returncode != int(not accepted) or (not accepted and not any(msg in output for msg in messages)):
+                    raise AssertionError(f"{label} ({compiler}): exit {run.returncode}\n{output}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rust", type=Path)
@@ -234,6 +296,7 @@ def main():
     omega = args.omega.resolve(strict=True)
     compilers = [rust, omega]
     native_tgt = host_target()
+    check_contracts(compilers)
 
     # 1. Existing UTF-8 witness fixture must exit 0 under both CLIs (Psi + .psi replay).
     for compiler in compilers:
@@ -261,6 +324,49 @@ def main():
         write_build(root, native_tgt)
         for compiler in compilers:
             run_native(compiler, root, native_tgt, expected_exit=0)
+
+    # A predicate with constant input proves its computed Boolean independently of a branch.
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        literals = [
+            ("ascii in a packed literal", "", '"sixteen-ascii-bytes"', "ascii_only", True),
+            ("bad continuation", "", r'"a\xff"', "valid_utf8", False),
+            ("embedded NUL", "", r'"a\0b"', "no_nul", False),
+            ("empty literal", "", '""', "non_empty", False),
+        ]
+        for compiler in compilers:
+            check_literal_proofs(compiler, root, literals)
+        array = r'let octets: [u8; 5] = "A\xE2\x82\xAC!";'
+        check_literal_proofs(omega, root, [
+            ("complete UTF-8 scalar", array, "@octets[1..4]", "valid_utf8", True),
+            ("slice through a scalar", array, "@octets[1..3]", "valid_utf8", False),
+            ("empty window", array, "@octets[3..3]", "non_empty", False),
+            ("overwritten byte", 'mutable octets: [u8; 1] = "A"; octets[0] = 255;', "@octets[..]", "ascii_only", False),
+            ("unknown replacement", 'mutable octets: [u8; 1] = "A"; octets[0] = value;', "@octets[..]", "ascii_only", None),
+        ])
+
+    # Both returned literals remain live across the second call.
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        first = "A" * 257
+        second = "B" * 257
+        (root / "main.omg").write_text(
+            f'machine first() -> @[u8] {{ "{first}" }}\n'
+            f'machine second() -> @[u8] {{ "{second}" }}\n'
+            """machine main() crashes? Trap {
+    let a: @[u8] = first();
+    let b: @[u8] = second();
+    transition a.length == 257 && b.length == 257 {
+        true -> { transition a[0] == 65 && b[0] == 66 { true -> {}, _ -> fail() } },
+        _ -> fail()
+    }
+    machine fail() crashes Trap { crash Trap; }
+}
+"""
+        )
+        write_build(root, native_tgt)
+        for compiler in compilers:
+            run_native(compiler, root, native_tgt)
 
     # 3. Compile-time rejections: unknown member, unknown alias, unrelated module, wrong arg type.
     with scratch_dir() as tmp:

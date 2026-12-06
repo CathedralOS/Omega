@@ -8,6 +8,8 @@ Code, create an ignored checkout-local link when `.claude/skills` is absent:
 - Windows PowerShell: `New-Item -ItemType Directory -Force .claude; New-Item -ItemType Junction -Path .claude/skills -Target (Resolve-Path .agents/skills)`
 - macOS/Linux shell: `mkdir -p .claude && ln -s ../.agents/skills .claude/skills`
 
+**Never work in the main checkout directory.** Always create or acquire a worktree under `.agents/worktrees/` (or the `.agents/worktree/worker-N` pool via `mbx xtask worktree acquire`) before editing files, building, or creating commits, so the main directory stays clean and fast-forwards on `git pull`.
+
 **Skill invocation.** Use a repository skill only when the user explicitly asks for that skill in chat. This also applies to workers and to links between skills. Otherwise carry out the task using the project instructions and ordinary tools.
 
 Omega is a proof-checked systems language whose programs are data-oriented

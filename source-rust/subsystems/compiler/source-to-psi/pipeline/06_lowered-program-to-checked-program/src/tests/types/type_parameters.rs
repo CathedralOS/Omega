@@ -1254,8 +1254,9 @@ fn specialized_calls_keep_independent_input_and_result_lifetimes() {
             assert!(
                 verdicts.iter().any(|verdict| matches!(
                     verdict,
-                    Ok(RouteVerdict::FallBack(refusal))
-                        if refusal.detail.contains("call that gives one lifetime two regions")
+                    Ok(RouteVerdict::Rejected { violations, .. })
+                        if violations.iter().any(|v| v.statement.contains("distinct lifetimes")
+                            && v.statement.contains("'left") && v.statement.contains("'right"))
                 )),
                 "the call's result cannot borrow the other input: {verdicts:?}"
             );

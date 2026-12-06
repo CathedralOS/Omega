@@ -92,7 +92,7 @@ pub(crate) fn knowledge_proposition(
 pub(crate) fn position(index: usize, machine: MachineId) -> Checked<u32> {
     u32::try_from(index).map_err(|_| {
         refusal(
-            RefusalReason::Unsupported,
+            RefusalReason::ForeignIdentity,
             machine,
             Construct::Machine,
             "clause position exceeds u32",
@@ -100,12 +100,34 @@ pub(crate) fn position(index: usize, machine: MachineId) -> Checked<u32> {
     })
 }
 
+/// Whether `error` reports a genuinely unimplemented integer carrier/width
+/// boundary rather than a malformed Terminal Psi operation or schema mismatch.
+pub(crate) fn is_unsupported_operation_semantics(
+    error: &terminal_semantics::OperationSemanticError,
+) -> bool {
+    use terminal_semantics::OperationSemanticError as Error;
+    matches!(
+        error,
+        Error::NonzeroDivisorRequiresFixedInteger(_)
+            | Error::ExactDivisionRequiresFixedInteger(_)
+            | Error::ExactShiftCountRequiresFixedValueInteger(_)
+            | Error::ExactShiftCountRequiresFixedCountInteger(_)
+            | Error::ExactArithmeticRequiresFixedInteger(_)
+            | Error::ExactCastUnsupportedCarriers { .. }
+            | Error::UnresolvedIntegerWidth(_)
+    )
+}
+
 pub(crate) fn semantics_refusal(
     machine: MachineId,
     operation: semantic_vocabulary::OperationId,
 ) -> impl Fn(terminal_semantics::OperationSemanticError) -> Refusal {
     move |error| Refusal {
-        reason: RefusalReason::Unsupported,
+        reason: if is_unsupported_operation_semantics(&error) {
+            RefusalReason::Unsupported
+        } else {
+            RefusalReason::ForeignIdentity
+        },
         site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Operation(operation)),
         source_span: None,
         detail: format!("operation semantics {error:?}"),
@@ -198,6 +220,16 @@ pub(crate) enum Unbound {
 }
 
 impl Unbound {
+    /// A malformed clause or table identity defect, localized to the caller's
+    /// `(machine, concerns)` when converted via `Unbound::refusal`.
+    pub(crate) fn foreign(detail: &'static str) -> Self {
+        Self::Refused(Refusal::at(
+            RefusalReason::ForeignIdentity,
+            terminal_check_tables::RefusalSite::Program,
+            detail,
+        ))
+    }
+
     pub(crate) fn refusal(self, machine: MachineId, concerns: Construct) -> Refusal {
         match self {
             Self::Unsupported(detail) => {
@@ -211,7 +243,12 @@ impl Unbound {
                 concerns,
                 detail,
             ),
-            Self::Refused(refusal) => refusal,
+            Self::Refused(mut refused) => {
+                if matches!(refused.site, terminal_check_tables::RefusalSite::Program) {
+                    refused.site = terminal_check_tables::RefusalSite::Machine(machine, concerns);
+                }
+                refused
+            }
         }
     }
 }
@@ -348,7 +385,7 @@ pub(crate) fn substitute_goal(
                 let left = std::mem::replace(left, ScalarTerm::Boolean(false));
                 let right = std::mem::replace(right, ScalarTerm::Boolean(false));
                 terminal_codec::contract_forms::equal(left, right)
-                    .map_err(|_| Unbound::Unsupported("an erased equality has no canonical form"))
+                    .map_err(|_| Unbound::foreign("an erased equality has no canonical form"))
             } else {
                 Ok(substituted)
             }
@@ -536,7 +573,7 @@ pub(crate) fn erased_actuals(
             })
     {
         return Err(refuse(
-            RefusalReason::Unsupported,
+            RefusalReason::ForeignIdentity,
             "erased proof argument does not supply its declared evidence",
         ));
     }
@@ -570,10 +607,11 @@ pub(crate) fn erased_actuals(
             }
             | ScalarTerm::Value { .. }
             | ScalarTerm::Integer { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
             | ScalarTerm::Boolean(_)
             | ScalarTerm::DeclarationApplication { .. } => Ok((formal.id, term.clone())),
             _ => Err(refuse(
-                RefusalReason::Unsupported,
+                RefusalReason::ForeignIdentity,
                 "erased actual is not a scalar proof input",
             )),
         })
@@ -616,7 +654,7 @@ impl Bindings for ErasedTerms<'_> {
             return self.runtime.value(id, scalar_type);
         };
         if supplied.scalar_type() != scalar_type {
-            return Err(Unbound::Unsupported(
+            return Err(Unbound::foreign(
                 "erased actual type differs from the formal's",
             ));
         }
@@ -713,16 +751,13 @@ pub(crate) fn scalar_actual(
     let actual = usize::try_from(id.get() - 1)
         .ok()
         .and_then(|position| actuals.get(position))
-        .ok_or(Unbound::Unsupported(
-            "clause names a value that is not a formal",
-        ))?;
-    let row = tables.values.get(*actual).ok_or(Unbound::Unsupported(
-        "actual is past the end of the caller's values",
-    ))?;
+        .ok_or_else(|| Unbound::foreign("clause names a value that is not a formal"))?;
+    let row = tables
+        .values
+        .get(*actual)
+        .ok_or_else(|| Unbound::foreign("actual is past the end of the caller's values"))?;
     if row.scalar_type != scalar_type {
-        return Err(Unbound::Unsupported(
-            "actual type differs from the formal's",
-        ));
+        return Err(Unbound::foreign("actual type differs from the formal's"));
     }
     Ok(ScalarTerm::value(*actual, scalar_type))
 }
@@ -749,7 +784,7 @@ impl Bindings for CollectionContractBindings<'_> {
         _path: &[CanonicalStructuralPathSegment],
         _scalar_type: ScalarType,
     ) -> Result<ScalarTerm, Unbound> {
-        Err(Unbound::Unsupported(
+        Err(Unbound::foreign(
             "core collection contract cannot project arbitrary storage fields",
         ))
     }
@@ -761,17 +796,17 @@ impl Bindings for CollectionContractBindings<'_> {
         scalar_type: semantic_vocabulary::IntegerType,
     ) -> Result<ScalarTerm, Unbound> {
         if root.get() != 1 || !path.is_empty() {
-            return Err(Unbound::Unsupported(
+            return Err(Unbound::foreign(
                 "core collection contract extent must name the collection parameter",
             ));
         }
         let expected = ScalarType::Integer(scalar_type);
         if let Some(length) = self.contract.collection_length {
-            let row = self.tables.values.get(length).ok_or(Unbound::Unsupported(
-                "collection length value is past the end of this machine's values",
-            ))?;
+            let row = self.tables.values.get(length).ok_or_else(|| {
+                Unbound::foreign("collection length value is past the end of this machine's values")
+            })?;
             if row.scalar_type != expected {
-                return Err(Unbound::Unsupported(
+                return Err(Unbound::foreign(
                     "collection length carrier differs from contract extent type",
                 ));
             }
@@ -779,13 +814,13 @@ impl Bindings for CollectionContractBindings<'_> {
         }
         if let Some(extent) = &self.contract.extent {
             if extent.scalar_type() != expected {
-                return Err(Unbound::Unsupported(
+                return Err(Unbound::foreign(
                     "collection extent carrier differs from contract extent type",
                 ));
             }
             return Ok(extent.clone());
         }
-        Err(Unbound::Unsupported(
+        Err(Unbound::foreign(
             "core collection contract has neither a measured length nor a declared extent",
         ))
     }
@@ -796,7 +831,7 @@ impl Bindings for CollectionContractBindings<'_> {
         _path: &[CanonicalStructuralPathSegment],
         _case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, Unbound> {
-        Err(Unbound::Unsupported(
+        Err(Unbound::foreign(
             "core collection contract cannot inspect sum cases",
         ))
     }
@@ -832,7 +867,11 @@ pub(crate) fn at_call_actuals<'a>(
         invocation,
     )?;
     let formals = call.structural_inputs();
-    match row.site {
+    let site = match row.site {
+        InvocationSite::Operation(operation) => terminal_psi::CallSite::Operation(operation),
+        InvocationSite::InvokeNoNormal(edge) | InvocationSite::ExternalCompletion(edge) => {
+            terminal_psi::CallSite::Edge(edge)
+        }
         InvocationSite::Cleanup {
             edge,
             action_ordinal,
@@ -846,6 +885,20 @@ pub(crate) fn at_call_actuals<'a>(
                 action_ordinal,
                 concerns,
             )?;
+            return state(
+                clause,
+                &mut ErasedTerms {
+                    terms: &erased,
+                    runtime: &mut runtime,
+                },
+            )
+            .map_err(|unbound| unbound.refusal(id, concerns));
+        }
+    };
+    let mut runtime = storage.at_call(references, tables, &row.actuals, formals, site, concerns)?;
+    runtime
+        .freeze_erased_terms(&mut erased, |id| clause.any_value_id(|found| found == id))
+        .and_then(|()| {
             state(
                 clause,
                 &mut ErasedTerms {
@@ -853,24 +906,8 @@ pub(crate) fn at_call_actuals<'a>(
                     runtime: &mut runtime,
                 },
             )
-        }
-        site => {
-            let mut runtime =
-                storage.at_call(references, tables, &row.actuals, formals, site, concerns)?;
-            runtime
-                .freeze_erased_terms(&mut erased, |id| clause.any_value_id(|found| found == id))
-                .and_then(|()| {
-                    state(
-                        clause,
-                        &mut ErasedTerms {
-                            terms: &erased,
-                            runtime: &mut runtime,
-                        },
-                    )
-                })
-        }
-    }
-    .map_err(|unbound| unbound.refusal(id, concerns))
+        })
+        .map_err(|unbound| unbound.refusal(id, concerns))
 }
 
 /// The scalar value an operation defines, if any: a call's result value.
@@ -887,4 +924,240 @@ pub(crate) fn operation_result(
             terminal_psi::OperationResult::Scalar(declaration) => Some(declaration.id),
             _ => None,
         })
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+    use arena::NumericId;
+    use semantic_vocabulary::{
+        IeeeFloatFormat, IeeeFloatValue, IntegerSign, IntegerType, ProofTerm,
+    };
+    use terminal_check_tables::contracts::CollectionOperationContract;
+    use terminal_check_tables::values::{ValueOrigin, ValueRow};
+
+    fn u64_type() -> IntegerType {
+        IntegerType::new(IntegerSign::Unsigned, 64).unwrap()
+    }
+
+    #[test]
+    fn semantics_refusal_separates_malformed_ir_from_unsupported_carriers() {
+        let machine = MachineId::new(1).unwrap();
+        let op = OperationId::new(2).unwrap();
+        let refuse = semantics_refusal(machine, op);
+        let malformed = refuse(terminal_semantics::OperationSemanticError::UnknownValue(
+            ValueId::new(9).unwrap(),
+        ));
+        assert_eq!(malformed.reason, RefusalReason::ForeignIdentity);
+        let unsupported =
+            refuse(terminal_semantics::OperationSemanticError::UnresolvedIntegerWidth(u64_type()));
+        assert_eq!(unsupported.reason, RefusalReason::Unsupported);
+    }
+
+    #[test]
+    fn erased_actuals_admits_float_literals_and_rejects_malformed_inputs_as_foreign_identity() {
+        let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(
+            "machine callee(x [erased]: u64) {} machine entry() { callee(1u64); }",
+        ));
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("fixture must lower")
+        .program;
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+        else {
+            panic!("expected prepared compilation");
+        };
+        let mut elaboration = prepared.closure.expect("fixture closure must elaborate");
+        let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+        let callee_index = elaboration
+            .module
+            .machines
+            .iter()
+            .position(|machine| !machine.contract.erased_scalar_formals.is_empty())
+            .expect("callee must have an erased scalar formal");
+        let formal_id = elaboration.module.machines[callee_index]
+            .contract
+            .erased_scalar_formals[0]
+            .id;
+        elaboration.module.machines[callee_index]
+            .contract
+            .erased_scalar_formals[0]
+            .scalar_type = f64_ty;
+        let caller_index = 1 - callee_index;
+        let caller = &elaboration.module.machines[caller_index];
+        let caller_tables = elaboration
+            .tables
+            .machines
+            .get(caller.id)
+            .expect("caller tables");
+        let (invocation, row) = caller_tables
+            .invocations
+            .iter()
+            .next()
+            .expect("caller must invoke callee");
+        let call =
+            call_contracts::invocation(&elaboration.module, caller, caller_tables, invocation, row)
+                .expect("call contract must resolve");
+
+        let float_lit = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(1.5f64.to_bits()));
+        let float_inputs = call_contracts::Inputs {
+            erased_arguments: std::slice::from_ref(&float_lit),
+            erased_proof_arguments: &[],
+            ..call.inputs
+        };
+        let bound = erased_actuals(
+            &elaboration.module,
+            &call.contract,
+            float_inputs,
+            caller.id,
+            invocation,
+        )
+        .expect("IeeeFloatLiteral erased actual must be accepted");
+        assert_eq!(bound, vec![(formal_id, float_lit.clone())]);
+
+        // Negative twin 1: mismatched erased proof argument count -> ForeignIdentity.
+        let extra_proof = [ProofTerm::InvocationFormal { position: 0 }];
+        let bad_proof = erased_actuals(
+            &elaboration.module,
+            &call.contract,
+            call_contracts::Inputs {
+                erased_proof_arguments: &extra_proof,
+                ..float_inputs
+            },
+            caller.id,
+            invocation,
+        )
+        .expect_err("extra erased proof argument must refuse");
+        assert_eq!(bad_proof.reason, RefusalReason::ForeignIdentity);
+
+        // Negative twin 2: non-Current field term in erased actual -> ForeignIdentity.
+        let entry_field = ScalarTerm::IeeeFloatField {
+            version: semantic_vocabulary::ContentPlaceVersion::Entry,
+            root: PlaceId::new(1).unwrap(),
+            path: Vec::new(),
+            format: IeeeFloatFormat::Binary64,
+        };
+        let bad_term = erased_actuals(
+            &elaboration.module,
+            &call.contract,
+            call_contracts::Inputs {
+                erased_arguments: std::slice::from_ref(&entry_field),
+                ..float_inputs
+            },
+            caller.id,
+            invocation,
+        )
+        .expect_err("Entry-versioned field in erased actual must refuse");
+        assert_eq!(bad_term.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn scalar_actual_and_collection_contract_faults_refuse_as_foreign_identity() {
+        let machine = MachineId::new(1).unwrap();
+        let concerns = Construct::Obligation(ObligationId::new(1).unwrap());
+        let mut tables = MachineTables::default();
+        tables.values.push(ValueRow {
+            scalar_type: ScalarType::Boolean,
+            origin: ValueOrigin::MachineParameter { position: 0 },
+            rigid: None,
+        });
+        let u64_ty = ScalarType::Integer(u64_type());
+
+        let missing_formal = scalar_actual(&[], &tables, ValueId::new(1).unwrap(), u64_ty)
+            .unwrap_err()
+            .refusal(machine, concerns);
+        assert_eq!(missing_formal.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            missing_formal.site,
+            terminal_check_tables::RefusalSite::Machine(machine, concerns)
+        );
+
+        let missing_actual = scalar_actual(
+            &[ValueId::new(9).unwrap()],
+            &tables,
+            ValueId::new(1).unwrap(),
+            u64_ty,
+        )
+        .unwrap_err()
+        .refusal(machine, concerns);
+        assert_eq!(missing_actual.reason, RefusalReason::ForeignIdentity);
+
+        let wrong_type = scalar_actual(
+            &[ValueId::new(1).unwrap()],
+            &tables,
+            ValueId::new(1).unwrap(),
+            u64_ty,
+        )
+        .unwrap_err()
+        .refusal(machine, concerns);
+        assert_eq!(wrong_type.reason, RefusalReason::ForeignIdentity);
+
+        let contract = CollectionOperationContract {
+            site: terminal_check_tables::obligations::ExecutionSite::Operation(
+                OperationId::new(1).unwrap(),
+            ),
+            primitive: language_core::sealed_intrinsics::CollectionPrimitive::Read,
+            terminal_obligation: None,
+            point: ProgramPoint::BlockEntry(semantic_vocabulary::BlockId::new(1).unwrap()),
+            collection_place: terminal_check_tables::ExactPlaceId::new(1).unwrap(),
+            collection_length: None,
+            extent: None,
+            scalar_actuals: Vec::new(),
+            result_place: None,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            requirement_obligations: Vec::new(),
+        };
+        let mut bindings = CollectionContractBindings {
+            contract: &contract,
+            tables: &tables,
+        };
+        for err in [
+            bindings
+                .field(
+                    semantic_vocabulary::ContentPlaceVersion::Current,
+                    PlaceId::new(1).unwrap(),
+                    &[],
+                    ScalarType::Boolean,
+                )
+                .unwrap_err(),
+            bindings
+                .extent(PlaceId::new(2).unwrap(), &[], u64_type())
+                .unwrap_err(),
+            bindings
+                .extent(PlaceId::new(1).unwrap(), &[], u64_type())
+                .unwrap_err(),
+            bindings
+                .case(
+                    PlaceId::new(1).unwrap(),
+                    &[],
+                    StructuralCaseId::new(1).unwrap(),
+                )
+                .unwrap_err(),
+        ] {
+            let refused = err.refusal(machine, concerns);
+            assert_eq!(
+                refused.reason,
+                RefusalReason::ForeignIdentity,
+                "{refused:?}"
+            );
+            assert_eq!(
+                refused.site,
+                terminal_check_tables::RefusalSite::Machine(machine, concerns)
+            );
+        }
+    }
 }

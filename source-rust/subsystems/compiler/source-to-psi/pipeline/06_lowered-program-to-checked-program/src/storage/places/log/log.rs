@@ -288,9 +288,17 @@ impl<'a> Storage<'a> {
         let record = self.declaration(application.record, concerns)?;
         for realization in &application.realizations {
             let mut groups = terminal_psi::layouts::overlay::OverlayFields::default();
-            groups
-                .add(record, realization)
-                .map_err(|reason| self.unsupported(concerns, reason))?;
+            groups.add(record, realization).map_err(|reason| {
+                if reason == "overlay writes need proof of the record requirements"
+                    || reason == "overlay access needs proof of the member's scalar validity"
+                {
+                    self.unsupported(concerns, reason)
+                } else if reason == "unsupported overlay integer width" {
+                    refusal(RefusalReason::Violation, self.machine, concerns, reason)
+                } else {
+                    self.foreign(concerns, reason)
+                }
+            })?;
             groups
                 .check_values(|field| {
                     let RecordFieldValue::Scalar { value, .. } =
@@ -312,7 +320,9 @@ impl<'a> Storage<'a> {
                         semantic_vocabulary::IntegerValue::Unsigned(value) => value,
                     })
                 })
-                .map_err(|reason| self.unsupported(concerns, reason))?;
+                .map_err(|reason| {
+                    refusal(RefusalReason::Violation, self.machine, concerns, reason)
+                })?;
         }
         Ok(())
     }
@@ -391,9 +401,9 @@ impl<'a> Storage<'a> {
                 };
                 if !cell.is_supported() || cell.bounds().is_some() || resident_obligation.is_some()
                 {
-                    return Err(self.unsupported(
+                    return Err(self.foreign(
                         concerns,
-                        "internal compiler error: atomic variable is missing its initialization proof check",
+                        "atomic variable has an unsupported or unchecked resident type",
                     ));
                 }
                 if !event.ordering_is_legal() {
@@ -497,7 +507,10 @@ impl<'a> Storage<'a> {
                     .shape;
                 if matches!(shape, StructuralTypeShape::ElementView { .. }) {
                     if !super::is_shared_view(shape) {
-                        return Err(self.unsupported(concerns, "mutable sequence construction"));
+                        return Err(self.foreign(
+                            concerns,
+                            "mutable sequence construction must borrow storage instead of forming an array literal",
+                        ));
                     }
                     // The operation's actual element arguments are required
                     // established by operation_uses. Its result is a descriptor,
@@ -1263,9 +1276,7 @@ impl<'a> Storage<'a> {
                     || crate::result_equation(self.module, self.lowered, operation, value_types)?
                         .is_none()
                 {
-                    return Err(
-                        self.unsupported(concerns, "an operation whose stores are not derived")
-                    );
+                    return Err(self.foreign(concerns, "an operation whose stores are not derived"));
                 }
             }
         }
@@ -1334,6 +1345,25 @@ impl<'a> Storage<'a> {
                 if arguments.is_empty() {
                     continue;
                 }
+                // A call that returns a transparent reference or view
+                // (`@mutable T`, `@mutable [T]`, `@mutable [u8]`) has no hidden
+                // completion hook: non-invocation uses (reads, case checks,
+                // copies) cannot mutate the referent, and stores/calls through
+                // the reference already record their own writes in `self.log`.
+                let transparent_reference = operation
+                    .result
+                    .as_structural()
+                    .and_then(|result| self.module.structural_type(result.structural_type))
+                    .is_some_and(|decl| {
+                        matches!(
+                            decl.shape,
+                            StructuralTypeShape::Reference { .. }
+                                | StructuralTypeShape::ByteSequence(
+                                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                                )
+                                | StructuralTypeShape::ElementView { .. }
+                        )
+                    });
                 let concerns = Construct::Operation(operation.id);
                 let reg_pos_u32 = crate::position(reg_pos, self.machine)?;
                 let retained = if let Some(predecessors) = flow_predecessors.as_ref() {
@@ -1382,6 +1412,21 @@ impl<'a> Storage<'a> {
                     else {
                         continue;
                     };
+                    let already_written_at = |block: BlockId, position: usize| {
+                        self.log.iter().any(|row| {
+                            row.block == block
+                                && row.position == position
+                                && backing.address_count() > 0
+                                && (0..backing.address_count()).all(|bi| {
+                                    let target = backing.address(bi);
+                                    (0..row.backing.address_count()).any(|wi| {
+                                        let written = row.backing.address(wi);
+                                        written.root == target.root
+                                            && target.segments.starts_with(&written.segments)
+                                    })
+                                })
+                        })
+                    };
                     for &(live_block, live_pos) in &loan.lifetime.live {
                         if (live_block, live_pos) == (block.id, reg_pos_u32) {
                             continue;
@@ -1392,8 +1437,16 @@ impl<'a> Storage<'a> {
                         };
                         let live_idx = live_pos as usize;
                         if live_idx < target_block.operations.len() {
-                            if !loan.lifetime.live.contains(&(live_block, live_pos + 1)) {
+                            if !loan.lifetime.live.contains(&(live_block, live_pos + 1))
+                                && !already_written_at(live_block, live_idx + 1)
+                            {
                                 let op_at = &target_block.operations[live_idx];
+                                if transparent_reference
+                                    && op_at.kind.declared_invocation().is_none()
+                                    && op_at.kind.callable_invocation().is_none()
+                                {
+                                    continue;
+                                }
                                 writes.push(Logged {
                                     destination: destination.clone(),
                                     backing: backing.clone(),
@@ -1403,7 +1456,9 @@ impl<'a> Storage<'a> {
                                     stored: Stored::MayChange(MutationSource::RetainedMutableLoan),
                                 });
                             }
-                        } else if live_idx == target_block.operations.len()
+                        } else if !transparent_reference
+                            && live_idx == target_block.operations.len()
+                            && !already_written_at(live_block, target_block.operations.len())
                             && flow
                                 .as_ref()
                                 .and_then(|flow| flow.get(&(live_block, live_pos)))

@@ -121,6 +121,14 @@ pub(crate) struct RegionVariable {
 /// One substitution: each listed parameter stands for the region beside it.
 pub(crate) type Substitution = Vec<(LifetimeParameterIdentity, Region)>;
 
+/// A source call can reject incompatible named regions once the result,
+/// a static argument or writable storage fixes the callee's chosen lifetime.
+#[derive(Clone, Copy)]
+pub(in crate::read) struct CallRegionSite<'a> {
+    pub origin: crate::SourceOrigin,
+    pub fixed: &'a [LifetimeParameterIdentity],
+}
+
 /// Two source arguments can have the same lifetime at the first formation of
 /// a shared layout. That parameter can be rebound only if both uses agree.
 fn record_lifetime_bindings(
@@ -654,10 +662,10 @@ impl Program<'_> {
     /// compared here: whether the carriers and domains agree is the call's
     /// own argument check, made once every region is bound. A parameter
     /// `bound` already gives another region is refused by name.
-    pub(crate) fn unify(
+    pub(in crate::read) fn unify(
         &mut self,
         id: MachineId,
-        argument_site: Option<crate::SourceOrigin>,
+        argument_site: Option<CallRegionSite<'_>>,
         free: &[LifetimeParameterIdentity],
         formal: ValueType,
         actual: ValueType,
@@ -685,61 +693,10 @@ impl Program<'_> {
         self.unify_regions(id, argument_site, free, formal, actual, bound)
     }
 
-    /// The two distinct lifetime parameters a call would bind one of the
-    /// callee's free lifetimes to, if reading `actual` against `formal`
-    /// after `bound` does that. Two lifetime parameters never agree: no
-    /// outlives relation is written between them (lifetimes.md,
-    /// "Caller-chosen result lifetimes": the body "cannot assume the choice
-    /// matches an input lifetime"), so the call is wrong rather than
-    /// undecided. Returns the callee's lifetime, the region already bound
-    /// and the conflicting one.
-    pub(crate) fn conflicting_lifetime_parameters(
-        &self,
-        free: &[LifetimeParameterIdentity],
-        formal: ValueType,
-        actual: ValueType,
-        bound: &Substitution,
-    ) -> Option<(
-        LifetimeParameterIdentity,
-        LifetimeParameterIdentity,
-        LifetimeParameterIdentity,
-    )> {
-        let (ValueType::Record(formal_row, _, formal), ValueType::Record(actual_row, _, actual)) =
-            (formal, actual)
-        else {
-            return None;
-        };
-        let same_declaration = formal_row == actual_row
-            || matches!(
-                (self.record_sources.get(formal_row), self.record_sources.get(actual_row)),
-                (Some(formal), Some(actual))
-                    if formal.declaration.is_valid() && formal.declaration == actual.declaration
-            );
-        let (formal, actual) = (self.region_tuple(formal), self.region_tuple(actual));
-        if !same_declaration || formal.len() != actual.len() {
-            return None;
-        }
-        formal.iter().zip(actual).find_map(|(formal, actual)| {
-            let Region::Parameter(parameter) = formal else {
-                return None;
-            };
-            if !free.contains(parameter) {
-                return None;
-            }
-            let (_, known) = bound.iter().find(|(known, _)| known == parameter)?;
-            match (self.resolved(*known), self.resolved(*actual)) {
-                (Region::Parameter(known), Region::Parameter(actual)) if known != actual => {
-                    Some((*parameter, known, actual))
-                }
-                _ => None,
-            }
-        })
-    }
-
-    pub(crate) fn unify_regions(
+    pub(in crate::read) fn unify_regions(
         &mut self,
         id: MachineId,
-        argument_site: Option<crate::SourceOrigin>,
+        argument_site: Option<CallRegionSite<'_>>,
         free: &[LifetimeParameterIdentity],
         formal: Regions,
         actual: Regions,
@@ -765,10 +722,22 @@ impl Program<'_> {
                 // Two regions for one parameter agree only if a region
                 // variable can be decided as the other (`agrees`).
                 Some(region) if !self.same_region(region, *actual) => {
-                    if let Some(at) = argument_site
+                    if let Some(site) = argument_site
+                        && site.fixed.contains(parameter)
+                        && let Some(rejection) = self.fixed_call_lifetime_rejection(
+                            id,
+                            site.origin,
+                            *parameter,
+                            region,
+                            *actual,
+                        )
+                    {
+                        return Err(rejection);
+                    }
+                    if let Some(site) = argument_site
                         && let Some(rejection) = self.local_lifetime_rejection(
                             id,
-                            at,
+                            site.origin,
                             region,
                             *actual,
                             crate::read::rejections::Destination::Parameter,
@@ -787,6 +756,48 @@ impl Program<'_> {
             }
         }
         Ok(())
+    }
+
+    pub(in crate::read) fn fixed_call_lifetime_rejection(
+        &self,
+        id: MachineId,
+        at: crate::SourceOrigin,
+        formal: LifetimeParameterIdentity,
+        known: Region,
+        actual: Region,
+    ) -> Option<crate::Refusal> {
+        // A reborrow can be shortened, but cannot outlive the input that backs it.
+        // Keep the required side exact: two upper bounds alone can overlap.
+        let required = self.resolved(known);
+        let supplied = self.resolved(actual);
+        let (Region::Parameter(known), Region::Parameter(actual)) =
+            (required, self.named_ceiling(supplied))
+        else {
+            return None;
+        };
+        if known == actual {
+            return None;
+        }
+        let name = |parameter| {
+            crate::source_state::type_identity::lifetime_parameter_name(self.typed, parameter)
+                .map(|name| name.as_str().trim_start_matches('\'').to_owned())
+        };
+        let callee = self.typed.symbols.display_path(formal.declaration, "::");
+        let detail = match (name(formal), name(known), name(actual)) {
+            (Some(formal), Some(known), Some(actual)) if known != actual => {
+                if matches!(supplied, Region::Variable(_)) {
+                    format!(
+                        "this call needs `{callee}`'s lifetime `'{formal}` to last for `'{known}`. The supplied borrow is bounded by `'{actual}`, and these are distinct lifetimes"
+                    )
+                } else {
+                    format!(
+                        "this call needs `{callee}`'s lifetime `'{formal}` to be both `'{known}` and `'{actual}`, which are distinct lifetimes"
+                    )
+                }
+            }
+            _ => format!("this call to `{callee}` requires two distinct input lifetimes to agree"),
+        };
+        Some(crate::reject(id, at, detail))
     }
 
     /// Whether `value_type` still names one of `free`.

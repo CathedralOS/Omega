@@ -56,19 +56,19 @@ impl Storage<'_> {
                 "the borrowed alignment subject needs the same carrier at the call",
             ));
         }
-        let term = self.bind_alignment(tables, actual, path, ty)?;
-        let ScalarTerm::StructuralRead { path: observed, .. } = &term else {
-            return Err(crate::Unbound::Unsupported(
-                "alignment needs a storage observation",
-            ));
-        };
+        let observed = self
+            .alignment_path(tables, actual, path, ty)
+            .map_err(crate::Unbound::Refused)?
+            .ok_or(crate::Unbound::Unproved(
+                "the observed alignment has no stable correspondence to this storage",
+            ))?;
         let root = self
             .root_type(actual.root, concerns)
             .map_err(crate::Unbound::Refused)?;
-        let (_, observed) = observed
+        let (_, location) = observed
             .split_last()
             .expect("alignment is a terminal observation");
-        let actual_path = self.static_alignment_path(root, observed);
+        let actual_path = self.static_alignment_path(root, location);
         if !actual.segments.is_empty() {
             let mut geometry =
                 terminal_semantics::ReferenceStorageGeometry::new(self.types.iter(), |id| {
@@ -91,6 +91,11 @@ impl Storage<'_> {
                 ));
             }
         }
+        let term = ScalarTerm::structural_read(actual.root, observed, ty).map_err(|_| {
+            crate::Unbound::Unproved(
+                "the observed alignment has no stable correspondence to this storage",
+            )
+        })?;
         Ok(actual_path
             .as_deref()
             .and_then(|path| self.known_alignment_term(actual.root, path, ty))
@@ -136,6 +141,19 @@ impl Storage<'_> {
         path: &[Projection],
         ty: ScalarType,
     ) -> Checked<Option<ScalarTerm>> {
+        let Some(observed) = self.alignment_path(tables, actual, path, ty)? else {
+            return Ok(None);
+        };
+        Ok(ScalarTerm::structural_read(actual.root, observed, ty).ok())
+    }
+
+    fn alignment_path(
+        &self,
+        tables: &MachineTables,
+        actual: &Lineage,
+        path: &[Projection],
+        ty: ScalarType,
+    ) -> Checked<Option<Vec<Projection>>> {
         let concerns = Construct::Machine;
         let kind = self.root_kind(actual.root, concerns)?;
         let (input_access, producer) = match kind {
@@ -199,9 +217,10 @@ impl Storage<'_> {
         }
         let crossings = view_elements.len() + references.len();
         if crossings != 0 && input_access != Some(StructuralAccess::SharedBorrow) {
-            // A write anywhere that may reach this mutable input can replace a
-            // descriptor. If the first descriptor leads into exclusive storage,
-            // bytes beyond that crossing may also contain a replaceable descriptor.
+            // A write anywhere that may reach this mutable or owned input can
+            // replace a descriptor. If the first descriptor leads into exclusive
+            // storage, bytes beyond that crossing may also contain a replaceable
+            // descriptor.
             let behind_shared_reference = references.first().is_some_and(|(position, access)| {
                 *access == StructuralAccess::SharedBorrow
                     && view_elements.first().is_none_or(|first| position < first)
@@ -213,10 +232,13 @@ impl Storage<'_> {
                 Some(producer) => self.writes_reaching_root(actual.root).any(|write| {
                     write.operation != producer && !matches!(write.stored, Stored::Vacated)
                 }),
-                None => {
-                    input_access != Some(StructuralAccess::MutableBorrow)
-                        || self.storage_ever_written(actual.root)
-                }
+                None => match input_access {
+                    Some(StructuralAccess::MutableBorrow) => self.storage_ever_written(actual.root),
+                    Some(StructuralAccess::Owned) => self
+                        .writes_reaching_root(actual.root)
+                        .any(|write| !matches!(write.stored, Stored::Vacated)),
+                    _ => true,
+                },
             };
             if (crossings > 1 && !behind_shared_reference) || replaceable {
                 return Ok(None);
@@ -236,7 +258,7 @@ impl Storage<'_> {
                 observed[position] = Static::FixedIndex(index).into();
             }
         }
-        Ok(ScalarTerm::structural_read(actual.root, observed, ty).ok())
+        Ok(Some(observed))
     }
 }
 

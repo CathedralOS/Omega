@@ -10,6 +10,7 @@ use terminal_check_tables::Checked;
 use crate::declare::provider_selections::{
     ProviderSelections, ProviderUse, SourceProviderSelection, SourceProviderSelections,
 };
+use crate::publication::identity as foreign;
 use crate::read::Program;
 use lowered_source_publication::provider_selections::ProviderSchemaInput;
 
@@ -109,7 +110,7 @@ impl<'source> Program<'source> {
     ) -> Checked<SourceProviderSelections<'source>> {
         let typed = self.typed;
         if !std::ptr::eq(typed, selected.source) {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "provider choices belong to another frozen source owner",
             ));
@@ -136,14 +137,14 @@ impl<'source> Program<'source> {
             if matches!(&selected.use_as, ProviderUse::Selection { target, .. } if target.is_empty())
                 || !typed.symbols.symbols().nodes().is_valid(selected.provider)
             {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "provider choice has a missing target or stale declaration",
                 ));
             }
             let provider = typed.implementation_value_head(selected.provider);
             let declaration = typed.conformance_by_symbol(provider).ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "selected provider is not a complete named implementation record",
                 )
@@ -151,7 +152,7 @@ impl<'source> Program<'source> {
             let (provider_scope, provider_application, implementation_record) =
                 if let Some(application) = selected.provider_application {
                     if !typed.product_operand_applications.is_valid(application) {
-                        return Err(crate::read::unavailable(
+                        return Err(foreign(
                             context,
                             "provider choice has a stale complete static application",
                         ));
@@ -160,36 +161,36 @@ impl<'source> Program<'source> {
                     if actual.role
                         != Some(crate::declaration_selection::ProductOperandRole::Provider)
                     {
-                        return Err(crate::read::unavailable(
+                        return Err(foreign(
                             context,
                             "provider choice application has a different source operand role",
                         ));
                     }
                     let implementation = actual.implementation.as_ref().ok_or_else(|| {
-                        crate::read::unavailable(
+                        foreign(
                             context,
                             "provider choice application has no exact closed implementation record",
                         )
                     })?;
                     if implementation.declaration != provider {
-                        return Err(crate::read::unavailable(
+                        return Err(foreign(
                             context,
                             "provider choice application selects another declaration",
                         ));
                     }
                     let provider_scope =
                         implementation.trait_scope.scope(typed).ok_or_else(|| {
-                            crate::read::unavailable(
+                            foreign(
                                 context,
                                 "provider choice lost its actual closed implementation namespace",
                             )
                         })?;
                     let identity = typed
                         .product_operand_application_identity(application)
-                        .map_err(|reason| crate::read::unavailable(context, reason))?
+                        .map_err(|reason| foreign(context, reason))?
                         .filter(|identity| !identity.is_empty())
                         .ok_or_else(|| {
-                            crate::read::unavailable(
+                            foreign(
                                 context,
                                 "provider choice has no complete portable static record identity",
                             )
@@ -207,7 +208,7 @@ impl<'source> Program<'source> {
                     (
                         AppliedTraitScope::from_conformance(typed, declaration).ok_or_else(
                             || {
-                                crate::read::unavailable(
+                                foreign(
                                     context,
                                     "provider has no complete declared schema application",
                                 )
@@ -220,7 +221,7 @@ impl<'source> Program<'source> {
             let scope = match &selected.schema {
                 ProviderSchemaInput::BoundaryTrait(schema) => {
                     schema.scope(typed).ok_or_else(|| {
-                        crate::read::unavailable(
+                        foreign(
                             context,
                             "provider choice lost its complete schema application",
                         )
@@ -242,7 +243,7 @@ impl<'source> Program<'source> {
                     } else {
                         let requirement =
                             typed.machine_by_symbol(slot_symbol).ok_or_else(|| {
-                                crate::read::unavailable(
+                                foreign(
                                     context,
                                     "provider choice lost its standalone boundary requirement",
                                 )
@@ -262,7 +263,7 @@ impl<'source> Program<'source> {
                         .declaration
                         .root_application_identity()
                         .ok_or_else(|| {
-                            crate::read::unavailable(
+                            foreign(
                                 context,
                                 "provider schema has no canonical complete application identity",
                             )
@@ -289,13 +290,13 @@ impl<'source> Program<'source> {
                     let (boundary, boundary_signature) = self
                         .read_boundary_declaration(context, slot_symbol)?
                         .ok_or_else(|| {
-                            crate::read::unavailable(
+                            foreign(
                                 context,
                                 "boundary operator or requirement lost its exact declaration",
                             )
                         })?;
                     let boundary_row = self.boundaries.row(boundary).ok_or_else(|| {
-                        crate::read::unavailable(
+                        foreign(
                             context,
                             "boundary operator or requirement lost its lowered header",
                         )
@@ -314,15 +315,12 @@ impl<'source> Program<'source> {
                         };
                     let realization_machine =
                         typed.machine_by_symbol(realization.symbol).ok_or_else(|| {
-                            crate::read::unavailable(
-                                context,
-                                "provider realization lost its machine declaration",
-                            )
+                            foreign(context, "provider realization lost its machine declaration")
                         })?;
                     let source_candidate = typed
                         .machine_callable_identity_text(realization_machine)
                         .ok_or_else(|| {
-                            crate::read::unavailable(
+                            foreign(
                                 context,
                                 "provider realization has no original callable identity",
                             )
@@ -331,7 +329,7 @@ impl<'source> Program<'source> {
                         Some(identity) => identity.clone(),
                         None => typed
                             .normalized_hermetic_symbol_identity(provider)
-                            .map_err(|reason| crate::read::unavailable(context, reason))?,
+                            .map_err(|reason| foreign(context, reason))?,
                     };
                     let already_recorded = self.static_contracts.conformances.iter().any(|row| {
                         row.declaration == provider
@@ -382,7 +380,7 @@ impl<'source> Program<'source> {
                         members: Vec::new(),
                         schema_declaration: typed
                             .normalized_hermetic_symbol_identity(slot_symbol)
-                            .map_err(|reason| crate::read::unavailable(context, reason))?,
+                            .map_err(|reason| foreign(context, reason))?,
                         schema_application: application,
                         surface: projected.declaration,
                         provider_declaration: provider,
@@ -404,14 +402,9 @@ impl<'source> Program<'source> {
             };
             let supplied = provider_scope
                 .declaring_scope(typed, scope.declaration.symbol)
-                .ok_or_else(|| {
-                    crate::read::unavailable(
-                        context,
-                        "provider does not declare the selected schema",
-                    )
-                })?;
+                .ok_or_else(|| foreign(context, "provider does not declare the selected schema"))?;
             if !supplied.same_application(typed, &scope) {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "provider supplies a different complete schema application",
                 ));
@@ -423,7 +416,7 @@ impl<'source> Program<'source> {
                 provider,
                 implementation_record.zip(provider_application.as_deref()),
             )? {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "provider choice has no exact implementation declaration",
                 ));
@@ -441,13 +434,13 @@ impl<'source> Program<'source> {
                 .and_then(|identity| typed.type_identity_text(identity))
                 .filter(|identity| !identity.is_empty())
                 .ok_or_else(|| {
-                    crate::read::unavailable(
+                    foreign(
                         context,
                         "provider schema has no canonical complete application identity",
                     )
                 })?;
             if projected.declaration.root_application_identity() != Some(application.as_str()) {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "provider schema projection changed its actual root application",
                 ));
@@ -459,10 +452,7 @@ impl<'source> Program<'source> {
                 .static_contracts
                 .conformance_questions(provider, provider_application.as_deref())
                 .ok_or_else(|| {
-                    crate::read::unavailable(
-                        context,
-                        "provider lost its checked conformance questions",
-                    )
+                    foreign(context, "provider lost its checked conformance questions")
                 })?;
             let scope_boundary_owners = projection::inherited_scopes(typed, scope.clone())
                 .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?
@@ -485,16 +475,11 @@ impl<'source> Program<'source> {
                 ) {
                     continue;
                 }
-                let boundary_row =
-                    self.boundaries
-                        .rows
-                        .get(candidate.boundary)
-                        .ok_or_else(|| {
-                            crate::read::unavailable(
-                                context,
-                                "provider lost its exact receiving header",
-                            )
-                        })?;
+                let boundary_row = self
+                    .boundaries
+                    .rows
+                    .get(candidate.boundary)
+                    .ok_or_else(|| foreign(context, "provider lost its exact receiving header"))?;
                 if !scope_boundary_owners.contains(&boundary_row.owner) {
                     continue;
                 }
@@ -519,7 +504,7 @@ impl<'source> Program<'source> {
                 members,
                 schema_declaration: typed
                     .normalized_hermetic_symbol_identity(scope.declaration.symbol)
-                    .map_err(|reason| crate::read::unavailable(context, reason))?,
+                    .map_err(|reason| foreign(context, reason))?,
                 schema_application: application,
                 surface: projected.declaration,
                 provider_declaration: provider,
@@ -527,7 +512,7 @@ impl<'source> Program<'source> {
                     Some(identity) => identity.clone(),
                     None => typed
                         .normalized_hermetic_symbol_identity(provider)
-                        .map_err(|reason| crate::read::unavailable(context, reason))?,
+                        .map_err(|reason| foreign(context, reason))?,
                 },
                 provider_application,
                 provider_package: typed.symbols.symbol_package_identity(provider),

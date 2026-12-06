@@ -517,10 +517,15 @@ impl Program<'_> {
         place: &crate::Expression,
     ) -> Checked<crate::body::Regions> {
         let mut captures = crate::read::storage_path::Captures::new(machine, &self.captures);
+        let mut saved_capture = None;
         let mut crossing = None;
         let root = crate::read::storage_path::walk(
             place,
-            |capture| captures.resolve(capture),
+            |capture| {
+                let subject = captures.resolve(capture)?;
+                saved_capture = Some(capture);
+                Ok(subject)
+            },
             |projection, descriptor| {
                 if crossing.is_none() {
                     crossing = self
@@ -552,11 +557,18 @@ impl Program<'_> {
             ExpressionKind::OwnedTemporary { occurrence, .. } => {
                 OwnedStorageRoot::Temporary(occurrence)
             }
+            // A computed match subject owns storage until its arm exits. For nested
+            // captures the last one visited names the original producing occurrence.
             _ => {
-                return Err(refuse_at(
-                    machine,
-                    Unserved::Expression("reference formation without an exact storage root"),
-                ));
+                let capture = saved_capture.ok_or_else(|| {
+                    refuse_at(
+                        machine,
+                        Unserved::Expression("reference formation without an exact storage root"),
+                    )
+                })?;
+                OwnedStorageRoot::Temporary(
+                    self.typed.expression_table.value_capture(capture).subject,
+                )
             }
         };
         let region = Region::Storage { machine, root };

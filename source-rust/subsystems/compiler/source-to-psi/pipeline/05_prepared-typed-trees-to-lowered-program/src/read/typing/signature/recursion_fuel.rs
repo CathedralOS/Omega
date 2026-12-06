@@ -29,7 +29,7 @@ impl<'p> Converter<'p, '_> {
         let (fuel, data) = formals[measure];
         let SignatureEntryKind::Data { shape, .. } = &self.signature.entries[data as usize].kind
         else {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical machine ranked on a value without cases",
             ));
@@ -38,7 +38,7 @@ impl<'p> Converter<'p, '_> {
         if shape.is_mutual() {
             // The fuel's descent is in the natural order, which only data
             // shaped like `Nat` has (`natural_order`).
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "recursive call at a computed value of a mutual block of data, which has no natural order",
             ));
@@ -223,7 +223,7 @@ impl<'p> Converter<'p, '_> {
             (0..shape.cases()).find(|&case| shape.arity(case) == 0),
             (0..shape.cases()).find(|&case| shape.arity(case) == 1),
         ) else {
-            return Err(unserved(id, "fuel without a zero and a successor"));
+            return Err(reject_signature(id, "fuel without a zero and a successor"));
         };
         let parameters = defining.callables.len();
         let count = defining.formals.len();
@@ -385,7 +385,7 @@ impl<'p> Converter<'p, '_> {
             (0..shape.cases()).find(|&case| shape.arity(case) == 0),
             (0..shape.cases()).find(|&case| shape.arity(case) == 1),
         ) else {
-            return Err(unserved(id, "fuel without a zero and a successor"));
+            return Err(reject_signature(id, "fuel without a zero and a successor"));
         };
         let body = self.body(id)?;
         let parameters = defining.callables.len();
@@ -592,13 +592,13 @@ impl<'p> Converter<'p, '_> {
             Some((_, arms, _)) if let (true, Some((case, _))) = (on_ranked, ranked) => {
                 let mut selected = arms.iter().filter(|(selector, _, _)| selector.case == case);
                 let (Some((selector, target, _)), None) = (selected.next(), selected.next()) else {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "law dispatch without exactly one arm per case",
                     ));
                 };
                 if selector.condition.is_some() {
-                    return Err(unserved(id, "law dispatch on a field value"));
+                    return Err(reject_signature(id, "law dispatch on a field value"));
                 }
                 self.citations(id, id, before, &scope, &mut script)?;
                 match target {
@@ -606,7 +606,7 @@ impl<'p> Converter<'p, '_> {
                     Target::Value(value) | Target::AssemblyReturn(_, value) => {
                         self.cite_within(id, id, value, &scope, &mut script, false)?
                     }
-                    Target::Crash(_) => return Err(unserved(id, "law case that crashes")),
+                    Target::Crash(_) => return Err(reject_signature(id, "law case that crashes")),
                 }
             }
             Some((subject, arms, default)) => self.split_case(

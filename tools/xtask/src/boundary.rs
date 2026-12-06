@@ -827,7 +827,12 @@ pub fn pipeline_dependency_violations(metadata: &Metadata) -> Result<Vec<String>
     Ok(violations)
 }
 
-fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>, violations: &mut Vec<String>) {
+fn collect_files_with_ext(
+    dir: &Path,
+    ext: &str,
+    out: &mut Vec<PathBuf>,
+    violations: &mut Vec<String>,
+) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
@@ -847,14 +852,18 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>, violations: &mut Vec<Str
         match path.metadata() {
             Ok(metadata) if metadata.is_dir() => {
                 if path.file_name().is_some_and(|name| name != "_recycling") {
-                    collect_rs_files(&path, out, violations);
+                    collect_files_with_ext(&path, ext, out, violations);
                 }
             }
-            Ok(_) if path.extension().is_some_and(|ext| ext == "rs") => out.push(path),
+            Ok(_) if path.extension().is_some_and(|e| e == ext) => out.push(path),
             Ok(_) => {}
             Err(error) => violations.push(format!("{}: {error}", path.display())),
         }
     }
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>, violations: &mut Vec<String>) {
+    collect_files_with_ext(dir, "rs", out, violations);
 }
 
 fn read_audited_source(
@@ -1281,6 +1290,177 @@ pub fn representation_spelling_violations(root: &Path) -> Vec<String> {
     violations
 }
 
+/// Allowed package dependencies for each Omega-written subsystem under `source/subsystems/`.
+/// Keeps `source/`'s layered DAG acyclic and enforces the same Psi/source firewall as `source-rust/`.
+const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
+    (
+        "source/subsystems/source",
+        &["omega"],
+        "omega_source must not depend on compiler, interpreter, or package-manager subsystems",
+    ),
+    (
+        "source/subsystems/compiler/foundation",
+        &["omega"],
+        "compiler_foundation must not depend on omega_source, source-to-psi, psi-to-native, or interpreter",
+    ),
+    (
+        "source/subsystems/compiler/math-kernel",
+        &["omega", "compiler_foundation"],
+        "compiler_math_kernel may only depend on omega and compiler_foundation",
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi",
+        &[
+            "omega",
+            "omega_source",
+            "compiler_foundation",
+            "compiler_math_kernel",
+            "omega_bignum",
+        ],
+        "compiler_source_to_psi must not depend on psi-to-native or interpreter",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native",
+        &["omega", "compiler_foundation"],
+        "compiler_psi_to_native must not depend on omega_source, compiler_source_to_psi, or interpreter",
+    ),
+    (
+        "source/subsystems/interpreter",
+        &["omega", "compiler_foundation", "omega_bignum"],
+        "omega_interpreter must not depend on omega_source, compiler_source_to_psi, or compiler_psi_to_native",
+    ),
+    (
+        "source/subsystems/package-manager",
+        &["omega", "compiler_foundation", "omega_source"],
+        "omega_package_manager must not depend on compiler pipelines or interpreter",
+    ),
+];
+
+const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
+    ("source/subsystems/source", "omega_source"),
+    (
+        "source/subsystems/compiler/foundation",
+        "compiler_foundation",
+    ),
+    (
+        "source/subsystems/compiler/math-kernel",
+        "compiler_math_kernel",
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi",
+        "compiler_source_to_psi",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native",
+        "compiler_psi_to_native",
+    ),
+    ("source/subsystems/interpreter", "omega_interpreter"),
+    ("source/subsystems/package-manager", "omega_package_manager"),
+    ("source/foundation/bignum", "omega_bignum"),
+];
+
+fn parse_omega_use_package(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    let rest = trimmed.strip_prefix("use ")?.trim_start();
+    let rest = rest.strip_prefix('{')?;
+    let end = rest.find('}')?;
+    Some(&rest[..end])
+}
+
+fn line_has_parent_relative_use(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed
+        .strip_prefix("use ")
+        .map(str::trim_start)
+        .is_some_and(|rest| rest.starts_with(".."))
+}
+
+fn parse_build_path_location(line: &str) -> Option<&str> {
+    let code = line.split("//").next().unwrap_or(line);
+    let idx = code.find("location:")?;
+    let rest = code[idx + "location:".len()..].trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+fn normalize_lexical(path: &Path) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                parts.pop();
+            }
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(name) => {
+                parts.push(name.to_string_lossy().into_owned());
+            }
+            _ => {}
+        }
+    }
+    parts.join("/")
+}
+
+/// Audit all `.omg` files under `source/subsystems/` for forbidden `use {<pkg>}/...`
+/// imports, parent-directory `use ../...` escapes, and forbidden `build.omg`
+/// `Source::Path` dependency registrations.
+pub fn source_subsystem_violations(root: &Path) -> Vec<String> {
+    let mut violations = Vec::new();
+    let subsystems_dir = root.join("source/subsystems");
+    if !subsystems_dir.is_dir() {
+        return violations;
+    }
+    let mut files = Vec::new();
+    collect_files_with_ext(&subsystems_dir, "omg", &mut files, &mut violations);
+    for path in files {
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Some(&(owner, allowed, reason)) = SOURCE_SUBSYSTEM_RULES
+            .iter()
+            .find(|(owner, _, _)| under(&rel, &[*owner]))
+        else {
+            continue;
+        };
+        let Some(text) = read_audited_source(&path, &rel, &mut violations) else {
+            continue;
+        };
+        let is_build_file = path.file_name().is_some_and(|name| name == "build.omg");
+        for (index, line) in text.lines().enumerate() {
+            if line_has_parent_relative_use(line) {
+                violations.push(format!(
+                    "{rel}:{}: parent-directory `use` bypasses subsystem package boundaries ({owner})",
+                    index + 1
+                ));
+            }
+            if let Some(pkg) = parse_omega_use_package(line)
+                && !allowed.contains(&pkg)
+            {
+                violations.push(format!(
+                    "{rel}:{}: forbidden import `{{{pkg}}}` in `{owner}`: {reason}",
+                    index + 1
+                ));
+            }
+            if is_build_file && let Some(location) = parse_build_path_location(line) {
+                let parent_rel = Path::new(&rel).parent().unwrap_or_else(|| Path::new(""));
+                let resolved = normalize_lexical(&parent_rel.join(location));
+                if let Some(&(_, pkg)) =
+                    SOURCE_PACKAGE_DIRS.iter().find(|(dir, _)| *dir == resolved)
+                    && !allowed.contains(&pkg)
+                {
+                    violations.push(format!(
+                        "{rel}:{}: forbidden build.omg path dependency `{location}` (`{pkg}`) in `{owner}`: {reason}",
+                        index + 1
+                    ));
+                }
+            }
+        }
+    }
+    violations
+}
+
 pub fn run(args: &[String]) -> Result<(), u8> {
     let ownership_only = match args {
         [] => false,
@@ -1326,6 +1506,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         violations.extend(stale_allowance_violations(&metadata, &rules)?);
         violations.extend(psi_ir::violations(&root)?);
         violations.extend(pipeline_dependency_violations(&metadata)?);
+        violations.extend(source_subsystem_violations(&root));
         if ownership_only {
             return Ok(violations);
         }
@@ -2747,5 +2928,83 @@ mod tests {
                 "{owner} -> {VERIFIED_OPTIMIZATION_INPUT}: {violations:?}"
             );
         }
+    }
+
+    #[test]
+    fn source_subsystem_boundary_rejects_cross_layer_imports_and_accepts_clean_ones() {
+        let dir =
+            std::env::temp_dir().join(format!("omega-source-boundary-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+
+        let psi_to_native = dir.join("source/subsystems/compiler/psi-to-native");
+        let interpreter = dir.join("source/subsystems/interpreter");
+        fs::create_dir_all(&psi_to_native).unwrap();
+        fs::create_dir_all(&interpreter).unwrap();
+
+        // Clean imports are accepted.
+        fs::write(
+            psi_to_native.join("clean.omg"),
+            "use {omega}/language/core/numeric_policy/numeric_policy.omg;\n\
+             use {compiler_foundation}/check_state.omg as chk;\n",
+        )
+        .unwrap();
+        fs::write(
+            interpreter.join("clean.omg"),
+            "use {compiler_foundation}/check_state.omg as chk;\n",
+        )
+        .unwrap();
+        let clean = source_subsystem_violations(&dir);
+        assert!(
+            clean.is_empty(),
+            "expected clean imports to pass: {clean:?}"
+        );
+
+        // Forbidden cross-layer import inside psi-to-native is rejected.
+        fs::write(
+            psi_to_native.join("bad_emit.omg"),
+            "use {compiler_source_to_psi}/check.omg as chk;\n\
+             use {omega_source}/lexer.omg as lex;\n",
+        )
+        .unwrap();
+        // Forbidden build.omg dependency inside psi-to-native is rejected.
+        fs::write(
+            psi_to_native.join("build.omg"),
+            "let s = Source::Path { location: \"../source-to-psi\" };\n",
+        )
+        .unwrap();
+        // Forbidden cross-layer import inside interpreter is rejected.
+        fs::write(
+            interpreter.join("bad_interp.omg"),
+            "use {compiler_source_to_psi}/check.omg as chk;\n",
+        )
+        .unwrap();
+
+        let violations = source_subsystem_violations(&dir);
+        let _ = fs::remove_dir_all(&dir);
+
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_emit.omg:1") && v.contains("{compiler_source_to_psi}")),
+            "expected psi-to-native -> source-to-psi violation: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_emit.omg:2") && v.contains("{omega_source}")),
+            "expected psi-to-native -> omega_source violation: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("build.omg:1") && v.contains("compiler_source_to_psi")),
+            "expected psi-to-native build.omg violation: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_interp.omg:1") && v.contains("{compiler_source_to_psi}")),
+            "expected interpreter -> source-to-psi violation: {violations:?}"
+        );
     }
 }

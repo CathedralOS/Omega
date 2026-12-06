@@ -1376,22 +1376,20 @@ binder for, in a data application or on a reference such as `@'a [u8]`, is
 the program's error and is rejected, not refused as an unserved type
 (`read/storage/places.rs`, `reference_lifetime_declared`).
 
-A machine that declares lifetime parameters is one machine, read once
-("Lifetime arguments are erased regions, separate from runtime generic arity,
-layout and monomorphization"). A byte view written with one of them,
-`@'a [u8]`, has a type that names that region, so the body may return or
-store it only where the same region is written. A call stands a region of
-the caller in for each lifetime the callee's signature names or leaves out:
-the region of the view passed (`read/invocations/calls/calls.rs`). Views of two
-regions passed for one lifetime are refused, a result view is a view of the
-region its lifetime was given, and a result written without a lifetime is a
-view of the one region all views passed without a lifetime are of. A place
-that holds a view, a binding or a field, is passed to a view formal as it
-stands. Still refused: a reference to anything but bytes written with a
-lifetime (`reference parameter with a named lifetime`), and storing a view of
-a machine's lifetime into data applied at it, since data applied at lifetimes
-is still the declaration's one record whose stored views name the data's own
-binders.
+A call instantiates the callee's lifetime parameters once for that invocation.
+A named result type or static argument can fix the required lifetime before
+the runtime arguments are read. The lifetime of a view stored inside a
+writable referent is also fixed because the callee can replace that view.
+When another argument supplies an unrelated declared lifetime, the reader
+reports the mismatch at that argument. For example, a helper cannot install
+a source view at `'input` into a caller's writable holder at `'slot` unless
+the caller can establish that relationship. [Lifetime rules](../../../../../../wiki/spec/language/lifetimes.md#returned-views)
+
+The reader currently still refuses a shared-only call with independent view
+lifetimes (`CALL-SHARED-VIEW-LIFETIME-INTERSECTION`); under the ratified
+[call-site shared-view lifetime intersection](../../../../../../wiki/spec/language/lifetimes.md#call-site-shared-view-lifetime-intersection)
+rule, covariant read-only arguments infer their common shorter lifetime while
+keeping every contributing loan active.
 
 ### Parameter storage and writable locals
 
@@ -1456,6 +1454,8 @@ call forms for it.
   ([exact projected-path scoping](../../../../../../AGENTS.md)). A shared loan
   logs nothing.
 
+A borrow of a case payload uses the saved match subject and the selected field path. When a call produced the subject, the arm borrows that call's result in place. The subject's cleanup on the outgoing edge bounds the loan.
+
 Whether two loans of one call may both be formed, and whether a reborrow
 asks for more than its parent holds, is the checker's judgment
 ([terminal-psi-to-terminal-psi](../06_lowered-program-to-checked-program/README.md#loans)). The reader
@@ -1466,7 +1466,7 @@ refuses, by name, what the slice does not serve:
 | A reference with a named lifetime, an `[erased]` reference, `mutable` on a shared reference, a reference of a requirement, a referent of a type parameter | `parameter reference parameter with a named lifetime`, `parameter erased reference parameter`, `parameter mutable binding of a shared reference`, `parameter reference parameter of a requirement`, `parameter reference to a value of a type parameter` |
 | a reference local, a reference result or field, a reference anywhere but a formal | `type reference` |
 | a borrow anywhere but the argument for a borrowed formal | `expression borrow` |
-| an owned argument that requires an explicit loan, a borrow with another access than its formal's, of a value that is not a place, of a case payload | `call argument for a borrowed formal that is not a borrow`, `call borrow whose access differs from its formal's`, `call borrow of a value that is not a place`, `call borrow of a case payload` |
+| an owned argument that requires an explicit loan, a borrow with another access than its formal's, or a borrow of a value that is not a place | `call argument for a borrowed formal that is not a borrow`, `call borrow whose access differs from its formal's`, `call borrow of a value that is not a place` |
 | `@mutable` of a binding that is not `mutable` (an exclusive reborrow of a shared reference is the checker's conflict) | `call exclusive loan of an immutable binding` |
 | another argument of the same call that names a lent slot (`f(@mutable a, a)`): Lowering evaluates an earlier scalar to a value or transfers an owned record into its own home before the next loan forms. An overlapping read after an exclusive loan still refuses. A shared loan beside a shared loan is not refused: a nested call's `@a` in `f(g(@a), @a)` reborrows and moves nothing | `call argument that names storage another argument lends` |
 | a loan that would give an SSA local a home inside the right of `&&` or `||` or a value `match` arm, so on some paths only | `call loan of a value local on some paths only` |

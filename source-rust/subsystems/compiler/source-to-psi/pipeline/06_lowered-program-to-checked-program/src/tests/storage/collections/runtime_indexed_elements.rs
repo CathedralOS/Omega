@@ -240,7 +240,7 @@ domain Slot::Valid;
 data Inventory {{ slots: [Slot in Valid; 2]; }}
 machine install(slot: @mutable Slot{formal_domain}, replacement: Slot in Valid) -> Slot{formal_domain} {{
     let old: Slot{formal_domain} = slot;
-    slot = {store_expr};
+    $slot = {store_expr};
     old
 }}
 machine use_valid(slot: @Slot in Valid) -> u64 {{ slot.tag }}

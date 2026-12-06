@@ -27,8 +27,9 @@ pub(super) struct Witness<'a> {
 
 impl<'a> Carry<'a> {
     /// Builds proof reuse for `generic`'s `template` into `specialization`. Refuses
-    /// as `Unsupported` if `specialization` has a different body (`corresponds`) or
-    /// contract instantiation (`Instantiation::of`).
+    /// as `ForeignIdentity` if `specialization` has a different body (`corresponds`)
+    /// or mismatched contract instantiation (`Instantiation::of`), or `Unsupported`
+    /// when proof reuse hits an explicit correspondence or pairing boundary.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         generic: &'a Elaboration,
@@ -208,7 +209,7 @@ impl Carry<'_> {
             Ok(())
         } else {
             Err(self.refuse(
-                RefusalReason::Unsupported,
+                RefusalReason::ForeignIdentity,
                 Construct::Machine,
                 "the specialization's values and calls are not the generic body's",
             ))
@@ -242,7 +243,7 @@ impl Carry<'_> {
             .map(Some)
             .ok_or_else(|| {
                 self.refuse(
-                    RefusalReason::Unsupported,
+                    RefusalReason::ForeignIdentity,
                     concerns,
                     "no implementation is selected for this machine parameter",
                 )
@@ -254,28 +255,24 @@ impl Carry<'_> {
         selection: &'s Selection<'_>,
         concerns: Construct,
     ) -> Checked<Witness<'s>> {
-        let unsupported = |detail| self.refuse(RefusalReason::Unsupported, concerns, detail);
-        let entry = MachineId::new(1).ok_or_else(|| unsupported("machine identity"))?;
+        let foreign = |detail| self.refuse(RefusalReason::ForeignIdentity, concerns, detail);
+        let entry = MachineId::new(1).ok_or_else(|| foreign("machine identity"))?;
         let tables = selection
             .witness
             .tables
             .machines
             .get(entry)
-            .ok_or_else(|| {
-                unsupported("internal compiler error: conformance proof has no machine")
-            })?;
+            .ok_or_else(|| foreign("internal compiler error: conformance proof has no machine"))?;
         let verdicts = &selection
             .refinement
             .machines
             .get(entry)
-            .ok_or_else(|| {
-                unsupported("internal compiler error: conformance proof was not checked")
-            })?
+            .ok_or_else(|| foreign("internal compiler error: conformance proof was not checked"))?
             .verdicts;
         let lowered = crate::terminal_machine(&selection.witness.module.machines, entry, entry)?;
         let mut invocations = tables.invocations.iter();
         let (Some((invocation, row)), None) = (invocations.next(), invocations.next()) else {
-            return Err(unsupported(
+            return Err(foreign(
                 "internal compiler error: conformance proof is not a single call to the implementation",
             ));
         };
@@ -286,7 +283,7 @@ impl Carry<'_> {
             .all(|(position, actual)| actual.get() == position as u64 + 1)
             && actuals.len() == lowered.parameters.len();
         if !forwards {
-            return Err(unsupported(
+            return Err(foreign(
                 "internal compiler error: conformance proof does not forward parameters in order",
             ));
         }
@@ -320,7 +317,7 @@ impl Carry<'_> {
             .map(|(obligation, _)| obligation);
         let (Some(obligation), None) = (picked.next(), picked.next()) else {
             return Err(self.refuse(
-                RefusalReason::Unsupported,
+                RefusalReason::ForeignIdentity,
                 concerns,
                 "internal compiler error: expected a single proof check to reuse",
             ));
@@ -363,7 +360,7 @@ impl Carry<'_> {
             }
             _ => {
                 return Err(self.refuse(
-                    RefusalReason::Unsupported,
+                    RefusalReason::ForeignIdentity,
                     concerns,
                     "internal compiler error: unexpected proof requirement kind for this route",
                 ));
@@ -446,7 +443,7 @@ impl Carry<'_> {
         .map_err(|refused| {
             refused.unwrap_or_else(|| {
                 self.refuse(
-                    RefusalReason::Unsupported,
+                    RefusalReason::Unproved(UnprovedCause::NoDerivation),
                     concerns,
                     "the generic body's proof names a value or rule that cannot be carried",
                 )
@@ -648,7 +645,7 @@ impl Carry<'_> {
                 Ok(proof) if proof.conclusion == *goal => {
                     if matched.replace(proof).is_some() {
                         return Err(self.refuse(
-                            RefusalReason::Unsupported,
+                            RefusalReason::ForeignIdentity,
                             concerns,
                             "more than one certificate matches the call judgment",
                         ));
@@ -702,7 +699,7 @@ impl Carry<'_> {
         concerns: Construct,
     ) -> Checked<ProofNode> {
         let (actuals, result) = self.call(invocation)?;
-        let unsupported = |detail| self.refuse(RefusalReason::Unsupported, concerns, detail);
+        let foreign = |detail| self.refuse(RefusalReason::ForeignIdentity, concerns, detail);
         Transport {
             scalar_type: &Some,
             value: &|value, scalar_type| {
@@ -722,9 +719,7 @@ impl Carry<'_> {
                     return Ok(Cited::Index(target.assumptions.len() + local));
                 }
                 let row = evidence.assumptions.get(index).copied().ok_or_else(|| {
-                    unsupported(
-                        "the refinement proof cites a hypothesis its evidence does not list",
-                    )
+                    foreign("the refinement proof cites a hypothesis its evidence does not list")
                 })?;
                 match witness
                     .tables
@@ -763,18 +758,18 @@ impl Carry<'_> {
                                 "the implementation's exact guarantee is not available here",
                             )
                         }),
-                    _ => Err(unsupported(
+                    _ => Err(foreign(
                         "the refinement proof cites something other than the two contracts",
                     )),
                 }
             },
             // Refinement proofs contain only one call with no result equation.
-            axiom: &|_| Err(unsupported("the refinement proof cites an operation")),
+            axiom: &|_| Err(foreign("the refinement proof cites an operation")),
         }
         .certificate(&evidence.certificate.proof)
         .map_err(|refused| {
             refused.unwrap_or_else(|| {
-                unsupported("the refinement proof names a value that is not a formal or the result")
+                foreign("the refinement proof names a value that is not a formal or the result")
             })
         })
     }
@@ -804,11 +799,11 @@ impl crate::Bindings for ScalarActuals<'_> {
                     .tables
                     .values
                     .get(result)
-                    .ok_or(crate::Unbound::Unsupported(
+                    .ok_or(crate::Unbound::Unproved(
                         "call result is past the end of the caller's values",
                     ))?;
                 if row.scalar_type != scalar_type {
-                    return Err(crate::Unbound::Unsupported(
+                    return Err(crate::Unbound::Unproved(
                         "call result type differs from the callee's",
                     ));
                 }
@@ -825,7 +820,7 @@ impl crate::Bindings for ScalarActuals<'_> {
         _: &[semantic_vocabulary::CanonicalStructuralPathSegment],
         _: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
-        Err(crate::Unbound::Unsupported(
+        Err(crate::Unbound::Unproved(
             "clause term outside the scalar subset",
         ))
     }
@@ -836,7 +831,7 @@ impl crate::Bindings for ScalarActuals<'_> {
         _: &[semantic_vocabulary::CanonicalStructuralPathSegment],
         _: semantic_vocabulary::StructuralCaseId,
     ) -> Result<crate::CaseAnswer, crate::Unbound> {
-        Err(crate::Unbound::Unsupported(
+        Err(crate::Unbound::Unproved(
             "clause form outside the scalar subset",
         ))
     }

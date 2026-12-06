@@ -26,6 +26,16 @@ use crate::body::{
 use crate::read::{Program, Slot};
 use crate::{SourceOrigin, Unserved, reject};
 
+fn foreign(id: MachineId, what: impl Into<String>) -> terminal_check_tables::Refusal {
+    terminal_check_tables::Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(id, Construct::Machine),
+        source_span: None,
+        detail: what.into(),
+        obligation: None,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::read) enum CastContext<'a> {
     Body(&'a [Slot]),
@@ -65,7 +75,6 @@ impl Program<'_> {
         cast: &TableCastExpression,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         if let Some(entry) = cast.form.entry() {
             return self.domain_entry(id, slots, handle, cast, entry, source);
         }
@@ -94,7 +103,7 @@ impl Program<'_> {
                 .type_reference_table
                 .contains_type_reference(reference)
             {
-                return unserved("storage view outside reference formation");
+                return Err(foreign(id, "storage view outside reference formation"));
             }
             let TypeReferenceNode::Reference {
                 referee,
@@ -102,7 +111,10 @@ impl Program<'_> {
                 ..
             } = *self.typed.type_reference_table.type_reference(reference)
             else {
-                return unserved("storage view differs from its retained reference type");
+                return Err(foreign(
+                    id,
+                    "storage view differs from its retained reference type",
+                ));
             };
             let same_referee = referee == cast.target_type
                 || (self.typed.normalized_type_identity(referee).is_valid()
@@ -116,13 +128,18 @@ impl Program<'_> {
                     (Ok(left), Ok(right)) if left == right
                 );
             if retained != access || !same_referee {
-                return unserved("storage view differs from its retained reference type");
+                return Err(foreign(
+                    id,
+                    "storage view differs from its retained reference type",
+                ));
             }
             if let Some(view) = self.view_type(id, reference)? {
                 if access != ReferenceAccess::Shared {
-                    return unserved(
+                    return Err(reject(
+                        id,
+                        source,
                         "exclusive storage view without establishment and handback evidence",
-                    );
+                    ));
                 }
                 return self.collection_recast(id, slots, cast, reference, view, source);
             }
@@ -134,14 +151,16 @@ impl Program<'_> {
                 return Ok(window);
             }
             if fixed_window {
-                return unserved(
+                return Err(reject(
+                    id,
+                    source,
                     "exclusive storage view without establishment and handback evidence",
-                );
+                ));
             }
             return self.borrow_value(id, slots, handle, expected, source);
         }
         if cast.semantic_domain_symbol.is_valid() || !cast.semantic_domain.is_empty() {
-            return unserved("cast naming a domain");
+            return Err(reject(id, source, "cast naming a domain"));
         }
         // A represented scalar conversion carries its target and policy separately.
         use numerics::arithmetic::ArithmeticDomain;
@@ -160,11 +179,15 @@ impl Program<'_> {
         {
             if cast.result_type.is_valid() && self.value_type(id, cast.result_type)? != target_type
             {
-                return Err(refuse_at(id, Unserved::Typing("cast result type")));
+                return Err(foreign(id, "cast result type"));
             }
             let operand = self.expression(id, slots, cast.value, Some(carrier))?;
             if operand.result != Some(carrier) {
-                return unserved("quotient construction operand does not match its carrier");
+                return Err(reject(
+                    id,
+                    source,
+                    "this quotient cast's operand does not match the quotient's declared carrier",
+                ));
             }
             let kind = match mathematical {
                 Some(record) => ExpressionKind::Applied {
@@ -195,7 +218,12 @@ impl Program<'_> {
             }
             (target @ ValueType::Scalar(..), None) => target,
             (ValueType::Scalar(..), Some(_)) => {
-                return unserved("cast that names a policy for a type that cannot carry one");
+                return Err(reject(
+                    id,
+                    source,
+                    "this cast names an arithmetic policy for a type that cannot carry one: \
+                     arithmetic policies apply only to fixed-width integers",
+                ));
             }
             (ValueType::Record(_, _, _) | ValueType::Rigid(_), _) => {
                 if named.is_none()
@@ -214,11 +242,16 @@ impl Program<'_> {
                         ),
                     ));
                 }
-                return unserved("cast to a type that is not a scalar");
+                return Err(reject(
+                    id,
+                    source,
+                    "this carrier cast targets a non-scalar type: carrier casts convert between \
+                     exact scalar carriers or construct a quotient",
+                ));
             }
         };
         if cast.result_type.is_valid() && self.value_type(id, cast.result_type)? != target {
-            return Err(refuse_at(id, Unserved::Typing("cast result type")));
+            return Err(foreign(id, "cast result type"));
         }
         // Explicit target types supply the landing type for anonymous numeric
         // operands, including the base-type step before a named domain.
@@ -254,7 +287,12 @@ impl Program<'_> {
         let source_type = match operand.result {
             Some(source_type @ ValueType::Scalar(..)) => source_type,
             Some(ValueType::Record(_, _, _) | ValueType::Rigid(_)) | None => {
-                return unserved("cast of a non-scalar");
+                return Err(reject(
+                    id,
+                    source,
+                    "this carrier cast's operand is not a scalar: carrier casts convert scalar \
+                     values",
+                ));
             }
         };
         // domains.md, "Carrier casts": "The operand of a carrier cast must
@@ -273,7 +311,16 @@ impl Program<'_> {
             ));
         }
         if !target.qualification().domains.is_empty() {
-            return unserved("carrier cast into a type that carries a declared domain");
+            return Err(reject(
+                id,
+                source,
+                format!(
+                    "this carrier cast targets a type carrying {}: carrier cast targets cannot \
+                     spell a declared domain, so convert the carrier first and add the domain \
+                     explicitly (`(value as T) as +D`)",
+                    self.domains_named(target.qualification()),
+                ),
+            ));
         }
         // Convert the base type first: identical types are a no-op; distinct
         // types use the exact conversion before applying any policy ("`plain as
@@ -288,7 +335,7 @@ impl Program<'_> {
             (source_type.scalar(), target.scalar())
         {
             if to.is_address() {
-                return unserved("cast to or from an address");
+                return Err(reject(id, source, "cast to or from an address"));
             }
             let result = Some(ValueType::plain(ScalarType::Integer(to)));
             let integer = |value| Expression {
@@ -329,7 +376,7 @@ impl Program<'_> {
                     source_term,
                     to,
                 )
-                .map_err(|detail| refuse_at(id, Unserved::Expression(detail)))?;
+                .map_err(|detail| foreign(id, detail))?;
                 Expression {
                     result: operand.result,
                     kind: ExpressionKind::Establish {
@@ -366,7 +413,7 @@ impl Program<'_> {
             use numerics::intrinsics::NumericIntrinsic;
             use numerics::intrinsics::NumericType;
             let carrier = semantic_vocabulary::fixed_integer_type(to)
-                .map_err(|detail| refuse_at(id, Unserved::Expression(detail)))?;
+                .map_err(|detail| reject(id, source, detail))?;
             let source_term = semantic_vocabulary::ScalarTerm::value(
                 semantic_vocabulary::ValueId::new(1).expect("fixed predicate formal"),
                 ScalarType::IeeeFloat(from),
@@ -407,7 +454,7 @@ impl Program<'_> {
             use numerics::intrinsics::NumericIntrinsic;
             use numerics::intrinsics::NumericType;
             let carrier = semantic_vocabulary::fixed_integer_type(from)
-                .map_err(|detail| refuse_at(id, Unserved::Expression(detail)))?;
+                .map_err(|detail| reject(id, source, detail))?;
             let source_term = semantic_vocabulary::ScalarTerm::value(
                 semantic_vocabulary::ValueId::new(1).expect("fixed predicate formal"),
                 ScalarType::Integer(from),
@@ -452,10 +499,18 @@ impl Program<'_> {
             let (Some(ScalarType::Integer(from)), Some(carrier @ ScalarType::Integer(to))) =
                 (source_type.scalar(), target.scalar())
             else {
-                return unserved("cast whose exact carrier conversion is not supported");
+                return Err(reject(
+                    id,
+                    source,
+                    "this carrier cast has no exact conversion between its operand and target \
+                     scalar types",
+                ));
             };
             if !from.can_widen_to(to) && !from.can_exact_cast_to(to) {
-                return unserved("cast with no exact conversion");
+                return Err(refuse_at(
+                    id,
+                    Unserved::Expression("cast with no exact conversion"),
+                ));
             }
             Expression {
                 call_context: None,
@@ -494,7 +549,7 @@ impl Program<'_> {
             crate::source_state::SourceNode::Expression(handle),
             span,
         )?;
-        let unavailable = |detail| refuse_at(id, Unserved::Expression(detail));
+        let unavailable = |detail| foreign(id, detail);
         let declaration = terminal_semantics::numeric_primitives::declaration_path(meaning)
             .map_err(unavailable)?;
         let target = self.typed.symbols
@@ -586,10 +641,10 @@ impl Program<'_> {
         let operand = self
             .expression(id, slots, value, landing)?
             .with_membership_tests(tests.into_iter().rev());
-        let unavailable = |what| refuse_at(id, Unserved::Expression(what));
+        let unavailable = |what| foreign(id, what);
         let actual = operand
             .result
-            .ok_or_else(|| unavailable("domain cast of a Unit value"))?;
+            .ok_or_else(|| reject(id, source, "a domain cast cannot qualify a Unit value"))?;
         let slice_formal_match = slice_element
             && self
                 .slice_view_parts(id, actual)?
@@ -686,7 +741,7 @@ impl Program<'_> {
         mut entry: language_core::cast_form::CastEntry,
     ) -> Checked<DomainCast> {
         use language_core::cast_form::CastEntryKind;
-        let unavailable = |what| refuse_at(id, Unserved::Expression(what));
+        let unavailable = |what| foreign(id, what);
         let mut site = *first_read;
         if !site.result_type.is_valid() {
             return Err(unavailable("domain cast typing did not account for"));
@@ -734,9 +789,10 @@ impl Program<'_> {
                             !input.contains(domain) && !self.is_core_policy_marker(domain)
                         }) || after_policy == Some(crate::body::Policy::Trapping))
                     {
-                        return Err(refuse_at(
+                        return Err(reject(
                             id,
-                            Unserved::Contract("domain establishment in a clause term"),
+                            SourceOrigin::of(self.typed.expression_table.source_span(handle)),
+                            "domain establishment in a clause term",
                         ));
                     }
                     for gained in output.members().filter(|domain| !input.contains(*domain)) {
@@ -820,7 +876,13 @@ impl Program<'_> {
         if definition.alias.is_none() {
             return Ok(DomainSet::EMPTY.with(selected).expect("one domain fits"));
         }
-        let invalid = |reason| refuse_at(id, Unserved::Type(reason));
+        let invalid = |reason| {
+            reject(
+                id,
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                reason,
+            )
+        };
         let mut named = DomainSet::EMPTY;
         for (member, identity) in
             crate::source_state::domain::expanded_alias_members(self.typed, selected.declaration)
@@ -896,16 +958,10 @@ impl Program<'_> {
         element_qualification: Qualification,
     ) -> Checked<ValueType> {
         let ValueType::Record(record, slice_qualification, regions) = base else {
-            return Err(refuse_at(
-                id,
-                Unserved::Typing("slice element cast on a non-slice type"),
-            ));
+            return Err(foreign(id, "slice element cast on a non-slice type"));
         };
         let Some(parts) = self.slice_view_parts(id, base)? else {
-            return Err(refuse_at(
-                id,
-                Unserved::Typing("slice element cast on a non-slice type"),
-            ));
+            return Err(foreign(id, "slice element cast on a non-slice type"));
         };
         if parts.element_qualification == element_qualification {
             return Ok(base);
@@ -965,9 +1021,9 @@ impl Program<'_> {
     ) -> Checked<ValueType> {
         use language_core::cast_form::CastEntryKind;
         let unavailable = || {
-            refuse_at(
+            foreign(
                 id,
-                Unserved::Typing("domain cast result does not account for its input domains"),
+                "domain cast result does not account for its input domains",
             )
         };
         if entry.slice_element {
@@ -1057,11 +1113,10 @@ impl Program<'_> {
                 (clauses, stated, Vec::new())
             }
             ValueType::Rigid(_) => {
-                return Err(refuse_at(
+                return Err(reject(
                     id,
-                    Unserved::Expression(
-                        "cast that adds a domain with predicates to a value of a type parameter",
-                    ),
+                    source,
+                    "cast that adds a domain with predicates to a value of a type parameter",
                 ));
             }
         };
@@ -1101,7 +1156,7 @@ impl Program<'_> {
         named: DomainSet,
     ) -> Checked<()> {
         use language_core::cast_form::CastEntryKind;
-        let mistyped = |what| refuse_at(id, Unserved::Typing(what));
+        let mistyped = |what| foreign(id, what);
         let (before, after) = if entry.slice_element {
             let operand_parts = self
                 .slice_view_parts(id, operand)?
@@ -1192,15 +1247,28 @@ impl Program<'_> {
         operand: ValueType,
         source: SourceOrigin,
     ) -> Checked<()> {
-        let unavailable = |what| refuse_at(id, Unserved::Expression(what));
         let definition = self.domain_theory(id, domain)?;
         if definition.requires_access_retention() {
-            return Err(unavailable(
-                "removal of a domain governed by an access policy",
+            return Err(reject(
+                id,
+                source,
+                format!(
+                    "removal of a domain governed by an access policy: {} cannot be cast off \
+                     because its access policy must survive",
+                    self.domain_named(domain),
+                ),
             ));
         }
         if definition.cleanup_selection.is_some() {
-            return Err(unavailable("removal of a domain with cleanup obligations"));
+            return Err(reject(
+                id,
+                source,
+                format!(
+                    "removal of a domain with cleanup obligations: {} selects cleanup and cannot \
+                     be cast off",
+                    self.domain_named(domain),
+                ),
+            ));
         }
         // An exclusive view must restore this domain when its loan ends, so its
         // lender needs the same issuer permission as an explicit `+D`.
@@ -1319,7 +1387,6 @@ impl Program<'_> {
     ) -> Checked<()> {
         use crate::source_state::domain::DomainIssuance;
         use source_declarations::DomainEstablishmentRoute;
-        let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         let definition = self.domain_theory(id, domain)?;
         match definition.issuance() {
             DomainIssuance::Unrestricted => {}
@@ -1329,8 +1396,7 @@ impl Program<'_> {
                 // grant to other machines in its package." So when no route
                 // is a boundary requirement and none admits this machine,
                 // the cast is wrong in every program: "a cast cannot mint
-                // it". With a boundary route the machine may yet be an
-                // admitted provider, so that stays a refusal.
+                // it".
                 let exact = !routes.iter().any(|route| {
                     matches!(route, DomainEstablishmentRoute::BoundaryRequirement { .. })
                 });
@@ -1348,17 +1414,19 @@ impl Program<'_> {
                     ));
                 }
                 if !routed {
-                    return unserved("cast that adds a domain outside its establishment routes");
+                    return Err(reject(
+                        id,
+                        source,
+                        "cast that adds a domain outside its establishment routes",
+                    ));
                 }
             }
             DomainIssuance::Planned(policy) => {
-                let refusal = refuse_at(
+                let refusal = reject(
                     id,
-                    Unserved::Expression(
-                        "cast that adds a domain whose issuers are in an access plan",
-                    ),
-                )
-                .with_source_span(source.span());
+                    source,
+                    "cast that adds a domain whose issuers are in an access plan",
+                );
                 return Err(explain_policy_refusal(policy, refusal));
             }
         }
@@ -1393,17 +1461,17 @@ mod tests {
         }
     }
 
-    fn refused(cast: TableCastExpression) -> String {
+    fn refused(
+        cast: TableCastExpression,
+        expected_reason: terminal_check_tables::RefusalReason,
+    ) -> String {
         let mut typed = TypedTrees::default();
         let handle = typed.expression_table.insert(ExpressionNode::Cast(cast));
         let mut program = Program::new(&typed, false);
         let refusal = program
             .expression(MachineId::new(1).unwrap(), &[], handle, None)
             .unwrap_err();
-        assert_eq!(
-            refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
-        );
+        assert_eq!(refusal.reason, expected_reason);
         refusal.detail
     }
 
@@ -1411,19 +1479,26 @@ mod tests {
     /// reading the operand; a recast needs its exact reference destination.
     #[test]
     fn casts_refuse_missing_types_and_unserved_domain_combinations_before_the_operand() {
+        use terminal_check_tables::RefusalReason::{ForeignIdentity, Violation};
         assert_eq!(
-            refused(TableCastExpression {
-                form: CastForm::Recast(ReferenceAccess::Shared),
-                ..plain()
-            }),
-            "expression storage view outside reference formation"
+            refused(
+                TableCastExpression {
+                    form: CastForm::Recast(ReferenceAccess::Shared),
+                    ..plain()
+                },
+                ForeignIdentity,
+            ),
+            "storage view outside reference formation"
         );
         assert_eq!(
-            refused(TableCastExpression {
-                semantic_domain_symbol: SymbolHandle::from_arena_index(3),
-                ..plain()
-            }),
-            "expression cast naming a domain"
+            refused(
+                TableCastExpression {
+                    semantic_domain_symbol: SymbolHandle::from_arena_index(3),
+                    ..plain()
+                },
+                Violation,
+            ),
+            "cast naming a domain"
         );
         // Check the target base type before applying any policy.
         for domain in [
@@ -1433,8 +1508,8 @@ mod tests {
             ArithmeticDomain::Trapping,
         ] {
             assert_eq!(
-                refused(TableCastExpression { domain, ..plain() }),
-                "type missing type"
+                refused(TableCastExpression { domain, ..plain() }, ForeignIdentity),
+                "missing scalar type reference handle"
             );
         }
     }

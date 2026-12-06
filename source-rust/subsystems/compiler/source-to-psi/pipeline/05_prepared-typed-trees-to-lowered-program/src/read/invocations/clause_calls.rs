@@ -1,3 +1,4 @@
+use super::calls::identity;
 use crate::read::refuse_at;
 /*
 A clause that calls a pure, total declaration can name the result even when
@@ -127,12 +128,10 @@ impl Program<'_> {
         let outer_premises = self.enclosing_requires.len();
         let read = body(self);
         self.enclosing_requires.truncate(outer_premises);
-        let unfolding = self.unfolding_calls.pop().ok_or_else(|| {
-            refuse_at(
-                id,
-                Unserved::Contract("called machine lost its unfolding scope"),
-            )
-        })?;
+        let unfolding = self
+            .unfolding_calls
+            .pop()
+            .ok_or_else(|| identity(id, "called machine lost its unfolding scope"))?;
         if read.is_ok() {
             self.admitted_declarations.include(unfolding.machine);
             self.admitted_bodies.include(unfolding.machine);
@@ -203,10 +202,7 @@ impl Program<'_> {
                     .is_some_and(|entry| entry.symbol == owner)
         }) {
             let used = unfolding.used.get_mut(position).ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Contract("called machine argument is outside its unfolding scope"),
-                )
+                identity(id, "called machine argument is outside its unfolding scope")
             })?;
             *used = true;
             if let Ok(i) = unfolding
@@ -418,7 +414,15 @@ impl Program<'_> {
         let body = state.returned_expression(typed);
         let parameters = typed.state_parameters(state);
         if arguments.len() != parameters.len() {
-            return unserved("call in a clause with the wrong number of arguments");
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::of(source),
+                format!(
+                    "call in a clause expects {} argument(s), got {}",
+                    parameters.len(),
+                    arguments.len(),
+                ),
+            ));
         }
         // Read the callee's formal and result types in the callee's own
         // type-substitution and lifetime-elision scope, then restore the
@@ -433,7 +437,11 @@ impl Program<'_> {
         self.scope = saved_scope;
         let (formals, result) = signature_types?;
         let Some(result) = result else {
-            return unserved("called machine in a clause has no result value");
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::of(source),
+                "called machine in a clause returns Unit and has no value",
+            ));
         };
         let mut qualifications: Vec<(usize, Qualification)> = Vec::new();
         let mut callee_slots: Vec<crate::read::Slot> = Vec::new();
@@ -503,9 +511,14 @@ impl Program<'_> {
                         );
                     };
                     if actual_type != value_type {
-                        return unserved(
+                        return Err(self.mistyped(
+                            id,
+                            crate::SourceOrigin::of(typed.expression_table.source_span(argument)),
+                            crate::read::rejections::Destination::Parameter,
+                            Some(value_type),
+                            Some(actual_type),
                             "record argument in a clause call differs from its parameter type",
-                        );
+                        ));
                     }
                     callee_slots.push(crate::read::Slot {
                         symbol: parameter.symbol,
@@ -687,6 +700,17 @@ impl Program<'_> {
         use crate::source_state::expression::ExpressionNode;
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
+        let arg_source = crate::SourceOrigin::of(typed.expression_table.source_span(argument));
+        let arg_mismatch = |this: &Self, actual: Option<ValueType>| {
+            this.mistyped(
+                id,
+                arg_source,
+                crate::read::rejections::Destination::Parameter,
+                Some(formal_type),
+                actual,
+                "borrowed argument in a clause call differs from its parameter type",
+            )
+        };
         let formal_shape = match formal_type {
             ValueType::Record(row, _, _) => Some(self.data_type(id, row)?.shape.clone()),
             _ => None,
@@ -733,9 +757,7 @@ impl Program<'_> {
                 (lent, formal) => lent == formal,
             };
             if slot.borrowed.is_none() || slot.erased || !same_type {
-                return Err(unserved(
-                    "borrowed argument in a clause call differs from its parameter type",
-                ));
+                return Err(arg_mismatch(self, Some(slot.value_type)));
             }
             let place = crate::read::contracts::formal_place(id, scope.slots, slot_index)?;
             return Ok((
@@ -764,14 +786,10 @@ impl Program<'_> {
                 ));
             };
             if actual_type.qualification() != formal_type.qualification() {
-                return Err(unserved(
-                    "borrowed argument in a clause call differs from its parameter type",
-                ));
+                return Err(arg_mismatch(self, Some(actual_type)));
             }
             let ValueType::Record(actual_row, _, _) = actual_type else {
-                return Err(unserved(
-                    "borrowed argument in a clause call differs from its parameter type",
-                ));
+                return Err(arg_mismatch(self, Some(actual_type)));
             };
             let explicit_loan = matches!(
                 typed.expression_table.expression(argument),
@@ -825,9 +843,7 @@ impl Program<'_> {
                 false
             };
             if !valid {
-                return Err(unserved(
-                    "borrowed argument in a clause call differs from its parameter type",
-                ));
+                return Err(arg_mismatch(self, Some(actual_type)));
             }
             if explicit_whole_slice {
                 self.complete_clause_slice_range(id, scope, argument, actual_type)?;
@@ -863,20 +879,28 @@ impl Program<'_> {
         {
             let opened = self
                 .opened(id, Some(stored), Access::Read)?
-                .ok_or_else(|| {
-                    unserved("borrowed argument in a clause call differs from its parameter type")
-                })?;
+                .ok_or_else(|| arg_mismatch(self, Some(stored)))?;
             let (referent, referent_regions) =
                 self.through_shared_referent(id, &mut path, opened, regions)?;
             let referent = referent.record();
             let ValueType::Record(formal, formal_qualification, _) = formal_type else {
-                return Err(unserved(
-                    "borrowed argument in a clause call differs from its parameter type",
+                return Err(arg_mismatch(
+                    self,
+                    Some(ValueType::Record(
+                        referent,
+                        Qualification::NONE,
+                        referent_regions,
+                    )),
                 ));
             };
             if referent != formal || formal_qualification != Qualification::NONE {
-                return Err(unserved(
-                    "borrowed argument in a clause call differs from its parameter type",
+                return Err(arg_mismatch(
+                    self,
+                    Some(ValueType::Record(
+                        referent,
+                        Qualification::NONE,
+                        referent_regions,
+                    )),
                 ));
             }
             return Ok((
@@ -898,8 +922,11 @@ impl Program<'_> {
             ));
         };
         if borrow.access != language_core::ReferenceAccess::Shared {
-            return Err(unserved(
-                "borrowed argument in a clause call requires a shared borrow",
+            return Err(crate::reject(
+                id,
+                arg_source,
+                "borrowed argument in a clause call must be a shared borrow: clauses cannot take \
+                 `@mutable` or `@write` borrows",
             ));
         }
         let Some((actual_root, actual_path, actual_type)) =
@@ -917,9 +944,7 @@ impl Program<'_> {
             (lent, formal) => lent == formal,
         };
         if !same_type {
-            return Err(unserved(
-                "borrowed argument in a clause call differs from its parameter type",
-            ));
+            return Err(arg_mismatch(self, Some(actual_type)));
         }
         Ok((
             crate::read::Slot {
@@ -1015,7 +1040,10 @@ impl Program<'_> {
                     borrowed.access != language_core::ReferenceAccess::Shared
                 })
             {
-                return Err(unserved("synthesized comparison lost its shared operands"));
+                return Err(identity(
+                    id,
+                    "synthesized comparison lost its shared operands",
+                ));
             }
             let (named, lent) = match typed.expression_table.expression(argument) {
                 ExpressionNode::Borrow(borrow)
@@ -1077,7 +1105,7 @@ impl Program<'_> {
             &proposition,
             &|place| actual_places.get(place.get() as usize - 1),
         )
-        .map_err(unserved)
+        .map_err(|reason| identity(id, reason))
     }
 
     /// Bind a generic helper's static type and const arguments in the same
@@ -1092,6 +1120,7 @@ impl Program<'_> {
         use crate::source_state::data::TypeParameterKind;
         use crate::source_state::static_applications::StaticMachineBindingValue;
 
+        let foreign = |reason| identity(id, reason);
         let unavailable = |reason| refuse_at(id, Unserved::Contract(reason));
         let mut bound = Vec::new();
         let mut type_scope = Vec::new();
@@ -1131,19 +1160,15 @@ impl Program<'_> {
                         .scope
                         .iter()
                         .find_map(|(binder, value)| (*binder == parameter.symbol).then_some(*value))
-                        .ok_or_else(|| {
-                            unavailable("a clause helper lost an inherited type binding")
-                        })?;
+                        .ok_or_else(|| foreign("a clause helper lost an inherited type binding"))?;
                     type_scope.push((parameter.symbol, value));
                 } else {
                     let binding = applied
                         .bindings
                         .get(&parameter.symbol)
-                        .ok_or_else(|| unavailable("a clause helper lost a static type binding"))?;
+                        .ok_or_else(|| foreign("a clause helper lost a static type binding"))?;
                     let StaticMachineBindingValue::Type(reference) = binding.value else {
-                        return Err(unavailable(
-                            "a clause helper expected a static type argument",
-                        ));
+                        return Err(foreign("a clause helper expected a static type argument"));
                     };
                     let value = self.value_type(id, reference)?;
                     type_scope.push((parameter.symbol, value));
@@ -1159,16 +1184,14 @@ impl Program<'_> {
             let binding = applied
                 .bindings
                 .get(&parameter.symbol)
-                .ok_or_else(|| unavailable("a clause helper lost a static binding"))?;
+                .ok_or_else(|| foreign("a clause helper lost a static binding"))?;
             let StaticMachineBindingValue::Const(reference) = binding.value else {
-                return Err(unavailable(
-                    "a clause helper expected a static scalar argument",
-                ));
+                return Err(foreign("a clause helper expected a static scalar argument"));
             };
             let scalar = self.scalar_type(id, type_reference)?;
             let operand = typed
                 .static_operand_from_type_reference(reference)
-                .map_err(unavailable)?;
+                .map_err(foreign)?;
             let static_formal = operand.is_bare_declaration()
                 && typed
                     .declaration_type_parameters(caller)
@@ -1311,7 +1334,7 @@ impl Program<'_> {
         Ok(Some(provider_machine))
     }
 
-    fn selected_clause_machine(
+    pub(in crate::read) fn selected_clause_machine(
         &mut self,
         id: MachineId,
         source: Option<source_text::SourceSpan>,
@@ -1338,9 +1361,17 @@ impl Program<'_> {
         {
             return unserved("call in a clause with a receiver, evidence or another selection");
         }
+        let origin = source.map_or(
+            crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            crate::SourceOrigin::of,
+        );
         let target = call.target_symbol;
         if !target.is_valid() || !self.typed.symbols.symbols().nodes().is_valid(target) {
-            return unserved("call in a clause without a resolved target");
+            return Err(crate::reject(
+                id,
+                origin,
+                "this call in a clause names no resolved target declaration",
+            ));
         }
         if let Some(selected) = self
             .sibling_operations
@@ -1354,7 +1385,13 @@ impl Program<'_> {
         }
         let machine = match self.typed.symbols.get(target).kind {
             SymbolKind::Machine | SymbolKind::State => self.call_target_symbol(id, target)?,
-            _ => return unserved("call in a clause of something that is not a machine"),
+            _ => {
+                return Err(crate::reject(
+                    id,
+                    origin,
+                    "this call in a clause targets a declaration that is not a machine",
+                ));
+            }
         };
         let authored = if call.static_machine_parameter.is_valid() {
             if !self
@@ -1366,7 +1403,10 @@ impl Program<'_> {
                 || self.typed.symbols.get(call.static_machine_parameter).kind
                     != SymbolKind::MachineParameter
             {
-                return unserved("call in a clause with an invalid static machine parameter");
+                return Err(identity(
+                    id,
+                    "call in a clause with an invalid static machine parameter",
+                ));
             }
             self.visible_to(id, target)?;
             call.static_machine_parameter
@@ -1400,7 +1440,10 @@ impl Program<'_> {
         // A clause runs the called machine from its entry, like any call
         // (`call_target_symbol`); the target must name the machine unfolded.
         if self.call_target_symbol(id, target)? != machine {
-            return unserved("call in a clause names another machine than the one it unfolds");
+            return Err(identity(
+                id,
+                "call in a clause names another machine than the one it unfolds",
+            ));
         }
         if self
             .unfolding_calls
@@ -1450,7 +1493,7 @@ impl Program<'_> {
                 return unserved("called machine in a clause takes a qualified parameter");
             }
             let formal = ValueId::new(position as u64 + 1)
-                .ok_or_else(|| refuse_at(id, Unserved::Contract("too many clause parameters")))?;
+                .ok_or_else(|| identity(id, "too many clause parameters"))?;
             bound.push((parameter.symbol, ScalarTerm::value(formal, scalar_type)));
         }
         Ok(Unfolded {
@@ -1474,10 +1517,15 @@ impl Program<'_> {
             .typed
             .expression_table
             .expression_handles(call.arguments);
-        let unserved = |what| refuse_at(id, Unserved::Contract(what));
         if arguments.len() != bound.len() {
-            return Err(unserved(
-                "call in a clause with the wrong number of arguments",
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                format!(
+                    "call in a clause expects {} argument(s), got {}",
+                    bound.len(),
+                    arguments.len(),
+                ),
             ));
         }
         for ((_, formal), &argument) in bound.iter_mut().zip(arguments) {
@@ -1486,7 +1534,12 @@ impl Program<'_> {
                 .clause_term(id, scope, argument, ClauseUse::Scalar(Some(scalar)))?
                 .scalar(id)?;
             if supplied.scalar() != Some(scalar) {
-                return Err(unserved(
+                return Err(self.mistyped(
+                    id,
+                    crate::SourceOrigin::of(self.typed.expression_table.source_span(argument)),
+                    crate::read::rejections::Destination::Parameter,
+                    Some(ValueType::plain(scalar)),
+                    Some(supplied),
                     "argument in a clause call differs from its parameter type",
                 ));
             }

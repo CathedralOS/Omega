@@ -69,7 +69,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine compare(main: @mutable Main) terminates? blocks? {
+    machine compare(main: @mutable Main) requires main.j < 4 terminates? blocks? {
         main.jp = main.j + 1;
         main.a = main.nums[main.j];
         main.b = main.nums[main.jp];
@@ -81,7 +81,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
     // Reached only via `a > b`; the inner bound `j < 4` carries here
     // transitively, so both indexed writes prove in bounds.
-    machine swap(main: @mutable Main) terminates? blocks? {
+    machine swap(main: @mutable Main) requires main.j < 4 terminates? blocks? {
         main.jp = main.j + 1;
         main.nums[main.j] = main.b;
         main.nums[main.jp] = main.a;
@@ -99,7 +99,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine j_bump(main: @mutable Main) terminates? blocks? {
+    machine j_bump(main: @mutable Main) requires main.j < 4 terminates? blocks? {
         main.j = main.j + 1;
         transition {
             _ -> blocks? inner(main)
@@ -113,7 +113,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine i_bump(main: @mutable Main) terminates? blocks? {
+    machine i_bump(main: @mutable Main) requires main.i < 5 terminates? blocks? {
         main.i = main.i + 1;
         transition {
             _ -> blocks? outer(main)

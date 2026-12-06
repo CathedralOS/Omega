@@ -286,22 +286,31 @@ fn undecomposed_recursive_or_abnormal_consumers_never_gain_a_disposition() {
         ),
     ] {
         let result = judged(&program(1, receiver, body, effects));
-        let refusal = match result {
+        match result {
+            Ok(RouteVerdict::Rejected { violations, .. }) => {
+                assert!(
+                    violations
+                        .iter()
+                        .any(|violation| violation.statement.contains(expected)),
+                    "{receiver}: expected violation containing {expected}, got {violations:?}"
+                );
+            }
             Err(crate::CompilationRefusal::Elaboration(refusal))
-            | Ok(RouteVerdict::FallBack(refusal)) => refusal,
+            | Ok(RouteVerdict::FallBack(refusal)) => {
+                assert!(
+                    refusal.detail.contains(expected),
+                    "{receiver}: expected {expected}, got {refusal:?}"
+                );
+                assert!(
+                    matches!(
+                        refusal.reason,
+                        RefusalReason::Unsupported | RefusalReason::ForeignIdentity
+                    ),
+                    "{receiver}: {refusal:?}"
+                );
+            }
             other => panic!("{receiver}: expected {expected}, got {other:?}"),
-        };
-        assert!(
-            refusal.detail.contains(expected),
-            "{receiver}: expected {expected}, got {refusal:?}"
-        );
-        assert!(
-            matches!(
-                refusal.reason,
-                RefusalReason::Unsupported | RefusalReason::ForeignIdentity
-            ),
-            "{receiver}: {refusal:?}"
-        );
+        }
     }
 }
 
@@ -714,14 +723,17 @@ machine build_entry() {{
 
     // Negative twin 1: stored callable opts out with `terminates?`, so automatic cleanup rejects.
     let nonterminating = judged(&package_source("dropped by close_job", "terminates?"));
-    let detail = match nonterminating {
-        Err(crate::CompilationRefusal::Elaboration(refusal))
-        | Ok(RouteVerdict::FallBack(refusal)) => refusal.detail,
-        other => panic!("expected non-terminating cleanup refusal, got {other:?}"),
+    let Ok(RouteVerdict::Rejected { exceeded, .. }) = nonterminating else {
+        panic!("expected the cleanup's termination contract to reject: {nonterminating:?}");
     };
+    let [failure] = exceeded.as_slice() else {
+        panic!("expected one unguaranteed call: {exceeded:?}");
+    };
+    assert_eq!(failure.axis, crate::ceilings::Axis::Termination);
     assert!(
-        detail.contains("termination"),
-        "expected termination refusal, got {detail}"
+        failure.statement.contains("close_job"),
+        "{}",
+        failure.statement
     );
 
     // Negative twin 2: without `dropped by`, an owning package with only a stored

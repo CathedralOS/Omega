@@ -581,6 +581,65 @@ machine build(plan: @mutable BuildPlan) {
 }
 
 #[test]
+fn windows_indexed_arguments_preserve_boundaries_and_utf16_errors() {
+    let scratch = TemporaryDirectory::create("omega_indexed_arguments", false).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/arguments/run");
+    let raw = fixtures.join("windows_wide_units");
+    let native = build_target(&raw, host_target(), &scratch.path().join("raw"));
+    let output = Command::new(native).output().unwrap();
+    assert!(
+        output.status.success(),
+        "wide-unit controls: {}",
+        show(&output)
+    );
+
+    let product = fixtures.join("windows_indexed");
+    let arguments = ["notes draft", "", "a\"b", "trail \\", "é😀"];
+    for target in ["windows_x86_64", "windows_arm64"] {
+        let native = build_target(&product, target, &scratch.path().join(target));
+        let psi = Command::new(omega_bin())
+            .env("OMEGA_LIBRARY_ROOT", library_root())
+            .current_dir(&product)
+            .args(["run", "--target", target, "build.omg", "--"])
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(psi.status.success(), "{target} Psi: {}", show(&psi));
+        if target == host_target() {
+            let output = Command::new(native).args(arguments).output().unwrap();
+            assert!(
+                output.status.success(),
+                "{target} native: {}",
+                show(&output)
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_indexed_arguments_preserve_original_bytes_across_reads() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let scratch = TemporaryDirectory::create("omega_posix_arguments", false).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/arguments/run/posix_bytes_and_chunks");
+    let executable = build_target(&fixture, host_target(), scratch.path());
+    let output = Command::new(executable)
+        .arg(format!("{} z", "a".repeat(1024)))
+        .arg(OsString::from_vec(vec![0xff, 0xfe]))
+        .arg("")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "native POSIX argv: {}",
+        show(&output)
+    );
+}
+
+#[test]
 fn bulk_stdio_pipes_round_trip_large_payloads_native_and_psi() {
     let scratch = TemporaryDirectory::create("omega_prism_bulk_stdio", false).unwrap();
     let app_dir = scratch.path().join("app");
@@ -974,4 +1033,166 @@ machine build(plan: @mutable BuildPlan) {
         show(&inline_psi)
     );
     assert_eq!(inline_psi.stdout, inline_native.stdout);
+}
+
+#[test]
+fn bulk_stdio_with_worker_pool_and_filesystem_builds_across_targets_and_runs_native_and_psi() {
+    let scratch = TemporaryDirectory::create("omega_prism_bulk_stdio_worker_pool", false).unwrap();
+    let app_dir = scratch.path().join("app");
+    fs::create_dir(&app_dir).unwrap();
+    let out_file = scratch.path().join("written.txt");
+    let out_file_lit = out_file.to_str().unwrap().replace('\\', "\\\\");
+    fs::write(
+        app_dir.join("main.omg"),
+        format!(
+            r#"use {{system}}/console.omg;
+use {{system}}/stderr.omg;
+use {{system}}/filesystem.omg as fs;
+use {{system}}/filesystem_host.omg as paths;
+use {{system}}/worker_pool.omg as pool;
+use {{system}}/worker_pool_state.omg as pool_state;
+use {{omega}}/language/core/filesystem_authority.omg as fsauth;
+use {{omega}}/language/core/process_authority.omg as process;
+use {{omega}}/language/core/wait_wake.omg as core_wait;
+
+public PoolCheckTask satisfies |pool_state|::WorkerTask {{
+    machine run(pool_st: @|pool_state|::WorkerPoolState, worker_id: u64, ticket: u64, task_arg: u64)
+    reaches none
+    terminates? {{
+        let r: |pool_state|::WorkerRange = |pool_state|::range_for_ticket(pool_st, ticket);
+        let _prev: u64 = pool_st.shared_accumulator.fetch_add((r.end - r.start) +% task_arg, ReceivePublish);
+        let _w: u64 = worker_id;
+    }}
+}}
+
+public machine main()
+reaches |process|::StandardInput, |process|::StandardOutput, |process|::StandardError,
+    |fsauth|::FilesystemContentRead, |fsauth|::FilesystemContentWrite,
+    |fsauth|::FilesystemMetadataMutation, |fsauth|::FilesystemNamespaceMutation,
+    |core_wait|::WaitWake
+blocks? terminates? {{
+    mutable state: |pool_state|::WorkerPoolState;
+    |pool|::initialize(@mutable state);
+    let job: |pool_state|::SharedBufferJob = |pool_state|::SharedBufferJob {{
+        worker_count: 1u64,
+        total_items: 10u64,
+        chunk_size: 4u64,
+        task_arg: 1u64
+    }};
+    |pool|::parallel_for_ranges_inline(@state, job);
+
+    mutable buf: [u8; 64];
+    let rd: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buf[..]);
+    transition rd {{
+        |fs|::IoResult::Ok {{ count }} -> blocks? handle_read(buf, count),
+        _ -> emit_err("READ_ERR")
+    }}
+
+    machine handle_read(buf: [u8; 64], count: u64)
+    reaches |process|::StandardOutput, |process|::StandardError,
+        |fsauth|::FilesystemContentRead, |fsauth|::FilesystemContentWrite,
+        |fsauth|::FilesystemMetadataMutation, |fsauth|::FilesystemNamespaceMutation
+    blocks? terminates? {{
+        transition count > 0u64 && count <= 64u64 {{
+            true -> blocks? emit_all(buf, count),
+            false -> emit_err("EMPTY")
+        }}
+    }}
+
+    machine emit_all(buf: [u8; 64], n: u64)
+    requires n > 0u64, n <= 64u64
+    reaches |process|::StandardOutput, |process|::StandardError,
+        |fsauth|::FilesystemContentRead, |fsauth|::FilesystemContentWrite,
+        |fsauth|::FilesystemMetadataMutation, |fsauth|::FilesystemNamespaceMutation
+    blocks? terminates? {{
+        let p: @[u8] in |paths|::Path = "{out_file_lit}" as + |paths|::Path;
+        let _fw: |fs|::UnitResult = blocks? |fs|::Filesystem::write_all(p, @buf[0..n]);
+        let _ow: |fs|::IoResult = |console|::Console::write_stdout_bytes(@buf[0..n]);
+        let _ew: |fs|::IoResult = |stderr|::ErrorConsole::write_stderr_bytes("STDERR_POOL_OK");
+    }}
+
+    machine emit_err(msg: @[u8]) reaches |process|::StandardError terminates? {{
+        let _ew: |fs|::IoResult = |stderr|::ErrorConsole::write_stderr_bytes(msg);
+    }}
+}}
+"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        app_dir.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/filesystem_authority.omg as fsauth;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/wait_wake.omg as core_wait;
+use {system}/worker_pool_state.omg as pool_state;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "bulk_stdio_worker_pool_test" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 8] = [
+        Build::service::<|process|::StandardInput>(plan),
+        Build::service::<|process|::StandardOutput>(plan),
+        Build::service::<|process|::StandardError>(plan),
+        Build::service::<|fsauth|::FilesystemContentRead>(plan),
+        Build::service::<|fsauth|::FilesystemContentWrite>(plan),
+        Build::service::<|fsauth|::FilesystemMetadataMutation>(plan),
+        Build::service::<|fsauth|::FilesystemNamespaceMutation>(plan),
+        Build::service::<|core_wait|::WaitWake>(plan)
+    ];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::PoolCheckTask>(plan, linux_x86_64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::PoolCheckTask>(plan, linux_arm64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::PoolCheckTask>(plan, macos_arm64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::PoolCheckTask>(plan, macos_x86_64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::PoolCheckTask>(plan, windows_x86_64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::PoolCheckTask>(plan, windows_arm64);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+
+    let payload = b"bulk stdio + worker_pool ok!\n";
+    for target in all_targets() {
+        let out_dir = scratch.path().join(format!("out_{target}"));
+        let exe = build_target(&app_dir, target, &out_dir);
+        if target == host_target() {
+            let mut child = Command::new(&exe)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(payload).unwrap();
+            let native = child.wait_with_output().unwrap();
+            assert!(native.status.success(), "native failed: {}", show(&native));
+            assert_eq!(native.stdout, payload);
+            assert_eq!(native.stderr, b"STDERR_POOL_OK");
+            assert_eq!(fs::read(&out_file).unwrap(), payload);
+
+            let mut psi_child = Command::new(omega_bin())
+                .current_dir(&app_dir)
+                .env("OMEGA_LIBRARY_ROOT", library_root())
+                .args(["run", "--target", target, "build.omg"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            psi_child.stdin.take().unwrap().write_all(payload).unwrap();
+            let psi = psi_child.wait_with_output().unwrap();
+            assert!(psi.status.success(), "Psi failed: {}", show(&psi));
+            assert_eq!(psi.stdout, native.stdout);
+            let mut expected_psi_stderr = native.stderr.clone();
+            expected_psi_stderr.extend_from_slice(b"Psi exit 0\n");
+            assert_eq!(psi.stderr, expected_psi_stderr);
+        }
+    }
 }

@@ -55,9 +55,14 @@ impl<'t> Program<'t> {
         let (checked_primitive, signature) =
             self.packed_integer_signature(id, target, immediates)?;
         if checked_primitive != primitive || arguments.len() != primitive.inputs() {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("packed operation argument count"),
+                source,
+                format!(
+                    "packed operation expects {} argument(s), got {}",
+                    primitive.inputs(),
+                    arguments.len(),
+                ),
             ));
         }
         let mut indices = Vec::with_capacity(immediates.len());
@@ -67,9 +72,10 @@ impl<'t> Program<'t> {
                 ..
             } = term
             else {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Call("packed immediate must be a concrete constant below 16"),
+                    source,
+                    "packed operation immediate must be a concrete unsigned constant",
                 ));
             };
             let index = u8::try_from(*value)
@@ -93,6 +99,16 @@ impl<'t> Program<'t> {
                 })?;
             indices.push(index);
         }
+        let shift_count = |what: &str| -> Checked<u8> {
+            let [count] = indices.as_slice() else {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    format!("{what} requires 1 immediate shift count"),
+                ));
+            };
+            Ok(*count)
+        };
         let operation = match primitive {
             PackedIntegerPrimitive::WrappingAddI16x8 => {
                 crate::body::PackedIntegerOperation::Binary(
@@ -110,27 +126,18 @@ impl<'t> Program<'t> {
             | PackedIntegerPrimitive::UnpackHighDoublewords
             | PackedIntegerPrimitive::UnpackLowQuadwords
             | PackedIntegerPrimitive::UnpackHighQuadwords => {
-                let lanes = primitive.interleaved_lanes().ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Call("packed interleave has no lane selection"),
-                    )
-                })?;
+                let lanes = primitive
+                    .interleaved_lanes()
+                    .ok_or_else(|| identity(id, "packed interleave has no lane selection"))?;
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::ShuffleI16x8 { lanes },
                 )
             }
-            PackedIntegerPrimitive::ShiftRightI16x8 => {
-                let [count] = indices.as_slice() else {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Call("packed shift requires 1 shift count"),
-                    ));
-                };
-                crate::body::PackedIntegerOperation::Unary(
-                    PackedIntegerUnaryOperation::ShiftRightArithmeticI16x8 { count: *count },
-                )
-            }
+            PackedIntegerPrimitive::ShiftRightI16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ShiftRightArithmeticI16x8 {
+                    count: shift_count("packed shift")?,
+                },
+            ),
             PackedIntegerPrimitive::WidenU8x8ToI16x8 => crate::body::PackedIntegerOperation::Unary(
                 PackedIntegerUnaryOperation::WidenU8x8ToI16x8,
             ),
@@ -195,17 +202,11 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::WrappingMulI32x4,
                 )
             }
-            PackedIntegerPrimitive::ShiftRightI32x4 => {
-                let [count] = indices.as_slice() else {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Call("packed shift requires 1 shift count"),
-                    ));
-                };
-                crate::body::PackedIntegerOperation::Unary(
-                    PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 { count: *count },
-                )
-            }
+            PackedIntegerPrimitive::ShiftRightI32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 {
+                    count: shift_count("packed shift")?,
+                },
+            ),
             PackedIntegerPrimitive::WidenI16x4ToI32x4 => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::WidenI16x4ToI32x4,
@@ -259,15 +260,9 @@ impl<'t> Program<'t> {
                 )
             }
             PackedIntegerPrimitive::RoundingShiftRightI32x4 => {
-                let [count] = indices.as_slice() else {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Call("packed rounding shift requires 1 shift count"),
-                    ));
-                };
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 {
-                        count: *count,
+                        count: shift_count("packed rounding shift")?,
                     },
                 )
             }
@@ -347,26 +342,16 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4,
                 )
             }
-            PackedIntegerPrimitive::ShiftLeftU32x4 => {
-                let [count] = indices.as_slice() else {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Call("packed shift requires 1 shift count"),
-                    ));
-                };
-                crate::body::PackedIntegerOperation::Unary(
-                    PackedIntegerUnaryOperation::ShiftLeftU32x4 { count: *count },
-                )
-            }
+            PackedIntegerPrimitive::ShiftLeftU32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ShiftLeftU32x4 {
+                    count: shift_count("packed shift")?,
+                },
+            ),
             PackedIntegerPrimitive::ShiftRightLogicalU32x4 => {
-                let [count] = indices.as_slice() else {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Call("packed shift requires 1 shift count"),
-                    ));
-                };
                 crate::body::PackedIntegerOperation::Unary(
-                    PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count: *count },
+                    PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 {
+                        count: shift_count("packed shift")?,
+                    },
                 )
             }
             PackedIntegerPrimitive::BitAndU32x4 => crate::body::PackedIntegerOperation::Binary(
@@ -433,13 +418,17 @@ impl<'t> Program<'t> {
             let (mut lent, _) = self.lent(id, slots, *argument, borrowed, contextual)?;
             lent.result = self.borrowed_argument_type(id, slots, &lent, contextual, borrowed)?;
             let ExpressionKind::Borrow { place, .. } = &lent.kind else {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Typing("packed operand without a shared loan"),
+                    argument_source(&lent),
+                    "packed operation operand must be a shared borrow",
                 ));
             };
             let actual = self.loan_regions(id, slots, place)?;
-            let site = Some(argument_source(&lent));
+            let site = Some(crate::read::regions::CallRegionSite {
+                origin: argument_source(&lent),
+                fixed: &[],
+            });
             self.unify_regions(id, site, &free, borrowed.regions, actual, &mut bound)?;
             if let Some(actual) = lent.result {
                 self.unify(id, site, &free, declared, actual, &mut bound)?;
@@ -536,7 +525,13 @@ impl<'t> Program<'t> {
                 parent
             }
             other => {
-                return Err(refuse_at(id, Unserved::Call(symbol_kind(other))));
+                return Err(identity(
+                    id,
+                    format!(
+                        "call target has unexpected symbol kind `{}`",
+                        symbol_kind(other)
+                    ),
+                ));
             }
         })
     }

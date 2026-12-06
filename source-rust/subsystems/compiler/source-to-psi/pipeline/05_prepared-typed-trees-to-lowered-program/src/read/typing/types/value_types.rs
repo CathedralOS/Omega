@@ -1,10 +1,9 @@
 //! Resolving typed-tree value shapes, scalar carriers, storage types, and qualifications.
 
 use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ScalarType};
-use symbols::BuiltinTypeAtom;
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::Checked;
 
-use super::{DomainSpelling, atom_type, scalar_atom};
+use super::{DomainSpelling, atom_type, foreign_at, scalar_atom};
 use crate::Unserved;
 use crate::body::{Policy, Qualification, ValueType};
 use crate::read::Program;
@@ -46,11 +45,11 @@ impl Program<'_> {
         let mut source_scope = self.source_scope.clone();
         for _ in 0..=self.typed.type_reference_table.type_reference_count() {
             if !handle.is_valid() {
-                return Err(unserved());
+                return Err(foreign_at(id, "formal type reference handle is invalid"));
             }
             let supplied = source_scope
                 .supplied_type_reference(self.typed, handle)
-                .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+                .map_err(|detail| foreign_at(id, detail))?;
             if self.source_head_is_readable(supplied.reference, scope) {
                 handle = supplied.reference;
                 source_scope = supplied.scope;
@@ -58,7 +57,10 @@ impl Program<'_> {
             match self.typed.type_reference_table.type_reference(handle) {
                 TypeReferenceNode::Named { symbol, .. } => {
                     if !symbol.is_valid() {
-                        return Err(unserved());
+                        return Err(foreign_at(
+                            id,
+                            "formal named type has an invalid symbol handle",
+                        ));
                     }
                     let key = (symbol.arena_index(), symbol.generation());
                     if let Ok(position) = scope.binary_search_by_key(&key, |(symbol, _)| {
@@ -90,7 +92,10 @@ impl Program<'_> {
                 }
                 TypeReferenceNode::Callable { contract } => {
                     if !self.typed.runtime_callable_contracts.is_valid(*contract) {
-                        return Err(unserved());
+                        return Err(foreign_at(
+                            id,
+                            "callable formal references an invalid runtime contract handle",
+                        ));
                     }
                     return Ok(true);
                 }
@@ -102,7 +107,10 @@ impl Program<'_> {
                 }
             }
         }
-        Err(unserved())
+        Err(foreign_at(
+            id,
+            "constrained formal type reference forms a cycle",
+        ))
     }
 
     pub(in crate::read) fn scalar_type(
@@ -112,39 +120,16 @@ impl Program<'_> {
     ) -> Checked<ScalarType> {
         let typed = self.typed;
         if !handle.is_valid() {
-            return Err(refuse_at(id, Unserved::Type("missing type")));
+            return Err(foreign_at(id, "missing scalar type reference handle"));
         }
         let unserved = |what| Err(refuse_at(id, Unserved::Type(what)));
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         match typed.type_reference_table.type_reference(handle) {
             TypeReferenceNode::Named { symbol, .. } => {
                 if !symbol.is_valid() {
                     return Err(refuse_at(id, Unserved::Spelling("type without a symbol")));
                 }
                 match typed.symbols.builtin_type_atom(*symbol) {
-                    Some(BuiltinTypeAtom::Address)
-                        if self.type_purpose
-                            == crate::read::storage_metadata::TypePurpose::StorageDescription =>
-                    {
-                        Ok(ScalarType::Integer(
-                            IntegerType::supported_address_representation(),
-                        ))
-                    }
-                    Some(BuiltinTypeAtom::F32)
-                        if self.type_purpose
-                            == crate::read::storage_metadata::TypePurpose::StorageDescription =>
-                    {
-                        Ok(ScalarType::IeeeFloat(
-                            semantic_vocabulary::IeeeFloatFormat::Binary32,
-                        ))
-                    }
-                    Some(BuiltinTypeAtom::F64)
-                        if self.type_purpose
-                            == crate::read::storage_metadata::TypePurpose::StorageDescription =>
-                    {
-                        Ok(ScalarType::IeeeFloat(
-                            semantic_vocabulary::IeeeFloatFormat::Binary64,
-                        ))
-                    }
                     Some(atom) => atom_type(atom, id),
                     None => unserved("nominal type"),
                 }
@@ -163,13 +148,22 @@ impl Program<'_> {
                     return unserved("generic application");
                 };
                 if !lifetime_arguments.is_empty() {
-                    return unserved("integer width with lifetime arguments");
+                    return Err(crate::reject(
+                        id,
+                        no_span,
+                        "an integer width family takes one `const u64` width argument, not \
+                         lifetime arguments",
+                    ));
                 }
                 let [argument] = typed
                     .type_reference_table
                     .type_reference_handles(*arguments)
                 else {
-                    return unserved("integer width argument count");
+                    return Err(crate::reject(
+                        id,
+                        no_span,
+                        "an integer width family requires exactly one `const u64` width argument",
+                    ));
                 };
                 let TypeReferenceNode::Named { symbol, .. } =
                     typed.type_reference_table.type_reference(*argument)
@@ -185,7 +179,11 @@ impl Program<'_> {
                 if self.const_scope[position].scalar_type
                     != ScalarType::Integer(IntegerType::width_binder())
                 {
-                    return unserved("integer width without an owned const u64 binder");
+                    return Err(crate::reject(
+                        id,
+                        no_span,
+                        "an integer width family requires a `const u64` width parameter",
+                    ));
                 }
                 Ok(ScalarType::Integer(IntegerType::parameterized(
                     match sign {
@@ -202,13 +200,7 @@ impl Program<'_> {
             TypeReferenceNode::Callable { contract } => self
                 .callables
                 .source_contract(*contract)
-                .map_err(|reason| terminal_check_tables::Refusal {
-                    source_span: None,
-                    reason: terminal_check_tables::RefusalReason::ForeignIdentity,
-                    site: terminal_check_tables::RefusalSite::Machine(id, Construct::Machine),
-                    detail: reason.to_owned(),
-                    obligation: None,
-                })?
+                .map_err(|reason| foreign_at(id, reason))?
                 .map(ScalarType::Callable)
                 .ok_or_else(|| refuse_at(id, Unserved::Type("unprepared runtime callable"))),
             TypeReferenceNode::Unit => unserved("unit as a value"),
@@ -236,24 +228,14 @@ impl Program<'_> {
             .typed
             .symbols
             .builtin_atom_symbol(atom)
-            .ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Type("scalar lender has no registered builtin"),
-                )
-            })?;
+            .ok_or_else(|| foreign_at(id, "scalar lender has no registered builtin"))?;
         self.typed
             .type_reference_table
             .find_arithmetic_result_type_reference(
                 symbol,
                 numerics::arithmetic::ArithmeticDomain::Exact,
             )
-            .ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Type("scalar lender has no registered type occurrence"),
-                )
-            })
+            .ok_or_else(|| foreign_at(id, "scalar lender has no registered type occurrence"))
     }
 
     /// A formal's, local's, result's or field's type: a record when the
@@ -277,10 +259,7 @@ impl Program<'_> {
                 .contains_type_reference(handle)
                 || visiting.contains(&handle)
             {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Type("invalid constrained storage carrier"),
-                ));
+                return Err(foreign_at(id, "invalid constrained storage carrier"));
             }
             visiting.push(handle);
             match self.typed.type_reference_table.type_reference(handle) {
@@ -354,7 +333,7 @@ impl Program<'_> {
             let supplied = self
                 .source_scope
                 .supplied_type_reference(self.typed, handle)
-                .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+                .map_err(|detail| foreign_at(id, detail))?;
             let readable = self.source_head_is_readable(supplied.reference, &self.scope);
             if supplied.reference != handle && readable {
                 let outer = std::mem::replace(&mut self.source_scope, supplied.scope);
@@ -560,6 +539,7 @@ impl Program<'_> {
         use crate::source_state::types::{DomainConstraintSubject, TypeConstraintNode};
         use numerics::arithmetic::ArithmeticDomain;
         let unserved = |what| Err(refuse_at(id, Unserved::Type(what)));
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         let mut qualification = carrier.qualification();
         let mut written = qualification.domains;
         let typed = self.typed;
@@ -568,13 +548,28 @@ impl Program<'_> {
                 TypeConstraintNode::ArithmeticDomain(ArithmeticDomain::Exact) => {}
                 TypeConstraintNode::ArithmeticDomain(policy) => {
                     if qualification.policy.is_some() {
-                        return unserved("constrained by more than one arithmetic policy");
+                        return Err(crate::reject(
+                            id,
+                            no_span,
+                            "this type names more than one arithmetic policy: a fixed-width \
+                             integer carries at most one arithmetic policy",
+                        ));
                     }
                     let ValueType::Scalar(ScalarType::Integer(integer), _) = carrier else {
-                        return unserved("arithmetic policy on a type that is not an integer");
+                        return Err(crate::reject(
+                            id,
+                            no_span,
+                            "this type attaches an arithmetic policy to a non-integer carrier: \
+                             arithmetic policies apply only to fixed-width integers",
+                        ));
                     };
                     if integer.is_unbounded() {
-                        return unserved("arithmetic policy on an unbounded integer");
+                        return Err(crate::reject(
+                            id,
+                            no_span,
+                            "this type attaches an arithmetic policy to an unbounded integer: \
+                             `i` and `u` are always exact and cannot carry a policy",
+                        ));
                     }
                     qualification.policy = Policy::of_domain(*policy);
                 }
@@ -589,8 +584,23 @@ impl Program<'_> {
                             identity: domain.semantic_id,
                         },
                     )?;
+                    if written.contains(instance) {
+                        let origin = domain
+                            .source_selection
+                            .map_or(no_span, |s| crate::SourceOrigin::of(s.source_span));
+                        return Err(crate::reject(
+                            id,
+                            origin,
+                            format!(
+                                "this type names {} more than once",
+                                self.domain_named(instance),
+                            ),
+                        ));
+                    }
                     written = written.with(instance).ok_or_else(|| {
-                        refuse_at(id, Unserved::Type("constrained by one domain twice or by more than four declared domains"),
+                        refuse_at(
+                            id,
+                            Unserved::Type("constrained by more than four declared domains"),
                         )
                     })?;
                     qualification.domains = match spelling {
@@ -604,7 +614,11 @@ impl Program<'_> {
                     return unserved("constrained by a compiler-owned domain");
                 }
                 TypeConstraintNode::Named(_) => {
-                    return unserved("constrained by a name no declaration answers");
+                    return Err(crate::reject(
+                        id,
+                        no_span,
+                        "this type constraint names no visible domain declaration",
+                    ));
                 }
             }
         }

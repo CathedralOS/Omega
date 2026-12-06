@@ -110,9 +110,14 @@ fn verdict(build: &str) -> String {
             accepted.publish_invocation().unwrap();
             "accepted".to_owned()
         }
-        Ok(RouteVerdict::Rejected { unestablished, .. }) => match &unestablished[..] {
-            [first, ..] => format!("rejected: {}", first.detail),
-            [] => "rejected".to_owned(),
+        Ok(RouteVerdict::Rejected {
+            unestablished,
+            violations,
+            ..
+        }) => match (&unestablished[..], &violations[..]) {
+            ([first, ..], _) => format!("rejected: {}", first.detail),
+            ([], [first, ..]) => format!("rejected: {}", first.statement),
+            ([], []) => "rejected".to_owned(),
         },
         other => panic!("{other:?}"),
     }
@@ -642,7 +647,8 @@ const QUALIFIED_BYTE_RANGE: &str = r#"
 fn an_undeclared_qualified_byte_range_is_refused() {
     let actual = verdict(QUALIFIED_BYTE_RANGE);
     assert!(
-        actual.contains("range of qualified bytes without its selected operand type"),
+        actual.starts_with("rejected:")
+            && actual.contains("no `[..]` declaration accepts collection `@[u8][in Path]`"),
         "{actual}"
     );
 }
@@ -782,7 +788,8 @@ fn adding_a_domain_back_does_not_acquire_a_builtin_byte_range() {
     );
     let actual = verdict(&program);
     assert!(
-        actual.contains("range of qualified bytes without its selected operand type"),
+        actual.starts_with("rejected:")
+            && actual.contains("no `[..]` declaration accepts collection `@[u8][in [u8]::Path]`"),
         "{actual}"
     );
 }
@@ -990,8 +997,8 @@ fn an_exclusive_array_view_lends_shared_access_after_its_cohort_ends() {
         source("demand(view); demand(@mutable bytes[..]);").replace("mutable bytes:", "let bytes:");
     assert_eq!(
         verdict(&immutable),
-        "expression mutable array view without exclusive backing access while reading the body of \
-         `build_entry`"
+        "rejected: a mutable array view requires exclusive access to writable backing while reading \
+         the body of `build_entry`"
     );
     let shared_source = judge_build(
         r#"
@@ -1090,44 +1097,45 @@ fn an_array_loan_keeps_its_element_type_and_requested_access() {
         ),
         "typing argument types while reading the body of `build_entry`"
     );
-    assert_eq!(
-        verdict(
-            r#"
+    let zero_length = verdict(
+        r#"
         machine count(bytes: @mutable [u8]) -> u64 { bytes.length }
         machine build_entry() {
             mutable bytes: [u8; 0] = [];
             use(count(@mutable bytes));
         }
         machine use(extent: u64) {}
-    "#
-        ),
-        "rejected"
+    "#,
     );
-    assert_eq!(
-        verdict(
-            r#"
+    assert!(
+        zero_length.starts_with("rejected:")
+            && zero_length.contains("a reference to a fixed array is not a byte view"),
+        "{zero_length}"
+    );
+    let unborrowed = verdict(
+        r#"
         machine count(bytes: @[u8]) -> u64 { bytes.length }
         machine build_entry() {
             let bytes: [u8; 3] = [17, 42, 99];
             use(count(bytes));
         }
         machine use(extent: u64) {}
-    "#
-        ),
-        "rejected"
+    "#,
     );
-    assert_eq!(
-        verdict(
-            r#"
+    assert!(unborrowed.starts_with("rejected"), "{unborrowed}");
+    let shared_for_mutable = verdict(
+        r#"
         machine count(bytes: @mutable [u8]) -> u64 { bytes.length }
         machine build_entry() {
             mutable bytes: [u8; 3] = [17, 42, 99];
             use(count(@bytes));
         }
         machine use(extent: u64) {}
-    "#
-        ),
-        "rejected"
+    "#,
+    );
+    assert!(
+        shared_for_mutable.starts_with("rejected"),
+        "{shared_for_mutable}"
     );
     assert_eq!(
         verdict(
@@ -1223,10 +1231,12 @@ fn a_byte_store_needs_mutable_access_and_its_own_index_bound() {
         assert_eq!(verdict(program), "rejected", "{program}");
     }
     // Writing through a shared view is an access error, not a gap.
-    // Writing through a shared view is an access error, not a gap.
-    assert_eq!(
-        verdict("machine build_entry(bytes: @[u8]) requires bytes.length > 0 { bytes[0] = 42; }"),
-        "rejected"
+    let shared_store =
+        verdict("machine build_entry(bytes: @[u8]) requires bytes.length > 0 { bytes[0] = 42; }");
+    assert!(
+        shared_store.starts_with("rejected:")
+            && shared_store.contains("this place requires mutable source access"),
+        "{shared_store}"
     );
     assert_eq!(
         verdict(
@@ -1653,10 +1663,15 @@ machine use(same: bool) { }",
         for fault in [1, 2] {
             let mut changed = elaborate();
             observe(&mut changed, predicate, fault);
-            let refused = judge(Ok(changed)).unwrap();
-            let RouteVerdict::FallBack(ref refusal) = refused else {
-                panic!("a changed byte measurement/access must be refused: {refused:?}");
+            let refusal = match judge(Ok(changed)) {
+                Err(refusal) => refusal,
+                other => panic!("a changed byte measurement/access must be refused: {other:?}"),
             };
+            assert_eq!(
+                refusal.reason,
+                RefusalReason::ForeignIdentity,
+                "{refusal:?}"
+            );
             let detail = if fault == 1 { "measurement" } else { "shared" };
             assert!(refusal.detail.contains(detail), "{refusal:?}");
         }
@@ -2200,9 +2215,11 @@ machine entry() -> u32 {
     let verdict = check(&moving);
     assert!(
         match &verdict {
-            Err(crate::CompilationRefusal::Elaboration(Refusal { detail, .. }))
-            | Ok(RouteVerdict::FallBack(Refusal { detail, .. })) =>
-                detail.contains("copying a slice element requires a copyable element type"),
+            Ok(RouteVerdict::Rejected { violations, .. }) => violations.iter().any(|violation| {
+                violation
+                    .statement
+                    .contains("copying a slice element requires a copyable element type")
+            }),
             _ => false,
         },
         "a shared view cannot give away its affine element: {verdict:?}"

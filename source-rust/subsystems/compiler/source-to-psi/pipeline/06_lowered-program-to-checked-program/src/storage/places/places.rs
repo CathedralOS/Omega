@@ -744,11 +744,11 @@ impl<'a> Storage<'a> {
                 terminal_semantics::float_meaning_sources::Sources::for_machine(self.lowered)
             })
             .as_ref()
-            .map_err(|detail| crate::Unbound::Unsupported(detail))?;
+            .map_err(|detail| crate::Unbound::Refused(self.foreign(Construct::Machine, detail)))?;
         sources
             .source(source)
             .map(|_| ())
-            .map_err(crate::Unbound::Unsupported)
+            .map_err(|detail| crate::Unbound::Refused(self.foreign(Construct::Machine, detail)))
     }
 }
 

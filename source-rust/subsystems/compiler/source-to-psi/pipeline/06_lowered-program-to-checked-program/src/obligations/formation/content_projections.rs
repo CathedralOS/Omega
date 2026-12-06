@@ -129,15 +129,17 @@ fn scalar(
 ) -> Result<IntegerMathTerm, BindingError> {
     use ContentProjectionScalar as Scalar;
     if depth > 256 {
-        return Err("content projection exceeds the supported expression depth".into());
+        return Err(BindingError::Unsupported(
+            "content projection exceeds the supported expression depth",
+        ));
     }
     let operand = |scope: &mut Scope<'_, '_>, value| {
         scalar(scope, carrier, subject, value, depth + 1).map(Box::new)
     };
     Ok(match value {
-        Scalar::Natural(value) => {
-            decimal(value).ok_or("content projection has a malformed natural literal")?
-        }
+        Scalar::Natural(value) => decimal(value).ok_or(BindingError::Malformed(
+            "content projection has a malformed natural literal",
+        ))?,
         Scalar::RuntimeScalarEmbedding(path) => {
             let (path, ty) = content_scalar_path(
                 scope.module.types.structural_types.iter(),
@@ -145,23 +147,30 @@ fn scalar(
                 carrier,
                 path,
             )
-            .ok_or("content projection lost its exact structural scalar field")?;
-            let integer = ty
-                .as_integer()
-                .ok_or("content projection embeds a noninteger field")?;
+            .ok_or(BindingError::Malformed(
+                "content projection lost its exact structural scalar field",
+            ))?;
+            let integer = ty.as_integer().ok_or(BindingError::Malformed(
+                "content projection embeds a noninteger field",
+            ))?;
             if !integer.is_address()
                 && (integer.sign() != IntegerSign::Unsigned
                     || !matches!(integer.bits(), Some(8 | 16 | 32 | 64)))
             {
-                return Err(
-                    "content projection embedding needs a u8/u16/u32/u64/address field".into(),
-                );
+                return Err(BindingError::Malformed(
+                    "content projection embedding needs a u8/u16/u32/u64/address field",
+                ));
             }
-            IntegerMathTerm::embed(scope.field(Version::Current, subject, &path, ty)?)
-                .ok_or("content projection field did not form an integer observation")?
+            IntegerMathTerm::embed(scope.field(Version::Current, subject, &path, ty)?).ok_or(
+                BindingError::Malformed(
+                    "content projection field did not form an integer observation",
+                ),
+            )?
         }
         Scalar::SubjectField(_) => {
-            return Err("content projection needs a declared proof-natural subject field".into());
+            return Err(BindingError::Unsupported(
+                "content projection needs a declared proof-natural subject field",
+            ));
         }
         Scalar::Successor(term) => {
             IntegerMathTerm::Add(operand(scope, term)?, Box::new(literal(1)))

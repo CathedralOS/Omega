@@ -58,7 +58,8 @@ public data RegAllocPlan {
     val_flags: [u8; 1024];        // 512 B: VF_* bitflags
     val_def: [u16; 1024];         // 1024 B: defining inst idx (1..511)
     val_last_use: [u16; 1024];    // 1024 B: last use inst idx
-    val_use_count: [u16; 1024];   // 1024 B: exact use count
+    val_use_count: [u16; 1024];   // 2048 B: exact use count
+    fold_uses: [u16; 1024];       // 2048 B: scratch for detect_foldable_consts (cleared 1..=val_count)
     place_reg: [u8; 128];        // 128 B: promoted physical reg or REG_NONE
     place_flags: [u8; 128];      // 128 B: PF_* bitflags
     place_first_use: [u16; 128]; // 256 B: first inst touching Place
@@ -1300,9 +1301,20 @@ public machine plan_regalloc(
         }
     }
     machine do_fold_pass(ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
-        mutable fold_uses: [u16; 1024];
-        count_fold_uses(ir, arch, 1, plan, @mutable fold_uses);
-        finalize_folded(ir, 1, @fold_uses, plan);
+        clr_fu(plan, 1, ir.val_count);
+        count_fold_uses(ir, arch, 1, plan);
+        finalize_folded(ir, 1, plan);
+    }
+    machine clr_fu(plan: @mutable RegAllocPlan, i: u64, lim: u64) terminates? {
+        transition i <= lim && i < 1024 {
+            true -> step_cfu_clr(plan, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_cfu_clr(plan: @mutable RegAllocPlan, i: u64, lim: u64)
+    requires i < 1024 terminates? {
+        plan.fold_uses[i] = 0;
+        transition { _ -> clr_fu(plan, i + 1, lim) }
     }
     machine mark_const_imms(ir: @|fir|::FlatIR, arch: u8, v: u64, any_c: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
         transition v <= ir.val_count && v < 1024 {
@@ -1329,23 +1341,23 @@ public machine plan_regalloc(
         plan.val_flags[v] = match fits { true -> (plan.val_flags[v] | VF_CONST_IMM), _ -> plan.val_flags[v] };
         fits
     }
-    machine count_fold_uses(ir: @|fir|::FlatIR, arch: u8, idx: u64, plan: @RegAllocPlan, fu: @mutable [u16; 1024]) terminates? {
+    machine count_fold_uses(ir: @|fir|::FlatIR, arch: u8, idx: u64, plan: @mutable RegAllocPlan) terminates? {
         transition idx <= ir.inst_count && idx < 1024 {
-            true -> step_cfu(ir, arch, idx, plan, fu),
+            true -> step_cfu(ir, arch, idx, plan),
             _ -> {}
         }
     }
-    machine step_cfu(ir: @|fir|::FlatIR, arch: u8, idx: u64, plan: @RegAllocPlan, fu: @mutable [u16; 1024])
+    machine step_cfu(ir: @|fir|::FlatIR, arch: u8, idx: u64, plan: @mutable RegAllocPlan)
     requires idx < 1024 terminates? {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let ins: |fir|::Inst = ir.insts[idx];
         let _u: bool = match !erased {
-            true -> chk_fold_op(ir, arch, ins, plan, fu),
+            true -> chk_fold_op(ir, arch, ins, plan),
             _ -> true
         };
-        transition { _ -> count_fold_uses(ir, arch, idx + 1, plan, fu) }
+        transition { _ -> count_fold_uses(ir, arch, idx + 1, plan) }
     }
-    machine chk_fold_op(ir: @|fir|::FlatIR, arch: u8, ins: |fir|::Inst, plan: @RegAllocPlan, fu: @mutable [u16; 1024]) -> bool terminates? {
+    machine chk_fold_op(ir: @|fir|::FlatIR, arch: u8, ins: |fir|::Inst, plan: @mutable RegAllocPlan) -> bool terminates? {
         let op: u8 = ins.op;
         let a1: u64 = ins.arg1;
         let is_rhs_foldable: bool = match arch == ARCH_A64 {
@@ -1359,37 +1371,37 @@ public machine plan_regalloc(
         let is_shift_foldable: bool = arch != ARCH_A64 && (op == 26 || op == 27) && ins.imm == 0
             && is_const_imm(plan, a1) && val_const_bits(ir, plan, a1) < 64;
         transition (is_rhs_foldable && is_const_imm(plan, a1)) || is_shift_foldable {
-            true -> inc_fu(a1, fu),
+            true -> inc_fu(a1, plan),
             _ -> true
         }
     }
-    machine inc_fu(vid: u64, fu: @mutable [u16; 1024]) -> bool terminates? {
+    machine inc_fu(vid: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         transition vid > 0 && vid < 1024 {
-            true -> do_inc(vid, fu),
+            true -> do_inc(vid, plan),
             _ -> true
         }
     }
-    machine do_inc(vid: u64, fu: @mutable [u16; 1024]) -> bool
+    machine do_inc(vid: u64, plan: @mutable RegAllocPlan) -> bool
     requires vid < 1024 terminates? {
-        let c: u16 = fu[vid];
-        fu[vid] = match c < 65000 { true -> (c + 1), _ -> c };
+        let c: u16 = plan.fold_uses[vid];
+        plan.fold_uses[vid] = match c < 65000 { true -> (c + 1), _ -> c };
         true
     }
-    machine finalize_folded(ir: @|fir|::FlatIR, v: u64, fu: @[u16; 1024], plan: @mutable RegAllocPlan) terminates? {
+    machine finalize_folded(ir: @|fir|::FlatIR, v: u64, plan: @mutable RegAllocPlan) terminates? {
         transition v <= ir.val_count && v < 1024 {
-            true -> step_ff(ir, v, fu, plan),
+            true -> step_ff(ir, v, plan),
             _ -> {}
         }
     }
-    machine step_ff(ir: @|fir|::FlatIR, v: u64, fu: @[u16; 1024], plan: @mutable RegAllocPlan)
+    machine step_ff(ir: @|fir|::FlatIR, v: u64, plan: @mutable RegAllocPlan)
     requires v < 1024 terminates? {
         let is_ci: bool = (plan.val_flags[v] & VF_CONST_IMM) != 0;
         let uc: u16 = plan.val_use_count[v];
-        plan.val_flags[v] = match is_ci && uc > 0 && fu[v] == uc {
+        plan.val_flags[v] = match is_ci && uc > 0 && plan.fold_uses[v] == uc {
             true -> (plan.val_flags[v] | VF_FOLDED_ALL),
             _ -> plan.val_flags[v]
         };
-        transition { _ -> finalize_folded(ir, v + 1, fu, plan) }
+        transition { _ -> finalize_folded(ir, v + 1, plan) }
     }
 
     // --- Pass 6: Scalar `Place` Promotion ---

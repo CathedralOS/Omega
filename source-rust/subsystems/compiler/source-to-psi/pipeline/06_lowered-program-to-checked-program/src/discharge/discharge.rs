@@ -38,9 +38,9 @@ pub(crate) use preparation::{
 pub(crate) use substitution::published;
 pub(crate) use substitution::{
     Bindings, CaseAnswer, ErasedTerms, Unbound, at_call_actuals, entry_goal,
-    entry_snapshot_conjuncts, erased_actuals, operation_result, position, push_knowledge,
-    result_equation, scalar_actual, scalar_actuals, semantics_refusal, storage_conjuncts,
-    substitute, substitute_goal, substitute_observed_premise,
+    entry_snapshot_conjuncts, erased_actuals, is_unsupported_operation_semantics, operation_result,
+    position, push_knowledge, result_equation, scalar_actual, scalar_actuals, semantics_refusal,
+    storage_conjuncts, substitute, substitute_goal, substitute_observed_premise,
 };
 pub use verification::derive_contract_obligation;
 pub(crate) use verification::{
@@ -465,7 +465,7 @@ impl Discharge {
                 sealed_certificate,
             )
             .map_err(|error| Refusal {
-                reason: RefusalReason::Unsupported,
+                reason: RefusalReason::ForeignIdentity,
                 site: terminal_check_tables::RefusalSite::Machine(
                     machine,
                     Construct::Obligation(obligation),
@@ -707,7 +707,7 @@ pub(crate) fn prepare_discharge<'l>(
         })
         .map_err(|detail| {
             refusal(
-                RefusalReason::Unsupported,
+                RefusalReason::ForeignIdentity,
                 elaboration
                     .module
                     .machines
@@ -721,8 +721,15 @@ pub(crate) fn prepare_discharge<'l>(
     }
     terminal_semantics::references::validate_provider_reference_outputs(&elaboration.module)
         .map_err(|detail| {
+            let reason = if detail.contains("has no unique normal output effect")
+                || detail.contains("exceeds its published lifetime anchors")
+            {
+                RefusalReason::Violation
+            } else {
+                RefusalReason::ForeignIdentity
+            };
             refusal(
-                RefusalReason::Unsupported,
+                reason,
                 elaboration
                     .module
                     .machines
@@ -739,8 +746,19 @@ pub(crate) fn prepare_discharge<'l>(
     operational::judge(elaboration)?;
     terminal_semantics::nominal_cleanup::validate_normal_returns(&elaboration.module).map_err(
         |detail| {
+            let reason = if detail.contains("is not served") {
+                RefusalReason::Unsupported
+            } else if detail.contains("duplicate machine identities")
+                || detail.contains("is absent")
+                || detail.contains("invalid control graph")
+                || detail.contains("lost its required public contract")
+            {
+                RefusalReason::ForeignIdentity
+            } else {
+                RefusalReason::Violation
+            };
             refusal(
-                RefusalReason::Unsupported,
+                reason,
                 elaboration
                     .module
                     .machines
@@ -951,7 +969,7 @@ pub(crate) fn discharge_inner(
         .take_analyses(module, &elaboration.nominal_calls)
         .map_err(|error| {
             refusal(
-                RefusalReason::Unsupported,
+                RefusalReason::ForeignIdentity,
                 error.machine(),
                 error
                     .operation(module)

@@ -63,6 +63,24 @@ pub(in crate::read) enum Reading {
 }
 use crate::Unserved;
 
+/// Refuses a broken Stage 03/04 typed-tree handoff rather than reporting it as
+/// an unimplemented language feature.
+pub(super) fn foreign_at(
+    machine: MachineId,
+    detail: impl Into<String>,
+) -> terminal_check_tables::Refusal {
+    terminal_check_tables::Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(
+            machine,
+            terminal_check_tables::Construct::Machine,
+        ),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
+
 /// The checker's integer for a source carrier. Widths exceeding the bounded
 /// realization limit reject as a resource refusal rather than truncating or
 /// claiming the feature is unfinished.
@@ -82,35 +100,31 @@ fn integer(carrier: FixedInteger, machine: MachineId) -> Checked<ScalarType> {
 
 /// The scalar type of a builtin atom, by its compiler-installed slot.
 pub(in crate::read) fn atom_type(atom: BuiltinTypeAtom, machine: MachineId) -> Checked<ScalarType> {
-    let Some(primitive) = symbols::PrimitiveType::from_builtin_atom(atom) else {
-        let kind = match atom {
-            BuiltinTypeAtom::Slice => "slice",
-            BuiltinTypeAtom::SyscallResult => "syscall result",
-            BuiltinTypeAtom::Terminal => "terminal",
-            BuiltinTypeAtom::UInt | BuiltinTypeAtom::Int => "anonymous integer",
-            atom if atom.is_atomic() => "atomic",
-            _ => "non-scalar builtin",
-        };
-        return Err(refuse_at(machine, Unserved::Type(kind)));
-    };
-    match primitive {
-        symbols::PrimitiveType::Bool => Ok(ScalarType::Boolean),
-        symbols::PrimitiveType::Integer(carrier) => integer(carrier, machine),
-        symbols::PrimitiveType::UnboundedInteger(sign) => {
+    match atom {
+        BuiltinTypeAtom::Bool => Ok(ScalarType::Boolean),
+        BuiltinTypeAtom::Integer(carrier) => integer(carrier, machine),
+        BuiltinTypeAtom::UnboundedInteger(sign) => {
             Ok(ScalarType::Integer(IntegerType::unbounded(sign)))
         }
         // Address data has a scalar representation, but grants no storage or
         // access authority. Its operations retain their separate admission.
-        symbols::PrimitiveType::Addr => Ok(ScalarType::Integer(
+        BuiltinTypeAtom::Address => Ok(ScalarType::Integer(
             IntegerType::supported_address_representation(),
         )),
-        symbols::PrimitiveType::F32 => Ok(ScalarType::IeeeFloat(
+        BuiltinTypeAtom::F32 => Ok(ScalarType::IeeeFloat(
             semantic_vocabulary::IeeeFloatFormat::Binary32,
         )),
-        symbols::PrimitiveType::F64 => Ok(ScalarType::IeeeFloat(
+        BuiltinTypeAtom::F64 => Ok(ScalarType::IeeeFloat(
             semantic_vocabulary::IeeeFloatFormat::Binary64,
         )),
-        symbols::PrimitiveType::Selector => Err(refuse_at(machine, Unserved::Type("selector"))),
+        BuiltinTypeAtom::Slice => Err(refuse_at(machine, Unserved::Type("slice"))),
+        BuiltinTypeAtom::SyscallResult => Err(refuse_at(machine, Unserved::Type("syscall result"))),
+        BuiltinTypeAtom::Terminal => Err(refuse_at(machine, Unserved::Type("terminal"))),
+        BuiltinTypeAtom::UInt | BuiltinTypeAtom::Int => {
+            Err(refuse_at(machine, Unserved::Type("anonymous integer")))
+        }
+        atom if atom.is_atomic() => Err(refuse_at(machine, Unserved::Type("atomic"))),
+        _ => Err(refuse_at(machine, Unserved::Type("non-scalar builtin"))),
     }
 }
 
@@ -140,14 +154,10 @@ pub(in crate::read) fn scalar_atom(
                     Unserved::Type("scalar lender has an unresolved integer width"),
                 )
             })?;
-            BuiltinTypeAtom::Integer(
-                FixedInteger::new(integer.sign(), u64::from(bits)).ok_or_else(|| {
-                    refuse_at(
-                        machine,
-                        Unserved::Type("scalar lender has no fixed integer carrier"),
-                    )
-                })?,
-            )
+            // Concrete `IntegerType` widths are strictly positive (`1..=MAXIMUM_FIXED_INTEGER_WIDTH`).
+            let carrier = FixedInteger::new(integer.sign(), u64::from(bits))
+                .expect("concrete IntegerType width is positive");
+            BuiltinTypeAtom::Integer(carrier)
         }
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => {
             BuiltinTypeAtom::F32
@@ -218,5 +228,310 @@ mod tests {
                 assert_eq!(scalar_atom(scalar, machine).unwrap(), atom);
             }
         }
+    }
+
+    #[test]
+    fn value_types_classify_handoff_errors_and_width_family_violations() {
+        use crate::read::Program;
+        use crate::source_state::TypedTrees;
+        use crate::source_state::callable_values::RuntimeCallableContractHandle;
+        use crate::source_state::name::Identifier;
+        use crate::source_state::types::{
+            TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
+        };
+        use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+        use symbols::{SymbolHandle, SymbolKind, SymbolNameRef};
+        use terminal_check_tables::RefusalReason::{ForeignIdentity, Violation};
+
+        let machine = MachineId::new(1).unwrap();
+        let mut builder = SymbolTableBuilder::default();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols()
+                .into_iter()
+                .chain([(SymbolKind::BuiltinType, SymbolNameRef::Static("u"))]),
+        );
+        let u_family = children.handles().last().unwrap();
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u32_atom = BuiltinTypeAtom::Integer(FixedInteger::unsigned(32));
+        let u32_symbol = typed.symbols.builtin_atom_symbol(u32_atom).unwrap();
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let invalid_symbol_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: SymbolHandle::invalid(),
+            name: Identifier::generated("missing"),
+        });
+        let invalid_callable_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Callable {
+                contract: RuntimeCallableContractHandle::invalid(),
+            });
+        let mut width_args = arena::HandleSpan::empty();
+        typed
+            .type_reference_table
+            .push_type_reference_handle(&mut width_args, u32_ref);
+        let width_with_lifetime = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: u_family,
+                base_name: Identifier::generated("u"),
+                lifetime_arguments: vec![Identifier::generated("a")],
+                arguments: width_args,
+            });
+        let width_wrong_arity = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: u_family,
+                base_name: Identifier::generated("u"),
+                lifetime_arguments: Vec::new(),
+                arguments: arena::HandleSpan::empty(),
+            });
+        let mut wrapping_span = arena::HandleSpan::empty();
+        typed.type_reference_table.push_constraint(
+            &mut wrapping_span,
+            TypeConstraintNode::ArithmeticDomain(numerics::arithmetic::ArithmeticDomain::Wrapping),
+        );
+        let constrained_u32 = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Constrained {
+                base_type: u32_ref,
+                constraints: wrapping_span,
+            });
+
+        let mut program = Program::new(&typed, false);
+        program.type_purpose = crate::read::storage_metadata::TypePurpose::StorageDescription;
+        // Positive twins: valid formal shape, storage carrier, and constrained scalar type.
+        assert_eq!(
+            program.declared_value_shape(machine, u32_ref, &[]),
+            Ok(true)
+        );
+        assert_eq!(
+            program.storage_carrier(machine, constrained_u32),
+            Ok(u32_ref)
+        );
+        assert!(
+            program
+                .qualified_scalar_type(machine, constrained_u32)
+                .is_ok()
+        );
+        assert_eq!(
+            program.plain_scalar_reference(
+                machine,
+                ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
+            ),
+            Ok(u32_ref)
+        );
+
+        // Broken Stage 03/04 handoffs report ForeignIdentity rather than Unsupported.
+        for handle in [
+            TypeReferenceHandle::invalid(),
+            invalid_symbol_ref,
+            invalid_callable_ref,
+        ] {
+            let refusal = program
+                .declared_value_shape(machine, handle, &[])
+                .unwrap_err();
+            assert_eq!(refusal.reason, ForeignIdentity);
+        }
+        assert_eq!(
+            program
+                .scalar_type(machine, TypeReferenceHandle::invalid())
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .storage_carrier(machine, TypeReferenceHandle::invalid())
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        // Unregistered dynamic width (`u13`) and missing type occurrence (`u16`) are ForeignIdentity.
+        assert_eq!(
+            program
+                .plain_scalar_reference(
+                    machine,
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 13).unwrap()),
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .plain_scalar_reference(
+                    machine,
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).unwrap()),
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Language-rule violations on integer width families reject as Violation.
+        for handle in [width_with_lifetime, width_wrong_arity] {
+            let refusal = program.scalar_type(machine, handle).unwrap_err();
+            assert_eq!(refusal.reason, Violation);
+        }
+    }
+
+    #[test]
+    fn literals_classify_missing_destinations_and_malformed_encodings() {
+        use crate::read::Program;
+        use crate::source_state::TypedTrees;
+        use crate::source_state::expression::{
+            BinaryOperator, ExpressionNode, TableBinaryExpression,
+        };
+        use numeric_literals::{FloatLiteral, IntegerLiteral};
+        use semantic_vocabulary::IeeeFloatFormat;
+        use terminal_check_tables::RefusalReason::{Unsupported, Violation};
+
+        let machine = MachineId::new(1).unwrap();
+        let source = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let mut typed = TypedTrees::default();
+        let three = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
+        let four = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(4)));
+        let sum = typed
+            .expression_table
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
+                negation: false,
+                left: three,
+                operator: BinaryOperator::Add,
+                right: four,
+            }));
+        let rem = typed
+            .expression_table
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
+                negation: false,
+                left: four,
+                operator: BinaryOperator::Modulo,
+                right: three,
+            }));
+
+        let program = Program::new(&typed, false);
+        let i32_type = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+        let f64_type = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+
+        // Positive twins.
+        assert_eq!(
+            program
+                .anonymous_value(machine, sum, Some(i32_type), AnonymousLanding::Implicit)
+                .ok()
+                .unwrap()
+                .value,
+            bignum::BigInt::from_i64(7)
+        );
+        let half = FloatLiteral::parse("1.5").unwrap();
+        assert!(
+            program
+                .float_literal(machine, &half, Some(f64_type), source)
+                .is_ok()
+        );
+
+        // Missing or mismatched destinations reject as Violation.
+        assert_eq!(
+            program
+                .anonymous_value(machine, sum, None, AnonymousLanding::Implicit)
+                .err()
+                .unwrap()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .anonymous_value(machine, sum, Some(f64_type), AnonymousLanding::Implicit)
+                .err()
+                .unwrap()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .float_literal(machine, &half, None, source)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .float_literal(machine, &half, Some(i32_type), source)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Presented f32 bits round-trip cleanly.
+        let presented_f32 =
+            FloatLiteral::from_bits(numeric_literals::FloatFormat::F32, 0x3fc0_0000).unwrap();
+        assert_eq!(
+            program.float_literal(machine, &presented_f32, None, source),
+            Ok(semantic_vocabulary::IeeeFloatValue::Binary32(0x3fc0_0000))
+        );
+
+        // Anonymous remainder remains honestly Unsupported.
+        assert_eq!(
+            program
+                .anonymous_value(machine, rem, Some(i32_type), AnonymousLanding::Implicit)
+                .err()
+                .unwrap()
+                .reason,
+            Unsupported
+        );
+    }
+
+    #[test]
+    fn domain_theory_reports_missing_handoff_as_foreign_identity() {
+        use crate::read::Program;
+        use crate::source_state::TypedTrees;
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolKind, SymbolNameRef};
+        use terminal_check_tables::RefusalReason::ForeignIdentity;
+
+        let machine = MachineId::new(1).unwrap();
+        let mut builder = SymbolTableBuilder::default();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let unprepared_symbol = builder
+            .insert_children(
+                root,
+                [(SymbolKind::Domain, SymbolNameRef::Static("Unprepared"))],
+            )
+            .handles()
+            .next()
+            .unwrap();
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let unprepared_id = typed.semantic_domains.intern("Unprepared<u32>");
+        let program = Program::new(&typed, false);
+        let missing = program
+            .domain_theory(
+                machine,
+                crate::body::DomainInstance {
+                    declaration: unprepared_symbol,
+                    identity: unprepared_id,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(missing.reason, ForeignIdentity);
+        assert_eq!(
+            missing.detail,
+            "domain application is missing its prepared theory"
+        );
     }
 }

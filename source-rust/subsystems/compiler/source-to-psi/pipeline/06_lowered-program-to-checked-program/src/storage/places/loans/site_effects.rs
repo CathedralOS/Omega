@@ -299,7 +299,7 @@ impl PreparedSiteEffects {
                         .released_reference(*source, path, concerns)?
                         .descriptor_location()
                         .ok_or_else(|| {
-                            storage.unsupported(
+                            storage.foreign(
                                 concerns,
                                 "reference release has no exact descriptor identity",
                             )

@@ -41,7 +41,7 @@ impl<'p> Converter<'p, '_> {
         let formula = self.equality(id, &quotient.formula, &open, None)?;
         let level = self
             .type_level(carrier)
-            .ok_or_else(|| unserved(id, "quotient carrier has no type universe"))?;
+            .ok_or_else(|| foreign_signature(id, "quotient carrier has no type universe"))?;
         let relation_level = self.domain_level(id, 0, &[ty, ty], formula)?;
         let arena = &mut self.signature.arena;
         let universe = arena.insert(Term::Sort(Sort::Type(
@@ -122,16 +122,16 @@ impl<'p> Converter<'p, '_> {
                 .find(|(row, _)| row == name)
                 .map(|(_, machine)| *machine)
                 .ok_or_else(|| {
-                    unserved(id, "quotient's equivalence lacks a law of its relation")
+                    reject_signature(id, "quotient's equivalence lacks a law of its relation")
                 })?;
             let (machine, _) = program
                 .symbols
                 .iter()
                 .find(|(_, known)| **known == row)
-                .ok_or_else(|| unserved(id, "quotient's equivalence law was not read"))?;
+                .ok_or_else(|| foreign_signature(id, "quotient's equivalence law was not read"))?;
             let laws = self.laws(machine)?;
             let &[law] = laws.as_slice() else {
-                return Err(unserved(
+                return Err(reject_signature(
                     machine,
                     "row of a quotient's equivalence that states other than one law",
                 ));
@@ -146,7 +146,7 @@ impl<'p> Converter<'p, '_> {
                     .iter()
                     .all(|&formal| self.signature.arena.structurally_equal(formal, ty))
             {
-                return Err(unserved(
+                return Err(reject_signature(
                     machine,
                     "row of a quotient's equivalence over other than values of its carrier",
                 ));

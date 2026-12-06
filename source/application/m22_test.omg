@@ -7,6 +7,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/unwind_debug.omg as ud;
@@ -114,7 +115,7 @@ machine test_g2_pe64_x64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     mutable ut: |ud|::UnwindTable;
@@ -128,7 +129,7 @@ machine test_g2_pe64_x64_debug(
     let ok_c: bool = |index|::scan_file(@src[..], ts, prog)
         && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append_debug(@src[..], ts, prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm)
+        && |emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm)
         && |emit|::patch_call_fixups(out);
     let pdb: [u8; 9] = "omega.pdb";
     // Negative twin first (img is still ZII, O(1) reset): bad main_decl_id (0) refused:
@@ -163,7 +164,7 @@ machine test_g3_pe64_arm64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     mutable ut: |ud|::UnwindTable;
@@ -177,7 +178,7 @@ machine test_g3_pe64_arm64_debug(
     let ok_c: bool = |index|::scan_file(@src[..], ts, prog)
         && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |a64|::emit_arm64_append_debug(@src[..], ts, prog, ir, cs, |a64|::ABI_WIN_ARM64, 0, out, @mutable ut, @mutable lm)
+        && |a64|::emit_arm64_append_debug(@src[..], prog, ir, cs, |a64|::ABI_WIN_ARM64, 0, out, @mutable ut, @mutable lm)
         && |a64|::patch_arm64_fixups(out);
     let pdb: [u8; 11] = "omega64.pdb";
     let neg: bool    = !|pe64a|::emit_pe64_arm64_debug(out, 0, @ut, @lm, @pdb[..], @mutable img);
@@ -203,7 +204,7 @@ machine test_g4_elf64_x64_part(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     mutable ut: |ud|::UnwindTable;
@@ -217,7 +218,7 @@ machine test_g4_elf64_x64_part(
     let ok_c: bool = |index|::scan_file(@src[..], ts, prog)
         && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append_debug(@src[..], ts, prog, ir, cs, |emit|::ABI_SYSV64, 0, out, @mutable ut, @mutable lm)
+        && |emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_SYSV64, 0, out, @mutable ut, @mutable lm)
         && |emit|::patch_call_fixups(out);
     let fname: [u8; 8] = "main.omg";
     let ok_elf: bool = ok_c && |elf64|::emit_elf64_debug(out, 1, @ut, @lm, @fname[..], @mutable img);
@@ -239,7 +240,7 @@ machine test_g4_elf64_arm64_part(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     mutable ut: |ud|::UnwindTable;
@@ -253,7 +254,7 @@ machine test_g4_elf64_arm64_part(
     let ok_c: bool = |index|::scan_file(@src[..], ts, prog)
         && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |a64|::emit_arm64_append_debug(@src[..], ts, prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable ut, @mutable lm)
+        && |a64|::emit_arm64_append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable ut, @mutable lm)
         && |a64|::patch_arm64_fixups(out);
     let fname: [u8; 8] = "main.omg";
     let ok_elf: bool = ok_c && |elf64a|::emit_elf64_arm64_debug(out, 1, @ut, @lm, @fname[..], @mutable img);
@@ -274,7 +275,7 @@ machine test_g4_elf64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     test_g4_elf64_x64_part(ts, prog, ir, cs, out)
@@ -287,7 +288,7 @@ machine test_g5_macho64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     mutable ut: |ud|::UnwindTable;
@@ -301,7 +302,7 @@ machine test_g5_macho64_debug(
     let ok_c: bool = |index|::scan_file(@src[..], ts, prog)
         && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |a64|::emit_arm64_append_debug(@src[..], ts, prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable ut, @mutable lm)
+        && |a64|::emit_arm64_append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable ut, @mutable lm)
         && |a64|::patch_arm64_fixups(out);
     let fname: [u8; 8] = "main.omg";
     let ok_m: bool = ok_c && |macho|::emit_macho64_arm64_debug(out, 1, @ut, @lm, @fname[..], @mutable img);
@@ -330,7 +331,7 @@ machine test_g6_diagnostics_renderer(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     let src_lf: [u8; 36] = "machine main() -> u8 {\n    250 + 20}";
     let sp_lf: |diag|::LineSpan = |diag|::resolve_line_col(@src_lf[..], 27); // '2' of 250 -> line 2, col 5
@@ -417,7 +418,7 @@ machine test_g8_e2e_multi_fn_unwind_line(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     mutable ut: |ud|::UnwindTable;
@@ -432,11 +433,11 @@ machine test_g8_e2e_multi_fn_unwind_line(
     let ok_1: bool = ok_s
         && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append_debug(@src[..], ts, prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm);
+        && |emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm);
     let ok_2: bool = ok_1
         && |lower|::lower_machine(@src[..], prog, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append_debug(@src[..], ts, prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm)
+        && |emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm)
         && |emit|::patch_call_fixups(out);
     let pdb: [u8; 9] = "multi.pdb";
     let ok_pe: bool = ok_2 && |pe64|::emit_pe64_debug(out, 2, @ut, @lm, @pdb[..], @mutable img);
@@ -444,7 +445,7 @@ machine test_g8_e2e_multi_fn_unwind_line(
 
     // Negative twin: unchecked CheckState (cs.ok == false) refused by emit_x64_append_debug:
     cs.ok = false;
-    let neg_unchecked: bool = !|emit|::emit_x64_append_debug(@src[..], ts, prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm);
+    let neg_unchecked: bool = !|emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm);
 
     ok_pe && ut.count == 2
         && ut.is_leaf[0] == 1 && ut.prologue_size[0] == 0
@@ -460,50 +461,50 @@ public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> u8 terminates? {
     transition test_g1_target_neutral_tables() {
         true -> g2(ts, prog, ir, cs, out),
         _ -> 1
     }
-    machine g2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
         transition test_g2_pe64_x64_debug(ts, prog, ir, cs, out) {
             true -> g3(ts, prog, ir, cs, out),
             _ -> 2
         }
     }
-    machine g3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
         transition test_g3_pe64_arm64_debug(ts, prog, ir, cs, out) {
             true -> g4(ts, prog, ir, cs, out),
             _ -> 3
         }
     }
-    machine g4(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g4(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
         transition test_g4_elf64_debug(ts, prog, ir, cs, out) {
             true -> g5(ts, prog, ir, cs, out),
             _ -> 4
         }
     }
-    machine g5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
         transition test_g5_macho64_debug(ts, prog, ir, cs, out) {
             true -> g6(ts, prog, ir, cs, out),
             _ -> 5
         }
     }
-    machine g6(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g6(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
         transition test_g6_diagnostics_renderer(ts, prog, ir, cs) {
             true -> g7(ts, prog, ir, cs, out),
             _ -> 6
         }
     }
-    machine g7(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g7(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
         transition test_g7_package_wave_scheduler() {
             true -> g8(ts, prog, ir, cs, out),
             _ -> 7
         }
     }
-    machine g8(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
+    machine g8(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 terminates? {
         transition test_g8_e2e_multi_fn_unwind_line(ts, prog, ir, cs, out) {
             true -> 0,
             _ -> 8

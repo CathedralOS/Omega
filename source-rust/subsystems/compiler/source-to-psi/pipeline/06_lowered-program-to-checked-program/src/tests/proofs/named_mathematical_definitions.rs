@@ -67,10 +67,13 @@ fn mapping_a_finite_sum_checks_the_result_at_the_output_element_type() {
     };";
     let verdicts = judged(&format!("{declarations}{choose}"), &[]);
     assert!(
-        verdicts
-            .iter()
-            .any(|verdict| matches!(verdict, RouteVerdict::FallBack(refusal)
-            if refusal.detail.contains("mathematical match needs one inductive subject"))),
+        verdicts.iter().any(|verdict| matches!(
+            verdict,
+            RouteVerdict::Rejected { violations, .. }
+                if violations
+                    .iter()
+                    .any(|violation| violation.statement.contains("mathematical match needs one inductive subject"))
+        )),
         "{verdicts:?}"
     );
 }

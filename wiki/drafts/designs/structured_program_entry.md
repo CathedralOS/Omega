@@ -63,8 +63,8 @@ machine build(plan: @mutable Build) {
 // tool/startup.omg
 use main.omg as app;
 
-// linux_args denotes the proposed system module for Linux arguments.
-public machine linux(args: @|linux_args|::Arguments) {
+// linux_args denotes the library helper module for Linux arguments.
+public machine linux(args: @[@[u8]]) {
     let help = |linux_args|::contains_user_argument(args, "--help");
     |app|::main(help);
 }
@@ -114,13 +114,14 @@ pathname still needs a separate filesystem grant.
 For `./editor notes.txt`, the shell passes two arguments and the kernel starts
 the static x86-64 ELF binary. The Linux target package describes the entry
 stack, the native compiler emits the stub at the ELF entry point, and Build
-selects the startup machine. The proposed `system` interface lends that machine
-an opaque view of **this launch's arguments**, with an ordinary `u64` count.
+selects the startup machine. The [Linux CLI entry](../../spec/build/program_launch.md#linux-cli-entry) lends that machine
+the argument slices. The compiler adapter can use the checked Linux argument
+view below while preparing them.
 [Linux x86-64 process ABI](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex) ·
 [Current Linux entry and calling policy](../../../source/library/system/targets/linux_x86_64/entry.omg)
 
 ```omega
-// Proposed Linux argument interface in system
+// Indexed access to the Linux backing used by the adapter
 use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 
 public boundary data Arguments;
@@ -137,7 +138,7 @@ public boundary trait ProcessArguments {
 | What the installed contract binds | What the implementation does |
 | --- | --- |
 | Static Linux x86-64 process entry | Captures initial `rsp` before the first push. Reads the argument count at `[rsp]`, with the first pointer slot at `rsp + 8`. |
-| One argument view for this invocation | Keeps the count and table pointer private. The loader contract guarantees stable shared access to those slots and each NUL-terminated string during startup. The stub lends this view to the startup machine. |
+| One argument view for this invocation | Keeps the count and table pointer private. The loader contract guarantees stable shared access to those slots and each NUL-terminated string during startup. The stub uses this view to prepare the slices it lends to the startup machine. |
 | Slot `i` of that same view | Given a proved in-range index, reads the pointer at `table_base + 8*i`, scans to the first NUL, and returns a shared slice (without the NUL) tied to `args`'s lifetime. Empty arguments return a zero-length slice. |
 | Completion of this proposed CLI profile | Passes the startup machine's `i32` result to `exit_group`, since Linux processes have no caller to return to. |
 
@@ -145,8 +146,7 @@ Trust stays limited to the installed entry and the selected `argument`
 implementation, whose foreign contract vouches for the pointees. The checker
 enforces the bounds precondition, shared access, and returned lifetime. Ordinary
 code cannot construct an `Arguments` from a raw count and pointer, and
-`argument` takes no address from the caller. It scans only the requested slot
-and allocates no slice table.
+`argument` takes no address from the caller. The adapter obtains each slice before calling the entry.
 [Foreign storage and returned borrows](../../spec/build/foreign_storage.md#provider-owned-views-and-completion)
 
 ```omega
@@ -159,12 +159,12 @@ machine build(plan: @mutable Build) {
 }
 
 // editor/startup.omg
-// linux_args, paths and filesystem denote the system modules used below.
+// paths and filesystem denote the system modules used below.
 use editor.omg as app;
 
-public machine start(args: @|linux_args|::Arguments) -> i32 blocks {
-    transition |linux_args|::ProcessArguments::count(args) {
-        2 -> block open_argument(|linux_args|::ProcessArguments::argument(args, 1)),
+public machine start(args: @[@[u8]]) -> i32 blocks {
+    transition args.length {
+        2 -> block open_argument(args[1]),
         _ -> 64
     }
     machine open_argument(path: @[u8] in |paths|::Path) -> i32 blocks {
@@ -191,7 +191,7 @@ public machine main(document: OpenDocument) -> i32 blocks {
 }
 ```
 
-With two arguments, slot 1 sits at `[initial_rsp + 16]` and holds the 9 bytes of
+With two arguments, slot 1 sits at `[initial_rsp + 16]` and points to the bytes of
 `notes.txt`, which satisfy `Path`. The app opens and closes the file through its
 separately admitted filesystem provider, returning 0 on success, 66 on open
 failure, 74 on close failure, and 64 for a missing, empty, or extra argument.

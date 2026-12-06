@@ -522,7 +522,7 @@ fn check_deferred_callback_crashes(
             });
             let Some(actual) = actual else {
                 return Err(Refusal::at(
-                    RefusalReason::Unsupported,
+                    RefusalReason::ForeignIdentity,
                     site,
                     "an open crash dependency has no supplied callback application",
                 ));
@@ -552,7 +552,7 @@ fn check_deferred_callback_crashes(
                 .any(|route| !covers(route.cause))
             {
                 return Err(Refusal::at(
-                    RefusalReason::Unsupported,
+                    RefusalReason::Conflict,
                     site,
                     "the nested callback's crash routes need coverage at its invocation",
                 ));
@@ -1470,5 +1470,54 @@ mod provider_order_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn check_envelope_retains_unsupported_on_static_progress_premises_and_refuses_malformed_rows() {
+        use super::{StaticCallableEnvelope, StaticServiceCeiling, check_envelope};
+        use terminal_check_tables::{RefusalReason, RefusalSite};
+
+        let module = terminal_psi::TerminalModule::declarations();
+        let clean = StaticCallableEnvelope {
+            service_reach: StaticServiceCeiling::Open,
+            invocations: Vec::new(),
+            suspends: false,
+            blocks: false,
+            termination: terminal_psi::TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            },
+        };
+        check_envelope(&module, RefusalSite::Program, &clean, None).unwrap();
+
+        // Retained Unsupported boundary: static envelopes carrying progress
+        // premises still need retained declaration subjects.
+        let with_premise = StaticCallableEnvelope {
+            termination: terminal_psi::TerminalCallableTermination::Terminates {
+                premises: vec![terminal_psi::TerminalCallableTerminationPremise {
+                    parameter: 0,
+                    path: Vec::new(),
+                    domain: semantic_vocabulary::StructuralDomainId::new(1).unwrap(),
+                }],
+            },
+            ..clean.clone()
+        };
+        let refused =
+            check_envelope(&module, RefusalSite::Program, &with_premise, None).unwrap_err();
+        assert_eq!(refused.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            refused.detail,
+            "static progress premises need retained declaration subjects"
+        );
+
+        // Malformed duplicate invocation entries report ForeignIdentity.
+        let duplicate = StaticCallableEnvelope {
+            invocations: vec![
+                terminal_psi::TerminalCallableInvocation::Parameter(0),
+                terminal_psi::TerminalCallableInvocation::Parameter(0),
+            ],
+            ..clean
+        };
+        let refused = check_envelope(&module, RefusalSite::Program, &duplicate, None).unwrap_err();
+        assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
     }
 }

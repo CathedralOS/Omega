@@ -17,12 +17,15 @@ impl Converter<'_, '_> {
         let program = self.program;
         let typed = program.typed;
         if self.satisfactions.iter().any(|row| row.machine == id) {
-            return Err(unserved(id, "named theorem with a separate requirement"));
+            return Err(reject_signature(
+                id,
+                "named theorem with a separate requirement",
+            ));
         }
         let state = typed
             .machine_states(machine)
             .first()
-            .ok_or_else(|| unserved(id, "theorem lacks its entry"))?;
+            .ok_or_else(|| foreign_signature(id, "theorem lacks its entry"))?;
         let (levels, mut scope) = self.named_binders(id, typed.machine_type_parameters(machine))?;
         let parameters = typed.state_parameters.span_or_empty(state.parameters);
         for formal in parameters.iter() {
@@ -52,7 +55,7 @@ impl Converter<'_, '_> {
                 LawProof::Direct(case)
             }
             _ => {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "named theorem needs a finite dispatch on its erased input",
                 ));
@@ -101,10 +104,13 @@ impl Converter<'_, '_> {
     ) -> Checked<LawProof> {
         let &ty = domains
             .last()
-            .ok_or_else(|| unserved(id, "named theorem lacks its subject domain"))?;
+            .ok_or_else(|| foreign_signature(id, "named theorem lacks its subject domain"))?;
         let sum = self.applied_sum(id, ty)?;
         if self.generic[sum.shape].2.cases() != scripts.len() {
-            return Err(unserved(id, "theorem needs one arm per constructor"));
+            return Err(foreign_signature(
+                id,
+                "named theorem case count disagrees with its generic sum",
+            ));
         }
         // The motive replaces the last (subject) binder. Its other free
         // variables cross the subject still present in the outer context.
@@ -132,12 +138,13 @@ impl Converter<'_, '_> {
         let typed = self.program.typed;
         let data = typed
             .unique_data_definition_by_symbol(sum.source)
-            .ok_or_else(|| unserved(id, "theorem case lacks its data declaration"))?;
+            .ok_or_else(|| foreign_signature(id, "theorem case lacks its data declaration"))?;
         let declarations = typed.data_members(data);
         for (position, script) in scripts.into_iter().enumerate() {
-            let crate::source_state::data::DataMember::Variant(case) = &declarations[position]
+            let Some(crate::source_state::data::DataMember::Variant(case)) =
+                declarations.get(position)
             else {
-                return Err(unserved(id, "theorem case lacks its constructor"));
+                return Err(foreign_signature(id, "theorem case lacks its constructor"));
             };
             let name = self.name(case.symbol);
             let payload = self.named_payload_types(id, &sum, ty, position)?;
@@ -151,7 +158,7 @@ impl Converter<'_, '_> {
             let recursive = self.generic[sum.shape]
                 .2
                 .fields(position)
-                .ok_or_else(|| unserved(id, "theorem case lacks its fields"))?
+                .ok_or_else(|| foreign_signature(id, "theorem case lacks its fields"))?
                 .iter()
                 .enumerate()
                 .filter_map(|(field, kind)| {
@@ -212,5 +219,161 @@ impl Converter<'_, '_> {
             subject,
             cases,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::laws::test_support::*;
+    use super::*;
+    use crate::body::Signature;
+    use crate::source_state::data::{DataDefinition, DataField, DataMember};
+    use crate::source_state::name::Identifier;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn named_laws_distinguishes_foreign_identities_and_violations() {
+        let (mut typed, syms) = build_typed_trees();
+        let members = typed
+            .data_members
+            .insert_many([DataMember::Field(DataField {
+                symbol: syms.pair_a,
+                name: Identifier::from("a"),
+                ..Default::default()
+            })]);
+        typed.push_data_definition(DataDefinition {
+            symbol: syms.pair,
+            members,
+            ..Default::default()
+        });
+
+        let mut program = new_program(&typed);
+        let mut bodies = IdTable::default();
+        let m1 = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m1,
+            Signature::unread(),
+            empty_body(Vec::new()),
+            "thm",
+            None,
+        );
+        let satisfactions = vec![Satisfaction {
+            machine: m1,
+            declaring_trait: syms.trait_sym,
+            requirement: syms.req_sym,
+            scope: Vec::new(),
+            group: None,
+            ensures: Vec::new(),
+        }];
+
+        let empty_machine = Machine {
+            symbol: syms.m1,
+            name: Identifier::from("thm"),
+            ..Default::default()
+        };
+
+        // Honest Unsupported: named theorem with a separate trait requirement.
+        let mut conv_sat = new_converter(&program, &bodies, &satisfactions);
+        let err = conv_sat
+            .named_law(m1, &empty_machine, ExpressionHandle::default())
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        // ForeignIdentity: named theorem machine lacks its entry state.
+        let mut converter = new_converter(&program, &bodies, &[]);
+        let err = converter
+            .named_law(m1, &empty_machine, ExpressionHandle::default())
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: named_cases with empty domains slice.
+        let dummy = converter.variable(0);
+        let err = converter
+            .named_cases(m1, 0, &[], dummy, Vec::new())
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // Build a minimal GenericPlainData with 1 parameter and 2 cases.
+        let shape = GenericPlainData::new(1, vec![vec![], vec![GenericPlainField::Parameter(0)]])
+            .expect("valid generic shape");
+        let type0 = converter
+            .signature
+            .arena
+            .insert(Term::Sort(Sort::Type(Level::Constant(0))));
+        let former_ty = converter.signature.arena.insert(Term::Pi {
+            domain: type0,
+            codomain: type0,
+        });
+        let first_missing = converter.push(
+            Declaration::assumption(1, former_ty),
+            SignatureEntryKind::GenericData {
+                declaration: syms.nat,
+            },
+            "Nat".to_owned(),
+        );
+        converter
+            .generic
+            .push((syms.nat, first_missing, shape.clone()));
+        let applied_missing = {
+            let head = converter.signature.arena.insert(Term::Constant {
+                declaration: first_missing,
+                levels: vec![Level::Constant(0)],
+            });
+            let arg = converter.signature.arena.insert(Term::Two);
+            converter.signature.arena.insert(Term::Apply {
+                function: head,
+                argument: arg,
+            })
+        };
+
+        // ForeignIdentity: scripts.len() disagrees with GenericPlainData::cases().
+        let err = converter
+            .named_cases(m1, 0, &[applied_missing], type0, vec![LawCase::default()])
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: sum.source missing from typed data definitions.
+        let err = converter
+            .named_cases(
+                m1,
+                0,
+                &[applied_missing],
+                type0,
+                vec![LawCase::default(), LawCase::default()],
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: data member is a Field instead of a Variant.
+        let first_field = converter.push(
+            Declaration::assumption(1, former_ty),
+            SignatureEntryKind::GenericData {
+                declaration: syms.pair,
+            },
+            "Pair".to_owned(),
+        );
+        converter.generic.push((syms.pair, first_field, shape));
+        let applied_field = {
+            let head = converter.signature.arena.insert(Term::Constant {
+                declaration: first_field,
+                levels: vec![Level::Constant(0)],
+            });
+            let arg = converter.signature.arena.insert(Term::Two);
+            converter.signature.arena.insert(Term::Apply {
+                function: head,
+                argument: arg,
+            })
+        };
+        let err = converter
+            .named_cases(
+                m1,
+                0,
+                &[applied_field],
+                type0,
+                vec![LawCase::default(), LawCase::default()],
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
     }
 }

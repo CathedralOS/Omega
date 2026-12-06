@@ -78,6 +78,8 @@ impl crate::known::ProofValues for Facts {
 }
 
 pub(super) enum BindingError {
+    Malformed(&'static str),
+    Violation(&'static str),
     Unsupported(&'static str),
     Unproved {
         error: Refusal,
@@ -189,7 +191,9 @@ impl Scope<'_, '_> {
             root.ty,
             &path,
         )
-        .ok_or("contract extent has no exact declared descriptor")?;
+        .ok_or(BindingError::Malformed(
+            "contract extent has no exact declared descriptor",
+        ))?;
         // A borrowed byte view is a descriptor with a count, exactly as an
         // element view is (byte_views.md, "Collection view establishment"):
         // `out.length` of a `@mutable [u8]` formal is that count.
@@ -200,7 +204,9 @@ impl Scope<'_, '_> {
                     terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
                 )
         ) {
-            return Err("contract extent is not a borrowed view".into());
+            return Err(BindingError::Malformed(
+                "contract extent is not a borrowed view",
+            ));
         }
         // A shared loan keeps its descriptor count through completion.
         // A replaceable descriptor needs a fact about its current count
@@ -230,15 +236,18 @@ impl Scope<'_, '_> {
             .position(|value| value.observation == observation)
         {
             if self.facts.values[index].ty != ty {
-                return Err("contract observation has inconsistent scalar types".into());
+                return Err(BindingError::Malformed(
+                    "contract observation has inconsistent scalar types",
+                ));
             }
             return Ok(ScalarTerm::value(
                 ValueId::new(index as u64 + 1).expect("nonzero"),
                 ty,
             ));
         }
-        let id = ValueId::new(self.facts.values.len() as u64 + 1)
-            .ok_or("contract logical value identity overflow")?;
+        let id = ValueId::new(self.facts.values.len() as u64 + 1).ok_or(
+            BindingError::Malformed("contract logical value identity overflow"),
+        )?;
         let subject = ScalarTerm::value(id, ty);
         if let Observation::Indexed(_, root_index, path) = &observation {
             if let Some(bound) = terminal_semantics::structural_observation_bound(path, &subject) {
@@ -290,7 +299,9 @@ impl Scope<'_, '_> {
                 }),
             )
             .map_err(|_| {
-                BindingError::Unsupported("contract logical inputs have unsupported scalar types")
+                BindingError::Malformed(
+                    "contract logical inputs have conflicting value or place declarations",
+                )
             })?;
         let probe = ObligationId::new(1).expect("nonzero");
         let certificate = crate::search_certificate(
@@ -324,12 +335,13 @@ impl Scope<'_, '_> {
         if let Some((expected, index)) = self.subject_root
             && place == expected
         {
-            let root = *self
-                .roots
-                .get(index)
-                .ok_or("contract field has no declared root")?;
+            let root = *self.roots.get(index).ok_or(BindingError::Malformed(
+                "contract field has no declared root",
+            ))?;
             if root.result && !self.completion {
-                return Err("contract field has an ambiguous or unavailable root".into());
+                return Err(BindingError::Malformed(
+                    "contract field has an ambiguous or unavailable root",
+                ));
             }
             return Ok((index, root));
         }
@@ -339,15 +351,31 @@ impl Scope<'_, '_> {
             .copied()
             .enumerate()
             .filter(|(_, root)| root.place == place);
-        let (index, root) = roots.next().ok_or("contract field has no declared root")?;
+        let (index, root) = roots.next().ok_or(BindingError::Malformed(
+            "contract field has no declared root",
+        ))?;
         if roots.next().is_some() || (root.result && !self.completion) {
-            return Err("contract field has an ambiguous or unavailable root".into());
+            return Err(BindingError::Malformed(
+                "contract field has an ambiguous or unavailable root",
+            ));
         }
         Ok((index, root))
     }
 
     pub(super) fn error(&self, error: BindingError, owner: &str) -> Refusal {
         match error {
+            BindingError::Malformed(detail) => crate::refusal(
+                RefusalReason::ForeignIdentity,
+                self.diagnostic,
+                Construct::Machine,
+                &format!("{owner}: contract term formation: {detail}"),
+            ),
+            BindingError::Violation(detail) => crate::refusal(
+                RefusalReason::Violation,
+                self.diagnostic,
+                Construct::Machine,
+                &format!("{owner}: contract term formation: {detail}"),
+            ),
             BindingError::Unsupported(detail) => crate::refusal(
                 RefusalReason::Unsupported,
                 self.diagnostic,
@@ -422,7 +450,9 @@ impl Scope<'_, '_> {
         };
         let width_ty = ScalarType::Integer(semantic_vocabulary::IntegerType::width_binder());
         let ScalarTerm::Value { id, .. } = self.value(parameter.value, width_ty)? else {
-            return Err("contract width parameter is not a scalar input".into());
+            return Err(BindingError::Malformed(
+                "contract width parameter is not a scalar input",
+            ));
         };
         parameter.value = id;
         Ok(semantic_vocabulary::IntegerType::parameterized(

@@ -92,7 +92,7 @@ invokes |console|::Console
             _ -> done()
         }
     }
-    machine quotient(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
+    machine quotient(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) requires divisor > 0 terminates? {
         let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
         transition digit != 0 || started || divisor == 1 {
             true -> emit(value, divisor, digit),

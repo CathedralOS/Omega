@@ -197,6 +197,32 @@ impl<'a> Prover<'a> {
         self.copy_recorded_bound(value, direction)
     }
 
+    fn bound_slot(&self, value: ValueId, direction: Direction) -> Option<&Slot> {
+        if self.assumptions.scoped_depth == 0 {
+            self.bounds.get(value)?.get(direction.index())
+        } else {
+            self.bounds.get(value)?;
+            Some(
+                self.scoped_bounds
+                    .get(&(value, direction.index(), self.assumptions.scoped_depth))
+                    .unwrap_or(&Slot::Unknown),
+            )
+        }
+    }
+
+    fn set_bound_slot(&mut self, value: ValueId, direction: Direction, slot: Slot) -> Option<()> {
+        if self.assumptions.scoped_depth == 0 {
+            self.bounds.get_mut(value)?[direction.index()] = slot;
+        } else {
+            self.bounds.get(value)?;
+            self.scoped_bounds.insert(
+                (value, direction.index(), self.assumptions.scoped_depth),
+                slot,
+            );
+        }
+        Some(())
+    }
+
     pub(in crate::proofs::prove) fn copy_recorded_bound(
         &mut self,
         value: ValueId,
@@ -206,7 +232,7 @@ impl<'a> Prover<'a> {
         {
             self.activity.bound_certificate_copies += 1;
         }
-        match &self.bounds.get(value)?[direction.index()] {
+        match self.bound_slot(value, direction)? {
             Slot::Done(bound) | Slot::InProgress(bound) => bound.clone(),
             Slot::Unknown => None,
         }
@@ -228,24 +254,26 @@ impl<'a> Prover<'a> {
         value: ValueId,
         direction: Direction,
     ) -> Option<BoundLiteral> {
-        let slot = self.bounds.get(value)?.get(direction.index())?;
-        match slot {
+        match self.bound_slot(value, direction)? {
             Slot::Done(bound) => return bound.as_ref().map(|bound| bound.literal.clone()),
             // A recursive candidate may reuse an already completed proof,
             // never the candidate currently being derived. With no such
             // proof this relation cycle contributes nothing.
             Slot::InProgress(bound) => {
+                let literal = bound.as_ref().map(|bound| bound.literal.clone());
                 #[cfg(test)]
-                if bound.is_some() {
+                if literal.is_some() {
                     self.activity.in_progress_bound_reuses += 1;
                 }
-                return bound.as_ref().map(|bound| bound.literal.clone());
+                return literal;
             }
             Slot::Unknown => {}
         }
-        self.prewarm_deep_bounds(value, direction);
-        if let Slot::Done(bound) = &self.bounds.get(value)?[direction.index()] {
-            return bound.as_ref().map(|bound| bound.literal.clone());
+        if self.assumptions.scoped_depth == 0 {
+            self.prewarm_deep_bounds(value, direction);
+            if let Slot::Done(bound) = self.bound_slot(value, direction)? {
+                return bound.as_ref().map(|bound| bound.literal.clone());
+            }
         }
         self.settle_bound_slot(value, direction)
     }
@@ -261,10 +289,10 @@ impl<'a> Prover<'a> {
     }
 
     fn settle_bound_slot(&mut self, value: ValueId, direction: Direction) -> Option<BoundLiteral> {
-        self.bounds.get_mut(value)?[direction.index()] = Slot::InProgress(None);
+        self.set_bound_slot(value, direction, Slot::InProgress(None))?;
         let best = with_search_stack(|| self.search(value, direction));
         let literal = best.as_ref().map(|bound| bound.literal.clone());
-        self.bounds.get_mut(value)?[direction.index()] = Slot::Done(best);
+        self.set_bound_slot(value, direction, Slot::Done(best))?;
         literal
     }
 
@@ -543,7 +571,7 @@ impl<'a> Prover<'a> {
                 best = Some(next);
             }
         }
-        self.bounds.get_mut(value)?[direction.index()] = Slot::InProgress(best.clone());
+        self.set_bound_slot(value, direction, Slot::InProgress(best.clone()))?;
         let mut candidates = BoundFactCursor::default();
         while let Some(index) = self.bound_facts.next(value, &mut candidates) {
             #[cfg(test)]
@@ -555,7 +583,7 @@ impl<'a> Prover<'a> {
                 && direction.improves(integer, &next, best.as_ref())
             {
                 best = Some(next);
-                self.bounds.get_mut(value)?[direction.index()] = Slot::InProgress(best.clone());
+                self.set_bound_slot(value, direction, Slot::InProgress(best.clone()))?;
             }
         }
         best
@@ -591,9 +619,7 @@ impl<'a> Prover<'a> {
             let ScalarTerm::Value { id, scalar_type } = far else {
                 return false;
             };
-            let Some(Slot::Done(Some(bound))) =
-                self.bounds.get(*id).map(|slots| &slots[direction.index()])
-            else {
+            let Some(Slot::Done(Some(bound))) = self.bound_slot(*id, direction) else {
                 return false;
             };
             if *scalar_type != subject.scalar_type()

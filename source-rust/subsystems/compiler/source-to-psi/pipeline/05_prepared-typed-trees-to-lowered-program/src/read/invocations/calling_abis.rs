@@ -1,5 +1,6 @@
 //! Reads declaration ABIs and selected calling-policy bodies alongside the
 //! product; targets evaluate those checked bodies later with their ABI layout.
+use crate::publication::identity as foreign;
 use crate::read::unavailable;
 
 use std::sync::Arc;
@@ -58,10 +59,10 @@ impl Program<'_> {
             .calling_catalog(typed, self.purpose)
             .as_ref()
             .map(Arc::clone)
-            .map_err(|reason| unavailable(entry, reason.clone()))?;
+            .map_err(|reason| foreign(entry, reason.clone()))?;
         let services = catalog
             .bind(ProviderPlanningContext::new(typed, self.purpose))
-            .map_err(|error| unavailable(entry, format!("calling policy catalog: {error:?}")))?;
+            .map_err(|error| foreign(entry, format!("calling policy catalog: {error:?}")))?;
         let signatures = services.signatures();
         for request in signatures.calling().requests() {
             if self.calling_policy_boundaries.contains(&request.boundary) {
@@ -88,7 +89,7 @@ impl Program<'_> {
                     .map_err(|reason| unavailable(entry, reason))?;
                 let boundary = typed
                     .trait_definition_by_symbol(request.boundary)
-                    .ok_or_else(|| unavailable(entry, "calling policy lost its exact boundary"))?;
+                    .ok_or_else(|| foreign(entry, "calling policy lost its exact boundary"))?;
                 let scope = crate::source_state::trait_definition::AppliedTraitScope::new(
                     typed,
                     boundary,
@@ -100,7 +101,7 @@ impl Program<'_> {
                     },
                 )
                 .ok_or_else(|| {
-                    unavailable(entry, "calling policy lost its complete owner application")
+                    foreign(entry, "calling policy lost its complete owner application")
                 })?;
                 // Check the boundary parent contract before publication; this
                 // does not grant calling permission on its own.
@@ -139,7 +140,7 @@ impl Program<'_> {
         boundaries: &[SymbolHandle],
     ) -> Checked<PreparedCallingAbis> {
         if self.type_purpose != crate::read::storage_metadata::TypePurpose::StorageDescription {
-            return Err(unavailable(
+            return Err(foreign(
                 entry,
                 "calling ABI storage requested before the complete body closure",
             ));
@@ -159,10 +160,10 @@ impl Program<'_> {
             .calling_catalog(typed, self.purpose)
             .as_ref()
             .map(Arc::clone)
-            .map_err(|reason| unavailable(entry, reason.clone()))?;
+            .map_err(|reason| foreign(entry, reason.clone()))?;
         let services = catalog
             .bind(context)
-            .map_err(|error| unavailable(entry, format!("calling metadata catalog: {error:?}")))?;
+            .map_err(|error| foreign(entry, format!("calling metadata catalog: {error:?}")))?;
         let signatures = services.signatures();
         let mut ids = Vec::<CallingSignatureId>::new();
         let mut add = |id| {
@@ -187,13 +188,13 @@ impl Program<'_> {
             let surface = services
                 .declaration(ProviderSchemaDeclaration::BoundaryTrait(*symbol))
                 .ok_or_else(|| {
-                    unavailable(entry, "metadata declaration has no exact boundary schema")
+                    foreign(entry, "metadata declaration has no exact boundary schema")
                 })?;
             for requirement in surface.exact_requirements().map_err(|error| {
-                unavailable(entry, format!("calling metadata requirements: {error:?}"))
+                foreign(entry, format!("calling metadata requirements: {error:?}"))
             })? {
                 let application = signatures.abi_for_boundary(requirement).ok_or_else(|| {
-                    unavailable(
+                    foreign(
                         entry,
                         "boundary metadata requirement has no retained ABI application",
                     )
@@ -216,7 +217,7 @@ impl Program<'_> {
                             return Err(unavailable(entry, reason.clone()));
                         }
                         if applied.abi_signatures.is_empty() {
-                            return Err(unavailable(
+                            return Err(foreign(
                                 entry,
                                 "requested calling application has no exact ABI",
                             ));
@@ -258,9 +259,9 @@ impl Program<'_> {
                     .filter(|row| row.id == id);
                 let row = matching
                     .next()
-                    .ok_or_else(|| unavailable(entry, "metadata ABI application is absent"))?;
+                    .ok_or_else(|| foreign(entry, "metadata ABI application is absent"))?;
                 if matching.next().is_some() {
-                    return Err(unavailable(
+                    return Err(foreign(
                         entry,
                         "metadata ABI application has competing declarations",
                     ));
@@ -272,9 +273,9 @@ impl Program<'_> {
                 };
                 identity
                     .validate()
-                    .map_err(|reason| unavailable(entry, reason))?;
+                    .map_err(|reason| foreign(entry, reason))?;
                 if identity.id() != row.id {
-                    return Err(unavailable(
+                    return Err(foreign(
                         entry,
                         "metadata ABI coordinate differs from its exact identity",
                     ));
@@ -283,7 +284,7 @@ impl Program<'_> {
                     .projections_in_context(typed, self.purpose)
                     .next()
                     .ok_or_else(|| {
-                        unavailable(
+                        foreign(
                             entry,
                             "calling ABI has no declaration in the selected checked context",
                         )
@@ -559,7 +560,7 @@ impl PreparedCallingAbis {
             )?;
         for application in self.boundary_applications {
             if module.boundary_machine(application.boundary).is_none() {
-                return Err(unavailable(
+                return Err(foreign(
                     self.entry,
                     "calling ABI association lost its exact boundary",
                 ));
@@ -571,7 +572,7 @@ impl PreparedCallingAbis {
                 .find(|row| row.boundary == application.boundary)
             {
                 if existing != &application {
-                    return Err(unavailable(
+                    return Err(foreign(
                         self.entry,
                         "boundary calling metadata conflicts with its exact ABI application",
                     ));
@@ -938,7 +939,7 @@ mod descriptor_storage_tests {
             program
                 .calling_abi_parameter(entry, constrained_nested)
                 .unwrap_err(),
-            "type domain application without its prepared theory",
+            "domain application is missing its prepared theory",
         );
         let descriptor = program.calling_abi_parameter(entry, nested).unwrap();
         assert_eq!(
@@ -1311,7 +1312,13 @@ mod tests {
             program.begin_declaration_storage(entry, 0).unwrap();
             let refused = match program.prepare_calling_abis(entry, &boundary) {
                 Ok(_) => panic!("the fixture boundary has no exact schema"),
-                Err(refusal) => refusal.detail,
+                Err(refusal) => {
+                    assert_eq!(
+                        refusal.reason,
+                        terminal_check_tables::RefusalReason::ForeignIdentity
+                    );
+                    refusal.detail
+                }
             };
             refusals.push(refused);
             let expected = match purpose {

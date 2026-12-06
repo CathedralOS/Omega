@@ -1,7 +1,7 @@
 //! Resolve a fixed array's extent in its supplying scope and retain its exact SSA owner.
 
-use crate::Unserved;
-use crate::read::{ConstBinding, Program, refuse_at};
+use super::{foreign, reject_unpositioned};
+use crate::read::{ConstBinding, Program};
 use crate::source_state::types::{FixedArrayLength, TypeReferenceHandle};
 use semantic_vocabulary::{IntegerSign, IntegerType, MachineId};
 use symbols::SymbolHandle;
@@ -26,11 +26,13 @@ impl Program<'_> {
         argument: TypeReferenceHandle,
     ) -> Checked<()> {
         use crate::source_state::types::TypeReferenceNode;
-        let unavailable = |reason| refuse_at(machine, Unserved::Type(reason));
         let TypeReferenceNode::ConstExpression(expression) =
             self.typed.type_reference_table.type_reference(argument)
         else {
-            return Err(unavailable("array length without a constant expression"));
+            return Err(foreign(
+                machine,
+                "array length without a constant expression",
+            ));
         };
         let length = self.template_scalar_expression_type(
             machine,
@@ -47,7 +49,9 @@ impl Program<'_> {
             ));
         };
         if !extent_carrier(integer) {
-            return Err(unavailable(
+            return Err(crate::reject(
+                machine,
+                crate::SourceOrigin::of(self.typed.expression_table.source_span(*expression)),
                 "array length needs an unsigned integer of at most 64 bits",
             ));
         }
@@ -62,7 +66,7 @@ impl Program<'_> {
                 .any(|extent| extent.identity == identity)
             {
                 let value = semantic_vocabulary::ValueId::new(next)
-                    .ok_or_else(|| unavailable("array length input identity overflow"))?;
+                    .ok_or_else(|| foreign(machine, "array length input identity overflow"))?;
                 self.open_extents.push(crate::read::OpenExtent {
                     identity,
                     owner: machine,
@@ -82,7 +86,6 @@ impl Program<'_> {
     ) -> Checked<ArrayExtent> {
         use crate::source_state::constant_recipes::DeclaredArrayExtent;
 
-        let unserved = |reason| refuse_at(machine, Unserved::Type(reason));
         // `[T; N]` names either a const parameter the enclosing declaration
         // binds, or a constant (`const N: u64 = measure();`). Only a constant
         // has a declaration to read a value from.
@@ -103,7 +106,8 @@ impl Program<'_> {
                         .constant_expression_contexts
                         .span_or_empty(recipe.contexts);
                     let Some([context]) = contexts.as_array() else {
-                        return Err(unserved(
+                        return Err(foreign(
+                            machine,
                             "array extent has no unique retained evaluation context",
                         ));
                     };
@@ -130,13 +134,15 @@ impl Program<'_> {
                         let (application, scalar_type) =
                             self.deferred_scalar_constant(machine, constant)?;
                         if !scalar_type.as_integer().is_some_and(extent_carrier) {
-                            return Err(unserved(
+                            return Err(reject_unpositioned(
+                                machine,
                                 "array extent constant needs an unsigned carrier of at most 64 bits",
                             ));
                         }
                         ArrayExtent::Application(application)
                     } else {
-                        return Err(unserved(
+                        return Err(foreign(
+                            machine,
                             "array extent that names a constant with no evaluated array length",
                         ));
                     }
@@ -158,7 +164,10 @@ impl Program<'_> {
                     && carrier.width() <= 64 =>
                 {
                     ArrayExtent::Literal(u64::try_from(&closed.value).map_err(|_| {
-                        unserved("array length does not fit an unsigned 64-bit extent")
+                        reject_unpositioned(
+                            machine,
+                            "array length does not fit an unsigned 64-bit extent",
+                        )
                     })?)
                 }
                 None => {
@@ -168,7 +177,7 @@ impl Program<'_> {
                         .iter()
                         .find(|open| open.identity == identity)
                     else {
-                        return Err(unserved("unresolved array extent"));
+                        return Err(foreign(machine, "unresolved array extent"));
                     };
                     ArrayExtent::Parameter {
                         owner: open.owner,
@@ -274,11 +283,13 @@ impl Program<'_> {
         use crate::source_state::data::TypeParameterKind;
         use crate::source_state::types::TypeReferenceNode;
         use semantic_vocabulary::{ScalarTerm, ValueId};
-        let unavailable = |reason| refuse_at(machine, Unserved::Type(reason));
         let TypeReferenceNode::ConstExpression(expression) =
             *self.typed.type_reference_table.type_reference(argument)
         else {
-            return Err(unavailable("array length without a constant expression"));
+            return Err(foreign(
+                machine,
+                "array length without a constant expression",
+            ));
         };
         let referenced =
             crate::source_state::references::collect_expression_references(self.typed, expression);
@@ -313,7 +324,7 @@ impl Program<'_> {
             } else {
                 ValueId::new(bound.len() as u64 + 1)
             }
-            .ok_or_else(|| unavailable("too many scalar index parameters"))?;
+            .ok_or_else(|| foreign(machine, "too many scalar index parameters"))?;
             bound.push((symbol, ScalarTerm::value(value, scalar_type)));
         }
         let scope = ClauseScope {
@@ -329,15 +340,18 @@ impl Program<'_> {
         let (term, length) = self
             .clause_term(machine, &scope, expression, ClauseUse::Scalar(None))?
             .scalar(machine)?;
+        let origin = crate::SourceOrigin::of(self.typed.expression_table.source_span(expression));
         let Some(semantic_vocabulary::ScalarType::Integer(integer)) = length.scalar() else {
             return Err(crate::reject(
                 machine,
-                crate::SourceOrigin::of(self.typed.expression_table.source_span(expression)),
+                origin,
                 "a fixed array length must be an integer",
             ));
         };
         if !extent_carrier(integer) {
-            return Err(unavailable(
+            return Err(crate::reject(
+                machine,
+                origin,
                 "array length needs an unsigned integer of at most 64 bits",
             ));
         }
@@ -349,7 +363,7 @@ impl Program<'_> {
             term
         } else {
             ScalarTerm::integer_widen(integer, extent, term)
-                .map_err(|_| unavailable("array extent cannot be widened to u64"))?
+                .map_err(|_| foreign(machine, "array extent cannot be widened to u64"))?
         };
         // A valid array type already requires its length to be defined.
         // Callers owe each operand's formation before the enclosing
@@ -361,7 +375,13 @@ impl Program<'_> {
             term.append_operands(&mut terms);
             next += 1;
         }
-        let invalid = |_| unavailable("array length has invalid scalar arithmetic");
+        let invalid = |_| {
+            crate::reject(
+                machine,
+                origin,
+                "array length has invalid scalar arithmetic",
+            )
+        };
         for term in terms.into_iter().rev() {
             if let Some(goal) =
                 terminal_semantics::CanonicalScalarGoal::for_term(term).map_err(invalid)?
@@ -386,7 +406,6 @@ impl Program<'_> {
         use crate::source_state::data::TypeParameterKind;
         use semantic_vocabulary::{IntegerValue, ScalarTerm};
 
-        let unavailable = |detail| refuse_at(machine, Unserved::Type(detail));
         let key = (symbol.arena_index(), symbol.generation());
         let own_const = self
             .const_scope
@@ -405,9 +424,9 @@ impl Program<'_> {
             let argument = argument
                 .scope
                 .supplied_type_reference(self.typed, argument.reference)
-                .map_err(unavailable)?;
+                .map_err(|detail| foreign(machine, detail))?;
             if !self.typed.symbols.symbols().nodes().is_valid(symbol) {
-                return Err(unavailable("array extent lost its declared parameter"));
+                return Err(foreign(machine, "array extent lost its declared parameter"));
             }
             let parent = self.typed.symbols.get(symbol).parent;
             let declared = self.typed.declaration_type_parameters(parent);
@@ -416,12 +435,13 @@ impl Program<'_> {
                 .find(|parameter| parameter.symbol == symbol)
                 .or_else(|| self.typed.data_type_parameter_by_symbol(symbol))
             else {
-                return Err(unavailable("array extent lost its declared parameter"));
+                return Err(foreign(machine, "array extent lost its declared parameter"));
             };
             let (TypeParameterKind::Const { type_reference }
             | TypeParameterKind::Value { type_reference }) = parameter.kind
             else {
-                return Err(unavailable(
+                return Err(foreign(
+                    machine,
                     "array extent parameter has no declared scalar carrier",
                 ));
             };
@@ -437,7 +457,7 @@ impl Program<'_> {
                 .binary_search_by_key(&key, |binding| {
                     (binding.symbol.arena_index(), binding.symbol.generation())
                 })
-                .map_err(|_| unavailable("array extent without an owned const input"))?;
+                .map_err(|_| foreign(machine, "array extent without an owned const input"))?;
             let binding = self.const_scope[position];
             (
                 ScalarTerm::value(binding.value, binding.scalar_type),
@@ -445,10 +465,14 @@ impl Program<'_> {
             )
         };
         let Some(integer) = term.scalar_type().as_integer() else {
-            return Err(unavailable("array extent const input is not an integer"));
+            return Err(reject_unpositioned(
+                machine,
+                "array extent const input is not an integer",
+            ));
         };
         if !extent_carrier(integer) {
-            return Err(unavailable(
+            return Err(reject_unpositioned(
+                machine,
                 "array extent const input needs an unsigned carrier of at most 64 bits",
             ));
         }
@@ -459,8 +483,9 @@ impl Program<'_> {
                 ..
             } => u64::try_from(value)
                 .map(ArrayExtent::Literal)
-                .map_err(|_| unavailable("supplied array extent exceeds u64")),
-            _ => Err(unavailable(
+                .map_err(|_| reject_unpositioned(machine, "supplied array extent exceeds u64")),
+            _ => Err(reject_unpositioned(
+                machine,
                 "supplied array extent is not an unsigned literal or input",
             )),
         }
@@ -474,9 +499,9 @@ impl Program<'_> {
         owner: MachineId,
         value: semantic_vocabulary::ValueId,
     ) -> Checked<ConstBinding> {
-        let unavailable = |detail| refuse_at(machine, Unserved::Type(detail));
         if owner != machine {
-            return Err(unavailable(
+            return Err(foreign(
+                machine,
                 "fixed-array length names another machine's input",
             ));
         }
@@ -485,9 +510,10 @@ impl Program<'_> {
             .iter()
             .find(|binding| binding.owner == owner && binding.value == value)
             .copied()
-            .ok_or_else(|| unavailable("fixed-array length has no owned constant input"))?;
+            .ok_or_else(|| foreign(machine, "fixed-array length has no owned constant input"))?;
         if !binding.scalar_type.as_integer().is_some_and(extent_carrier) {
-            return Err(unavailable(
+            return Err(reject_unpositioned(
+                machine,
                 "fixed-array length needs an unsigned input of at most 64 bits",
             ));
         }

@@ -100,11 +100,12 @@ fn unproved(text: &str) -> Vec<UnprovedObligation> {
 
 fn refused(text: &str) -> String {
     match judged(text) {
-        RouteVerdict::FallBack(refusal) => {
-            assert_eq!(refusal.reason, RefusalReason::Unsupported);
-            refusal.detail
+        RouteVerdict::Rejected { violations, .. } if violations.len() == 1 => {
+            violations[0].statement.clone()
         }
-        verdict => panic!("the program must be refused: {verdict:?}\n{text}"),
+        verdict => {
+            panic!("the program must be rejected with one rule violation: {verdict:?}\n{text}")
+        }
     }
 }
 
@@ -411,7 +412,7 @@ fn a_witness_form_the_route_does_not_rank_is_refused_by_name() {
     // bounded distance and a lexicographic product would both fit it.
     assert_eq!(
         refused(&looping(scalars, "(remaining, limit)")),
-        "contract ranking view has no admitted resolved selection while reading the body of `spend`",
+        "ranking view has no admitted resolved selection while reading the body of `spend`",
     );
     // The same pair naming `Nat::BoundedDistance` is ranked: the view reads
     // `(cursor, limit)` as the distance from cursor to limit. Counting
@@ -445,7 +446,7 @@ fn a_witness_form_the_route_does_not_rank_is_refused_by_name() {
                  }\n\
              }\n"
         ),
-        "contract natural ranking needs an unsigned integer subject while reading the body of `sink`"
+        "natural ranking needs an unsigned integer subject while reading the body of `sink`"
     );
 }
 

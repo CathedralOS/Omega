@@ -4,10 +4,17 @@ This synthetic model holds temperature and pressure fixed and takes supplied
 constant equilibrium ratios, K=y/x. It does not estimate K, fugacity, energy,
 pressure, temperature, or real-fluid behavior. Feed is on a one-mole basis.
 
-Run `omega packages update --project samples/cli/independent/vapor_liquid_flash --target linux_x86_64`
-using the normal package acceptance flow, then
-`omega run --keep samples/cli/independent/vapor_liquid_flash/main.omg < samples/cli/independent/vapor_liquid_flash/data/binary_half.txt`.
-The explicit entry is `main`, bound for Linux x86-64, macOS ARM64 and Windows x86-64.
+Run the frozen two-phase case on native and Psi from the repository root.
+
+```sh
+mbx xtask sample-gate --target linux_x86_64 --exact \
+  --filter samples/programs/scientific/vapor_liquid_flash
+```
+
+The gate feeds `input.txt` (the binary half-mixture) to `entry_start` and
+expects exit 0 and `status: two_phase`. The numerical model ranks each
+component scan up to eight slots and each root search up to sixty bisections.
+The entry can wait for standard input until EOF.
 
 Stdin is `n z0 K0 z1 K1 ...`, with 2–8 ordered species. Tokens are unsigned
 finite decimal numbers, including `.5` and `1.`; whitespace separates tokens.
@@ -47,8 +54,5 @@ vapor fraction and present-phase composition and 1e-10 for each component's clos
 closure recomputed from displayed compositions. It also checks normalization, K relations, phase
 status, ordering, and absence markers.
 
-The bisection midpoint uses an owned mutable `f64` parameter. Its update and
-return exercise invocation-local scalar storage; the caller keeps its bracket
-endpoint. Compiler fixture `runtime_owned_mutable_float_parameter_exit` also
-checks `f32`, nested-machine arrival, caller isolation, and signed zero, alongside
-immutable-mutation and live-loan refusal controls.
+The bisection midpoint copies its lower endpoint into a mutable local. Updating
+the local leaves the caller's bracket endpoint intact.
