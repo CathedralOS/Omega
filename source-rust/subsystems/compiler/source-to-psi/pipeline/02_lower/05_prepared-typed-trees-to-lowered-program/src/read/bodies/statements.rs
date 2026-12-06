@@ -793,11 +793,12 @@ impl Program<'_> {
             let home = match value_type {
                 ValueType::Rigid(_) => return Err(reject(id, source, "local of a rigid type")),
                 // A policy changes arithmetic, but never excludes zero.
-                // Named domains still need their own storage predicates.
+                // Domain-qualified scalars are routed through
+                // `zero_needs_field_construction` above.
                 ValueType::Scalar(_, qualification)
                     if qualification.domains.members().next().is_some() =>
                 {
-                    return unserved("uninitialized local of a qualified type");
+                    return fault("domain-qualified scalar zero-local skipped field construction");
                 }
                 ValueType::Record(_, _, _) => None,
                 ValueType::Scalar(..) => Some(
@@ -866,15 +867,33 @@ impl Program<'_> {
             return Err(reject(id, value.source, "local bound to a Unit call"));
         };
         // A borrowed formal already addresses its referent, so reading `$v`
-        // lowers to the same slot. An inferred binding may copy that value.
-        // Without an explicit read, the binding must keep the reference.
+        // lowers to the same slot. An inferred binding may copy that value;
+        // without an explicit dereference, an immutable binding aliases the
+        // existing reference via `CaptureReference`.
         if declared.is_none()
             && let ExpressionKind::Slot(named) = value.kind
             && slots[named].borrowed.is_some()
             && !matches!(self.node(id, local.initial_value)?,
                 ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference)
         {
-            return unserved("local bound to a reference without a declared type");
+            if !local.is_mutable {
+                return Ok((
+                    Slot {
+                        symbol: local.symbol,
+                        value_type: slots[named].value_type,
+                        assignable: slots[named].assignable,
+                        homed: slots[named].homed,
+                        erased: false,
+                        borrowed: slots[named].borrowed,
+                        borrowed_regions: slots[named].borrowed_regions,
+                    },
+                    Statement::CaptureReference {
+                        slot: self.next_slot(slots),
+                        original: named,
+                    },
+                ));
+            }
+            return unserved("mutable local bound to a reference without a declared type");
         }
         // domains.md, "Literals and expected types": "An expected type
         // selects the carrier in which an anonymous literal lands. It never
@@ -1878,5 +1897,61 @@ mod tests {
             .reason,
             RefusalReason::Unsupported
         );
+
+        // Positive: immutable inferred local bound to an existing borrowed slot
+        // aliases via `CaptureReference`; mutable inferred reference alias
+        // remains refused as `Unsupported`.
+        let borrowed_slots = [Slot {
+            symbol: val_sym,
+            value_type: u32_ty,
+            assignable: false,
+            homed: true,
+            erased: false,
+            borrowed: Some(ReferenceAccess::Shared),
+            borrowed_regions: crate::body::Regions::NONE,
+        }];
+        let (aliased_slot, aliased_stmt) = program
+            .local(
+                id,
+                &borrowed_slots,
+                &TableLocalData {
+                    role: LocalBindingRole::Value,
+                    symbol: fresh_sym,
+                    type_reference: TypeReferenceHandle::invalid(),
+                    type_is_inferred: true,
+                    initial_value: val_expr,
+                    is_mutable: false,
+                    relevance: BindingRelevance::Relevant,
+                    ..Default::default()
+                },
+            )
+            .expect("immutable inferred reference local aliases via CaptureReference");
+        assert_eq!(aliased_slot.borrowed, Some(ReferenceAccess::Shared));
+        assert!(aliased_slot.homed);
+        assert!(matches!(
+            aliased_stmt,
+            Statement::CaptureReference {
+                slot: 1,
+                original: 0
+            }
+        ));
+        let mutable_alias = program
+            .local(
+                id,
+                &borrowed_slots,
+                &TableLocalData {
+                    role: LocalBindingRole::Value,
+                    symbol: fresh_sym,
+                    type_reference: TypeReferenceHandle::invalid(),
+                    type_is_inferred: true,
+                    initial_value: val_expr,
+                    is_mutable: true,
+                    relevance: BindingRelevance::Relevant,
+                    ..Default::default()
+                },
+            )
+            .map(drop)
+            .unwrap_err();
+        assert_eq!(mutable_alias.reason, RefusalReason::Unsupported);
     }
 }

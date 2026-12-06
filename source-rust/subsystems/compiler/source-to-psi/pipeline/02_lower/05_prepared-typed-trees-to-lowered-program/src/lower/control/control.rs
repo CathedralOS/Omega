@@ -1079,17 +1079,12 @@ impl Lowering<'_> {
     /// Lowers `crash Cause;` by adding a `CrashCoverage` check and a
     /// no-successor terminator. `frontier_lower_bound` stays empty without
     /// active claims.
+    ///
+    /// `site_guard` records the scalar path decisions along the route to the
+    /// crash; when inside a case arm, stage 06 also has the active case fact
+    /// from `SelectCase` when checking `CrashCoverage` against the machine's
+    /// published `crashes?` contract.
     fn crash(&mut self, cause: CrashCause, source: SourceOrigin) -> Checked<()> {
-        // The site guard conjoins prior branch decisions (`value == bool`).
-        // A case dispatch choice is not a scalar value, so we refuse crashes
-        // inside case arms rather than emit an over-broad guard.
-        if !self.selected.is_empty() {
-            return Err(refuse(
-                self.id,
-                self.current.map_or(Construct::Machine, Construct::Block),
-                Unserved::Transition("crash in a case arm"),
-            ));
-        }
         let site = self.current()?;
         let before = self.here()?;
         let site_guard =
