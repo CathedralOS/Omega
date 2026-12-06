@@ -271,14 +271,14 @@ pub(super) fn validate_encoded_effects(
             | MachineSemanticKind::PackedDot4F32x1024x2048
             | MachineSemanticKind::PackedSincDot2F32x8
     ) && (declaration.memory != crate::MachineMemoryEffect::PackedTernary16BytesV1
-            || !matches!(
-                encoded.memory,
-                MachineEncodedMemoryEffect::PackedTernary16BytesV1 { .. }
-            )
-            || declaration.call != crate::MachineCallEffect::NoneV1
-            || !constraint.implicit_uses.is_empty()
-            || !constraint.implicit_defs.is_empty()
-            || constraint.clobbers.is_empty())
+        || !matches!(
+            encoded.memory,
+            MachineEncodedMemoryEffect::PackedTernary16BytesV1 { .. }
+        )
+        || declaration.call != crate::MachineCallEffect::NoneV1
+        || !constraint.implicit_uses.is_empty()
+        || !constraint.implicit_defs.is_empty()
+        || constraint.clobbers.is_empty())
     {
         return Err(());
     }

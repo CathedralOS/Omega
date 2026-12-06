@@ -3659,7 +3659,7 @@ requires name_idx < 4093 terminates? {
 
     machine commit_inline(src: @[u8], ts: @|lex|::TokenStream, m_idx: u64, next_i: u64, sdid: u64, impl_did: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires impl_did < |arena|::MAX_DECLS terminates? {
-        prog.decls[impl_did].parent_decl = sdid;
+        |arena|::set_decl_parent(prog, impl_did, sdid);
         let ns: u64 = prog.decls[impl_did].name_start;
         let nl: u64 = prog.decls[impl_did].name_len;
         let row: |arena|::SatisfiesRow = |arena|::SatisfiesRow {
@@ -3762,7 +3762,7 @@ machine scan_nested_machines(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, 
     }
     machine tag_parent(src: @[u8], ts: @|lex|::TokenStream, m_start: u64, next_i: u64, end_i: u64, new_did: u64, parent_did: u64, sp: u64, stk_i: @mutable [u64; 16], stk_end: @mutable [u64; 16], stk_parent: @mutable [u64; 16], prog: @mutable |arena|::ProgramArena) -> bool
     requires new_did < 512, sp < 16 terminates? {
-        prog.decls[new_did].parent_decl = parent_did;
+        |arena|::set_decl_parent(prog, new_did, parent_did);
         stk_i[sp] = next_i;
         stk_end[sp] = end_i;
         stk_parent[sp] = parent_did;
@@ -9719,7 +9719,7 @@ requires item_s < item_e, item_e <= src.length terminates? {
     ) -> bool
     requires body_s <= body_e, body_e <= src.length, outer_did < 512, sp <= 8 terminates? {
         match parent_did > 0 {
-            true -> { prog.decls[outer_did].parent_decl = parent_did; },
+            true -> |arena|::set_decl_parent(prog, outer_did, parent_did),
             _ -> {}
         };
         stream_body_loop(src, body_s, body_e, 1, false, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog)
@@ -9979,7 +9979,7 @@ requires item_s < item_e, item_e <= src.length terminates? {
         let new_did: u64 = match old_dc < 512 { true -> old_dc + 1, _ -> 512 };
         transition next_i > 1 && new_did > 0 && new_did <= prog.decl_count && new_did < 512 {
             true -> {
-                prog.decls[new_did].parent_decl = outer_did;
+                |arena|::set_decl_parent(prog, new_did, outer_did);
                 stream_body_loop(src, nm_e, body_e, 1, true, outer_did, sp, stk_cur, stk_end, stk_parent, ts, prog)
             },
             _ -> false

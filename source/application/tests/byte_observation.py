@@ -246,6 +246,47 @@ machine main() crashes? Trap {
 """
 
 
+def check_contracts(compilers):
+    prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+machine consume(view: @[u8]) requires |bytes|::ascii_only(view) {}
+machine non_ascii(view: @[u8]) requires !|bytes|::ascii_only(view) {}
+"""
+    cases = [
+        ("forwarded requirement", "requires |bytes|::ascii_only(view)", "consume(view);", True),
+        ("successful guard", "", "match |bytes|::ascii_only(view) { true -> { consume(view); }, _ -> {} };", True),
+        ("guard proves its negation", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> { non_ascii(view); } };", True),
+        ("ignored observation", "", "let ignored: bool = |bytes|::ascii_only(view); consume(view);", False),
+        ("false arm", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> { consume(view); } };", False),
+        ("unchecked join", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> {} }; consume(view);", False),
+        (
+            "observation on only one incoming path", "",
+            "let allowed: bool = match other.length == 0 { true -> |bytes|::ascii_only(view), _ -> true }; "
+            "match allowed { true -> { consume(view); }, _ -> {} };", False,
+        ),
+        ("different view", "requires |bytes|::ascii_only(other)", "consume(view);", False),
+        ("justified postcondition", "requires |bytes|::ascii_only(view) ensures |bytes|::ascii_only(view)", "", True),
+        ("unjustified postcondition", "ensures |bytes|::ascii_only(view)", "", False),
+        ("different predicate", "requires |bytes|::no_nul(view)", "consume(view);", False),
+    ]
+    with scratch_dir() as tmp:
+        directory = Path(tmp)
+        for label, clause, body, accepted in cases:
+            (directory / "main.omg").write_text(
+                prelude + f"machine caller(view: @[u8], other: @[u8]) {clause} {{ {body} }}\n"
+            )
+            for compiler in compilers:
+                run = subprocess.run(
+                    [str(compiler), "--check", "--target", "linux_x86_64", "main.omg"],
+                    cwd=directory, capture_output=True, text=True, timeout=120,
+                )
+                output = run.stdout + run.stderr
+                messages = ("cannot prove ensures", "ensures postcondition not proved") if clause.startswith("ensures") else (
+                    "cannot prove requires", "callee requires precondition not proved",
+                )
+                if run.returncode != int(not accepted) or (not accepted and not any(msg in output for msg in messages)):
+                    raise AssertionError(f"{label} ({compiler}): exit {run.returncode}\n{output}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rust", type=Path)
@@ -255,6 +296,7 @@ def main():
     omega = args.omega.resolve(strict=True)
     compilers = [rust, omega]
     native_tgt = host_target()
+    check_contracts(compilers)
 
     # 1. Existing UTF-8 witness fixture must exit 0 under both CLIs (Psi + .psi replay).
     for compiler in compilers:

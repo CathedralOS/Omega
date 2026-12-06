@@ -1326,9 +1326,6 @@ public data FlatIR {
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
     place_consumed: [u8; 128]; // 1 if place was moved or destructured (skipped by emit_scope_cleanups).
     place_flags: [u8; 128];    // Parallel PLACE_* flags (PLACE_ERASED = 1; 0 = runtime).
-    byte_obs_mask: [u8; 128];  // Proven byte-observation bits per place (1=no_nul, 2=valid_utf8, 4=ascii_only, 8=non_empty).
-    last_bobs_pid: u64;        // Most recent runtime byte_observation argument PlaceId (for branch guards).
-    last_bobs_bit: u8;         // Most recent runtime byte_observation bitmask.
     place_buckets: [u16; 256]; // Open-addressed FNV-1a hash table keyed by Place name; 0 = empty.
     dirty_buckets: [u8; 128];  // Indices written into place_buckets[] for O(active) reset_flat_ir.
     dirty_bucket_count: u64;   // Always <= 128.
@@ -1660,8 +1657,6 @@ public machine reset_flat_ir(ir: @mutable FlatIR) terminates? {
     ir.err_pos = 0;
     ir.err_kind = 0;
     ir.err_diag = 0;
-    ir.last_bobs_pid = 0;
-    ir.last_bobs_bit = 0;
     ir.ok = false;
     clear_dirty(ir, 0, dbc);
 
@@ -1767,7 +1762,6 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
         };
         ir.place_consumed[next] = 0;
         ir.place_flags[next] = match collapse { true -> PLACE_COLLAPSE_SLOTS, _ -> 0 };
-        ir.byte_obs_mask[next] = 0;
         ir.borrowed_array_params[next] = false;
         ir.place_count = next;
         ir.frame_bytes = end_off;
@@ -1817,7 +1811,6 @@ public machine push_place_sized_anon(ir: @mutable FlatIR, p: Place, byte_size: u
         };
         ir.place_consumed[next] = 0;
         ir.place_flags[next] = PLACE_COLLAPSE_SLOTS;
-        ir.byte_obs_mask[next] = 0;
         ir.borrowed_array_params[next] = false;
         ir.place_count = next;
         ir.frame_bytes = end_off;
@@ -1857,7 +1850,6 @@ public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) ->
         };
         ir.place_consumed[next] = 0;
         ir.place_flags[next] = PLACE_ERASED;
-        ir.byte_obs_mask[next] = 0;
         ir.borrowed_array_params[next] = false;
         ir.place_count = next;
         ir.check_slots = ir.check_slots + cslots;

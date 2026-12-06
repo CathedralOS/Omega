@@ -230,6 +230,7 @@ fn declaration_policy(
         conformances: declarations.public_conformances(package)?,
         domains: declarations.public_domains(package)?,
         propositions: Vec::new(),
+        mathematical_definitions: declarations.public_mathematical_definitions(package)?,
         consts: declarations.public_consts(package)?,
         operators: Vec::new(),
         data: declarations.public_data(package)?,
@@ -353,15 +354,17 @@ fn check_declaration_inventory(
             return Err(unavailable("public proposition contracts"));
         }
     }
-    for declaration in typed.mathematical_definitions().iter().filter(|row| {
-        row.is_public
-            || matches!(
-                row.body,
-                source_compiler::representations::source_state::mathematical::MathematicalBody::Assumption
-            )
-    }) {
-        if owned(declaration.symbol)? {
-            return Err(unavailable("public mathematical declaration contracts"));
+    for declaration in typed.mathematical_definitions().iter() {
+        use source_compiler::representations::source_state::mathematical::MathematicalBody;
+        if matches!(declaration.body, MathematicalBody::Assumption) && owned(declaration.symbol)? {
+            return Err(unavailable("mathematical assumptions"));
+        }
+        if declaration.is_public
+            && declaration.application.is_none()
+            && !declarations.owns(declaration.symbol, package)?
+            && owned(declaration.symbol)?
+        {
+            return Err(unavailable("Build-scope public mathematical definitions"));
         }
     }
     for declaration in typed.all_operators().filter(|row| row.is_public) {

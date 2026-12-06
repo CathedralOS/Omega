@@ -650,6 +650,7 @@ fn encoded_effects(
         | Semantic::SaveFloatingControl
         | Semantic::RestoreFloatingControl
         | Semantic::HostedWriteByteI32
+        | Semantic::PackedToGpr64
         | memory::declared_semantics!() => {
             return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
@@ -848,6 +849,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::SaveFloatingControl
         | Semantic::RestoreFloatingControl
         | Semantic::HostedWriteByteI32
+        | Semantic::PackedToGpr64
         | memory::declared_semantics!() => {
             unreachable!("semantics with a dedicated declaration have no generic size")
         }

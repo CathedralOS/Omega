@@ -560,6 +560,7 @@ impl Program<'_> {
         use crate::source_state::types::{DomainConstraintSubject, TypeConstraintNode};
         use numerics::arithmetic::ArithmeticDomain;
         let unserved = |what| Err(refuse_at(id, Unserved::Type(what)));
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         let mut qualification = carrier.qualification();
         let mut written = qualification.domains;
         let typed = self.typed;
@@ -568,13 +569,28 @@ impl Program<'_> {
                 TypeConstraintNode::ArithmeticDomain(ArithmeticDomain::Exact) => {}
                 TypeConstraintNode::ArithmeticDomain(policy) => {
                     if qualification.policy.is_some() {
-                        return unserved("constrained by more than one arithmetic policy");
+                        return Err(crate::reject(
+                            id,
+                            no_span,
+                            "this type names more than one arithmetic policy: a fixed-width \
+                             integer carries at most one arithmetic policy",
+                        ));
                     }
                     let ValueType::Scalar(ScalarType::Integer(integer), _) = carrier else {
-                        return unserved("arithmetic policy on a type that is not an integer");
+                        return Err(crate::reject(
+                            id,
+                            no_span,
+                            "this type attaches an arithmetic policy to a non-integer carrier: \
+                             arithmetic policies apply only to fixed-width integers",
+                        ));
                     };
                     if integer.is_unbounded() {
-                        return unserved("arithmetic policy on an unbounded integer");
+                        return Err(crate::reject(
+                            id,
+                            no_span,
+                            "this type attaches an arithmetic policy to an unbounded integer: \
+                             `i` and `u` are always exact and cannot carry a policy",
+                        ));
                     }
                     qualification.policy = Policy::of_domain(*policy);
                 }
@@ -589,8 +605,23 @@ impl Program<'_> {
                             identity: domain.semantic_id,
                         },
                     )?;
+                    if written.contains(instance) {
+                        let origin = domain
+                            .source_selection
+                            .map_or(no_span, |s| crate::SourceOrigin::of(s.source_span));
+                        return Err(crate::reject(
+                            id,
+                            origin,
+                            format!(
+                                "this type names {} more than once",
+                                self.domain_named(instance),
+                            ),
+                        ));
+                    }
                     written = written.with(instance).ok_or_else(|| {
-                        refuse_at(id, Unserved::Type("constrained by one domain twice or by more than four declared domains"),
+                        refuse_at(
+                            id,
+                            Unserved::Type("constrained by more than four declared domains"),
                         )
                     })?;
                     qualification.domains = match spelling {
@@ -604,7 +635,11 @@ impl Program<'_> {
                     return unserved("constrained by a compiler-owned domain");
                 }
                 TypeConstraintNode::Named(_) => {
-                    return unserved("constrained by a name no declaration answers");
+                    return Err(crate::reject(
+                        id,
+                        no_span,
+                        "this type constraint names no visible domain declaration",
+                    ));
                 }
             }
         }

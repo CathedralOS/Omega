@@ -118,29 +118,31 @@ impl<'a> AtJoin<'_, 'a> {
     ) -> Result<Lineage, crate::Unbound> {
         let mut leaf = self.inputs.readable_actual(formal)?.clone();
         for &step in path {
-            let segment =
-                if let Segment::RuntimeIndex { selector } = step {
-                    let actual = self
-                        .renaming
-                        .iter()
-                        .find(|(from, _)| *from == selector)
-                        .map_or(selector, |(_, to)| *to);
-                    let row = self.inputs.tables.values.get(actual).ok_or(
-                        crate::Unbound::Unsupported("an incoming snapshot has no index value"),
-                    )?;
-                    index_segment(
-                        self.inputs.storage,
-                        self.inputs.tables,
-                        &leaf,
-                        &ScalarTerm::value(actual, row.scalar_type),
-                        self.inputs
-                            .storage
-                            .block_point(self.inputs.block, self.inputs.up_to)
-                            .map_err(crate::Unbound::Refused)?,
-                    )?
-                } else {
-                    step
-                };
+            let segment = if let Segment::RuntimeIndex { selector } = step {
+                let actual = self
+                    .renaming
+                    .iter()
+                    .find(|(from, _)| *from == selector)
+                    .map_or(selector, |(_, to)| *to);
+                let row = self
+                    .inputs
+                    .tables
+                    .values
+                    .checked(actual, self.inputs.storage.machine, self.inputs.concerns)
+                    .map_err(crate::Unbound::Refused)?;
+                index_segment(
+                    self.inputs.storage,
+                    self.inputs.tables,
+                    &leaf,
+                    &ScalarTerm::value(actual, row.scalar_type),
+                    self.inputs
+                        .storage
+                        .block_point(self.inputs.block, self.inputs.up_to)
+                        .map_err(crate::Unbound::Refused)?,
+                )?
+            } else {
+                step
+            };
             leaf.segments.push(segment);
         }
         Ok(leaf)
@@ -217,9 +219,10 @@ impl crate::Bindings for AtJoin<'_, '_> {
         let entry_reads = self.entry_reads;
         if let Some(read) = entry_reads.iter().find(|read| read.value == value) {
             if read.scalar_type != scalar_type {
-                return Err(crate::Unbound::Unsupported(
+                return Err(crate::Unbound::Refused(self.inputs.storage.foreign(
+                    self.inputs.concerns,
                     "an entry read has another scalar carrier",
-                ));
+                )));
             }
             return self.entry_read(read);
         }
@@ -235,9 +238,10 @@ impl crate::Bindings for AtJoin<'_, '_> {
             .checked(value, self.inputs.storage.machine, self.inputs.concerns)
             .map_err(crate::Unbound::Refused)?;
         if actual.scalar_type != scalar_type {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(self.inputs.storage.foreign(
+                self.inputs.concerns,
                 "join argument has another scalar carrier",
-            ));
+            )));
         }
         if let ValueOrigin::StorageContent { place, after: None } = actual.origin {
             let observed = lineage(
@@ -340,15 +344,17 @@ impl crate::Bindings for AtJoin<'_, '_> {
                 root,
                 path: path.to_vec(),
             },
-            ScalarType::IeeeFloat(_) => {
-                return Err(crate::Unbound::Unsupported(
-                    "join field has no scalar observation",
-                ));
-            }
+            ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
+                version,
+                root,
+                path: path.to_vec(),
+                format,
+            },
             ScalarType::Callable(_) => {
-                return Err(crate::Unbound::Unsupported(
+                return Err(crate::Unbound::Refused(self.inputs.storage.foreign(
+                    self.inputs.concerns,
                     "an opaque callable value is not a mathematical clause term",
-                ));
+                )));
             }
         })
     }
@@ -476,14 +482,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, Self::Error> {
         let actual = self.inputs.actual(root, path)?;
-        crate::Bindings::case(
-            &mut self.inputs.held_at(&actual),
-            terminal_check_tables::program::self_place().ok_or(crate::Unbound::Unsupported(
-                "data clause has no self coordinate",
-            ))?,
-            &[],
-            case,
-        )
+        self.inputs.held_at(&actual).case_of(&actual, case)
     }
 
     fn case_predicate(
@@ -506,5 +505,133 @@ impl crate::Bindings for AtJoin<'_, '_> {
                 case,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        CanonicalStructuralPathSegment, ContentPlaceVersion, IeeeFloatFormat, ScalarTerm,
+        ScalarType, StructuralFieldId,
+    };
+
+    #[test]
+    fn join_field_binds_outer_ieee_float_and_refuses_callable_as_foreign() {
+        let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(
+            "data Sample { x: f64; }
+             machine entry(sample: @Sample) -> f64 { sample.x }",
+        ));
+        let root_symbol = typed
+            .trees()
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == "entry")
+            .unwrap()
+            .symbol;
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[root_symbol],
+                subjects: &[],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("lower float join fixture")
+        .program;
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+        else {
+            panic!("prepare float join fixture");
+        };
+        let input = prepared
+            .closure
+            .unwrap_or_else(|refusal| panic!("{}", refusal.detail));
+        let module = &input.module;
+        let machine = &module.machines[0];
+        let tables = input.tables.machines.get(machine.id).unwrap();
+        let graph = Graph::new(machine.id, machine, tables).unwrap();
+        let types = tables.values.map(|_, row| row.scalar_type);
+        let descriptors = reference_graph(module, machine.id).unwrap();
+        let mut references = DescriptorAnalysis::with_borrowed_storage_slots(
+            &module.types.structural_types,
+            &descriptors,
+        );
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
+        let storage = Storage::new(
+            machine.id,
+            machine,
+            module,
+            &[],
+            &graph,
+            tables,
+            &types,
+            &type_index,
+            &mut references,
+        )
+        .unwrap();
+
+        let root = machine.structural_parameters[0].place;
+        let path = [CanonicalStructuralPathSegment::Field(
+            StructuralFieldId::new(1).unwrap(),
+        )];
+        let mut at_join = storage
+            .at_join(
+                &mut references,
+                tables,
+                &[],
+                &[],
+                &[],
+                ProgramPoint::BlockEntry(machine.entry),
+                Construct::Block(machine.entry),
+            )
+            .unwrap();
+
+        let bound = match crate::Bindings::field(
+            &mut at_join,
+            ContentPlaceVersion::Entry,
+            root,
+            &path,
+            ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+        ) {
+            Ok(term) => term,
+            Err(_) => panic!("outer IEEE float field must bind in AtJoin"),
+        };
+        assert_eq!(
+            bound,
+            ScalarTerm::IeeeFloatField {
+                version: ContentPlaceVersion::Entry,
+                root,
+                path: path.to_vec(),
+                format: IeeeFloatFormat::Binary64,
+            }
+        );
+
+        let callable_refusal = match crate::Bindings::field(
+            &mut at_join,
+            ContentPlaceVersion::Current,
+            root,
+            &path,
+            ScalarType::Callable(semantic_vocabulary::CallableContractId::new(1).unwrap()),
+        ) {
+            Ok(term) => panic!("callable field cannot form a mathematical clause term: {term:?}"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(
+                callable_refusal,
+                crate::Unbound::Refused(refusal)
+                    if refusal.reason == RefusalReason::ForeignIdentity
+            ),
+            "callable field should refuse as ForeignIdentity"
+        );
     }
 }

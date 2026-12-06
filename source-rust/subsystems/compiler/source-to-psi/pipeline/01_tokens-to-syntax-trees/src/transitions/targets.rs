@@ -35,9 +35,7 @@ pub(crate) fn parse_transition_block_target_with_bindings<'tokens, 'source>(
         let after = acknowledged_path.take_contextual("blocks")?;
         (_, acknowledged_path) = crate::contracts::effects::operational_modality(after)?;
     }
-    let acknowledged_target = acknowledged
-        && (acknowledged_path.at_name_like()
-            || acknowledged_path.at_punctuation(tokens::PunctuationKind::Pipe));
+    let acknowledged_target = acknowledged && acknowledged_path.at_name_like();
     let target_shaped = !has_unary_expression_prefix(input)?
         && !input.at_keyword(KeywordKind::True)
         && !input.at_keyword(KeywordKind::False)

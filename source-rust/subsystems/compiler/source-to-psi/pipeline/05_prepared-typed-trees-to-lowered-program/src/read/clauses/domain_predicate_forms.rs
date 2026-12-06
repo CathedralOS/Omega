@@ -59,9 +59,8 @@ impl Program<'_> {
                 }))
     }
 
-    /// A carrier-generic domain whose `requires` restricts its carrier `T`
-    /// exclusively to integer carrier families (`i<N>`, `u<N>`, `i`, `u`) is
-    /// checked once per admitted carrier family instead of at an opaque `T`.
+    /// Integer restrictions let formation use the operations of each admitted
+    /// integer family. Otherwise the predicate must form for an arbitrary type.
     pub(crate) fn admitted_domain_carrier_families(
         &self,
         domain: &DomainDefinition,
@@ -101,8 +100,11 @@ impl Program<'_> {
             expressions.push(*expression);
         }
         let admitted = self.admitted_carrier_families(carrier_binder.symbol, &expressions);
-        (!admitted.is_empty() && admitted.iter().all(|family| family.is_integer()))
-            .then_some(admitted)
+        if !admitted.is_empty() && admitted.iter().all(|family| family.is_integer()) {
+            Some(admitted)
+        } else {
+            Some(vec![crate::read::carriers::CarrierFamily::Other])
+        }
     }
 
     pub(in crate::read) fn require_domain_predicate_form(
@@ -144,14 +146,14 @@ impl Program<'_> {
             ));
         }
         let carrier_binder = &binders[0];
-        let mut subject_type = None;
+        let mut slots = Vec::new();
         let id = self.read_row(domain.symbol, |program, id| {
             let mut parameters = Vec::new();
             let mut requires = Vec::new();
             let mut requires_text = Vec::new();
             let mut slot_names = Vec::new();
             let mut value_parameters = 0usize;
-            let scalar = match family {
+            let carrier = match family {
                 crate::read::carriers::CarrierFamily::Fixed(sign) => {
                     let width_value = ValueId::new(2)
                         .ok_or_else(|| invalid("carrier-generic domain width identity"))?;
@@ -179,7 +181,7 @@ impl Program<'_> {
                     ));
                     requires_text.push(crate::ClauseText::default());
                     value_parameters = 1;
-                    scalar
+                    ValueType::plain(scalar)
                 }
                 crate::read::carriers::CarrierFamily::Unbounded(sign) => {
                     let scalar = semantic_vocabulary::ScalarType::Integer(
@@ -187,15 +189,69 @@ impl Program<'_> {
                     );
                     parameters.push(ValueType::plain(scalar));
                     slot_names.push(domain.subject_name.as_str().to_owned());
-                    scalar
+                    ValueType::plain(scalar)
                 }
                 crate::read::carriers::CarrierFamily::Other => {
-                    return Err(invalid(
-                        "domain with predicates on an unconstrained type parameter",
-                    ));
+                    program.scope = crate::read::type_parameters::rigid_type_scope(binders);
+                    program.generic_binders.push(carrier_binder.symbol);
+                    program.source_scope =
+                        std::sync::Arc::new(crate::source_state::SourceTypeScope {
+                            rigid_parameters: vec![carrier_binder.symbol],
+                            ..Default::default()
+                        });
+                    let carrier = program.value_type(id, domain.target_type)?;
+                    parameters.push(carrier);
+                    slot_names.push(domain.subject_name.as_str().to_owned());
+                    carrier
                 }
             };
-            subject_type = Some(scalar);
+            slots.extend(parameters.iter().enumerate().map(|(index, &value_type)| {
+                crate::read::Slot {
+                    symbol: if index == 0 {
+                        domain.subject_symbol
+                    } else {
+                        symbols::SymbolHandle::invalid()
+                    },
+                    value_type,
+                    assignable: false,
+                    homed: false,
+                    erased: false,
+                    borrowed: None,
+                    borrowed_regions: crate::body::Regions::NONE,
+                }
+            }));
+            if matches!(family, crate::read::carriers::CarrierFamily::Other) {
+                let scope = ClauseScope {
+                    slots: &slots,
+                    values: &[],
+                    bound: &[],
+                    owner: domain.symbol,
+                    result: ResultTerm::Absent("result in a domain predicate"),
+                    subject: None,
+                    formal_fields: false,
+                    logical: None,
+                };
+                let clauses =
+                    program.with_subject_clause_calls(id, parameters.clone(), |program| {
+                        let mut clauses = Vec::new();
+                        for fact in typed.proof_facts.span_or_empty(domain.facts) {
+                            let expression = program.fact(id, fact)?;
+                            let clause =
+                                program.clause(id, &scope, expression).map_err(|refusal| {
+                                    program.read_failure_at(
+                                        refusal,
+                                        domain.symbol,
+                                        "the domain predicate",
+                                    )
+                                })?;
+                            program.enclosing_requires.push(clause.clone());
+                            requires_text.push(program.clause_text(&slots, expression));
+                            clauses.push(clause);
+                        }
+                        Ok(clauses)
+                    })?;
+                requires.extend(clauses);
+            }
             let names = crate::MachineNames {
                 machine: domain.name.as_str().to_owned(),
                 state: "predicate".to_owned(),
@@ -234,7 +290,7 @@ impl Program<'_> {
                     names,
                     value_parameters,
                     value_arguments: Vec::new(),
-                    scope: vec![(carrier_binder.symbol, ValueType::plain(scalar))],
+                    scope: vec![(carrier_binder.symbol, carrier)],
                     source_scope: program.source_scope.clone(),
                     const_scope: Vec::new(),
                     ..Default::default()
@@ -253,34 +309,20 @@ impl Program<'_> {
                 },
             )
             .map_err(invalid)?;
-        let scalar = subject_type.expect("carrier family subject scalar was resolved");
-        let mut slots = vec![crate::read::Slot {
-            symbol: domain.subject_symbol,
-            value_type: ValueType::plain(scalar),
-            assignable: false,
-            homed: false,
-            erased: false,
-            borrowed: None,
-            borrowed_regions: crate::body::Regions::NONE,
-        }];
-        if matches!(family, crate::read::carriers::CarrierFamily::Fixed(_)) {
-            slots.push(crate::read::Slot {
-                symbol: symbols::SymbolHandle::invalid(),
-                value_type: ValueType::plain(semantic_vocabulary::ScalarType::Integer(
-                    semantic_vocabulary::IntegerType::width_binder(),
-                )),
-                assignable: false,
-                homed: false,
-                erased: false,
-                borrowed: None,
-                borrowed_regions: crate::body::Regions::NONE,
-            });
-        }
-        let saved_scope = std::mem::replace(
-            &mut self.scope,
-            vec![(carrier_binder.symbol, ValueType::plain(scalar))],
-        );
         self.admitted_declarations.include(domain.symbol);
+        let carrier = slots[0].value_type;
+        if matches!(family, crate::read::carriers::CarrierFamily::Other) {
+            return Ok((
+                id,
+                Body {
+                    assembly_target_requirement: Default::default(),
+                    slots: vec![carrier],
+                    statements: Vec::new(),
+                },
+            ));
+        }
+        let saved_scope =
+            std::mem::replace(&mut self.scope, vec![(carrier_binder.symbol, carrier)]);
         let table = &typed.expression_table;
         let boolean = self
             .operator_operand_reference(ValueType::plain(semantic_vocabulary::ScalarType::Boolean));

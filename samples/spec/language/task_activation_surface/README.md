@@ -1,5 +1,5 @@
 # Task activation declarations
 
-The worker keeps a local token across a call to the selected `Sleeper::park` operation. A separate machine uses `suspend block TaskLifecycle::finish` to consume a linear task and return its outcome. The entry does not start a task or invoke a runtime provider.
+The worker keeps its token across the suspending call to `Sleeper::park`. The separate `settle` machine consumes a `Task<T> in Task::Live<T>` with `suspends? blocks? TaskLifecycle::finish` and returns its outcome. The checker rejects the same call in `invalid_unqualified_task`, where the parameter omits the live-task domain.
 
-Run `omega --check main.omg` from this directory to check the declarations.
+The application entry sets a field in local storage and returns normally. Neither helper runs at startup. Run both checks from the repository root with `mbx xtask sample-gate --filter samples/spec/language/task_activation_surface`.

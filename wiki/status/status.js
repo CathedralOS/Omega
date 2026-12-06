@@ -4,6 +4,7 @@
     "linux_x86_64",
     "linux_arm64",
     "macos_arm64",
+    "macos_x86_64",
     "windows_x86_64",
     "windows_arm64",
   ];
@@ -166,7 +167,191 @@
     }
     renderFeatures();
 
-    // Section 02: Gates Matrix
+    // Section 02: Orthogonal Spec-Coverage Grids
+    function renderOrthogonal(ortho) {
+      const tabsEl = document.getElementById("orthoTabs");
+      const countsEl = document.getElementById("orthoCounts");
+      const containerEl = document.getElementById("orthoContainer");
+      const subtitleEl = document.getElementById("orthoSubtitle");
+      if (!ortho || !ortho.axes) {
+        containerEl.innerHTML = `<div class="notice-box">Orthogonal grid data (<code>orthogonal.json</code>) is unavailable in this snapshot.</div>`;
+        return;
+      }
+
+      const views = [
+        { id: "rust", label: "Rust 10×10 (source-rust/)" },
+        { id: "omega", label: "Omega 10×10 (source/)" },
+        { id: "ops", label: "Operational Axes (A5 × A7)" },
+        { id: "targets", label: "Target × Realization" },
+        { id: "covering", label: "24-Pair Covering Set" },
+      ];
+      const orthoCls = (st) =>
+        st === "covered" ? "pass" : st === "partial" ? "partial" : st === "missing" ? "open" : "not-run";
+      const orthoLbl = (st) =>
+        st === "covered" ? "Covered" : st === "partial" ? "Partial" : st === "missing" ? "Missing" : "N/A";
+
+      let activeView = "rust";
+      let selectedCell = { rust: "A1:A1", omega: "A1:A1" };
+
+      function draw() {
+        tabsEl.innerHTML = views
+          .map((v) => `<button type="button" role="tab" class="host-tab" data-view="${esc(v.id)}" aria-selected="${v.id === activeView}">${esc(v.label)}</button>`)
+          .join("");
+        tabsEl.querySelectorAll("button").forEach((b) => {
+          b.onclick = () => {
+            activeView = b.dataset.view;
+            draw();
+          };
+        });
+
+        if (activeView === "rust" || activeView === "omega") {
+          const comp = ortho.compilers[activeView];
+          subtitleEl.innerHTML = escCode(comp.summary);
+          const allCells = Object.values(comp.cells);
+          const cCov = allCells.filter((c) => c.status === "covered").length;
+          const cPar = allCells.filter((c) => c.status === "partial").length;
+          const cMis = allCells.filter((c) => c.status === "missing").length;
+          countsEl.textContent = `${cCov} covered · ${cPar} partial · ${cMis} missing (of ${cCov + cPar + cMis} active pairs)`;
+
+          const headerCells = ortho.axes
+            .map((a) => `<th title="${esc(a.id + ": " + a.name)}"><span class="mono">${esc(a.id)}</span><br/><span style="font-weight:400;font-size:0.66rem">${esc(a.short)}</span></th>`)
+            .join("");
+          const bodyRows = ortho.axes
+            .map((rowAxis, rIdx) => {
+              const tds = ortho.axes
+                .map((colAxis, cIdx) => {
+                  if (cIdx < rIdx) return `<td class="ortho-mirror"></td>`;
+                  const key = `${rowAxis.id}:${colAxis.id}`;
+                  const cell = comp.cells[key] || { status: "na", label: "—", summary: "" };
+                  const cls = orthoCls(cell.status);
+                  const sel = selectedCell[activeView] === key;
+                  return `<td>
+                    <button type="button" class="ortho-cell-btn ${cls}" data-key="${esc(key)}" aria-selected="${sel}" title="${esc(rowAxis.id + " × " + colAxis.id + ": " + cell.label)}">
+                      <i class="dot ${cls}"></i>${esc(cell.label)}
+                    </button>
+                  </td>`;
+                })
+                .join("");
+              return `<tr><td title="${esc(rowAxis.variants)}"><span class="ortho-axis-id">${esc(rowAxis.id)}</span>${esc(rowAxis.short)}</td>${tds}</tr>`;
+            })
+            .join("");
+
+          const selKey = selectedCell[activeView] || "A1:A1";
+          const [rId, cId] = selKey.split(":");
+          const rAxis = ortho.axes.find((a) => a.id === rId) || ortho.axes[0];
+          const cAxis = ortho.axes.find((a) => a.id === cId) || ortho.axes[0];
+          const selCell = comp.cells[selKey] || { status: "na", label: "—", summary: "" };
+          const selCls = orthoCls(selCell.status);
+          const links = [];
+          if (selCell.spec) {
+            links.push(`<a href="${REPO_URL}/blob/${esc(data.commit)}/${esc(selCell.spec)}" target="_blank" rel="noopener">Spec ↗</a>`);
+          }
+          if (selCell.sample) {
+            const isSample = selCell.sample.startsWith("samples/");
+            const linkKind = isSample ? "tree" : "blob";
+            links.push(`<a href="${REPO_URL}/${linkKind}/${esc(data.commit)}/${esc(selCell.sample)}" target="_blank" rel="noopener">${isSample ? "Sample" : "Code"} ↗</a>`);
+          }
+
+          containerEl.innerHTML = `
+            <table class="ortho-table">
+              <thead><tr><th>Axis</th>${headerCells}</tr></thead>
+              <tbody>${bodyRows}</tbody>
+            </table>
+            <div class="detail-bar">
+              <div class="detail-meta">
+                <div class="detail-text">
+                  <span class="pill ${selCls}" style="cursor:default;margin-right:0.45rem"><i class="dot ${selCls}"></i>${esc(orthoLbl(selCell.status))}</span>
+                  <strong>${esc(rAxis.id)} ${esc(rAxis.name)}</strong> × <strong>${esc(cAxis.id)} ${esc(cAxis.name)}</strong>:
+                  ${escCode(selCell.summary)}
+                </div>
+                <div class="ref-links">${links.join("")}</div>
+              </div>
+              <div class="subcopy" style="margin-top:0.35rem">${esc(comp.headline)}</div>
+            </div>`;
+
+          containerEl.querySelectorAll("button.ortho-cell-btn").forEach((btn) => {
+            btn.onclick = () => {
+              selectedCell[activeView] = btn.dataset.key;
+              draw();
+            };
+          });
+          return;
+        }
+
+        if (activeView === "ops") {
+          const ops = ortho.operational_axes;
+          subtitleEl.innerHTML = "3-state operational modality lattice (<code>Never</code> / <code>May ?</code> / <code>Must</code>) across all five declaration contexts in the Rust compiler.";
+          countsEl.textContent = `${ops.rows.length} operational axes × ${ops.contexts.length} contexts`;
+          const ths = ops.contexts.map((c) => `<th>${esc(c)}</th>`).join("");
+          const trs = ops.rows
+            .map((row) => {
+              const cells = row.cells
+                .map((c) => {
+                  const cls = orthoCls(c.status);
+                  return `<td><span class="pill ${cls}" style="cursor:default"><i class="dot ${cls}"></i>${esc(c.label)}</span></td>`;
+                })
+                .join("");
+              return `<tr><td><a href="${REPO_URL}/blob/${esc(data.commit)}/${esc(row.spec)}" target="_blank" rel="noopener"><code>${esc(row.axis)}</code></a></td>${cells}</tr>`;
+            })
+            .join("");
+          containerEl.innerHTML = `<table class="matrix-table"><thead><tr><th>Operational axis</th>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
+          return;
+        }
+
+        if (activeView === "targets") {
+          const tr = ortho.target_realization;
+          subtitleEl.innerHTML = "Native realization &amp; emitter status across all six hosted targets plus freestanding <code>uefi_x86_64</code>.";
+          countsEl.textContent = `${tr.targets.length} targets · ${tr.rows.length} capabilities`;
+          const ths = tr.targets.map((t) => `<th class="mono">${esc(t)}</th>`).join("");
+          const trs = tr.rows
+            .map((row) => {
+              const cells = tr.targets
+                .map((t) => {
+                  const c = row.cells[t] || { status: "na", label: "—" };
+                  const cls = orthoCls(c.status);
+                  return `<td><span class="pill ${cls}" style="cursor:default"><i class="dot ${cls}"></i>${esc(c.label)}</span></td>`;
+                })
+                .join("");
+              return `<tr><td><a href="${REPO_URL}/blob/${esc(data.commit)}/${esc(row.spec)}" target="_blank" rel="noopener"><strong>${esc(row.capability)}</strong></a></td>${cells}</tr>`;
+            })
+            .join("");
+          containerEl.innerHTML = `<table class="matrix-table"><thead><tr><th>Capability</th>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
+          return;
+        }
+
+        if (activeView === "covering") {
+          const items = ortho.covering_set || [];
+          const covCount = items.filter((i) => i.status === "covered").length;
+          subtitleEl.innerHTML = "Minimum 24-pair orthogonal covering set audited against <code>mbx xtask sample-gate</code> (native + Psi agreement) and Rust integration suites.";
+          countsEl.textContent = `${covCount} / ${items.length} in samples/spec/ · ${items.length - covCount} in Rust integration tests · 0 compiler gaps`;
+          const trs = items
+            .map((item) => {
+              const cls = orthoCls(item.status);
+              const sampleLink = item.sample
+                ? `<a href="${REPO_URL}/tree/${esc(data.commit)}/${esc(item.sample)}" target="_blank" rel="noopener">Sample ↗</a>`
+                : `<span class="subcopy">Rust tests</span>`;
+              const specLink = `<a href="${REPO_URL}/blob/${esc(data.commit)}/${esc(item.spec)}" target="_blank" rel="noopener">Spec ↗</a>`;
+              return `<tr>
+                <td class="num mono">${item.id}</td>
+                <td><strong><code>${esc(item.name)}</code></strong></td>
+                <td class="subcopy" style="white-space:nowrap">${esc(item.group)}</td>
+                <td style="white-space:nowrap"><span class="pill ${cls}" style="cursor:default"><i class="dot ${cls}"></i>${esc(orthoLbl(item.status))}</span></td>
+                <td class="subcopy" style="color:var(--ink)">${escCode(item.note)}</td>
+                <td><div class="ref-links">${specLink}${sampleLink}</div></td>
+              </tr>`;
+            })
+            .join("");
+          containerEl.innerHTML = `<table class="data-table">
+            <thead><tr><th class="num">#</th><th>Pair</th><th>Group</th><th>Status</th><th>Verification</th><th>Refs</th></tr></thead>
+            <tbody>${trs}</tbody>
+          </table>`;
+        }
+      }
+      draw();
+    }
+    renderOrthogonal(data._orthogonal);
+
+    // Section 03: Gates Matrix
     let selectedGate = { r: 0, c: 0 };
     function renderGates() {
       const tbody = document.getElementById("gatesBody");
@@ -336,12 +521,19 @@
     }, 1400);
   };
 
-  fetch("status.json")
-    .then((r) => {
+  Promise.all([
+    fetch("status.json").then((r) => {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r.json();
+    }),
+    fetch("orthogonal.json")
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+  ])
+    .then(([statusData, orthoData]) => {
+      statusData._orthogonal = orthoData;
+      render(statusData);
     })
-    .then(render)
     .catch((err) => {
       document.getElementById("metaLine").textContent = `Could not load status.json (${err.message})`;
     });

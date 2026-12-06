@@ -577,14 +577,20 @@ impl Program<'_> {
                 if !evidence_arguments.is_empty() {
                     return Err(refuse_at(id, Unserved::Call("static or evidence call")));
                 }
-                // Stage 01 names a successor only by a bare machine name. A
-                // qualified arm call is an ordinary value call and takes the
-                // expression route (`01_tokens-to-syntax-trees`,
-                // `classify_transition_target_handle`).
-                let members = typed.statement_table.name_path_members(path.members).len();
-                if members != 1 || path.receiver_symbol.is_valid() {
-                    return Err(refuse_at(id, Unserved::Call("qualified or receiver call")));
-                }
+                // Stage 01 names a successor only by a bare machine name, and
+                // stage 02 preserves that single-member path without a receiver
+                // (`01_tokens-to-syntax-trees`, `classify_transition_target_handle`).
+                // Qualified and receiver arm calls arrive through
+                // `TransitionTargetNode::Value`.
+                debug_assert_eq!(
+                    typed.statement_table.name_path_members(path.members).len(),
+                    1,
+                    "a named transition target carries a bare machine name"
+                );
+                debug_assert!(
+                    !path.receiver_symbol.is_valid(),
+                    "a named transition target carries no receiver symbol"
+                );
                 let arguments = typed.statement_table.expression_handles(*arguments);
                 let source = self.authored_node(
                     id,
@@ -595,9 +601,6 @@ impl Program<'_> {
                     id,
                     slots,
                     path.symbol,
-                    path.receiver_symbol
-                        .is_valid()
-                        .then_some(path.receiver_symbol),
                     arguments,
                     *authored_call_selection,
                     source,
