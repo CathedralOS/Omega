@@ -32,8 +32,6 @@ pub enum Unserved {
     Transition(&'static str),
     /// Operand or result types that do not agree.
     Typing(&'static str),
-    /// A name or type the typed trees hold only as a spelling.
-    Spelling(&'static str),
     /// A completion or control-flow form the route cannot judge yet.
     Completion(&'static str),
     /// A declaration the check claims and the route does not judge: a
@@ -54,7 +52,6 @@ impl Unserved {
             Self::Call(_) => "call",
             Self::Transition(_) => "transition",
             Self::Typing(_) => "typing",
-            Self::Spelling(_) => "spelling",
             Self::Completion(_) => "completion",
             Self::Declaration(_) => "declaration",
         }
@@ -71,7 +68,6 @@ impl Unserved {
             | Self::Call(name)
             | Self::Transition(name)
             | Self::Typing(name)
-            | Self::Spelling(name)
             | Self::Completion(name)
             | Self::Declaration(name) => name,
         }

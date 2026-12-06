@@ -3729,12 +3729,9 @@ fn a_local_without_an_initializer_logs_the_zero_it_is_established_with() {
     let refusal = crate::lower_bodies(id(1), &nameless, &signatures, &records()).unwrap_err();
     assert_eq!(
         refusal.reason,
-        terminal_check_tables::RefusalReason::Unsupported
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
-    assert_eq!(
-        refusal.detail,
-        "spelling scalar home without a type identity"
-    );
+    assert_eq!(refusal.detail, "scalar home without a type identity");
 }
 
 // Sums by structure. `Shape` is type 2 beside `Point`: `Dot(at: u32)` is case
