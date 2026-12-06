@@ -867,10 +867,10 @@ fn wholly_anonymous_arithmetic_lands_exactly_or_is_refused() {
             super::types::AnonymousLanding::ExplicitAs,
         )
     };
-    assert!(matches!(
+    assert_eq!(
         explicit(cancelled).unwrap().value,
-        IntegerValue::Signed(5)
-    ));
+        bignum::BigInt::from_i64(5)
+    );
     for handle in [half, outside] {
         assert!(matches!(
             explicit(handle),

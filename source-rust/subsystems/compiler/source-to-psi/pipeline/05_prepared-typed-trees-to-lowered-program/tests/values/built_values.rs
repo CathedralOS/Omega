@@ -499,6 +499,8 @@ fn an_integer_literal_lands_in_its_receiving_type_or_reports_the_exact_operand()
         "machine call(x: u8) {} machine pick() { call(255); }",
         "machine bounded(x: u8) requires x <= 255 {}",
         "machine pick() { let n [erased]: u8 = 255; }",
+        "machine wide(x: u257) requires x <= (340282366920938463463374607431768211455 + 1) {}",
+        "machine wide() -> u257 { 340282366920938463463374607431768211455 + 1 }",
     ] {
         Program::of(source).judged(|_| {}).accepted();
     }

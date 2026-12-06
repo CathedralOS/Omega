@@ -1073,10 +1073,8 @@ impl Program<'_> {
                             self.complete_anonymous_operators(id, owner, &evaluated.operators)?;
                         }
                         (
-                            ScalarTerm::Integer {
-                                scalar_type: evaluated.integer,
-                                value: evaluated.value,
-                            },
+                            ScalarTerm::integer_literal(evaluated.integer, evaluated.value)
+                                .map_err(|_| unavailable("invalid landed integer term"))?,
                             ValueType::plain(ScalarType::Integer(evaluated.integer)),
                         )
                     }
@@ -1344,10 +1342,8 @@ impl Program<'_> {
                                     )?;
                                 }
                                 (
-                                    ScalarTerm::Integer {
-                                        scalar_type: evaluated.integer,
-                                        value: evaluated.value,
-                                    },
+                                    ScalarTerm::integer_literal(evaluated.integer, evaluated.value)
+                                        .map_err(|_| unavailable("invalid landed integer term"))?,
                                     ValueType::plain(ScalarType::Integer(evaluated.integer)),
                                 )
                             }

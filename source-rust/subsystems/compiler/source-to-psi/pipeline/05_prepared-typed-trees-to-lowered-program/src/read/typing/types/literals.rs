@@ -12,7 +12,7 @@ use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
 use crate::{SourceOrigin, Unserved};
 
 pub(in crate::read) struct AnonymousValue {
-    pub value: IntegerValue,
+    pub value: bignum::BigInt,
     pub integer: IntegerType,
     pub operators: Vec<ExpressionHandle>,
 }
@@ -194,15 +194,18 @@ impl Program<'_> {
                 ),
             ));
         }
-        if let Some(landed) = integer.compact_literal(&value) {
+        if integer.admits_big(&value) {
             return Ok(AnonymousValue {
-                value: landed,
+                value,
                 integer,
                 operators,
             });
         }
-        if integer.admits_big(&value) {
-            return unserved("anonymous value beyond compact 128-bit integer");
+        if matches!(
+            integer.width(),
+            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+        ) {
+            return unserved("anonymous calculation needs a proved parametric width");
         }
         // "computational integer landing requires an integral result,
         // destination range where bounded".
@@ -228,69 +231,12 @@ impl Program<'_> {
         IntegerType,
         Vec<ExpressionHandle>,
     )> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
-        let typed = self.typed;
-        let (evaluated, operators) = self.anonymous_calculation(id, expression)?;
-        require_numeric_destination(
-            id,
-            expected,
-            SourceOrigin::of(typed.expression_table.source_span(expression)),
-        )?;
-        let Some(ScalarType::Integer(integer)) = expected else {
-            return match evaluated.value.to_integer_exact() {
-                None => unserved("fractional anonymous value"),
-                Some(_) if evaluated.fractional_origin.is_valid() => {
-                    unserved("anonymous value with a fractional intermediate")
-                }
-                Some(_) => unserved("anonymous value without an expected integer type"),
-            };
+        let landed = self.anonymous_value(id, expression, expected, landing)?;
+        let kind = match landed.integer.compact_literal(&landed.value) {
+            Some(value) => crate::body::ExpressionKind::Integer(value),
+            None => crate::body::ExpressionKind::WideInteger(Box::new(landed.value)),
         };
-        let destination = format!(
-            "`{}`",
-            crate::read::rejections::scalar_named(ScalarType::Integer(integer))
-        );
-        let at =
-            |expression| crate::SourceOrigin::of(typed.expression_table.source_span(expression));
-        let Some(value) = evaluated.value.to_integer_exact() else {
-            return Err(crate::reject(
-                id,
-                at(expression),
-                format!(
-                    "this anonymous calculation has the exact value {} and lands in {destination}, which holds only integers; typing a computational integer operand asks for integer quotient, typing only the destination does not",
-                    evaluated.value
-                ),
-            ));
-        };
-        if evaluated.fractional_origin.is_valid() && landing == AnonymousLanding::Implicit {
-            return Err(crate::reject(
-                id,
-                at(evaluated.fractional_origin),
-                format!(
-                    "this part of an anonymous calculation is fractional, and the calculation lands its exact value {value} in {destination} without `as`: write `as` around the whole calculation to land its exact value, or type an operand if integer arithmetic was intended"
-                ),
-            ));
-        }
-        if let Some(landed) = integer.compact_literal(&value) {
-            return Ok((
-                crate::body::ExpressionKind::Integer(landed),
-                integer,
-                operators,
-            ));
-        }
-        if integer.admits_big(&value) {
-            return Ok((
-                crate::body::ExpressionKind::WideInteger(Box::new(value)),
-                integer,
-                operators,
-            ));
-        }
-        Err(crate::reject(
-            id,
-            at(expression),
-            format!(
-                "this anonymous calculation has the exact value {value}, which does not fit in {destination}"
-            ),
-        ))
+        Ok((kind, landed.integer, landed.operators))
     }
 
     /// A wholly anonymous calculation has one exact rational value. Its float
