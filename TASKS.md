@@ -14,6 +14,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Lowering, checker, and data-flow
 
+- **CALL-SHARED-VIEW-LIFETIME-INTERSECTION.** Implement the ratified [call-site shared-view lifetime intersection](wiki/spec/language/lifetimes.md#call-site-shared-view-lifetime-intersection) rule so a call inferring one lifetime binder from independent covariant shared views (across arguments such as [git::dependency](source/library/build/dependencies/providers/git.omg) or nested within one argument as in [sequence_regions.rs](source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/tests/storage/collections/sequence_regions.rs)) chooses their common shorter lifetime while keeping all contributing loans active, rejecting returns under one input's lifetime unless all others outlive it, and preserving exact matching for writable destinations (`@mutable`/`@write`), contravariant callback parameters, and explicit static lifetime arguments.
+
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
 ## Bundled system library
