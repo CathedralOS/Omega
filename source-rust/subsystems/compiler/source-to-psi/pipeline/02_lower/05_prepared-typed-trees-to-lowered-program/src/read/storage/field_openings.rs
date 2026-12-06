@@ -1,11 +1,11 @@
 //! Witnesses carried by a field use in its authored machine. Folding a body
 //! retains that member and expression in SourceOrigin. The lowering that
 //! materializes the operation supplies its actual structural place.
+use crate::SourceOrigin;
 use crate::body::{Regions, ValueType};
 use crate::source_state::SourceNode;
 use crate::source_state::expression::ExpressionHandle;
 use crate::source_state::package_openings::PackageOpeningHandle;
-use crate::{SourceOrigin, Unserved};
 use semantic_vocabulary::{MachineId, StructuralTypeId};
 use std::collections::HashMap;
 use symbols::SymbolHandle;
@@ -59,9 +59,9 @@ impl crate::read::Program<'_> {
         let mut rigid_parameters = Vec::new();
         for (_, witness) in &self.typed.package_opening(projection.opening).witnesses {
             let ValueType::Record(record, ..) = self.value_type(id, *witness)? else {
-                return Err(crate::read::refuse_at(
+                return Err(crate::publication::identity(
                     id,
-                    Unserved::Typing("opened witness without a structural carrier"),
+                    "opened witness lost its structural carrier",
                 ));
             };
             let symbol = self
