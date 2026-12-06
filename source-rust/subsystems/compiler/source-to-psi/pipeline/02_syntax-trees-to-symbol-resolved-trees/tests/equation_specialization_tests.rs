@@ -256,6 +256,31 @@ fn a_distinct_constructor_can_determine_the_admitted_alternative() {
 }
 
 #[test]
+fn deferred_integer_equations_install_the_width_the_call_first_completes() {
+    for argument in ["u<13>", "u<WIDTH>"] {
+        let source = format!(
+            "const WIDTH: u64 = 13u64;
+             machine width<T, const W: u64>() -> u64
+             requires T == u::<W> || T == i::<W>
+             {{ W }}
+             machine check() -> u64 {{ width::<{argument}>() }}"
+        );
+        let frontier = crate::resolver::resolve_deferred(source_request(&source)).unwrap();
+        let selected: Vec<_> = frontier.pending_machines().collect();
+        let frontier = frontier.advance_machine_bodies(&selected).unwrap();
+        let carrier = numerics::integer_carrier::FixedInteger::unsigned(13);
+        assert!(
+            frontier
+                .trees()
+                .symbols
+                .builtin_atom_symbol(symbols::BuiltinTypeAtom::Integer(carrier))
+                .is_some(),
+            "{argument}"
+        );
+    }
+}
+
+#[test]
 fn a_disjoint_integer_branch_still_forms_its_width() {
     let source = "machine width<T, const W: u64>() -> u64
         requires T == u::<W> || T == i::<0>

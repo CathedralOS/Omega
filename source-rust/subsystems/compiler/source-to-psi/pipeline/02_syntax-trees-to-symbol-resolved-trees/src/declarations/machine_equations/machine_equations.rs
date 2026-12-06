@@ -120,12 +120,19 @@ pub(crate) fn resolve_completing_calls(
     seed: impl Fn() -> Result<Lowerer, Vec<Diagnostic>>,
     run: impl Fn(&mut Lowerer, &SyntaxTrees) -> Result<(), Vec<Diagnostic>>,
 ) -> Result<Lowerer, Vec<Diagnostic>> {
-    let ordinary = |syntax: &SyntaxTrees| {
+    let ordinary = |syntax: &SyntaxTrees, carriers: Vec<_>| {
         let mut lowerer = seed()?;
+        if lowerer.seed.is_some() {
+            // A deferred body can gain an integer type without adding any declarations.
+            lowerer
+                .symbol_resolved_trees
+                .symbols
+                .install_integer_types(carriers);
+        }
         run(&mut lowerer, syntax)?;
         Ok::<_, Vec<Diagnostic>>(lowerer)
     };
-    if let Ok(lowerer) = ordinary(syntax)
+    if let Ok(lowerer) = ordinary(syntax, Vec::new())
         && lowerer
             .equation_sources
             .as_ref()
@@ -157,8 +164,11 @@ pub(crate) fn resolve_completing_calls(
     }
     // Completion can close an indexed integer whose original width was a named constant.
     // Ordinary resolution must receive the same canonical carrier as a literal index.
-    super::integer_widths::normalize_from(std::sync::Arc::make_mut(syntax), first_completed_type)?;
-    ordinary(syntax)
+    let carriers = super::integer_widths::normalize_from(
+        std::sync::Arc::make_mut(syntax),
+        first_completed_type,
+    )?;
+    ordinary(syntax, carriers)
 }
 
 /*
