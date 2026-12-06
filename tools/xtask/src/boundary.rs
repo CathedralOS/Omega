@@ -1169,10 +1169,10 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         "source-rust",
         &["publish_package_review_numeric_requirements"],
         &[
-            "source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi/src/provider_supply/package_review.rs",
+            "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/package_review.rs",
         ],
         &[(
-            "source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi/src/source/package_review.rs",
+            "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/package_review.rs",
             "pub(crate) fn publish_package_review_numeric_requirements(",
         )],
         "package numeric review demand can only be issued when publishing the accepted provider request",
@@ -1182,7 +1182,7 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         &["issue_target_provider_demand"],
         &[
             "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers/publication.rs",
-            "source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi/src/provider_supply/demand.rs",
+            "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/demand.rs",
         ],
         &[],
         "only the accepted source judgment can issue target provider demand for its published artifact",
