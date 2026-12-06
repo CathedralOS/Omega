@@ -1459,7 +1459,7 @@ machine forward(a: bool, b: bool) requires through(a, b) {{ demand(a, b); }}"
     ));
     refused_before_checking(
         &format!("{definitions}let wrong(P: |proof|::Type<0>): |proof|::Strict<0> = {arrow};"),
-        "sort",
+        "mathematical expression has sort",
     );
     for body in [
         "|proof|::Identity::<bool>(a, b)",
@@ -1468,7 +1468,7 @@ machine forward(a: bool, b: bool) requires through(a, b) {{ demand(a, b); }}"
     ] {
         refused_before_checking(
             &format!("{definitions}let wrong(a: bool, b: bool): |proof|::Strict<0> = {body};"),
-            "sort",
+            "mathematical expression has sort",
         );
     }
 }
@@ -1493,7 +1493,7 @@ let squashed(a: bool, b: bool): |proof|::Strict<0> = |proof|::Squash::<equal(a, 
     ] {
         refused_before_checking(
             &format!("{definitions}let wrong(a: bool, b: bool): |proof|::{sort}<0> = {body};"),
-            "sort",
+            "mathematical expression has sort",
         );
     }
 }
@@ -1513,10 +1513,11 @@ machine main() {}
         "let wrong<u: |proof|::Level>(P: |proof|::Type<u>): |proof|::Strict<u> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q);",
     ] {
         let main = format!("{preamble}{definition}");
-        let program = Program::of(&[
+        let program = Program::try_of(&[
             ("core/foundation.omg", FOUNDATION),
             ("product/main.omg", &main),
-        ]);
+        ])
+        .expect("the declaration lowers to a kernel judgment");
         let verdicts = program.judged_all_with_policy(Default::default(), |_| {});
         assert!(
             verdicts.iter().any(|verdict| matches!(
