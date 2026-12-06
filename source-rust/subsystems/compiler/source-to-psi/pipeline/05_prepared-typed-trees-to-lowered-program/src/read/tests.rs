@@ -384,12 +384,14 @@ fn a_record_domain_catalog_keeps_the_declared_predicate_and_its_presence() {
         content_projection: None,
         complete_predicate_theory: false,
     });
+    let refusal = unprepared.prepare_domain_predicates(machine()).unwrap_err();
     assert_eq!(
-        unprepared
-            .prepare_domain_predicates(machine())
-            .unwrap_err()
-            .detail,
-        "type domain application without its prepared theory"
+        refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(
+        refusal.detail,
+        "domain application is missing its prepared theory"
     );
 }
 
