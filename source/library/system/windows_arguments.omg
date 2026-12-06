@@ -87,7 +87,7 @@ terminates by remaining {
     transition {
         remaining == 0 && start <= part.end && part.end <= line.length -> encode(@line[start..part.end], index, output, 0, 0, limit),
         remaining > 0 -> {
-            let next: u64 = skip_space(line, part.next, limit);
+            let next: u64 = skip_space(@line[..], part.next, limit);
             transition next < line.length {
                 true -> select_word(line, next, remaining - 1, index, false, output),
                 false -> |arguments|::ArgumentRead::End
