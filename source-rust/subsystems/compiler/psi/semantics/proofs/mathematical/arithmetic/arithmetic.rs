@@ -19,12 +19,19 @@ use crate::signature::Declaration;
 use crate::substitution::shift;
 use crate::term::{Level, Sort, Term, TermArena, TermHandle};
 
+mod binary;
 mod bitwise;
+pub use binary::{
+    BinaryArithOps, BinaryDivSqrtOps, BinaryIntBridge, BinaryOps, BinaryOrderLaws, bin_int_literal,
+    bin_pos_literal,
+};
 mod clamp;
 mod compare;
 mod core;
 mod div;
 mod ieee;
+mod ieee_arith;
+pub use ieee_arith::{IeeeArithOps, IeeeBasicOps, IeeeDivSqrtOps, IeeeNarrowWidenLaw};
 mod mul;
 mod order;
 mod pow2;
@@ -422,7 +429,16 @@ pub struct IntegerTheory {
     compare_ops: Option<IntegerCompareOps>,
     div_ops: Option<IntegerDivOps>,
     bitwise_ops: Option<IntegerBitwiseOps>,
+    binary_ops: Option<BinaryOps>,
+    binary_order: Option<BinaryOrderLaws>,
+    binary_arith: Option<BinaryArithOps>,
+    binary_bridge: Option<BinaryIntBridge>,
+    binary_div_sqrt: Option<BinaryDivSqrtOps>,
     ieee_ops: Option<IeeeOps>,
+    ieee_basic: Option<IeeeBasicOps>,
+    ieee_narrow_widen: Option<IeeeNarrowWidenLaw>,
+    ieee_arith: Option<IeeeArithOps>,
+    ieee_div_sqrt: Option<IeeeDivSqrtOps>,
     order: Option<IntegerOrderLaws>,
     binary_add: Option<IntegerBinaryAddLaws>,
     clamp: Option<IntegerClampLaws>,
@@ -702,6 +718,94 @@ impl IntegerTheory {
         Some((c, o, m, p, ops, laws))
     }
 
+    pub fn binary_ops(&self) -> Option<BinaryOps> {
+        self.binary_ops
+    }
+
+    pub fn ensure_binary_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<BinaryOps> {
+        if let Some(ops) = self.binary_ops {
+            return Some(ops);
+        }
+        let ops = binary::emit_binary_ops(arena, declarations)?;
+        self.binary_ops = Some(ops);
+        Some(ops)
+    }
+
+    pub fn ensure_binary_order_laws(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(BinaryOps, BinaryOrderLaws)> {
+        let ops = self.ensure_binary_ops(arena, declarations)?;
+        if let Some(laws) = self.binary_order {
+            return Some((ops, laws));
+        }
+        let laws = binary::emit_binary_order_laws(arena, declarations, ops)?;
+        self.binary_order = Some(laws);
+        Some((ops, laws))
+    }
+
+    pub fn ensure_binary_arith_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(BinaryOps, BinaryArithOps)> {
+        let ops = self.ensure_binary_ops(arena, declarations)?;
+        if let Some(arith) = self.binary_arith {
+            return Some((ops, arith));
+        }
+        let arith = binary::emit_binary_arith_ops(arena, declarations, ops)?;
+        self.binary_arith = Some(arith);
+        Some((ops, arith))
+    }
+
+    pub fn ensure_binary_int_bridge(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(IntegerCore, BinaryOps, BinaryArithOps, BinaryIntBridge)> {
+        let c = self.ensure_core(arena, declarations)?;
+        let (ops, arith) = self.ensure_binary_arith_ops(arena, declarations)?;
+        if let Some(bridge) = self.binary_bridge {
+            return Some((c, ops, arith, bridge));
+        }
+        let bridge = binary::emit_binary_int_bridge(arena, declarations, c, ops, arith)?;
+        self.binary_bridge = Some(bridge);
+        Some((c, ops, arith, bridge))
+    }
+
+    pub fn ensure_binary_div_sqrt_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(BinaryOps, BinaryArithOps, BinaryIntBridge, BinaryDivSqrtOps)> {
+        let (c, o, m) = self.ensure_mul_laws(arena, declarations)?;
+        let (_, cmp) = self.ensure_compare_ops(arena, declarations)?;
+        let (_, _, ba) = self.ensure_binary_add_laws(arena, declarations)?;
+        let (_, ops, arith, bridge) = self.ensure_binary_int_bridge(arena, declarations)?;
+        if let Some(bds) = self.binary_div_sqrt {
+            return Some((ops, arith, bridge, bds));
+        }
+        let bds = binary::emit_binary_div_sqrt_ops(
+            arena,
+            declarations,
+            c,
+            o,
+            m,
+            cmp,
+            ba,
+            ops,
+            arith,
+            bridge,
+        )?;
+        self.binary_div_sqrt = Some(bds);
+        Some((ops, arith, bridge, bds))
+    }
+
     pub fn ieee_ops(&self) -> Option<IeeeOps> {
         self.ieee_ops
     }
@@ -710,14 +814,14 @@ impl IntegerTheory {
         &mut self,
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
-    ) -> Option<(IntegerCore, IeeeOps)> {
-        let (c, co) = self.ensure_compare_ops(arena, declarations)?;
+    ) -> Option<(BinaryOps, IeeeOps)> {
+        let bin = self.ensure_binary_ops(arena, declarations)?;
         if let Some(ops) = self.ieee_ops {
-            return Some((c, ops));
+            return Some((bin, ops));
         }
-        let ops = ieee::emit_ieee_ops(arena, declarations, c, co)?;
+        let ops = ieee::emit_ieee_ops(arena, declarations, bin)?;
         self.ieee_ops = Some(ops);
-        Some((c, ops))
+        Some((bin, ops))
     }
 
     pub fn ieee_order_laws(&self) -> Option<IeeeOrderLaws> {
@@ -728,15 +832,107 @@ impl IntegerTheory {
         &mut self,
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
-    ) -> Option<(IntegerCore, IeeeOrderLaws)> {
-        let (_, ops) = self.ensure_ieee_ops(arena, declarations)?;
-        let (c, o, co, cl) = self.ensure_compare_laws(arena, declarations)?;
+    ) -> Option<(BinaryOps, BinaryOrderLaws, IeeeOrderLaws)> {
+        let (bin, ops) = self.ensure_ieee_ops(arena, declarations)?;
+        let (_, bl) = self.ensure_binary_order_laws(arena, declarations)?;
         if let Some(laws) = self.ieee_order {
-            return Some((c, laws));
+            return Some((bin, bl, laws));
         }
-        let laws = ieee::emit_ieee_order_laws(arena, declarations, c, o, co, cl, ops)?;
+        let laws = ieee::emit_ieee_order_laws(arena, declarations, bin, bl, ops)?;
         self.ieee_order = Some(laws);
-        Some((c, laws))
+        Some((bin, bl, laws))
+    }
+
+    pub fn ieee_basic_ops(&self) -> Option<IeeeBasicOps> {
+        self.ieee_basic
+    }
+
+    pub fn ensure_ieee_basic_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(BinaryOps, BinaryArithOps, IeeeOps, IeeeBasicOps)> {
+        let (bin, ops) = self.ensure_ieee_ops(arena, declarations)?;
+        let (_, arith) = self.ensure_binary_arith_ops(arena, declarations)?;
+        if let Some(basic) = self.ieee_basic {
+            return Some((bin, arith, ops, basic));
+        }
+        let basic = ieee_arith::emit_ieee_basic_ops(arena, declarations, bin, arith, ops)?;
+        self.ieee_basic = Some(basic);
+        Some((bin, arith, ops, basic))
+    }
+
+    pub fn ensure_ieee_narrow_widen_law(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(
+        BinaryOps,
+        BinaryArithOps,
+        IeeeOps,
+        IeeeBasicOps,
+        IeeeNarrowWidenLaw,
+    )> {
+        let (bin, arith, ops, basic) = self.ensure_ieee_basic_ops(arena, declarations)?;
+        if let Some(law) = self.ieee_narrow_widen {
+            return Some((bin, arith, ops, basic, law));
+        }
+        let law =
+            ieee_arith::emit_ieee_narrow_widen_law(arena, declarations, bin, arith, ops, basic)?;
+        self.ieee_narrow_widen = Some(law);
+        Some((bin, arith, ops, basic, law))
+    }
+
+    pub fn ensure_ieee_arith_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(
+        BinaryOps,
+        BinaryArithOps,
+        IeeeOps,
+        IeeeBasicOps,
+        IeeeArithOps,
+    )> {
+        let (bin, arith, ops, basic) = self.ensure_ieee_basic_ops(arena, declarations)?;
+        if let Some(ia) = self.ieee_arith {
+            return Some((bin, arith, ops, basic, ia));
+        }
+        let ia = ieee_arith::emit_ieee_arith_ops(arena, declarations, bin, arith, ops, basic)?;
+        self.ieee_arith = Some(ia);
+        Some((bin, arith, ops, basic, ia))
+    }
+
+    pub fn ensure_ieee_div_sqrt_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(
+        BinaryOps,
+        BinaryArithOps,
+        BinaryDivSqrtOps,
+        IeeeOps,
+        IeeeBasicOps,
+        IeeeArithOps,
+        IeeeDivSqrtOps,
+    )> {
+        let (bin, arith, _, bds) = self.ensure_binary_div_sqrt_ops(arena, declarations)?;
+        let (_, _, ops, basic, ia) = self.ensure_ieee_arith_ops(arena, declarations)?;
+        if let Some(ids) = self.ieee_div_sqrt {
+            return Some((bin, arith, bds, ops, basic, ia, ids));
+        }
+        let ids = ieee_arith::emit_ieee_div_sqrt_ops(
+            arena,
+            declarations,
+            bin,
+            arith,
+            bds,
+            ops,
+            basic,
+            ia,
+        )?;
+        self.ieee_div_sqrt = Some(ids);
+        Some((bin, arith, bds, ops, basic, ia, ids))
     }
 }
 

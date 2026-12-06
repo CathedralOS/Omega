@@ -108,25 +108,24 @@ impl Rel {
 }
 
 /// Emit checked IEEE-754 meaning carrier, order-key projection, and
-/// `Two`-valued comparison operators over [`IntegerCompareOps`] alone.
+/// `Two`-valued comparison operators over [`BinaryOps`] alone.
 pub(super) fn emit_ieee_ops(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
-    c: IntegerCore,
-    co: IntegerCompareOps,
+    bin: BinaryOps,
 ) -> Option<IeeeOps> {
-    let int_term = arena.insert(Term::Constant {
-        declaration: c.int,
+    let bin_int_term = arena.insert(Term::Constant {
+        declaration: bin.bin_int,
         levels: Vec::new(),
     });
 
-    // 1. Inductive IeeeMeaning := NaN | NegInf | PosInf | NegZero | Finite Int
+    // 1. Inductive IeeeMeaning := NaN | NegInf | PosInf | NegZero | Finite BinInt
     let meaning_shape = PlainData::new(vec![
         vec![],
         vec![],
         vec![],
         vec![],
-        vec![PlainField::Payload(int_term)],
+        vec![PlainField::Payload(bin_int_term)],
     ])?;
     let ieee_meaning = push_inductive(arena, declarations, meaning_shape)?;
     let (ieee_nan, ieee_neg_inf, ieee_pos_inf, ieee_neg_zero, ieee_finite, ieee_meaning_rec) = (
@@ -138,12 +137,12 @@ pub(super) fn emit_ieee_ops(
         ieee_meaning + 6,
     );
 
-    // 2. Inductive IeeeOrderVal := ONaN | ONegInf | OPosInf | OFinite Int
+    // 2. Inductive IeeeOrderVal := ONaN | ONegInf | OPosInf | OFinite BinInt
     let ord_shape = PlainData::new(vec![
         vec![],
         vec![],
         vec![],
-        vec![PlainField::Payload(int_term)],
+        vec![PlainField::Payload(bin_int_term)],
     ])?;
     let ord_val = push_inductive(arena, declarations, ord_shape)?;
     let ind = OrdInd {
@@ -163,14 +162,14 @@ pub(super) fn emit_ieee_ops(
         |b| {
             let m = b.c0(ieee_meaning);
             let ov = b.c0(ind.ty);
-            let i = b.c0(c.int);
+            let bi = b.c0(bin.bin_int);
             let rec = b.c_level(ieee_meaning_rec, 0);
             let motive = b.lam("_", m, |_| ov);
             let c_nan = b.c0(ind.nan);
             let c_ninf = b.c0(ind.neg_inf);
             let c_pinf = b.c0(ind.pos_inf);
-            let c_nzero = b.app1(ind.finite, b.c0(c.int_zero));
-            let c_fin = b.lam("q", i, |b| b.app1(ind.finite, b.var("q")));
+            let c_nzero = b.app1(ind.finite, b.c0(bin.bin_zero));
+            let c_fin = b.lam("q", bi, |b| b.app1(ind.finite, b.var("q")));
             b.lam("x", m, |b| {
                 b.apps(
                     rec,
@@ -182,7 +181,7 @@ pub(super) fn emit_ieee_ops(
 
     // 4. ord_eq, ord_lt, ord_le : IeeeOrderVal -> IeeeOrderVal -> Two
     let emit_ord_rel =
-        |arena: &mut TermArena, declarations: &mut Vec<Declaration>, rel: Rel, int_rel: u32| {
+        |arena: &mut TermArena, declarations: &mut Vec<Declaration>, rel: Rel, bin_rel: u32| {
             push_def(
                 arena,
                 declarations,
@@ -197,18 +196,18 @@ pub(super) fn emit_ieee_ops(
                     b.lam("x", ov, |b| {
                         let x = b.var("x");
                         let mx = b.lam("_", ov, |_| b.arrow(ov, two));
-                        ord_case(b, ind, c.int, "a", mx, x, |b, bx| {
+                        ord_case(b, ind, bin.bin_int, "a", mx, x, |b, bx| {
                             if bx == OrdBranch::NaN {
                                 return b.lam("_y", ov, |b| b.two_zero());
                             }
                             b.lam("y", ov, |b| {
                                 let y = b.var("y");
                                 let my = b.lam("_", ov, |_| two);
-                                ord_case(b, ind, c.int, "b", my, y, |b, by| {
+                                ord_case(b, ind, bin.bin_int, "b", my, y, |b, by| {
                                     match rel.eval_tag(bx, by) {
                                         Some(true) => b.two_one(),
                                         Some(false) => b.two_zero(),
-                                        None => b.app2(int_rel, b.var("a"), b.var("b")),
+                                        None => b.app2(bin_rel, b.var("a"), b.var("b")),
                                     }
                                 })
                             })
@@ -217,9 +216,9 @@ pub(super) fn emit_ieee_ops(
                 },
             )
         };
-    let ord_eq = emit_ord_rel(arena, declarations, Rel::Eq, co.int_eq_bool)?;
-    let ord_lt = emit_ord_rel(arena, declarations, Rel::Lt, co.int_lt_bool)?;
-    let ord_le = emit_ord_rel(arena, declarations, Rel::Le, co.int_le_bool)?;
+    let ord_eq = emit_ord_rel(arena, declarations, Rel::Eq, bin.bin_eq)?;
+    let ord_lt = emit_ord_rel(arena, declarations, Rel::Lt, bin.bin_lt)?;
+    let ord_le = emit_ord_rel(arena, declarations, Rel::Le, bin.bin_le)?;
 
     // 5. ieee_eq, ieee_lt, ieee_le : IeeeMeaning -> IeeeMeaning -> Two
     let emit_ieee_rel =
@@ -268,14 +267,12 @@ pub(super) fn emit_ieee_ops(
 }
 
 /// Emit checked IEEE-754 symmetry, transitivity, weakening, and finite-nonzero
-/// identity theorems over [`IeeeOps`] and [`IntegerCompareLaws`].
+/// identity theorems over [`IeeeOps`] and [`BinaryOrderLaws`].
 pub(super) fn emit_ieee_order_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
-    c: IntegerCore,
-    o: IntegerOrderLaws,
-    co: IntegerCompareOps,
-    cl: IntegerCompareLaws,
+    bin: BinaryOps,
+    bl: BinaryOrderLaws,
     ops: IeeeOps,
 ) -> Option<IeeeOrderLaws> {
     let IeeeOps {
@@ -325,101 +322,6 @@ pub(super) fn emit_ieee_order_laws(
             })
         },
     )?;
-
-    // 6. int_eq_bool_sym : Π(a y : Int). Id Two (int_eq_bool a y) (int_eq_bool y a)
-    let int_eq_bool_sym = push_def(
-        arena,
-        declarations,
-        |b| {
-            let i = b.c0(c.int);
-            let two = b.two();
-            b.pi("a", i, |b| {
-                b.pi("y", i, |b| {
-                    let a = b.var("a");
-                    let y = b.var("y");
-                    b.id(
-                        two,
-                        b.app2(co.int_eq_bool, a, y),
-                        b.app2(co.int_eq_bool, y, a),
-                    )
-                })
-            })
-        },
-        |b| {
-            let i = b.c0(c.int);
-            let two = b.two();
-            b.lam("a", i, |b| {
-                b.lam("y", i, |b| {
-                    let a = b.var("a");
-                    let y = b.var("y");
-                    let ab = b.app2(co.int_eq_bool, a, y);
-                    let cm = b.lam("w", two, |b| {
-                        let w = b.var("w");
-                        let a = b.var("a");
-                        let y = b.var("y");
-                        let ab = b.app2(co.int_eq_bool, a, y);
-                        let ba = b.app2(co.int_eq_bool, y, a);
-                        b.arrow(b.id(two, ab, w), b.id(two, w, ba))
-                    });
-                    let z_branch = b.lam("hz", b.id(two, ab, b.two_zero()), |b| {
-                        let a = b.var("a");
-                        let y = b.var("y");
-                        let hz = b.var("hz");
-                        let ne_ab = b.apps(b.c0(cl.int_eq_bool_false_to_ne), &[a, y, hz]);
-                        let ne_ba_ty = b.sigma("t", two, |b| {
-                            let tag = b.var("t");
-                            let a1 = b.var("a");
-                            let y1 = b.var("y");
-                            let dm = b.lam("_", two, |b| b.type_n(0));
-                            b.case_two(dm, b.app2(c.int_lt, y1, a1), b.app2(c.int_lt, a1, y1), tag)
-                        });
-                        let ne_ba = {
-                            let tag = b.fst(ne_ab);
-                            let pay = b.snd(ne_ab);
-                            let fm = b.lam("t", two, |b| {
-                                let t = b.var("t");
-                                let a = b.var("a");
-                                let y = b.var("y");
-                                let dm = b.lam("_", two, |b| b.type_n(0));
-                                let p = b.case_two(
-                                    dm,
-                                    b.app2(c.int_lt, a, y),
-                                    b.app2(c.int_lt, y, a),
-                                    t,
-                                );
-                                b.arrow(p, b.shift(ne_ba_ty, 0, 1))
-                            });
-                            let b0 = b.lam("lt", b.app2(c.int_lt, a, y), |b| {
-                                b.ascribe(b.shift(ne_ba_ty, 0, 1), b.pair(b.two_one(), b.var("lt")))
-                            });
-                            let b1 = b.lam("lt", b.app2(c.int_lt, y, a), |b| {
-                                b.ascribe(
-                                    b.shift(ne_ba_ty, 0, 1),
-                                    b.pair(b.two_zero(), b.var("lt")),
-                                )
-                            });
-                            let f = b.case_two(fm, b0, b1, tag);
-                            b.apps(f, &[pay])
-                        };
-                        let ba_zero = b.apps(b.c0(cl.int_ne_to_eq_bool_false), &[y, a, ne_ba]);
-                        b.sym(two, b.app2(co.int_eq_bool, y, a), b.two_zero(), ba_zero)
-                    });
-                    let o_branch = b.lam("ho", b.id(two, ab, b.two_one()), |b| {
-                        let a = b.var("a");
-                        let y = b.var("y");
-                        let ho = b.var("ho");
-                        let eq_ay = b.apps(b.c0(co.int_eq_bool_true_to_eq), &[a, y, ho]);
-                        let eq_ya = b.sym(i, a, y, eq_ay);
-                        let ba_one = b.apps(b.c0(co.int_eq_to_eq_bool_true), &[y, a, eq_ya]);
-                        b.sym(two, b.app2(co.int_eq_bool, y, a), b.two_one(), ba_one)
-                    });
-                    let step = b.case_two(cm, z_branch, o_branch, ab);
-                    b.apps(step, &[b.refl(two, ab)])
-                })
-            })
-        },
-    )?;
-
     // 7. ord_eq_sym_eq : Π(x y : IeeeOrderVal). Id Two (ord_eq x y) (ord_eq y x)
     let ord_eq_sym_eq = push_def(
         arena,
@@ -447,7 +349,7 @@ pub(super) fn emit_ieee_order_laws(
                         b.id(two, b.app2(ord_eq, x_, y), b.app2(ord_eq, y, x_))
                     })
                 });
-                ord_case(b, ind, c.int, "a", mx, x, |b, bx| {
+                ord_case(b, ind, bin.bin_int, "a", mx, x, |b, bx| {
                     b.lam("y", ov, |b| {
                         let y = b.var("y");
                         let my = b.lam("y_", ov, |b| {
@@ -455,11 +357,11 @@ pub(super) fn emit_ieee_order_laws(
                             let x_val = bx.term(b, ind, "a");
                             b.id(two, b.app2(ord_eq, x_val, y_), b.app2(ord_eq, y_, x_val))
                         });
-                        ord_case(b, ind, c.int, "b", my, y, |b, by| {
+                        ord_case(b, ind, bin.bin_int, "b", my, y, |b, by| {
                             match Rel::Eq.eval_tag(bx, by) {
                                 Some(true) => b.refl(two, b.two_one()),
                                 Some(false) => b.refl(two, b.two_zero()),
-                                None => b.apps(b.c0(int_eq_bool_sym), &[b.var("a"), b.var("b")]),
+                                None => b.apps(b.c0(bl.bin_eq_sym), &[b.var("a"), b.var("b")]),
                             }
                         })
                     })
@@ -578,7 +480,7 @@ pub(super) fn emit_ieee_order_laws(
                             )
                         })
                     });
-                    ord_case(b, ind, c.int, "a", mx, x, |b, bx| {
+                    ord_case(b, ind, bin.bin_int, "a", mx, x, |b, bx| {
                         if bx == OrdBranch::NaN {
                             return b.lam("_y", ov, |b| {
                                 b.lam("h", b.id(two, b.two_zero(), b.two_one()), |b| {
@@ -597,7 +499,7 @@ pub(super) fn emit_ieee_order_laws(
                                     b.id(two, b.app2(to_d, x_val, y_), b.two_one()),
                                 )
                             });
-                            ord_case(b, ind, c.int, "b", my, y, |b, by| {
+                            ord_case(b, ind, bin.bin_int, "b", my, y, |b, by| {
                                 match from_rel.eval_tag(bx, by) {
                                     Some(false) => {
                                         let goal = match to_rel.eval_tag(bx, by) {
@@ -618,14 +520,14 @@ pub(super) fn emit_ieee_order_laws(
                                         })
                                     }
                                     None => {
-                                        let from_int = match from_rel {
-                                            Rel::Eq => co.int_eq_bool,
-                                            Rel::Lt => co.int_lt_bool,
-                                            Rel::Le => co.int_le_bool,
+                                        let from_bin = match from_rel {
+                                            Rel::Eq => bin.bin_eq,
+                                            Rel::Lt => bin.bin_lt,
+                                            Rel::Le => bin.bin_le,
                                         };
                                         let p_ty = b.id(
                                             two,
-                                            b.app2(from_int, b.var("a"), b.var("b")),
+                                            b.app2(from_bin, b.var("a"), b.var("b")),
                                             b.two_one(),
                                         );
                                         b.lam("h", p_ty, |b| {
@@ -674,17 +576,13 @@ pub(super) fn emit_ieee_order_laws(
     // 10. ieee_eq_to_le
     let ieee_eq_to_le =
         emit_unary_weakening(arena, declarations, Rel::Eq, Rel::Le, &|b, a, q, h| {
-            let eq = b.apps(b.c0(co.int_eq_bool_true_to_eq), &[a, q, h]);
-            let le = b.apps(b.c0(o.int_eq_to_le), &[a, q, eq]);
-            b.apps(b.c0(cl.int_le_to_le_bool_true), &[a, q, le])
+            b.apps(b.c0(bl.bin_eq_to_le), &[a, q, h])
         })?;
 
     // 11. ieee_lt_to_le
     let ieee_lt_to_le =
         emit_unary_weakening(arena, declarations, Rel::Lt, Rel::Le, &|b, a, q, h| {
-            let lt = b.apps(b.c0(cl.int_lt_bool_true_to_lt), &[a, q, h]);
-            let le = b.apps(b.c0(o.int_lt_to_le), &[a, q, lt]);
-            b.apps(b.c0(cl.int_le_to_le_bool_true), &[a, q, le])
+            b.apps(b.c0(bl.bin_lt_to_le), &[a, q, h])
         })?;
 
     // Helper for binary transitivity:
@@ -694,21 +592,14 @@ pub(super) fn emit_ieee_order_laws(
                       r1: Rel,
                       r2: Rel,
                       r3: Rel,
-                      int_trans: &dyn Fn(
-        &Builder<'_>,
-        TermHandle,
-        TermHandle,
-        TermHandle,
-        TermHandle,
-        TermHandle,
-    ) -> TermHandle| {
+                      bin_trans: u32| {
         let d1 = r1.decl(ord_eq, ord_lt, ord_le);
         let d2 = r2.decl(ord_eq, ord_lt, ord_le);
         let d3 = r3.decl(ord_eq, ord_lt, ord_le);
-        let int_d = |r: Rel| match r {
-            Rel::Eq => co.int_eq_bool,
-            Rel::Lt => co.int_lt_bool,
-            Rel::Le => co.int_le_bool,
+        let bin_d = |r: Rel| match r {
+            Rel::Eq => bin.bin_eq,
+            Rel::Lt => bin.bin_lt,
+            Rel::Le => bin.bin_le,
         };
         let ord_thm = push_def(
             arena,
@@ -748,7 +639,7 @@ pub(super) fn emit_ieee_order_laws(
                             })
                         })
                     });
-                    ord_case(b, ind, c.int, "a", mx, x, |b, bx| {
+                    ord_case(b, ind, bin.bin_int, "a", mx, x, |b, bx| {
                         if bx == OrdBranch::NaN {
                             return b.lam("y", ov, |b| {
                                 b.lam("z", ov, |b| {
@@ -779,7 +670,7 @@ pub(super) fn emit_ieee_order_laws(
                                     b.arrow(p1, b.arrow(p2, p3))
                                 })
                             });
-                            ord_case(b, ind, c.int, "b", my, y, |b, by| {
+                            ord_case(b, ind, bin.bin_int, "b", my, y, |b, by| {
                                 if r1.eval_tag(bx, by) == Some(false) {
                                     return b.lam("z", ov, |b| {
                                         b.lam("h1", b.id(two, b.two_zero(), b.two_one()), |b| {
@@ -809,7 +700,7 @@ pub(super) fn emit_ieee_order_laws(
                                         let p3 = b.id(two, b.app2(d3, x_v, z_), b.two_one());
                                         b.arrow(p1, b.arrow(p2, p3))
                                     });
-                                    ord_case(b, ind, c.int, "c", mz, z, |b, bz| {
+                                    ord_case(b, ind, bin.bin_int, "c", mz, z, |b, bz| {
                                         let rel_ty = |b: &Builder<'_>,
                                                       r: Rel,
                                                       b_l: OrdBranch,
@@ -820,7 +711,7 @@ pub(super) fn emit_ieee_order_laws(
                                                 Some(true) => b.two_one(),
                                                 Some(false) => b.two_zero(),
                                                 None => {
-                                                    b.app2(int_d(r), b.var(v_l), b.var(v_r))
+                                                    b.app2(bin_d(r), b.var(v_l), b.var(v_r))
                                                 }
                                             };
                                             b.id(two, lhs, b.two_one())
@@ -837,13 +728,15 @@ pub(super) fn emit_ieee_order_laws(
                                                 } else if r3.eval_tag(bx, bz) == Some(true) {
                                                     b.refl(two, b.two_one())
                                                 } else {
-                                                    int_trans(
-                                                        b,
-                                                        b.var("a"),
-                                                        b.var("b"),
-                                                        b.var("c"),
-                                                        h1,
-                                                        h2,
+                                                    b.apps(
+                                                        b.c0(bin_trans),
+                                                        &[
+                                                            b.var("a"),
+                                                            b.var("b"),
+                                                            b.var("c"),
+                                                            h1,
+                                                            h2,
+                                                        ],
                                                     )
                                                 }
                                             })
@@ -895,98 +788,64 @@ pub(super) fn emit_ieee_order_laws(
         )
     };
 
-    // 12. ieee_eq_trans
+    // 12..16. ieee_*_trans
     let ieee_eq_trans = emit_trans(
         arena,
         declarations,
         Rel::Eq,
         Rel::Eq,
         Rel::Eq,
-        &|b, av, bv, cv, h1, h2| {
-            let i = b.c0(c.int);
-            let e1 = b.apps(b.c0(co.int_eq_bool_true_to_eq), &[av, bv, h1]);
-            let e2 = b.apps(b.c0(co.int_eq_bool_true_to_eq), &[bv, cv, h2]);
-            let e3 = b.trans(i, av, bv, cv, e1, e2);
-            b.apps(b.c0(co.int_eq_to_eq_bool_true), &[av, cv, e3])
-        },
+        bl.bin_eq_trans,
     )?;
-
-    // 13. ieee_le_trans
     let ieee_le_trans = emit_trans(
         arena,
         declarations,
         Rel::Le,
         Rel::Le,
         Rel::Le,
-        &|b, av, bv, cv, h1, h2| {
-            let e1 = b.apps(b.c0(cl.int_le_bool_true_to_le), &[av, bv, h1]);
-            let e2 = b.apps(b.c0(cl.int_le_bool_true_to_le), &[bv, cv, h2]);
-            let e3 = b.apps(b.c0(o.int_le_trans), &[av, bv, cv, e1, e2]);
-            b.apps(b.c0(cl.int_le_to_le_bool_true), &[av, cv, e3])
-        },
+        bl.bin_le_trans,
     )?;
-
-    // 14. ieee_lt_trans
     let ieee_lt_trans = emit_trans(
         arena,
         declarations,
         Rel::Lt,
         Rel::Lt,
         Rel::Lt,
-        &|b, av, bv, cv, h1, h2| {
-            let e1 = b.apps(b.c0(cl.int_lt_bool_true_to_lt), &[av, bv, h1]);
-            let e2 = b.apps(b.c0(cl.int_lt_bool_true_to_lt), &[bv, cv, h2]);
-            let e3 = b.apps(b.c0(o.int_lt_trans), &[av, bv, cv, e1, e2]);
-            b.apps(b.c0(cl.int_lt_to_lt_bool_true), &[av, cv, e3])
-        },
+        bl.bin_lt_trans,
     )?;
-
-    // 15. ieee_lt_le_trans
     let ieee_lt_le_trans = emit_trans(
         arena,
         declarations,
         Rel::Lt,
         Rel::Le,
         Rel::Lt,
-        &|b, av, bv, cv, h1, h2| {
-            let e1 = b.apps(b.c0(cl.int_lt_bool_true_to_lt), &[av, bv, h1]);
-            let e2 = b.apps(b.c0(cl.int_le_bool_true_to_le), &[bv, cv, h2]);
-            let e3 = b.apps(b.c0(o.int_lt_le_trans), &[av, bv, cv, e1, e2]);
-            b.apps(b.c0(cl.int_lt_to_lt_bool_true), &[av, cv, e3])
-        },
+        bl.bin_lt_le_trans,
     )?;
-
-    // 16. ieee_le_lt_trans
     let ieee_le_lt_trans = emit_trans(
         arena,
         declarations,
         Rel::Le,
         Rel::Lt,
         Rel::Lt,
-        &|b, av, bv, cv, h1, h2| {
-            let e1 = b.apps(b.c0(cl.int_le_bool_true_to_le), &[av, bv, h1]);
-            let e2 = b.apps(b.c0(cl.int_lt_bool_true_to_lt), &[bv, cv, h2]);
-            let e3 = b.apps(b.c0(o.int_le_lt_trans), &[av, bv, cv, e1, e2]);
-            b.apps(b.c0(cl.int_lt_to_lt_bool_true), &[av, cv, e3])
-        },
+        bl.bin_le_lt_trans,
     )?;
 
     // 17. ieee_eq_nonzero_finite_to_id :
-    //     Π(x : IeeeMeaning) (q : Int). (Id Int q int_zero -> Empty) ->
+    //     Π(x : IeeeMeaning) (q : BinInt). (Id BinInt q BZero -> Empty) ->
     //       Id Two (ieee_eq x (IeeeFinite q)) One -> Id IeeeMeaning x (IeeeFinite q)
     let ieee_eq_nonzero_finite_to_id = push_def(
         arena,
         declarations,
         |b| {
             let m = b.c0(ieee_meaning);
-            let i = b.c0(c.int);
+            let bi = b.c0(bin.bin_int);
             let two = b.two();
             b.pi("x", m, |b| {
-                b.pi("q", i, |b| {
+                b.pi("q", bi, |b| {
                     let x = b.var("x");
                     let q = b.var("q");
                     let fq = b.app1(ieee_finite, q);
-                    let nz = b.arrow(b.id(i, q, b.c0(c.int_zero)), b.empty());
+                    let nz = b.arrow(b.id(bi, q, b.c0(bin.bin_zero)), b.empty());
                     let eq = b.id(two, b.app2(ieee_eq, x, fq), b.two_one());
                     b.arrow(nz, b.arrow(eq, b.id(m, x, fq)))
                 })
@@ -994,25 +853,25 @@ pub(super) fn emit_ieee_order_laws(
         },
         |b| {
             let m = b.c0(ieee_meaning);
-            let i = b.c0(c.int);
+            let bi = b.c0(bin.bin_int);
             let two = b.two();
             let rec = b.c_level(ieee_meaning_rec, 0);
             b.lam("x", m, |b| {
                 let x = b.var("x");
                 let motive = b.lam("x_", m, |b| {
-                    b.pi("q", i, |b| {
+                    b.pi("q", bi, |b| {
                         let x_ = b.var("x_");
                         let q = b.var("q");
                         let fq = b.app1(ieee_finite, q);
-                        let nz = b.arrow(b.id(i, q, b.c0(c.int_zero)), b.empty());
+                        let nz = b.arrow(b.id(bi, q, b.c0(bin.bin_zero)), b.empty());
                         let eq = b.id(two, b.app2(ieee_eq, x_, fq), b.two_one());
                         b.arrow(nz, b.arrow(eq, b.id(m, x_, fq)))
                     })
                 });
                 let absurd_branch = |b: &Builder<'_>, ctor: u32| {
-                    b.lam("q", i, |b| {
+                    b.lam("q", bi, |b| {
                         let q = b.var("q");
-                        let nz = b.arrow(b.id(i, q, b.c0(c.int_zero)), b.empty());
+                        let nz = b.arrow(b.id(bi, q, b.c0(bin.bin_zero)), b.empty());
                         b.lam("_nz", nz, |b| {
                             b.lam("h", b.id(two, b.two_zero(), b.two_one()), |b| {
                                 let q = b.var("q");
@@ -1025,45 +884,40 @@ pub(super) fn emit_ieee_order_laws(
                 let c_nan = absurd_branch(b, ieee_nan);
                 let c_ninf = absurd_branch(b, ieee_neg_inf);
                 let c_pinf = absurd_branch(b, ieee_pos_inf);
-                let c_nzero = b.lam("q", i, |b| {
+                let c_nzero = b.lam("q", bi, |b| {
                     let q = b.var("q");
-                    let nz = b.arrow(b.id(i, q, b.c0(c.int_zero)), b.empty());
+                    let nz = b.arrow(b.id(bi, q, b.c0(bin.bin_zero)), b.empty());
                     b.lam("nz", nz, |b| {
                         let q = b.var("q");
-                        let eq = b.id(
-                            two,
-                            b.app2(co.int_eq_bool, b.c0(c.int_zero), q),
-                            b.two_one(),
-                        );
+                        let eq = b.id(two, b.app2(bin.bin_eq, b.c0(bin.bin_zero), q), b.two_one());
                         b.lam("h", eq, |b| {
                             let q = b.var("q");
-                            let z = b.c0(c.int_zero);
-                            let z_eq_q =
-                                b.apps(b.c0(co.int_eq_bool_true_to_eq), &[z, q, b.var("h")]);
-                            let q_eq_z = b.sym(i, z, q, z_eq_q);
+                            let z = b.c0(bin.bin_zero);
+                            let z_eq_q = b.apps(b.c0(bl.bin_eq_true_to_id), &[z, q, b.var("h")]);
+                            let q_eq_z = b.sym(bi, z, q, z_eq_q);
                             let bot = b.apps(b.var("nz"), &[q_eq_z]);
                             let goal = b.id(m, b.c0(ieee_neg_zero), b.app1(ieee_finite, q));
                             b.empty_elim(goal, bot)
                         })
                     })
                 });
-                let c_fin = b.lam("a", i, |b| {
-                    b.lam("q", i, |b| {
+                let c_fin = b.lam("a", bi, |b| {
+                    b.lam("q", bi, |b| {
                         let q = b.var("q");
-                        let nz = b.arrow(b.id(i, q, b.c0(c.int_zero)), b.empty());
+                        let nz = b.arrow(b.id(bi, q, b.c0(bin.bin_zero)), b.empty());
                         b.lam("_nz", nz, |b| {
                             let a = b.var("a");
                             let q = b.var("q");
-                            let eq = b.id(two, b.app2(co.int_eq_bool, a, q), b.two_one());
+                            let eq = b.id(two, b.app2(bin.bin_eq, a, q), b.two_one());
                             b.lam("h", eq, |b| {
                                 let a = b.var("a");
                                 let q = b.var("q");
                                 let a_eq_q =
-                                    b.apps(b.c0(co.int_eq_bool_true_to_eq), &[a, q, b.var("h")]);
-                                let cm = b.lam("w", i, |b| {
+                                    b.apps(b.c0(bl.bin_eq_true_to_id), &[a, q, b.var("h")]);
+                                let cm = b.lam("w", bi, |b| {
                                     let a = b.var("a");
                                     let w = b.var("w");
-                                    b.lam("_p", b.id(i, a, w), |b| {
+                                    b.lam("_p", b.id(bi, a, w), |b| {
                                         let a = b.var("a");
                                         let w = b.var("w");
                                         b.id(m, b.app1(ieee_finite, a), b.app1(ieee_finite, w))
