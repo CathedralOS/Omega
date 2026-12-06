@@ -56,7 +56,7 @@ InitialSupplyProvider satisfies InitialSupply {
         requires pointer != 0 ensures result.pointer == pointer {
             Buffer { pointer: pointer }
         }
-        machine failed() -> Buffer reaches none crashes? Trap { crash Trap; }
+        machine failed() -> Buffer reaches none crashes Trap { crash Trap; }
     }
 }
 WriterProvider satisfies Writer {
