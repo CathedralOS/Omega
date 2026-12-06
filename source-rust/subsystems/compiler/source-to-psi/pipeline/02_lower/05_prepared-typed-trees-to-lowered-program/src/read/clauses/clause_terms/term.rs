@@ -2613,7 +2613,10 @@ impl Program<'_> {
                                 .map(|symbol| (symbol.arena_index(), symbol.generation())),
                         }
                     };
-                    if let Some(realization) = &realization {
+                    if let Some(supplier) = supplier {
+                        let callee_symbol = realization
+                            .as_ref()
+                            .map_or(member, |realization| realization.symbol);
                         let carriers = arguments
                             .iter()
                             .map(|&argument| {
@@ -2623,14 +2626,9 @@ impl Program<'_> {
                             .ok_or_else(|| identity("clause application lost an operand"))?;
                         self.record_applied_operation(
                             id,
-                            (
-                                supplier.ok_or_else(|| {
-                                    identity("realized operation has no supplier")
-                                })?,
-                                member,
-                                realization.symbol,
-                            ),
+                            (supplier, member, callee_symbol),
                             declaration,
+                            parameters,
                             &carriers,
                             result,
                         )?;

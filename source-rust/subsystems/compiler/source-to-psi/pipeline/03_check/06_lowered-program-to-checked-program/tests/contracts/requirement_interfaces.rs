@@ -491,6 +491,7 @@ No satisfies Kept {{ machine holds(value: bool) -> bool {{ false }} }}
 machine project<const Proof: Kept>(kept: bool) -> bool
 requires kept == true
 requires Proof::holds(kept)
+ensures result == Proof::holds(kept)
 {{ Proof::holds(kept) }}
 machine hold(direct: bool) -> bool requires direct == true {{ true }}
 machine caller() -> bool {{ let kept: bool = true; hold(project::<{selected}>(kept)) }}"
