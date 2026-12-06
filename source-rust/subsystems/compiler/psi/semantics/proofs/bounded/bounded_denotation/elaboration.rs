@@ -753,6 +753,15 @@ impl<'a> Elaboration<'a> {
                     ps.iter().map(|p| &p.conclusion),
                 )
                 .map_err(|e| cert_err!(ProofError::FloatMeaningNormalization(Box::new(e))))?;
+                if ps.is_empty()
+                    && let Some(term) = self
+                        .denotation
+                        .literal_float_meaning_evidence(&proof.conclusion)?
+                {
+                    self.rules
+                        .insert(AcceptedProofRule::FloatMeaningNormalization);
+                    return Ok(term);
+                }
                 let evs: Vec<_> = ps.iter().map(|p| ops.take(p)).collect();
                 let goal = self.denotation.denote(&proof.conclusion)?;
                 let mut identities = Vec::with_capacity(ps.len());
