@@ -84,6 +84,61 @@ fn literal_equality(left: IeeeFloatValue, right: IeeeFloatValue) -> Proposition 
 }
 
 #[test]
+fn meaning_identity_chains_need_only_the_assumptions_of_the_cited_equations() {
+    let format = IeeeFloatFormat::Binary32;
+    let context = PropositionContext::from_value_types(
+        (1..=6).map(|n| (ValueId::new(n).unwrap(), ScalarType::IeeeFloat(format))),
+    )
+    .unwrap();
+    let equation = |a, b| {
+        Proposition::DeclarationIdentity(
+            ClauseIdentity::float_projection_equality(value(a, format), value(b, format)).unwrap(),
+        )
+    };
+    // Unordered, mixed orientations, with a cycle at 2-3-6.
+    let equations = [
+        equation(5, 4),
+        equation(2, 6),
+        equation(1, 2),
+        equation(3, 2),
+        equation(6, 3),
+        equation(3, 4),
+    ];
+    let closure = |goal: &Proposition, proof: &ProofNode| {
+        let accepted = accept_certificate(&context, goal, &[], &equations, proof).unwrap();
+        let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
+        receipt.assumption_closure
+    };
+    let cited = closure(
+        &equations[0],
+        &ProofNode {
+            conclusion: equations[0].clone(),
+            rule: ProofRule::SemanticAxiom { index: 0 },
+        },
+    );
+    for goal in [
+        equation(1, 1),
+        equation(4, 5),
+        equation(1, 5),
+        equation(5, 1),
+    ] {
+        assert_eq!(closure(&goal, &certificate(&goal, &equations)), cited);
+    }
+    let goal = equation(1, 5);
+    let disconnected = &equations[..5];
+    assert!(
+        accept_certificate(
+            &context,
+            &goal,
+            &[],
+            disconnected,
+            &certificate(&goal, disconnected)
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn roundtrip_certificate_cites_only_the_live_equation_and_refuses_forged_children() {
     let narrow = value(1, IeeeFloatFormat::Binary32);
     let wide = value(2, IeeeFloatFormat::Binary64);

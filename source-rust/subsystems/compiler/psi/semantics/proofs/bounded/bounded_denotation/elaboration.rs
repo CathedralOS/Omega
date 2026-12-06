@@ -753,16 +753,24 @@ impl<'a> Elaboration<'a> {
                     ps.iter().map(|p| &p.conclusion),
                 )
                 .map_err(|e| cert_err!(ProofError::FloatMeaningNormalization(Box::new(e))))?;
-                let (evs, prems) = (
-                    ps.iter().map(|p| ops.take(p)).collect(),
-                    ps.iter().map(|p| p.conclusion.clone()).collect(),
-                );
-                self.rule_instance(
-                    AcceptedProofRule::FloatMeaningNormalization,
-                    prems,
-                    evs,
-                    &proof.conclusion,
-                )
+                let evs: Vec<_> = ps.iter().map(|p| ops.take(p)).collect();
+                let goal = self.denotation.denote(&proof.conclusion)?;
+                let mut identities = Vec::with_capacity(ps.len());
+                for (premise, &ev) in ps.iter().zip(&evs) {
+                    identities.push((self.denotation.denote(&premise.conclusion)?, ev));
+                }
+                if let Some(term) = self.denotation.identity_chain_evidence(goal, &identities) {
+                    self.rules
+                        .insert(AcceptedProofRule::FloatMeaningNormalization);
+                    Ok(term)
+                } else {
+                    self.rule_instance(
+                        AcceptedProofRule::FloatMeaningNormalization,
+                        ps.iter().map(|p| p.conclusion.clone()).collect(),
+                        evs,
+                        &proof.conclusion,
+                    )
+                }
             }
             ProofRule::IeeeFloatOrderChain(ps) => {
                 crate::ieee_float_rules::check_chain(
