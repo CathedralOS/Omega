@@ -198,10 +198,7 @@ impl<'t> Program<'t> {
         // their single entry state, matching machines with bodies.
         let result_owner = if let Some(machine) = self.typed.machine_by_symbol(owner) {
             let Some([entry]) = self.typed.machine_states(machine).as_array() else {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Contract("machine result needs one entry"),
-                ));
+                return Err(foreign(id, "machine result needs one entry"));
             };
             entry.symbol
         } else {
@@ -385,21 +382,19 @@ impl<'t> Program<'t> {
                 // result is that case, as a contract `match` arm reads it.
                 SignatureContractKind::EnsuresForResultCase { result_case, .. } => {
                     let ResultTerm::Structural(root, value_type) = exit.result else {
-                        return Err(refuse_at(
+                        return Err(crate::reject(
                             id,
-                            Unserved::Contract(
-                                "outcome-specific ensures on a result without cases",
-                            ),
+                            SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                            "outcome-specific ensures on a result without cases",
                         ));
                     };
                     let record = self
                         .opened(id, Some(value_type), crate::read::authority::Access::Read)?
                         .ok_or_else(|| {
-                            refuse_at(
+                            crate::reject(
                                 id,
-                                Unserved::Contract(
-                                    "outcome-specific ensures on a result without cases",
-                                ),
+                                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                                "outcome-specific ensures on a result without cases",
                             )
                         })?;
                     let case = self.case_position(id, record, result_case)?;
@@ -545,9 +540,10 @@ impl<'t> Program<'t> {
             _ if declares_none && !crash_clauses => CrashCeiling::DeclaredNone,
             // Stage 01 already rejects this; refuse here as a safeguard.
             _ if declares_none => {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Contract("`crashes none` beside a `crashes Cause` clause"),
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "`crashes none` beside a `crashes Cause` clause",
                 ));
             }
             (_, true)
@@ -564,9 +560,10 @@ impl<'t> Program<'t> {
                 },
                 false,
             ) => {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Contract("boundary requirement with an open crash ceiling"),
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "boundary requirement with an open crash ceiling",
                 ));
             }
             (Declarer::Machine { .. }, false) => CrashCeiling::Inferred,
@@ -580,9 +577,10 @@ impl<'t> Program<'t> {
                 false,
             ) => CrashCeiling::Inferred,
             (Declarer::RuntimeCallable { .. }, false) => {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Contract("runtime callable with an open crash ceiling"),
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "runtime callable with an open crash ceiling",
                 ));
             }
         };
@@ -707,10 +705,7 @@ impl<'t> Program<'t> {
             TerminationInterface::Published(TerminationGuarantee::Terminates { premises })
                 if premises.len() != read_premises =>
             {
-                Err(refuse_at(
-                    id,
-                    Unserved::Contract("termination under an unread progress premise"),
-                ))
+                Err(foreign(id, "termination under an unread progress premise"))
             }
             _ => Ok(()),
         }
@@ -770,9 +765,10 @@ impl<'t> Program<'t> {
                     ));
                 }
                 Some(TypeTruth::Known(false)) => {
-                    return Err(refuse_at(
+                    return Err(crate::reject(
                         id,
-                        Unserved::Contract("type equation that is false for this application"),
+                        at(),
+                        "type equation that is false for this application",
                     ));
                 }
                 Some(TypeTruth::Open) if requirement && !self.premise_reading => {
@@ -817,7 +813,7 @@ impl<'t> Program<'t> {
         if self
             .source_scope
             .slice_application(self.typed, reference)
-            .map_err(|reason| refuse_at(machine, Unserved::Type(reason)))?
+            .map_err(|reason| foreign(machine, reason))?
             .is_some()
         {
             Ok((reference, BorrowedReferent::Slice))
@@ -867,9 +863,10 @@ impl<'t> Program<'t> {
             _ => None,
         };
         if formal.is_mutable && !reference.is_some_and(|(_, access)| access.is_exclusive()) {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Parameter("writable parameter binding"),
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "writable parameter binding",
             ));
         }
         let erased = match formal.relevance {
@@ -914,7 +911,11 @@ impl<'t> Program<'t> {
         };
         let unserved = |what| Err(refuse_at(id, Unserved::Parameter(what)));
         if erased && access != language_core::ReferenceAccess::Shared {
-            return unserved("writable erased reference parameter");
+            return Err(crate::reject(
+                id,
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "writable erased reference parameter",
+            ));
         }
         let (carrier, referent) =
             self.borrowed_formal_carrier(id, formal.type_reference, referee)?;
