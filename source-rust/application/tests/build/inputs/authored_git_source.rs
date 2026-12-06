@@ -48,30 +48,39 @@ fn build(project: &Path, remote: &Path, output: &Path, offline: bool) -> Output 
         .unwrap()
 }
 
+fn publish_answer(remote: &Path) -> String {
+    project::write(
+        remote,
+        &[
+            (
+                "build.omg",
+                r#"machine build(build: @mutable BuildPlan) { build.product = BuildProduct::Package { name: "answers" }; }"#,
+            ),
+            ("answer.omg", "public machine value() -> u64 { 37u64 }"),
+        ],
+    );
+    git(remote, &["init", "--quiet"]);
+    git(remote, &["add", "."]);
+    git(remote, &["commit", "--quiet", "-m", "publish answer"]);
+    git(remote, &["rev-parse", "HEAD"])
+}
+
+const APP: &str = r#"use {pinned_answers}/answer.omg as answer;
+machine main() crashes? Trap {
+    transition |answer|::value() { 37u64 -> passed(), _ -> failed() }
+    machine passed() {}
+    machine failed() crashes? Trap { crash Trap; }
+}"#;
+
 #[test]
 fn an_authored_git_pin_rebuilds_offline_without_the_tracking_ref_or_a_lock() {
     let Some(target) = target::TargetProfile::host_if_supported() else {
         return;
     };
-    let dir = project::stage(
-        "authored-git-pin",
-        &[
-            (
-                "remote/build.omg",
-                r#"machine build(build: @mutable BuildPlan) { build.product = BuildProduct::Package { name: "answers" }; }"#,
-            ),
-            (
-                "remote/answer.omg",
-                "public machine value() -> u64 { 37u64 }",
-            ),
-        ],
-    );
+    let dir = project::stage("authored-git-pin", &[]);
     let remote = dir.path().join("remote");
     let app = dir.path().join("app");
-    git(&remote, &["init", "--quiet"]);
-    git(&remote, &["add", "."]);
-    git(&remote, &["commit", "--quiet", "-m", "publish answer"]);
-    let pin = git(&remote, &["rev-parse", "HEAD"]);
+    let pin = publish_answer(&remote);
     let build_file = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependencies/providers/git.omg as upstream;
@@ -84,21 +93,7 @@ machine build(build: @mutable BuildPlan) {{
 }}"#,
         target.target_name()
     );
-    project::write(
-        &app,
-        &[
-            ("build.omg", &build_file),
-            (
-                "main.omg",
-                r#"use {pinned_answers}/answer.omg as answer;
-machine main() crashes? Trap {
-    transition |answer|::value() { 37u64 -> passed(), _ -> failed() }
-    machine passed() {}
-    machine failed() crashes? Trap { crash Trap; }
-}"#,
-            ),
-        ],
-    );
+    project::write(&app, &[("build.omg", &build_file), ("main.omg", APP)]);
 
     for offline in [false, true] {
         if offline {
@@ -116,4 +111,61 @@ machine main() crashes? Trap {
         let status = Command::new(executable).current_dir(&app).status().unwrap();
         assert!(status.success(), "{status}");
     }
+}
+
+#[test]
+fn a_borrowed_git_registration_finishes_within_every_input_lifetime() {
+    let Some(target) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let dir = project::stage("git-registration-lifetimes", &[]);
+    let remote = dir.path().join("remote");
+    let app = dir.path().join("app");
+    let pin = publish_answer(&remote);
+    let build_file = format!(
+        r#"use main.omg as app;
+use {{omega}}/build/dependencies/providers/git.omg as upstream;
+machine register<'alias, 'repo, 'pin>(
+    plan: @mutable BuildPlan<'alias>, name: @'alias [u8], repository: @'repo [u8], revision: @'pin [u8]
+) suspends? {{
+    let dep: DependencyDescription = |upstream|::dependency(name, repository, "refs/heads/main", revision);
+    let reg: BorrowedRegistration = Build::dependency_borrowed(plan, dep);
+    suspends? Build::finish_borrowed(plan, reg);
+}}
+machine build(plan: @mutable BuildPlan) suspends? {{
+    plan.product = BuildProduct::Application {{ name: "pinned" }};
+    suspends? register(plan, "pinned_answers", "ssh://git@pin.invalid/answers.git", "{pin}");
+    Build::bind(plan, {}::ProgramEntry, |app|::main);
+}}"#,
+        target.target_name()
+    );
+    project::write(&app, &[("build.omg", &build_file), ("main.omg", APP)]);
+    let destination = dir.path().join("borrowed");
+    let result = build(&app, &remote, &destination, false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        Command::new(destination.join("omega-program"))
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let retained = build_file.replace(
+        "let reg: BorrowedRegistration = Build::dependency_borrowed(plan, dep);
+    suspends? Build::finish_borrowed(plan, reg);",
+        "_ = Build::dependency(plan, dep);",
+    );
+    fs::write(app.join("build.omg"), retained).unwrap();
+    let result = build(&app, &remote, &dir.path().join("retained"), false);
+    let reason = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success()
+            && reason.contains("lifetime")
+            && !reason.contains("not supported"),
+        "{reason}"
+    );
 }
