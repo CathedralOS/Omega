@@ -2014,9 +2014,8 @@ public machine verify_math_decl_slice(
     }
 }
 
-// Leaf-frame entry point for `cli_live.omg` (`os_verify_math_certs_leaf`):
-// Allocates `MathKernelState` (~112 KiB) locally, lowers and verifies all
-// declarations in `decls`, and returns `ERR_OK` (0) iff every proof checks.
+// Own the kernel scratch in a leaf frame while checking the project's indexed
+// declarations. An ill-formed definition refuses the whole source product.
 public machine verify_program_math_decls(
     src: @[u8],
     decls: @[MathDeclDesc], aliases: @[FoundationAlias], parameters: @[MathParameter]

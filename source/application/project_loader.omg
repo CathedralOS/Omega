@@ -20,8 +20,8 @@ module:
      `ProjectPool` accounted with `arena_slab::ExtentLedger`, and indexes files
      into `ProgramArena` in dependency order via `index::scan_file_in_pkg`.
 
-Stack discipline: `ProjectPool` (256 KiB) lives exclusively in a caller leaf
-frame, never on `entry_start()`'s stack.
+The caller owns the project buffers in a leaf frame. Alongside the 256 KiB file window,
+the kernel input retains up to 256 KiB of mathematical declaration text across refills.
 */
 
 use {omega_source}/lexer.omg as lex;
@@ -29,6 +29,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/index.omg as index;
+use {compiler_source_to_psi}/driver/declaration_proofs.omg as proofs;
 use {compiler_source_to_psi}/mono.omg as mono;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
@@ -67,6 +68,7 @@ public const LOAD_ERR_NO_BUILD_ENTRY: u8 = 7;
 public const LOAD_ERR_AMBIGUOUS_BUILD: u8 = 8;
 public const LOAD_ERR_BUILD_RECEIVER: u8 = 9;
 public const LOAD_ERR_MISSING_SUCCESSOR_ENTRY: u8 = 10;
+public const LOAD_ERR_MATHEMATICAL_DECLARATION: u8 = 11;
 
 data ScanOutput [copy] {
     case Product(bundled_index: bool);
@@ -101,6 +103,7 @@ public data ProjectPool {
     stream_line_comment: bool;
     stream_indexed_files: u64;
     stream_indexed_decls: u64;
+    declaration_proofs: |proofs|::DeclarationProofs;
     ledger: |slab|::ExtentLedger;
     slab_ext: |slab|::SlabExtent;
 
@@ -227,6 +230,7 @@ public machine project_pool_init(pool: @mutable ProjectPool) terminates? {
     pool.stream_line_comment = false;
     pool.stream_indexed_files = 0;
     pool.stream_indexed_decls = 0;
+    |proofs|::reset(@mutable pool.declaration_proofs);
     pool.ledger = |slab|::extent_ledger_init();
     pool.slab_ext = |slab|::extent_grant(@mutable pool.ledger, POOL_CAP);
     pool.lib_prefix_start = 0;
@@ -2994,8 +2998,14 @@ reaches |fsauth|::FilesystemContentRead
     requires win_len <= STREAM_WIN_CAP terminates? {
         materialize_stream_boundaries(@pool.buf[0 .. META_CAP + win_len], prog, sidx);
         let ok: bool = |index|::finish_stream_file_batch_ex(@pool.buf[0 .. META_CAP + win_len], fid, ts, prog, false);
-        transition ok {
-            true -> {
+        transition {
+            !ok -> { pool.err_file_idx = scan.file_index; pool_fail(pool, LOAD_ERR_INDEX) },
+            scan.file_index >= MAX_LOADED_FILES || !|proofs|::collect(@mutable pool.declaration_proofs,
+                @pool.buf[0..META_CAP + win_len], prog, scan.file_index + 1) -> {
+                pool.err_file_idx = scan.file_index;
+                pool_fail(pool, LOAD_ERR_MATHEMATICAL_DECLARATION)
+            },
+            _ -> {
                 let pkg_id: u16 = scan.package;
                 let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..META_CAP], scan.path_start, scan.path_len);
                 let inc_priv: bool = true;
@@ -3011,8 +3021,7 @@ reaches |fsauth|::FilesystemContentRead
                     _ -> {}
                 };
                 true
-            },
-            _ -> { pool.err_file_idx = scan.file_index; pool_fail(pool, LOAD_ERR_INDEX) }
+            }
         }
     }
 
@@ -4275,6 +4284,16 @@ machine declared_build_entry(src: @[u8], prog: @|arena|::ProgramArena) -> u8 ter
 }
 
 // --- Load the source file named on the command line ---
+
+// All source products admit the indexed mathematical declarations before
+// interpreting or publishing. Streamed declarations own their source spans
+// from the indexing pass. Contiguous projects still have their entire index.
+public machine admit_declarations(pool: @mutable ProjectPool, program: @|arena|::ProgramArena) -> bool terminates? {
+    let size: u64 = pool.len;
+    let collected: bool = pool.streaming_mode || (size <= POOL_CAP
+        && |proofs|::collect(@mutable pool.declaration_proofs, @pool.buf[0..size], program, 0));
+    collected && |proofs|::verify(@pool.declaration_proofs)
+}
 
 public machine project_pool_has_target_entry(pool: @ProjectPool, target: u8) -> bool terminates? {
     let tidx: u64 = target as u64;
