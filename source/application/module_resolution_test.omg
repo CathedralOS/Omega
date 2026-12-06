@@ -150,7 +150,7 @@ machine find_machine_lit(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit
     requires i < 512 terminates? {
         let d: |arena|::Decl = prog.decls[i];
         transition d.kind == |arena|::DECL_MACHINE
-            && d.file_id == fid
+            && (d.file_id as u64) == fid
             && span_eq_lit(src, d.name_start, d.name_len, lit)
         {
             true -> i,

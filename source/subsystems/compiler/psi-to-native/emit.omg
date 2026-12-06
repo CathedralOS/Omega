@@ -879,7 +879,7 @@ requires src_v <= |fir|::MAX_VALS terminates? {
     machine find_m(prog: @|arena|::ProgramArena, did: u64, f_off: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        walk_m(prog, d.first_member, d.member_count, d.byte_size, f_off, 0)
+        walk_m(prog, d.first_member as u64, d.member_count, d.byte_size, f_off, 0)
     }
     machine walk_m(prog: @|arena|::ProgramArena, fm: u64, mc: u64, dsz: u64, f_off: u64, k: u64) -> u64 terminates? {
         transition k < mc && k < 128 && fm < 512 && fm + k < 512 {
@@ -1317,7 +1317,7 @@ machine is_tail_eligible(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
 // True if callee's `k`-th parameter is `[erased]` (excluded from Win64/SysV64 ABI registers & stack).
 machine is_callee_param_erased(prog: @|arena|::ProgramArena, callee_did: u64, k: u64) -> bool terminates? {
     transition callee_did > 0 && callee_did < |arena|::MAX_DECLS {
-        true -> chk_fp(prog, prog.decls[callee_did].first_param, k),
+        true -> chk_fp(prog, prog.decls[callee_did].first_param as u64, k),
         _ -> false
     }
     machine chk_fp(prog: @|arena|::ProgramArena, fp: u64, k: u64) -> bool terminates? {

@@ -1673,7 +1673,8 @@ machine pol_check_eu_lookalikes(cfg: @BuildConfig, psrc: @[u8], prog: @|arena|::
     machine step_decl(psrc: @[u8], prog: @|arena|::ProgramArena, uq_mask: u64, did: u64) -> bool
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        let is_user: bool = d.file_id == 0 || (d.file_id < 64 && prog.mods.file_pkg_id[d.file_id] != |arena|::PKG_OMEGA);
+        let dfid: u64 = d.file_id as u64;
+        let is_user: bool = dfid == 0 || (dfid < 64 && prog.mods.file_pkg_id[dfid] != |arena|::PKG_OMEGA);
         let is_bnd: bool = d.kind == |arena|::DECL_BOUNDARY && is_user;
         let bit: u8 = match is_bnd { true -> unsafe_atom_bit_for_name(psrc, d.name_start, d.name_len), _ -> 0 };
         let is_un_name: bool = is_bnd && span_eq(psrc, d.name_start, d.name_len, "Unsafe");
@@ -1998,7 +1999,7 @@ machine pol_has_prov_binding(prov: @|arena|::ProviderTable, slot_did: u64, tgt: 
     }
     machine step_p(prov: @|arena|::ProviderTable, sd: u64, tgt: u8, i: u64) -> bool
     requires i < 64 terminates? {
-        transition prov.slot_decl[i] == sd && prov.slot_arg_hash[i] == 0 && prov.target_id[i] == tgt {
+        transition (prov.slot_decl[i] as u64) == sd && prov.slot_arg_hash[i] == 0 && prov.target_id[i] == tgt {
             true -> true,
             _ -> walk_p(prov, sd, tgt, i + 1)
         }
@@ -2014,7 +2015,7 @@ machine pol_count_slot_matches(bsrc: @[u8], cfg: @BuildConfig, al0: u64, use_idx
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let ok_k: bool = d.kind == |arena|::DECL_BOUNDARY || d.kind == |arena|::DECL_TRAIT;
-        let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id);
+        let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id as u64);
         let m: bool = ok_k && in_sc && spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len);
         let nc: u64 = match m && cnt < 512 { true -> cnt + 1, _ -> cnt };
         pol_count_slot_matches(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did + 1, nc)
@@ -2030,7 +2031,7 @@ machine pol_find_slot_decl(bsrc: @[u8], cfg: @BuildConfig, al0: u64, use_idx: u6
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let ok_k: bool = d.kind == |arena|::DECL_BOUNDARY || d.kind == |arena|::DECL_TRAIT;
-        let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id);
+        let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id as u64);
         transition ok_k && in_sc && spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len) {
             true -> did,
             _ -> pol_find_slot_decl(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did + 1)
@@ -2063,7 +2064,7 @@ machine pol_sat_matches_slot(psrc: @[u8], prog: @|arena|::ProgramArena, d: |aren
             p1 < psrc.length -> chk_qual(psrc, prog, d, sd, p1 + 1),
             !has_cv -> false,
             d.file_id == sd.file_id -> true,
-            d.const_val == slot_did -> (rec_find_trait_or_bnd_in_fid(psrc, prog, d.file_id, sd.name_start, sd.name_len, 1) == 0),
+            d.const_val == slot_did -> (rec_find_trait_or_bnd_in_fid(psrc, prog, d.file_id as u64, sd.name_start, sd.name_len, 1) == 0),
             _ -> false
         }
     }
@@ -2091,10 +2092,11 @@ machine pol_sat_matches_slot(psrc: @[u8], prog: @|arena|::ProgramArena, d: |aren
         let tn_e: u64 = match tn_s < psrc.length { true -> rec_scan_id_end(psrc, tn_s), _ -> tn_s };
         let tn_l: u64 = match tn_e >= tn_s { true -> tn_e - tn_s, _ -> 0 };
         let tn_ok: bool = has_c2 && tn_l > 0 && spans_eq2(psrc, sd.name_start, sd.name_len, psrc, tn_s, tn_l);
-        let sf_ok: bool = tn_ok && d.file_id > 0 && d.file_id <= prog.file_count && d.file_id < 64;
+        let dfid: u64 = d.file_id as u64;
+        let sf_ok: bool = tn_ok && dfid > 0 && dfid <= prog.file_count && dfid < 64;
         transition sf_ok {
             true -> {
-                let sf: |arena|::SourceFile = prog.files[d.file_id];
+                let sf: |arena|::SourceFile = prog.files[dfid];
                 let end_s: u64 = match sf.src_start <= psrc.length && sf.src_len <= psrc.length - sf.src_start {
                     true -> sf.src_start + sf.src_len,
                     _ -> 0
@@ -2103,7 +2105,7 @@ machine pol_sat_matches_slot(psrc: @[u8], prog: @|arena|::ProgramArena, d: |aren
                     true -> rec_scan_file_uses_for_alias(psrc, prog, sf.src_start, end_s, al_s, al0),
                     _ -> 0
                 };
-                tfid > 0 && tfid == sd.file_id
+                tfid > 0 && tfid == (sd.file_id as u64)
             },
             _ -> false
         }
@@ -2134,7 +2136,7 @@ machine pol_count_sat_matches(bsrc: @[u8], cfg: @BuildConfig, al0: u64, use_idx:
     machine step_csa(bsrc: @[u8], cfg: @BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, slot_did: u64, psrc: @[u8], prog: @|arena|::ProgramArena, did: u64, cnt: u64) -> u64
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id);
+        let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id as u64);
         let m: bool = pol_sat_matches_slot(psrc, prog, d, slot_did) && in_sc && spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len);
         let nc: u64 = match m && cnt < 512 { true -> cnt + 1, _ -> cnt };
         pol_count_sat_matches(bsrc, cfg, al0, use_idx, ns, nl, slot_did, psrc, prog, did + 1, nc)
@@ -2149,7 +2151,7 @@ machine pol_count_sat_any_matches(bsrc: @[u8], cfg: @BuildConfig, al0: u64, use_
     machine step_csaa(bsrc: @[u8], cfg: @BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, psrc: @[u8], prog: @|arena|::ProgramArena, did: u64, cnt: u64) -> u64
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id);
+        let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id as u64);
         let m: bool = d.kind == |arena|::DECL_SATISFIES && in_sc && spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len);
         let nc: u64 = match m && cnt < 512 { true -> cnt + 1, _ -> cnt };
         pol_count_sat_any_matches(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did + 1, nc)
@@ -2164,7 +2166,7 @@ machine pol_find_sat_decl(bsrc: @[u8], cfg: @BuildConfig, al0: u64, use_idx: u64
     machine step_sa(bsrc: @[u8], cfg: @BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, slot_did: u64, psrc: @[u8], prog: @|arena|::ProgramArena, did: u64) -> u64
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id);
+        let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id as u64);
         transition pol_sat_matches_slot(psrc, prog, d, slot_did) && in_sc && spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len) {
             true -> did,
             _ -> pol_find_sat_decl(bsrc, cfg, al0, use_idx, ns, nl, slot_did, psrc, prog, did + 1)
@@ -2375,7 +2377,7 @@ machine pol_count_bnd_matches(bsrc: @[u8], cfg: @BuildConfig, al0: u64, use_idx:
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let m: bool = d.kind == |arena|::DECL_BOUNDARY
-            && pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id)
+            && pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id as u64)
             && spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len);
         let nc: u64 = match m && cnt < 512 { true -> cnt + 1, _ -> cnt };
         pol_count_bnd_matches(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did + 1, nc)
@@ -2391,7 +2393,7 @@ machine pol_first_bnd_match(bsrc: @[u8], cfg: @BuildConfig, al0: u64, use_idx: u
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         transition d.kind == |arena|::DECL_BOUNDARY
-            && pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id)
+            && pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id as u64)
             && spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len)
         {
             true -> did,
@@ -2409,7 +2411,7 @@ machine pol_has_non_bnd_match(bsrc: @[u8], cfg: @BuildConfig, al0: u64, use_idx:
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         transition d.kind != |arena|::DECL_BOUNDARY && d.parent_decl == 0
-            && pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id)
+            && pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id as u64)
             && spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len)
         {
             true -> true,
@@ -2621,7 +2623,7 @@ requires k < 16 terminates? {
     }
     machine from_prog_d(psrc: @[u8], prog: @|arena|::ProgramArena, tl: @mutable ExclTargetList, bdid: u64, nh: u64, ns: u64)
     requires bdid < 512 terminates? {
-        let fid: u64 = prog.decls[bdid].file_id;
+        let fid: u64 = prog.decls[bdid].file_id as u64;
         let pkg: u16 = match fid < 64 { true -> prog.mods.file_pkg_id[fid], _ -> 0u16 };
         let fh: u32 = match fid > 0 && fid < 64 {
             true -> {
@@ -2946,7 +2948,7 @@ machine rec_find_bnd_op_reach(psrc: @[u8], prog: @|arena|::ProgramArena, ts: u64
     machine step_op(psrc: @[u8], prog: @|arena|::ProgramArena, t_did: u64, ms: u64, ml: u64, did: u64) -> u64
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition d.kind == |arena|::DECL_MACHINE && d.parent_decl == t_did && spans_eq2(psrc, d.name_start, d.name_len, psrc, ms, ml) {
+        transition d.kind == |arena|::DECL_MACHINE && (d.parent_decl as u64) == t_did && spans_eq2(psrc, d.name_start, d.name_len, psrc, ms, ml) {
             true -> prog.effects.decl_reaches[did],
             _ -> find_op(psrc, prog, t_did, ms, ml, did + 1)
         }
@@ -3259,7 +3261,7 @@ machine rec_find_bnd_in_fid(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64,
     machine step_f(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64, ns: u64, nl: u64, d: u64) -> u64
     requires d < 512 terminates? {
         let dc: |arena|::Decl = prog.decls[d];
-        transition dc.kind == |arena|::DECL_BOUNDARY && dc.file_id == fid && spans_eq2(psrc, dc.name_start, dc.name_len, psrc, ns, nl) {
+        transition dc.kind == |arena|::DECL_BOUNDARY && (dc.file_id as u64) == fid && spans_eq2(psrc, dc.name_start, dc.name_len, psrc, ns, nl) {
             true -> d,
             _ -> rec_find_bnd_in_fid(psrc, prog, fid, ns, nl, d + 1)
         }
@@ -3275,7 +3277,7 @@ machine rec_find_trait_or_bnd_in_fid(psrc: @[u8], prog: @|arena|::ProgramArena, 
     requires d < 512 terminates? {
         let dc: |arena|::Decl = prog.decls[d];
         let is_tb: bool = dc.kind == |arena|::DECL_BOUNDARY || dc.kind == |arena|::DECL_TRAIT;
-        transition is_tb && dc.file_id == fid && spans_eq2(psrc, dc.name_start, dc.name_len, psrc, ns, nl) {
+        transition is_tb && (dc.file_id as u64) == fid && spans_eq2(psrc, dc.name_start, dc.name_len, psrc, ns, nl) {
             true -> d,
             _ -> rec_find_trait_or_bnd_in_fid(psrc, prog, fid, ns, nl, d + 1)
         }
@@ -3290,7 +3292,8 @@ machine rec_has_pkg_root_bnd_by_name(psrc: @[u8], prog: @|arena|::ProgramArena, 
     machine step_f(psrc: @[u8], prog: @|arena|::ProgramArena, ns: u64, nl: u64, d: u64) -> bool
     requires d < 512 terminates? {
         let dc: |arena|::Decl = prog.decls[d];
-        let is_root: bool = dc.file_id == 0 || (dc.file_id < 64 && prog.mods.file_pkg_id[dc.file_id] != |arena|::PKG_OMEGA);
+        let dcfid: u64 = dc.file_id as u64;
+        let is_root: bool = dcfid == 0 || (dcfid < 64 && prog.mods.file_pkg_id[dcfid] != |arena|::PKG_OMEGA);
         transition dc.kind == |arena|::DECL_BOUNDARY && is_root && spans_eq2(psrc, dc.name_start, dc.name_len, psrc, ns, nl) {
             true -> true,
             _ -> rec_has_pkg_root_bnd_by_name(psrc, prog, ns, nl, d + 1)
@@ -3584,7 +3587,7 @@ requires ref_op_did < 512 terminates? {
     machine step_fo(psrc: @[u8], prog: @|arena|::ProgramArena, bnd_did: u64, ref_op_did: u64, ns: u64, nl: u64, d: u64) -> u64
     requires ref_op_did < 512, d < 512 terminates? {
         let dc: |arena|::Decl = prog.decls[d];
-        transition dc.kind == |arena|::DECL_MACHINE && dc.parent_decl == bnd_did && spans_eq2(psrc, dc.name_start, dc.name_len, psrc, ns, nl) {
+        transition dc.kind == |arena|::DECL_MACHINE && (dc.parent_decl as u64) == bnd_did && spans_eq2(psrc, dc.name_start, dc.name_len, psrc, ns, nl) {
             true -> d,
             _ -> rec_find_op_in_bnd(psrc, prog, bnd_did, ref_op_did, d + 1)
         }
@@ -3876,18 +3879,19 @@ machine bnd_trait_closure_masks(psrc: @[u8], prog: @|arena|::ProgramArena, bdid:
             true -> { $acc_svc = $acc_svc | |arena|::bit_u64(b); },
             _ -> {}
         };
-        let is_om: bool = bd.file_id == 0 || (bd.file_id < 64 && prog.mods.file_pkg_id[bd.file_id] == |arena|::PKG_OMEGA);
+        let bdfid: u64 = bd.file_id as u64;
+        let is_om: bool = bdfid == 0 || (bdfid < 64 && prog.mods.file_pkg_id[bdfid] == |arena|::PKG_OMEGA);
         match is_om {
             true -> { $acc_std = $acc_std | std_mask_for_name(psrc, bd.name_start, bd.name_len); },
             _ -> {}
         };
         match bd.req_count > 0 {
-            true -> scan_tp_entries(psrc, prog, bdid, bd.file_id, bd.first_req, bd.req_count, 0, q, q_len, acc_std),
+            true -> scan_tp_entries(psrc, prog, bdid, bdfid, bd.first_req as u64, bd.req_count, 0, q, q_len, acc_std),
             _ -> {}
         };
-        let file_end: u64 = match bd.file_id > 0 && bd.file_id <= prog.file_count && bd.file_id < 64 {
+        let file_end: u64 = match bdfid > 0 && bdfid <= prog.file_count && bdfid < 64 {
             true -> {
-                let sf: |arena|::SourceFile = prog.files[bd.file_id];
+                let sf: |arena|::SourceFile = prog.files[bdfid];
                 match sf.src_start <= psrc.length && sf.src_len <= psrc.length - sf.src_start {
                     true -> sf.src_start + sf.src_len,
                     _ -> psrc.length
@@ -3914,14 +3918,14 @@ machine bnd_trait_closure_masks(psrc: @[u8], prog: @|arena|::ProgramArena, bdid:
         let p3: u64 = rec_skip_ws_cmt_lim(psrc, p2, file_end);
         match p3 < file_end {
             true -> match psrc[p3] == 58 || psrc[p3] == 61 {
-                true -> scan_hdr_parents(psrc, prog, bd.file_id, p3 + 1, file_end, 0, q, q_len, acc_std),
+                true -> scan_hdr_parents(psrc, prog, bd.file_id as u64, p3 + 1, file_end, 0, q, q_len, acc_std),
                 _ -> {}
             },
             _ -> {}
         };
         let lb: u64 = find_lbrace(psrc, p3, file_end, 0);
         match lb < file_end {
-            true -> scan_req_parents(psrc, prog, bd.file_id, lb + 1, file_end, 0, q, q_len, acc_std),
+            true -> scan_req_parents(psrc, prog, bd.file_id as u64, lb + 1, file_end, 0, q, q_len, acc_std),
             _ -> {}
         };
     }
@@ -3942,12 +3946,12 @@ machine bnd_trait_closure_masks(psrc: @[u8], prog: @|arena|::ProgramArena, bdid:
         requires first_req < 128, k < 32, k < 128 - first_req terminates? {
             let slot: u64 = first_req + k;
             let tp: |arena|::TraitParent = prog.trait_parents[slot];
-            match tp.child_trait == bdid {
+            match (tp.child_trait as u64) == bdid {
                 true -> {
                     match tp.parent_trait == 0 && tp.type_args_len > 0 {
                         true -> call_tp_span(psrc, prog, fid, tp.type_args_start, tp.type_args_len, q, q_len, acc_std),
                         _ -> match tp.parent_trait > 0 && tp.parent_trait < 512 {
-                            true -> maybe_push_tp(psrc, prog, fid, tp.parent_trait, q, q_len, acc_std),
+                            true -> maybe_push_tp(psrc, prog, fid, tp.parent_trait as u64, q, q_len, acc_std),
                             _ -> {}
                         }
                     };
@@ -4011,11 +4015,12 @@ machine bnd_trait_closure_masks(psrc: @[u8], prog: @|arena|::ProgramArena, bdid:
     )
     requires ptid < 512 terminates? {
         let pd: |arena|::Decl = prog.decls[ptid];
-        let safe_scope: bool = pd.file_id == fid
+        let safe_scope: bool = (pd.file_id as u64) == fid
             || (pd.kind == |arena|::DECL_BOUNDARY && count_bnd_by_name(psrc, prog, pd.name_start, pd.name_len, 1, 0) <= 1);
         match safe_scope && pd.kind == |arena|::DECL_BOUNDARY {
             true -> {
-                let is_om: bool = pd.file_id == 0 || (pd.file_id < 64 && prog.mods.file_pkg_id[pd.file_id] == |arena|::PKG_OMEGA);
+                let pdfid: u64 = pd.file_id as u64;
+                let is_om: bool = pdfid == 0 || (pdfid < 64 && prog.mods.file_pkg_id[pdfid] == |arena|::PKG_OMEGA);
                 match is_om {
                     true -> { $acc_std = $acc_std | std_mask_for_name(psrc, pd.name_start, pd.name_len); },
                     _ -> {}
@@ -4178,7 +4183,7 @@ requires eff_pd < 512, op_did < 512 terminates? {
     let rl: u64 = prog.effects.reaches_len[op_did];
     let has_span: bool = (fl & |arena|::EFF_HAS_REACHES) != 0 && rl > 0 && rs <= psrc.length && rl <= psrc.length - rs;
     transition has_span {
-        true -> scan_reaches_list(psrc, prog, op_d.file_id, rs, rs + rl, 0, BndClosureMasks { svc_mask: 0, std_mask: 0 }),
+        true -> scan_reaches_list(psrc, prog, op_d.file_id as u64, rs, rs + rl, 0, BndClosureMasks { svc_mask: 0, std_mask: 0 }),
         _ -> fallback_masks(psrc, prog, eff_pd, op_did)
     }
     machine scan_reaches_list(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64, cur: u64, end: u64, steps: u64, acc: BndClosureMasks) -> BndClosureMasks
@@ -4241,7 +4246,7 @@ requires eff_pd < 512, op_did < 512 terminates? {
 public machine bnd_op_clean_reach(psrc: @[u8], prog: @|arena|::ProgramArena, op_did: u64) -> u64
 requires op_did < 512 terminates? {
     let d: |arena|::Decl = prog.decls[op_did];
-    let pd: u64 = d.parent_decl;
+    let pd: u64 = d.parent_decl as u64;
     transition pd > 0 && pd < 512 && prog.decls[pd].kind == |arena|::DECL_BOUNDARY {
         true -> bnd_op_closure_masks(psrc, prog, pd, op_did).svc_mask,
         _ -> prog.effects.decl_reaches[op_did]
@@ -4258,7 +4263,8 @@ requires eff_pd < 512, op_did < 512 terminates? {
     requires eff_pd < 512, op_did < 512 terminates? {
         let pd_d: |arena|::Decl = prog.decls[eff_pd];
         let op_d: |arena|::Decl = prog.decls[op_did];
-        let is_omega: bool = pd_d.file_id == 0 || (pd_d.file_id < 64 && prog.mods.file_pkg_id[pd_d.file_id] == |arena|::PKG_OMEGA);
+        let pdfid: u64 = pd_d.file_id as u64;
+        let is_omega: bool = pdfid == 0 || (pdfid < 64 && prog.mods.file_pkg_id[pdfid] == |arena|::PKG_OMEGA);
         let sys_r: u64 = match is_omega {
             true -> rec_sys_op_std_reach(psrc, pd_d.name_start, pd_d.name_len, op_d.name_start, op_d.name_len),
             _ -> 0
@@ -4287,7 +4293,7 @@ requires idx < 1024, did < 512 terminates? {
     machine chk_decl(psrc: @[u8], prog: @|arena|::ProgramArena, ins: |fir|::Inst, did: u64, eff_cid: u64) -> u64
     requires did < 512, eff_cid < 512 terminates? {
         let d: |arena|::Decl = prog.decls[eff_cid];
-        let pd: u64 = d.parent_decl;
+        let pd: u64 = d.parent_decl as u64;
         let is_bnd_op: bool = pd > 0 && pd < 512 && prog.decls[pd].kind == |arena|::DECL_BOUNDARY;
         let no_body: bool = (d.flags & |arena|::FLAG_HAS_BODY) == 0;
         transition {
@@ -4298,7 +4304,7 @@ requires idx < 1024, did < 512 terminates? {
     }
     machine chk_bnd_std(psrc: @[u8], prog: @|arena|::ProgramArena, ins: |fir|::Inst, did: u64, eff_cid: u64, pd: u64) -> u64
     requires did < 512, eff_cid < 512, pd > 0, pd < 512 terminates? {
-        let caller_fid: u64 = prog.decls[did].file_id;
+        let caller_fid: u64 = prog.decls[did].file_id as u64;
         let true_pd: u64 = rec_resolve_call_bnd_decl_in_file(psrc, prog, caller_fid, ins.src_tok, pd);
         let eff_pd: u64 = match true_pd > 0 && true_pd < 512 { true -> true_pd, _ -> pd };
         let true_op: u64 = match eff_pd != pd {
@@ -4331,10 +4337,10 @@ requires idx < 1024, did < 512 terminates? {
         _ -> callee_id
     };
     let eff_d: |arena|::Decl = match eff_cid > 0 && eff_cid < 512 { true -> prog.decls[eff_cid], _ -> prog.decls[0] };
-    let pd: u64 = eff_d.parent_decl;
+    let pd: u64 = eff_d.parent_decl as u64;
     let is_bnd_op: bool = eff_cid > 0 && eff_cid < 512 && pd > 0 && pd < 512 && prog.decls[pd].kind == |arena|::DECL_BOUNDARY;
     let true_pd: u64 = match is_bnd_op {
-        true -> rec_resolve_call_bnd_decl_in_file(psrc, prog, prog.decls[did].file_id, ins.src_tok, pd),
+        true -> rec_resolve_call_bnd_decl_in_file(psrc, prog, prog.decls[did].file_id as u64, ins.src_tok, pd),
         _ -> pd
     };
     let remapped: bool = is_bnd_op && true_pd > 0 && true_pd < 512 && true_pd != pd;
@@ -4358,7 +4364,8 @@ requires idx < 1024, did < 512 terminates? {
     machine read_eff(psrc: @[u8], prog: @|arena|::ProgramArena, eff_cid: u64) -> u64
     requires eff_cid < 512 terminates? {
         let d: |arena|::Decl = prog.decls[eff_cid];
-        let is_bnd_op: bool = d.parent_decl > 0 && d.parent_decl < 512 && prog.decls[d.parent_decl].kind == |arena|::DECL_BOUNDARY;
+        let dpd: u64 = d.parent_decl as u64;
+        let is_bnd_op: bool = dpd > 0 && dpd < 512 && prog.decls[dpd].kind == |arena|::DECL_BOUNDARY;
         let no_body: bool = (d.flags & |arena|::FLAG_HAS_BODY) == 0;
         transition {
             is_bnd_op -> bnd_op_clean_reach(psrc, prog, eff_cid),
@@ -4379,7 +4386,7 @@ machine file_uses_core_unsafe(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u6
     machine step_imp(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64, k: u64) -> bool
     requires k < 128 terminates? {
         let imp: |arena|::Import = prog.imports[k];
-        let fid_match: bool = (fid == 0 && prog.file_count == 0) || imp.file_id == fid;
+        let fid_match: bool = (fid == 0 && prog.file_count == 0) || (imp.file_id as u64) == fid;
         let is_uns: bool = fid_match && (
             span_eq(psrc, imp.path_start, imp.path_len, "{omega}/language/core/unsafe.omg")
             || (prog.mods.imp_root_len[k] == 5
@@ -4404,7 +4411,8 @@ machine has_user_bnd_named(psrc: @[u8], prog: @|arena|::ProgramArena, name: @[u8
     machine step_d(psrc: @[u8], prog: @|arena|::ProgramArena, name: @[u8], d: u64) -> bool
     requires d < 512 terminates? {
         let dc: |arena|::Decl = prog.decls[d];
-        let is_user: bool = dc.file_id == 0 || (dc.file_id < 64 && prog.mods.file_pkg_id[dc.file_id] != |arena|::PKG_OMEGA);
+        let dcfid: u64 = dc.file_id as u64;
+        let is_user: bool = dcfid == 0 || (dcfid < 64 && prog.mods.file_pkg_id[dcfid] != |arena|::PKG_OMEGA);
         let hit: bool = dc.kind == |arena|::DECL_BOUNDARY && is_user && span_eq(psrc, dc.name_start, dc.name_len, name);
         transition hit {
             true -> true,
@@ -4422,7 +4430,7 @@ requires did < 512 terminates? {
     }
     machine check_atoms(psrc: @[u8], prog: @|arena|::ProgramArena, did: u64, dr: u64) -> u64
     requires did < 512 terminates? {
-        let uses_core: bool = file_uses_core_unsafe(psrc, prog, prog.decls[did].file_id);
+        let uses_core: bool = file_uses_core_unsafe(psrc, prog, prog.decls[did].file_id as u64);
         let r0: u64 = match (dr & |arena|::REACH_BIT_RAW_MEM_READ) != 0 && (uses_core || !has_user_bnd_named(psrc, prog, "RawMemoryRead")) {
             true -> (1u64 << (STD_BIT_RAW_MEM_READ as u64)),
             _ -> 0
@@ -4671,13 +4679,14 @@ public machine verify_excluded_services_closure_with_facts_ex(
             _ -> 0
         };
         let d: |arena|::Decl = prog.decls[did];
-        let is_bnd_op: bool = d.parent_decl > 0 && d.parent_decl < 512 && prog.decls[d.parent_decl].kind == |arena|::DECL_BOUNDARY;
+        let dpd: u64 = d.parent_decl as u64;
+        let is_bnd_op: bool = dpd > 0 && dpd < 512 && prog.decls[dpd].kind == |arena|::DECL_BOUNDARY;
         let bnd_reach: u64 = match is_bnd_op {
             true -> bnd_op_clean_reach(psrc, prog, did),
             _ -> 0
         };
         let bnd_std_reach: u64 = match is_bnd_op {
-            true -> bnd_op_std_reach(psrc, prog, d.parent_decl, did),
+            true -> bnd_op_std_reach(psrc, prog, dpd, did),
             _ -> 0
         };
         let bad: bool = (((node_reach | bnd_reach) & excl_svc_mask) != 0)
@@ -4711,7 +4720,7 @@ public machine verify_excluded_services_closure_with_facts_ex(
         match to_d > 0 && to_d < 512 {
             true -> {
                 enqueue(visited, queue, q_len, to_d);
-                let pd: u64 = prog.decls[to_d].parent_decl;
+                let pd: u64 = prog.decls[to_d].parent_decl as u64;
                 match pd > 0 && pd < 512 && prog.decls[pd].kind == |arena|::DECL_BOUNDARY {
                     true -> enqueue_prov_impl(prog, prov, pd, to_d, visited, queue, q_len),
                     _ -> {}
@@ -4728,7 +4737,7 @@ public machine verify_excluded_services_closure_with_facts_ex(
     ) terminates? {
         let pl: |arena|::ProviderLookupRes = |arena|::lookup_provider(prov, slot_did, 0);
         match pl.found && !pl.ambiguous && pl.prov_kind == |arena|::PROV_CHECKED && pl.prov_decl > 0 && pl.prov_decl < 512 {
-            true -> scan_sat_rows(prog, pl.prov_decl, req_op_did, visited, queue, q_len, 1),
+            true -> scan_sat_rows(prog, pl.prov_decl as u64, req_op_did, visited, queue, q_len, 1),
             _ -> {}
         };
     }
@@ -4746,8 +4755,8 @@ public machine verify_excluded_services_closure_with_facts_ex(
         )
         requires r < 256 terminates? {
             let row: |arena|::SatisfiesRow = prog.sat_rows[r];
-            match row.sat_decl == sat_did && row.trait_op_decl == req_op_did && row.impl_decl > 0 && row.impl_decl < 512 {
-                true -> enqueue(visited, queue, q_len, row.impl_decl),
+            match (row.sat_decl as u64) == sat_did && (row.trait_op_decl as u64) == req_op_did && row.impl_decl > 0 && row.impl_decl < 512 {
+                true -> enqueue(visited, queue, q_len, row.impl_decl as u64),
                 _ -> {}
             };
             scan_sat_rows(prog, sat_did, req_op_did, visited, queue, q_len, r + 1);
@@ -4772,7 +4781,7 @@ public machine verify_excluded_services_closure_with_facts_ex(
             match (ef.prov_from[k] as u64) == did && to_d > 0 && to_d < 512 {
                 true -> {
                     enqueue(visited, queue, q_len, to_d);
-                    let pd: u64 = prog.decls[to_d].parent_decl;
+                    let pd: u64 = prog.decls[to_d].parent_decl as u64;
                     match pd > 0 && pd < 512 && prog.decls[pd].kind == |arena|::DECL_BOUNDARY {
                         true -> enqueue_prov_impl(prog, prov, pd, to_d, visited, queue, q_len),
                         _ -> {}
@@ -5066,7 +5075,7 @@ public machine cli_check_loaded_prog_prov_excl(
         ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
     ) -> bool
     requires did < 512 terminates? {
-        let mid: u64 = prog.decls[did].mono_id;
+        let mid: u64 = prog.decls[did].mono_id as u64;
         let sub: |mono|::TypeSubst = match mid > 0 {
             true -> |mono|::load_subst(mt, mid),
             _ -> |mono|::empty_subst()
@@ -5191,7 +5200,7 @@ machine optimize_body_with_mask_prov_excl(
     disable_opt_mask: u64
 ) -> bool
 requires did < 512 terminates? {
-    let mid: u64 = prog.decls[did].mono_id;
+    let mid: u64 = prog.decls[did].mono_id as u64;
     let sub: |mono|::TypeSubst = match mid > 0 {
         true -> |mono|::load_subst(mt, mid),
         _ -> |mono|::empty_subst()

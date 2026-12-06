@@ -699,7 +699,7 @@ machine sum_inhabited_mask(prog: @|arena|::ProgramArena, did: u64) -> u64 termin
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         transition d.kind == |arena|::DECL_DATA && (d.flags & |arena|::FLAG_IS_SUM) != 0 && d.first_member < 128 && d.member_count <= 64 {
-            true -> walk(prog, d.first_member, d.member_count, 0, 0),
+            true -> walk(prog, d.first_member as u64, d.member_count, 0, 0),
             _ -> 0
         }
     }
@@ -1054,8 +1054,8 @@ machine data_leaf_count_1(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminat
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_sum: bool = (d.flags & |arena|::FLAG_IS_SUM) != 0;
-        transition !is_sum && d.member_count > 0 && d.member_count <= 64 && d.first_member < 512 && d.first_member + d.member_count <= 512 {
-            true -> walk_m(prog, d.first_member, d.member_count, 0, 0),
+        transition !is_sum && d.member_count > 0 && d.member_count <= 64 && d.first_member < 512 && (d.first_member as u64) + d.member_count <= 512 {
+            true -> walk_m(prog, d.first_member as u64, d.member_count, 0, 0),
             _ -> 1
         }
     }
@@ -1086,8 +1086,8 @@ machine data_rec_leaf_count(prog: @|arena|::ProgramArena, ty: u16, _depth: u64) 
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_sum: bool = (d.flags & |arena|::FLAG_IS_SUM) != 0;
-        transition !is_sum && d.member_count > 0 && d.member_count <= 64 && d.first_member < 512 && d.first_member + d.member_count <= 512 {
-            true -> walk_m(prog, d.first_member, d.member_count, 0, 0),
+        transition !is_sum && d.member_count > 0 && d.member_count <= 64 && d.first_member < 512 && (d.first_member as u64) + d.member_count <= 512 {
+            true -> walk_m(prog, d.first_member as u64, d.member_count, 0, 0),
             _ -> 1
         }
     }
@@ -1746,8 +1746,8 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
     machine walk_reqs(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, cs: @mutable |cst|::CheckState)
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition d.first_req <= 512 && d.req_count <= 512 && d.first_req + d.req_count <= 512 {
-            true -> req_loop(prog, ir, d.first_req, d.first_req + d.req_count, cs),
+        transition d.first_req <= 512 && d.req_count <= 512 && (d.first_req as u64) + d.req_count <= 512 {
+            true -> req_loop(prog, ir, d.first_req as u64, (d.first_req as u64) + d.req_count, cs),
             _ -> {}
         }
     }
@@ -3285,11 +3285,11 @@ machine check_return_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins:
         }
         machine chk_gc(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, di: u64, did: u64) -> bool
         requires di < |fir|::MAX_INSTS, did < |arena|::MAX_DECLS terminates? {
-            let par: u64 = prog.decls[did].parent_decl;
+            let par: u64 = prog.decls[did].parent_decl as u64;
             let owner: u64 = match par == 0 { true -> did, _ -> par };
             let ins: |fir|::Inst = ir.insts[di];
             let cid: u64 = ins.arg0;
-            ins.op == |fir|::OP_CALL && cid > 0 && cid < |arena|::MAX_DECLS && prog.decls[cid].parent_decl == owner && ins.type_id == ir.ret_type
+            ins.op == |fir|::OP_CALL && cid > 0 && cid < |arena|::MAX_DECLS && (prog.decls[cid].parent_decl as u64) == owner && ins.type_id == ir.ret_type
         }
     }
     machine rgp_leaf(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, vid: u64) -> u8 terminates? {
@@ -7629,7 +7629,7 @@ requires did < |arena|::MAX_DECLS terminates? {
     walk_top(prog, did, 0)
     machine walk_top(prog: @|arena|::ProgramArena, cur: u64, hops: u64) -> u64
     requires cur < 512 terminates? {
-        let p: u64 = prog.decls[cur].parent_decl;
+        let p: u64 = prog.decls[cur].parent_decl as u64;
         transition p > 0 && p < 512 && hops < 8 {
             true -> walk_top(prog, p, hops + 1),
             _ -> cur
@@ -7716,7 +7716,7 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
         let cd: |arena|::Decl = prog.decls[eff_cid];
         let first_a: u64 = ins.arg1;
         let argc: u64 = ins.imm;
-        let fr: u64 = cd.first_req;
+        let fr: u64 = cd.first_req as u64;
         let rc: u64 = cd.req_count;
         let args_ok: bool = d.kind == |arena|::DECL_MACHINE
             && argc == d.param_count
@@ -7732,7 +7732,7 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
 
     machine record_and_check(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, callee_id: u64, eff_cid: u64, first_a: u64, argc: u64, r_start: u64, r_end: u64, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool
     requires callee_id < |arena|::MAX_DECLS, eff_cid < 512 terminates? {
-        let p_decl: u64 = prog.decls[callee_id].parent_decl;
+        let p_decl: u64 = prog.decls[callee_id].parent_decl as u64;
         let top_c: u64 = match p_decl > 0 { true -> top_owner_decl(prog, callee_id), _ -> 0 };
         match p_decl > 0 && (p_decl == ir.decl_id || top_c == (cs.nested_owner_did as u64)) {
             true -> record_nested_call_args(ir, callee_id, first_a, argc, idx, cs),
@@ -7893,7 +7893,7 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
         let cmin: SmInt = carrier_min(ty);
         let cmax: SmInt = carrier_max_sm(ty);
         let not_self_par: bool = callee_id != ir.decl_id
-            && (ir.decl_id == 0 || ir.decl_id >= 512 || prog.decls[ir.decl_id].parent_decl != callee_id);
+            && (ir.decl_id == 0 || ir.decl_id >= 512 || (prog.decls[ir.decl_id].parent_decl as u64) != callee_id);
         let gen_ok: bool = callee_id > 0 && callee_id < |arena|::MAX_DECLS && not_self_par
             && cs.ret_sum_dcount == prog.decl_count
             && prog.decl_count >= 1
@@ -9350,10 +9350,25 @@ machine check_slice_len_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i
             true -> {
                 record_rel_le(dst, prev, cs);
                 record_rel_le(prev, dst, cs);
+                fwd_rel_lt(dst, prev, 0, cs);
             },
             _ -> {}
         };
         set_val_bounds(dst, eff_lo, eff_hi, cs)
+    }
+    machine fwd_rel_lt(dst: u64, prev: u64, k: u64, cs: @mutable |cst|::CheckState) terminates? {
+        transition k < cs.rel_count && k < 32 {
+            true -> step_fwd(dst, prev, k, cs),
+            _ -> {}
+        }
+        machine step_fwd(dst: u64, prev: u64, k: u64, cs: @mutable |cst|::CheckState)
+        requires k < 32 terminates? {
+            match cs.rel_lhs[k] == prev && cs.rel_rhs[k] > 0 {
+                true -> record_rel_lt(dst, cs.rel_rhs[k], cs),
+                _ -> {}
+            };
+            transition { _ -> fwd_rel_lt(dst, prev, k + 1, cs) }
+        }
     }
     machine is_fixed_len_slice_val(ir: @|fir|::FlatIR, vid: u64) -> bool
     requires vid < |fir|::MAX_VALS terminates? {
@@ -10348,7 +10363,7 @@ machine is_data_field_erased(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, p
     }
     machine chk_d(prog: @|arena|::ProgramArena, did: u64, f_idx: u64) -> bool terminates? {
         transition did > 0 && did < |arena|::MAX_DECLS {
-            true -> chk_m(prog, prog.decls[did].first_member, f_idx),
+            true -> chk_m(prog, prog.decls[did].first_member as u64, f_idx),
             _ -> false
         }
     }
@@ -10408,7 +10423,7 @@ requires idx < |fir|::MAX_INSTS terminates? {
     machine chk_call_rt(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
         let cid: u64 = ins.arg0;
         transition cid > 0 && cid < |arena|::MAX_DECLS {
-            true -> walk_ca(prog, ir, prog.decls[cid].first_param, ins.arg1, ins.imm, 0, idx, ins.src_tok, cs),
+            true -> walk_ca(prog, ir, prog.decls[cid].first_param as u64, ins.arg1, ins.imm, 0, idx, ins.src_tok, cs),
             _ -> true
         }
     }
@@ -11316,7 +11331,7 @@ machine chk_find_data_tid(prog: @|arena|::ProgramArena, did: u64) -> u64 termina
     machine step(prog: @|arena|::ProgramArena, did: u64, i: u64) -> u64
     requires i < 256 terminates? {
         let te: |arena|::TypeEntry = prog.types[i];
-        transition (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && te.decl_id == did {
+        transition (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && (te.decl_id as u64) == did {
             true -> i,
             _ -> walk(prog, did, i + 1)
         }
@@ -16160,7 +16175,7 @@ machine publish_ret_sum(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u
     }
     machine dispatch(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, cs: @mutable |cst|::CheckState)
     requires did < |arena|::MAX_DECLS terminates? {
-        let par: u64 = prog.decls[did].parent_decl;
+        let par: u64 = prog.decls[did].parent_decl as u64;
         transition {
             par == 0 -> pub_top(ir, did, cs),
             _ -> {
@@ -16314,7 +16329,7 @@ machine check_machine_body(
         _ -> {
             match cs.ret_grp_active == 1 && cs.ret_grp_owner > 0 && (cs.ret_grp_owner as u64) < 512
                 && ir.decl_id > 0 && ir.decl_id < 512
-                && prog.decls[ir.decl_id].parent_decl == (cs.ret_grp_owner as u64) {
+                && (prog.decls[ir.decl_id].parent_decl as u64) == (cs.ret_grp_owner as u64) {
                 true -> {
                     cs.ret_grp_active = 0;
                     cs.ret_sum_valid[cs.ret_grp_owner as u64] = 0;

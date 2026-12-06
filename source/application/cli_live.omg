@@ -1364,7 +1364,7 @@ machine root_uses_system_import(
         }
         machine step_hi(prog_src: @[u8], prog: @|arena|::ProgramArena, fid: u64, k: u64) -> bool
         requires k < 128 terminates? {
-            transition prog.imports[k].file_id == fid && imp_is_system(prog_src, prog, k) {
+            transition (prog.imports[k].file_id as u64) == fid && imp_is_system(prog_src, prog, k) {
                 true -> true,
                 _ -> file_has_sys_imp(prog_src, prog, fid, k + 1)
             }
@@ -1382,7 +1382,7 @@ machine root_uses_system_import(
             let eal: u64 = prog.mods.imp_eff_alias_len[k];
             let as0: u64 = match eal > 0 { true -> eas, _ -> imp.alias_start };
             let al0: u64 = match eal > 0 { true -> eal, _ -> imp.alias_len };
-            let eq: bool = imp.file_id == fid && imp_is_system(prog_src, prog, k)
+            let eq: bool = (imp.file_id as u64) == fid && imp_is_system(prog_src, prog, k)
                 && al0 > 0 && al0 == tok_l
                 && tok_s <= prog_src.length && tok_l <= prog_src.length - tok_s
                 && as0 <= prog_src.length && al0 <= prog_src.length - as0
@@ -4426,7 +4426,7 @@ requires did < 512 terminates? {
     walk_ph(src, prog, did, depth, 0)
     machine walk_ph(src: @[u8], prog: @|arena|::ProgramArena, cur: u64, depth: u64, acc: u64) -> u64
     requires cur < 512 terminates? {
-        let par: u64 = prog.decls[cur].parent_decl;
+        let par: u64 = prog.decls[cur].parent_decl as u64;
         transition par > 0 && par < 512 && depth < 16 {
             true -> step_ph(src, prog, par, depth, acc),
             _ -> acc
@@ -4528,7 +4528,7 @@ machine ledger_intern_ref(
         let ph: u64 = comp_parent_hash(src, prog, did, 0);
         transition {
             d.file_id <= 1 -> excl_ledger_intern(l, cur_pkg, cur_fhash, ph, nh),
-            d.file_id < 64 -> res_xf_l(src, prog, sidx, d.file_id, ph, nh, l),
+            d.file_id < 64 -> res_xf_l(src, prog, sidx, d.file_id as u64, ph, nh, l),
             _ -> 0
         }
     }
@@ -4574,7 +4574,7 @@ machine match_batch_excl_targets(src: @[u8], prog: @|arena|::ProgramArena, tl: @
         let d: |arena|::Decl = prog.decls[did];
         let m: bool = d.kind == |arena|::DECL_BOUNDARY
             && |arena|::fnv1a_span(src, d.name_start, d.name_len) == nh
-            && match_decl_file(src, prog, d.file_id, pkg, fh);
+            && match_decl_file(src, prog, d.file_id as u64, pkg, fh);
         transition m {
             true -> prog.effects.boundary_bit[did],
             _ -> find_batch_bnd_bit(src, prog, pkg, fh, nh, did + 1)
@@ -4678,7 +4678,7 @@ requires did < 512 terminates? {
         let to_sid: u64 = ledger_intern_ref(src, prog, sidx, pkg_id, fhash, to_d, l);
         excl_ledger_add_edge(l, from_sid, to_sid);
         let td: |arena|::Decl = prog.decls[to_d];
-        let pd: u64 = td.parent_decl;
+        let pd: u64 = td.parent_decl as u64;
         match pd > 0 && pd < 512 && prog.decls[pd].kind == |arena|::DECL_BOUNDARY && to_sid > 0 && to_sid < 4096 {
             true -> mark_bnd_and_prov(src, prog, sidx, prov, batch_excl_svc_mask, excl_std_mask, fidx, pkg_id, fhash, from_sid, to_d, to_sid, pd, l),
             _ -> {}
@@ -4706,7 +4706,7 @@ requires did < 512 terminates? {
         };
         let pl: |arena|::ProviderLookupRes = |arena|::lookup_provider(prov, pd, 0);
         match pl.found && !pl.ambiguous && pl.prov_kind == |arena|::PROV_CHECKED && pl.prov_decl > 0 && pl.prov_decl < 512 {
-            true -> link_sat_rows(src, prog, sidx, pkg_id, fhash, pl.prov_decl, to_d, to_sid, l, 1),
+            true -> link_sat_rows(src, prog, sidx, pkg_id, fhash, pl.prov_decl as u64, to_d, to_sid, l, 1),
             _ -> {}
         };
     }
@@ -4727,9 +4727,9 @@ requires did < 512 terminates? {
         )
         requires from_sid < 4096, r < 256 terminates? {
             let row: |arena|::SatisfiesRow = prog.sat_rows[r];
-            match row.sat_decl == sat_did && row.trait_op_decl == req_op && row.impl_decl > 0 && row.impl_decl < 512 {
+            match (row.sat_decl as u64) == sat_did && (row.trait_op_decl as u64) == req_op && row.impl_decl > 0 && row.impl_decl < 512 {
                 true -> {
-                    let isid: u64 = ledger_intern_ref(src, prog, sidx, pkg_id, fhash, row.impl_decl, l);
+                    let isid: u64 = ledger_intern_ref(src, prog, sidx, pkg_id, fhash, row.impl_decl as u64, l);
                     excl_ledger_add_edge(l, from_sid, isid);
                 },
                 _ -> {}
@@ -5118,7 +5118,7 @@ machine resolve_decl_sym(src: @[u8], prog: @|arena|::ProgramArena, sidx: @|arena
         let nh: u64 = |arena|::fnv1a_span(src, d.name_start, d.name_len);
         transition {
             d.file_id <= 1 -> stream_sym_intern(link, cur_pkg, cur_fhash, comp_parent_hash(src, prog, did, 0), nh),
-            d.file_id < 64 -> res_xf(src, prog, sidx, d.file_id, nh, link),
+            d.file_id < 64 -> res_xf(src, prog, sidx, d.file_id as u64, nh, link),
             _ -> { link.ok = false; 0 }
         }
     }
@@ -5561,7 +5561,7 @@ machine is_gen_tpl(prog: @|arena|::ProgramArena, did: u64) -> bool
 requires did < 512 terminates? {
     let d: |arena|::Decl = prog.decls[did];
     let self_g: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && d.mono_origin_decl == 0;
-    let par: u64 = d.parent_decl;
+    let par: u64 = d.parent_decl as u64;
     let par_g: bool = par > 0 && par < 512 && (prog.decls[par].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && prog.decls[par].mono_origin_decl == 0;
     self_g || par_g
 }

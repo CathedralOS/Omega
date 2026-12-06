@@ -646,7 +646,7 @@ machine g9_find_first_bnd_op(prog: @|arena|::ProgramArena, d: u64) -> u64 termin
     requires d < 512 terminates? {
         let dc: |arena|::Decl = prog.decls[d];
         let is_bo: bool = dc.kind == |arena|::DECL_MACHINE && dc.parent_decl > 0 && dc.parent_decl < 512
-            && prog.decls[dc.parent_decl].kind == |arena|::DECL_BOUNDARY;
+            && prog.decls[dc.parent_decl as u64].kind == |arena|::DECL_BOUNDARY;
         transition is_bo {
             true -> d,
             _ -> g9_find_first_bnd_op(prog, d + 1)

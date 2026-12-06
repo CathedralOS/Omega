@@ -28,6 +28,7 @@ use {compiler_psi_to_native}/elf64.omg as elf64;
 use {compiler_psi_to_native}/obj_verify.omg as ov;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_package_manager}/package_key.omg as pkey;
+use {compiler_source_to_psi}/driver/driver.omg as driver;
 use cli.omg as cli;
 
 // --- Group 1: Extent-backed growable slab & linear conservation ---
@@ -67,10 +68,12 @@ machine g1_extent_slab_conservation() -> bool terminates? {
 
 // --- Group 2: >4096 tokens & >512 decls scaling with widened u32 buckets ---
 
-machine g2_scaling_tokens_decls() -> bool terminates? {
+machine g2_scaling_tokens_decls(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     let ok_tok: bool = test_tokens_5000();
     let ok_decl: bool = test_decls_550();
-    ok_tok && ok_decl
+    let ok_grow: bool = test_decls_grow_1024();
+    let ok_drv: bool = test_driver_sync_view(ts, prog);
+    ok_tok && ok_decl && ok_grow && ok_drv
 
     machine test_tokens_5000() -> bool terminates? {
         mutable sk: [u16; 256];
@@ -170,6 +173,81 @@ machine g2_scaling_tokens_decls() -> bool terminates? {
             true -> push_decls(pv, kinds, hashes, buckets, i + 1, limit),
             _ -> false
         }
+    }
+
+    machine test_decls_grow_1024() -> bool terminates? {
+        mutable k1: [u8; 256];
+        mutable h1: [u64; 256];
+        mutable b1: [u32; 512];
+        mutable pv1: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_EXTENT, 256, 512, 5);
+        let p1: bool = push_n_decls(@mutable pv1, @mutable k1[..], @mutable h1[..], @mutable b1[..], 1, 250);
+
+        mutable k2: [u8; 1024];
+        mutable h2: [u64; 1024];
+        mutable b2: [u32; 2048];
+        mutable pv2: |slab|::ProgramView = |slab|::prog_view_grow_copy(
+            @pv1, @k1[..], @h1[..],
+            @mutable k2[..], @mutable h2[..], @mutable b2[..],
+            1024, 2048, 6
+        );
+        // Advance past 512 and verify slice-backed >512 lookup and kind/hash accessors
+        pv2.decl_count = 590;
+        let d591: u32 = |slab|::prog_view_push_decl(@mutable pv2, @mutable k2[..], @mutable h2[..], @mutable b2[..], |arena|::DECL_DATA, 591u64 * 1000003u64);
+        p1 && pv2.ok && pv2.growth_count == 1 && pv2.decl_count == 591 && d591 == 591
+            && |slab|::prog_view_lookup_hash(@pv2, @h2[..], @b2[..], 1u64 * 1000003u64) == 1
+            && |slab|::prog_view_lookup_hash(@pv2, @h2[..], @b2[..], 250u64 * 1000003u64) == 250
+            && |slab|::prog_view_lookup_hash(@pv2, @h2[..], @b2[..], 591u64 * 1000003u64) == 591
+            && |slab|::prog_view_kind_at(@pv2, @k2[..], 250u32) == |arena|::DECL_MACHINE
+            && |slab|::prog_view_kind_at(@pv2, @k2[..], 591u32) == |arena|::DECL_DATA
+            && |slab|::prog_view_hash_at(@pv2, @h2[..], 591u32) == 591u64 * 1000003u64
+    }
+
+    machine push_n_decls(
+        pv: @mutable |slab|::ProgramView,
+        kinds: @mutable [u8], hashes: @mutable [u64], buckets: @mutable [u32],
+        i: u64, limit: u64
+    ) -> bool
+    requires limit <= 1024 terminates? {
+        transition i <= limit {
+            true -> step_nd(pv, kinds, hashes, buckets, i, limit),
+            _ -> true
+        }
+    }
+    machine step_nd(
+        pv: @mutable |slab|::ProgramView,
+        kinds: @mutable [u8], hashes: @mutable [u64], buckets: @mutable [u32],
+        i: u64, limit: u64
+    ) -> bool
+    requires i <= limit, limit <= 1024 terminates? {
+        let did: u32 = |slab|::prog_view_push_decl(pv, kinds, hashes, buckets, |arena|::DECL_MACHINE, i * 1000003u64);
+        transition did > 0 {
+            true -> push_n_decls(pv, kinds, hashes, buckets, i + 1, limit),
+            _ -> false
+        }
+    }
+
+    machine test_driver_sync_view(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+        let src: [u8; 44] = "data Pt { x: u64; } machine main() -> u8 {0}";
+        mutable k: [u8; 64];
+        mutable h: [u64; 64];
+        mutable b: [u32; 128];
+        mutable pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_STACK, 64, 128, 0);
+        |arena|::reset_program(prog);
+        |lex|::reset_tokens(ts);
+        let d1: |arena|::Decl = |arena|::Decl {
+            kind: |arena|::DECL_DATA, flags: 0, copy_kind: |arena|::COPY_COPY, ret_lifetime_origin: 0,
+            file_id: 1, parent_decl: 0, name_start: 5, name_len: 2,
+            body_start: 0, body_len: 0, first_param: 0, param_count: 0,
+            first_member: 0, member_count: 0, ret_type_start: 0, ret_type_len: 0,
+            first_req: 0, req_count: 0, first_contract: 0, contract_count: 0,
+            first_lifetime: 0, lifetime_count: 0, first_gparam: 0, gparam_count: 0,
+            alias_type_start: 0, alias_type_len: 0, mono_origin_decl: 0, mono_id: 0,
+            byte_size: 8, align: 8, const_val: 0
+        };
+        let pushed: bool = |arena|::push_decl(prog, d1, 5);
+        let synced: bool = pushed && |driver|::sync_arena_to_program_view(@src[..], prog, @mutable pv, @mutable k[..], @mutable h[..], @mutable b[..]);
+        let pt_h: u64 = |arena|::fnv1a_span(@src[..], 5, 2);
+        synced && pv.decl_count == 1 && |driver|::lookup_decl_in_program_view(@pv, @h[..], @b[..], pt_h) == 1
     }
 }
 
@@ -750,7 +828,7 @@ public machine run_all_diag(
 ) -> u64 terminates? {
     transition {
         !g1_extent_slab_conservation()          -> 1,
-        !g2_scaling_tokens_decls()              -> 2,
+        !g2_scaling_tokens_decls(ts, prog)      -> 2,
         !g3_psi_sec6_summary(prog)              -> 3,
         !g4_zero_relex_cross_pkg_link()         -> 4,
         !g5_dynamic_pe64_elf64_chkstk(out)      -> 5,

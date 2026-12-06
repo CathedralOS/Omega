@@ -676,7 +676,7 @@ machine compile_and_check_mono_prov(
     requires idx < 512, did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
-        let par_tpl: bool = d.parent_decl > 0 && d.parent_decl < 512 && is_parent_tpl(prog, d.parent_decl);
+        let par_tpl: bool = d.parent_decl > 0 && d.parent_decl < 512 && is_parent_tpl(prog, d.parent_decl as u64);
         transition d.kind == |arena|::DECL_MACHINE && !is_tpl && !par_tpl {
             true -> check_one(src, run_chk, prov, ts, prog, mono, use_topo, idx, lim, did, ir, cs),
             _ -> walk_decls(src, run_chk, prov, ts, prog, mono, use_topo, idx + 1, lim, ir, cs)

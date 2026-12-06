@@ -144,7 +144,7 @@ public machine compile_indexed_to_pe64_prov(
     img.len = 0;
     img.ok = false;
     let init_decls: u64 = prog.decl_count;
-    let start_main: u64 = prov.entry_decl;
+    let start_main: u64 = prov.entry_decl as u64;
     transition prog.ok {
         true -> emit_all(src, prov, ts, prog, mono, 1, init_decls, start_main, ir, cs, out, img),
         _ -> false
@@ -164,7 +164,7 @@ public machine compile_indexed_to_pe64_prov(
             && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0
             && (d.flags & |arena|::FLAG_HAS_BODY) != 0
             && d.mono_origin_decl == 0
-            && !parent_is_template(prog, d.parent_decl);
+            && !parent_is_template(prog, d.parent_decl as u64);
         transition is_concrete_m {
             true -> compile_one(src, prov, ts, prog, mono, did, d, init_decls, main_id, ir, cs, out, img),
             _ -> emit_all(src, prov, ts, prog, mono, did + 1, init_decls, main_id, ir, cs, out, img)

@@ -83,8 +83,8 @@ requires did < 512 terminates? {
     let axiom: bool = (program.decl_proof_flags[did] & |arena|::FLAG_IS_AXIOM) != 0;
     transition out < 64 && name < INVALID && ty < INVALID && body < INVALID
         && d.name_len <= 262144 && d.ret_type_len <= 262144 && d.body_len <= 262144
-        && d.first_param <= 1024 && d.param_count <= 1024 - d.first_param
-        && retain_parameters(proofs, source, program, d.first_param, d.first_param + d.param_count) {
+        && d.first_param <= 1024 && d.param_count <= 1024 - (d.first_param as u64)
+        && retain_parameters(proofs, source, program, d.first_param as u64, (d.first_param as u64) + d.param_count) {
         true -> {
             mutable decl: |kernel|::MathDeclDesc = match axiom {
                 true -> |kernel|::math_decl_axiom(name, d.name_len as u32, ty, d.ret_type_len as u32),
@@ -92,7 +92,7 @@ requires did < 512 terminates? {
             };
             decl.authored = true;
             decl.exported = (d.flags & |arena|::FLAG_PUBLIC) != 0;
-            decl.file_id = match owner > 0 { true -> owner, false -> d.file_id };
+            decl.file_id = match owner > 0 { true -> owner, false -> (d.file_id as u64) };
             decl.first_parameter = first;
             decl.parameter_count = d.param_count;
             proofs.declarations[out] = decl;
@@ -143,7 +143,7 @@ public machine resolve_indexed_imports(source: @[u8], program: @|arena|::Program
     machine walk(source: @[u8], program: @|arena|::ProgramArena, targets: @mutable ResolvedImports, i: u64) terminates? {
         transition i <= program.import_count && i < 128 {
             true -> {
-                let owner: u64 = program.imports[i].file_id;
+                let owner: u64 = program.imports[i].file_id as u64;
                 let file: u64 = |arena|::resolve_file_alias(source, program, owner, program.mods.imp_eff_alias_start[i], program.mods.imp_eff_alias_len[i]);
                 targets.files[i] = file;
                 targets.public_only[i] = owner < 64 && file < 64 && program.mods.file_pkg_id[owner] != program.mods.file_pkg_id[file];
@@ -189,7 +189,7 @@ machine retain_imports(proofs: @mutable DeclarationProofs, source: @[u8], progra
                 && bytes_equal(@source[rel..rel + len], "language/core/foundation.omg");
             let start: u64 = program.mods.imp_eff_alias_start[i];
             let size: u64 = program.mods.imp_eff_alias_len[i];
-            let file: u64 = match owner > 0 { true -> owner, false -> program.imports[i].file_id };
+            let file: u64 = match owner > 0 { true -> owner, false -> (program.imports[i].file_id as u64) };
             let linked: u64 = targets.files[i];
             let target_file: u64 = match foundation { true -> |kernel|::FOUNDATION_FILE, false -> linked };
             let public_only: bool = !foundation && targets.public_only[i];

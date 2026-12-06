@@ -4276,7 +4276,7 @@ machine declared_build_entry(src: @[u8], prog: @|arena|::ProgramArena) -> u8 ter
     requires id < 512 terminates? {
         let d: |arena|::Decl = prog.decls[id];
         transition d.body_len > 0 && d.param_count == 1 && d.first_param > 0 && d.first_param < 1024 {
-            true -> match (prog.param_flags[d.first_param] & |arena|::PARAM_ERASED) == 0 { true -> LOAD_ERR_NONE, _ -> LOAD_ERR_BUILD_RECEIVER },
+            true -> match (prog.param_flags[d.first_param as u64] & |arena|::PARAM_ERASED) == 0 { true -> LOAD_ERR_NONE, _ -> LOAD_ERR_BUILD_RECEIVER },
             _ -> LOAD_ERR_BUILD_RECEIVER
         }
     }
@@ -5338,7 +5338,7 @@ public machine materialize_stream_boundaries(
                 flags: |arena|::FLAG_PUBLIC,
                 copy_kind: 0,
                 ret_lifetime_origin: 0,
-                file_id: prog.file_count,
+                file_id: |arena|::to_handle_u32(prog.file_count),
                 parent_decl: 0,
                 name_start: ns,
                 name_len: nl,
@@ -5409,7 +5409,7 @@ public machine materialize_stream_stubs_for_file_ex(
 ) terminates? {
     let orig_decls: u64 = prog.decl_count;
     let cur_fid: u64 = match orig_decls > 0 && prog.decls[1].file_id > 0 && prog.decls[1].file_id < 64 {
-        true -> prog.decls[1].file_id,
+        true -> prog.decls[1].file_id as u64,
         _ -> prog.file_count
     };
     transition sidx.active != 0 && sidx.count > 0 && cur_fid > 0 && cur_fid < 64 {
@@ -5501,7 +5501,7 @@ public machine materialize_stream_stubs_for_file_ex(
                         true -> push_stub_fields_bloom(prog, sidx, fstart, fcnt, 0, 0, bloom),
                         _ -> push_stub_fields(prog, sidx, fstart, fcnt, 0, 0)
                     };
-                    prog.decls[did].first_member = fm;
+                    prog.decls[did].first_member = |arena|::to_handle_u32(fm);
                     prog.decls[did].member_count = mc;
                     prog.decls[did].body_start = 0;
                 },
@@ -5680,7 +5680,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 true -> match edid > 0 {
                     true -> |arena|::intern_type(prog, |arena|::TypeEntry {
                         kind: |arena|::TYK_RECORD, flags: 0, layout_flags: 0, copy_kind: 1, lifetime_id: 0,
-                        elem_ty: 0, decl_id: edid, array_len: 0, bit_width: 0, byte_size: eff_stride, align: 8
+                        elem_ty: 0, decl_id: |arena|::to_handle_u32(edid), array_len: 0, bit_width: 0, byte_size: eff_stride, align: 8
                     }),
                     _ -> 0
                 },
@@ -5774,7 +5774,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 uninhabited: 0,
                 name_start: sf.name_hash,
                 name_len: 0,
-                first_field: vf_first,
+                first_field: |arena|::to_handle_u32(vf_first),
                 field_count: vf_cnt,
                 payload_size: sf.elem_stride as u64,
                 payload_align: sf.elem_type_id as u64
@@ -5973,15 +5973,15 @@ public machine materialize_stream_stubs_for_file_ex(
                 flags: clean_flags,
                 copy_kind: e.copy_kind,
                 ret_lifetime_origin: 0,
-                file_id: fid,
+                file_id: |arena|::to_handle_u32(fid),
                 parent_decl: 0,
                 name_start: ns,
                 name_len: nl,
                 body_start: deferred_sub,
                 body_len: 0,
-                first_param: fp,
+                first_param: |arena|::to_handle_u32(fp),
                 param_count: pcnt,
-                first_member: fm,
+                first_member: |arena|::to_handle_u32(fm),
                 member_count: mc,
                 ret_type_start: 0,
                 ret_type_len: 0,
@@ -6298,7 +6298,7 @@ public machine materialize_stream_stubs_for_file_ex(
             bloom: @mutable DotBloom, covered: @mutable [u8; 512], seen_local: @mutable [u64; 128], seen_qual: @mutable [u64; 64]
         ) requires did < 512 terminates? {
             let d: |arena|::Decl = prog.decls[did];
-            let par_cov: bool = d.parent_decl > 0 && d.parent_decl < 512 && covered[d.parent_decl] != 0;
+            let par_cov: bool = d.parent_decl > 0 && d.parent_decl < 512 && covered[d.parent_decl as u64] != 0;
             let has_b: bool = !par_cov && d.kind == |arena|::DECL_MACHINE
                 && (d.flags & |arena|::FLAG_HAS_BODY) != 0
                 && d.body_len > 0
@@ -6317,7 +6317,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 _ -> {}
             };
             match !par_cov && d.kind == |arena|::DECL_MACHINE && d.contract_count > 0 && d.first_contract > 0 {
-                true -> scan_decl_contracts(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, d.first_contract, d.contract_count, 0, bloom, seen_local, seen_qual),
+                true -> scan_decl_contracts(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, d.first_contract as u64, d.contract_count, 0, bloom, seen_local, seen_qual),
                 _ -> {}
             };
             transition { _ -> scan_decl_bodies(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, lim, did + 1, bloom, covered, seen_local, seen_qual) }
@@ -6614,7 +6614,7 @@ requires did < 512 terminates? {
     walk_ph(src, prog, did, depth, 0)
     machine walk_ph(src: @[u8], prog: @|arena|::ProgramArena, cur: u64, depth: u64, acc: u64) -> u64
     requires cur < 512 terminates? {
-        let par: u64 = prog.decls[cur].parent_decl;
+        let par: u64 = prog.decls[cur].parent_decl as u64;
         transition par > 0 && par < 512 && depth < 16 {
             true -> step_ph(src, prog, par, depth, acc),
             _ -> acc
@@ -6662,7 +6662,7 @@ machine resolve_batch_decl_sym(
                 let ph: u64 = compute_parent_hash(src, prog, did, 0);
                 stream_sym_intern(link, cur_pkg, cur_fhash, ph, nh)
             },
-            d.file_id < 64 -> res_cross_file(src, prog, sidx, d.file_id, nh, link),
+            d.file_id < 64 -> res_cross_file(src, prog, sidx, d.file_id as u64, nh, link),
             _ -> {
                 link.ok = false;
                 0
@@ -7930,7 +7930,7 @@ reaches |fsauth|::FilesystemContentRead
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let self_g: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && d.mono_origin_decl == 0;
-        let par: u64 = d.parent_decl;
+        let par: u64 = d.parent_decl as u64;
         let par_g: bool = par > 0 && par < 512 && (prog.decls[par].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && prog.decls[par].mono_origin_decl == 0;
         self_g || par_g
     }
@@ -8189,6 +8189,45 @@ reaches |fsauth|::FilesystemContentRead
                 let ed: |arena|::Decl = prog.decls[did];
                 fail_p2_named(stats, src, ed.name_start, ed.name_len, fidx, STREAM_FAIL_EMIT, 6, ed.name_start)
             }
+        }
+    }
+}
+
+public machine sync_stream_decls_to_program_view(
+    sidx: @|arena|::StreamDeclIndex,
+    pv: @mutable |slab|::ProgramView,
+    decl_kinds: @mutable [u8],
+    decl_hashes: @mutable [u64],
+    buckets: @mutable [u32]
+) -> bool terminates? {
+    walk_sidx(sidx, pv, decl_kinds, decl_hashes, buckets, 1)
+    machine walk_sidx(
+        sidx: @|arena|::StreamDeclIndex,
+        pv: @mutable |slab|::ProgramView,
+        decl_kinds: @mutable [u8],
+        decl_hashes: @mutable [u64],
+        buckets: @mutable [u32],
+        slot: u64
+    ) -> bool terminates? {
+        transition slot <= sidx.count && slot < 8192 {
+            true -> step_sidx(sidx, pv, decl_kinds, decl_hashes, buckets, slot),
+            _ -> pv.ok
+        }
+    }
+    machine step_sidx(
+        sidx: @|arena|::StreamDeclIndex,
+        pv: @mutable |slab|::ProgramView,
+        decl_kinds: @mutable [u8],
+        decl_hashes: @mutable [u64],
+        buckets: @mutable [u32],
+        slot: u64
+    ) -> bool
+    requires slot < 8192 terminates? {
+        let e: |arena|::StreamDeclSummary = sidx.entries[slot];
+        let id: u32 = |slab|::prog_view_push_decl(pv, decl_kinds, decl_hashes, buckets, e.kind, e.name_hash);
+        transition id > 0 {
+            true -> walk_sidx(sidx, pv, decl_kinds, decl_hashes, buckets, slot + 1),
+            _ -> false
         }
     }
 }

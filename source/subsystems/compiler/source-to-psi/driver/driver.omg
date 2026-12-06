@@ -2,6 +2,7 @@
 // the same body selection, lowering and checks before consuming the result.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use index.omg as index;
 use mono.omg as mono;
@@ -250,7 +251,7 @@ machine lower_decl_with_mono(
     ir: @mutable |fir|::FlatIR
 ) -> bool
 requires did < 512 terminates? {
-    let mid: u64 = prog.decls[did].mono_id;
+    let mid: u64 = prog.decls[did].mono_id as u64;
     let sub: |mono|::TypeSubst = match mid > 0 {
         true -> |mono|::load_subst(mt, mid),
         _ -> |mono|::empty_subst()
@@ -270,7 +271,7 @@ machine is_entry_start_decl_name(src: @[u8], s: u64, l: u64) -> bool terminates?
 
 machine decl_is_user_pkg(prog: @|arena|::ProgramArena, d: |arena|::Decl) -> bool terminates? {
     transition d.file_id > 0 && d.file_id < 64 {
-        true -> (prog.mods.file_pkg_id[d.file_id] != |arena|::PKG_OMEGA),
+        true -> (prog.mods.file_pkg_id[d.file_id as u64] != |arena|::PKG_OMEGA),
         _ -> true
     }
 }
@@ -278,7 +279,7 @@ machine decl_is_user_pkg(prog: @|arena|::ProgramArena, d: |arena|::Decl) -> bool
 machine decl_has_mono_gparam(prog: @|arena|::ProgramArena, did: u64) -> bool
 requires did < 512 terminates? {
     let d: |arena|::Decl = prog.decls[did];
-    walk(prog, d.first_gparam, d.gparam_count, 0)
+    walk(prog, d.first_gparam as u64, d.gparam_count, 0)
     machine walk(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64) -> bool terminates? {
         transition k < gc && fg > 0 && fg < 256 && k < 32 && fg + k < 256 {
             true -> step(prog, fg, gc, k),
@@ -299,7 +300,7 @@ requires did < 512 terminates? {
     let d: |arena|::Decl = prog.decls[did];
     let self_gen: bool = d.gparam_count > 0 && d.mono_origin_decl == 0
         && decl_has_mono_gparam(prog, did);
-    let par: u64 = d.parent_decl;
+    let par: u64 = d.parent_decl as u64;
     let par_gen: bool = par > 0 && par < 512 && prog.decls[par].gparam_count > 0
         && prog.decls[par].mono_origin_decl == 0 && decl_has_mono_gparam(prog, par);
     self_gen || par_gen
@@ -312,7 +313,7 @@ public machine decl_matches_entry(
     entry_name_s: u64,
     entry_name_l: u64
 ) -> bool terminates? {
-    let fid_ok: bool = entry_fid == 0 || d.file_id == entry_fid;
+    let fid_ok: bool = entry_fid == 0 || (d.file_id as u64) == entry_fid;
     transition fid_ok {
         true -> match entry_name_l > 0 {
             true -> |index|::spans_eq(src, d.name_start, d.name_len, entry_name_s, entry_name_l),
@@ -416,4 +417,71 @@ requires did < 512 terminates? {
         && (d.flags & |arena|::FLAG_HAS_BODY) != 0
         && !decl_is_generic_tpl(prog, did)
         && (!project || decl_is_user_pkg(prog, d))
+}
+
+public machine sync_arena_to_program_view(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    pv: @mutable |slab|::ProgramView,
+    decl_kinds: @mutable [u8],
+    decl_hashes: @mutable [u64],
+    buckets: @mutable [u32]
+) -> bool terminates? {
+    walk_sync(src, prog, pv, decl_kinds, decl_hashes, buckets, 1)
+    machine walk_sync(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        pv: @mutable |slab|::ProgramView,
+        decl_kinds: @mutable [u8],
+        decl_hashes: @mutable [u64],
+        buckets: @mutable [u32],
+        did: u64
+    ) -> bool terminates? {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> step_sync(src, prog, pv, decl_kinds, decl_hashes, buckets, did),
+            _ -> pv.ok
+        }
+    }
+    machine step_sync(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        pv: @mutable |slab|::ProgramView,
+        decl_kinds: @mutable [u8],
+        decl_hashes: @mutable [u64],
+        buckets: @mutable [u32],
+        did: u64
+    ) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let nh: u64 = |arena|::fnv1a_span(src, d.name_start, d.name_len);
+        let id: u32 = |slab|::prog_view_push_decl(pv, decl_kinds, decl_hashes, buckets, d.kind, nh);
+        transition id > 0 {
+            true -> walk_sync(src, prog, pv, decl_kinds, decl_hashes, buckets, did + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine lookup_decl_in_program_view(
+    pv: @|slab|::ProgramView,
+    decl_hashes: @[u64],
+    buckets: @[u32],
+    name_hash: u64
+) -> u32 terminates? {
+    |slab|::prog_view_lookup_hash(pv, decl_hashes, buckets, name_hash)
+}
+
+public machine check_loaded_program_with_view(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    pv: @mutable |slab|::ProgramView,
+    decl_kinds: @mutable [u8],
+    decl_hashes: @mutable [u64],
+    buckets: @mutable [u32],
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    sync_arena_to_program_view(src, prog, pv, decl_kinds, decl_hashes, buckets)
+        && check_program(src, true, ts, prog, ir, cs)
 }

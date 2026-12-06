@@ -407,6 +407,162 @@ public machine prog_view_lookup_hash(
     }
 }
 
+public machine prog_view_kind_at(view: @ProgramView, decl_kinds: @[u8], did: u32) -> u8 terminates? {
+    let idx: u64 = did as u64;
+    transition view.ok && did > 0 && did <= view.decl_count && idx < decl_kinds.length {
+        true -> read_k(decl_kinds, idx),
+        _ -> 0
+    }
+    machine read_k(decl_kinds: @[u8], idx: u64) -> u8 requires idx < decl_kinds.length terminates? {
+        decl_kinds[idx]
+    }
+}
+
+public machine prog_view_hash_at(view: @ProgramView, decl_hashes: @[u64], did: u32) -> u64 terminates? {
+    let idx: u64 = did as u64;
+    transition view.ok && did > 0 && did <= view.decl_count && idx < decl_hashes.length {
+        true -> read_h(decl_hashes, idx),
+        _ -> 0
+    }
+    machine read_h(decl_hashes: @[u64], idx: u64) -> u64 requires idx < decl_hashes.length terminates? {
+        decl_hashes[idx]
+    }
+}
+
+public machine prog_view_grow_copy(
+    old_view: @ProgramView,
+    old_kinds: @[u8],
+    old_hashes: @[u64],
+    new_kinds: @mutable [u8],
+    new_hashes: @mutable [u64],
+    new_buckets: @mutable [u32],
+    new_decl_cap: u32,
+    new_bucket_cap: u32,
+    new_extent_id: u32
+) -> ProgramView terminates? {
+    let dc: u64 = old_view.decl_count as u64;
+    let ndc: u64 = new_decl_cap as u64;
+    let nbc: u64 = new_bucket_cap as u64;
+    let pow2: bool = new_bucket_cap >= 2 && ((new_bucket_cap & (new_bucket_cap - 1)) == 0);
+    transition old_view.ok
+        && pow2
+        && new_decl_cap > old_view.decl_cap
+        && dc < ndc
+        && dc < old_kinds.length
+        && dc < old_hashes.length
+        && ndc <= new_kinds.length
+        && ndc <= new_hashes.length
+        && nbc > 0
+        && nbc <= 4294967295
+        && nbc <= new_buckets.length
+    {
+        true -> do_grow(old_view, old_kinds, old_hashes, new_kinds, new_hashes, new_buckets, new_decl_cap, new_bucket_cap, new_extent_id, dc, nbc),
+        _ -> ProgramView {
+            mode: old_view.mode,
+            decl_count: 0,
+            decl_cap: 0,
+            bucket_cap: 0,
+            growth_count: old_view.growth_count,
+            extent_id: 0,
+            err_code: SLAB_ERR_INVALID_GROW,
+            ok: false
+        }
+    }
+
+    machine do_grow(
+        old_view: @ProgramView,
+        old_kinds: @[u8],
+        old_hashes: @[u64],
+        new_kinds: @mutable [u8],
+        new_hashes: @mutable [u64],
+        new_buckets: @mutable [u32],
+        new_decl_cap: u32,
+        new_bucket_cap: u32,
+        new_extent_id: u32,
+        dc: u64,
+        nbc: u64
+    ) -> ProgramView
+    requires dc < old_kinds.length, dc < old_hashes.length, dc < new_kinds.length, dc < new_hashes.length, nbc > 0, nbc <= new_buckets.length terminates? {
+        zero_buckets(new_buckets, 0, nbc);
+        copy_decls(old_kinds, old_hashes, new_kinds, new_hashes, new_buckets, 1, dc, nbc);
+        ProgramView {
+            mode: old_view.mode,
+            decl_count: old_view.decl_count,
+            decl_cap: new_decl_cap,
+            bucket_cap: new_bucket_cap,
+            growth_count: match old_view.growth_count < 4294967295u32 { true -> old_view.growth_count + 1, _ -> old_view.growth_count },
+            extent_id: new_extent_id,
+            err_code: SLAB_ERR_NONE,
+            ok: true
+        }
+    }
+
+    machine zero_buckets(buckets: @mutable [u32], i: u64, nbc: u64)
+    requires nbc <= buckets.length terminates? {
+        transition i < nbc {
+            true -> step_z(buckets, i, nbc),
+            _ -> {}
+        }
+        machine step_z(buckets: @mutable [u32], i: u64, nbc: u64)
+        requires i < nbc, nbc <= buckets.length terminates? {
+            buckets[i] = 0;
+            transition { _ -> zero_buckets(buckets, i + 1, nbc) }
+        }
+    }
+
+    machine copy_decls(
+        old_kinds: @[u8],
+        old_hashes: @[u64],
+        new_kinds: @mutable [u8],
+        new_hashes: @mutable [u64],
+        new_buckets: @mutable [u32],
+        i: u64,
+        dc: u64,
+        nbc: u64
+    )
+    requires dc < old_kinds.length, dc < old_hashes.length, dc < new_kinds.length, dc < new_hashes.length, nbc > 0, nbc <= new_buckets.length terminates? {
+        transition i <= dc {
+            true -> copy_one(old_kinds, old_hashes, new_kinds, new_hashes, new_buckets, i, dc, nbc),
+            _ -> {}
+        }
+    }
+
+    machine copy_one(
+        old_kinds: @[u8],
+        old_hashes: @[u64],
+        new_kinds: @mutable [u8],
+        new_hashes: @mutable [u64],
+        new_buckets: @mutable [u32],
+        i: u64,
+        dc: u64,
+        nbc: u64
+    )
+    requires i <= dc, dc < old_kinds.length, dc < old_hashes.length, dc < new_kinds.length, dc < new_hashes.length, nbc > 0, nbc <= new_buckets.length terminates? {
+        let h: u64 = old_hashes[i];
+        new_kinds[i] = old_kinds[i];
+        new_hashes[i] = h;
+        let mask: u64 = nbc - 1;
+        let id32: u32 = match i <= 4294967295u64 { true -> i as u32, _ -> 0u32 };
+        insert_bucket(new_buckets, id32, h & mask, mask, 0, nbc);
+        copy_decls(old_kinds, old_hashes, new_kinds, new_hashes, new_buckets, i + 1, dc, nbc);
+    }
+
+    machine insert_bucket(buckets: @mutable [u32], did: u32, slot: u64, mask: u64, steps: u64, nbc: u64)
+    requires nbc > 0, nbc <= buckets.length terminates? {
+        transition steps < nbc && slot < nbc {
+            true -> step_ins(buckets, did, slot, mask, steps, nbc),
+            _ -> {}
+        }
+        machine step_ins(buckets: @mutable [u32], did: u32, slot: u64, mask: u64, steps: u64, nbc: u64)
+        requires nbc > 0, nbc <= buckets.length, steps < nbc, slot < nbc terminates? {
+            transition buckets[slot] == 0 {
+                true -> { buckets[slot] = did; },
+                _ -> insert_bucket(buckets, did, (slot + 1) & mask, mask, steps + 1, nbc)
+            }
+        }
+    }
+}
+
 // --- Dual-Mode Growable `OutputView` (widened `u32` fixup target IDs, >64 KiB code) ---
 
 public data OutputView [copy] {

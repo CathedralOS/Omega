@@ -180,7 +180,7 @@ machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream
     // Positive 1: positional & named evidence binders (`Order satisfies Trait<...>` and `const Buf: Trait<'a, T>`) across trait, machine, data, trait requirement, and concrete conformance.
     let pos_mixed: [u8; 546] = "trait Reading { machine floor() -> u64; } trait Ranked<T> { machine cmp(a: T, b: T) -> bool; } trait Buffered<'a, T> {} trait Carrier<Mark, Reader satisfies Reading, Tag> { machine floor() -> u64 { Reading::floor::<Reader>() } } trait Sorter { machine sort<T, const Order: Ranked<T>>(x: T) -> T; } machine pick<'a, T, Order satisfies Ranked<T>, const Buf: Buffered<'a, T>>(x: T) -> T { x } data Boxed<T, Order satisfies Ranked<T>> { value: T; } Seven satisfies Reading { machine floor() -> u64 { 7 } } Chosen satisfies Carrier<u64, Seven, i32> {}";
     let p1_scan: bool = |index|::scan_file(@pos_mixed[..], ts, prog);
-    let gp_base: u64 = prog.decls[6].first_gparam;
+    let gp_base: u64 = prog.decls[6].first_gparam as u64;
     let ok_p1: bool = p1_scan
         && prog.ok
         && prog.decls[6].kind == |arena|::DECL_TRAIT
