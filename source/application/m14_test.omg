@@ -439,6 +439,119 @@ machine test_group9_build_and_cli(
         && |cli|::validate_build_target(@cfg, |cli|::TGT_WINDOWS_ARM64) == |cli|::CHK_BUILD_MISSING_ENTRY;
 
     p_all && cli_pos && neg_tgt && neg_dup && neg_miss
+        && test_group9_enable_unsafe(ts, prog, ir, cs, out, @mutable cfg, @mutable prov)
+}
+
+machine test_group9_enable_unsafe_part1(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    cfg: @mutable |cli|::BuildConfig,
+    prov: @mutable |arena|::ProviderTable
+) -> bool terminates? {
+    // 1. Positive: all 4 core UnsafeAtom boundary traits admitted (bits 3,4,5,7 -> mask 4+8+16+64 = 92)
+    let b_all4: @[u8] = "use {omega}/language/core/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder); Build::enable_unsafe::<|unsafe|::RawMemoryWrite>(builder); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder); }";
+    let ok_all4: bool = |cli|::parse_build_file(b_all4, ts, cfg, prov)
+        && cfg.ok && prov.ok && !cfg.unsafe_parent_rejected
+        && prov.admitted_unsafe_mask == 92 && cfg.admitted_unsafe_mask == 92;
+
+    // 2. Positive: core alias `trust` and default `|<stem>|` alias (`|unsafe|`) for unaliased core import
+    let b_alias: @[u8] = "use {omega}/language/core/unsafe.omg as trust; use {omega}/language/core/unsafe.omg; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
+    let ok_alias: bool = |cli|::parse_build_file(b_alias, ts, cfg, prov)
+        && cfg.ok && prov.ok && prov.admitted_unsafe_mask == 80;
+
+    // 2b. Negative twins for unqualified / missing core import / lookalike bypass (B2 / R2-B5):
+    let b_unqual_alias_only: @[u8] = "use {omega}/language/core/unsafe.omg as trust; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<BorrowMutabilityUpgrade>(builder); }";
+    let b_unqual_nocore: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<BorrowMutabilityUpgrade>(builder); }";
+    let b_qual_nocore: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
+    let b_look_unq: @[u8] = "use {omega}/language/core/unsafe.omg; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<BorrowMutabilityUpgrade>(builder); }";
+    let p_look_bmu: @[u8] = "public boundary trait BorrowMutabilityUpgrade {} machine main() {}";
+    let neg_b2: bool = !|cli|::parse_build_file(b_unqual_alias_only, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
+        && !|cli|::parse_build_file(b_unqual_nocore, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
+        && !|cli|::parse_build_file(b_qual_nocore, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
+        && !|cli|::parse_build_file(b_look_unq, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
+        && |index|::scan_file(p_look_bmu, ts, prog)
+        && !|cli|::cli_check_loaded_prog_prov(p_look_bmu, ts, prog, prov, ir, cs);
+
+    // 3. Negative twin A: parent `Unsafe` MUST be rejected with CHK_UNSAFE_NOT_ADMITTED + unsafe_parent_rejected
+    let b_par: @[u8] = "use {omega}/language/core/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::Unsafe>(builder); }";
+    let neg_par: bool = !|cli|::parse_build_file(b_par, ts, cfg, prov)
+        && !cfg.ok && !prov.ok && cfg.unsafe_parent_rejected
+        && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
+        && prov.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED;
+
+    // 4. Negative twin B: `NativeImageLoad` is NOT an UnsafeAtom -> rejected
+    let b_nil: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<NativeImageLoad>(builder); }";
+    let neg_nil: bool = !|cli|::parse_build_file(b_nil, ts, cfg, prov)
+        && !cfg.ok && cfg.unsafe_parent_rejected
+        && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED;
+
+    // 5. Negative twin C: user-defined lookalike alias -> rejected
+    let b_fake: @[u8] = "use main.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
+    let neg_fake: bool = !|cli|::parse_build_file(b_fake, ts, cfg, prov)
+        && !cfg.ok && cfg.unsafe_parent_rejected
+        && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED;
+
+    // 6. Negative twin D: receiver-style, missing builder arg, multi type args, missing turbofish -> rejected
+    let b_recv: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.enable_unsafe::<RawMemoryRead>(); }";
+    let b_noarg: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<RawMemoryRead>(); }";
+    let b_multi: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<RawMemoryRead, RawMemoryWrite>(builder); }";
+    let b_notf: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe(builder); }";
+    let neg_forms: bool = !|cli|::parse_build_file(b_recv, ts, cfg, prov) && cfg.unsafe_parent_rejected
+        && !|cli|::parse_build_file(b_noarg, ts, cfg, prov) && cfg.unsafe_parent_rejected
+        && !|cli|::parse_build_file(b_multi, ts, cfg, prov) && cfg.unsafe_parent_rejected
+        && !|cli|::parse_build_file(b_notf, ts, cfg, prov) && cfg.unsafe_parent_rejected;
+
+    ok_all4 && ok_alias && neg_b2 && neg_par && neg_nil && neg_fake && neg_forms
+}
+
+machine test_group9_enable_unsafe_part2(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    cfg: @mutable |cli|::BuildConfig,
+    prov: @mutable |arena|::ProviderTable
+) -> bool terminates? {
+    // 7. End-to-end `cli_check_loaded_prog_prov` & `cli_build_loaded_prog_emit_mask_prov` with `upgrade_mutability`
+    let prog_up: @[u8] = "use {omega}/language/core/unsafe.omg as unsafe; machine main(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);$m=7;$r}";
+    let b_up_ok: @[u8] = "use {omega}/language/core/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
+    let e2e_pos: bool = |cli|::parse_build_file(b_up_ok, ts, cfg, prov)
+        && |index|::scan_file(prog_up, ts, prog)
+        && |cli|::cli_check_loaded_prog_prov(prog_up, ts, prog, prov, ir, cs)
+        && |index|::scan_file(prog_up, ts, prog)
+        && |cli|::cli_build_loaded_prog_emit_mask_prov(prog_up, 0, 0, 0, |cli|::TGT_WINDOWS_X86_64, 0, ts, prog, prov, ir, cs, out) == 1;
+
+    // Negative end-to-end: wrong atom (`RawMemoryRead` instead of `BorrowMutabilityUpgrade`) -> CHK_UNSAFE_NOT_ADMITTED
+    let b_up_bad: @[u8] = "use {omega}/language/core/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder); }";
+    let e2e_neg_atom: bool = |cli|::parse_build_file(b_up_bad, ts, cfg, prov)
+        && |index|::scan_file(prog_up, ts, prog)
+        && !|cli|::cli_check_loaded_prog_prov(prog_up, ts, prog, prov, ir, cs)
+        && cs.err_kind == |arena|::CHK_UNSAFE_NOT_ADMITTED;
+
+    // Negative end-to-end: failed parent `Unsafe` ProviderTable passed into pipeline -> CHK_UNSAFE_NOT_ADMITTED
+    let b_par: @[u8] = "use {omega}/language/core/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::Unsafe>(builder); }";
+    let e2e_neg_par: bool = !|cli|::parse_build_file(b_par, ts, cfg, prov)
+        && |index|::scan_file(prog_up, ts, prog)
+        && !|cli|::cli_check_loaded_prog_prov(prog_up, ts, prog, prov, ir, cs)
+        && cs.err_kind == |arena|::CHK_UNSAFE_NOT_ADMITTED;
+
+    e2e_pos && e2e_neg_atom && e2e_neg_par
+}
+
+machine test_group9_enable_unsafe(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    cfg: @mutable |cli|::BuildConfig,
+    prov: @mutable |arena|::ProviderTable
+) -> bool terminates? {
+    test_group9_enable_unsafe_part1(ts, prog, ir, cs, cfg, prov)
+        && test_group9_enable_unsafe_part2(ts, prog, ir, cs, out, cfg, prov)
 }
 
 // --- Group 10: AArch64 Atomic Instruction Emission (`OP_ATOMIC_LOAD..FENCE`, ops 71..76) ---
@@ -696,7 +809,7 @@ machine test_g11_e2e_sources(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -750,7 +863,7 @@ machine test_g11_e2e_sources(
 machine test_g11_wire_bounds_and_fail_closed(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -925,7 +1038,7 @@ machine test_g11_iter2_aggregates(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -997,7 +1110,7 @@ machine test_g11_iter2_ops_and_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -1110,7 +1223,7 @@ machine test_g11_iter3_parity(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -1228,7 +1341,7 @@ machine test_g11_iter4_parity(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -1324,7 +1437,7 @@ machine test_group11_psi_parity_ops(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     test_g11_e2e_sources(ts, prog, ir, cs)
         && test_g11_wire_bounds_and_fail_closed(prog, ir, cs)
