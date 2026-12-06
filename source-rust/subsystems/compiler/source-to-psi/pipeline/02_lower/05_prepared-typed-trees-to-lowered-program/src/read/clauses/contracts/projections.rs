@@ -222,15 +222,11 @@ impl Program<'_> {
                 let Some((root, mut path, receiver)) =
                     self.read_projection(id, scope, indexed.collection, location_query)?
                 else {
-                    // A closed array value has no storage place; its element
-                    // is read as a value, as a called record's field is.
-                    if matches!(
-                        self.typed.expression_table.expression(indexed.collection),
-                        ExpressionNode::ArrayLiteral(_)
-                    ) {
-                        return Ok(None);
-                    }
-                    return Err(unavailable("index of something that is not storage"));
+                    // A constructed array value (literal, helper call, field of
+                    // a constructed record, or zero value) has no storage place;
+                    // `clause_term` reads its element as a value, as it does for
+                    // a field of a constructed record.
+                    return Ok(None);
                 };
                 let Some(array) = self.opened(id, Some(receiver), Access::Read)? else {
                     return Err(reject(
@@ -334,7 +330,7 @@ impl Program<'_> {
                         "dereference of other than a borrowed formal in a clause",
                     ));
                 };
-                let ValueType::Record(carrier, _, _) = carrier else {
+                let ValueType::Record(carrier, _, regions) = carrier else {
                     return Err(reject(
                         id,
                         origin(),
@@ -380,10 +376,18 @@ impl Program<'_> {
                     }
                 };
                 path.push(ScalarReadProjection::Referent);
-                let value_type = self.storage_value_type(id, referent, Qualification::NONE)?;
-                if !matches!(value_type, ValueType::Scalar(..)) {
-                    return Err(unavailable("stored reference to data dereferenced whole"));
-                }
+                let nested = self
+                    .region_tuple(regions)
+                    .split_first()
+                    .map(|(_, nested)| nested.to_vec());
+                let inner_regions = nested
+                    .map(|nested| self.intern_regions(nested))
+                    .unwrap_or(crate::body::Regions::NONE);
+                let value_type = crate::read::places::with_regions(
+                    self.storage_value_type(id, referent, Qualification::NONE)?,
+                    inner_regions,
+                );
+                self.complete_contract_operator(id, scope, expression, [None, None])?;
                 return Ok(Some((root, path, value_type)));
             }
             ExpressionNode::Cast(cast) if cast.form.entry().is_some() => {

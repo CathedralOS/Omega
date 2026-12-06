@@ -1,4 +1,5 @@
 use super::*;
+use crate::StorageShape;
 use semantic_vocabulary::ValueId;
 
 impl Program<'_> {
@@ -37,6 +38,148 @@ impl Program<'_> {
             return self.clause_term(id, scope, subject, usage);
         }
 
+        let build_zero = |program: &mut Self,
+                          root_ty: ValueType,
+                          zero_origin: SourceOrigin|
+         -> Checked<ClauseTerm> {
+            use semantic_vocabulary::{
+                IeeeFloatFormat, IeeeFloatValue, IntegerSign, IntegerType, IntegerValue,
+                IntegerWidth,
+            };
+            enum Frame {
+                Build(ValueType),
+                Finish(ValueType, usize),
+            }
+            let mut work = vec![Frame::Build(root_ty)];
+            let mut built: Vec<ClauseTerm> = Vec::new();
+            while let Some(frame) = work.pop() {
+                match frame {
+                    Frame::Finish(ty, count) => {
+                        let start = built.len() - count;
+                        let children = built.split_off(start);
+                        built.push(ClauseTerm::Constructed(ty, children));
+                    }
+                    Frame::Build(ty) => {
+                        program.zero_established(id, ty, None, zero_origin)?;
+                        if !ty.qualification().domains.is_empty() {
+                            return Err(reject(
+                                id,
+                                zero_origin,
+                                "zero-established value in a domain that must be established",
+                            ));
+                        }
+                        match ty {
+                            ValueType::Scalar(ScalarType::Boolean, _) => {
+                                built.push(ClauseTerm::Scalar(ScalarTerm::Boolean(false), ty));
+                            }
+                            ValueType::Scalar(ScalarType::Integer(integer), _) => {
+                                let term = match integer.width() {
+                                    Some(IntegerWidth::Parameter(_)) => {
+                                        let u64_int = IntegerType::width_binder();
+                                        ScalarTerm::integer_exact_cast(
+                                            u64_int,
+                                            integer,
+                                            ScalarTerm::Integer {
+                                                value: IntegerValue::Unsigned(0),
+                                                scalar_type: u64_int,
+                                            },
+                                        )
+                                        .map_err(|_| {
+                                            identity("parametric zero integer cast failed")
+                                        })?
+                                    }
+                                    Some(IntegerWidth::Bits(_)) | None => ScalarTerm::Integer {
+                                        value: match integer.sign() {
+                                            IntegerSign::Signed => IntegerValue::Signed(0),
+                                            IntegerSign::Unsigned => IntegerValue::Unsigned(0),
+                                        },
+                                        scalar_type: integer,
+                                    },
+                                };
+                                built.push(ClauseTerm::Scalar(term, ty));
+                            }
+                            ValueType::Scalar(ScalarType::IeeeFloat(format), _) => {
+                                let literal = match format {
+                                    IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32(0),
+                                    IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(0),
+                                };
+                                built.push(ClauseTerm::Scalar(
+                                    ScalarTerm::IeeeFloatLiteral(literal),
+                                    ty,
+                                ));
+                            }
+                            ValueType::Record(record, Qualification::NONE, regions) => {
+                                let data = program.data_type(id, record)?;
+                                if !data.requires.is_empty() || !data.erased.is_empty() {
+                                    return Err(unavailable(
+                                        "zero value of data with standing requirements or erased fields in a clause",
+                                    ));
+                                }
+                                match &data.shape {
+                                    StorageShape::Record(fields) => {
+                                        let declared: Vec<ValueType> =
+                                            fields.iter().map(|field| field.value_type).collect();
+                                        let substitution =
+                                            program.field_regions(id, record, regions)?;
+                                        work.push(Frame::Finish(ty, declared.len()));
+                                        for field_type in declared.into_iter().rev() {
+                                            let field_type =
+                                                program.substitute(field_type, &substitution);
+                                            work.push(Frame::Build(field_type));
+                                        }
+                                    }
+                                    StorageShape::FixedArray {
+                                        element,
+                                        qualification,
+                                        length: terminal_psi::ArrayExtent::Literal(length),
+                                    } => {
+                                        let (element, qualification, length) =
+                                            (*element, *qualification, *length);
+                                        if !qualification.domains.is_empty() {
+                                            return Err(reject(
+                                                id,
+                                                zero_origin,
+                                                "zero-established value in a domain that must be established",
+                                            ));
+                                        }
+                                        const MAX_WHOLE_ZERO_ARRAY_ELEMENTS: u64 = 64;
+                                        if length > MAX_WHOLE_ZERO_ARRAY_ELEMENTS {
+                                            return Err(unavailable(
+                                                "large zero array value used whole in a clause",
+                                            ));
+                                        }
+                                        let element_type = crate::read::places::with_regions(
+                                            program.storage_value_type(
+                                                id,
+                                                element,
+                                                qualification,
+                                            )?,
+                                            regions,
+                                        );
+                                        work.push(Frame::Finish(ty, length as usize));
+                                        for _ in 0..length {
+                                            work.push(Frame::Build(element_type));
+                                        }
+                                    }
+                                    _ => {
+                                        return Err(unavailable(
+                                            "zero value of an unsupported type in a clause",
+                                        ));
+                                    }
+                                }
+                            }
+                            _ => {
+                                return Err(unavailable(
+                                    "zero value of an unsupported type in a clause",
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(built.pop().expect("build_zero produces one term"))
+        };
+
         // A constructed term forms every declared field under the callee's
         // argument bindings. The called machine checks the record invariant.
         if let ClauseUse::Value(Some(expected)) = usage {
@@ -51,13 +194,15 @@ impl Program<'_> {
                 }
                 return Ok(ClauseTerm::Scalar(value, ty));
             }
-            let ValueType::Record(record, Qualification::NONE, _) = expected else {
+            let ValueType::Record(record, Qualification::NONE, regions) = expected else {
                 return Err(unavailable(
                     "called machine in a clause returns an unsupported record type",
                 ));
             };
             let literal = match table.expression(expression) {
-                ExpressionNode::Call(_) | ExpressionNode::Member(_) => {
+                ExpressionNode::Call(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Indexed(_) => {
                     let returned =
                         self.clause_term(id, scope, expression, ClauseUse::Value(None))?;
                     if !matches!(&returned, ClauseTerm::Constructed(actual, _) if self.agrees(Some(expected), Some(*actual)))
@@ -67,6 +212,52 @@ impl Program<'_> {
                         ));
                     }
                     return Ok(returned);
+                }
+                ExpressionNode::ArrayLiteral(elements) => {
+                    let StorageShape::FixedArray {
+                        element,
+                        qualification,
+                        length: terminal_psi::ArrayExtent::Literal(length),
+                    } = self.data_type(id, record)?.shape
+                    else {
+                        return Err(unavailable(
+                            "array literal in a clause requires a fixed literal extent",
+                        ));
+                    };
+                    let authored = table.expression_handles(*elements);
+                    if authored.len() as u64 != length {
+                        return Err(reject(
+                            id,
+                            origin,
+                            format!(
+                                "array literal has {} element(s) but expected {length}",
+                                authored.len()
+                            ),
+                        ));
+                    }
+                    let element_type = crate::read::places::with_regions(
+                        self.storage_value_type(id, element, qualification)?,
+                        regions,
+                    );
+                    let mut terms = Vec::with_capacity(authored.len());
+                    for &item in authored {
+                        terms.push(self.clause_term(
+                            id,
+                            scope,
+                            item,
+                            ClauseUse::Value(Some(element_type)),
+                        )?);
+                    }
+                    return Ok(ClauseTerm::Constructed(expected, terms));
+                }
+                ExpressionNode::ZeroValue(zero_type) => {
+                    let ty = self.value_type(id, *zero_type)?;
+                    if !self.agrees(Some(expected), Some(ty)) {
+                        return Err(violation(
+                            "called machine's body differs from its record result",
+                        ));
+                    }
+                    return build_zero(self, ty, origin);
                 }
                 ExpressionNode::StructLiteral(literal) => literal,
                 _ => {
@@ -90,7 +281,9 @@ impl Program<'_> {
                     "record in a clause differs from its returned field schema",
                 ));
             }
-            let mut fields = (0..data.fields().len()).map(|_| None).collect::<Vec<_>>();
+            let declared: Vec<ValueType> =
+                data.fields().iter().map(|field| field.value_type).collect();
+            let mut fields = (0..declared.len()).map(|_| None).collect::<Vec<_>>();
             for field in table.struct_fields(literal.fields) {
                 let position = self
                     .source(id, record)?
@@ -100,10 +293,17 @@ impl Program<'_> {
                     .ok_or_else(|| {
                         violation("record literal names a field outside its return type")
                     })?;
-                let ty = self.data_type(id, record)?.fields()[position].value_type;
+                let ty = declared[position];
                 let term = self.clause_term(id, scope, field.value, ClauseUse::Value(Some(ty)))?;
                 if fields[position].replace(term).is_some() {
                     return Err(violation("record literal repeats a returned field"));
+                }
+            }
+            if literal.zero_omitted_fields {
+                for (position, slot) in fields.iter_mut().enumerate() {
+                    if slot.is_none() {
+                        *slot = Some(build_zero(self, declared[position], origin)?);
+                    }
                 }
             }
             let fields = fields
@@ -1094,56 +1294,32 @@ impl Program<'_> {
                             .clause_term(id, scope, read, ClauseUse::Value(None))?
                             .scalar(id)?;
                     }
-                    // A closed array value, such as the `[Base, Base + 4]`
-                    // a specialization substitutes for a const array
-                    // parameter, is no storage. A closed position selects
-                    // its element's own term, as a field of a constructed
-                    // record does (evaluation.md: a fixed array is a
-                    // canonical const atom).
-                    ExpressionNode::Indexed(indexed)
-                        if matches!(
-                            table.expression(indexed.collection),
-                            ExpressionNode::ArrayLiteral(_)
-                        ) =>
-                    {
-                        let ExpressionNode::ArrayLiteral(elements) =
-                            table.expression(indexed.collection)
-                        else {
-                            unreachable!("the guard matched an array literal")
-                        };
-                        let elements = table.expression_handles(*elements);
-                        let position = self
-                            .typed
-                            .closed_integer_expression_value_in(indexed.index, scope.owner)
-                            .ok_or_else(|| unavailable("array value index that is not closed"))?;
-                        let element = position
-                            .to_u64()
-                            .and_then(|position| usize::try_from(position).ok())
-                            .and_then(|position| elements.get(position).copied())
-                            .ok_or_else(|| {
-                                reject(
-                                    id,
-                                    SourceOrigin::of(table.source_span(indexed.index)),
-                                    format!(
-                                        "contract array index {position} is outside its fixed extent {}",
-                                        elements.len()
-                                    ),
-                                )
-                            })?;
-                        // The index is still the source's `[]`; complete it
-                        // as the builtin selection a storage read completes.
-                        let collection = table.constructed_value_type_reference(indexed.collection);
-                        let operands = [
-                            collection.is_valid().then_some(collection),
-                            self.collection_count_operand_type(id),
-                        ];
-                        self.complete_contract_operator(id, scope, read, operands)?;
+                    // Index of a non-storage array value: untyped array literals
+                    // (including nested literals and const array specializations)
+                    // select their element directly while retaining sibling
+                    // formation; typed constructed arrays (helper calls, record
+                    // fields, typed literals, and `zero_value`) unpack through
+                    // `ClauseUse::Value`.
+                    ExpressionNode::Indexed(_) => {
+                        if let Some(element) =
+                            self.unpack_untyped_array_index(id, scope, read, expected)?
+                        {
+                            break 'read self
+                                .clause_term(id, scope, element, ClauseUse::Scalar(expected))?
+                                .scalar(id)?;
+                        }
                         break 'read self
-                            .clause_term(id, scope, element, ClauseUse::Scalar(expected))?
+                            .clause_term(id, scope, read, ClauseUse::Value(None))?
                             .scalar(id)?;
                     }
-                    ExpressionNode::Indexed(_) => {
-                        return Err(unavailable("clause that projects a formal or result"));
+                    ExpressionNode::ZeroValue(zero_type) => {
+                        let ty = self.value_type(id, *zero_type)?;
+                        break 'read build_zero(
+                            self,
+                            ty,
+                            SourceOrigin::of(table.source_span(read)),
+                        )?
+                        .scalar(id)?;
                     }
                     ExpressionNode::Integer(literal)
                         if literal.landing().is_none()
@@ -3220,6 +3396,137 @@ impl Program<'_> {
             }
             return Ok(selected);
         }
+        if let ExpressionNode::Indexed(indexed) = table.expression(expression)
+            && matches!(usage, ClauseUse::Value(_))
+        {
+            if let Some(element) = self.unpack_untyped_array_index(id, scope, expression, None)? {
+                return self.clause_term(id, scope, element, usage);
+            }
+            // An admitted storage index was read at its own place above.
+            // A formal or result reaching this path has no constructed elements to unpack.
+            if let ExpressionNode::Name(path) = table.expression(indexed.collection)
+                && (path.reserved_result_of.is_valid()
+                    || path
+                        .resolved_symbol()
+                        .is_some_and(|symbol| scope.slots.iter().any(|slot| slot.symbol == symbol)))
+            {
+                if path.reserved_result_of.is_valid() {
+                    self.require_result_owner(id, scope, path.reserved_result_of)?;
+                }
+                return Err(unavailable("clause that projects a formal or result"));
+            }
+            let position = self
+                .typed
+                .closed_integer_expression_value_in(indexed.index, scope.owner)
+                .ok_or_else(|| unavailable("array value index that is not closed"))?;
+            // Index directly into `zero_value::<[T; N]>()` in O(1) without materializing
+            // every element, while keeping exact bounds and zero-establishment checks.
+            if let ExpressionNode::ZeroValue(zero_type) = table.expression(indexed.collection) {
+                let array_origin = SourceOrigin::of(table.source_span(indexed.collection));
+                let array_type = self.value_type(id, *zero_type)?;
+                self.zero_established(id, array_type, None, array_origin)?;
+                if !array_type.qualification().domains.is_empty() {
+                    return Err(reject(
+                        id,
+                        array_origin,
+                        "zero-established value in a domain that must be established",
+                    ));
+                }
+                let ValueType::Record(record, _, regions) = array_type else {
+                    return Err(violation("index of something that is not an array"));
+                };
+                let StorageShape::FixedArray {
+                    element,
+                    qualification,
+                    length: terminal_psi::ArrayExtent::Literal(length),
+                } = self.data_type(id, record)?.shape
+                else {
+                    return Err(unavailable(
+                        "zero array index without a fixed literal extent",
+                    ));
+                };
+                if !qualification.domains.is_empty() {
+                    return Err(reject(
+                        id,
+                        array_origin,
+                        "zero-established value in a domain that must be established",
+                    ));
+                }
+                if position.to_u64().is_none_or(|index| index >= length) {
+                    return Err(reject(
+                        id,
+                        SourceOrigin::of(table.source_span(indexed.index)),
+                        format!(
+                            "contract array index {position} is outside its fixed extent {length}"
+                        ),
+                    ));
+                }
+                let operands = self.collection_index_operand_types(id, record);
+                self.complete_contract_operator(id, scope, expression, operands)?;
+                let element_type = crate::read::places::with_regions(
+                    self.storage_value_type(id, element, qualification)?,
+                    regions,
+                );
+                return build_zero(self, element_type, array_origin);
+            }
+            let collection =
+                self.clause_term(id, scope, indexed.collection, ClauseUse::Value(None))?;
+            let ClauseTerm::Constructed(ValueType::Record(record, _, _), mut elements) = collection
+            else {
+                return Err(violation("indexed value is not a fixed array"));
+            };
+            if !matches!(
+                self.data_type(id, record)?.shape,
+                StorageShape::FixedArray { .. }
+            ) {
+                return Err(violation("indexed value is not a fixed array"));
+            }
+            let index = position
+                .to_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .filter(|&index| index < elements.len())
+                .ok_or_else(|| {
+                    reject(
+                        id,
+                        SourceOrigin::of(table.source_span(indexed.index)),
+                        format!(
+                            "contract array index {position} is outside its fixed extent {}",
+                            elements.len()
+                        ),
+                    )
+                })?;
+            let operands = self.collection_index_operand_types(id, record);
+            self.complete_contract_operator(id, scope, expression, operands)?;
+            let selected = elements.swap_remove(index);
+            // Selecting one element still forms its siblings, including fields
+            // or elements of nested constructed values the caller will never read.
+            while let Some(other) = elements.pop() {
+                match other {
+                    ClauseTerm::Constructed(_, children) => elements.extend(children),
+                    ClauseTerm::Scalar(value, _) => self.retain_term_formation(id, [value])?,
+                    _ => return Err(identity("array contains an unformed clause element")),
+                }
+            }
+            return Ok(selected);
+        }
+        if let ExpressionNode::ArrayLiteral(_) = table.expression(expression)
+            && matches!(usage, ClauseUse::Value(_))
+        {
+            let reference = table.constructed_value_type_reference(expression);
+            if !reference.is_valid() {
+                return Err(unavailable(
+                    "array literal in a clause has no fixed array type",
+                ));
+            }
+            let constructed = self.value_type(id, reference)?;
+            return self.clause_term(id, scope, expression, ClauseUse::Value(Some(constructed)));
+        }
+        if let ExpressionNode::ZeroValue(zero_type) = table.expression(expression)
+            && matches!(usage, ClauseUse::Value(_))
+        {
+            let ty = self.value_type(id, *zero_type)?;
+            return build_zero(self, ty, origin);
+        }
         if let ExpressionNode::StructLiteral(literal) = table.expression(expression)
             && literal.case_symbol.is_none()
             && matches!(usage, ClauseUse::Value(_))
@@ -3234,35 +3541,10 @@ impl Program<'_> {
                 Some(reference) => self.value_type(id, reference)?,
                 None => self.record(id, literal.type_symbol)?,
             };
-            let ValueType::Record(record, ..) = constructed else {
+            if !matches!(constructed, ValueType::Record(..)) {
                 return Err(identity("clause record literal of a scalar type"));
-            };
-            let declared: Vec<ValueType> = self
-                .data_type(id, record)?
-                .fields()
-                .iter()
-                .map(|field| field.value_type)
-                .collect();
-            let mut fields: Vec<Option<ClauseTerm>> = (0..declared.len()).map(|_| None).collect();
-            for authored in table.struct_fields(literal.fields) {
-                let position = self
-                    .source(id, record)?
-                    .fields
-                    .iter()
-                    .position(|declared| *declared == authored.field_symbol)
-                    .ok_or_else(|| violation("record literal names a field outside the record"))?;
-                let expected = declared.get(position).copied();
-                let term =
-                    self.clause_term(id, scope, authored.value, ClauseUse::Value(expected))?;
-                if fields[position].replace(term).is_some() {
-                    return Err(violation("clause record literal names a field twice"));
-                }
             }
-            let fields = fields
-                .into_iter()
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| violation("clause record literal misses a field"))?;
-            return Ok(ClauseTerm::Constructed(constructed, fields));
+            return self.clause_term(id, scope, expression, ClauseUse::Value(Some(constructed)));
         }
         let ExpressionNode::Call(call) = table.expression(expression) else {
             return Err(unavailable("clause application lost its selected call"));
@@ -3341,6 +3623,127 @@ impl Program<'_> {
             }
             Ok((value, admit_result))
         })
+    }
+
+    /// Peel nested `Indexed` selections over an untyped `ArrayLiteral` (one
+    /// without a retained `constructed_value_type_reference`), checking bounds,
+    /// completing each `[]` contract operator, and retaining formation of every
+    /// unselected sibling element. Returns `Ok(None)` when the base collection
+    /// is not an untyped `ArrayLiteral`.
+    fn unpack_untyped_array_index(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
+        expected_scalar: Option<ScalarType>,
+    ) -> Checked<Option<ExpressionHandle>> {
+        let table = &self.typed.expression_table;
+        let ExpressionNode::Indexed(indexed) = table.expression(expression) else {
+            return Ok(None);
+        };
+        let collection = match table.expression(indexed.collection) {
+            ExpressionNode::ArrayLiteral(_)
+                if !table
+                    .constructed_value_type_reference(indexed.collection)
+                    .is_valid() =>
+            {
+                indexed.collection
+            }
+            ExpressionNode::Indexed(_) => {
+                let Some(inner) =
+                    self.unpack_untyped_array_index(id, scope, indexed.collection, None)?
+                else {
+                    return Ok(None);
+                };
+                if !matches!(table.expression(inner), ExpressionNode::ArrayLiteral(_))
+                    || table.constructed_value_type_reference(inner).is_valid()
+                {
+                    return Ok(None);
+                }
+                inner
+            }
+            _ => return Ok(None),
+        };
+        let ExpressionNode::ArrayLiteral(elements) = table.expression(collection) else {
+            unreachable!("checked above")
+        };
+        let elements = table.expression_handles(*elements);
+        let position = self
+            .typed
+            .closed_integer_expression_value_in(indexed.index, scope.owner)
+            .ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Contract("array value index that is not closed"),
+                )
+            })?;
+        let selected_index = position
+            .to_u64()
+            .and_then(|pos| usize::try_from(pos).ok())
+            .filter(|&pos| pos < elements.len())
+            .ok_or_else(|| {
+                reject(
+                    id,
+                    SourceOrigin::of(table.source_span(indexed.index)),
+                    format!(
+                        "contract array index {position} is outside its fixed extent {}",
+                        elements.len()
+                    ),
+                )
+            })?;
+        let operands = [None, self.collection_count_operand_type(id)];
+        self.complete_contract_operator(id, scope, expression, operands)?;
+        for (index, &sibling) in elements.iter().enumerate() {
+            if index != selected_index {
+                self.retain_clause_expression_formation(id, scope, sibling, expected_scalar)?;
+            }
+        }
+        Ok(Some(elements[selected_index]))
+    }
+
+    fn retain_clause_expression_formation(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
+        expected_scalar: Option<ScalarType>,
+    ) -> Checked<()> {
+        let table = &self.typed.expression_table;
+        if let ExpressionNode::ArrayLiteral(items) = table.expression(expression) {
+            for &item in table.expression_handles(*items) {
+                self.retain_clause_expression_formation(id, scope, item, expected_scalar)?;
+            }
+            return Ok(());
+        }
+        let term = match table.expression(expression) {
+            ExpressionNode::StructLiteral(_) | ExpressionNode::ZeroValue(_) => {
+                self.clause_term(id, scope, expression, ClauseUse::Value(None))?
+            }
+            ExpressionNode::Call(_) => {
+                self.clause_term(id, scope, expression, ClauseUse::Value(None))?
+            }
+            ExpressionNode::Member(_) | ExpressionNode::Indexed(_)
+                if self.read_projection(id, scope, expression, None)?.is_none() =>
+            {
+                self.clause_term(id, scope, expression, ClauseUse::Value(None))?
+            }
+            _ => self.clause_term(id, scope, expression, ClauseUse::Scalar(expected_scalar))?,
+        };
+        let mut stack = vec![term];
+        while let Some(current) = stack.pop() {
+            match current {
+                ClauseTerm::Constructed(_, children) => stack.extend(children),
+                ClauseTerm::Scalar(value, _) => self.retain_term_formation(id, [value])?,
+                ClauseTerm::Place(..) => {}
+                _ => {
+                    return Err(crate::publication::identity(
+                        id,
+                        "array contains an unformed clause element",
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(in crate::read) fn rebind_clause_proposition(
