@@ -849,3 +849,167 @@ machine build_entry() -> u32 {{
         "called machine in a clause has an unproved precondition",
     );
 }
+
+#[test]
+fn clauses_handle_sum_inequalities_cast_booleans_and_false_type_equations() {
+    let run_u32 = |source: &str| -> u128 {
+        let accepted = match judge_build(source) {
+            Ok(RouteVerdict::Accepted(accepted)) => accepted,
+            other => panic!("expected acceptance, got {other:?}"),
+        };
+        let publication = accepted.publish_invocation().unwrap();
+        let program =
+            terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+        let mut instance = program.instantiate(Default::default()).unwrap();
+        match instance
+            .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+            .unwrap()
+        {
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Scalar(
+                    terminal_interpreter::TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(v),
+                        ..
+                    },
+                ),
+            ) => v,
+            other => panic!("expected unsigned scalar completion, got {other:?}"),
+        }
+    };
+
+    // 1. Payload-free sum `!=`, reversed `S::C == x` / `S::C != x`, constant
+    // `S::A == S::B` / `S::A != S::B`, `zero_value::<S>() == S::C` / `!= S::C`,
+    // and unfolded call `classify(x) != Mode::Low`.
+    let sum_comparisons = |entry_mode: &str, entry_x: u32| {
+        format!(
+            r#"
+data Mode [copy] {{ case Idle; case Run; case Stop; }}
+trait Modes {{
+    machine classify(x: u32) -> Mode reaches none;
+}}
+ModeOps satisfies Modes {{
+    machine classify(x: u32) -> Mode reaches none {{
+        transition {{
+            x == 0u32 -> Mode::Idle,
+            x > 10u32 -> Mode::Stop,
+            _ -> Mode::Run
+        }}
+    }}
+}}
+machine use_mode(m: Mode, x: u32) -> u32
+    requires m != Mode::Idle
+    requires Mode::Idle != m
+    requires Mode::Run == m
+    requires Mode::Idle == Mode::Idle && Mode::Idle != Mode::Stop
+    requires zero_value::<Mode>() == Mode::Idle && zero_value::<Mode>() != Mode::Stop
+    requires x > 10u32
+    ensures ModeOps::classify(x) != Mode::Idle
+    ensures Mode::Stop == ModeOps::classify(x)
+{{
+    transition m {{
+        Mode::Run -> 17u32,
+        _ -> 0u32
+    }}
+}}
+machine build_entry() -> u32 {{
+    use_mode({entry_mode}, {entry_x}u32)
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&sum_comparisons("Mode::Run", 12)), 17);
+    assert!(
+        !unproved(&sum_comparisons("Mode::Idle", 12)).is_empty(),
+        "passing Mode::Idle to `m != Mode::Idle` must fail"
+    );
+    assert!(
+        !unproved(&sum_comparisons("Mode::Stop", 12)).is_empty(),
+        "passing Mode::Stop to `Mode::Run == m` must fail"
+    );
+    assert!(
+        !unproved(&sum_comparisons("Mode::Run", 0)).is_empty(),
+        "passing x = 0 to `ModeOps::classify(x) != Mode::Idle` must fail"
+    );
+
+    // Payload-bearing sum must still reject `!=` without a selected Equatable.
+    let payload_sum_neq = r#"
+data Packet [copy] { case Empty; case Data(value: u32); }
+machine bad(p: Packet) requires p != Packet::Empty { }
+machine build_entry() { bad(Packet::Data { value: 1u32 }); }
+"#;
+    let err = crate::tests::boundary_calls::try_typed(payload_sum_neq)
+        .expect_err("payload-bearing sum `!=` without Equatable must be rejected");
+    assert!(
+        err.message.contains("is not Equatable"),
+        "expected Equatable diagnostic for payload-bearing sum `!=`, got {err:?}"
+    );
+
+    // 2. Standalone domain-casted Boolean clause `(flag as -Checked)`.
+    let cast_bool = |flag_value: &str| {
+        format!(
+            r#"
+domain bool::Checked;
+machine must_hold(flag: bool in Checked) -> u32
+    requires (flag as -Checked)
+{{
+    9u32
+}}
+machine build_entry() -> u32 {{
+    must_hold({flag_value} as +Checked)
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&cast_bool("true")), 9);
+    assert!(
+        !unproved(&cast_bool("false")).is_empty(),
+        "passing `false as +Checked` to `requires (flag as -Checked)` must fail"
+    );
+
+    // 3. Type-equation-decided false conjunctions and disjunctions lower to
+    // `Falsehood` (so negation proves true and unsatisfied specializations
+    // fail as Unproved rather than Unsupported).
+    let negated_false_conj = |call_ty: &str, call_arg: &str| {
+        format!(
+            r#"
+machine not_seven<T>(x: T) -> u32
+    requires T == u8 || T == u16
+    requires !(T == u8 && x == 7u8)
+    ensures !(T == u8 && x == 7u8)
+{{
+    5u32
+}}
+machine build_entry() -> u32 {{
+    not_seven::<{call_ty}>({call_arg})
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&negated_false_conj("u16", "7u16")), 5);
+    assert_eq!(run_u32(&negated_false_conj("u8", "3u8")), 5);
+    assert!(
+        !unproved(&negated_false_conj("u8", "7u8")).is_empty(),
+        "`not_seven::<u8>(7u8)` must fail `!(T == u8 && x == 7u8)`"
+    );
+
+    let vacuous_disjunction = |call_ty: &str, call_arg: &str| {
+        format!(
+            r#"
+machine only_small<T>(x: T) -> u32
+    requires (T == u8 && x > 0u8) || (T == u16 && x > 0u16)
+{{
+    11u32
+}}
+machine build_entry() -> u32 {{
+    only_small::<{call_ty}>({call_arg})
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&vacuous_disjunction("u8", "1u8")), 11);
+    let false_disj = judge_build(&vacuous_disjunction("u32", "1u32"));
+    assert!(
+        matches!(false_disj, Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()),
+        "all-false type-equation disjunction at `u32` must reject as Unproved, not Unsupported: {false_disj:?}"
+    );
+}
