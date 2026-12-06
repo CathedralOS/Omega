@@ -2,7 +2,9 @@
 //! earlier operations. Share unchanged groups of roots between saved states
 //! so a write copies its group instead of the entire machine's map.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, btree_map};
+use std::ops::Bound::{Included, Unbounded};
 use std::sync::Arc;
 
 use crate::descriptors::descriptor_lifetimes::DescriptorLocation;
@@ -50,14 +52,16 @@ impl<Value> LocationMap<Value> {
     /// All descendants are consecutive in the page ordered by (root, path).
     pub(super) fn descendants<'a>(
         &'a self,
-        prefix: &'a DescriptorLocation,
+        prefix: impl Borrow<DescriptorLocation> + 'a,
     ) -> impl Iterator<Item = (&'a DescriptorLocation, &'a Value)> {
-        self.page(prefix).ok().into_iter().flat_map(move |index| {
-            self.pages[index]
-                .1
-                .range(prefix.clone()..)
-                .take_while(move |(location, _)| prefix.contains(location))
-        })
+        let start = prefix.borrow();
+        let rows = self
+            .page(start)
+            .ok()
+            .map(|index| self.pages[index].1.range((Included(start), Unbounded)));
+        rows.into_iter()
+            .flatten()
+            .take_while(move |(location, _)| prefix.borrow().contains(location))
     }
 
     pub(super) fn iter(&self) -> Iter<'_, Value> {
@@ -351,6 +355,28 @@ mod tests {
 
     fn root(id: u64) -> DescriptorLocation {
         DescriptorLocation::whole(PlaceId::new(id).unwrap())
+    }
+
+    #[test]
+    fn whole_root_finds_projected_rows_without_a_whole_root_entry() {
+        let child = |id| {
+            let mut location = root(id);
+            location.path.push(DescriptorPathSegment::FixedIndex(0));
+            location
+        };
+        let rows: LocationMap<_> = [1, 2, 3, 5, u64::MAX]
+            .map(|id| (child(id), id))
+            .into_iter()
+            .collect();
+        for id in [1, 2, 3, 5, u64::MAX] {
+            assert_eq!(
+                rows.descendants(root(id)).collect::<Vec<_>>(),
+                [(&child(id), &id)]
+            );
+        }
+        for missing in [4, 6, 9] {
+            assert!(rows.descendants(root(missing)).next().is_none());
+        }
     }
 
     #[derive(Debug)]
