@@ -420,22 +420,19 @@ impl Program<'_> {
         let MatchPattern::Value(head) = pattern else {
             return Err(reject(id, at, "destructuring pattern on a scalar subject"));
         };
-        let literal = self.expression(id, slots, head, Some(ValueType::plain(carrier)))?;
-        if !matches!(literal.result, Some(ValueType::Scalar(found, _)) if found == carrier) {
+        let value = self.expression(id, slots, head, Some(ValueType::plain(carrier)))?;
+        if !matches!(
+            value.result,
+            Some(ValueType::Scalar(found, qualification))
+                if found == carrier && qualification.domains.is_empty()
+        ) {
             return Err(reject(
                 id,
-                literal.source,
+                value.source,
                 "scalar match pattern does not match the subject type",
             ));
         }
-        if !matches!(
-            (&literal.kind, carrier),
-            (ExpressionKind::Integer(_), ScalarType::Integer(_))
-                | (ExpressionKind::Boolean(_), ScalarType::Boolean)
-        ) {
-            return Err(unserved("scalar match pattern that is not a literal"));
-        }
-        Ok(MatchComponent::Selected(Selector::Value(literal)))
+        Ok(MatchComponent::Selected(Selector::Value(value)))
     }
 
     /// Each returning arm transfers the destination's exact type, including
