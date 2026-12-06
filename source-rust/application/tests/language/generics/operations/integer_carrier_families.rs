@@ -36,6 +36,22 @@ machine bad() -> u64 {{ same::<u13, {other}>() }}"
 }
 
 #[test]
+fn closed_width_equations_publish_the_canonical_integer_type() {
+    let source = r"
+const WIDTH: u64 = 13u64;
+machine width<T, const W: u64>() -> u64
+requires T == u::<W> || T == i::<W>
+ensures result == W { W }
+
+machine explicit() -> u64 ensures result == 13u64 { width::<u<13>>() }
+machine selected() -> u64 ensures result == 13u64 { width::<u<WIDTH>>() }
+machine signed() -> u64 ensures result == 257u64 { width::<i257>() }
+";
+    let (out, report) = program::invoke(source, &["--check"]);
+    assert!(out.status.success(), "{report}");
+}
+
+#[test]
 fn width_indexed_domain_family_runs_and_enforces_width_per_use() {
     program::assert_silent_return(
         r"

@@ -242,10 +242,11 @@ fn integer_family_equations_recover_one_width_from_either_sign() {
 fn a_distinct_constructor_can_determine_the_admitted_alternative() {
     let declarations = "data First<const N: u64> { value: u8; }
         data Second<const N: u64> { value: u8; }
+        data Third<const N: u64> { value: u8; }
         machine size<T, const N: u64>() -> u64
-        requires T == First::<N> || T == Second::<N>
+        requires T == First::<N> || T == Second::<N> || T == Third::<N>
         ensures result == N { N }";
-    for family in ["First", "Second"] {
+    for family in ["First", "Second", "Third"] {
         let source = format!(
             "{declarations}
             machine check() -> u64 ensures result == 6u64 {{ size::<{family}<6>>() }}"

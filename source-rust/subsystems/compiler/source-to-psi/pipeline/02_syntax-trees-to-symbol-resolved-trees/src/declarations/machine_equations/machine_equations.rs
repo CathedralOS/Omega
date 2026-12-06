@@ -133,6 +133,7 @@ pub(crate) fn resolve_completing_calls(
     {
         return Ok(lowerer);
     }
+    let first_completed_type = syntax.type_references.type_reference_count();
     loop {
         let mut provisional = seed()?;
         provisional.const_resolution_mode = ConstResolutionMode::ArgumentSelection;
@@ -154,6 +155,9 @@ pub(crate) fn resolve_completing_calls(
             break;
         }
     }
+    // Completion can close an indexed integer whose original width was a named constant.
+    // Ordinary resolution must receive the same canonical carrier as a literal index.
+    super::integer_widths::normalize_from(std::sync::Arc::make_mut(syntax), first_completed_type)?;
     ordinary(syntax)
 }
 

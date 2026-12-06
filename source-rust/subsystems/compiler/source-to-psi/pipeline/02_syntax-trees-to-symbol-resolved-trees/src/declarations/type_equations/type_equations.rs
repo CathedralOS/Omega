@@ -1416,6 +1416,19 @@ impl<'a, 's> Solver<'a, 's> {
     }
 
     fn has_distinct_constructors(&mut self, equation: &TypeEquation) -> Result<bool, Diagnostic> {
+        if let EquationShape::Boolean {
+            operator, operands, ..
+        } = &equation.shape
+            && let [left, right] = operands.as_slice()
+        {
+            let left = self.has_distinct_constructors(left)?;
+            let right = self.has_distinct_constructors(right)?;
+            return Ok(match operator {
+                TypeBooleanOperator::And => left || right,
+                TypeBooleanOperator::Or => left && right,
+                TypeBooleanOperator::Not => false,
+            });
+        }
         let EquationShape::Structural {
             binder,
             structure,
