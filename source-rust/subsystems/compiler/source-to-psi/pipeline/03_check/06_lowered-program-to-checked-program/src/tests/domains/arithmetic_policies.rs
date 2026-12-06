@@ -334,3 +334,171 @@ fn a_saturating_shift_must_prove_its_count_even_if_the_shifted_bits_can_be_reduc
             .any(|obligation| matches!(obligation.kind, ObligationKind::OperationSafety { .. }))
     );
 }
+
+#[test]
+fn references_and_loans_of_policy_qualified_integers_check_and_run() {
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram, TerminalScalarValue,
+    };
+
+    let positive = r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+data Counter {
+    count: u32 in |numeric_policy|::Wrapping;
+}
+machine read_wrapping(v: @u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping {
+    $v + (1u32 as + |numeric_policy|::Wrapping)
+}
+machine bump_wrapping(v: @mutable u32 in |numeric_policy|::Wrapping) {
+    $v = $v + (2u32 as + |numeric_policy|::Wrapping);
+}
+machine init_saturating(v: @write u8 in |numeric_policy|::Saturating) {
+    $v = (250u8 as + |numeric_policy|::Saturating) + (20u8 as + |numeric_policy|::Saturating);
+}
+machine main() -> u32 {
+    mutable x: u32 in |numeric_policy|::Wrapping = 4294967295u32 as + |numeric_policy|::Wrapping;
+    bump_wrapping(@mutable x);
+    let y: u32 in |numeric_policy|::Wrapping = read_wrapping(@x);
+    mutable box: Counter = Counter { count: 4294967294u32 as + |numeric_policy|::Wrapping };
+    bump_wrapping(@mutable box.count);
+    mutable z: u8 in |numeric_policy|::Saturating;
+    init_saturating(@write z);
+    let y_plain: u32 = y as - |numeric_policy|::Wrapping;
+    let c_plain: u32 = box.count as - |numeric_policy|::Wrapping;
+    let z_plain: u8 = z as - |numeric_policy|::Saturating;
+    (y_plain +% c_plain) +% (z_plain as u32)
+}
+"#;
+    let typed = crate::preparation::prepare_typed_trees(
+        crate::tests::boundary_calls::typed(positive),
+        &[],
+        &[],
+    )
+    .unwrap();
+    let entry = crate::tests::build_purpose::symbol(typed.trees(), "main");
+    let prepared = crate::lowering::prepare_compilation(
+        &typed,
+        crate::tests::build_purpose::roster(
+            &[entry],
+            &[None],
+            source_provenance::DependencyScope::Product,
+        ),
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .expect("policy-qualified integer loans must lower");
+    let verdicts = crate::judge_compilation(prepared.program);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "expected acceptance, got {verdicts:?}"
+    );
+    let Ok(RouteVerdict::Accepted(accepted)) = &verdicts[0] else {
+        unreachable!();
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let program = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = program.instantiate(Default::default()).unwrap();
+    let actual = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(1_000))
+        .unwrap();
+    // x: 0xffff_ffff +% 2 = 1; y: 1 +% 1 = 2; box.count: 0xffff_fffe +% 2 = 0; z: 255 -> 2 + 0 + 255 = 257.
+    assert!(
+        matches!(
+            actual,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                TerminalScalarValue::Integer {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(257),
+                    ..
+                }
+            ))
+        ),
+        "expected 257, got {actual:?}"
+    );
+
+    for (label, negative) in [
+        (
+            "plain lender for wrapping reference",
+            r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine bump_wrapping(v: @mutable u32 in |numeric_policy|::Wrapping) {
+    $v = $v + (1u32 as + |numeric_policy|::Wrapping);
+}
+machine main() {
+    mutable x: u32 = 0u32;
+    bump_wrapping(@mutable x);
+}
+"#,
+        ),
+        (
+            "wrapping lender for plain reference",
+            r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine bump_plain(v: @mutable u32) {
+    $v = 1u32;
+}
+machine main() {
+    mutable x: u32 in |numeric_policy|::Wrapping = 0u32 as + |numeric_policy|::Wrapping;
+    bump_plain(@mutable x);
+}
+"#,
+        ),
+        (
+            "wrapping lender for saturating reference",
+            r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine bump_sat(v: @mutable u32 in |numeric_policy|::Saturating) {
+    $v = $v + (1u32 as + |numeric_policy|::Saturating);
+}
+machine main() {
+    mutable x: u32 in |numeric_policy|::Wrapping = 0u32 as + |numeric_policy|::Wrapping;
+    bump_sat(@mutable x);
+}
+"#,
+        ),
+        (
+            "immutable wrapping local lent mutably",
+            r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine bump_wrapping(v: @mutable u32 in |numeric_policy|::Wrapping) {
+    $v = $v + (1u32 as + |numeric_policy|::Wrapping);
+}
+machine main() {
+    let x: u32 in |numeric_policy|::Wrapping = 0u32 as + |numeric_policy|::Wrapping;
+    bump_wrapping(@mutable x);
+}
+"#,
+        ),
+        (
+            "plain record field lent to wrapping reference",
+            r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data PlainCounter { count: u32; }
+machine bump_wrapping(v: @mutable u32 in |numeric_policy|::Wrapping) {
+    $v = $v + (1u32 as + |numeric_policy|::Wrapping);
+}
+machine main() {
+    mutable c: PlainCounter = PlainCounter { count: 0u32 };
+    bump_wrapping(@mutable c.count);
+}
+"#,
+        ),
+    ] {
+        match crate::tests::boundary_calls::try_typed(negative) {
+            Err(diagnostic) => assert!(!diagnostic.message.is_empty(), "{label}"),
+            Ok(typed) => {
+                let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+                let entry = crate::tests::build_purpose::symbol(prepared.trees(), "main");
+                let refusal =
+                    crate::lowering::elaborate_closure(prepared.trees(), entry).expect_err(label);
+                assert_eq!(
+                    refusal.reason,
+                    RefusalReason::Violation,
+                    "{label}: {refusal:?}"
+                );
+            }
+        }
+    }
+}

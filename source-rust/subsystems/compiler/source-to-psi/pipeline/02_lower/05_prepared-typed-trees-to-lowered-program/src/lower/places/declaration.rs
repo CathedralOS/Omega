@@ -577,7 +577,17 @@ pub(crate) fn declare<'a, 'b>(
         let scalar_type = value_type
             .scalar()
             .ok_or_else(|| foreign_identity(entry, "a primitive home without a scalar type"))?;
-        let home_value_type = if value_type.policy().is_none()
+        let has_qualified_record = types.iter().any(|(_, row)| {
+            row.identity == *home
+                && matches!(
+                    row.shape,
+                    crate::StorageShape::PrimitiveScalar {
+                        scalar_type: row_scalar,
+                        qualification,
+                    } if row_scalar == scalar_type && !qualification.is_none()
+                )
+        });
+        let home_value_type = if !has_qualified_record
             && (types.iter().any(|(_, row)| {
                 row.identity == *home
                     && matches!(
@@ -599,7 +609,8 @@ pub(crate) fn declare<'a, 'b>(
         let home_type = if let Some((known, _, declared)) = matching.next() {
             if matching.next().is_some()
                 || (*known != home_value_type
-                    && !(home_value_type.policy().is_none()
+                    && !(home_value_type.scalar() == Some(scalar_type)
+                        && !has_qualified_record
                         && *known == ValueType::plain(scalar_type)))
             {
                 return Err(foreign_identity(
@@ -1389,9 +1400,7 @@ impl Records<'_> {
         let mut matching = self.primitives.iter().filter(|(known, home, _)| {
             Some(home.as_str()) == identity
                 && (*known == value_type
-                    || (value_type.policy().is_none()
-                        && known.scalar() == value_type.scalar()
-                        && known.qualification().is_none()))
+                    || (known.scalar() == value_type.scalar() && known.qualification().is_none()))
         });
         let found = matching.next();
         if let Some((_, _, home)) = found
