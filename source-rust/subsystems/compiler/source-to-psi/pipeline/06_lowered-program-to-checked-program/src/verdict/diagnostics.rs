@@ -330,20 +330,27 @@ pub(super) fn exceeded_reach(
             .filter(|name| !name.is_empty())
             .unwrap_or("a machine")
     };
-    let callee = match excess.callee {
-        terminal_check_tables::edges::Callee::Declared(
-            semantic_vocabulary::TargetMachineCallable::Machine(callee),
-        ) => machine_name(callee).to_owned(),
-        terminal_check_tables::edges::Callee::Declared(
-            semantic_vocabulary::TargetMachineCallable::Boundary(callee),
-        ) => module
-            .boundary_machine(callee)
-            .and_then(|declaration| module.identities.text(declaration.identity))
-            .unwrap_or("a boundary requirement")
-            .to_owned(),
-        terminal_check_tables::edges::Callee::Selected { callable } => {
-            format!("evaluated callable value {}", callable.get())
+    use crate::ceilings::Contributor;
+    use terminal_check_tables::edges::Callee;
+    let contribution = match excess.contributor {
+        Contributor::Call(Callee::Declared(
+            semantic_vocabulary::TargetMachineCallable::Machine(id),
+        )) => {
+            format!("its call of `{}`", machine_name(id))
         }
+        Contributor::Call(Callee::Declared(
+            semantic_vocabulary::TargetMachineCallable::Boundary(id),
+        )) => {
+            let name = module
+                .boundary_machine(id)
+                .and_then(|declaration| module.identities.text(declaration.identity))
+                .unwrap_or("a boundary requirement");
+            format!("its call of `{name}`")
+        }
+        Contributor::Call(Callee::Selected { callable }) => {
+            format!("its call of `evaluated callable value {}`", callable.get())
+        }
+        Contributor::Operation(name) => format!("its operation `{name}`"),
     };
     let ceiling_description = match excess.axis {
         crate::ceilings::Axis::Reach => {
@@ -366,7 +373,7 @@ pub(super) fn exceeded_reach(
         at: excess.at,
         site,
         statement: format!(
-            "machine `{}` {ceiling_description} but its call of `{callee}` contributes `{}`, which adds `{}`",
+            "machine `{}` {ceiling_description} but {contribution} contributes `{}`, which adds `{}`",
             machine_name(excess.machine),
             permissions(&excess.contributes),
             permissions(&excess.outside),
