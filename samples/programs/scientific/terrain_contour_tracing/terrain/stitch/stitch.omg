@@ -39,7 +39,7 @@ public machine stitch(graph: @mutable |model|::Contours, paths: @mutable Paths) 
             _ -> failed(paths)
         }
     }
-    machine boundary(graph: @mutable |model|::Contours, paths: @mutable Paths, vertex: u64) terminates? {
+    machine boundary(graph: @mutable |model|::Contours, paths: @mutable Paths, vertex: u64) terminates? requires vertex < 12 {
         paths.boundary = paths.boundary + 1;
         transition { _ -> degree(graph, paths, vertex + 1) }
     }
