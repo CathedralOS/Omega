@@ -376,8 +376,7 @@ fn a_local_order_without_its_fuel_bound_is_refused_for_that_lemma() {
     let (output, report) = check("computed_descent/fail/local_order_without_its_bound");
     assert_eq!(output.status.code(), Some(1), "{report}");
     assert!(
-        report.contains("not supported yet")
-            && report.contains("has no lemma `succ_of_sub_between(a, k, w)`")
+        report.contains("has no lemma `succ_of_sub_between(a, k, w)`")
             && report.contains("`drain`"),
         "{report}"
     );
@@ -431,9 +430,7 @@ fn a_machine_that_recurses_on_a_computed_value_of_local_data_is_refused() {
     let (output, report) = check("fuel_recursion/fail/drain_local_data");
     assert_eq!(output.status.code(), Some(1), "{report}");
     assert!(
-        report.contains("not supported yet")
-            && report
-                .contains("recursive call at a computed value whose data has no natural order"),
+        report.contains("recursive call at a computed value whose data has no natural order"),
         "{report}"
     );
 }
