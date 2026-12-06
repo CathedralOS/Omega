@@ -1084,7 +1084,9 @@ impl<'a> Storage<'a> {
                     ));
                 }
             }
-            OperationKind::ReadTaskRegister { .. } | OperationKind::ReadSegmentSelector { .. }
+            OperationKind::ReadTaskRegister { .. }
+            | OperationKind::ReadSegmentSelector { .. }
+            | OperationKind::IeeeFloatCompare { .. }
                 if matches!(operation.result, terminal_psi::OperationResult::Scalar(_)) => {}
             OperationKind::ReloadSegmentDescriptors { gdt, scratch, .. }
                 if matches!(operation.result, terminal_psi::OperationResult::Scalar(_)) =>

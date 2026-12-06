@@ -4336,3 +4336,167 @@ machine main() -> u64 { combine::<21u64, 30u64, false>() }
         "open const comparison without strict ordering guard must fail proof checking: {comparison_verdicts:?}"
     );
 }
+
+fn assert_prepared_runs_to(source: &str, expected: u128) {
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram, TerminalScalarValue,
+    };
+
+    let verdicts = judge_prepared_source(source);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "all forms (generic and closed) must pass: {verdicts:?}"
+    );
+    let Ok(RouteVerdict::Accepted(accepted)) = &verdicts[0] else {
+        unreachable!();
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let program = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = program.instantiate(Default::default()).unwrap();
+    let actual = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(1_000))
+        .unwrap();
+    assert!(
+        matches!(
+            actual,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                TerminalScalarValue::Integer {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(value),
+                    ..
+                }
+            )) if value == expected
+        ),
+        "expected unsigned {expected}, got {actual:?}"
+    );
+}
+
+#[test]
+fn match_returns_rigid_type_parameter_and_specializes() {
+    let generic_pick = r#"
+machine entry<T>(flag: bool, a: T, b: T) -> T {
+    match flag {
+        true -> a,
+        false -> b,
+    }
+}
+"#;
+    let verdict = judge(Ok(parameter_form(generic_pick))).expect("rigid match elaborates");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let specialized = r#"
+data Pair { left: u64; right: u64; }
+machine pick<T>(flag: bool, a: T, b: T) -> T {
+    match flag {
+        true -> a,
+        false -> b,
+    }
+}
+machine main() -> u64 {
+    let x: u64 = pick::<u64>(true, 10u64, 20u64);
+    let y: u64 = pick::<u64>(false, 10u64, 20u64);
+    let p: Pair = pick::<Pair>(
+        false,
+        Pair { left: 1u64, right: 2u64 },
+        Pair { left: 3u64, right: 4u64 },
+    );
+    x +% y +% p.right
+}
+"#;
+    assert_prepared_runs_to(specialized, 34);
+
+    let mismatched_arms = r#"
+machine entry<T, U>(flag: bool, a: T, b: U) -> T {
+    match flag {
+        true -> a,
+        false -> b,
+    }
+}
+"#;
+    let typed = crate::tests::boundary_calls::typed(mismatched_arms);
+    let entry = crate::tests::boundary_calls::entry(&typed);
+    let refusal = crate::lowering::elaborate_generic(&typed, entry)
+        .expect_err("mismatched rigid arm types must reject");
+    assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+}
+
+#[test]
+fn match_on_float_subject_lowers_checks_and_runs_ieee_equality() {
+    let positive = r#"
+machine classify64(x: f64) -> u64 ensures result <= 3u64 {
+    match x {
+        0.0 -> 1u64,
+        1.5 -> 2u64,
+        _ -> 3u64,
+    }
+}
+machine classify32(x: f32) -> u64 ensures result <= 7u64 {
+    match x {
+        2.5 -> 7u64,
+        _ -> 4u64,
+    }
+}
+machine guarded64(x: f64, flag: bool) -> u64 ensures result <= 10u64 {
+    match x {
+        0.0 if flag -> 10u64,
+        0.0 -> 5u64,
+        _ -> 1u64,
+    }
+}
+machine main() -> u64 {
+    classify64(0.0f64)
+        +% classify64(-0.0f64)
+        +% classify64(1.5f64)
+        +% classify64(9.0f64)
+        +% classify32(2.5f32)
+        +% classify32(-0.0f32)
+        +% guarded64(-0.0f64, true)
+        +% guarded64(-0.0f64, false)
+}
+"#;
+    // 1 + 1 + 2 + 3 + 7 + 4 + 10 + 5 = 33.
+    assert_prepared_runs_to(positive, 33);
+
+    let missing_wildcard = r#"
+machine main(x: f64) -> u64 {
+    match x {
+        0.0 -> 1u64,
+        1.5 -> 2u64,
+    }
+}
+"#;
+    let typed = crate::tests::boundary_calls::try_typed(missing_wildcard);
+    match typed {
+        Err(diagnostic) => assert!(!diagnostic.message.is_empty()),
+        Ok(typed) => {
+            let entry = crate::tests::build_purpose::symbol(&typed, "main");
+            let verdict = judge(crate::lowering::elaborate_closure(&typed, entry))
+                .expect("elaborates for coverage rejection");
+            assert!(
+                matches!(verdict, RouteVerdict::Rejected { .. }),
+                "float match without wildcard must reject: {verdict:?}"
+            );
+        }
+    }
+
+    let wrong_pattern_type = r#"
+machine main(x: f64) -> u64 {
+    match x {
+        0u64 -> 1u64,
+        _ -> 2u64,
+    }
+}
+"#;
+    let typed = crate::tests::boundary_calls::try_typed(wrong_pattern_type);
+    match typed {
+        Err(diagnostic) => assert!(!diagnostic.message.is_empty()),
+        Ok(typed) => {
+            let entry = crate::tests::build_purpose::symbol(&typed, "main");
+            let refusal = crate::lowering::elaborate_closure(&typed, entry)
+                .expect_err("mismatched u64 pattern on f64 subject must reject");
+            assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+        }
+    }
+}

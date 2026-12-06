@@ -126,15 +126,37 @@ impl Program<'_> {
                     selected = Some(selector);
                 } else {
                     let predicate = match selector {
-                        Selector::Value(value) => binary_expression(
-                            id,
-                            BinaryOperator::Equal,
-                            subject.saved.clone(),
-                            value,
-                            (false, false),
-                            None,
-                            at,
-                        )?,
+                        Selector::Value(value) => match (subject.saved.result, value.result) {
+                            (
+                                Some(ValueType::Scalar(
+                                    ScalarType::IeeeFloat(left),
+                                    Qualification::NONE,
+                                )),
+                                Some(ValueType::Scalar(
+                                    ScalarType::IeeeFloat(right),
+                                    Qualification::NONE,
+                                )),
+                            ) if left == right => Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Strict {
+                                    operation: crate::body::Strict::Equal,
+                                    policy: None,
+                                    left: Box::new(subject.saved.clone()),
+                                    right: Box::new(value),
+                                },
+                                result: Some(boolean),
+                                source: at,
+                            },
+                            _ => binary_expression(
+                                id,
+                                BinaryOperator::Equal,
+                                subject.saved.clone(),
+                                value,
+                                (false, false),
+                                None,
+                                at,
+                            )?,
+                        },
                         Selector::Case(case) => case
                             .condition
                             .map(|test| *test)
@@ -390,13 +412,13 @@ impl Program<'_> {
         }
         let carrier = match subject.value.result {
             Some(ValueType::Scalar(
-                carrier @ (ScalarType::Integer(_) | ScalarType::Boolean),
+                carrier @ (ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_)),
                 qualification,
             )) if qualification.domains.is_empty() => carrier,
-            Some(ValueType::Scalar(ScalarType::IeeeFloat(_), _)) => {
-                return Err(unserved("match on a float subject"));
-            }
-            Some(ValueType::Scalar(ScalarType::Integer(_) | ScalarType::Boolean, _)) => {
+            Some(ValueType::Scalar(
+                ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
+                _,
+            )) => {
                 return Err(unserved("match on a subject that carries a domain"));
             }
             Some(ValueType::Scalar(ScalarType::Callable(_), _)) => {
@@ -451,7 +473,6 @@ impl Program<'_> {
         value: ExpressionHandle,
         result: &mut ArmsDeliver,
     ) -> Checked<Expression> {
-        let unserved = |what| refuse_at(id, Unserved::Expression(what));
         // An earlier arm that produces no value supplies no expected type
         // for a later, returning arm. Its own expression remains unchanged.
         let expected = match *result {
@@ -487,10 +508,9 @@ impl Program<'_> {
         let value_type = match value.result {
             // Every returning arm supplies the one result type, policy and
             // domains included; the join's parameter carries that type.
-            Some(value_type @ (ValueType::Scalar(..) | ValueType::Record(..))) => value_type,
-            Some(ValueType::Rigid(_)) => {
-                return Err(unserved("match with a result of a rigid type"));
-            }
+            Some(
+                value_type @ (ValueType::Scalar(..) | ValueType::Record(..) | ValueType::Rigid(_)),
+            ) => value_type,
             None => {
                 if matches!(earlier, ArmsDeliver::Expected(_) | ArmsDeliver::Inferred(_)) {
                     return Err(reject(
@@ -998,7 +1018,7 @@ mod tests {
             .expect_err("matching a rigid subject must be a Violation");
         assert_eq!(bad_rigid_subject.reason, RefusalReason::Violation);
 
-        // Unsupported: float subject.
+        // Positive: float subject lowers to IEEE equality value patterns.
         let float_slots = [Slot {
             symbol: subject_sym,
             value_type: ValueType::plain(ScalarType::IeeeFloat(
@@ -1010,10 +1030,14 @@ mod tests {
             borrowed: None,
             borrowed_regions: crate::body::Regions::NONE,
         }];
-        let float_refusal = program
+        let float_match = program
             .match_expression(id, &float_slots, ok_handle, &ok_match, None, source)
-            .expect_err("float match remains honestly Unsupported");
-        assert_eq!(float_refusal.reason, RefusalReason::Unsupported);
+            .expect("float match with anonymous numeric literal pattern lowers cleanly");
+        assert!(matches!(
+            float_match.kind,
+            ExpressionKind::Match { ref arms, .. }
+                if matches!(arms.as_slice(), [(crate::body::Selector::Value(_), _)])
+        ));
 
         // Positive: non-literal scalar value pattern with matching unqualified carrier
         // lowers cleanly (supports qualified constants and negated literals; #9729).
@@ -1070,7 +1094,29 @@ mod tests {
             .expect_err("domain-qualified scalar pattern must reject as Violation");
         assert_eq!(bad_qualified_pat.reason, RefusalReason::Violation);
 
-        // Unsupported: match returning a rigid type parameter.
+        // Unsupported: domain-qualified scalar subject with value pattern.
+        let qualified_subject_slots = [Slot {
+            symbol: subject_sym,
+            value_type: qualified_u32,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        }];
+        let qualified_subject_refusal = program
+            .match_expression(
+                id,
+                &qualified_subject_slots,
+                ok_handle,
+                &ok_match,
+                None,
+                source,
+            )
+            .expect_err("domain-qualified scalar match subject remains Unsupported");
+        assert_eq!(qualified_subject_refusal.reason, RefusalReason::Unsupported);
+
+        // Positive: match returning a rigid type parameter lowers with its rigid result type.
         let rigid_result_slots = [
             u32_slots[0].clone(),
             Slot {
@@ -1092,7 +1138,7 @@ mod tests {
                 None,
                 source,
             )
-            .expect_err("rigid match result remains honestly Unsupported");
-        assert_eq!(rigid_res.reason, RefusalReason::Unsupported);
+            .expect("match returning a rigid type parameter must lower");
+        assert_eq!(rigid_res.result, Some(ValueType::Rigid(RigidType(0))));
     }
 }

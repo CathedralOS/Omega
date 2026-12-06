@@ -602,11 +602,14 @@ impl Lowering<'_> {
                     .map(|reached| reached.map(Value::Record));
             }
             Some(ValueType::Scalar(scalar_type, _)) => Some(scalar_type),
-            // Slots and calls may pass opaque rigid values without exposing operations on them.
+            // Slots, calls, blocks, and matches may pass opaque rigid values without exposing operations on them.
             Some(ValueType::Rigid(_)) => {
                 if !matches!(
                     expression.kind,
-                    ExpressionKind::Slot(_) | ExpressionKind::Call { .. }
+                    ExpressionKind::Slot(_)
+                        | ExpressionKind::Call { .. }
+                        | ExpressionKind::Match { .. }
+                        | ExpressionKind::Block { .. }
                 ) {
                     return Err(self.internal("an operation over a value of a rigid type"));
                 }
@@ -1481,9 +1484,11 @@ impl Lowering<'_> {
             Strict::Equal | Strict::NotEqual => match operand_type {
                 ScalarType::Boolean => OperationKind::BooleanEqual { left, right },
                 ScalarType::Integer(_) => OperationKind::IntegerEqual { left, right },
-                ScalarType::IeeeFloat(_) => {
-                    return Err(self.internal("a float equality reached lowering"));
-                }
+                ScalarType::IeeeFloat(_) => OperationKind::IeeeFloatCompare {
+                    comparison: semantic_vocabulary::IeeeFloatComparisonOperation::Equal,
+                    left,
+                    right,
+                },
                 ScalarType::Callable(_) => {
                     return Err(crate::publication::identity(
                         self.id,
