@@ -895,106 +895,42 @@ reaches |process_authority|::StandardError terminates? {
     |stderr_svc|::ErrorConsole::write_line(msg);
 }
 
-// --- OS Command-Line Tokenizer (Windows quoting, skips argv[0]) ---
-
-machine tokenize_os_cmdline(raw: @[u8], raw_len: u64, out_av: @mutable |cli_spec|::CliArgv)
-requires raw_len <= raw.length
-terminates? {
-    |cli_spec|::argv_reset(out_av);
-    mutable tok: [u8; 512];
-    walk(raw, raw_len, 0, 0, @mutable tok, out_av);
-
-    machine walk(
-        raw: @[u8],
-        raw_len: u64,
-        pos: u64,
-        tok_idx: u64,
-        tok: @mutable [u8; 512],
-        out_av: @mutable |cli_spec|::CliArgv
-    ) requires pos <= raw_len && raw_len <= raw.length terminates? {
-        let s_raw: u64 = skip_ws(raw, pos, raw_len);
-        let s: u64 = match s_raw <= raw_len { true -> s_raw, _ -> raw_len };
-        transition s < raw_len {
-            true -> scan_tok(raw, raw_len, s, 0, false, tok_idx, tok, out_av),
-            _ -> {}
-        }
-    }
-
-    machine scan_tok(
-        raw: @[u8],
-        raw_len: u64,
-        pos: u64,
-        tlen: u64,
-        in_quote: bool,
-        tok_idx: u64,
-        tok: @mutable [u8; 512],
-        out_av: @mutable |cli_spec|::CliArgv
-    ) requires pos <= raw_len && raw_len <= raw.length && tlen <= 512 terminates? {
-        transition pos < raw_len {
-            true -> step_ch(raw, raw_len, pos, tlen, in_quote, tok_idx, tok, out_av),
-            _ -> emit_tok(raw, raw_len, pos, tlen, tok_idx, tok, out_av)
-        }
-    }
-
-    machine step_ch(
-        raw: @[u8],
-        raw_len: u64,
-        pos: u64,
-        tlen: u64,
-        in_quote: bool,
-        tok_idx: u64,
-        tok: @mutable [u8; 512],
-        out_av: @mutable |cli_spec|::CliArgv
-    ) requires pos < raw_len && raw_len <= raw.length && tlen <= 512 terminates? {
-        let c: u8 = raw[pos];
-        transition {
-            c == 34 -> scan_tok(raw, raw_len, pos + 1, tlen, !in_quote, tok_idx, tok, out_av),
-            !in_quote && is_ws(c) -> emit_tok(raw, raw_len, pos, tlen, tok_idx, tok, out_av),
-            tlen < 512 -> store_ch(raw, raw_len, pos, tlen, in_quote, tok_idx, tok, out_av, c),
-            _ -> scan_tok(raw, raw_len, pos + 1, tlen, in_quote, tok_idx, tok, out_av)
-        }
-    }
-
-    machine store_ch(
-        raw: @[u8],
-        raw_len: u64,
-        pos: u64,
-        tlen: u64,
-        in_quote: bool,
-        tok_idx: u64,
-        tok: @mutable [u8; 512],
-        out_av: @mutable |cli_spec|::CliArgv,
-        c: u8
-    ) requires pos < raw_len && raw_len <= raw.length && tlen < 512 terminates? {
-        tok[tlen] = c;
-        transition { _ -> scan_tok(raw, raw_len, pos + 1, tlen + 1, in_quote, tok_idx, tok, out_av) }
-    }
-
-    machine emit_tok(
-        raw: @[u8],
-        raw_len: u64,
-        pos: u64,
-        tlen: u64,
-        tok_idx: u64,
-        tok: @mutable [u8; 512],
-        out_av: @mutable |cli_spec|::CliArgv
-    ) requires pos <= raw_len && raw_len <= raw.length && tlen <= 512 terminates? {
-        match tok_idx > 0 {
-            true -> { let _ok: bool = |cli_spec|::argv_push(out_av, @tok[0..tlen]); },
-            _ -> {}
-        };
-        let next_idx: u64 = match tok_idx < 1000000 { true -> tok_idx + 1, _ -> tok_idx };
-        transition { _ -> walk(raw, raw_len, pos, next_idx, tok, out_av) }
-    }
-}
-
-// Leaf frame for reading the OS command line (keeps the 4 KiB buffer off entry_start's stack).
-public machine read_os_argv(out_av: @mutable |cli_spec|::CliArgv)
+// Slot zero names the executable. Each subsequent slot is one argument,
+// including an empty argument or a path containing whitespace.
+public machine read_os_argv(out_av: @mutable |cli_spec|::CliArgv) -> bool
 reaches |process_authority|::ProcessArguments
 terminates? {
-    mutable raw: [u8; 4096];
-    let len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw);
-    tokenize_os_cmdline(@raw[..], len, out_av);
+    |cli_spec|::argv_reset(out_av);
+    mutable bytes: [u8; 2048];
+    read_next(out_av, @mutable bytes, 1)
+
+    machine read_next(av: @mutable |cli_spec|::CliArgv, bytes: @mutable [u8; 2048], index: u64) -> bool
+    reaches |process_authority|::ProcessArguments terminates? {
+        let item: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(index, @mutable bytes[..]);
+        transition item {
+            |args_svc|::ArgumentRead::End -> true,
+            |args_svc|::ArgumentRead::Ok { length } -> store(av, bytes, index, length),
+            _ -> false
+        }
+    }
+
+    machine store(av: @mutable |cli_spec|::CliArgv, bytes: @mutable [u8; 2048], index: u64, length: u64) -> bool
+    reaches |process_authority|::ProcessArguments terminates? {
+        transition index <= 32 && length <= bytes.length {
+            true -> append(av, bytes, index, length),
+            _ -> false
+        }
+    }
+
+    machine append(av: @mutable |cli_spec|::CliArgv, bytes: @mutable [u8; 2048], index: u64, length: u64) -> bool
+    requires index <= 32, length <= bytes.length
+    reaches |process_authority|::ProcessArguments terminates? {
+        let stored: bool = |cli_spec|::argv_push(av, @bytes[0..length]);
+        transition stored {
+            true -> read_next(av, bytes, index + 1),
+            _ -> false
+        }
+    }
 }
 
 public machine is_self_test_arg(av: @|cli_spec|::CliArgv) -> bool terminates? {

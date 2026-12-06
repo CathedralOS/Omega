@@ -45,6 +45,13 @@ def main():
             (directory / "main.omg").write_text("machine main() {}\n")
             check(compiler, directory, diagnostic)
 
+        # Keep the command's working directory fixed so the path itself is one OS argument.
+        for name, diagnostic in (("valid", None), ("ambiguous", "multiple free build machines")):
+            spaced = root / f"{name} with spaces"
+            shutil.copytree(root / name, spaced)
+            check(compiler, root, diagnostic, str(Path(name) / "build.omg"))
+            check(compiler, root, diagnostic, str(Path(spaced.name) / "build.omg"))
+
         named = root / "named"
         named.mkdir()
         (named / "main.omg").write_text("machine main() {}\n")
