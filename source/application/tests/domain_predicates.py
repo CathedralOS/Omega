@@ -199,6 +199,11 @@ def main():
     check(compilers, ranks / "invalid_local", "main.omg", "record rank preserved", False,
           ("cannot prove the `terminates by` measure decreases", "termination measure does not strictly decrease"))
 
+    scalar_ranks = language / "nested_machine_signed_rank"
+    check(compilers, scalar_ranks / "local", "main.omg", "signed complement decreases", True)
+    check(compilers, scalar_ranks / "invalid_local", "main.omg", "signed complement preserves a cycle", False,
+          ("cannot prove the `terminates by` measure decreases", "termination measure does not strictly decrease"))
+
     termination = fixtures.parent / "termination"
     for tier, accepted in (("pass", True), ("fail", False)):
         directory = termination / tier / "record_rank_field_write"
