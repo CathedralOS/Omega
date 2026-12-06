@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 from spec_parity import (
-    RUST_ERROR_LOCATION_RE, SOURCE_COMPILER_ERR_RE, first_error_line, unjudged_refusal,
+    RUST_ERROR_LOCATION_RE, SOURCE_COMPILER_ERR_RE, detect_host_target, first_error_line, unjudged_refusal,
 )
 
 
@@ -19,12 +19,6 @@ def scratch_dir():
     base = REPO_ROOT / "target"
     base.mkdir(exist_ok=True)
     return tempfile.TemporaryDirectory(prefix="byte-obs-", dir=base)
-
-
-def host_target():
-    if os.name == "nt":
-        return "windows_x86_64"
-    return "linux_x86_64"
 
 
 def run_psi(compiler, directory, entry, *options, expected_exit=0):
@@ -80,8 +74,8 @@ def run_psi_roundtrip(omega, directory):
 
 
 def run_native(compiler, directory, target, expected_exit=0):
-    build_dir = directory / f"native-{compiler.stem}"
-    build_dir.mkdir(exist_ok=True)
+    # Both compiler binaries can be named omega. Give each build its own output directory.
+    build_dir = Path(tempfile.mkdtemp(prefix="native-", dir=directory))
     build = subprocess.run(
         [str(compiler), "build", "--target", target, "--build-dir", str(build_dir), "build.omg"],
         cwd=directory,
@@ -480,7 +474,7 @@ def main():
     rust = args.rust.resolve(strict=True)
     omega = args.omega.resolve(strict=True)
     compilers = [rust, omega]
-    native_tgt = host_target()
+    native_tgt = detect_host_target()
     check_qualified_prefixes(compilers)
     check_qualified_storage(compilers)
     check_contracts(compilers)
