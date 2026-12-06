@@ -167,11 +167,21 @@ impl Held<'_, '_> {
                 {
                     let zero = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 0)
                         .map_err(|_| {
-                            crate::Unbound::Unsupported("boolean byte view has no zero carrier")
+                            crate::Unbound::Refused(
+                                storage.foreign(
+                                    self.concerns,
+                                    "boolean byte view has no zero carrier",
+                                ),
+                            )
                         })?;
                     let one = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 1)
                         .map_err(|_| {
-                            crate::Unbound::Unsupported("boolean byte view has no unit carrier")
+                            crate::Unbound::Refused(
+                                storage.foreign(
+                                    self.concerns,
+                                    "boolean byte view has no unit carrier",
+                                ),
+                            )
                         })?;
                     let zero_term = ScalarTerm::Integer {
                         scalar_type: integer,
@@ -260,16 +270,16 @@ impl Held<'_, '_> {
                         .map_err(crate::Unbound::Refused)?
                         .scalar_type;
                     if supplied != scalar_type {
-                        return Err(crate::Unbound::Unsupported(
+                        return Err(crate::Unbound::Refused(storage.foreign(
+                            self.concerns,
                             "an indexed store operand has another scalar carrier",
-                        ));
+                        )));
                     }
-                    let position =
-                        row.position
-                            .checked_sub(1)
-                            .ok_or(crate::Unbound::Unsupported(
-                                "an indexed store has no prestate",
-                            ))?;
+                    let position = row.position.checked_sub(1).ok_or_else(|| {
+                        crate::Unbound::Refused(
+                            storage.foreign(self.concerns, "an indexed store has no prestate"),
+                        )
+                    })?;
                     let block = storage.block(self.block).map_err(crate::Unbound::Refused)?;
                     let before = position
                         .checked_sub(1)
@@ -316,16 +326,16 @@ impl Held<'_, '_> {
                     .map_err(crate::Unbound::Refused)?
                     .scalar_type;
                 if supplied != scalar_type {
-                    return Err(crate::Unbound::Unsupported(
+                    return Err(crate::Unbound::Refused(storage.foreign(
+                        self.concerns,
                         "an indexed store operand has another scalar carrier",
-                    ));
+                    )));
                 }
-                let position = row
-                    .position
-                    .checked_sub(1)
-                    .ok_or(crate::Unbound::Unsupported(
-                        "an indexed store has no prestate",
-                    ))?;
+                let position = row.position.checked_sub(1).ok_or_else(|| {
+                    crate::Unbound::Refused(
+                        storage.foreign(self.concerns, "an indexed store has no prestate"),
+                    )
+                })?;
                 let block = storage.block(self.block).map_err(crate::Unbound::Refused)?;
                 let before = position
                     .checked_sub(1)
@@ -390,6 +400,11 @@ impl Held<'_, '_> {
             semantic_vocabulary::IntegerValue::Unsigned(u128::from(byte)),
         )
         .map(Some)
-        .map_err(|_| crate::Unbound::Unsupported("a literal byte has no u8 scalar"))
+        .map_err(|_| {
+            crate::Unbound::Refused(
+                self.storage
+                    .foreign(self.concerns, "a literal byte has no u8 scalar"),
+            )
+        })
     }
 }

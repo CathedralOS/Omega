@@ -340,11 +340,12 @@ impl crate::Bindings for AtJoin<'_, '_> {
                 root,
                 path: path.to_vec(),
             },
-            ScalarType::IeeeFloat(_) => {
-                return Err(crate::Unbound::Unsupported(
-                    "join field has no scalar observation",
-                ));
-            }
+            ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
+                version,
+                root,
+                path: path.to_vec(),
+                format,
+            },
             ScalarType::Callable(_) => {
                 return Err(crate::Unbound::Unsupported(
                     "an opaque callable value is not a mathematical clause term",
@@ -476,14 +477,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, Self::Error> {
         let actual = self.inputs.actual(root, path)?;
-        crate::Bindings::case(
-            &mut self.inputs.held_at(&actual),
-            terminal_check_tables::program::self_place().ok_or(crate::Unbound::Unsupported(
-                "data clause has no self coordinate",
-            ))?,
-            &[],
-            case,
-        )
+        self.inputs.held_at(&actual).case_of(&actual, case)
     }
 
     fn case_predicate(

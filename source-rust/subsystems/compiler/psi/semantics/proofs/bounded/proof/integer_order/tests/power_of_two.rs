@@ -43,7 +43,7 @@ fn rule(premise: Proposition, conclusion: Proposition) -> ProofNode {
 }
 
 /// From `1 <= N`, `2^1 <= 2^N`; the scalar `1 <= N` is the same
-/// premise. The row is recorded provisional.
+/// premise. The rule elaborates directly to the checked kernel theorem.
 #[test]
 fn a_lower_exponent_orders_its_powers() {
     let context = context();
@@ -57,7 +57,7 @@ fn a_lower_exponent_orders_its_powers() {
         &rule(premise.clone(), goal.clone()),
     )
     .unwrap();
-    assert!(AcceptedProofRule::IntegerPowerOfTwoOrder.is_provisional());
+    assert!(!AcceptedProofRule::IntegerPowerOfTwoOrder.is_provisional());
     let one = ScalarTerm::integer(IntegerType::width_binder(), IntegerValue::Unsigned(1)).unwrap();
     let scalar = Proposition::LessOrEqual(
         one,

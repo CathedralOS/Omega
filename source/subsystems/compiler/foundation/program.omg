@@ -1064,6 +1064,7 @@ public data ProgramArena {
     imports: [Import; 128];    // :ProgramSentinelZero — live entries 1..=import_count.
     import_count: u64;         // Always <= 127.
     decls: [Decl; 512];        // :ProgramSentinelZero — live entries 1..=decl_count.
+    first_child_start: [u64; 512]; // Earliest direct nested machine `name_start` per DeclId (0 if none), O(1) effective_body_len.
     decl_count: u64;           // Always <= 511.
     decl_buckets: [u32; 1024]; // Open-addressed FNV-1a hash table keyed by (name, parent_decl); 0 = empty (M20 widened to u32).
     dirty_buckets: [u16; 512]; // Indices written into decl_buckets[] for O(active) reset_program.
@@ -1072,6 +1073,7 @@ public data ProgramArena {
     param_count: u64;          // Always <= 1023.
     members: [Member; 512];    // :ProgramSentinelZero — live entries 1..=member_count.
     member_count: u64;         // Always <= 511.
+    qual_fields_ensured: u64;  // High-water member index already scanned by ensure_data_field_qual_types.
     variants: [Variant; 128];  // :ProgramSentinelZero — live entries 1..=variant_count.
     variant_count: u64;        // Always <= 127.
     reqs: [ReqClause; 512];    // :ProgramSentinelZero — live entries 1..=req_count.
@@ -3175,6 +3177,7 @@ machine reset_program_ex(prog: @mutable ProgramArena, keep_deps: bool) terminate
     prog.file_count = 0;
     prog.import_count = 0;
     prog.decl_count = 0;
+    prog.qual_fields_ensured = 0;
     prog.param_count = 0;
     prog.member_count = 0;
     prog.variant_count = 0;
@@ -3324,9 +3327,37 @@ public machine push_decl(prog: @mutable ProgramArena, d: Decl, err_pos: u64) -> 
         let next: u64 = prog.decl_count + 1;
         prog.decls[next] = d;
         prog.decl_proof_flags[next] = 0;
+        prog.first_child_start[next] = 0;
+        match d.kind == DECL_MACHINE && d.parent_decl > 0 && d.parent_decl < 512 && d.name_start > 0 {
+            true -> {
+                let p: u64 = d.parent_decl;
+                let cur: u64 = prog.first_child_start[p];
+                match cur == 0 || d.name_start < cur {
+                    true -> { prog.first_child_start[p] = d.name_start; },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
         prog.decl_count = next;
         true
     }
+}
+
+public machine set_decl_parent(prog: @mutable ProgramArena, child_did: u64, parent_did: u64)
+requires child_did < 512 terminates? {
+    prog.decls[child_did].parent_decl = parent_did;
+    let ns: u64 = prog.decls[child_did].name_start;
+    match prog.decls[child_did].kind == DECL_MACHINE && parent_did > 0 && parent_did < 512 && ns > 0 {
+        true -> {
+            let cur: u64 = prog.first_child_start[parent_did];
+            match cur == 0 || ns < cur {
+                true -> { prog.first_child_start[parent_did] = ns; },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
 }
 
 public machine push_req(prog: @mutable ProgramArena, r: ReqClause, err_pos: u64) -> bool terminates? {

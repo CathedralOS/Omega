@@ -420,7 +420,8 @@ impl<'a> BlockCtx<'a> {
                                 self.gpr_const.insert(dst, c);
                             }
                             if width == 8
-                                && is_pure_provenance(&inst.provenance)
+                                && inst.provenance.obligations.is_empty()
+                                && inst.provenance.edges.is_empty()
                                 && inst.operands[1].fixed_view.is_none()
                                 && let Some(src_vreg) = match_gpr_bytes(&bytes)
                                 && !self.multi_def_vregs.contains(&src_vreg)
@@ -678,6 +679,107 @@ impl<'a> BlockCtx<'a> {
                             }
                             out.push(inst.clone());
                         }
+                    } else if matches!(inst.kind, SelectedInstructionKind::StoreEncodedScalar)
+                        && inst.operands.len() == 6
+                        && !inst
+                            .operands
+                            .iter()
+                            .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                        && let Some(&codec) = self.gpr_const.get(&inst.operands[1].virtual_register)
+                        && matches!(codec & 0xff, 1 | 2 | 4 | 8)
+                        && let Some(store_key) = self.keys.store
+                        && let Some(store_row) = self.environment.constraint(store_key)
+                        && store_row.operands.len() == 2
+                        && store_row
+                            .operands
+                            .iter()
+                            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                    {
+                        let byte_size = (codec & 0xff) as u8;
+                        let ptr = inst.operands[0].virtual_register;
+                        let val = inst.operands[2].virtual_register;
+                        let store_inst = SelectedInstruction {
+                            id: inst.id,
+                            kind: SelectedInstructionKind::Store {
+                                byte_offset: 0,
+                                byte_size,
+                            },
+                            constraint: store_key,
+                            operands: make_operands(store_row, &[ptr, val]),
+                            implicit_uses: store_row.implicit_uses.clone(),
+                            implicit_defs: store_row.implicit_defs.clone(),
+                            clobbers: store_row.clobbers.clone(),
+                            provenance: inst.provenance.clone(),
+                        };
+                        match self.resolve_ptr(ptr) {
+                            Some(PtrOrigin::Local { slot, offset }) => {
+                                let sz = u32::from(byte_size);
+                                self.flush_pending_overlap(&mut out, slot, offset, sz, true)?;
+                                let src_bytes = self.gpr_bytes_or_symbolic(val);
+                                let target = self.slot_bytes.get_mut(&slot).unwrap();
+                                target[(offset as usize)..(offset as usize + sz as usize)]
+                                    .copy_from_slice(&src_bytes[..(sz as usize)]);
+                                self.maybe_complete_local_vec_chunk(slot, offset, sz);
+                            }
+                            _ => {
+                                self.invalidate_ext_loads();
+                            }
+                        }
+                        out.push(store_inst);
+                    } else if matches!(inst.kind, SelectedInstructionKind::LoadEncodedScalar)
+                        && inst.operands.len() == 6
+                        && !inst
+                            .operands
+                            .iter()
+                            .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                        && let Some(&codec) = self.gpr_const.get(&inst.operands[1].virtual_register)
+                        && ((codec & 0xff) == 8
+                            || (matches!(codec & 0xff, 1 | 2 | 4) && (codec & 0x100) == 0))
+                        && let Some((load_kind, load_key)) =
+                            match (codec & 0xff) as u8 {
+                                1 => self.keys.load8.map(|k| {
+                                    (SelectedInstructionKind::Load8 { byte_offset: 0 }, k)
+                                }),
+                                2 => self.keys.load16.map(|k| {
+                                    (SelectedInstructionKind::Load16 { byte_offset: 0 }, k)
+                                }),
+                                4 => self.keys.load32.map(|k| {
+                                    (SelectedInstructionKind::Load32 { byte_offset: 0 }, k)
+                                }),
+                                8 => self.keys.load64.map(|k| {
+                                    (SelectedInstructionKind::Load64 { byte_offset: 0 }, k)
+                                }),
+                                _ => None,
+                            }
+                        && let Some(load_row) = self.environment.constraint(load_key)
+                        && load_row.operands.len() == 2
+                        && load_row
+                            .operands
+                            .iter()
+                            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                    {
+                        let byte_size = (codec & 0xff) as u8;
+                        let ptr = inst.operands[0].virtual_register;
+                        let dst = inst.operands[5].virtual_register;
+                        if let Some(PtrOrigin::Local { slot, offset }) = self.resolve_ptr(ptr) {
+                            self.flush_pending_overlap(
+                                &mut out,
+                                slot,
+                                offset,
+                                u32::from(byte_size),
+                                false,
+                            )?;
+                        }
+                        out.push(SelectedInstruction {
+                            id: inst.id,
+                            kind: load_kind,
+                            constraint: load_key,
+                            operands: make_operands(load_row, &[ptr, dst]),
+                            implicit_uses: load_row.implicit_uses.clone(),
+                            implicit_defs: load_row.implicit_defs.clone(),
+                            clobbers: load_row.clobbers.clone(),
+                            provenance: inst.provenance.clone(),
+                        });
                     } else {
                         self.invalidate_ext_loads();
                         out.push(inst.clone());

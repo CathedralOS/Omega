@@ -168,8 +168,11 @@ impl<'t> Program<'t> {
                                 values.push(ScalarTerm::Boolean(*value));
                             }
                             ExpressionNode::Integer(literal) => {
+                                let source = SourceOrigin::of(
+                                    self.typed.expression_table.source_span(expression),
+                                );
                                 if let Ok((value, int_ty)) =
-                                    self.literal(id, literal, Some(scalar_type))
+                                    self.literal(id, literal, Some(scalar_type), source)
                                 {
                                     values.push(ScalarTerm::Integer {
                                         scalar_type: int_ty,
@@ -206,9 +209,15 @@ impl<'t> Program<'t> {
                                     };
                                     match expr {
                                         ExpressionNode::Integer(literal) => {
-                                            if let Ok((value, int_ty)) =
-                                                self.literal(id, &literal, Some(scalar_type))
-                                            {
+                                            let source = SourceOrigin::of(
+                                                self.typed.expression_table.source_span(expression),
+                                            );
+                                            if let Ok((value, int_ty)) = self.literal(
+                                                id,
+                                                &literal,
+                                                Some(scalar_type),
+                                                source,
+                                            ) {
                                                 values.push(ScalarTerm::Integer {
                                                     scalar_type: int_ty,
                                                     value,
@@ -294,7 +303,19 @@ impl<'t> Program<'t> {
             .map_err(unserved)?;
         Ok(match value {
             ExpressionNode::Integer(literal) => {
-                let (value, scalar_type) = self.literal(id, &literal, Some(scalar_type))?;
+                let source = reference
+                    .and_then(|reference| {
+                        match *self.typed.type_reference_table.type_reference(reference) {
+                            crate::source_state::types::TypeReferenceNode::ConstExpression(
+                                expr,
+                            ) => Some(SourceOrigin::of(
+                                self.typed.expression_table.source_span(expr),
+                            )),
+                            _ => None,
+                        }
+                    })
+                    .unwrap_or(SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent));
+                let (value, scalar_type) = self.literal(id, &literal, Some(scalar_type), source)?;
                 ScalarTerm::Integer { scalar_type, value }
             }
             ExpressionNode::Boolean(value) => ScalarTerm::Boolean(value),

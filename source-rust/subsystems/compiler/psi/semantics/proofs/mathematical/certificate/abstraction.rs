@@ -490,6 +490,42 @@ pub fn abstract_certificate_assumptions(
     let mut signature = Vec::with_capacity(global_count as usize);
     for (index, declaration) in certificate.signature.iter().enumerate() {
         if retained_declarations[index].is_some() {
+            let kind = match declaration.kind {
+                crate::DeclarationKind::Ordinary => crate::DeclarationKind::Ordinary,
+                crate::DeclarationKind::Inductive {
+                    num_mutual,
+                    mutual_index,
+                    num_params,
+                    num_constructors,
+                } => crate::DeclarationKind::Inductive {
+                    num_mutual,
+                    mutual_index,
+                    num_params,
+                    num_constructors,
+                },
+                crate::DeclarationKind::Constructor {
+                    inductive,
+                    constructor_index,
+                } => crate::DeclarationKind::Constructor {
+                    inductive: retained_declarations
+                        .get(inductive as usize)
+                        .and_then(|slot| *slot)
+                        .ok_or(CertificateAbstractionError::Kernel(
+                            CoreError::InvalidInductiveDeclaration,
+                        ))?,
+                    constructor_index,
+                },
+                crate::DeclarationKind::Recursor { inductive } => {
+                    crate::DeclarationKind::Recursor {
+                        inductive: retained_declarations
+                            .get(inductive as usize)
+                            .and_then(|slot| *slot)
+                            .ok_or(CertificateAbstractionError::Kernel(
+                                CoreError::InvalidInductiveDeclaration,
+                            ))?,
+                    }
+                }
+            };
             signature.push(Declaration {
                 level_arity: declaration.level_arity,
                 ty: rewrite.term(declaration.ty, empty)?,
@@ -497,7 +533,7 @@ pub fn abstract_certificate_assumptions(
                     .body
                     .map(|body| rewrite.term(body, empty))
                     .transpose()?,
-                kind: declaration.kind.clone(),
+                kind,
             });
         }
     }

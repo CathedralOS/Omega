@@ -7,9 +7,9 @@ use super::{
     ProofNode, Proposition, PropositionContext, ScalarTerm, ScalarType, Term, ValueId,
 };
 use mathematical_kernel::{
-    CertificateAbstractionError, Declaration, MathematicalJudgmentType, StrictCertificateError,
-    TermArena, TermHandle, abstract_certificate_assumptions, abstract_judgment_type,
-    strict_certificate_context,
+    CertificateAbstractionError, Declaration, DeclarationKind, MathematicalJudgmentType,
+    StrictCertificateError, TermArena, TermHandle, abstract_certificate_assumptions,
+    abstract_judgment_type, strict_certificate_context,
 };
 
 pub struct BoundedImplicationType {
@@ -198,11 +198,39 @@ fn append_hypotheses(
                 .body
                 .map(|body| copy_term(&hypothesis.arena, body, arena, offset, &mut copied))
                 .transpose()?;
+            let kind = match declaration.kind {
+                DeclarationKind::Ordinary => DeclarationKind::Ordinary,
+                DeclarationKind::Inductive {
+                    num_mutual,
+                    mutual_index,
+                    num_params,
+                    num_constructors,
+                } => DeclarationKind::Inductive {
+                    num_mutual,
+                    mutual_index,
+                    num_params,
+                    num_constructors,
+                },
+                DeclarationKind::Constructor {
+                    inductive,
+                    constructor_index,
+                } => DeclarationKind::Constructor {
+                    inductive: inductive
+                        .checked_add(offset)
+                        .ok_or(BoundedTheoremError::OpenHypothesis)?,
+                    constructor_index,
+                },
+                DeclarationKind::Recursor { inductive } => DeclarationKind::Recursor {
+                    inductive: inductive
+                        .checked_add(offset)
+                        .ok_or(BoundedTheoremError::OpenHypothesis)?,
+                },
+            };
             declarations.push(Declaration {
                 level_arity: declaration.level_arity,
                 ty,
                 body,
-                kind: declaration.kind.clone(),
+                kind,
             });
         }
         types.push(copy_term(

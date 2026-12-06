@@ -600,7 +600,7 @@ each store (`Storage::stores`), and, for cleanup actions, the writes
 | `EstablishRecord` | each operand into its field of the fresh root: a scalar operand as that value, a record operand as what its source held |
 | `EstablishScalarCase`, `EstablishStructuralCase` | the fresh root established as `result_case`, then each payload operand as above |
 | `EstablishZeroedStructural` | one zero write to the fresh root |
-| `StructuralLeafCopy` | what its source held, into the fresh root |
+| `StructuralLeafCopy`, `StructuralCaseLeafCopy` | what its source held, into the fresh root |
 | `StructuralScalarFieldStore`, `WriteOnlyPrimitiveStore` | its value into exactly the leaf it names |
 | `EstablishPrimitiveLocal` | its operand, the zero a scalar local is constructed with, into the fresh home |
 | `StoreStructuralField` | what its source held, into the field it names |
@@ -864,9 +864,9 @@ s.low = 12; s.high = 20; width(s)` is valid: the first store breaks
 
   | Specification | Lowered construct |
   | --- | --- |
-  | "A read relying on the domain or a dependent coupling." | a whole read of the place or of a place containing it: `StructuralLeafCopy`, a record operand of a literal, a record stored into a field; and a field read or a dispatch's bound payload beneath the place that takes a clause of its storage's type as a premise (`read_premises` or `payload_premises` not empty). A field read or dispatch with no premise, and a case test, rely on nothing and consume nothing. |
+  | "A read relying on the domain or a dependent coupling." | a whole read of the place or of a place containing it: `StructuralLeafCopy`, `StructuralCaseLeafCopy`, a record operand of a literal, a record stored into a field; and a field read or a dispatch's bound payload beneath the place that takes a clause of its storage's type as a premise (`read_premises` or `payload_premises` not empty). A field read or dispatch with no premise, and a case test, rely on nothing and consume nothing. |
   | "Borrow creation or a call consuming the affected domain." | a call's record argument; this route passes records by value, copied first, so it is that copy, and the call itself (next row). |
-  | "Transfer, return, scope expiration or loan handback ..." | a record passed on a `Jump` edge; and every `Return`, `ReturnUnit`, `ReturnStructural` and `InvokeNoNormal`, on its edge, which ends the scope of every place of the machine. A `Crash` consumes nothing: "A crash may abandon an open window". An `ExternalCompletion` consumes nothing either: process exit "may abandon outstanding in-domain obligations, including linear obligations, without cleanup or discharge claims" ([process exit](../../../../../../wiki/spec/language/process_exit.md#abandonment-and-survivors)); a record it took as an argument would be read like a `Jump`'s. |
+  | "Transfer, return, scope expiration or loan handback ..." | a record passed on a `Jump` or `Conditional` edge; and every `Return`, `ReturnUnit`, `ReturnStructural` and `InvokeNoNormal`, on its edge, which ends the scope of every place of the machine. A `Crash` consumes nothing: "A crash may abandon an open window". An `ExternalCompletion` consumes nothing either: process exit "may abandon outstanding in-domain obligations, including linear obligations, without cleanup or discharge claims" ([process exit](../../../../../../wiki/spec/language/process_exit.md#abandonment-and-survivors)); a record it took as an argument would be read like a `Jump`'s. |
   | "Boundary/capability-carrying calls that may observe or expose the affected storage" | every call operation, for every window open at it. |
 
   "A call need not close an unrelated domain window when its complete

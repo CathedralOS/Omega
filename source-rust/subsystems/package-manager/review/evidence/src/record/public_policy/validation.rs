@@ -31,6 +31,18 @@ impl PackagePolicyPublicApi {
         roots(&self.propositions, package, |value| &value.identity)?;
         roots(&self.consts, package, |value| &value.identity)?;
         roots(&self.data, package, |value| &value.identity)?;
+        roots(&self.mathematical_definitions, package, |definition| {
+            &definition.identity
+        })?;
+        for definition in &self.mathematical_definitions {
+            for parameter in &definition.parameter_types {
+                value_type(parameter)?;
+            }
+            value_type(&definition.result_type)?;
+            let mut inputs = scope(&[], 0);
+            inputs.parameters = definition.parameter_types.len();
+            expressions::expression(&definition.body, &inputs, 0)?;
+        }
         if let Some(aliases) = &self.type_aliases {
             roots(aliases, package, |alias| &alias.identity)?;
             for alias in aliases {
@@ -158,6 +170,7 @@ mod constant_dependency_tests {
             operators: Vec::new(),
             data: Vec::new(),
             type_aliases: None,
+            mathematical_definitions: Vec::new(),
             consts: vec![PackageReviewConstShape {
                 identity: PackageReviewNominalIdentity {
                     owner: PackageReviewNominalOwner::Package(package),

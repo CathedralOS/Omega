@@ -262,6 +262,18 @@ impl<'t> Program<'t> {
                         crate::source_state::data::TypeParameterKind::Proof { .. }
                     )
                 })
+                .filter(|parameter| {
+                    // A closed type argument has no free binder in the checked machine.
+                    !(matches!(reading, Reading::Applied(_))
+                        && parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                        && source_scope
+                            .argument_for_parameter(parameter.symbol)
+                            .is_some_and(|actual| {
+                                actual
+                                    .scope
+                                    .argument_is_closed(self.typed, actual.reference)
+                            }))
+                })
                 .map(|parameter| parameter.symbol);
             let mut known = self
                 .generic_binders

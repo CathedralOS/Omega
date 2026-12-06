@@ -16,7 +16,8 @@ use crate::record::{
 pub(crate) use declarations::PackagePolicyOperatorShape;
 pub use declarations::{
     PackagePolicyConformanceShape, PackagePolicyDataShape, PackagePolicyDomainShape,
-    PackagePolicyTraitRequirement, PackagePolicyTraitShape, PackagePolicyTypeAlias,
+    PackagePolicyMathematicalDefinition, PackagePolicyTraitRequirement, PackagePolicyTraitShape,
+    PackagePolicyTypeAlias,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub struct PackagePolicyPublicApi {
     pub conformances: Vec<PackagePolicyConformanceShape>,
     pub domains: Vec<PackagePolicyDomainShape>,
     pub propositions: Vec<PackageReviewPropositionShape>,
+    pub mathematical_definitions: Vec<PackagePolicyMathematicalDefinition>,
     pub consts: Vec<PackageReviewConstShape>,
     pub operators: Vec<PackagePolicyOperatorShape>,
     pub data: Vec<PackagePolicyDataShape>,
@@ -33,6 +35,19 @@ pub struct PackagePolicyPublicApi {
 }
 
 impl PackagePolicyPublicApi {
+    pub(crate) fn mathematical_definitions_for_version(
+        &self,
+        version: u16,
+    ) -> Result<Option<&[PackagePolicyMathematicalDefinition]>, &'static str> {
+        if version >= crate::encoding::BASELINE_WITH_MATHEMATICAL_DEFINITIONS {
+            Ok(Some(&self.mathematical_definitions))
+        } else if self.mathematical_definitions.is_empty() {
+            Ok(None)
+        } else {
+            Err("this policy version cannot describe mathematical definitions")
+        }
+    }
+
     pub(crate) fn type_aliases_for_version(
         &self,
         version: u16,

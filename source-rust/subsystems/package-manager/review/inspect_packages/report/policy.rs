@@ -50,6 +50,14 @@ pub(super) fn render(
             "  public type aliases unavailable in this review format"
         )?,
     }
+    for definition in &policy.public_api().mathematical_definitions {
+        writeln!(
+            output,
+            "  mathematical definition {} -> {}",
+            names.name(&definition.identity),
+            definition.result_type.canonical()
+        )?;
+    }
     for domain in policy.public_domains() {
         let was_restricted = review_evidence::encoding::domain_issuance_row_key(&domain.identity)
             .ok()

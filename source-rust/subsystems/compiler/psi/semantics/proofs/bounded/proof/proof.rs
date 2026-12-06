@@ -77,7 +77,7 @@ pub enum AcceptedProofRule {
     IntegerExactSubtractDefinitionBound,
     IntegerCastBound,
     IntegerCorrelatedForbiddenRoots,
-    /// `c <= k |- 2^c <= 2^k`; provisional (`power_of_two_order`).
+    /// `c <= k |- 2^c <= 2^k` (`power_of_two_order`).
     IntegerPowerOfTwoOrder,
     /// Positive IEEE order composition; provisional until derived in the
     /// mathematical core (foundation.md, kernel-rule-admission).
@@ -322,8 +322,8 @@ not inhabit `i<N>`. With `c` nonnegative, `k` is too, and both powers are
 the ordinary ones. The premise may be a scalar order, cited in its
 mathematical reading.
 
-The mathematical core does not derive this row; it is admitted provisionally
-(`AcceptedProofRule::is_provisional`), tested against computed powers.
+The mathematical core derives this row directly from the checked inductive
+`int_pow2_mono` theorem and checked binary power-of-two evaluation.
 */
 #[path = "integer_order/power_of_two.rs"]
 pub(crate) mod power_of_two_order;

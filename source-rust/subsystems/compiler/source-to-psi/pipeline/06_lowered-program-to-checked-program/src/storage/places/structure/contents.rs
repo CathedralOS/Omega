@@ -695,6 +695,10 @@ impl EntryOwner<'_, '_> {
 
 impl crate::Bindings for EntryOwner<'_, '_> {
     type Error = crate::Unbound;
+    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
+        self.storage.validate_float_meaning_source(source)
+    }
+
     fn value(
         &mut self,
         value: ValueId,
