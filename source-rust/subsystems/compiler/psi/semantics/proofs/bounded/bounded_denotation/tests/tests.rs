@@ -315,7 +315,7 @@ fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only
         },
         ScalarTerm::IntegerExactCast {
             source_type: small,
-            target_type: i16_ty(),
+            target_type: u16_ty(),
             operand: x(),
         },
         ScalarTerm::ExactIntegerDivide {
@@ -343,7 +343,7 @@ fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only
             unreachable!()
         };
         let order = mle(mvar(1, small), right.clone());
-        let equality = meq(mvar(1, small), mlit_u(0));
+        let equality = meq(mlit_u(0), mvar(1, small));
         let assumptions = [order.clone(), equality.clone()];
         let proof = node(
             goal.clone(),
