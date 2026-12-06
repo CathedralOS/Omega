@@ -3,5 +3,10 @@
   "entry": "main.omg",
   "rejection_contains": [
     "expects the `library::Token` data type but got `copied::Token`"
-  ]
+  ],
+  "rejection_at": {
+    "file": "main.omg",
+    "line": 5,
+    "column": 113
+  }
 }
