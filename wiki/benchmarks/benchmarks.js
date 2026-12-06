@@ -41,7 +41,9 @@
     { key: "build_wall_s", label: "Compiler itself (build)", unit: "s", color: "#587082", scale: 1 },
     { key: "all_workloads", label: "All workloads (log)", unit: "s", color: "#4a6b43", scale: 0.001 },
     { key: "filesystem_ms", label: "filesystem", unit: "s", color: "#b5695f", scale: 0.001 },
+    { key: "codegen_heavy_ms", label: "codegen_heavy", unit: "s", color: "#8f5a6d", scale: 0.001 },
     { key: "numerical_ms", label: "numerical", unit: "s", color: "#c28c68", scale: 0.001 },
+    { key: "proof_heavy_ms", label: "proof_heavy", unit: "s", color: "#7d647c", scale: 0.001 },
     { key: "generics_heavy_ms", label: "generics_heavy", unit: "s", color: "#b59156", scale: 0.001 },
     { key: "compiler_snapshot_ms", label: "compiler_snapshot", unit: "s", color: "#6e8291", scale: 0.001 },
     { key: "floor_ms", label: "floor", unit: "s", color: "#62825b", scale: 0.001 },
@@ -64,6 +66,7 @@
     compareOverlays: new Set(),
     psiMode: "log",
     nativeMode: "log",
+    appScale: "log",
     enabledPsi: new Set(PSI_STAGES.map((s) => s.key)),
     enabledNative: new Set(NATIVE_STAGES.map((s) => s.key)),
     compileHistKey: "build_wall_s",
@@ -80,6 +83,7 @@
   };
   const fmtSec = (s) => (s == null ? "—" : s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${s.toFixed(1)} s`);
   const fmtRss = (mib) => (mib == null ? "—" : mib >= 1024 ? `${(mib / 1024).toFixed(2)} GiB` : `${mib.toFixed(0)} MiB`);
+  const fmtKib = (kib) => (kib == null ? "—" : kib >= 1024 ? `${(kib / 1024).toFixed(2)} MiB` : `${kib.toFixed(1)} KiB`);
   const mKey = (t, m) => `${t}/${m}`;
   const profSpec = (id) => PROFILES.find((p) => p.id === id) || { id, name: id, color: "#4a6b43" };
 
@@ -178,6 +182,20 @@
       });
     });
 
+    document.querySelectorAll(".mode-btn[data-app-scale]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.appScale = btn.dataset.appScale;
+        document.querySelectorAll(".mode-btn[data-app-scale]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.appScale === state.appScale);
+        });
+        const host = currentHost();
+        if (host) {
+          const active = host.profiles.find((p) => p.id === state.selectedProfile) || host.profiles[0];
+          renderApps(active);
+        }
+      });
+    });
+
     $("psiAll").addEventListener("click", () => {
       state.enabledPsi = new Set(PSI_STAGES.map((s) => s.key));
       const host = currentHost();
@@ -208,7 +226,6 @@
       renderHistory(currentHost());
     });
 
-    // Close Compare dropdown on outside click.
     document.addEventListener("click", (e) => {
       const menu = $("compareMenu");
       if (menu.open && !menu.contains(e.target)) menu.open = false;
@@ -265,14 +282,6 @@
       color: p.color,
       live: host.profiles.some((hp) => hp.id === p.id),
     }));
-    if (host.profiles.some((hp) => hp.runtime?.lexer?.rust_mibs != null)) {
-      items.push({
-        id: "rust-psi00-ref",
-        label: "Rust Psi 00 (lexer)",
-        color: "#6b7c8a",
-        live: true,
-      });
-    }
 
     const activeCount = items.filter((i) => i.live && state.compareOverlays.has(i.id)).length;
     summary.textContent = activeCount > 0 ? `Compare (${activeCount})` : "Compare";
@@ -326,7 +335,8 @@
     renderProfiles(host, active, overlayProfiles);
     renderStats(active);
     renderPipelines(overlayProfiles);
-    renderRuntime(host, overlayProfiles);
+    renderRuntime(overlayProfiles);
+    renderApps(active);
     renderHistory(host);
     renderRawTables(host, active);
   }
@@ -334,7 +344,6 @@
   function renderProfiles(host, active, overlayProfiles) {
     const grid = $("profileGrid");
     const legendParts = overlayProfiles.map((p) => profSpec(p.id).name);
-    if (state.compareOverlays.has("rust-psi00-ref")) legendParts.push("Rust Psi 00 (lexer)");
     $("overlayLegend").textContent = legendParts.length > 1 ? `Overlaying: ${legendParts.join(" vs ")}` : "";
 
     grid.innerHTML = PROFILES.map((spec) => {
@@ -410,7 +419,6 @@
     const primary = profs[0];
     $(cfg.labelId).textContent = profs.map((p) => profSpec(p.id).name).join(" vs ");
 
-    // Interactive stage checkboxes (all checked by default).
     const filterEl = $(cfg.filterId);
     filterEl.innerHTML = cfg.stages
       .map((st) => {
@@ -449,7 +457,6 @@
         .filter((v) => v != null)
     );
     const maxTotal = Math.max(...allTotals, 0);
-    // Adaptive log scale works smoothly from 0.1 ms up to 15,000 ms.
     const logUnit = Math.max(maxTotal / 50, 0.05);
     const maxLog = maxTotal > 0 ? Math.log(maxTotal / logUnit + 1) : 1;
     const compact = profs.length > 1;
@@ -534,7 +541,7 @@
     });
   }
 
-  function renderRuntime(host, profs) {
+  function renderRuntime(profs) {
     const primary = profs[0];
     const rt = primary?.runtime;
     if (!rt) {
@@ -542,36 +549,18 @@
       return;
     }
 
-    const showRustRef = state.compareOverlays.has("rust-psi00-ref");
     const rows = [];
-
-    const lexBars = [];
-    for (const p of profs) {
-      if (p.runtime?.lexer) {
-        lexBars.push({
-          label: profSpec(p.id).name,
-          val: p.runtime.lexer.omega_mibs,
-          color: profSpec(p.id).color,
-          sub: `${p.runtime.lexer.omega_ms.toFixed(0)} ms · ${p.runtime.lexer.omega_rss_mib} MiB`,
-        });
-      }
-    }
-    const refLex = host.profiles.find((p) => p.runtime?.lexer?.rust_mibs != null)?.runtime?.lexer;
-    if (showRustRef && refLex) {
-      lexBars.push({
-        label: "Rust Psi 00",
-        val: refLex.rust_mibs,
-        color: "#6b7c8a",
-        sub: `${refLex.rust_ms.toFixed(0)} ms · ${refLex.rust_rss_mib} MiB`,
-      });
-    }
+    const lexBars = profs
+      .filter((p) => p.runtime?.lexer)
+      .map((p) => ({
+        label: profSpec(p.id).name,
+        val: p.runtime.lexer.omega_mibs,
+        color: profSpec(p.id).color,
+        sub: `${p.runtime.lexer.omega_ms.toFixed(0)} ms · ${p.runtime.lexer.omega_rss_mib} MiB`,
+      }));
     if (lexBars.length) {
       const maxLex = Math.max(1, ...lexBars.map((b) => b.val));
       const compact = lexBars.length > 1;
-      const pctNote =
-        showRustRef && refLex && rt.lexer
-          ? `${((rt.lexer.omega_mibs / refLex.rust_mibs) * 100).toFixed(1)}% of Rust`
-          : `${rt.lexer.omega_ms.toFixed(0)} ms · ${rt.lexer.omega_bin_kib} KiB`;
       rows.push(`
         <div class="bar-row">
           <div class="row-name">omega_lexer</div>
@@ -583,7 +572,7 @@
               )
               .join("")}
           </div>
-          <div class="row-val">${rt.lexer.omega_mibs.toFixed(1)} MiB/s<small>${esc(pctNote)}</small></div>
+          <div class="row-val">${rt.lexer.omega_mibs.toFixed(1)} MiB/s<small>${rt.lexer.omega_ms.toFixed(0)} ms · ${rt.lexer.omega_bin_kib} KiB</small></div>
         </div>`);
     }
 
@@ -614,6 +603,80 @@
     $("kernelRows").innerHTML = rows.join("");
   }
 
+  function renderApps(prof) {
+    const apps = prof?.apps || [];
+    const section = $("appSection");
+    if (!apps.length) {
+      section.hidden = true;
+      return;
+    }
+    section.hidden = false;
+    $("appProfileLabel").textContent = profSpec(prof.id).name;
+
+    const omColor = profSpec(prof.id).color;
+    const cmpColor = "#6b7c8a";
+
+    $("appGrid").innerHTML = apps
+      .map((app) => {
+        const b = app.build || {};
+        const kpiParts = [];
+        if (b.omega_wall_s != null && b.rust_wall_s != null) {
+          kpiParts.push(`<span>Build <b>${fmtSec(b.omega_wall_s)}</b> vs ${fmtSec(b.rust_wall_s)}</span>`);
+        }
+        if (b.omega_bin_kib != null && b.rust_bin_kib != null) {
+          const ratio = (b.rust_bin_kib / Math.max(b.omega_bin_kib, 0.1)).toFixed(1);
+          kpiParts.push(`<span>Binary <b>${fmtKib(b.omega_bin_kib)}</b> vs ${fmtKib(b.rust_bin_kib)} (${ratio}× smaller)</span>`);
+        } else if (b.omega_bin_kib != null) {
+          kpiParts.push(`<span>Binary <b>${fmtKib(b.omega_bin_kib)}</b></span>`);
+        }
+        if (b.omega_rss_mib != null && b.rust_rss_mib != null) {
+          kpiParts.push(`<span>RSS <b>${b.omega_rss_mib.toFixed(1)} MiB</b> vs ${b.rust_rss_mib.toFixed(1)} MiB</span>`);
+        }
+
+        const wlist = app.workloads || [];
+        const rowsHtml = wlist
+          .map((w) => {
+            const maxVal = Math.max(w.omega_rate || 0, w.rust_rate || 0, 1);
+            const pctWidth = (v) => {
+              if (!v || v <= 0) return 0;
+              if (state.appScale === "linear") return Math.max(2, (v / maxVal) * 100);
+              return Math.max(4, (Math.log(v + 1) / Math.log(maxVal + 1)) * 100);
+            };
+            const sharePct = w.rust_rate > 0 ? ((w.omega_rate / w.rust_rate) * 100).toFixed(1) : "—";
+            return `
+              <div class="app-row">
+                <div class="app-row-name" title="${esc(w.label)}">${esc(w.label)}</div>
+                <div class="overlay-stack">
+                  <div class="bar-track compact" title="Omega · ${esc(w.label)}: ${w.omega_rate.toFixed(1)} ${esc(w.unit)} (${fmtMs(w.omega_ms)})">
+                    <div class="bar-fill" style="width:${pctWidth(w.omega_rate).toFixed(1)}%;background:${omColor}"></div>
+                  </div>
+                  <div class="bar-track compact" title="${esc(app.comparator)} · ${esc(w.label)}: ${w.rust_rate.toFixed(1)} ${esc(w.unit)} (${fmtMs(w.rust_ms)})">
+                    <div class="bar-fill" style="width:${pctWidth(w.rust_rate).toFixed(1)}%;background:${cmpColor}"></div>
+                  </div>
+                </div>
+                <div class="row-val">${w.omega_rate.toFixed(1)} ${esc(w.unit)}<small>vs ${w.rust_rate.toFixed(1)} · ${sharePct}%</small></div>
+              </div>`;
+          })
+          .join("");
+
+        return `
+          <div class="app-card">
+            <div class="panel-head">
+              <span class="panel-title">${esc(app.name)} <span class="panel-sub">vs ${esc(app.comparator)}</span></span>
+              <span class="badge live">${esc(app.verify || "VERIFIED")}</span>
+            </div>
+            <div class="app-legend">
+              <span class="legend-chip"><span class="swatch" style="background:${omColor}"></span>${esc(profSpec(prof.id).name)}</span>
+              <span class="legend-chip"><span class="swatch" style="background:${cmpColor}"></span>${esc(app.comparator)}</span>
+              <span class="panel-sub">${esc(app.summary || "")}</span>
+            </div>
+            ${kpiParts.length ? `<div class="app-kpis">${kpiParts.join("")}</div>` : ""}
+            <div class="app-rows">${rowsHtml}</div>
+          </div>`;
+      })
+      .join("");
+  }
+
   function renderSeriesSvg(points, seriesList, unit, logScale) {
     const w = 520;
     const h = 175;
@@ -624,7 +687,7 @@
     const pw = w - pL - pR;
     const ph = h - pT - pB;
 
-    const allVals = seriesList.flatMap((s) => points.map(s.fn).filter((v) => v != null));
+    const allVals = seriesList.flatMap((s) => (s.points || points).map(s.fn).filter((v) => v != null));
     const maxRaw = Math.max(...allVals, 1) * 1.15;
     const mapY = (v) => {
       if (logScale) {
@@ -735,14 +798,6 @@
       points: hist.filter((pt) => pt.profile === pid),
       fn: (pt) => pt[rOpt.key],
     }));
-    if (rOpt.key === "lexer_mibs" && state.compareOverlays.has("rust-psi00-ref")) {
-      rtSeries.push({
-        label: "Rust Psi 00",
-        color: "#6b7c8a",
-        points: hist.filter((pt) => pt.rust_lexer_mibs != null),
-        fn: (pt) => pt.rust_lexer_mibs,
-      });
-    }
     $("runtimeHistChart").innerHTML = renderSeriesSvg(hist, rtSeries, rOpt.unit, false);
   }
 
@@ -763,6 +818,15 @@
         const cells = NATIVE_STAGES.map((st) => `<td class="num">${s ? fmtMs(s[st.key]) : "—"}</td>`).join("");
         return `<tr><td>${esc(w.name)}</td>${cells}</tr>`;
       })
+      .join("");
+
+    const appRows = (prof.apps || [])
+      .flatMap((app) =>
+        (app.workloads || []).map((w) => {
+          const pct = w.rust_rate > 0 ? `${((w.omega_rate / w.rust_rate) * 100).toFixed(1)}%` : "—";
+          return `<tr><td>${esc(app.name)}</td><td>${esc(w.label)}</td><td class="num">${w.omega_rate.toFixed(1)} ${esc(w.unit)}</td><td class="num">${w.rust_rate.toFixed(1)} ${esc(w.unit)}</td><td class="num">${pct}</td><td class="num">${fmtMs(w.omega_ms)}</td><td class="num">${fmtMs(w.rust_ms)}</td></tr>`;
+        })
+      )
       .join("");
 
     const hRows = [...(host.history || [])]
@@ -806,6 +870,20 @@
           <tbody>${natRows}</tbody>
         </table>
       </div>
+      ${
+        appRows
+          ? `<div class="table-wrap">
+              <table class="raw-table">
+                <thead>
+                  <tr>
+                    <th>App</th><th>Workload</th><th class="num">Omega</th><th class="num">Comparator</th><th class="num">Ratio</th><th class="num">Omega ms</th><th class="num">Comparator ms</th>
+                  </tr>
+                </thead>
+                <tbody>${appRows}</tbody>
+              </table>
+            </div>`
+          : ""
+      }
       <div class="table-wrap">
         <table class="raw-table">
           <thead>
