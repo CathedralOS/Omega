@@ -103,9 +103,15 @@ The [automatic proof floor](../../spec/proofs/contracts.md#required-automatic-di
 is mandatory: floor goals must discharge with no hints or extra search budget,
 and `--floor-only` must work as specified.
 
-To check saved Psi, emit the artifact with `omega --emit-psi`, let the producer
-exit, then run `omega run --target <target> <program.psi>` from the receiving
-directory. For a program that needs installed package providers, such as system
+Emit saved Psi with `omega --target <target> --emit-psi <program.psi> <build.omg>`.
+If package review selected files with `--build-input` or `--optional-build-input`,
+pass the same options to the producer. The sample gate records them in the
+`arguments` array of the project's `update.json`. Omitting them can include a
+nested control in the source snapshot and invalidate the reviewed identity.
+[Local Build inputs](../../spec/build/command_line.md#local-build-inputs)
+
+After the producer exits, run `omega run --target <target> <program.psi>`
+from the receiving directory. For a program that needs installed package providers, such as system
 console output, set `OMEGA_HOST_PACKAGE_LOCK` to the absolute path of the
 receiving host's reviewed package lock and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3` to
 the 64-digit hexadecimal BLAKE3 digest the host approved for that file. Compare
