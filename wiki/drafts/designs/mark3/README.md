@@ -6,8 +6,15 @@ The language specification in [wiki/spec/](../../../spec/) is fixed; compiler
 layout and bootstrap construction are open under
 [MINIMIZATION.md](../../../../bootstrap/MINIMIZATION.md).
 
-**Status:** Working draft, updated one stage at a time. Delete it or promote it
-to permanent stage docs once MARK III self-hosts.
+**Status:** Design and ideas reference. The governing architecture for both
+`source-rust/` and `source/` is
+[compiler_pipeline_architecture.md](../compiler_pipeline_architecture.md): keep
+numbered `NN_x-to-y` / `NN_x-to-x` pipeline stages with additive zero-copy
+side-tables, port 1:1 against `source-rust/` as the differential oracle, and
+backport proven improvements to `source-rust/`. Any idea drawn from this
+directory (flat arenas, ZII handles, per-machine scratch reuse, avoiding
+per-node heap churn) must fit inside that pipeline and follow the measured
+backport policy rather than growing a separate monolith architecture.
 
 ## Design Principles
 

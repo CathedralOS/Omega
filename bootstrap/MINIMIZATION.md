@@ -48,10 +48,15 @@ source-specific recognizers and manufactured output do not count as compilation.
 ## Retention test
 
 The Omega-written compiler should follow the structure of
-[`source-rust/`](../source-rust) as closely as practical: corresponding pipeline
-stages, Psi/Omega ownership boundaries, representations and core mechanisms.
+[`source-rust/`](../source-rust) as closely as practical: corresponding
+numbered `NN_x-to-y` / `NN_x-to-x` pipeline stages, Psi/Omega ownership
+boundaries, representations and core mechanisms, as defined in
+[compiler_pipeline_architecture.md](../wiki/drafts/designs/compiler_pipeline_architecture.md).
 This is a structural reference, not a requirement for line-by-line translation.
-Reasonable simplifications and improvements are welcome. Keep the implementation
+Simplifications and data-layout improvements (such as additive zero-copy
+side-tables, flat arenas, pull-stream lexing, or removing `Box`/`Rc`/`BTreeMap`/`Vec`
+churn) belong inside the shared pipeline stages and must be backported to
+`source-rust/` with measured proof when they win. Keep the implementation
 within the [documented self-host subset](omega/SUBSET.md) of the language it implements so that this structural
 correspondence does not force every product-language facility into the bootstrap
 compiler. Required source semantics and safety checks remain binding.
