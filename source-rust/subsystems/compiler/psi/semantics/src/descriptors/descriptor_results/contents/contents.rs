@@ -919,6 +919,25 @@ pub(crate) fn descriptor_storage_use_source(
                         // byte access still resolves and checks the backing.
                         || (matches!(operation, terminal_psi::OperationKind::StructuralLeafCopy { .. })
                             && carrier.is_shared_readable_view())
+                        // Moving a whole borrowed byte view into a call or local
+                        // transfers its descriptor intact; later byte reads and
+                        // writes still resolve and check the backing.
+                        || (query.steps.is_empty()
+                            && carrier.is_borrowed()
+                            && (matches!(
+                                operation,
+                                terminal_psi::OperationKind::MoveStructuralValue { .. }
+                            ) || matches!(
+                                operation,
+                                terminal_psi::OperationKind::StoreStructuralField {
+                                    path,
+                                    field: None,
+                                    ..
+                                } if path.is_empty()
+                            ) || matches!(
+                                operation,
+                                terminal_psi::call_structural_argument_variants!(_arguments)
+                            )))
                 })
             })
     });
