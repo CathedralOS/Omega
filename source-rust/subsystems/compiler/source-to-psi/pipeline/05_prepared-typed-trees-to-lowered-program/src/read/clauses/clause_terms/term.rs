@@ -1013,10 +1013,25 @@ impl Program<'_> {
                     }
                     ExpressionNode::Integer(literal) => {
                         Self::require_exact_integer_literal(id, literal)?;
-                        let integer = self.literal_carrier(id, literal, expected)?;
+                        let literal_source = SourceOrigin::of(table.source_span(read));
+                        let integer =
+                            self.literal_carrier(id, literal, expected, literal_source)?;
                         let value = literal
                             .value_bignum()
                             .ok_or_else(|| unavailable("invalid integer literal"))?;
+                        let out_of_range = |carrier: semantic_vocabulary::IntegerType| {
+                            reject(
+                                id,
+                                literal_source,
+                                format!(
+                                    "this integer literal has value {value}, which does not fit \
+                                     in `{}`",
+                                    crate::read::rejections::scalar_named(ScalarType::Integer(
+                                        carrier
+                                    )),
+                                ),
+                            )
+                        };
                         let term = if matches!(
                             integer.width(),
                             Some(semantic_vocabulary::IntegerWidth::Parameter(_))
@@ -1024,16 +1039,16 @@ impl Program<'_> {
                             let formed_type =
                                 semantic_vocabulary::IntegerType::new(integer.sign(), 64)
                                     .map_err(|_| unavailable("integer literal carrier"))?;
-                            let formed = ScalarTerm::integer_literal(formed_type, value)
-                                .map_err(|_| unavailable("integer literal outside its type"))?;
+                            let formed = ScalarTerm::integer_literal(formed_type, value.clone())
+                                .map_err(|_| out_of_range(formed_type))?;
                             ScalarTerm::IntegerExactCast {
                                 source_type: formed_type,
                                 target_type: integer,
                                 operand: Box::new(formed),
                             }
                         } else {
-                            ScalarTerm::integer_literal(integer, value)
-                                .map_err(|_| unavailable("integer literal outside its type"))?
+                            ScalarTerm::integer_literal(integer, value.clone())
+                                .map_err(|_| out_of_range(integer))?
                         };
                         (term, ValueType::plain(ScalarType::Integer(integer)))
                     }
