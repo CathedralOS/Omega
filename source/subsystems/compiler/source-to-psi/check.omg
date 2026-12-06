@@ -9828,14 +9828,15 @@ machine rank_component_slot(ir: @|fir|::FlatIR, v: u64, end: u64) -> u64 termina
         true -> from_value(ir, ir.vals[v].def_inst, end), false -> 0
     }
     machine from_value(ir: @|fir|::FlatIR, def: u64, end: u64) -> u64 terminates? {
-        transition def > 0 && def < end && def < 1024 && |fir|::observed_place_unchanged(ir, def + 1, end) {
-            true -> from_inst(ir, ir.insts[def]), false -> 0
+        transition def > 0 && def < end && def < 1024 {
+            true -> from_inst(ir, ir.insts[def], def + 1, end), false -> 0
         }
     }
-    machine from_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst) -> u64 terminates? {
+    machine from_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, first: u64, end: u64) -> u64 terminates? {
         let pid: u64 = ins.arg0;
         transition ins.op == |fir|::OP_FIELD_READ && pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].field_count <= 16
-            && ins.arg1 < ir.places[pid].field_count && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0 {
+            && ins.arg1 < ir.places[pid].field_count && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0
+            && rank_field_unchanged(ir, pid, ins.arg1, first, end, false) {
             true -> { let slot: u64 = place_slot(ir, pid); match slot < |fir|::MAX_PLACES && ins.arg1 < 16 { true -> slot + ins.arg1, false -> 0 } }, false -> 0
         }
     }
@@ -9854,26 +9855,27 @@ machine rank_field_stable(ir: @|fir|::FlatIR, ev: u64, nv: u64) -> bool terminat
                 let pid: u64 = obs.arg0;
                 match obs.op == |fir|::OP_FIELD_READ && pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].mutable_flag != 0 {
                     true -> match entry <= next {
-                        true -> unchanged(ir, pid, obs.arg1, entry + 1, next),
-                        false -> unchanged(ir, pid, obs.arg1, next + 1, entry)
+                        true -> rank_field_unchanged(ir, pid, obs.arg1, entry + 1, next, true),
+                        false -> rank_field_unchanged(ir, pid, obs.arg1, next + 1, entry, true)
                     }, false -> true
                 }
             }, false -> false
         }
     }
-    machine unchanged(ir: @|fir|::FlatIR, pid: u64, field: u64, i: u64, end: u64) -> bool terminates? {
-        transition i < end && i < 1024 {
-            true -> {
-                let op: |fir|::Inst = ir.insts[i];
-                let disjoint: bool = (op.op == |fir|::OP_STORE && op.dst != pid)
-                    || (op.op == |fir|::OP_FIELD_WRITE && (op.dst != pid || op.arg1 > field
-                        || (op.arg1 < field && |fir|::int_bit_width(op.type_id) > 0)));
-                let control: bool = op.op == |fir|::OP_BRANCH || op.op == |fir|::OP_JUMP || op.op == |fir|::OP_RANK_CAPTURE;
-                match disjoint || control || |fir|::observed_place_unchanged(ir, i, i + 1) {
-                    true -> unchanged(ir, pid, field, i + 1, end), false -> false
-                }
-            }, false -> true
-        }
+}
+
+machine rank_field_unchanged(ir: @|fir|::FlatIR, pid: u64, field: u64, i: u64, end: u64, allow_control: bool) -> bool terminates? {
+    transition i < end && i < 1024 {
+        true -> {
+            let op: |fir|::Inst = ir.insts[i];
+            let disjoint: bool = (op.op == |fir|::OP_STORE && op.dst != pid)
+                || (op.op == |fir|::OP_FIELD_WRITE && (op.dst != pid || op.arg1 > field
+                    || (op.arg1 < field && |fir|::int_bit_width(op.type_id) > 0)));
+            let control: bool = allow_control && (op.op == |fir|::OP_BRANCH || op.op == |fir|::OP_JUMP || op.op == |fir|::OP_RANK_CAPTURE);
+            match disjoint || control || |fir|::observed_place_unchanged(ir, i, i + 1) {
+                true -> rank_field_unchanged(ir, pid, field, i + 1, end, allow_control), false -> false
+            }
+        }, false -> i == end
     }
 }
 
@@ -9885,6 +9887,33 @@ machine stored_rank_component(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, slot: 
     requires v < |fir|::MAX_VALS terminates? {
         transition source > 0 && source < 1024 && ir.vals[source].type_id == ir.vals[v].type_id && cs.val_known[source] == 1 {
             true -> source, false -> v
+        }
+    }
+}
+
+// At a ranked call, a copied field still denotes the entry SSA value if its slot
+// has survived from the read. A checked positive decrement of that value descends.
+machine copied_field_rank_step(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, value: u64, entry: u64, idx: u64) -> u8 terminates? {
+    transition value > 0 && value < |fir|::MAX_VALS && entry > 0 && entry < |fir|::MAX_VALS {
+        true -> {
+            let slot: u64 = rank_component_slot(ir, value, idx);
+            let source: u64 = stored_rank_component(ir, cs, slot, value);
+            let def: u64 = ir.vals[value].def_inst;
+            match {
+                slot > 0 && source == entry -> |arena|::EDGE_PRESERVE,
+                def > 0 && def < idx && def < |fir|::MAX_INSTS -> decrement(ir, cs, ir.insts[def], entry, idx),
+                _ -> 0
+            }
+        }, false -> 0
+    }
+    machine decrement(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, op: |fir|::Inst, entry: u64, idx: u64) -> u8 terminates? {
+        transition op.op == |fir|::OP_SUB_TRAP && op.imm == |fir|::ARITH_EXACT && val_lo_ge(cs, op.arg1, 1) {
+            true -> {
+                let slot: u64 = rank_component_slot(ir, op.arg0, idx);
+                match slot > 0 && stored_rank_component(ir, cs, slot, op.arg0) == entry {
+                    true -> |arena|::EDGE_STRICT, false -> 0
+                }
+            }, false -> 0
         }
     }
 }
@@ -10069,6 +10098,7 @@ machine check_rank_check_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs
         let ev: u64 = cs.entry_rank_val[k];
         let stable: bool = rank_field_stable(ir, ev, nv);
         let difference: u8 = match stable { true -> difference_rank_step(ir, cs, nv, ev), false -> 0 };
+        let copied: u8 = match stable && difference == 0 { true -> copied_field_rank_step(ir, cs, nv, ev, idx), false -> 0 };
         transition {
             !stable && nv < 1024 && ev < 1024 && cs.val_known[nv] == 1 && cs.val_known[ev] == 1 -> {
                 let high: SmInt = SmInt { neg: cs.val_hi_neg[nv], mag: cs.val_hi[nv] };
@@ -10081,8 +10111,8 @@ machine check_rank_check_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs
             },
             !stable -> reject(cs, fail_code, idx, ins.src_tok),
             prove_struct_subterm(cs, ir, nv, ev) -> finish_strict(eid, cs),
-            difference == |arena|::EDGE_STRICT || prove_val_lt(cs, ir, nv, ev) -> finish_strict(eid, cs),
-            difference == |arena|::EDGE_PRESERVE || prove_val_le(cs, ir, nv, ev) -> check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),
+            difference == |arena|::EDGE_STRICT || copied == |arena|::EDGE_STRICT || prove_val_lt(cs, ir, nv, ev) -> finish_strict(eid, cs),
+            difference == |arena|::EDGE_PRESERVE || copied == |arena|::EDGE_PRESERVE || prove_val_le(cs, ir, nv, ev) -> check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),
             _ -> reject(cs, fail_code, idx, ins.src_tok)
         }
     }

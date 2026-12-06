@@ -253,6 +253,22 @@ def main():
         check(compilers, directory, "main.omg", f"{tier} ranked field write", accepted,
               ("cannot prove the `terminates by` measure decreases", "termination measure does not strictly decrease"))
 
+    source = (termination / "pass" / "record_rank_field_write" / "main.omg").read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        for name, change, argument in (
+            ("earlier component overwritten", "next_progress.outer = 200;", "next_progress.inner - 1"),
+            ("both ranked fields preserved", "next_progress.other = 200;", "next_progress.inner"),
+            ("read before restoring the original field",
+             "next_progress.inner = 200; let previous: u64 = next_progress.inner - 1; "
+             "next_progress.inner = progress.inner;", "previous"),
+        ):
+            changed = source.replace("next_progress.other = 200;", change)
+            changed = changed.replace("inner: next_progress.inner - 1", f"inner: {argument}")
+            (directory / "main.omg").write_text(changed)
+            check(compilers, directory, "main.omg", name, False,
+                  ("cannot prove the `terminates by` measure decreases", "termination measure does not strictly decrease"))
+
     # The self-host currently refuses standing data invariants through @write at
     # the field read. A declared machine contract can observe its own parameters.
     standing = language / "data_where_standing" / "write_only" / "controls"
