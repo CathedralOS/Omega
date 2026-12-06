@@ -920,7 +920,8 @@ impl<'program> Program<'program> {
                 // A row may select an established conformer's entry only for
                 // the requirement it already implements.
                 if let Some((owner, supplied)) = self.conformer_requirement(context, realization)?
-                    && (owner != row.declaring_trait || supplied.symbol != row.requirement)
+                    && (owner != row.declaring_trait
+                        || !self.applies_requirement(supplied.symbol, row.requirement))
                 {
                     return Err(unserved("selection row cannot rebind a declared conformer"));
                 }
@@ -1477,15 +1478,15 @@ impl<'program> Program<'program> {
             if row.source == crate::source_state::trait_definition::ConformanceRowSource::Reference
                 && let Some((owner, required)) = self.conformer_requirement(context, supplied)?
             {
-                let same_requirement =
-                    owner == row.declaring_trait && required.symbol == row.requirement;
+                let same_requirement = owner == row.declaring_trait
+                    && self.applies_requirement(required.symbol, row.requirement);
                 let own_scope =
                     if same_requirement && !application.declaration.type_parameters.is_empty() {
                         typed
                             .machine_conformance_requirement_scope(
                                 supplied.symbol,
                                 owner,
-                                required.symbol,
+                                row.requirement,
                             )
                             .map_err(|reason| foreign(context, reason))?
                     } else {
