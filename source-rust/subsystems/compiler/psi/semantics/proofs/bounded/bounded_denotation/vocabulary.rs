@@ -87,13 +87,13 @@ pub(super) enum RelOp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum IntegerOperation {
     TypedValue(IntegerType),
+    #[cfg(test)]
     TypedEqual(IntegerType),
     MathematicalValue(IntegerType),
     Unary(UnaryOp, IntegerType),
     Bitwise(BitwiseOp, IntegerType),
     Shift(ShiftOp, IntegerType, IntegerType),
     Arith(ArithPolicy, ArithKind, IntegerType),
-    Rel(RelOp, IntegerType),
     MathQuot,
     MathRem,
 }
@@ -244,6 +244,7 @@ impl IntegerOperation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum CoreLaw {
     IntegerValueRoundTrip(IntegerType),
+    #[cfg(test)]
     IntegerComparison {
         ty: IntegerType,
         comparison_first: bool,

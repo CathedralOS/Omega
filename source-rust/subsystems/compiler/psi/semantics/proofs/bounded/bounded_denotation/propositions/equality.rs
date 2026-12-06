@@ -1,3 +1,4 @@
+use super::booleans::AtomRewrite;
 use super::*;
 
 // ============================================================================
@@ -658,6 +659,10 @@ impl Denotation {
             Some(IntegerRelation::LessOrEqual { left, right }) => (false, left, right),
             _ => return Ok(None),
         };
+        if strict && self.arena.structurally_equal(l, r) {
+            let absurd = self.irreflexive(l, ev)?;
+            return Ok(Some(self.empty_elim(goal, absurd)));
+        }
         let (Some(lv), Some(rv)) = (self.closed_math_value(l), self.closed_math_value(r)) else {
             return Ok(None);
         };
@@ -787,12 +792,22 @@ impl Denotation {
                             && self.arena.structurally_equal(gr, left)
                         {
                             Some(self.symmetry(ty, left, right, x.e))
+                        } else if let Some(ev) = self.boolean_goal_transport(x.p, x.g, x.e, true)? {
+                            Some(ev)
+                        } else if self.arena.structurally_equal(ty, self.two) {
+                            self.integer_comparison_from_two(x.p, x.g, x.e)?
+                        } else if self.arena.structurally_equal(gty, self.two) {
+                            self.integer_comparison_to_two(x.p, x.g, x.e)?
                         } else {
-                            self.boolean_goal_transport(x.p, x.g, x.e, true)?
+                            None
                         }
                     }
                     (Term::Id { ty, .. }, _) if self.arena.structurally_equal(ty, self.two) => {
-                        self.boolean_goal_transport(x.p, x.g, x.e, false)?
+                        if let Some(ev) = self.boolean_goal_transport(x.p, x.g, x.e, false)? {
+                            Some(ev)
+                        } else {
+                            self.integer_comparison_from_two(x.p, x.g, x.e)?
+                        }
                     }
                     (
                         Term::Pi { domain, codomain },
@@ -822,6 +837,9 @@ impl Denotation {
                         if self.arena.structurally_equal(ty, self.two) =>
                     {
                         self.boolean_negation_to_complement(x.p, x.g, x.e)
+                    }
+                    (_, Term::Id { ty, .. }) if self.arena.structurally_equal(ty, self.two) => {
+                        self.integer_comparison_to_two(x.p, x.g, x.e)?
                     }
                     _ => None,
                 },
@@ -1133,7 +1151,12 @@ impl Denotation {
             {
                 continue;
             }
-            if !projection && !matches!(self.arena.get(from), Term::Constant { .. }) {
+            if !projection
+                && !matches!(
+                    self.arena.get(from),
+                    Term::Constant { .. } | Term::Apply { .. }
+                )
+            {
                 return Ok(None);
             }
             eqs.push(Equation {
@@ -1144,12 +1167,22 @@ impl Denotation {
             });
         }
         let mut rem = MAX_ELABORATION_NODES;
-        let Some((np, fwd)) = self.expand_equations(pt, &eqs, &mut rem)? else {
+        let Some((mut np, mut fwd)) = self.expand_equations(pt, &eqs, &mut rem)? else {
             return Ok(None);
         };
-        let Some((ng, bwd)) = self.expand_equations(gt, &eqs, &mut rem)? else {
+        let Some((mut ng, mut bwd)) = self.expand_equations(gt, &eqs, &mut rem)? else {
             return Ok(None);
         };
+        let Some((norm_p, norm_fwd)) = self.normalize_transport_term(np, &mut rem)? else {
+            return Ok(None);
+        };
+        np = norm_p;
+        fwd.extend(norm_fwd);
+        let Some((norm_g, norm_bwd)) = self.normalize_transport_term(ng, &mut rem)? else {
+            return Ok(None);
+        };
+        ng = norm_g;
+        bwd.extend(norm_bwd);
         if truth_prem
             && eq_nodes
                 .iter()
@@ -1294,5 +1327,938 @@ impl Denotation {
             self.rebuild_term(&term, orig, ctxs),
         );
         Ok(Some((rw_h, ctx_h)))
+    }
+
+    fn swap_tagged_sum(&mut self, z: TermHandle, o: TermHandle, ev: TermHandle) -> TermHandle {
+        let swapped = self.tagged_sum(o, z);
+        let (tag, payload) = (self.fst(ev), self.snd(ev));
+        let h0 = self.var(0);
+        let zb = self.pair(self.two_one, h0);
+        let zb = self.lam(z, zb);
+        let ob = self.pair(self.two_zero, h0);
+        let ob = self.lam(o, ob);
+        let fam_motive = self.lam(self.two, self.type_zero);
+        let t0 = self.var(0);
+        let fam = self.case_two(fam_motive, z, o, t0);
+        let sswapped = shift(&mut self.arena, swapped, 0, 1);
+        let body = self.pi(fam, sswapped);
+        let cm = self.lam(self.two, body);
+        let elim = self.case_two(cm, zb, ob, tag);
+        self.app(elim, payload)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_bridge_from_two(
+        &mut self,
+        prem: TermHandle,
+        ev: TermHandle,
+        decl: u32,
+        a: TermHandle,
+        b: TermHandle,
+        expected: TermHandle,
+        lemma: u32,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let head = self.constant(decl);
+        let app = self.arena.apply_binary(head, a, b);
+        let target = self.id(self.two, app, expected);
+        let Some(bool_ev) = self.boolean_goal_transport(prem, target, ev, true)? else {
+            return Ok(None);
+        };
+        let lemma_c = self.constant(lemma);
+        Ok(Some(self.arena.apply_arguments(lemma_c, &[a, b, bool_ev])))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_bridge_to_two(
+        &mut self,
+        goal: TermHandle,
+        decl: u32,
+        a: TermHandle,
+        b: TermHandle,
+        expected: TermHandle,
+        lemma: u32,
+        src_ev: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let head = self.constant(decl);
+        let app = self.arena.apply_binary(head, a, b);
+        let mid_ty = self.id(self.two, app, expected);
+        let lemma_c = self.constant(lemma);
+        let mid_ev = self.arena.apply_arguments(lemma_c, &[a, b, src_ev]);
+        if self.arena.structurally_equal(mid_ty, goal) {
+            return Ok(Some(mid_ev));
+        }
+        self.boolean_goal_transport(mid_ty, goal, mid_ev, true)
+    }
+
+    fn integer_comparison_from_two(
+        &mut self,
+        prem: TermHandle,
+        goal: TermHandle,
+        ev: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Some(ops) = self.tables.integer_theory.compare_ops() else {
+            return Ok(None);
+        };
+        if let Some(rel) = self.integer_relation(goal) {
+            return match rel {
+                IntegerRelation::Equality { left, right } => {
+                    if let Some(res) = self.try_bridge_from_two(
+                        prem,
+                        ev,
+                        ops.int_eq_bool,
+                        left,
+                        right,
+                        self.two_one,
+                        ops.int_eq_bool_true_to_eq,
+                    )? {
+                        Ok(Some(res))
+                    } else if let Some(res) = self.try_bridge_from_two(
+                        prem,
+                        ev,
+                        ops.int_eq_bool,
+                        right,
+                        left,
+                        self.two_one,
+                        ops.int_eq_bool_true_to_eq,
+                    )? {
+                        let int = self.integer_constant()?;
+                        Ok(Some(self.symmetry(int, right, left, res)))
+                    } else {
+                        Ok(None)
+                    }
+                }
+                IntegerRelation::LessThan { left, right } => {
+                    let (_, _, ops, cmp) = self.integer_compare_laws()?;
+                    if let Some(res) = self.try_bridge_from_two(
+                        prem,
+                        ev,
+                        ops.int_lt_bool,
+                        left,
+                        right,
+                        self.two_one,
+                        cmp.int_lt_bool_true_to_lt,
+                    )? {
+                        Ok(Some(res))
+                    } else {
+                        self.try_bridge_from_two(
+                            prem,
+                            ev,
+                            ops.int_le_bool,
+                            right,
+                            left,
+                            self.two_zero,
+                            cmp.int_le_bool_false_to_lt,
+                        )
+                    }
+                }
+                IntegerRelation::LessOrEqual { left, right } => {
+                    let (_, _, ops, cmp) = self.integer_compare_laws()?;
+                    if let Some(res) = self.try_bridge_from_two(
+                        prem,
+                        ev,
+                        ops.int_le_bool,
+                        left,
+                        right,
+                        self.two_one,
+                        cmp.int_le_bool_true_to_le,
+                    )? {
+                        Ok(Some(res))
+                    } else {
+                        self.try_bridge_from_two(
+                            prem,
+                            ev,
+                            ops.int_lt_bool,
+                            right,
+                            left,
+                            self.two_zero,
+                            cmp.int_lt_bool_false_to_le,
+                        )
+                    }
+                }
+            };
+        }
+        if let Some((_, z, o)) = self.tagged_sum_parts(goal) {
+            if let (
+                Some(IntegerRelation::LessThan {
+                    left: zl,
+                    right: zr,
+                }),
+                Some(IntegerRelation::LessThan {
+                    left: ol,
+                    right: or,
+                }),
+            ) = (self.integer_relation(z), self.integer_relation(o))
+                && self.arena.structurally_equal(zl, or)
+                && self.arena.structurally_equal(zr, ol)
+            {
+                let (_, _, ops, cmp) = self.integer_compare_laws()?;
+                if let Some(res) = self.try_bridge_from_two(
+                    prem,
+                    ev,
+                    ops.int_eq_bool,
+                    zl,
+                    zr,
+                    self.two_zero,
+                    cmp.int_eq_bool_false_to_ne,
+                )? {
+                    return Ok(Some(res));
+                }
+                if let Some(res) = self.try_bridge_from_two(
+                    prem,
+                    ev,
+                    ops.int_eq_bool,
+                    zr,
+                    zl,
+                    self.two_zero,
+                    cmp.int_eq_bool_false_to_ne,
+                )? {
+                    return Ok(Some(self.swap_tagged_sum(o, z, res)));
+                }
+            }
+            if let Some(res) = self.boolean_comparison_biconditional(prem, goal, z, o, ev)? {
+                return Ok(Some(res));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Prove `(b = cmp(x, y)) -> ((b = 0 /\ neg_rel) \/ (b = 1 /\ pos_rel))` by
+    /// case-splitting `b : Two` and converting each branch with `IntegerCompareLaws`.
+    fn boolean_comparison_biconditional(
+        &mut self,
+        prem: TermHandle,
+        goal: TermHandle,
+        z: TermHandle,
+        o: TermHandle,
+        ev: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Some((ty, pl, pr)) = self.identity_parts(prem) else {
+            return Ok(None);
+        };
+        if !self.arena.structurally_equal(ty, self.two) {
+            return Ok(None);
+        }
+        let is_cmp_app = |s: &Self, t: TermHandle| {
+            matches!(
+                s.arena.get(t),
+                Term::Apply { function, .. }
+                    if matches!(
+                        s.arena.get(function),
+                        Term::Apply { function: head, .. }
+                            if matches!(
+                                s.arena.get(head),
+                                Term::Constant { declaration, .. } if s.is_integer_compare_bool(declaration)
+                            )
+                    )
+            )
+        };
+        let (atom, cmp_app, ev) = if self.neutral_atom_is_two(pl) && is_cmp_app(self, pr) {
+            (pl, pr, ev)
+        } else if self.neutral_atom_is_two(pr) && is_cmp_app(self, pl) {
+            (pr, pl, self.symmetry(self.two, pl, pr, ev))
+        } else {
+            return Ok(None);
+        };
+        let mut rem = MAX_ELABORATION_NODES;
+        let (Some(ag), Some(az), Some(ao)) = (
+            self.rewrite_atom(goal, atom, 1, AtomRewrite::Binder, &mut rem),
+            self.rewrite_atom(z, atom, 0, AtomRewrite::Literal(self.two_zero), &mut rem),
+            self.rewrite_atom(o, atom, 0, AtomRewrite::Literal(self.two_one), &mut rem),
+        ) else {
+            return Ok(None);
+        };
+        // Check that `z` at `atom = 0` is `(0 = 0 /\ rel_z)` (or `(rel_z /\ 0 = 0)`)
+        // and `o` at `atom = 1` is `(1 = 1 /\ rel_o)` (or `(rel_o /\ 1 = 1)`).
+        let build_branch = |s: &mut Self,
+                            lit: TermHandle,
+                            branch_ty: TermHandle,
+                            tag: TermHandle|
+         -> Result<Option<TermHandle>, BoundedDenotationError> {
+            let Term::Sigma { domain, codomain } = s.arena.get(branch_ty) else {
+                return Ok(None);
+            };
+            if s.occurs_free(codomain, 0) {
+                return Ok(None);
+            }
+            let eq_ty = s.id(s.two, lit, cmp_app);
+            let eq_var = s.var(0);
+            let cmp_eq = s.symmetry(s.two, lit, cmp_app, eq_var);
+            let cmp_eq_ty = s.id(s.two, cmp_app, lit);
+            let id_self = s.id(s.two, lit, lit);
+            let pair_val = if s.arena.structurally_equal(domain, id_self) {
+                let Some(rel_ev) = s.integer_comparison_from_two(cmp_eq_ty, codomain, cmp_eq)?
+                else {
+                    return Ok(None);
+                };
+                let r = s.refl(s.two, lit);
+                s.pair(r, rel_ev)
+            } else if s.arena.structurally_equal(codomain, id_self) {
+                let Some(rel_ev) = s.integer_comparison_from_two(cmp_eq_ty, domain, cmp_eq)? else {
+                    return Ok(None);
+                };
+                let r = s.refl(s.two, lit);
+                s.pair(rel_ev, r)
+            } else {
+                return Ok(None);
+            };
+            let tagged = s.pair(tag, pair_val);
+            Ok(Some(s.lam(eq_ty, tagged)))
+        };
+        let Some(zb) = build_branch(self, self.two_zero, az, self.two_zero)? else {
+            return Ok(None);
+        };
+        let Some(ob) = build_branch(self, self.two_one, ao, self.two_one)? else {
+            return Ok(None);
+        };
+        let bvar = self.var(0);
+        let scmp = shift(&mut self.arena, cmp_app, 0, 1);
+        let pty = self.id(self.two, bvar, scmp);
+        let body = self.pi(pty, ag);
+        let motive = self.lam(self.two, body);
+        let elim = self.case_two(motive, zb, ob, atom);
+        Ok(Some(self.app(elim, ev)))
+    }
+
+    fn integer_comparison_to_two(
+        &mut self,
+        prem: TermHandle,
+        goal: TermHandle,
+        ev: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Some(ops) = self.tables.integer_theory.compare_ops() else {
+            return Ok(None);
+        };
+        if let Some(rel) = self.integer_relation(prem) {
+            return match rel {
+                IntegerRelation::Equality { left, right } => {
+                    if let Some(res) = self.try_bridge_to_two(
+                        goal,
+                        ops.int_eq_bool,
+                        left,
+                        right,
+                        self.two_one,
+                        ops.int_eq_to_eq_bool_true,
+                        ev,
+                    )? {
+                        Ok(Some(res))
+                    } else {
+                        let int = self.integer_constant()?;
+                        let rev = self.symmetry(int, left, right, ev);
+                        self.try_bridge_to_two(
+                            goal,
+                            ops.int_eq_bool,
+                            right,
+                            left,
+                            self.two_one,
+                            ops.int_eq_to_eq_bool_true,
+                            rev,
+                        )
+                    }
+                }
+                IntegerRelation::LessThan { left, right } => {
+                    let (_, _, ops, cmp) = self.integer_compare_laws()?;
+                    if let Some(res) = self.try_bridge_to_two(
+                        goal,
+                        ops.int_lt_bool,
+                        left,
+                        right,
+                        self.two_one,
+                        cmp.int_lt_to_lt_bool_true,
+                        ev,
+                    )? {
+                        Ok(Some(res))
+                    } else {
+                        self.try_bridge_to_two(
+                            goal,
+                            ops.int_le_bool,
+                            right,
+                            left,
+                            self.two_zero,
+                            cmp.int_lt_to_le_bool_false,
+                            ev,
+                        )
+                    }
+                }
+                IntegerRelation::LessOrEqual { left, right } => {
+                    let (_, _, ops, cmp) = self.integer_compare_laws()?;
+                    if let Some(res) = self.try_bridge_to_two(
+                        goal,
+                        ops.int_le_bool,
+                        left,
+                        right,
+                        self.two_one,
+                        cmp.int_le_to_le_bool_true,
+                        ev,
+                    )? {
+                        Ok(Some(res))
+                    } else {
+                        self.try_bridge_to_two(
+                            goal,
+                            ops.int_lt_bool,
+                            right,
+                            left,
+                            self.two_zero,
+                            cmp.int_le_to_lt_bool_false,
+                            ev,
+                        )
+                    }
+                }
+            };
+        }
+        if let Some((_, z, o)) = self.tagged_sum_parts(prem)
+            && let (
+                Some(IntegerRelation::LessThan {
+                    left: zl,
+                    right: zr,
+                }),
+                Some(IntegerRelation::LessThan {
+                    left: ol,
+                    right: or,
+                }),
+            ) = (self.integer_relation(z), self.integer_relation(o))
+            && self.arena.structurally_equal(zl, or)
+            && self.arena.structurally_equal(zr, ol)
+        {
+            let (_, _, ops, cmp) = self.integer_compare_laws()?;
+            if let Some(res) = self.try_bridge_to_two(
+                goal,
+                ops.int_eq_bool,
+                zl,
+                zr,
+                self.two_zero,
+                cmp.int_ne_to_eq_bool_false,
+                ev,
+            )? {
+                return Ok(Some(res));
+            }
+            let swapped = self.swap_tagged_sum(z, o, ev);
+            return self.try_bridge_to_two(
+                goal,
+                ops.int_eq_bool,
+                zr,
+                zl,
+                self.two_zero,
+                cmp.int_ne_to_eq_bool_false,
+                swapped,
+            );
+        }
+        Ok(None)
+    }
+
+    fn normalize_transport_term(
+        &mut self,
+        mut stmt: TermHandle,
+        rem: &mut u64,
+    ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
+        let mut reps = Vec::new();
+        while let Some(eq) = self.find_transport_rewrite(stmt, rem)? {
+            let Some((next, ctx)) = self.replacement_context(stmt, eq, 0, rem)? else {
+                return Ok(None);
+            };
+            if next == stmt {
+                break;
+            }
+            reps.push(Replacement {
+                equation: eq,
+                context: ctx,
+            });
+            stmt = next;
+        }
+        Ok(Some((stmt, reps)))
+    }
+
+    fn find_transport_rewrite(
+        &mut self,
+        term: TermHandle,
+        rem: &mut u64,
+    ) -> Result<Option<Equation>, BoundedDenotationError> {
+        let Some(r) = rem.checked_sub(1) else {
+            return Ok(None);
+        };
+        *rem = r;
+        let orig = self.arena.get(term);
+        if let Some((cs, len, _)) = Self::term_children(&orig) {
+            for &child in &cs[..len] {
+                if let Some(eq) = self.find_transport_rewrite(child, rem)? {
+                    return Ok(Some(eq));
+                }
+            }
+        }
+        let Term::Apply { function, argument } = orig else {
+            return Ok(None);
+        };
+        // Unary exact/widening cast identity: `cast(x) = x`, and closed `int_pow2(k) = 2^k`.
+        if let Term::Constant { declaration, .. } = self.arena.get(function) {
+            if let Some(
+                &op @ IntegerOperation::Unary(UnaryOp::Widen(_) | UnaryOp::ExactCast(_), _),
+            ) = self.tables.integer_operation_by_decl.get(&declaration)
+            {
+                let int = self.integer_constant()?;
+                let evidence = self.law(CoreLaw::CastId(op), &[argument])?;
+                return Ok(Some(Equation {
+                    carrier: int,
+                    from: term,
+                    to: argument,
+                    evidence,
+                }));
+            }
+            if self
+                .tables
+                .integer_theory
+                .pow2_laws()
+                .is_some_and(|p| p.int_pow2 == declaration)
+                && let Some(k) = self.closed_math_value(argument)
+                && !k.is_negative()
+                && let Some(exp) = k.to_u64()
+                && exp <= 128
+                && closed_predicates::PredicateBudget::admits_literal_bits(exp as usize + 1)
+            {
+                let int = self.integer_constant()?;
+                let (_, _, evidence) = self.pow2_binary_literal_eq(exp)?;
+                let target = self.math_literal(BigInt::from_u64(1).shl_bits(exp as usize))?;
+                return Ok(Some(Equation {
+                    carrier: int,
+                    from: term,
+                    to: target,
+                    evidence,
+                }));
+            }
+        }
+        let Term::Apply {
+            function: head,
+            argument: left,
+        } = self.arena.get(function)
+        else {
+            return Ok(None);
+        };
+        let Term::Constant { declaration, .. } = self.arena.get(head) else {
+            return Ok(None);
+        };
+        let right = argument;
+        // Binary arithmetic operations (`+`, `-`, `*`): closed numeral folding and zero/one identities.
+        if let Some(bin_op) = self
+            .tables
+            .binary_ops
+            .iter()
+            .enumerate()
+            .find_map(|(i, slot)| {
+                (*slot == Some(declaration)).then_some(match i {
+                    0 => BinaryOp::Add,
+                    1 => BinaryOp::Sub,
+                    _ => BinaryOp::Mul,
+                })
+            })
+        {
+            let int = self.integer_constant()?;
+            if let (Some(lv), Some(rv)) =
+                (self.closed_math_value(left), self.closed_math_value(right))
+            {
+                let res = bin_op.eval_big(&lv, &rv);
+                let res_t = self.math_literal(res.clone())?;
+                if let Some(evidence) =
+                    self.numeral_binary_equation_big(bin_op, lv, rv, res, left, right, res_t)?
+                {
+                    return Ok(Some(Equation {
+                        carrier: int,
+                        from: term,
+                        to: res_t,
+                        evidence,
+                    }));
+                }
+            }
+            if bin_op == BinaryOp::Add && self.closed_math_value(right).is_some_and(|v| v.is_zero())
+            {
+                let (_, order) = self.ensure_integer_order_laws()?;
+                let f = self.constant(order.int_add_zero_right);
+                let evidence = self.app(f, left);
+                return Ok(Some(Equation {
+                    carrier: int,
+                    from: term,
+                    to: left,
+                    evidence,
+                }));
+            }
+            if bin_op == BinaryOp::Add && self.closed_math_value(left).is_some_and(|v| v.is_zero())
+            {
+                let (_, order) = self.ensure_integer_order_laws()?;
+                let f = self.constant(order.int_add_zero_left);
+                let evidence = self.app(f, right);
+                return Ok(Some(Equation {
+                    carrier: int,
+                    from: term,
+                    to: right,
+                    evidence,
+                }));
+            }
+            if bin_op == BinaryOp::Sub && self.closed_math_value(right).is_some_and(|v| v.is_zero())
+            {
+                let (_, order) = self.ensure_integer_order_laws()?;
+                let f = self.constant(order.int_sub_zero);
+                let evidence = self.app(f, left);
+                return Ok(Some(Equation {
+                    carrier: int,
+                    from: term,
+                    to: left,
+                    evidence,
+                }));
+            }
+            if bin_op == BinaryOp::Mul
+                && self.closed_math_value(left) == Some(BigInt::from_u64(1))
+                && self.tables.integer_theory.pow2_laws().is_some_and(|p| {
+                    matches!(
+                        self.arena.get(right),
+                        Term::Apply { function: f, .. }
+                            if matches!(self.arena.get(f), Term::Constant { declaration: d, .. } if d == p.int_pow2)
+                    )
+                })
+            {
+                let (_, _, mul) = self.ensure_integer_mul_laws()?;
+                let f = self.constant(mul.int_mul_one_left);
+                let evidence = self.app(f, right);
+                return Ok(Some(Equation {
+                    carrier: int,
+                    from: term,
+                    to: right,
+                    evidence,
+                }));
+            }
+            return Ok(None);
+        }
+        // Exact integer div/rem/shl correspondence to mathematical operations.
+        if let Some(&op) = self.tables.integer_operation_by_decl.get(&declaration) {
+            let int = self.integer_constant()?;
+            let target = match op {
+                IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Div, _) => Some(
+                    self.apply_integer_operation(IntegerOperation::MathQuot, left, Some(right))?,
+                ),
+                IntegerOperation::Arith(
+                    ArithPolicy::Wrapping | ArithPolicy::Saturating,
+                    ArithKind::Div,
+                    ty,
+                ) if ty.sign() == semantic_vocabulary::IntegerSign::Unsigned => Some(
+                    self.apply_integer_operation(IntegerOperation::MathQuot, left, Some(right))?,
+                ),
+                IntegerOperation::Arith(
+                    ArithPolicy::Exact | ArithPolicy::Wrapping | ArithPolicy::Saturating,
+                    ArithKind::Rem,
+                    _,
+                ) => Some(self.apply_integer_operation(
+                    IntegerOperation::MathRem,
+                    left,
+                    Some(right),
+                )?),
+                IntegerOperation::Shift(ShiftOp::ExactShl, _, _) => {
+                    let pow = self.pow2_term(right)?;
+                    Some(self.binary_terms(BinaryOp::Mul, left, pow)?)
+                }
+                _ => None,
+            };
+            if let Some(target) = target {
+                let evidence = self.law(CoreLaw::ExactOperationId(op), &[left, right])?;
+                return Ok(Some(Equation {
+                    carrier: int,
+                    from: term,
+                    to: target,
+                    evidence,
+                }));
+            }
+        }
+        // Reflexive and closed decidable integer comparisons (`int_le_bool`, `int_lt_bool`, `int_eq_bool`).
+        if let Some(ops) = self.tables.integer_theory.compare_ops()
+            && (declaration == ops.int_le_bool
+                || declaration == ops.int_lt_bool
+                || declaration == ops.int_eq_bool)
+        {
+            if self.arena.structurally_equal(left, right) {
+                let (expected, evidence) = if declaration == ops.int_eq_bool {
+                    let lemma = self.constant(ops.int_eq_bool_refl);
+                    (self.two_one, self.app(lemma, left))
+                } else if declaration == ops.int_le_bool {
+                    let (_, _, _, cmp) = self.integer_compare_laws()?;
+                    let le = self.le_refl(left)?;
+                    let lemma = self.constant(cmp.int_le_to_le_bool_true);
+                    (
+                        self.two_one,
+                        self.arena.apply_arguments(lemma, &[left, right, le]),
+                    )
+                } else {
+                    let (_, _, _, cmp) = self.integer_compare_laws()?;
+                    let le = self.le_refl(left)?;
+                    let lemma = self.constant(cmp.int_le_to_lt_bool_false);
+                    (
+                        self.two_zero,
+                        self.arena.apply_arguments(lemma, &[left, right, le]),
+                    )
+                };
+                return Ok(Some(Equation {
+                    carrier: self.two,
+                    from: term,
+                    to: expected,
+                    evidence,
+                }));
+            }
+            if let (Some(lv), Some(rv)) =
+                (self.closed_math_value(left), self.closed_math_value(right))
+            {
+                let int = self.integer_constant()?;
+                let (expected, evidence) = if declaration == ops.int_eq_bool {
+                    if lv == rv {
+                        let eq = self.refl(int, left);
+                        let lemma = self.constant(ops.int_eq_to_eq_bool_true);
+                        (
+                            self.two_one,
+                            self.arena.apply_arguments(lemma, &[left, right, eq]),
+                        )
+                    } else if let (Some(li), Some(ri)) =
+                        (integer_value_of(&lv), integer_value_of(&rv))
+                    {
+                        let (_, _, _, cmp) = self.integer_compare_laws()?;
+                        let ne = if lv < rv {
+                            let lt = self.literal_order(li, ri)?;
+                            self.pair(self.two_zero, lt)
+                        } else {
+                            let gt = self.literal_order(ri, li)?;
+                            self.pair(self.two_one, gt)
+                        };
+                        let lemma = self.constant(cmp.int_ne_to_eq_bool_false);
+                        (
+                            self.two_zero,
+                            self.arena.apply_arguments(lemma, &[left, right, ne]),
+                        )
+                    } else {
+                        return Ok(None);
+                    }
+                } else if declaration == ops.int_lt_bool {
+                    let (_, _, _, cmp) = self.integer_compare_laws()?;
+                    if lv < rv {
+                        let (Some(li), Some(ri)) = (integer_value_of(&lv), integer_value_of(&rv))
+                        else {
+                            return Ok(None);
+                        };
+                        let lt = self.literal_order(li, ri)?;
+                        let lemma = self.constant(cmp.int_lt_to_lt_bool_true);
+                        (
+                            self.two_one,
+                            self.arena.apply_arguments(lemma, &[left, right, lt]),
+                        )
+                    } else {
+                        let le = if lv == rv {
+                            self.le_refl(right)?
+                        } else {
+                            let (Some(li), Some(ri)) =
+                                (integer_value_of(&lv), integer_value_of(&rv))
+                            else {
+                                return Ok(None);
+                            };
+                            let gt = self.literal_order(ri, li)?;
+                            self.le_of_lt(right, left, gt)?
+                        };
+                        let lemma = self.constant(cmp.int_le_to_lt_bool_false);
+                        (
+                            self.two_zero,
+                            self.arena.apply_arguments(lemma, &[left, right, le]),
+                        )
+                    }
+                } else {
+                    let (_, _, _, cmp) = self.integer_compare_laws()?;
+                    if lv <= rv {
+                        let le = if lv == rv {
+                            self.le_refl(left)?
+                        } else {
+                            let (Some(li), Some(ri)) =
+                                (integer_value_of(&lv), integer_value_of(&rv))
+                            else {
+                                return Ok(None);
+                            };
+                            let lt = self.literal_order(li, ri)?;
+                            self.le_of_lt(left, right, lt)?
+                        };
+                        let lemma = self.constant(cmp.int_le_to_le_bool_true);
+                        (
+                            self.two_one,
+                            self.arena.apply_arguments(lemma, &[left, right, le]),
+                        )
+                    } else {
+                        let (Some(li), Some(ri)) = (integer_value_of(&lv), integer_value_of(&rv))
+                        else {
+                            return Ok(None);
+                        };
+                        let gt = self.literal_order(ri, li)?;
+                        let lemma = self.constant(cmp.int_lt_to_le_bool_false);
+                        (
+                            self.two_zero,
+                            self.arena.apply_arguments(lemma, &[left, right, gt]),
+                        )
+                    }
+                };
+                return Ok(Some(Equation {
+                    carrier: self.two,
+                    from: term,
+                    to: expected,
+                    evidence,
+                }));
+            }
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::bounded_denotation::denote_bounded_certificate;
+    use mathematical_kernel::certificate_assumption_closure;
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
+        ScalarType, ValueId,
+    };
+    use std::sync::Arc;
+    use terminal_psi::{ProofNode, ProofRule};
+
+    #[test]
+    fn value_equality_transport_bridges_integer_comparisons_and_reflexive_contradictions() {
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let v3 = ValueId::new(3).unwrap();
+        let x = ScalarTerm::value(v1, ScalarType::Integer(u64_ty));
+        let y = ScalarTerm::value(v2, ScalarType::Integer(u64_ty));
+        let b = ScalarTerm::value(v3, ScalarType::Boolean);
+        let context = PropositionContext::from_value_types([
+            (v1, ScalarType::Integer(u64_ty)),
+            (v2, ScalarType::Integer(u64_ty)),
+            (v3, ScalarType::Boolean),
+        ])
+        .unwrap();
+
+        // 1. `v3 == true` with `v3 == (v1 < v2)` proves `v1 < v2` with zero arithmetic law assumptions.
+        let lt_eq = Proposition::Equal(
+            b.clone(),
+            ScalarTerm::integer_less_than(u64_ty, x.clone(), y.clone()).unwrap(),
+        );
+        let prem_true = Proposition::Equal(b.clone(), ScalarTerm::boolean(true));
+        let goal_lt = Proposition::LessThan(x.clone(), y.clone());
+        let proof_lt = ProofNode {
+            conclusion: goal_lt.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: prem_true.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: lt_eq.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        let checked = denote_bounded_certificate(
+            &context,
+            &goal_lt,
+            std::slice::from_ref(&prem_true),
+            std::slice::from_ref(&lt_eq),
+            &proof_lt,
+        )
+        .expect("v3 == true with v3 == (v1 < v2) proves v1 < v2");
+        assert_eq!(
+            certificate_assumption_closure(&checked.arena, &checked.certificate).len(),
+            3,
+            "only the two integer inputs and boolean input belong in the assumption closure"
+        );
+
+        // 2. `v3 == false` with `v3 == (v1 == v2)` proves `(v1 < v2) || (v2 < v1)`.
+        let eq_def = Proposition::Equal(
+            b.clone(),
+            ScalarTerm::integer_equal(u64_ty, x.clone(), y.clone()).unwrap(),
+        );
+        let prem_false = Proposition::Equal(b.clone(), ScalarTerm::boolean(false));
+        let goal_ne = Proposition::Disjunction(vec![
+            Proposition::LessThan(x.clone(), y.clone()),
+            Proposition::LessThan(y.clone(), x.clone()),
+        ]);
+        let proof_ne = ProofNode {
+            conclusion: goal_ne.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: prem_false.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: eq_def.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        let checked_ne = denote_bounded_certificate(
+            &context,
+            &goal_ne,
+            std::slice::from_ref(&prem_false),
+            std::slice::from_ref(&eq_def),
+            &proof_ne,
+        )
+        .expect("v3 == false with v3 == (v1 == v2) proves v1 < v2 || v2 < v1");
+        assert_eq!(
+            certificate_assumption_closure(&checked_ne.arena, &checked_ne.certificate).len(),
+            3,
+            "disjunctive inequality transport uses zero extra assumptions"
+        );
+
+        // 3. `v1 < v1` refutes an arbitrary impossible equality `v3 == true` with `v3 == (v1 == v1 == false)`.
+        let refl_lt = Proposition::LessThan(x.clone(), x.clone());
+        let eq_refl_def = Proposition::Equal(
+            b.clone(),
+            ScalarTerm::integer_equal(u64_ty, x.clone(), x.clone()).unwrap(),
+        );
+        let proof_contra = ProofNode {
+            conclusion: prem_false.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: refl_lt.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: eq_refl_def.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        let checked_contra = denote_bounded_certificate(
+            &context,
+            &prem_false,
+            std::slice::from_ref(&refl_lt),
+            std::slice::from_ref(&eq_refl_def),
+            &proof_contra,
+        )
+        .expect("open irreflexive v1 < v1 refutes impossible goal");
+        assert_eq!(
+            certificate_assumption_closure(&checked_contra.arena, &checked_contra.certificate)
+                .len(),
+            2,
+            "irreflexive contradiction uses only v1 and v3"
+        );
+
+        // 4. Negative twin: `v3 == false` with `v3 == (v1 < v2)` cannot prove `v1 < v2`.
+        let bad = ProofNode {
+            conclusion: goal_lt.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: prem_false.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: lt_eq.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        assert!(
+            denote_bounded_certificate(
+                &context,
+                &goal_lt,
+                std::slice::from_ref(&prem_false),
+                std::slice::from_ref(&lt_eq),
+                &bad,
+            )
+            .is_err()
+        );
+        let _ = IntegerValue::Unsigned(0);
     }
 }
