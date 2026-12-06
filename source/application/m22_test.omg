@@ -10,7 +10,7 @@ use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/emit_arm64.omg as a64;
-use {compiler_psi_to_native}/unwind_debug.omg as ud;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;
 use {compiler_psi_to_native}/pe64.omg as pe64;
 use {compiler_psi_to_native}/pe64_arm64.omg as pe64a;
 use {compiler_psi_to_native}/elf64.omg as elf64;

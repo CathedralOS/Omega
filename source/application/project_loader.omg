@@ -37,7 +37,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/emit_arm64.omg as arm64;
-use {compiler_psi_to_native}/regalloc.omg as ra;
+use {compiler_psi_to_native}/pipeline/02_allocate/00_target-operations-to-machine-program/regalloc.omg as ra;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use cli.omg as cli;
 use stream_code.omg as stream_code;
