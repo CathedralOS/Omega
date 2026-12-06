@@ -30,6 +30,7 @@ wired with `cli.omg`, `omega_interpreter` (`psi_wire.omg`, `psi_memory.omg`,
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_psi_to_native}/obj_verify.omg as ov;
@@ -96,6 +97,8 @@ public data SpecCliPlan [copy] {
     floor_only: bool;
     verify: bool;
     timings: bool;
+    stats: bool;
+    dump_mask: u32;
     verbose: bool;
     disable_optimization: bool;
     disable_opt_mask: u64;
@@ -334,6 +337,8 @@ public machine reset_spec_cli_plan(p: @mutable SpecCliPlan) terminates? {
     p.floor_only = false;
     p.verify = false;
     p.timings = false;
+    p.stats = false;
+    p.dump_mask = |pir|::DUMP_NONE;
     p.verbose = false;
     p.disable_optimization = false;
     p.disable_opt_mask = 0;
@@ -709,6 +714,33 @@ requires i < 32 terminates? {
     }
 }
 
+machine try_pipeline_debug_flag(av: @CliArgv, i: u64, p: @mutable SpecCliPlan) -> u8
+requires i < 32 terminates? {
+    let f_sts: [u8; 7]   = "--stats";
+    let f_nopt: [u8; 8]  = "--no-opt";
+    let f_dast: [u8; 10] = "--dump-ast";
+    let f_dsym: [u8; 14] = "--dump-symbols";
+    let f_dty: [u8; 12]  = "--dump-types";
+    let f_dspc: [u8; 12] = "--dump-specs";
+    let f_dpsi: [u8; 10] = "--dump-psi";
+    let f_dchk: [u8; 14] = "--dump-checked";
+    let f_dopt: [u8; 14] = "--dump-psi-opt";
+    let f_dpub: [u8; 16] = "--dump-published";
+    transition {
+        arg_eq(av, i, @f_sts[..])  -> { p.stats = true; 1 },
+        arg_eq(av, i, @f_nopt[..]) -> { p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 },
+        arg_eq(av, i, @f_dast[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_AST; 1 },
+        arg_eq(av, i, @f_dsym[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_SYMBOLS; 1 },
+        arg_eq(av, i, @f_dty[..])  -> { p.dump_mask = p.dump_mask | |pir|::DUMP_TYPES; 1 },
+        arg_eq(av, i, @f_dspc[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_SPECS; 1 },
+        arg_eq(av, i, @f_dpsi[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_PSI; 1 },
+        arg_eq(av, i, @f_dchk[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_CHECKED; 1 },
+        arg_eq(av, i, @f_dopt[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_PSI_OPT; 1 },
+        arg_eq(av, i, @f_dpub[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_PUBLISHED; 1 },
+        _ -> 0
+    }
+}
+
 // --- Command Router & Full Parser (`parse_spec_cli`) ---
 
 machine is_retired_flat_command(av: @CliArgv) -> bool terminates? {
@@ -857,6 +889,14 @@ public machine parse_spec_cli(av: @CliArgv, p: @mutable SpecCliPlan) -> u8 termi
         let c4: u8 = try_batch_and_grant_flag(av, i, p);
         transition c4 > 0 {
             true -> advance(av, i, c4, p),
+            _ -> try5(av, i, p)
+        }
+    }
+    machine try5(av: @CliArgv, i: u64, p: @mutable SpecCliPlan) -> u8
+    requires i < 32 terminates? {
+        let c5: u8 = try_pipeline_debug_flag(av, i, p);
+        transition c5 > 0 {
+            true -> advance(av, i, c5, p),
             _ -> { p.exit_code = EXIT_USAGE_ERROR; EXIT_USAGE_ERROR }
         }
     }
