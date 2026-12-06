@@ -1304,14 +1304,11 @@ impl<'a> Elaboration<'a> {
                     .ok_or(BoundedDenotationError::Unsupported(
                         "integer order substitution",
                     ))?;
-                // RETIRE-PROVISIONAL-ARITHMETIC-RULES: the remaining assumption only
-                // projects this proved order onto the source carrier's exact expressions.
-                self.rule_instance(
-                    AcceptedProofRule::IntegerOrderSubstitution,
-                    vec![lifted],
-                    vec![evidence],
-                    &proof.conclusion,
-                )
+                self.denotation
+                    .exact_order_correspondence(&lifted, evidence, &proof.conclusion)?
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "integer order substitution",
+                    ))
             }
             ProofRule::IntegerAffineBound {
                 root_bound,

@@ -306,10 +306,11 @@ fn address_order_substitution_restates_the_bound_on_its_numeric_embedding() {
 }
 
 #[test]
-fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only_premise() {
+fn exact_source_order_projection_uses_checked_correspondence() {
     let small = u8_ty();
     let context = ctx_int(&[1, 2], small);
     let x = || Box::new(val(2, small));
+    let one = || Box::new(u(small, 1));
     let two = || Box::new(u(small, 2));
     for expression in [
         ScalarTerm::IntegerWiden {
@@ -327,7 +328,27 @@ fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only
             left: x(),
             right: two(),
         },
+        ScalarTerm::WrappingIntegerDivide {
+            scalar_type: small,
+            left: x(),
+            right: two(),
+        },
+        ScalarTerm::SaturatingIntegerDivide {
+            scalar_type: small,
+            left: x(),
+            right: two(),
+        },
         ScalarTerm::ExactIntegerRemainder {
+            scalar_type: small,
+            left: x(),
+            right: two(),
+        },
+        ScalarTerm::WrappingIntegerRemainder {
+            scalar_type: small,
+            left: x(),
+            right: two(),
+        },
+        ScalarTerm::SaturatingIntegerRemainder {
             scalar_type: small,
             left: x(),
             right: two(),
@@ -337,6 +358,21 @@ fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only
             count_type: small,
             value: x(),
             count: two(),
+        },
+        ScalarTerm::ExactIntegerShiftLeft {
+            value_type: small,
+            count_type: small,
+            value: one(),
+            count: x(),
+        },
+        ScalarTerm::IntegerWiden {
+            source_type: small,
+            target_type: u16_ty(),
+            operand: Box::new(ScalarTerm::ExactIntegerDivide {
+                scalar_type: small,
+                left: x(),
+                right: two(),
+            }),
         },
     ] {
         let carrier = expression.scalar_type().as_integer().unwrap();
@@ -358,14 +394,7 @@ fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only
             },
         );
         let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
-        let Term::Apply { function, argument } = checked.arena.get(checked.certificate.term) else {
-            panic!("expected the exact-source projection");
-        };
-        assert_order_theorem_application(&checked, argument);
-        let Term::Constant { declaration, .. } = checked.arena.get(function) else {
-            panic!("the projection takes only the proved mathematical order");
-        };
-        assert!(checked.certificate.signature[declaration as usize].is_assumption());
+        assert_order_theorem_application(&checked, checked.certificate.term);
         let wrong = le(u(carrier, 1), expression);
         expect_err(
             &context,
@@ -375,6 +404,34 @@ fn exact_source_order_projection_keeps_the_mathematical_substitution_as_its_only
             &node(wrong.clone(), proof.rule),
         );
     }
+
+    // Negative controls: signed wrapping division and mismatched operands must be refused.
+    let signed = i8_ty();
+    let signed_ctx = ctx_int(&[1, 2], signed);
+    let signed_wrap_div = ScalarTerm::WrappingIntegerDivide {
+        scalar_type: signed,
+        left: Box::new(val(2, signed)),
+        right: Box::new(s(signed, 2)),
+    };
+    let signed_goal = le(s(signed, 0), signed_wrap_div);
+    let signed_math_quot =
+        IntegerMathTerm::Quotient(Box::new(mvar(2, signed)), Box::new(mlit_u(2)));
+    let signed_order = mle(mvar(1, signed), signed_math_quot);
+    let signed_eq = meq(mlit_u(0), mvar(1, signed));
+    expect_err(
+        &signed_ctx,
+        &signed_goal,
+        &[signed_order.clone(), signed_eq.clone()],
+        &[],
+        &node(
+            signed_goal.clone(),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(assume(0, signed_order)),
+                equality: Box::new(assume(1, signed_eq)),
+                endpoint: 0,
+            },
+        ),
+    );
 }
 
 #[test]

@@ -417,7 +417,8 @@ impl Denotation {
             | L::IntegerComparison { .. }
             | L::DivBound { .. }
             | L::QuotBound { .. }
-            | L::CastId(_) => return Ok(None),
+            | L::CastId(_)
+            | L::ExactOperationId(_) => return Ok(None),
         };
         Ok(Some(pos))
     }
@@ -624,6 +625,39 @@ impl Denotation {
                 let app = self.app(fh, x);
                 let eq = self.id(int, app, x);
                 return Ok(self.pi(int, eq));
+            }
+            L::ExactOperationId(op) => {
+                let (x, y) = (self.var(1), self.var(0));
+                let math = match op {
+                    IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Div, _) => {
+                        self.apply_integer_operation(IntegerOperation::MathQuot, x, Some(y))?
+                    }
+                    IntegerOperation::Arith(
+                        ArithPolicy::Wrapping | ArithPolicy::Saturating,
+                        ArithKind::Div,
+                        ty,
+                    ) if ty.sign() == semantic_vocabulary::IntegerSign::Unsigned => {
+                        self.apply_integer_operation(IntegerOperation::MathQuot, x, Some(y))?
+                    }
+                    IntegerOperation::Arith(
+                        ArithPolicy::Exact | ArithPolicy::Wrapping | ArithPolicy::Saturating,
+                        ArithKind::Rem,
+                        _,
+                    ) => self.apply_integer_operation(IntegerOperation::MathRem, x, Some(y))?,
+                    IntegerOperation::Shift(ShiftOp::ExactShl, _, _) => {
+                        let pow = self.pow2_term(y)?;
+                        self.binary_terms(BinaryOp::Mul, x, pow)?
+                    }
+                    _ => {
+                        return Err(BoundedDenotationError::Unsupported(
+                            "exact operation correspondence",
+                        ));
+                    }
+                };
+                let app = self.apply_integer_operation(op, x, Some(y))?;
+                let eq = self.id(int, app, math);
+                let inner = self.pi(int, eq);
+                return Ok(self.pi(int, inner));
             }
             L::EqToLe
             | L::LtToLe
@@ -1383,18 +1417,50 @@ impl Denotation {
                     let (lt, rt) = (self.math_term(l)?, self.math_term(r)?);
                     return self.binary_terms(op, lt, rt);
                 }
-                if let IntegerMathTerm::ShiftLeft { value, count } = term
-                    && self
-                        .tables
-                        .integer
-                        .is_none_or(|_| self.tables.integer_theory.core().is_some())
-                    && eval_closed_math(value)? == Some(BigInt::from_u64(1))
-                    && ClosedIntegerEvaluator::default()
-                        .evaluate_closed(count)
-                        .is_ok()
-                {
-                    let count_t = self.math_term(count)?;
-                    return self.pow2_term(count_t);
+                match term {
+                    IntegerMathTerm::Quotient(l, r)
+                        if ClosedIntegerEvaluator::default().evaluate_closed(l).is_ok()
+                            && ClosedIntegerEvaluator::default().evaluate_closed(r).is_ok() =>
+                    {
+                        let (lt, rt) = (self.math_term(l)?, self.math_term(r)?);
+                        return self.apply_integer_operation(
+                            IntegerOperation::MathQuot,
+                            lt,
+                            Some(rt),
+                        );
+                    }
+                    IntegerMathTerm::Remainder(l, r)
+                        if ClosedIntegerEvaluator::default().evaluate_closed(l).is_ok()
+                            && ClosedIntegerEvaluator::default().evaluate_closed(r).is_ok() =>
+                    {
+                        let (lt, rt) = (self.math_term(l)?, self.math_term(r)?);
+                        return self.apply_integer_operation(
+                            IntegerOperation::MathRem,
+                            lt,
+                            Some(rt),
+                        );
+                    }
+                    IntegerMathTerm::ShiftLeft { value, count }
+                        if self
+                            .tables
+                            .integer
+                            .is_none_or(|_| self.tables.integer_theory.core().is_some())
+                            && ClosedIntegerEvaluator::default()
+                                .evaluate_closed(value)
+                                .is_ok()
+                            && ClosedIntegerEvaluator::default()
+                                .evaluate_closed(count)
+                                .is_ok() =>
+                    {
+                        let count_t = self.math_term(count)?;
+                        let pow = self.pow2_term(count_t)?;
+                        if eval_closed_math(value)? == Some(BigInt::from_u64(1)) {
+                            return Ok(pow);
+                        }
+                        let value_t = self.math_term(value)?;
+                        return self.binary_terms(BinaryOp::Mul, value_t, pow);
+                    }
+                    _ => {}
                 }
                 MathTermKey::Open(term.clone())
             }
