@@ -9,8 +9,8 @@ path = "src/verify_published_objects.rs"
 
 [dependencies]
 function-identity = { path = "../../representations/function-identity" }
-selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "../../pipeline/06_selected-instructions-to-selected-instructions" }
-machine = { package = "register-homes-to-post-allocation-machine", path = "../../pipeline/08_register-homes-to-post-allocation-machine" }
+selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "../../pipeline/01_select/06_selected-instructions-to-selected-instructions" }
+machine = { package = "register-homes-to-post-allocation-machine", path = "../../pipeline/02_allocate/08_register-homes-to-post-allocation-machine" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 register-model = { path = "../../targets/register-model" }
 register-environment = { path = "../../targets/register-environment" }
@@ -19,15 +19,15 @@ post-allocation-machine = { path = "../../representations/post-allocation-machin
 register-homes = { path = "../../representations/register-homes" }
 machine-code = { path = "../../representations/machine-code" }
 frame-admission = { path = "../../representations/machine-code/frame-admission" }
-register-allocation = { package = "selected-instructions-to-register-homes", path = "../../pipeline/07_selected-instructions-to-register-homes" }
+register-allocation = { package = "selected-instructions-to-register-homes", path = "../../pipeline/02_allocate/07_selected-instructions-to-register-homes" }
 encoding-admission = { path = "../../representations/machine-code/encoding-admission" }
-frame-planning = { package = "post-allocation-machine-to-framed-machine", path = "../../pipeline/09_post-allocation-machine-to-framed-machine" }
-function-layout = { path = "../../pipeline/13_resolved-layout-to-placed-functions" }
-object-file = { path = "../../pipeline/14_placed-functions-to-objects" }
-target-lowering = { package = "abstract-operations-to-target-operations", path = "../../pipeline/04_abstract-operations-to-target-operations" }
+frame-planning = { package = "post-allocation-machine-to-framed-machine", path = "../../pipeline/02_allocate/09_post-allocation-machine-to-framed-machine" }
+function-layout = { path = "../../pipeline/03_emit/13_resolved-layout-to-placed-functions" }
+object-file = { path = "../../pipeline/03_emit/14_placed-functions-to-objects" }
+target-lowering = { package = "abstract-operations-to-target-operations", path = "../../pipeline/01_select/04_abstract-operations-to-target-operations" }
 installation-admission = { path = "../installation-admission" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
-image-emission = { path = "../../pipeline/15_objects-to-image/image-emission" }
+image-emission = { path = "../../pipeline/03_emit/15_objects-to-image/image-emission" }
 optimization-core = { path = "../../representations/optimization-records" }
 abstract-operations = { path = "../../representations/abstract-operations" }
 optimization-unit-semantics = { path = "../../representations/abstract-operations/optimization-unit-semantics" }

@@ -1,0 +1,1038 @@
+use super::super::*;
+
+impl<'a> Prover<'a> {
+    /// `goal` at a point no execution reaches: what is known there is
+    /// contradictory, so anything follows (`wiki/spec/proofs/contracts.md`,
+    /// "Required automatic discharge": order reasoning includes
+    /// "contradiction of an unreachable path"). Each search ends in
+    /// `ex_falso`: a closed mathematical comparison proved false, an order
+    /// chained with its opposite (`refute`, which needs a literal endpoint),
+    /// a taken guard whose negation is provable (`refute_guard`), or a
+    /// positive cycle among the valid integer orders (`inconsistent_orders`). This
+    /// search is tried last, so a reachable point pays for it only when its
+    /// goal is otherwise unproved.
+    pub(in crate::proofs::prove) fn is_local_fact(&self, fact: &Fact<'_>) -> bool {
+        fact.derives_from_assumption_at_or_after(&self.facts, self.assumptions.original.len())
+    }
+
+    pub(in crate::proofs::prove) fn unreachable(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        self.unreachable_with_scope(goal, false)
+    }
+
+    pub(in crate::proofs::prove) fn unreachable_with_scope(
+        &mut self,
+        goal: &Proposition,
+        local_only: bool,
+    ) -> Option<ProofNode> {
+        if std::mem::replace(&mut self.refuting, true) {
+            return None;
+        }
+        if !local_only && let Some(cached) = &self.contradiction_result {
+            self.refuting = false;
+            return cached.as_deref().map(|absurd| {
+                if *goal == Proposition::Falsehood {
+                    absurd.clone()
+                } else {
+                    ex_falso(absurd.clone(), goal)
+                }
+            });
+        }
+        #[cfg(test)]
+        {
+            self.activity.contradiction_searches += 1;
+        }
+        let absurd = if local_only {
+            self.contradiction(goal, true)
+        } else {
+            let found = self.contradiction(&Proposition::Falsehood, false);
+            if !self.steps_exhausted {
+                self.contradiction_result = Some(found.as_ref().map(|node| Box::new(node.clone())));
+            }
+            found.map(|node| {
+                if *goal == Proposition::Falsehood {
+                    node
+                } else {
+                    ex_falso(node, goal)
+                }
+            })
+        };
+        self.refuting = false;
+        absurd
+    }
+
+    pub(in crate::proofs::prove) fn contradiction(
+        &mut self,
+        goal: &Proposition,
+        local_only: bool,
+    ) -> Option<ProofNode> {
+        if let Some(absurd) = self.refute_closed_relation(goal, local_only).or_else(|| {
+            (!local_only)
+                .then(|| self.refute_ieee_relations(goal))
+                .flatten()
+        }) {
+            return Some(absurd);
+        }
+        // Facts stay fixed during this search. Build a candidate's proof
+        // only after its opposite succeeds; a failed search cannot use it.
+        // Keep orders, literal equalities and guards in the same order.
+        let mut local_has_order = false;
+        for index in 0..self.facts.len() {
+            if self.steps_exhausted {
+                return None;
+            }
+            let fact = &self.facts[index];
+            if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
+            if local_only
+                && matches!(
+                    fact.proposition(),
+                    Proposition::LessOrEqual(..)
+                        | Proposition::LessThan(..)
+                        | Proposition::Equal(..)
+                        | Proposition::IntegerMathLessOrEqual(..)
+                        | Proposition::IntegerMathLessThan(..)
+                        | Proposition::IntegerMathEqual(..)
+                )
+            {
+                local_has_order = true;
+            }
+            if fact.axiom.is_some()
+                || (order_with_closed_endpoint(fact.proposition()).is_none()
+                    && math_order_with_closed_endpoint(fact.proposition()).is_none())
+            {
+                continue;
+            }
+            let proposition = fact.proposition().clone();
+            if let Some(refuted) = self.refute(
+                &proposition,
+                |facts, activity| Some(fact_proof_for_refutation(facts, index, activity)),
+                goal,
+            ) {
+                return Some(refuted);
+            }
+        }
+        // An equality with a literal supplies both directions. Either can
+        // contradict another bound, so try each before the next equality.
+        for index in 0..self.facts.len() {
+            if self.steps_exhausted {
+                return None;
+            }
+            let fact = &self.facts[index];
+            if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
+            if fact.axiom.is_some()
+                || !matches!(fact.proposition(), Proposition::Equal(left, right)
+                    if left.integer_value().is_some() != right.integer_value().is_some())
+            {
+                continue;
+            }
+            let Proposition::Equal(left, right) = fact.proposition() else {
+                unreachable!("only a literal equality reaches this candidate");
+            };
+            let left = left.clone();
+            let right = right.clone();
+            let forward = Proposition::LessOrEqual(left.clone(), right.clone());
+            if let Some(refuted) = self.refute(
+                &forward,
+                |facts, activity| weaken(fact_proof_for_refutation(facts, index, activity)).ok(),
+                goal,
+            ) {
+                return Some(refuted);
+            }
+            let reverse = Proposition::LessOrEqual(right, left);
+            if let Some(refuted) = self.refute(
+                &reverse,
+                |facts, activity| {
+                    flip(fact_proof_for_refutation(facts, index, activity))
+                        .and_then(weaken)
+                        .ok()
+                },
+                goal,
+            ) {
+                return Some(refuted);
+            }
+        }
+        for index in 0..self.facts.len() {
+            if self.steps_exhausted {
+                return None;
+            }
+            let fact = &self.facts[index];
+            if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
+            if fact.axiom.is_some() || !is_branch_fact(fact.proposition()) {
+                continue;
+            }
+            let taken = fact.proposition().clone();
+            if let Some(refuted) = self.refute_guard(
+                &taken,
+                |facts, activity| Some(fact_proof_for_refutation(facts, index, activity)),
+                goal,
+            ) {
+                return Some(refuted);
+            }
+        }
+        if local_only && !local_has_order {
+            return None;
+        }
+        self.inconsistent_orders(goal)
+    }
+
+    /// A closed false scalar or mathematical assumption makes a path unreachable.
+    /// Retain its exact value equations in the proof; the kernel independently
+    /// evaluates the negated comparison and checks the transport back.
+    pub(in crate::proofs::prove) fn refute_closed_relation(
+        &mut self,
+        goal: &Proposition,
+        local_only: bool,
+    ) -> Option<ProofNode> {
+        for index in 0..self.facts.len() {
+            if self.facts[index].axiom.is_some() {
+                continue;
+            }
+            if local_only && !self.is_local_fact(&self.facts[index]) {
+                continue;
+            }
+            // Substitution can leave an impossible literal comparison as the
+            // premise of an implication, such as a zero byte equaling 224.
+            // The kernel rechecks the cited premise's denotation in ex_falso.
+            if proof_admission::closed_integer_relation(self.facts[index].proposition())
+                == Some(Proposition::Falsehood)
+            {
+                let premise = fact_proof_for_refutation(&self.facts, index, self.activity);
+                return Some(ex_falso(premise, goal));
+            }
+            if !matches!(
+                self.facts[index].proposition(),
+                Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+            ) {
+                continue;
+            }
+            let negation = Proposition::Implication {
+                premise: Box::new(self.facts[index].proposition().clone()),
+                conclusion: Box::new(Proposition::Falsehood),
+            };
+            let negation = self.comparison_from_meanings(&negation).or_else(|| {
+                self.select_transport_inputs(&negation);
+                let inputs = &self.transport.selected;
+                let closed = check_value_equality_denotation(
+                    self.context,
+                    &negation,
+                    inputs
+                        .iter()
+                        .map(|&index| self.facts[self.equations[index]].proposition()),
+                )
+                .ok()?;
+                let proof = self.closed(closed)?;
+                Some(node(
+                    negation.clone(),
+                    ProofRule::ValueEqualityTransport {
+                        premise: Arc::new(proof),
+                        equalities: inputs
+                            .iter()
+                            .map(|&index| self.facts[self.equations[index]].proof_arc(&self.facts))
+                            .collect(),
+                    },
+                ))
+            });
+            let Some(negation) = negation else { continue };
+            let absurd = node(
+                Proposition::Falsehood,
+                ProofRule::ImplicationElimination {
+                    implication: Box::new(negation),
+                    premise: Box::new(self.facts[index].proof(&self.facts)),
+                },
+            );
+            return Some(ex_falso(absurd, goal));
+        }
+        None
+    }
+
+    /// `goal` where the guard that was taken cannot have held: `taken` is the
+    /// branch fact `c == b`, and `c == not b` is provable from the rest.
+    ///
+    /// This is how two order facts over values with no literal between them
+    /// contradict. After `requires low <= high`, the arm of `high < low`
+    /// knows `c == true` with `c` defined as `high < low`. Chaining the two
+    /// orders only reaches `high < high`, which the kernel has no rule to
+    /// call false: its closed relations need literals. But `c == false`
+    /// denotes `low <= high` under `c`'s definition, which is known, so
+    /// `true == c` and `c == false` give `true == false`, and that the
+    /// kernel's denotation already calls `Falsehood`. Every step is an
+    /// existing rule (`ValueEqualityTransport`, `EqualitySymmetry`,
+    /// `EqualityTransitivity`, `PredicateDenotation`); no order arithmetic is
+    /// done, so nothing here depends on signedness, width or overflow.
+    ///
+    /// The negated guard's denotation is proved without a split or a nested
+    /// contradiction search, so this cannot re-enter itself.
+    pub(in crate::proofs::prove) fn refute_guard(
+        &mut self,
+        taken: &Proposition,
+        evidence: impl FnOnce(&[Fact], &mut ProofSearchActivity) -> Option<ProofNode>,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let Proposition::Equal(condition, ScalarTerm::Boolean(value)) = taken else {
+            return None;
+        };
+        let untaken = Proposition::Equal(condition.clone(), ScalarTerm::Boolean(!*value));
+        let absurd = Proposition::Equal(ScalarTerm::Boolean(*value), ScalarTerm::Boolean(!*value));
+        self.select_transport_inputs(&untaken);
+        let selected: Vec<usize> = self
+            .transport
+            .selected
+            .iter()
+            .map(|&index| self.equations[index])
+            .collect();
+        let denotation = check_value_equality_denotation(
+            self.context,
+            &untaken,
+            selected
+                .iter()
+                .map(|&index| self.facts[index].proposition()),
+        )
+        .ok();
+        let transported =
+            if let Some(denotation) = denotation.filter(|denotation| *denotation != untaken) {
+                let nested = std::mem::replace(&mut self.case_split, false);
+                let premise = self.prove_direct(&denotation);
+                self.case_split = nested;
+                premise.ok().map(|premise| {
+                    node(
+                        untaken.clone(),
+                        ProofRule::ValueEqualityTransport {
+                            premise: Arc::new(premise),
+                            equalities: selected
+                                .iter()
+                                .map(|&index| self.facts[index].proof_arc(&self.facts))
+                                .collect(),
+                        },
+                    )
+                })
+            } else {
+                None
+            };
+        let untaken = match transported {
+            Some(untaken) => untaken,
+            None => {
+                // When `condition` has no definition (as at a Boolean join) or
+                // its unfolded form does not close alone, check direct
+                // hypotheses on `condition` itself.
+                let nested = std::mem::replace(&mut self.case_split, false);
+                let direct = self.prove_direct(&untaken);
+                self.case_split = nested;
+                direct.ok()?
+            }
+        };
+        let taken = evidence(&self.facts, self.activity)?;
+        let absurd = node(
+            absurd,
+            ProofRule::EqualityTransitivity {
+                left_equals_middle: Box::new(flip(taken).ok()?),
+                middle_equals_right: Box::new(untaken),
+            },
+        );
+        Some(ex_falso(absurd, goal))
+    }
+
+    /// `goal` from a disjunctive fact (a disequality guard transports to
+    /// `v < k or k < v`): each alternative either proves the goal as a local
+    /// assumption or contradicts what is already known.
+    ///
+    /// Only a disjunction whose atoms share a subject with the goal is split
+    /// (`wiki/spec/proofs/contracts.md`, "Case splits"). A value shares its
+    /// subjects with the operands of its exact definition, so `w <= 92` with
+    /// `w == v + 1` shares `v`. `Falsehood`, owed where nothing may happen,
+    /// has no subject: every disjunction may close it. One that shares a
+    /// value with the goal directly is tried before one that shares it only
+    /// through definitions.
+    ///
+    /// The first candidate is the only one tried. Each arm's own search
+    /// splits every remaining candidate before it gives up, so an arm that
+    /// fails fails in some full combination of the candidates, and no other
+    /// order proves the goal: what an arm assumes only adds premises. The
+    /// exception is running out of combinations, which is reported as such.
+    pub(in crate::proofs::prove) fn split(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        self.split_with_scope(goal, false)
+    }
+
+    pub(in crate::proofs::prove) fn split_with_scope(
+        &mut self,
+        goal: &Proposition,
+        local_only: bool,
+    ) -> Option<ProofNode> {
+        let index = self.split_candidate(goal, local_only)?;
+        let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
+            unreachable!("a split candidate is a disjunctive fact");
+        };
+        let Some(before) = reserve_cases(
+            &mut self.remaining_case_combinations,
+            &mut self.case_combinations_exhausted,
+            parts.len(),
+        ) else {
+            self.subgoal_case_exhausted = true;
+            return None;
+        };
+        let parts = parts.clone();
+        self.active_cuts.push(ActiveCut {
+            proposition: self.facts[index].proposition().clone(),
+            origin: self.facts[index].disjunction_origin(&self.facts),
+        });
+        let branches = self.prove_alternatives(&parts, goal, before);
+        self.active_cuts.pop();
+        let branches = branches?;
+        // Failed cuts need no owned derivation of the disjunction. Facts
+        // stay fixed while branches are checked, so expand this exact
+        // selected source only after every alternative has proved the goal.
+        let proof = self.facts[index].proof(&self.facts);
+        #[cfg(test)]
+        {
+            self.activity.disjunction_materializations += 1;
+        }
+        Some(node(
+            goal.clone(),
+            ProofRule::DisjunctionElimination {
+                disjunction: Box::new(proof),
+                branches,
+            },
+        ))
+    }
+
+    pub(in crate::proofs::prove) fn prove_alternatives(
+        &mut self,
+        parts: &[Proposition],
+        goal: &Proposition,
+        before: usize,
+    ) -> Option<Vec<ProofNode>> {
+        let mut branches = Vec::with_capacity(parts.len());
+        for part in parts {
+            let Some(branch) = self.branch(part, goal) else {
+                break;
+            };
+            branches.push(branch);
+        }
+        if branches.len() != parts.len() {
+            self.remaining_case_combinations = before;
+            return None;
+        }
+        Some(branches)
+    }
+
+    /// A Boolean equality can describe two cases for the same result. If neither
+    /// alternative follows alone, prove both under the result's two possible values.
+    pub(in crate::proofs::prove) fn split_boolean_alternatives(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let Proposition::Disjunction(alternatives) = goal else {
+            return None;
+        };
+        let [left, right] = alternatives.as_slice() else {
+            return None;
+        };
+        let mut opposite: Vec<_> = boolean_tests(right).collect();
+        if opposite.is_empty() {
+            return None;
+        }
+        opposite.sort_unstable();
+        let id = boolean_tests(left).find_map(|(id, polarity)| {
+            if opposite.binary_search(&(id, !polarity)).is_err() {
+                return None;
+            }
+            let subject = ScalarTerm::value(id, ScalarType::Boolean);
+            let fixed = [false, true].into_iter().any(|literal| {
+                let value = ScalarTerm::Boolean(literal);
+                self.exact_fact(&Proposition::Equal(subject.clone(), value.clone()))
+                    .is_some()
+                    || self
+                        .exact_fact(&Proposition::Equal(value, subject.clone()))
+                        .is_some()
+            });
+            (!fixed).then_some(id)
+        })?;
+        let value = ScalarTerm::value(id, ScalarType::Boolean);
+        let parts = [false, true]
+            .map(|literal| Proposition::Equal(value.clone(), ScalarTerm::Boolean(literal)));
+        let Some(before) = reserve_cases(
+            &mut self.remaining_case_combinations,
+            &mut self.case_combinations_exhausted,
+            parts.len(),
+        ) else {
+            self.subgoal_case_exhausted = true;
+            return None;
+        };
+        let branches = self.prove_alternatives(&parts, goal, before)?;
+        let cases = node(
+            Proposition::Disjunction(parts.into()),
+            ProofRule::StructuralCaseExhaustion,
+        );
+        Some(node(
+            goal.clone(),
+            ProofRule::DisjunctionElimination {
+                disjunction: Box::new(cases),
+                branches,
+            },
+        ))
+    }
+
+    /// The disjunctive fact `split` cuts for `goal`, if any.
+    ///
+    /// Preferring unit-propagatable disjunctions (where at most one arm survives
+    /// in-place refutation) before branching cuts avoids exponential 2^k
+    /// case-split blowups when several guarded contract disjunctions are in
+    /// scope (such as `Vec::pop` combining `split` and `merge_vacant_extents`),
+    /// because every decided disjunction collapses linearly before any real
+    /// branch clones `self.facts`.
+    pub(in crate::proofs::prove) fn split_candidate(
+        &mut self,
+        goal: &Proposition,
+        local_only: bool,
+    ) -> Option<usize> {
+        let mut connected_values: Option<Vec<ValueId>> = None;
+        // `None` for `Falsehood`: every disjunction is a candidate.
+        let subjects = (!matches!(goal, Proposition::Falsehood)).then(|| {
+            let direct = proposition_subjects(goal);
+            let closure = self.definition_closure(direct.clone());
+            (direct, closure)
+        });
+        let mut direct_branch = None;
+        let mut through_definitions = None;
+        let mut through_cut = None;
+        let mut cut_subjects = None;
+        let mut unrelated_refutable = Vec::new();
+        for index in 0..self.facts.len() {
+            if self.steps_exhausted {
+                break;
+            }
+            let fact = &self.facts[index];
+            let Proposition::Disjunction(parts) = fact.proposition() else {
+                continue;
+            };
+            if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
+            let origin = fact.disjunction_origin(&self.facts);
+            // An active cut supplies no new information.
+            if self.active_cuts.iter().any(|active| {
+                &active.proposition == fact.proposition()
+                    || origin
+                        .as_ref()
+                        .is_some_and(|origin| active.origin.as_ref() == Some(origin))
+            }) {
+                continue;
+            }
+            // If one arm is already known in `self.facts`, splitting adds no
+            // information on that arm (it is identical to the parent state).
+            if parts.iter().any(|part| {
+                self.exact_facts
+                    .find(&self.facts, part, self.activity)
+                    .is_some()
+            }) {
+                continue;
+            }
+            // A satisfiable disjoint boolean-choice disjunction (such as a
+            // sum's `v_0 == true || v_1 == true` boundary premise whose case
+            // names appear nowhere in `goal` or in any other fact outside its
+            // own mutual-exclusion implications) is a conservative extension
+            // and cannot help prove `goal` or derive `Falsehood`.
+            if let Some(choice_ids) = distinct_positive_boolean_choice(parts) {
+                let connected = connected_values
+                    .get_or_insert_with(|| self.values_connected_outside_boolean_choices(goal));
+                if choice_ids
+                    .iter()
+                    .all(|id| connected.binary_search(id).is_err())
+                {
+                    continue;
+                }
+            }
+            let relevance = match &subjects {
+                None => Some(0u8),
+                Some((direct, closure)) => {
+                    let atoms = proposition_subjects(fact.proposition());
+                    if atoms.iter().any(|subject| direct.contains(subject)) {
+                        Some(0)
+                    } else {
+                        let related = self.definition_closure(atoms);
+                        if related.iter().any(|subject| closure.contains(subject)) {
+                            Some(1)
+                        } else if !self.active_cuts.is_empty() {
+                            // A selected alternative can be impossible because of
+                            // another value in the enclosing disjunction. A split on
+                            // that value can refute this branch without naming the goal.
+                            let enclosing = cut_subjects.get_or_insert_with(|| {
+                                self.definition_closure(
+                                    self.active_cuts
+                                        .iter()
+                                        .flat_map(|cut| proposition_subjects(&cut.proposition))
+                                        .collect(),
+                                )
+                            });
+                            if related.iter().any(|subject| enclosing.contains(subject)) {
+                                Some(2)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                }
+            };
+            let Some(relevance) = relevance else {
+                // A non-local disjunction (such as `stride < 0 || 0 < stride`
+                // from `stride != 0` on an unsigned value) may connect to the
+                // goal through call-contract equalities rather than `definitions`.
+                // Remember it so we can unit-propagate it before branching.
+                if parts.len() >= 2 && parts.iter().any(can_refute_assumption) {
+                    unrelated_refutable.push(index);
+                }
+                continue;
+            };
+            if parts.len() >= 2 && parts.iter().any(can_refute_assumption) {
+                let parts = parts.clone();
+                if self.is_unit_disjunction(&parts) {
+                    return Some(index);
+                }
+            }
+            match relevance {
+                0 => {
+                    if direct_branch.is_none() {
+                        direct_branch = Some(index);
+                    }
+                }
+                1 => {
+                    if through_definitions.is_none() {
+                        through_definitions = Some(index);
+                    }
+                }
+                _ => {
+                    if through_cut.is_none() {
+                        through_cut = Some(index);
+                    }
+                }
+            }
+        }
+        for index in unrelated_refutable {
+            if self.steps_exhausted {
+                break;
+            }
+            let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
+                continue;
+            };
+            let parts = parts.clone();
+            if self.is_unit_disjunction(&parts) {
+                return Some(index);
+            }
+        }
+        direct_branch.or(through_definitions).or(through_cut)
+    }
+
+    fn is_unit_disjunction(&mut self, parts: &[Proposition]) -> bool {
+        let mut surviving = 0usize;
+        for part in parts {
+            if self.steps_exhausted {
+                return false;
+            }
+            if can_refute_assumption(part)
+                && self
+                    .refute_branch_assumption(part, &Proposition::Falsehood)
+                    .is_some()
+            {
+                continue;
+            }
+            surviving += 1;
+            if surviving > 1 {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// `subjects` and, transitively, the subjects of each value's exact
+    /// definition.
+    pub(in crate::proofs::prove) fn definition_closure(
+        &self,
+        mut pending: Vec<ScalarTerm>,
+    ) -> Vec<ScalarTerm> {
+        let mut closure = Vec::with_capacity(pending.len());
+        while let Some(subject) = pending.pop() {
+            if closure.contains(&subject) {
+                continue;
+            }
+            if let ScalarTerm::Value { id, .. } = subject
+                && let Some(&Some(definition)) = self.definitions.get(id)
+                && let Proposition::Equal(_, term) =
+                    self.facts[self.equations[definition]].proposition()
+            {
+                collect_term_subjects(term, &mut pending);
+            }
+            closure.push(subject);
+        }
+        closure
+    }
+
+    /// Collects every `ValueId` referenced by `goal` or by any fact in
+    /// `self.facts` outside a single positive boolean-choice disjunction and
+    /// its own internal mutual-exclusion implications. Built once per `split`
+    /// call so checking all choice disjunctions is O(F log F) instead of O(K * F).
+    pub(in crate::proofs::prove) fn values_connected_outside_boolean_choices(
+        &self,
+        goal: &Proposition,
+    ) -> Vec<ValueId> {
+        let mut connected = Vec::new();
+        collect_proposition_values(goal, &mut connected);
+        let mut choice_owner: Vec<(ValueId, usize)> = Vec::new();
+        for (index, fact) in self.facts.iter().enumerate() {
+            if let Proposition::Disjunction(parts) = fact.proposition()
+                && let Some(ids) = distinct_positive_boolean_choice(parts)
+            {
+                for id in ids {
+                    choice_owner.push((id, index));
+                }
+            }
+        }
+        choice_owner.sort_unstable_by_key(|(id, _)| *id);
+        let mut unique_owner: Vec<(ValueId, Option<usize>)> =
+            Vec::with_capacity(choice_owner.len());
+        for (id, owner) in choice_owner {
+            if let Some((last_id, last_owner)) = unique_owner.last_mut()
+                && *last_id == id
+            {
+                *last_owner = None;
+                connected.push(id);
+            } else {
+                unique_owner.push((id, Some(owner)));
+            }
+        }
+        let owner_of = |id: ValueId| -> Option<usize> {
+            unique_owner
+                .binary_search_by_key(&id, |(entry, _)| *entry)
+                .ok()
+                .and_then(|pos| unique_owner[pos].1)
+        };
+        for fact in &self.facts {
+            let proposition = fact.proposition();
+            if let Proposition::Disjunction(parts) = proposition
+                && distinct_positive_boolean_choice(parts).is_some()
+            {
+                continue;
+            }
+            if let Some((chosen, others)) = mutual_exclusion_members(proposition)
+                && let Some(group) = owner_of(chosen)
+                && others.iter().all(|&other| owner_of(other) == Some(group))
+            {
+                continue;
+            }
+            collect_proposition_values(proposition, &mut connected);
+        }
+        connected.sort_unstable();
+        connected.dedup();
+        connected
+    }
+
+    /// One alternative: the kernel adds it as the next assumption.
+    pub(in crate::proofs::prove) fn branch(
+        &mut self,
+        part: &Proposition,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if let Some(contradiction) = self.refute_branch_assumption(part, goal) {
+            return Some(contradiction);
+        }
+        self.prove_under(part, goal).ok()
+    }
+
+    pub(in crate::proofs::prove) fn prove_under(
+        &mut self,
+        premise: &Proposition,
+        goal: &Proposition,
+    ) -> Result<ProofNode, Unproven> {
+        // A branch re-prepares every known fact, so it costs a step for
+        // each of them as well as one for its goal.
+        let Some(remaining) = self.remaining_steps.checked_sub(self.facts.len()) else {
+            self.remaining_steps = 0;
+            self.steps_exhausted = true;
+            return Err(STEPS_EXHAUSTED);
+        };
+        self.remaining_steps = remaining;
+        let mut assumptions = self.assumptions.clone();
+        assumptions.local.push(premise);
+        let mut branch = Prover::prepare(
+            self.context,
+            assumptions,
+            self.axioms,
+            self.values,
+            self.activity,
+            Some((
+                &self.facts,
+                &self.normalized_premises,
+                self.definitions.family(),
+            )),
+        );
+        branch.mode = self.mode;
+        branch.case_split = self.case_split;
+        branch.data_subjects = self.data_subjects;
+        branch.remaining_case_combinations = self.remaining_case_combinations;
+        branch.case_combinations_exhausted = self.case_combinations_exhausted;
+        branch.remaining_steps = self.remaining_steps;
+        branch.steps_exhausted = self.steps_exhausted;
+        branch.interior_sum_search = self.interior_sum_search;
+        branch.landing_depth = self.landing_depth;
+        // The parent resumes after this branch. Nested cuts are popped by
+        // split on both a successful proof and a failed alternative.
+        branch.active_cuts = std::mem::take(&mut self.active_cuts);
+        branch.initial_active_cuts = branch.active_cuts.len();
+        let proof = branch.prove(goal);
+        self.active_cuts = branch.active_cuts;
+        self.remaining_case_combinations = branch.remaining_case_combinations;
+        self.case_combinations_exhausted = branch.case_combinations_exhausted;
+        self.subgoal_case_exhausted |= branch.subgoal_case_exhausted;
+        self.subgoal_landing_truncated |= branch.subgoal_landing_truncated;
+        self.remaining_steps = branch.remaining_steps;
+        self.steps_exhausted = branch.steps_exhausted;
+        proof
+    }
+
+    /// `goal` from an alternative that contradicts what is known: chained
+    /// with the opposite order it gives a closed false relation, which
+    /// `ex_falso` turns into `goal`.
+    pub(in crate::proofs::prove) fn refute(
+        &mut self,
+        relation: &Proposition,
+        evidence: impl FnOnce(&[Fact], &mut ProofSearchActivity) -> Option<ProofNode>,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if let Some((strict, left, right)) = order_with_closed_endpoint(relation) {
+            let (left, right) = (left.clone(), right.clone());
+            let opposite = if strict {
+                Proposition::LessOrEqual(right.clone(), left.clone())
+            } else {
+                Proposition::LessThan(right.clone(), left.clone())
+            };
+            let opposite = self.prove_direct(&opposite).ok()?;
+            // A failed opposite search cannot use the local proof tree. Build
+            // it only here, from the same facts and with the same conclusion.
+            let local = evidence(&self.facts, self.activity)?;
+            let false_relation = if left.integer_value().is_some() {
+                chain(local, opposite).ok()?
+            } else {
+                chain(opposite, local).ok()?
+            };
+            return Some(ex_falso(self.at_literals(false_relation)?, goal));
+        }
+        let (strict, left, right) = math_order_with_closed_endpoint(relation)?;
+        let (left, right) = (left.clone(), right.clone());
+        let opposite = if strict {
+            Proposition::IntegerMathLessOrEqual(right.clone(), left.clone())
+        } else {
+            Proposition::IntegerMathLessThan(right.clone(), left.clone())
+        };
+        let opposite = self.prove_direct(&opposite).ok()?;
+        let local = evidence(&self.facts, self.activity)?;
+        let false_relation = if matches!(left, IntegerMathTerm::IntegerLiteral(_)) {
+            chain_math(local, opposite)?
+        } else {
+            chain_math(opposite, local)?
+        };
+        let negation = self.closed(Proposition::Implication {
+            premise: Box::new(false_relation.conclusion.clone()),
+            conclusion: Box::new(Proposition::Falsehood),
+        })?;
+        let absurd = node(
+            Proposition::Falsehood,
+            ProofRule::ImplicationElimination {
+                implication: Box::new(negation),
+                premise: Box::new(false_relation),
+            },
+        );
+        Some(ex_falso(absurd, goal))
+    }
+
+    /// `relation` restated so that both its endpoints are plain literals.
+    ///
+    /// `refute` chains through any endpoint that has a value, and a closed
+    /// term such as `(21 <<% 1) >>% 1` has one, but the kernel's denotation
+    /// calls a relation `Falsehood` only between plain literals
+    /// (`closed_integer_relation`). Chained as it stood, `T < T` reached
+    /// `ex_falso` undecided and the kernel refused the certificate
+    /// (`RuleConclusionMismatch("predicate denotation")`), which blocked
+    /// programs whose untaken arm calls a crashing state. Each closed endpoint
+    /// gains one closed step to its value, as `literal_endpoint` does, so the
+    /// relation becomes `21 < 21`, which the kernel does decide.
+    pub(in crate::proofs::prove) fn at_literals(&self, relation: ProofNode) -> Option<ProofNode> {
+        let (_, left, right) = order(&relation.conclusion)?;
+        let (left, right) = (left.clone(), right.clone());
+        let plain = |term: &ScalarTerm| {
+            let (integer, value) = term.integer_value()?;
+            ScalarTerm::integer(integer, value).ok()
+        };
+        let mut relation = relation;
+        if !matches!(left, semantic_vocabulary::scalar_integer_literal!()) {
+            let value = plain(&left)?;
+            relation = chain(
+                self.closed(Proposition::LessOrEqual(value, left))?,
+                relation,
+            )
+            .ok()?;
+        }
+        if !matches!(right, semantic_vocabulary::scalar_integer_literal!()) {
+            let value = plain(&right)?;
+            relation = chain(
+                relation,
+                self.closed(Proposition::LessOrEqual(right, value))?,
+            )
+            .ok()?;
+        }
+        Some(relation)
+    }
+
+    /// `premise => conclusion`: the kernel adds the premise as the next
+    /// assumption and checks the conclusion under it, as it does a split
+    /// alternative. When the premise already contradicts known bounds (for
+    /// example, the non-ASCII lead-byte guards of a fixed-array UTF-8 clause
+    /// under `AsciiOnly`), refute it in place instead of cloning every fact in
+    /// `prove_under`.
+    pub(in crate::proofs::prove) fn implication(
+        &mut self,
+        premise: &Proposition,
+        conclusion: &Proposition,
+        goal: &Proposition,
+    ) -> Result<ProofNode, Unproven> {
+        let body = match self.refute_branch_assumption(premise, conclusion) {
+            Some(contradiction) => contradiction,
+            None => self.prove_under(premise, conclusion)?,
+        };
+        Ok(node(
+            goal.clone(),
+            ProofRule::ImplicationIntroduction {
+                body: Box::new(body),
+            },
+        ))
+    }
+
+    fn refute_branch_assumption(
+        &mut self,
+        premise: &Proposition,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if !can_refute_assumption(premise) {
+            return None;
+        }
+        let local = node(
+            premise.clone(),
+            ProofRule::Assumption {
+                index: self.assumptions.len(),
+            },
+        );
+        // The kernel pushes `premise` onto the assumption stack for this
+        // disjunction branch or implication introduction, so any nested
+        // `ImplicationIntroduction` built while proving `opposite` (such as
+        // `restate_integer_relation`) binds its premise one slot deeper than
+        // `self.assumptions`.
+        let case_split = std::mem::replace(&mut self.case_split, false);
+        self.assumptions.scoped_depth += 1;
+        let contradiction = self.refute_assumption(premise, &local, goal);
+        self.assumptions.scoped_depth -= 1;
+        self.case_split = case_split;
+        contradiction
+    }
+
+    fn refute_assumption(
+        &mut self,
+        premise: &Proposition,
+        assumption: &ProofNode,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if order_with_closed_endpoint(premise).is_some()
+            || math_order_with_closed_endpoint(premise).is_some()
+        {
+            return self.refute(premise, |_, _| Some(assumption.clone()), goal);
+        }
+        if is_branch_fact(premise) {
+            return self.refute_guard(premise, |_, _| Some(assumption.clone()), goal);
+        }
+        if let Proposition::Equal(left, right) = premise {
+            if left.integer_value().is_some() && right.integer_value().is_some() {
+                let negation = self.closed(Proposition::Implication {
+                    premise: Box::new(premise.clone()),
+                    conclusion: Box::new(Proposition::Falsehood),
+                })?;
+                let absurd = node(
+                    Proposition::Falsehood,
+                    ProofRule::ImplicationElimination {
+                        implication: Box::new(negation),
+                        premise: Box::new(assumption.clone()),
+                    },
+                );
+                return Some(ex_falso(absurd, goal));
+            }
+            let (term, literal, eq_proof) = if right.integer_value().is_some() {
+                (left, right, assumption.clone())
+            } else if left.integer_value().is_some() {
+                (right, left, flip(assumption.clone()).ok()?)
+            } else {
+                return None;
+            };
+            let (strict, endpoint) = if let Ok(proof) =
+                self.prove_direct(&Proposition::LessThan(term.clone(), literal.clone()))
+            {
+                (proof, 0)
+            } else if let Ok(proof) =
+                self.prove_direct(&Proposition::LessThan(literal.clone(), term.clone()))
+            {
+                (proof, 1)
+            } else {
+                return None;
+            };
+            let false_relation = node(
+                Proposition::LessThan(literal.clone(), literal.clone()),
+                ProofRule::IntegerOrderSubstitution {
+                    relation: Box::new(strict),
+                    equality: Box::new(eq_proof),
+                    endpoint,
+                },
+            );
+            return Some(ex_falso(self.at_literals(false_relation)?, goal));
+        }
+        if let Proposition::Conjunction(parts) = premise {
+            for (conjunct, part) in parts.iter().enumerate() {
+                if !can_refute_assumption(part) {
+                    continue;
+                }
+                let projected = node(
+                    part.clone(),
+                    ProofRule::ConjunctionElimination {
+                        conjunction: Arc::new(assumption.clone()),
+                        conjunct,
+                    },
+                );
+                if let Some(contradiction) = self.refute_assumption(part, &projected, goal) {
+                    return Some(contradiction);
+                }
+            }
+        }
+        None
+    }
+}
+
+fn can_refute_assumption(premise: &Proposition) -> bool {
+    match premise {
+        Proposition::Equal(left, right) => {
+            left.integer_value().is_some()
+                || right.integer_value().is_some()
+                || is_branch_fact(premise)
+        }
+        Proposition::Conjunction(parts) => parts.iter().any(can_refute_assumption),
+        _ => {
+            order_with_closed_endpoint(premise).is_some()
+                || math_order_with_closed_endpoint(premise).is_some()
+        }
+    }
+}

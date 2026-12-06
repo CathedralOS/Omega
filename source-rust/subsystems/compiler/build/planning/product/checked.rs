@@ -14,6 +14,7 @@ pub struct CheckedProduct {
     source_advisories: Vec<Diagnostic>,
     unrequested_rows: Result<Vec<Diagnostic>, Vec<Diagnostic>>,
     deployments: Vec<CheckedDeployment>,
+    published_psi: Option<source_compiler::PublishedPsi>,
 }
 
 struct CheckedDeployment {
@@ -23,6 +24,12 @@ struct CheckedDeployment {
 }
 
 impl CheckedProduct {
+    /// Portable Psi artifact produced for the shared source judgment, when
+    /// source checking published one for bound targets.
+    pub fn published_psi(&self) -> Option<&source_compiler::PublishedPsi> {
+        self.published_psi.as_ref()
+    }
+
     /// Advisories produced once for the shared source judgment and any bound
     /// Build rows outside the requested deployments.
     pub fn shared_advisories(&self) -> Vec<Diagnostic> {
@@ -203,6 +210,7 @@ impl ProductStage<'_> {
                         program: None,
                     })
                     .collect(),
+                published_psi: None,
             });
         }
 
@@ -218,6 +226,7 @@ impl ProductStage<'_> {
             declaration_usage,
             timings,
         )?;
+        let published_psi = Some(published.artifact().clone());
         let publications = checked
             .iter()
             .map(|&target| (target, published.for_target(target.target_name())))
@@ -300,6 +309,7 @@ impl ProductStage<'_> {
             source_advisories,
             unrequested_rows,
             deployments,
+            published_psi,
         })
     }
 }

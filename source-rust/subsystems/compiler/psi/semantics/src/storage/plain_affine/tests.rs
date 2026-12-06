@@ -728,7 +728,7 @@ fn a_returned_value_settles_its_claim_only_when_the_return_transfers_it() {
         .unwrap();
     assert!(matches!(
         claims.require_empty_return(),
-        Err(Error::Unsupported {
+        Err(Error::Violation {
             detail: "a normal return leaves an untransferred logical claim",
             ..
         })
@@ -1108,7 +1108,7 @@ fn successor_values_are_captured_before_source_cleanup_and_destination_binding()
         terminal_psi::StructuralMultiplicity::Unrestricted;
     assert!(matches!(
         plan(&borrowed_source, &types),
-        Err(Error::Unsupported {
+        Err(Error::Violation {
             detail: "owned extraction from borrowed storage",
             ..
         })
@@ -2145,7 +2145,7 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
     let before = borrowed_state.clone();
     assert!(matches!(
         borrowed.operation(&mut borrowed_state, &release, true),
-        Err(Error::Unsupported {
+        Err(Error::Violation {
             detail: "owned extraction from borrowed storage",
             ..
         })
@@ -2289,7 +2289,7 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
     assert!(analysis.reference_ends.is_empty());
     assert!(matches!(
         analysis.operation(&mut state, &release, true),
-        Err(Error::Unsupported {
+        Err(Error::Violation {
             detail: "reference release crosses an intact nominal wrapper",
             ..
         })

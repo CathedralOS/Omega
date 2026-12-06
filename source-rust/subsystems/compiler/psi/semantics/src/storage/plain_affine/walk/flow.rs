@@ -345,7 +345,7 @@ impl<'a> Analysis<'a> {
             Some(crate::Position::Declared(ty)) => ty,
             Some(crate::Position::ScalarField(_) | crate::Position::ByteElement) => return Ok(()),
             None => {
-                return Err(Error::unsupported(
+                return Err(Error::malformed(
                     "reference closure has no selected carrier type",
                 ));
             }

@@ -46,7 +46,7 @@ const PUBLISHED_RUNTIME_INPUT: &str =
 const PUBLISHED_RUNTIME_INPUT_ISSUER: &str =
     "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/issuer";
 // Stage 09 binds each framed body after the driver measures every retained handler.
-const INSTALLATION_BINDING: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine/entry-planning";
+const INSTALLATION_BINDING: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine/entry-planning";
 
 const PSI_RECORDS: &str = "source-rust/subsystems/compiler/psi";
 const PSI_ARTIFACT: &str = "source-rust/subsystems/compiler/psi/artifact";
@@ -485,15 +485,15 @@ const AFTER_PREPARATION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
     "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
     "source-rust/subsystems/compiler/psi-to-native/targets/register-environment",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/08_register-homes-to-post-allocation-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/08_register-homes-to-post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/13_resolved-layout-to-placed-functions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/14_placed-functions-to-objects",
 ];
 
 /// The crate that defines the sealed Terminal Psi module
@@ -519,16 +519,16 @@ const AFTER_SELECTION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
     "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/08_register-homes-to-post-allocation-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/08_register-homes-to-post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     INSTALLATION_BINDING,
     PROGRAM_ENTRY_CONTRACTS,
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/13_resolved-layout-to-placed-functions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/14_placed-functions-to-objects",
     native_stages::IMAGE_EMISSION,
 ];
 
@@ -573,15 +573,15 @@ const SELECTION_REPRESENTATIONS: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
     "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
     "source-rust/subsystems/compiler/psi-to-native/targets/register-environment",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/08_register-homes-to-post-allocation-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/08_register-homes-to-post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/13_resolved-layout-to-placed-functions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/14_placed-functions-to-objects",
 ];
 
 /// Every crate named by `SELECTION_REPRESENTATIONS` or `AFTER_PREPARATION`,
@@ -918,13 +918,13 @@ const PLAN_VALIDATOR_ENTRIES: &[&str] = &[
 /// The crate that defines the validator, and the one production caller: the
 /// explicit stage-validator request (`omega --validator ...`).
 const PLAN_VALIDATOR_CALLERS: &[&str] = &[
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/preparation/",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations/src/preparation/",
     "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
 ];
 
 /// The target-operation accessor for its working program.
 const WORKING_PROGRAM_ACCESSORS: &[&str] = &["working_program_for_validation"];
-const TARGET_REPLAY_RECORD: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_replay.rs";
+const TARGET_REPLAY_RECORD: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations/src/target_replay.rs";
 /// Binding belongs to the driver after preparation, not to setters on the
 /// prepared stage output. Neither the old definitions nor callers may return.
 const RETIRED_INSTALLATION_SETTERS: &[&str] = &[
@@ -933,7 +933,7 @@ const RETIRED_INSTALLATION_SETTERS: &[&str] = &[
 ];
 /// Stage 04 and the published-object validator.
 const WORKING_PROGRAM_READERS: &[&str] = &[
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_lowering/",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations/src/target_lowering/",
     "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
 ];
 
@@ -942,7 +942,7 @@ const WORKING_PROGRAM_READERS: &[&str] = &[
 /// target-operation working program under another name.
 const IMAGE_REPLAY_GATEWAYS: &[&str] = &["retained_working_program", "retained_source_validation"];
 const IMAGE_REPLAY_READERS: &[&str] = &[
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image/image-emission/src/function_fragments/validation/validation.rs",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image/image-emission/src/function_fragments/validation/validation.rs",
 ];
 
 fn is_test_source(relative: &str) -> bool {
@@ -1023,17 +1023,17 @@ fn call_violations_in(
 /// parameters past the first are configuration.
 const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/select_instructions.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions/src/select_instructions.rs",
         "select_instructions",
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine/src/plan_frame.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine/src/plan_frame.rs",
         "plan_function_frame",
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding/src/encode.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding/src/encode.rs",
         "encode",
         1,
     ),
@@ -1043,7 +1043,7 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout/src/resolve_layout.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout/src/resolve_layout.rs",
         "resolve",
         1,
     ),
@@ -1053,12 +1053,12 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions/src/place_function_text.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/13_resolved-layout-to-placed-functions/src/place_function_text.rs",
         "place_function_text",
         2,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects/src/publish_object.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/14_placed-functions-to-objects/src/publish_object.rs",
         "publish",
         1,
     ),
@@ -1169,10 +1169,10 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         "source-rust",
         &["publish_package_review_numeric_requirements"],
         &[
-            "source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi/src/provider_supply/package_review.rs",
+            "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/package_review.rs",
         ],
         &[(
-            "source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi/src/source/package_review.rs",
+            "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/package_review.rs",
             "pub(crate) fn publish_package_review_numeric_requirements(",
         )],
         "package numeric review demand can only be issued when publishing the accepted provider request",
@@ -1182,17 +1182,17 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         &["issue_target_provider_demand"],
         &[
             "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers/publication.rs",
-            "source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi/src/provider_supply/demand.rs",
+            "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/demand.rs",
         ],
         &[],
         "only the accepted source judgment can issue target provider demand for its published artifact",
     ));
-    errors.extend(call_violations(root, &["retain_selected_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/select_instructions.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn retain_selected_body_facts(")], "only instruction selection may issue the joined body facts"));
-    errors.extend(call_violations(root, &["into_framed_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine/entry-planning/src/imports.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn into_framed_body_facts(")], "only frame publication may open the carried body facts"));
+    errors.extend(call_violations(root, &["retain_selected_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions/src/select_instructions.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn retain_selected_body_facts(")], "only instruction selection may issue the joined body facts"));
+    errors.extend(call_violations(root, &["into_framed_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine/entry-planning/src/imports.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn into_framed_body_facts(")], "only frame publication may open the carried body facts"));
     errors.extend(call_violations(
         root,
         &["retain_target_operations"],
-        &["source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_lowering/target_lowering.rs"],
+        &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations/src/target_lowering/target_lowering.rs"],
         &[(TARGET_REPLAY_RECORD, "pub(crate) fn retain_target_operations(")],
         "only native program planning can issue the archived target with its emitted facts",
     ));
@@ -1241,7 +1241,7 @@ pub fn image_replay_read_violations(root: &Path) -> Vec<String> {
 pub fn backend_execution_plan_read_violations(root: &Path) -> Vec<String> {
     call_violations_in(
         root,
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image",
         &["execution_plan"],
         &[
             "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
@@ -1516,7 +1516,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         violations.extend(call_violations(
             &root,
             &["bind_target_reach"],
-            &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_admitted-native-inputs-to-target-bound-program/execution-scope/src/execution_scope.rs"],
+            &["source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program/execution-scope/src/execution_scope.rs"],
             &[(
                 "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/native_execution_scope.rs",
                 "pub fn bind_target_reach(",
@@ -1536,7 +1536,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         ] {
             violations.extend(transitive_exact_violations(
                 &metadata,
-                &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_admitted-native-inputs-to-target-bound-program/execution-scope"],
+                &["source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program/execution-scope"],
                 dependency,
                 "entry reachability uses the checked program entry and selected providers",
             )?);
@@ -2263,11 +2263,11 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let image = "source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image/image-emission/src";
+        let image = "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image/image-emission/src";
         assert_eq!(
             backend_execution_plan_read_violations(&root),
             [
-                "source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image: implementation directory is missing"
+                "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image: implementation directory is missing"
             ]
         );
         let files = [

@@ -27,38 +27,38 @@ psi-provider-selections = { path = "../psi/execution-inputs/providers" }
 psi-entry-memory = { path = "../psi/execution-inputs/entry-memory" }
 provider-demand = { path = "representations/admitted-native-inputs/provider-demand" }
 host-provider-inputs = { path = "representations/admitted-native-inputs/host-providers" }
-native-inputs = { package = "psi-to-admitted-native-inputs", path = "pipeline/00_psi-to-admitted-native-inputs" }
+native-inputs = { package = "psi-to-admitted-native-inputs", path = "pipeline/00_admit/00_psi-to-admitted-native-inputs" }
 declaration-scope = { path = "../foundation/declaration-scope" }
-native-scalar-inputs = { path = "pipeline/01_admitted-native-inputs-to-target-bound-program/scalar-applications" }
+native-scalar-inputs = { path = "pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program/scalar-applications" }
 published-object-verification = { path = "verification/published-objects" }
-artifact-lowering = { package = "target-bound-program-to-abstract-operations", path = "pipeline/02_target-bound-program-to-abstract-operations" }
-entry-planning = { path = "pipeline/09_post-allocation-machine-to-framed-machine/entry-planning" }
-provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "pipeline/01_admitted-native-inputs-to-target-bound-program" }
-target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/04_abstract-operations-to-target-operations" }
-frame-planning = { package = "post-allocation-machine-to-framed-machine", path = "pipeline/09_post-allocation-machine-to-framed-machine" }
-instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/05_target-operations-to-selected-instructions" }
-selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "pipeline/06_selected-instructions-to-selected-instructions" }
-allocation = { package = "selected-instructions-to-register-homes", path = "pipeline/07_selected-instructions-to-register-homes" }
-machine = { package = "register-homes-to-post-allocation-machine", path = "pipeline/08_register-homes-to-post-allocation-machine" }
+artifact-lowering = { package = "target-bound-program-to-abstract-operations", path = "pipeline/01_select/02_target-bound-program-to-abstract-operations" }
+entry-planning = { path = "pipeline/02_allocate/09_post-allocation-machine-to-framed-machine/entry-planning" }
+provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program" }
+target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/01_select/04_abstract-operations-to-target-operations" }
+frame-planning = { package = "post-allocation-machine-to-framed-machine", path = "pipeline/02_allocate/09_post-allocation-machine-to-framed-machine" }
+instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/01_select/05_target-operations-to-selected-instructions" }
+selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "pipeline/01_select/06_selected-instructions-to-selected-instructions" }
+allocation = { package = "selected-instructions-to-register-homes", path = "pipeline/02_allocate/07_selected-instructions-to-register-homes" }
+machine = { package = "register-homes-to-post-allocation-machine", path = "pipeline/02_allocate/08_register-homes-to-post-allocation-machine" }
 installation-admission = { path = "verification/installation-admission" }
 provider-admission = { path = "verification/provider-admission" }
 function-identity = { path = "representations/function-identity" }
 installation-conditions = { path = "verification/installation-admission/conditions" }
-native-encoding = { path = "pipeline/11_bound-framed-machine-to-selected-form-encoding" }
+native-encoding = { path = "pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding" }
 encoded-body = { path = "representations/machine-code/encoded" }
 encoding-admission = { path = "representations/machine-code/encoding-admission" }
-object-file = { path = "pipeline/14_placed-functions-to-objects" }
+object-file = { path = "pipeline/03_emit/14_placed-functions-to-objects" }
 published-object = { path = "representations/object-file/published" }
-placement = { package = "selected-form-encoding-to-resolved-layout", path = "pipeline/12_selected-form-encoding-to-resolved-layout" }
+placement = { package = "selected-form-encoding-to-resolved-layout", path = "pipeline/03_emit/12_selected-form-encoding-to-resolved-layout" }
 resolved-layout = { path = "representations/machine-code/resolved" }
 placed-body = { path = "representations/machine-code/placed" }
 calling-conventions = { path = "targets/calling-conventions" }
 boundary-applications = { path = "representations/operation-evidence/boundary-applications" }
 diagnostics = { path = "../../../foundation/diagnostics" }
-image-emission = { path = "pipeline/15_objects-to-image/image-emission" }
+image-emission = { path = "pipeline/03_emit/15_objects-to-image/image-emission" }
 machine-code = { path = "representations/machine-code" }
-function-layout = { path = "pipeline/13_resolved-layout-to-placed-functions" }
-native-artifact = { path = "pipeline/15_objects-to-image/native-artifact" }
+function-layout = { path = "pipeline/03_emit/13_resolved-layout-to-placed-functions" }
+native-artifact = { path = "pipeline/03_emit/15_objects-to-image/native-artifact" }
 optimization-core = { path = "representations/optimization-records" }
 register-environment = { path = "targets/register-environment" }
 runtime-abi = { path = "targets/runtime-abi" }
@@ -74,16 +74,16 @@ published-runtime-input = { path = "verification/runtime-publication" }
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 
 [dev-dependencies]
-entry-planning = { path = "pipeline/09_post-allocation-machine-to-framed-machine/entry-planning", features = ["test-support"] }
+entry-planning = { path = "pipeline/02_allocate/09_post-allocation-machine-to-framed-machine/entry-planning", features = ["test-support"] }
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
 isa-aarch64 = { path = "targets/isa-aarch64" }
 isa-x86_64 = { path = "targets/isa-x86_64" }
-instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/05_target-operations-to-selected-instructions", features = ["test-support"] }
+instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/01_select/05_target-operations-to-selected-instructions", features = ["test-support"] }
 native-compiler = { path = ".", features = ["test-support"] }
-native-encoding = { path = "pipeline/11_bound-framed-machine-to-selected-form-encoding", features = ["test-support"] }
-object-file = { path = "pipeline/14_placed-functions-to-objects", features = ["test-support"] }
-provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "pipeline/01_admitted-native-inputs-to-target-bound-program", features = ["test-support"] }
-target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/04_abstract-operations-to-target-operations", features = ["test-support"] }
+native-encoding = { path = "pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding", features = ["test-support"] }
+object-file = { path = "pipeline/03_emit/14_placed-functions-to-objects", features = ["test-support"] }
+provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program", features = ["test-support"] }
+target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/01_select/04_abstract-operations-to-target-operations", features = ["test-support"] }
 native-object = { path = "representations/object-file" }
 optimization-unit = { path = "representations/abstract-operations/optimization-unit" }
 verified-optimization-input = { path = "representations/abstract-operations/verified-optimization-input" }

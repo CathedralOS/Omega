@@ -19,6 +19,7 @@ use crate::signature::Declaration;
 use crate::substitution::shift;
 use crate::term::{Level, Sort, Term, TermArena, TermHandle};
 
+mod bitwise;
 mod clamp;
 mod compare;
 mod core;
@@ -257,18 +258,78 @@ pub struct IntegerDivLaws {
     pub int_rem_mul_zero_neg: u32,
 }
 
+/// Declaration indices of checked two's-complement bitwise AND and OR
+/// operations over [`IntegerCore`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegerBitwiseOps {
+    pub nat_lsb: u32,
+    pub nat_half: u32,
+    pub nat_bit_cons: u32,
+    pub nat_bit_op: u32,
+    pub bool_and: u32,
+    pub bool_or: u32,
+    pub bool_and_not: u32,
+    pub nat_and: u32,
+    pub nat_or: u32,
+    pub nat_and_not: u32,
+    pub int_and: u32,
+    pub int_or: u32,
+}
+
+/// Declaration indices of checked bitwise commutativity, zero, binary-step,
+/// range, and power-of-two block-splitting theorems over [`IntegerBitwiseOps`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegerBitwiseLaws {
+    pub int_and_comm: u32,
+    pub int_or_comm: u32,
+    pub int_and_zero_left: u32,
+    pub int_and_zero_right: u32,
+    pub int_or_zero_left: u32,
+    pub int_or_zero_right: u32,
+    pub int_double_nonneg: u32,
+    pub int_odd_nonneg: u32,
+    pub int_pow2_step: u32,
+    pub int_mul_pow2_zero: u32,
+    pub int_mul_pow2_step: u32,
+    pub int_and_double_double: u32,
+    pub int_and_double_odd: u32,
+    pub int_and_odd_double: u32,
+    pub int_and_odd_odd: u32,
+    pub int_or_double_double: u32,
+    pub int_or_double_odd: u32,
+    pub int_or_odd_double: u32,
+    pub int_or_odd_odd: u32,
+    pub int_and_nonneg: u32,
+    pub int_and_le_right: u32,
+    pub int_or_ge_left: u32,
+    pub int_or_ge_right: u32,
+    pub int_or_lt_pow2: u32,
+    pub int_and_split_pow2: u32,
+    pub int_or_split_pow2: u32,
+    pub int_sub_add_one: u32,
+    pub int_sub_add_cancel_right: u32,
+    pub int_succ_double: u32,
+    pub int_succ_odd: u32,
+    pub int_add_dd: u32,
+    pub int_add_do: u32,
+    pub int_add_od: u32,
+    pub int_add_oo: u32,
+}
+
 /// Lazily-emitted checked integer theory in a caller's `(TermArena, Vec<Declaration>)`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IntegerTheory {
     core: Option<IntegerCore>,
     compare_ops: Option<IntegerCompareOps>,
     div_ops: Option<IntegerDivOps>,
+    bitwise_ops: Option<IntegerBitwiseOps>,
     order: Option<IntegerOrderLaws>,
     clamp: Option<IntegerClampLaws>,
     compare: Option<IntegerCompareLaws>,
     mul: Option<IntegerMulLaws>,
     div: Option<IntegerDivLaws>,
     pow2: Option<IntegerPow2Laws>,
+    bitwise: Option<IntegerBitwiseLaws>,
 }
 
 impl IntegerTheory {
@@ -286,6 +347,14 @@ impl IntegerTheory {
 
     pub fn div_laws(&self) -> Option<IntegerDivLaws> {
         self.div
+    }
+
+    pub fn bitwise_ops(&self) -> Option<IntegerBitwiseOps> {
+        self.bitwise_ops
+    }
+
+    pub fn bitwise_laws(&self) -> Option<IntegerBitwiseLaws> {
+        self.bitwise
     }
 
     pub fn pow2_laws(&self) -> Option<IntegerPow2Laws> {
@@ -442,6 +511,42 @@ impl IntegerTheory {
         let p = pow2::emit_pow2_laws(arena, declarations, c, o, m)?;
         self.pow2 = Some(p);
         Some((c, o, m, p))
+    }
+
+    pub fn ensure_bitwise_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(IntegerCore, IntegerBitwiseOps)> {
+        let c = self.ensure_core(arena, declarations)?;
+        if let Some(ops) = self.bitwise_ops {
+            return Some((c, ops));
+        }
+        let ops = bitwise::emit_bitwise_ops(arena, declarations, c)?;
+        self.bitwise_ops = Some(ops);
+        Some((c, ops))
+    }
+
+    pub fn ensure_bitwise_laws(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(
+        IntegerCore,
+        IntegerOrderLaws,
+        IntegerMulLaws,
+        IntegerPow2Laws,
+        IntegerBitwiseOps,
+        IntegerBitwiseLaws,
+    )> {
+        let (_, ops) = self.ensure_bitwise_ops(arena, declarations)?;
+        let (c, o, m, p) = self.ensure_pow2_laws(arena, declarations)?;
+        if let Some(laws) = self.bitwise {
+            return Some((c, o, m, p, ops, laws));
+        }
+        let laws = bitwise::emit_bitwise_laws(arena, declarations, c, o, m, p, ops)?;
+        self.bitwise = Some(laws);
+        Some((c, o, m, p, ops, laws))
     }
 }
 

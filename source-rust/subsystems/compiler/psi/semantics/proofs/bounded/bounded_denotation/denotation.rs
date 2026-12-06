@@ -419,6 +419,58 @@ impl Denotation {
         let h = self.constant(ops.int_rem);
         Ok(self.arena.apply_binary(h, l, r))
     }
+    pub(super) fn integer_bitwise_ops(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerBitwiseOps,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_bitwise_ops(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn integer_bitwise_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerOrderLaws,
+            mathematical_kernel::arithmetic::IntegerMulLaws,
+            mathematical_kernel::arithmetic::IntegerPow2Laws,
+            mathematical_kernel::arithmetic::IntegerBitwiseOps,
+            mathematical_kernel::arithmetic::IntegerBitwiseLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_bitwise_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn int_and_terms(
+        &mut self,
+        l: TermHandle,
+        r: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, ops) = self.integer_bitwise_ops()?;
+        let h = self.constant(ops.int_and);
+        Ok(self.arena.apply_binary(h, l, r))
+    }
+    pub(super) fn int_or_terms(
+        &mut self,
+        l: TermHandle,
+        r: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, ops) = self.integer_bitwise_ops()?;
+        let h = self.constant(ops.int_or);
+        Ok(self.arena.apply_binary(h, l, r))
+    }
     pub(super) fn clamp_nonneg_term(
         &mut self,
         value: TermHandle,
@@ -1728,10 +1780,14 @@ impl Denotation {
             LeftClampSub(&'a ScalarTerm),
             LeftQuot(&'a ScalarTerm),
             LeftRem(&'a ScalarTerm),
+            LeftBitAnd(&'a ScalarTerm),
+            LeftBitOr(&'a ScalarTerm),
             Right(Option<BinaryOp>, Option<IntegerOperation>, TermHandle),
             RightClampSub(TermHandle),
             RightQuot(TermHandle),
             RightRem(TermHandle),
+            RightBitAnd(TermHandle),
+            RightBitOr(TermHandle),
         }
         let (mut pending, mut cur) = (Vec::new(), term);
         'enter: loop {
@@ -1787,6 +1843,16 @@ impl Denotation {
                         cur = left;
                         continue 'enter;
                     }
+                    ScalarTerm::IntegerBitwiseAnd { left, right, .. } => {
+                        pending.push(Pending::LeftBitAnd(right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::IntegerBitwiseOr { left, right, .. } => {
+                        pending.push(Pending::LeftBitOr(right));
+                        cur = left;
+                        continue 'enter;
+                    }
                     _ => {
                         if let Some((op, l, r)) = IntegerOperation::from_scalar_term(cur) {
                             match r {
@@ -1839,6 +1905,16 @@ impl Denotation {
                         cur = r;
                         continue 'enter;
                     }
+                    Some(Pending::LeftBitAnd(r)) => {
+                        pending.push(Pending::RightBitAnd(val));
+                        cur = r;
+                        continue 'enter;
+                    }
+                    Some(Pending::LeftBitOr(r)) => {
+                        pending.push(Pending::RightBitOr(val));
+                        cur = r;
+                        continue 'enter;
+                    }
                     Some(Pending::Right(Some(b), None, l)) => val = self.binary_terms(b, l, val)?,
                     Some(Pending::Right(None, Some(p), l)) => {
                         val = self.apply_integer_operation(p, l, Some(val))?
@@ -1849,6 +1925,8 @@ impl Denotation {
                     }
                     Some(Pending::RightQuot(l)) => val = self.int_quot_terms(l, val)?,
                     Some(Pending::RightRem(l)) => val = self.int_rem_terms(l, val)?,
+                    Some(Pending::RightBitAnd(l)) => val = self.int_and_terms(l, val)?,
+                    Some(Pending::RightBitOr(l)) => val = self.int_or_terms(l, val)?,
                     Some(Pending::Right(..)) => unreachable!(),
                     None => return Ok(val),
                 }

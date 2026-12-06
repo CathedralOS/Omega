@@ -117,8 +117,11 @@ such as system console output, set `OMEGA_HOST_PACKAGE_LOCK` to the absolute
 path of the receiving host's reviewed lock and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3`
 to the 64-digit hexadecimal BLAKE3 digest the host approved for that file.
 
-Compare `stdout`, `stderr` and the guest outcome in `termination.tsv` from the
-observation directory with the native run. Record the manifest ID, target and
+Publish a native executable from the same saved program with
+`omega --target <target> --trusted-artifact <manifest-id> --build-dir <native-out> <program.psi>`.
+Run it with the same input. Compare its stdout, stderr and termination with
+`stdout`, `stderr` and `termination.tsv` in the Psi observation directory.
+Record the manifest ID, target and
 host lock digest (if used) with the result. If
 preparation reports `has no provider on target`, compare the package owner and
 operation in the diagnostic with the reviewed binding for that target. Two
@@ -144,7 +147,7 @@ running tests.
 | Runner | Product identity | Required native observation |
 | --- | --- | --- |
 | Linux x86-64 | `linux_x86_64` | Execute emitted ELF x86-64 programs. |
-| Linux AArch64 | `linux_arm64` | Execute emitted ELF AArch64 programs (if emulated, record emulator and version). |
+| Linux AArch64 | `linux_arm64` | Execute emitted ELF AArch64 programs. For QEMU on Linux, run `qemu-aarch64 <native-out>/omega-program`. For emulated runs, record the host architecture, emulator and version (e.g. `qemu-aarch64 --version`). |
 | macOS AArch64 | `macos_arm64` | Execute emitted Mach-O AArch64 programs. |
 | macOS x86-64 | `macos_x86_64` | Execute emitted Mach-O x86-64 programs. |
 | Windows x86-64 | `windows_x86_64` | Execute emitted PE x86-64 programs. |

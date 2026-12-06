@@ -1,0 +1,25 @@
+[package]
+name = "register-homes-to-post-allocation-machine"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+path = "plan_post_allocation_machine.rs"
+
+[dependencies]
+rayon = "1.11"
+worker-budget = { path = "../../../../foundation/worker-budget" }
+allocated-body = { path = "../../../representations/register-homes/published" }
+optimization-core = { path = "../../../representations/optimization-records" }
+post-allocation-machine = { path = "../../../representations/post-allocation-machine" }
+machine-body = { path = "../../../representations/post-allocation-machine/published" }
+machine-body-issuer = { path = "../../../representations/post-allocation-machine/published/issuer" }
+register-homes = { path = "../../../representations/register-homes" }
+register-model = { path = "../../../targets/register-model" }
+selected-instructions = { path = "../../../representations/selected-instructions" }
+target = { path = "../../../targets/target" }
+semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
+
+[dev-dependencies]
+target-x86_64 = { path = "../../../targets/target-x86_64" }

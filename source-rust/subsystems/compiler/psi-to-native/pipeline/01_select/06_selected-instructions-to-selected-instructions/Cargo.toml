@@ -1,0 +1,29 @@
+[package]
+name = "selected-instructions-to-selected-instructions"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+path = "optimize_selected_instructions.rs"
+
+[dependencies]
+rayon = "1.11"
+worker-budget = { path = "../../../../foundation/worker-budget" }
+selected-body = { path = "../../../representations/selected-instructions/published" }
+selected-body-issuer = { path = "../../../representations/selected-instructions/published/issuer" }
+operation-evidence = { path = "../../../representations/operation-evidence" }
+physical-program = { path = "../../../representations/post-allocation-machine/body-facts" }
+selected-instruction-body = { path = "../../../representations/selected-instructions/selection" }
+optimization-core = { path = "../../../representations/optimization-records" }
+register-environment = { path = "../../../targets/register-environment" }
+register-homes = { path = "../../../representations/register-homes" }
+register-model = { path = "../../../targets/register-model" }
+selected-instructions = { path = "../../../representations/selected-instructions" }
+target = { path = "../../../targets/target" }
+semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
+target-vocabulary = { path = "../../../representations/target-operations/target-vocabulary" }
+terminal-psi = { path = "../../../../psi" }
+selected-instruction-analyses = { path = "../../../representations/selected-instructions/analyses" }
+operation-operands = { path = "../../../representations/operation-operands" }
+calling-conventions = { path = "../../../targets/calling-conventions" }

@@ -12,20 +12,20 @@ fn recycled(root: &str, path: &str) -> bool {
 }
 
 pub(super) const NATIVE_STAGES: [&str; 14] = [
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/00_psi-to-admitted-native-inputs",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_admitted-native-inputs-to-target-bound-program",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_target-bound-program-to-abstract-operations",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/08_register-homes-to-post-allocation-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/00_psi-to-admitted-native-inputs",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_target-bound-program-to-abstract-operations",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/08_register-homes-to-post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/13_resolved-layout-to-placed-functions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/14_placed-functions-to-objects",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image",
 ];
 pub(super) const SOURCE_DRIVER: &str = "source-rust/subsystems/compiler/source-to-psi";
 const SOURCE_PIPELINE: &str = "source-rust/subsystems/compiler/source-to-psi/pipeline";
@@ -45,8 +45,8 @@ const RETIRED: [&str; 5] = [
 pub(super) const TEXT_READER: &str = "source-rust/subsystems/compiler/source-to-psi/source-syntax";
 
 pub(super) const FRONTEND: [&str; 4] = [
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/00_source-files-to-tokens",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/01_tokens-to-syntax-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees",
     "source-rust/subsystems/compiler/source-to-psi/representations/tokens",
     "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees",
 ];
@@ -54,12 +54,12 @@ pub(super) const FRONTEND: [&str; 4] = [
 pub(super) const PSI_STAGES: [&str; 8] = [
     FRONTEND[0],
     FRONTEND[1],
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/03_symbol-resolved-trees-to-typed-trees",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/04_typed-trees-to-prepared-typed-trees",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
 ];
 
 /// A representation is the record one stage hands the next, so it may not link
@@ -940,7 +940,7 @@ mod tests {
     #[test]
     fn nested_stages_and_streaming_reject_indirect_production_edges() {
         const SHARED: &str = "shared";
-        const ENCODER: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding/test-encoder";
+        const ENCODER: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding/test-encoder";
         const FIXTURE: &str = "_recycling/source-rust/test-support/image-fixtures";
         let paths = NATIVE_STAGES
             .into_iter()

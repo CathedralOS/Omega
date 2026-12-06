@@ -101,13 +101,22 @@ impl DeclarationSelection {
                     continue;
                 }
                 declarations.push(symbol);
-                pending.extend(
-                    rows[index]
-                        .1
-                        .iter()
-                        .copied()
-                        .filter(|symbol| symbol.is_valid()),
-                );
+                let only_described = dependencies.described_dependencies(symbol);
+                for &edge in &rows[index].1 {
+                    if !edge.is_valid() {
+                        continue;
+                    }
+                    if only_described
+                        .binary_search_by_key(&key(edge), |symbol| key(*symbol))
+                        .is_ok()
+                    {
+                        // A declaration only referenced for metadata reflection
+                        // contributes its own identity, not its body or signature.
+                        declarations.push(edge);
+                    } else {
+                        pending.push(edge);
+                    }
+                }
             } else {
                 declarations.push(symbol);
             }

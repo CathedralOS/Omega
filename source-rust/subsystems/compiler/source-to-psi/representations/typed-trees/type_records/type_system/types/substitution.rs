@@ -44,6 +44,12 @@ impl TypeReferenceTable {
                 handle.generation(),
             )) = TypeReferenceHandle::invalid();
         }
+        if !matches!(self.type_reference(handle), TypeReferenceNode::Named { .. }) {
+            *self.integer_family_arguments.get_mut(Handle::from_parts(
+                handle.arena_index(),
+                handle.generation(),
+            )) = super::IntegerFamilyOrigin::default();
+        }
         self.renamed_row(handle, replaced_named);
     }
 
@@ -75,6 +81,7 @@ impl TypeReferenceTable {
             return Ok(());
         }
         let argument = self.array_extent_argument(replacement);
+        let family_origin = self.raw_integer_family_origin(replacement);
         let node = self.type_reference(replacement).clone();
         self.attach_constant_origins(occurrence, origins)?;
         let owner = self.operand_lifetime_owner(replacement);
@@ -89,6 +96,10 @@ impl TypeReferenceTable {
             occurrence.arena_index(),
             occurrence.generation(),
         )) = argument;
+        *self.integer_family_arguments.get_mut(Handle::from_parts(
+            occurrence.arena_index(),
+            occurrence.generation(),
+        )) = family_origin;
         self.retain_operand_lifetimes(occurrence, lifetimes)?;
         let applications = self
             .type_alias_applications(replacement)
