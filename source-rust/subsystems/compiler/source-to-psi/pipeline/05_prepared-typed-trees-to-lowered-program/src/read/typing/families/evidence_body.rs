@@ -4,13 +4,12 @@ use semantic_vocabulary::MachineId;
 use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
 
+use super::declarations::reject_unpositioned;
 use super::evidence_uses::{
     Applied, Construction, EvidenceTerm, Held, Holders, IndexEquality, Written,
 };
 use super::{FamilyRecord, FamilyTerm};
-use crate::Unserved;
 use crate::read::Program;
-use crate::read::refuse_at;
 use crate::source_state::data::TypeParameterKind;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_state::statement::{StatementNode, TransitionTargetNode};
@@ -50,7 +49,6 @@ impl Program<'_> {
         index_equalities: &mut Vec<IndexEquality>,
     ) -> Checked<bool> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
         if let StatementNode::LocalData(local) = statement
             && local.type_reference.is_valid()
             && self.names_indexed_data(local.type_reference)
@@ -98,13 +96,17 @@ impl Program<'_> {
                 .held_evidence(id, own, held, holders, local.initial_value)?
                 .is_some()
         {
-            return Err(unserved("evidence held in a local that takes none"));
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::of(typed.expression_table.source_span(local.initial_value)),
+                "evidence held in a local that takes none",
+            ));
         }
         // Every call the statement makes, at any depth, and every literal
         // of indexed data written anywhere but in an erased local above.
         let mut calls = Vec::new();
         let mut literals = Vec::new();
-        let mut stray = false;
+        let mut stray = None;
         match statement {
             StatementNode::Call(call) => calls.push((
                 call.target_symbol,
@@ -152,7 +154,9 @@ impl Program<'_> {
                     )),
                     ExpressionNode::StructLiteral(literal) => {
                         let data = typed.unique_data_definition_by_symbol(literal.type_symbol);
-                        stray |= data.is_some_and(|data| self.is_family(data));
+                        if data.is_some_and(|data| self.is_family(data)) && stray.is_none() {
+                            stray = Some(typed.expression_table.source_span(handle));
+                        }
                         if data.is_some_and(|data| {
                             !self.is_family(data) && self.evidence_fields(data).next().is_some()
                         }) {
@@ -163,8 +167,10 @@ impl Program<'_> {
                 },
             );
         }
-        if stray {
-            return Err(unserved(
+        if let Some(stray_span) = stray {
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::of(stray_span),
                 "indexed data built anywhere but in an erased local of the machine's own statements",
             ));
         }
@@ -203,11 +209,9 @@ impl Program<'_> {
         kinds: &[(SymbolHandle, bool)],
         written: &[crate::source_state::expression::StaticMachineArgument],
     ) -> Checked<Vec<Written>> {
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let reject = |what| reject_unpositioned(id, what);
         if kinds.len() != written.len() {
-            return Err(crate::reject(
-                id,
-                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            return Err(reject(
                 "evidence passed without an argument for each parameter",
             ));
         }
@@ -218,7 +222,7 @@ impl Program<'_> {
                 continue;
             }
             if argument.application.is_some() || argument.evidence_projection.is_some() {
-                return Err(unserved(
+                return Err(reject(
                     "evidence at a value that is neither a number nor one of the machine's value parameters",
                 ));
             }
@@ -239,7 +243,7 @@ impl Program<'_> {
                 }
             };
             read.push(Written::Value(term.ok_or_else(|| {
-                unserved(
+                reject(
                     "evidence at a value that is neither a number nor one of the machine's value parameters",
                 )
             })?));
@@ -296,9 +300,18 @@ impl Program<'_> {
         mismatch: &'static str,
         index_equalities: &mut Vec<IndexEquality>,
     ) -> Checked<()> {
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let reject = |what| {
+            crate::reject(
+                id,
+                source.map_or(
+                    crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    crate::SourceOrigin::of,
+                ),
+                what,
+            )
+        };
         if passed.record != expected.record || passed.at.len() != expected.at.len() {
-            return Err(unserved(mismatch));
+            return Err(reject(mismatch));
         }
         for (left, right) in passed.at.iter().zip(&expected.at) {
             if left == right {
@@ -311,7 +324,7 @@ impl Program<'_> {
                     source,
                 });
             } else {
-                return Err(unserved(mismatch));
+                return Err(reject(mismatch));
             }
         }
         Ok(())
@@ -333,7 +346,6 @@ impl Program<'_> {
         index_equalities: &mut Vec<IndexEquality>,
     ) -> Checked<bool> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
         let reject_call = |what| {
             crate::reject(
                 id,
@@ -421,12 +433,12 @@ impl Program<'_> {
             let value_type = self.value_type(id, formal.type_reference)?;
             let family = self
                 .family_of(value_type)
-                .ok_or_else(|| unserved("evidence of data that is not indexed"))?
+                .ok_or_else(|| reject_call("evidence of data that is not indexed"))?
                 .clone();
             let terms = self.family_arguments(id, &family, &[], formal.type_reference)?;
             let expected =
                 Self::applied_at_call(&family, &terms, &kinds, &written).ok_or_else(|| {
-                    unserved("formal that takes indexed data at an index this call does not fix")
+                    reject_call("formal that takes indexed data at an index this call does not fix")
                 })?;
             let passed = self
                 .held_evidence(id, own, held, holders, argument)?
@@ -466,21 +478,21 @@ impl Program<'_> {
         index_equalities: &mut Vec<IndexEquality>,
     ) -> Checked<()> {
         let typed = self.typed;
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
         if !initializer.is_valid() {
-            return Err(crate::reject(
+            return Err(reject_unpositioned(
                 id,
-                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                 "erased local of indexed data without an initializer",
             ));
         }
+        let init_origin = crate::SourceOrigin::of(typed.expression_table.source_span(initializer));
+        let reject_init = |what| crate::reject(id, init_origin, what);
         let record = applied.record;
         let at = &applied.at;
         let family = self
             .families
             .iter()
             .find(|family| family.record == record)
-            .ok_or_else(|| unserved("evidence of data that is not indexed"))?
+            .ok_or_else(|| reject_init("evidence of data that is not indexed"))?
             .clone();
         let source = Some(typed.expression_table.source_span(initializer));
         if let Some(known) = self.held_evidence(id, own, held, holders, initializer)? {
@@ -494,8 +506,6 @@ impl Program<'_> {
             )?;
             return Ok(());
         }
-        let init_origin = crate::SourceOrigin::of(typed.expression_table.source_span(initializer));
-        let reject_init = |what| crate::reject(id, init_origin, what);
         let (case, fields) = match typed.expression_table.expression(initializer) {
             ExpressionNode::Name(path) => {
                 // A case with nothing in it is written as its name.
@@ -504,7 +514,7 @@ impl Program<'_> {
                     .iter()
                     .position(|case| case.symbol == path.symbol)
                     .ok_or_else(|| {
-                        unserved("erased local of indexed data initialised by another name")
+                        reject_init("erased local of indexed data initialised by another name")
                     })?;
                 (case, Vec::new())
             }
@@ -527,7 +537,7 @@ impl Program<'_> {
             }
             ExpressionNode::Call(call) => {
                 let Some(handed) = self.evidence_definition(id, call.target_symbol)? else {
-                    return Err(unserved(
+                    return Err(reject_init(
                         "erased local of indexed data initialised by a call of other than a definition that hands evidence on",
                     ));
                 };
@@ -548,7 +558,9 @@ impl Program<'_> {
                     &written,
                 )
                 .ok_or_else(|| {
-                    unserved("definition that hands evidence on at an index its call does not fix")
+                    reject_init(
+                        "definition that hands evidence on at an index its call does not fix",
+                    )
                 })?;
                 let [argument] = typed.expression_table.expression_handles(call.arguments) else {
                     return Err(reject_init(
@@ -579,7 +591,7 @@ impl Program<'_> {
                 return Ok(());
             }
             _ => {
-                return Err(unserved(
+                return Err(reject_init(
                     "erased local of indexed data initialised by other than a case literal or evidence the machine holds",
                 ));
             }
@@ -616,7 +628,9 @@ impl Program<'_> {
                 _ => None,
             }
             .ok_or_else(|| {
-                unserved(
+                crate::reject(
+                    id,
+                    crate::SourceOrigin::of(typed.expression_table.source_span(expression)),
                     "payload of indexed data that is neither a number nor one of the machine's value parameters",
                 )
             })?);
@@ -630,7 +644,9 @@ impl Program<'_> {
                 typed.expression_table.expression(expression),
                 ExpressionNode::Name(_) | ExpressionNode::Integer(_) | ExpressionNode::Boolean(_)
             ) {
-                return Err(unserved(
+                return Err(crate::reject(
+                    id,
+                    crate::SourceOrigin::of(typed.expression_table.source_span(expression)),
                     "payload of a type parameter's type that is neither a name nor a literal",
                 ));
             }
@@ -654,7 +670,11 @@ impl Program<'_> {
                 })
                 .collect::<Option<_>>()
                 .ok_or_else(|| {
-                    unserved("child of indexed data at an index the literal does not fix")
+                    crate::reject(
+                        id,
+                        crate::SourceOrigin::of(typed.expression_table.source_span(expression)),
+                        "child of indexed data at an index the literal does not fix",
+                    )
                 })?;
             let expected = Applied {
                 record,

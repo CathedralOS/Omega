@@ -133,7 +133,7 @@ impl MachineStructure {
         )
         .map_err(|_| {
             refusal(
-                RefusalReason::Unsupported,
+                RefusalReason::ForeignIdentity,
                 id,
                 Construct::Machine,
                 "value types do not form a proposition context",
@@ -374,7 +374,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 };
                 let analyses = result.as_ref().map_err(|error| {
                     refusal(
-                        RefusalReason::Unsupported,
+                        RefusalReason::ForeignIdentity,
                         id,
                         Construct::Machine,
                         &error.in_module(module),

@@ -48,13 +48,12 @@ pub fn view_descriptor_parameter<'types>(
                     .iter()
                     .all(|row| row.is_element_membership()))
         && (declaration.shape.is_canonical_view_descriptor()
-            || parameter.multiplicity == terminal_psi::StructuralMultiplicity::Affine
-                && crate::descriptors::descriptor_results::descriptor_value_access(
-                    std::iter::once(declaration),
-                    parameter.structural_type,
-                    parameter.multiplicity,
-                )
-                .is_some_and(|ceiling| parameter.access.admits_referent(ceiling)))
+            || crate::descriptors::descriptor_results::descriptor_value_access(
+                std::iter::once(declaration),
+                parameter.structural_type,
+                parameter.multiplicity,
+            )
+            .is_some_and(|ceiling| parameter.access.admits_referent(ceiling)))
 }
 
 pub fn borrowed_storage_parameter<'types>(

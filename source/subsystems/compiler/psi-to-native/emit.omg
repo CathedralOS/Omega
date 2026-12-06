@@ -38,10 +38,9 @@ Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
 Positive and negative twin tests live in `source/mark3/pass4_emit/emit_test.omg`.
 */
 
-use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as chk;
 use regalloc.omg as ra;
 use unwind_debug.omg as ud;
 
@@ -152,8 +151,8 @@ public machine lifecycle_example() -> bool terminates? {
     _ = |fir|::push_inst(@mutable ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U8, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_block(@mutable ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
     ir.ok = true;
-    let chk_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
-    let emit_ok: bool = chk_ok && emit_x64(@prog, @ir, @cs, ABI_WIN64, @mutable out);
+    cs.ok = true;
+    let emit_ok: bool = emit_x64(@prog, @ir, @cs, ABI_WIN64, @mutable out);
     emit_ok && out.ok && out.len > 0 && out.len <= 16 && out.bytes[out.len - 1] == 195 // 0xC3 = ret (frameless leaf!)
 }
 
@@ -6686,7 +6685,6 @@ public machine emit_win64_prologue_checked(out: @mutable OutputBuffer, frame_byt
 
 public machine emit_x64_append_debug(
     src: @[u8],
-    ts: @|lex|::TokenStream,
     prog: @|arena|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
@@ -6699,13 +6697,12 @@ public machine emit_x64_append_debug(
     let start_off: u64 = out.len;
     let ok_emit: bool = emit_x64_append(prog, ir, cs, abi, out);
     transition ok_emit && out.len >= start_off {
-        true -> record_meta(src, ts, prog, ir, abi, file_id, start_off, out, ut, lm),
+        true -> record_meta(src, prog, ir, abi, file_id, start_off, out, ut, lm),
         _ -> false
     }
 
     machine record_meta(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         abi: u8,
@@ -6719,13 +6716,12 @@ public machine emit_x64_append_debug(
         let code_len: u64 = out.len - start_off;
         transition code_len == 0 {
             true -> true, // Erased theorem/math decl emits 0 bytes
-            _ -> do_record(src, ts, prog, ir, abi, file_id, start_off, code_len, out, ut, lm)
+            _ -> do_record(src, prog, ir, abi, file_id, start_off, code_len, out, ut, lm)
         }
     }
 
     machine do_record(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         abi: u8,
@@ -6738,14 +6734,13 @@ public machine emit_x64_append_debug(
     ) -> bool terminates? {
         let vb: u64 = val_base(ir);
         transition vb <= 16777216 && ir.val_count <= |fir|::MAX_VALS && start_off <= OUT_BUF_CAP && code_len <= OUT_BUF_CAP {
-            true -> do_record_bounded(src, ts, prog, ir, abi, file_id, start_off, code_len, vb, out, ut, lm),
+            true -> do_record_bounded(src, prog, ir, abi, file_id, start_off, code_len, vb, out, ut, lm),
             _ -> false
         }
     }
 
     machine do_record_bounded(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         abi: u8,
@@ -6796,14 +6791,13 @@ public machine emit_x64_append_debug(
             is_leaf
         );
         transition ok_u {
-            true -> record_blocks(src, ts, prog, ir, file_id, out, lm, 1, |ud|::line_cursor_init()),
+            true -> record_blocks(src, prog, ir, file_id, out, lm, 1, |ud|::line_cursor_init()),
             _ -> false
         }
     }
 
     machine record_blocks(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         file_id: u16,
@@ -6813,14 +6807,13 @@ public machine emit_x64_append_debug(
         cur: |ud|::LineCursor
     ) -> bool terminates? {
         transition bi <= ir.block_count && bi < |fir|::MAX_BLOCKS {
-            true -> step_blk(src, ts, prog, ir, file_id, out, lm, bi, cur),
+            true -> step_blk(src, prog, ir, file_id, out, lm, bi, cur),
             _ -> true
         }
     }
 
     machine step_blk(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         file_id: u16,
@@ -6831,37 +6824,37 @@ public machine emit_x64_append_debug(
     ) -> bool
     requires bi < |fir|::MAX_BLOCKS terminates? {
         let b: |fir|::Block = ir.blocks[bi];
-        let byte_pos: u64 = find_block_byte_pos(ts, prog, ir, b.first_inst, b.inst_count);
+        let byte_pos: u64 = find_block_byte_pos(prog, ir, b.first_inst, b.inst_count);
         let next_cur: |ud|::LineCursor = |ud|::line_cursor_advance(src, cur, byte_pos);
         let ok_l: bool = |ud|::record_line_entry(lm, (out.block_offsets[bi] & 4294967295) as u32, next_cur.line, next_cur.col, file_id);
         transition ok_l {
-            true -> record_blocks(src, ts, prog, ir, file_id, out, lm, bi + 1, next_cur),
+            true -> record_blocks(src, prog, ir, file_id, out, lm, bi + 1, next_cur),
             _ -> false
         }
     }
 
-    machine find_block_byte_pos(ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, fi: u64, ic: u64) -> u64 terminates? {
+    machine find_block_byte_pos(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, fi: u64, ic: u64) -> u64 terminates? {
         let end_i: u64 = match fi <= |fir|::MAX_INSTS && ic <= |fir|::MAX_INSTS && fi + ic <= |fir|::MAX_INSTS { true -> (fi + ic), _ -> |fir|::MAX_INSTS };
-        let tok_pos: u64 = scan_tok(ts, ir, fi, end_i);
+        let tok_pos: u64 = scan_tok(ir, fi, end_i);
         match tok_pos > 0 {
             true -> tok_pos,
             _ -> decl_fallback_pos(prog, ir.decl_id)
         }
     }
 
-    machine scan_tok(ts: @|lex|::TokenStream, ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64 terminates? {
+    machine scan_tok(ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64 terminates? {
         transition i < end_i && i < |fir|::MAX_INSTS {
-            true -> check_tok(ts, ir, i, end_i),
+            true -> check_tok(ir, i, end_i),
             _ -> 0
         }
     }
 
-    machine check_tok(ts: @|lex|::TokenStream, ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64
+    machine check_tok(ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64
     requires i < |fir|::MAX_INSTS terminates? {
         let st: u64 = ir.insts[i].src_tok as u64;
         transition st > 0 {
             true -> st,
-            _ -> scan_tok(ts, ir, i + 1, end_i)
+            _ -> scan_tok(ir, i + 1, end_i)
         }
     }
 

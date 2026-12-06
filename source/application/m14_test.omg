@@ -25,6 +25,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/emit_arm64.omg as a64;
@@ -78,7 +79,7 @@ machine test_group1_psi_header_roundtrip(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -122,7 +123,7 @@ machine test_group2_psi_tags_trailing(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -183,7 +184,7 @@ machine test_group3_psi_limits(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -223,7 +224,7 @@ machine test_group4_psi_interpreter(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -267,7 +268,7 @@ machine test_group5_arm64_emit_fixups(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     let src: [u8; 143] = "machine add(a: u8, b: u8) -> u8 requires a <= 100, b <= 100 { a + b } machine main() -> u8 { transition 1 < 2 { true -> add(20, 22), _ -> 0 } }";
@@ -297,7 +298,7 @@ machine test_group6_linux_arm64_elf(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     mutable img: |elf_a64|::Elf64Arm64Image;
@@ -330,7 +331,7 @@ machine test_group7_macos_arm64_macho(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     mutable img: |macho_a64|::MachO64Arm64Image;
@@ -362,7 +363,7 @@ machine test_group8_windows_arm64_pe(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     mutable img: |pe_a64|::Pe64Arm64Image;
@@ -391,7 +392,7 @@ machine test_group9_build_and_cli(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     mutable cfg: |cli|::BuildConfig;
@@ -479,7 +480,7 @@ machine buf_contains_pair(out: @|emit|::OutputBuffer, w0: u32, w1: u32) -> bool 
 machine build_atomic_ir(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     op: u8,
     elem_ty: u16,
     imm: u64
@@ -541,7 +542,7 @@ machine build_atomic_ir(
 machine test_group10_arm64_atomics(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     // 1. Direct AArch64 instruction encoding checks (32-bit & 64-bit):
@@ -635,7 +636,7 @@ public machine run_all(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     test_group1_psi_header_roundtrip(ts, prog, ir, cs)

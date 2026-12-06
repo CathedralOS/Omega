@@ -29,6 +29,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/mono.omg as mono;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/emit_arm64.omg as a64;
@@ -125,7 +126,7 @@ machine g1_asm_cfg_clobbers(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     // Positive A: Lexer recognizes `asm` and `clobbers` keywords
@@ -169,24 +170,24 @@ machine g1_asm_cfg_clobbers(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 1, imm: 3, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_ADD_REG, arg1: 3, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 1, src_tok: 0 }, 0);
-    let neg_clob: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ASM_CLOBBER_MISMATCH;
+    let neg_clob: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_CLOBBER_MISMATCH;
 
     // Negative 3: Implicit fall-through -> CHK_ASM_REG_INIT
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_TRANSITION, type_id: |fir|::TY_UNIT, dst: 0, arg0: 2, arg1: 1, imm: 3, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
-    let neg_fall: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ASM_REG_INIT;
+    let neg_fall: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_REG_INIT;
 
     lex_ok && pos_ok && emit_with_tr && zero_byte_ok && emit_no_tr
         && neg_raw && neg_lbl && neg_iret && neg_sysr && neg_ret && neg_clob && neg_fall
 
-    machine chk_bad_asm_op(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, bad_op: u64) -> bool terminates? {
+    machine chk_bad_asm_op(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, bad_op: u64) -> bool terminates? {
         _ = reset_unit_ir(prog, ir);
         _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
         _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: bad_op, arg1: 0, imm: 0, src_tok: 0 }, 0);
         _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
-        close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ASM_UNKNOWN_OP
+        close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_UNKNOWN_OP
     }
 }
 
@@ -195,7 +196,7 @@ machine g1_asm_cfg_clobbers(
 machine g2_asm_regs_mxcsr_barriers(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     // Positive: parallel registers, tracked memory load, mfence barrier, MXCSR modify + restore
@@ -227,21 +228,21 @@ machine g2_asm_regs_mxcsr_barriers(
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 1, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
-    let neg_par: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ASM_REG_INIT;
+    let neg_par: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_REG_INIT;
 
     // Negative 2: Memory load without tracked origin -> CHK_ASM_UNKNOWN_OP
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_LOAD_MEM, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
-    let neg_mem: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ASM_UNKNOWN_OP;
+    let neg_mem: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_UNKNOWN_OP;
 
     // Negative 3: MXCSR modified and NOT restored before Omega resumes -> CHK_ASM_FP_CONTROL
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_STMXCSR, arg1: 0, imm: 1, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
-    let neg_fp: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ASM_FP_CONTROL;
+    let neg_fp: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_FP_CONTROL;
 
     pos_ok && x64_ok && a64_chk && a64_ok && neg_par && neg_mem && neg_fp
 }
@@ -251,7 +252,7 @@ machine g2_asm_regs_mxcsr_barriers(
 machine g3_hw_materialization(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: checked writer -> pure validator (reaches=0, crashes=0) -> authorized provider installer
     _ = reset_unit_ir(prog, ir);
@@ -263,20 +264,20 @@ machine g3_hw_materialization(
     // Negative 1: Writer attempts direct publication -> CHK_HW_MAT_SPLIT
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_HW_WRITE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 3, imm: 0, src_tok: 0 }, 0);
-    let neg_pub: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_HW_MAT_SPLIT;
+    let neg_pub: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_HW_MAT_SPLIT;
 
     // Negative 2: Impure `StaticInterruptTableValidation::validate` (reaches != none) -> CHK_HW_VALIDATOR_IMPURE
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_HW_WRITE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_HW_VALIDATE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    let neg_val: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_HW_VALIDATOR_IMPURE;
+    let neg_val: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_HW_VALIDATOR_IMPURE;
 
     // Negative 3: Non-provider `lidt` in inline asm -> CHK_HW_MAT_SPLIT
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: |fir|::ASM_OP_LIDT, arg1: 0, imm: 32, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_END, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
-    let neg_lidt: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_HW_MAT_SPLIT;
+    let neg_lidt: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_HW_MAT_SPLIT;
 
     pos_ok && neg_pub && neg_val && neg_lidt
 }
@@ -286,7 +287,7 @@ machine g3_hw_materialization(
 machine g4_interrupt_obligations(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: save_and_mask -> acquire Pending ack -> complete ack -> restore mask, reaches <= MachineControl + PortIo
     _ = reset_unit_ir(prog, ir);
@@ -299,17 +300,17 @@ machine g4_interrupt_obligations(
     // Negative 1: Forged `CompilerIntrinsic` on InterruptMaskControl -> CHK_IRQ_MASK_AUTHORITY
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IRQ_MASK, type_id: |fir|::TY_UNIT, dst: 1, arg0: 0, arg1: 3, imm: 0, src_tok: 0 }, 0);
-    let neg_forged: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_IRQ_MASK_AUTHORITY;
+    let neg_forged: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_IRQ_MASK_AUTHORITY;
 
     // Negative 2: Leaked linear `InterruptAcknowledgement` on return -> CHK_IRQ_ACK_CUSTODY
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IRQ_ACK, type_id: |fir|::TY_UNIT, dst: 2, arg0: 0, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    let neg_leak: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_IRQ_ACK_CUSTODY;
+    let neg_leak: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_IRQ_ACK_CUSTODY;
 
     // Negative 3: Handler `reaches` exceeds `MachineControl + PortIo` (bit 2 = 4) -> CHK_IRQ_ACK_CUSTODY
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IRQ_ACK, type_id: |fir|::TY_UNIT, dst: 2, arg0: 0, arg1: 4, imm: 0, src_tok: 0 }, 0);
-    let neg_reach: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_IRQ_ACK_CUSTODY;
+    let neg_reach: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_IRQ_ACK_CUSTODY;
 
     pos_ok && neg_forged && neg_leak && neg_reach
 }
@@ -319,7 +320,7 @@ machine g4_interrupt_obligations(
 machine g5_uefi_pe64(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     mutable efi_img: |pe64|::Pe64Image;
@@ -346,18 +347,18 @@ machine g5_uefi_pe64(
     _ = reset_unit_ir(prog, ir);
     let bad_stk: u64 = (10u64 << 32) | 64u64;
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_UEFI_IMAGE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 65536, arg1: 131072, imm: bad_stk, src_tok: 0 }, 0);
-    let neg_stk_chk: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_UEFI_IMAGE_INVALID;
+    let neg_stk_chk: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UEFI_IMAGE_INVALID;
 
     // Negative 2: Overlapping `image` and `initial_storage` extents -> CHK_UEFI_IMAGE_INVALID
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_UEFI_IMAGE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 200000, arg1: 131072, imm: good_imm, src_tok: 0 }, 0);
-    let neg_ovl: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_UEFI_IMAGE_INVALID;
+    let neg_ovl: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UEFI_IMAGE_INVALID;
 
     // Negative 3: Non-zero `.idata` -> CHK_UEFI_IMAGE_INVALID
     _ = reset_unit_ir(prog, ir);
     let bad_idata: u64 = (10u64 << 32) | (40u64 << 16) | 128u64;
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_UEFI_IMAGE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 65536, arg1: 131072, imm: bad_idata, src_tok: 0 }, 0);
-    let neg_idata: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_UEFI_IMAGE_INVALID;
+    let neg_idata: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UEFI_IMAGE_INVALID;
 
     pos_chk && efi_ok && neg_stk_emit && neg_stk_chk && neg_ovl && neg_idata
 }
@@ -368,7 +369,7 @@ machine g6_foreign_bindings(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     // Negative 1: Retired `via` and `ExternalBinding` rejected in Pass 1 with CHK_FOREIGN_RETIRED_VIA
@@ -401,7 +402,7 @@ machine g6_foreign_bindings(
     _ = reset_unit_ir(prog, ir);
     let fid2: u64 = |index|::register_foreign_bind_checked(prog, 1, |arena|::FBIND_DLL_IMPORT, |arena|::FBF_LIFETIME_PART_OK, 1, 111, 222, 1, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FOREIGN_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: fid2, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    let neg_fp: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ASM_FP_CONTROL;
+    let neg_fp: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ASM_FP_CONTROL;
 
     // Negative 3: FunctionFieldBinding missing reflection flag -> CHK_FOREIGN_BIND_INVALID
     let neg_fld: bool = |index|::register_foreign_bind_checked(prog, 4, |arena|::FBIND_FN_FIELD, |arena|::FBF_LIFETIME_PART_OK, 1, 555, 0, 1, 8) == 0
@@ -415,7 +416,7 @@ machine g6_foreign_bindings(
 machine g7_foreign_storage(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: inert `Ptr<T>` marshal + `@write` init
     _ = reset_unit_ir(prog, ir);
@@ -426,17 +427,17 @@ machine g7_foreign_storage(
     // Negative 1: Deref on inert `Ptr<T>` -> CHK_FOREIGN_PTR_DEREF
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PTR_MARSHAL, type_id: |fir|::TY_U64, dst: 0, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    let neg_deref: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_FOREIGN_PTR_DEREF;
+    let neg_deref: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_FOREIGN_PTR_DEREF;
 
     // Negative 2: Index on inert `Ptr<T>` -> CHK_FOREIGN_PTR_DEREF
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PTR_MARSHAL, type_id: |fir|::TY_U64, dst: 0, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
-    let neg_idx: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_FOREIGN_PTR_DEREF;
+    let neg_idx: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_FOREIGN_PTR_DEREF;
 
     // Negative 3: `@write` read or escaped ownership -> CHK_FOREIGN_PTR_DEREF
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PTR_MARSHAL, type_id: |fir|::TY_U64, dst: 0, arg0: 1, arg1: 4, imm: 0, src_tok: 0 }, 0);
-    let neg_wread: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_FOREIGN_PTR_DEREF;
+    let neg_wread: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_FOREIGN_PTR_DEREF;
 
     pos_ok && neg_deref && neg_idx && neg_wread
 }
@@ -446,7 +447,7 @@ machine g7_foreign_storage(
 machine g8_opaque_representations(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: reference-only Unbound opaque allowed; Selected + Inert by-value allowed
     _ = reset_unit_ir(prog, ir);
@@ -460,13 +461,13 @@ machine g8_opaque_representations(
     _ = reset_unit_ir(prog, ir);
     let o_u2: u64 = |index|::register_opaque_repr_checked(prog, 10, |arena|::OPAQUE_UNBOUND, |arena|::OPQ_REF_ONLY, 0, 0, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPAQUE_USE, type_id: |fir|::TY_UNIT, dst: 0, arg0: o_u2, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    let neg_unb: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_OPAQUE_UNBOUND;
+    let neg_unb: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_OPAQUE_UNBOUND;
 
     // Negative 2: By-value use of Selected opaque WITHOUT transitive Inert proof -> CHK_OPAQUE_NOT_INERT
     _ = reset_unit_ir(prog, ir);
     let o_ni: u64 = |index|::register_opaque_repr_checked(prog, 12, |arena|::OPAQUE_SELECTED, |arena|::OPQ_BY_VALUE_USED, 32, 8, 888);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPAQUE_USE, type_id: |fir|::TY_UNIT, dst: 0, arg0: o_ni, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    let neg_inert: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_OPAQUE_NOT_INERT;
+    let neg_inert: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_OPAQUE_NOT_INERT;
 
     pos_ok && neg_unb && neg_inert
 }
@@ -476,7 +477,7 @@ machine g8_opaque_representations(
 machine g9_private_callbacks(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     // Positive: cited callback slot with acyclic invokes (slot 1 -> bit 2, slot 2 -> 0) + 1-to-1 thunk emission
@@ -498,7 +499,7 @@ machine g9_private_callbacks(
     let cyc1: u64 = |index|::register_callback_slot_checked(prog, 20, 21, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 4, 4096, 777);
     let cyc2: u64 = |index|::register_callback_slot_checked(prog, 23, 24, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 2, 4112, 778);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALLBACK_THUNK, type_id: |fir|::TY_UNIT, dst: 0, arg0: cyc1, arg1: 2, imm: 0, src_tok: 0 }, 0);
-    let neg_cyc: bool = cyc1 == 1 && cyc2 == 2 && close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_CALLBACK_INVOKE_CYCLE;
+    let neg_cyc: bool = cyc1 == 1 && cyc2 == 2 && close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CALLBACK_INVOKE_CYCLE;
 
     pos_ok && thunk_ok && neg_uncited && neg_cyc
 }
@@ -523,7 +524,7 @@ machine g10_assumed_contracts_removed(
 machine g11_external_roots_ap(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: unique external root installed -> interruption_fence -> AP Admitted(1)->Invoked(2)->Started(3)
     _ = reset_unit_ir(prog, ir);
@@ -541,12 +542,12 @@ machine g11_external_roots_ap(
     // Negative 2: `Atomic::interruption_fence` without an installed root -> CHK_EXT_ROOT_FENCE
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_EXT_ROOT_INSTALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
-    let neg_fence: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_EXT_ROOT_FENCE;
+    let neg_fence: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_EXT_ROOT_FENCE;
 
     // Negative 3: Invalid AP lifecycle skip (`Admitted -> Started` skipping `Invoked`) -> CHK_AP_LIFECYCLE
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_AP_TRANSITION, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: |arena|::AP_ADMITTED as u64, imm: |arena|::AP_STARTED as u64, src_tok: 0 }, 0);
-    let neg_ap: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_AP_LIFECYCLE;
+    let neg_ap: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_AP_LIFECYCLE;
 
     pos_ok && neg_dup && neg_fence && neg_ap
 }
@@ -556,7 +557,7 @@ machine g11_external_roots_ap(
 machine g12_state_plan_and_psi_halt(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable pb: |psi|::PsiBuffer;
@@ -572,14 +573,14 @@ machine g12_state_plan_and_psi_halt(
     // Negative 1: Footprint exceeds ceiling -> CHK_STATE_PLAN_FOOTPRINT
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STATE_PLAN_CHK, type_id: |fir|::TY_UNIT, dst: 0, arg0: 256, arg1: 128, imm: sp_ok_imm, src_tok: 0 }, 0);
-    let neg_fp: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_STATE_PLAN_FOOTPRINT
+    let neg_fp: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_STATE_PLAN_FOOTPRINT
         && !|emit|::verify_state_plan(256, 128, 3, 12, true);
 
     // Negative 2: Clobber overlaps unsaved interrupted state -> CHK_STATE_PLAN_CLOBBER
     _ = reset_unit_ir(prog, ir);
     let sp_bad_clob: u64 = (5u64 << 32) | (12u64 << 16) | 1u64; // 0x5 & 0xC = 0x4 != 0
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STATE_PLAN_CHK, type_id: |fir|::TY_UNIT, dst: 0, arg0: 64, arg1: 128, imm: sp_bad_clob, src_tok: 0 }, 0);
-    let neg_clob: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_STATE_PLAN_CLOBBER;
+    let neg_clob: bool = close_unit_ir(ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_STATE_PLAN_CLOBBER;
 
     // Positive B: `encoding.md` M18 wire tags recognized + modeled `hlt` returns `PSI_OUTCOME_HALTED = 5`
     let tags_ok: bool = |psi|::is_valid_psi_op_tag(35)
@@ -631,7 +632,7 @@ public machine run_all_diag(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> u64 terminates? {
     transition {

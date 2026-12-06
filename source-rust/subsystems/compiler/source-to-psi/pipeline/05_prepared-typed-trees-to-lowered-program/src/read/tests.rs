@@ -384,12 +384,14 @@ fn a_record_domain_catalog_keeps_the_declared_predicate_and_its_presence() {
         content_projection: None,
         complete_predicate_theory: false,
     });
+    let refusal = unprepared.prepare_domain_predicates(machine()).unwrap_err();
     assert_eq!(
-        unprepared
-            .prepare_domain_predicates(machine())
-            .unwrap_err()
-            .detail,
-        "type domain application without its prepared theory"
+        refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(
+        refusal.detail,
+        "domain application is missing its prepared theory"
     );
 }
 
@@ -509,13 +511,25 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
             evidence_arguments: Box::new([]),
         })
     };
+    let refused_foreign = |node: ExpressionNode| {
+        let mut copy = typed.clone();
+        let handle = copy.expression_table.insert(node);
+        let mut program = Program::new(&copy, false);
+        let id = program.next_identity().unwrap();
+        let refusal = program.expression(id, &[], handle, None).unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
+        refusal.detail
+    };
     assert_eq!(
-        refused(&typed, None, call(SymbolHandle::invalid())),
+        refused_foreign(call(SymbolHandle::invalid())),
         "call without a bound target"
     );
     // A handle of no symbol in this table is as unbound as an absent one.
     assert_eq!(
-        refused(&typed, None, call(SymbolHandle::from_parts(9_999, 1))),
+        refused_foreign(call(SymbolHandle::from_parts(9_999, 1))),
         "call without a bound target"
     );
     // The twin passes target validation and reaches authored-source
@@ -538,6 +552,10 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
         let refusal = Program::new(&statements, false)
             .call_statement_at(machine(), &[], handle)
             .unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
         assert_eq!(refusal.detail, "call without a bound target");
     }
     // Runtime calls intentionally have no declaration target. They still
@@ -598,11 +616,11 @@ fn both_runtime_call_forms_refuse_a_static_target_before_reading_the_callee() {
         let refusal = read.unwrap_err();
         assert_eq!(
             refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
+            terminal_check_tables::RefusalReason::ForeignIdentity
         );
         assert_eq!(
             refusal.detail,
-            "call runtime call with static dispatch or evidence"
+            "runtime call with static dispatch or evidence"
         );
     }
 }
@@ -5268,5 +5286,27 @@ fn spec_ruled_family_and_float_meaning_refusals_reject_as_violations() {
             .float_meaning_identity(id, &scope, bad_wrapper_call, bad_wrapper_call)
             .unwrap_err(),
         "float meaning call returns a different declared type",
+    );
+
+    // 4. `evidence_field_indices` and `family_record`: valid indexed field succeeds; unapplied
+    //    reference and non-case family member reject as `Violation`.
+    let family_data = typed
+        .unique_data_definition_by_symbol(indexed_family)
+        .unwrap();
+    let family_params = typed.data_type_parameters(family_data);
+    assert!(
+        program
+            .evidence_field_indices(id, family_params, indexed_ref)
+            .is_ok()
+    );
+    expect_violation(
+        program
+            .evidence_field_indices(id, family_params, plain_ref)
+            .unwrap_err(),
+        "indexed data named without its indices",
+    );
+    expect_violation(
+        program.family_record(id, family_data).unwrap_err(),
+        "indexed data with a field outside a case",
     );
 }

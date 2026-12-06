@@ -168,7 +168,7 @@ impl<'t> Program<'t> {
                         identity: cast.semantic_domain_id,
                     };
                     if !qualification.domains.contains(selected) {
-                        return unserved("storage view target lost its selected domain");
+                        return Err(identity(id, "storage view target lost its selected domain"));
                     }
                 }
                 if !self.same_type(Some(presentation), expected) {
@@ -184,7 +184,10 @@ impl<'t> Program<'t> {
                 if cast.result_type.is_valid()
                     && self.value_type(id, cast.result_type)? != presentation
                 {
-                    return unserved("storage view has another retained result type");
+                    return Err(identity(
+                        id,
+                        "storage view has another retained result type",
+                    ));
                 }
                 let source_place = match self.node(id, cast.value)? {
                     ExpressionNode::Borrow(borrow) if borrow.access == access => {
@@ -346,7 +349,7 @@ impl<'t> Program<'t> {
         }
         if let Some(presentation) = presentation {
             let Some(backing) = place.result else {
-                return unserved("storage view without a referent");
+                return Err(identity(id, "storage view without a referent"));
             };
             let actual = backing.qualification();
             let shown = presentation.qualification();
@@ -469,9 +472,10 @@ impl<'t> Program<'t> {
                 if matches!(lender.value_type, ValueType::Scalar(_, qualification) if qualification.policy.is_none())
                     && !lender.homed =>
             {
-                let scalar = lender.value_type.scalar().ok_or_else(|| {
-                    refuse_at(id, Unserved::Typing("scalar lender without its carrier"))
-                })?;
+                let scalar = lender
+                    .value_type
+                    .scalar()
+                    .ok_or_else(|| identity(id, "scalar lender without its carrier"))?;
                 let storage = self.plain_scalar_storage(id, scalar)?;
                 Some(self.data_type(id, storage)?.identity.clone())
             }
@@ -499,14 +503,20 @@ impl<'t> Program<'t> {
                 .type_reference_table
                 .contains_type_reference(reference)
             {
-                return unserved("loan formation without its retained reference type");
+                return Err(identity(
+                    id,
+                    "loan formation without its retained reference type",
+                ));
             }
             let formed = self.local_type(id, reference)?;
             let Some((referent, reference_access)) = self.reference_referent(id, formed)? else {
-                return unserved("loan formation without its actual reference type");
+                return Err(identity(
+                    id,
+                    "loan formation without its actual reference type",
+                ));
             };
             let Some(backing) = place.result else {
-                return unserved("loan formation without its backing");
+                return Err(identity(id, "loan formation without its backing"));
             };
             let backing_qualification = backing.qualification();
             let formed = if weaker_view.is_some() {
@@ -514,22 +524,31 @@ impl<'t> Program<'t> {
                 if reference_access != expected_access
                     || !self.same_type(referent.qualified(backing_qualification), backing)
                 {
-                    return unserved("storage view changes its captured referent type or access");
+                    return Err(identity(
+                        id,
+                        "storage view changes its captured referent type or access",
+                    ));
                 }
-                formed.qualified(backing_qualification).ok_or_else(|| {
-                    refuse_at(id, Unserved::Call("storage view without its backing type"))
-                })?
+                formed
+                    .qualified(backing_qualification)
+                    .ok_or_else(|| identity(id, "storage view without its backing type"))?
             } else if let Some(shown) = recast_view {
                 let expected_access = crate::lower::places::borrowed_access(access);
                 if reference_access != expected_access || !self.same_type(Some(referent), shown) {
-                    return unserved("storage view changes its captured referent type or access");
+                    return Err(identity(
+                        id,
+                        "storage view changes its captured referent type or access",
+                    ));
                 }
                 formed
             } else {
                 if reference_access != StructuralAccess::MutableBorrow
                     || !self.same_type(Some(backing), referent)
                 {
-                    return unserved("exclusive formation changes its captured referent type");
+                    return Err(identity(
+                        id,
+                        "exclusive formation changes its captured referent type",
+                    ));
                 }
                 formed
             };

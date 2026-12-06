@@ -249,7 +249,10 @@ impl<'a> super::super::Storage<'a> {
         // address, so the slot read is the use the caller's own loans see:
         // a retained exclusive loan of the holder still excludes it.
         if matches!(touch, Touch::Read | Touch::Change)
-            && matches!(backing, LoanRegion::Provider(_))
+            && matches!(
+                backing,
+                LoanRegion::Provider(_) | LoanRegion::ProviderAndStorage(..)
+            )
             && let Some(referent) = place
                 .segments
                 .iter()
@@ -448,7 +451,7 @@ impl<'a> super::super::Storage<'a> {
                         self.stored_at(action.place(), action.path(), Construct::Edge(edge))?
                             .descriptor_location()
                             .ok_or_else(|| {
-                                self.unsupported(
+                                self.foreign(
                                     Construct::Edge(edge),
                                     "cleanup consumption has no exact carrier spelling",
                                 )
@@ -533,7 +536,7 @@ impl<'a> super::super::Storage<'a> {
         };
         let descriptor = DescriptorLocation::captured(raw.root, &raw.segments[..crossing])
             .ok_or_else(|| {
-                self.unsupported(
+                self.foreign(
                     Construct::Edge(edge),
                     "cleanup access has no retained descriptor identity",
                 )
@@ -632,7 +635,11 @@ impl<'a> super::super::Storage<'a> {
                 cleanup.structural_type,
             )
             .ok_or_else(|| {
-                self.unsupported(concerns, "cleanup has no finite reference access inventory")
+                if self.type_index.find(cleanup.structural_type).is_none() {
+                    self.foreign(concerns, "cleanup subject type is absent")
+                } else {
+                    self.unsupported(concerns, "cleanup has no finite reference access inventory")
+                }
             })?;
         let (block, before) = self.graph.locate(ProgramPoint::BeforeCleanup {
             edge,
@@ -641,7 +648,7 @@ impl<'a> super::super::Storage<'a> {
         let position = (block, crate::position(before, self.machine)?);
         for leaf in inventory.slots {
             let path = descriptor_path(self.types, cleanup.structural_type, &leaf.path)
-                .ok_or_else(|| self.unsupported(concerns, "cleanup reference access is untyped"))?;
+                .ok_or_else(|| self.foreign(concerns, "cleanup reference access is untyped"))?;
             let mut actual = cleanup.subject.path.clone();
             actual.extend(path);
             actual.push(terminal_psi::StructuralPathSegment::Referent);
@@ -656,11 +663,11 @@ impl<'a> super::super::Storage<'a> {
                 continue;
             }
             let raw = self.stored_at(cleanup.subject.place, &actual, concerns)?;
-            let mut descriptor = raw.descriptor_location().ok_or_else(|| {
-                self.unsupported(concerns, "cleanup read has no exact captured path")
-            })?;
+            let mut descriptor = raw
+                .descriptor_location()
+                .ok_or_else(|| self.foreign(concerns, "cleanup read has no exact captured path"))?;
             if descriptor.path.pop() != Some(DescriptorPathSegment::Referent) {
-                return Err(self.unsupported(concerns, "cleanup reference has no final referent"));
+                return Err(self.foreign(concerns, "cleanup reference has no final referent"));
             }
             let owner = terminal_psi::InvocationOwner::Cleanup {
                 edge,
@@ -674,7 +681,7 @@ impl<'a> super::super::Storage<'a> {
                     owner,
                     &descriptor,
                 )
-                .map_err(|reason| self.unsupported(concerns, reason))?;
+                .map_err(|reason| self.loan_source_refusal(concerns, reason))?;
             let backing = match access {
                 Some(access) => LoanRegion::Provider(access),
                 None => LoanRegion::Storage(
@@ -712,7 +719,7 @@ impl<'a> super::super::Storage<'a> {
                 self.root_type(place.root, Construct::Machine)?,
                 &place.segments,
             )
-            .map_err(|reason| self.unsupported(Construct::Machine, reason))?
+            .map_err(|reason| self.foreign(Construct::Machine, reason))?
         {
             candidates_places.push(super::super::Lineage {
                 root: place.root,
@@ -765,12 +772,53 @@ impl<'a> super::super::Storage<'a> {
         let holding = post_loans.holding_at(at);
         let concerns = Construct::Obligation(loan.obligation);
         for candidate_place in candidates_places {
-            let descriptor = candidate_place.descriptor_location().ok_or_else(|| {
-                self.unsupported(
-                    concerns,
-                    "reference authorization has no exact descriptor path",
-                )
-            })?;
+            let Some(descriptor) = candidate_place.descriptor_location() else {
+                let query = self.lineage_contents_query(&candidate_place, concerns)?;
+                let candidates = holding.iter().filter_map(|&idx| {
+                    let loan = &formed[idx];
+                    loan.lifetime.as_ref().map(|life| (loan.obligation, life))
+                });
+                match terminal_semantics::borrowed_contents_loan_sources(
+                    self.module,
+                    self.lowered,
+                    references,
+                    at,
+                    &query,
+                    candidates,
+                ) {
+                    Ok(terminal_semantics::BorrowedLoanSources::Single(
+                        terminal_semantics::BorrowedLoanSource::Loan(identity),
+                    )) => {
+                        let candidate =
+                            self.loan_parent(identity, formed, post_loans.by_obligation, concerns)?;
+                        if (!exclusive_descendant || candidate.access.is_exclusive())
+                            && (candidate.obligation == loan.obligation
+                                || self.descends(
+                                    candidate,
+                                    loan,
+                                    formed,
+                                    post_loans.by_obligation,
+                                )?)
+                        {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(terminal_semantics::BorrowedLoanSources::Selected(choice))
+                        if self.selected_choice_authorizes(
+                            &choice,
+                            loan,
+                            formed,
+                            post_loans.by_obligation,
+                            exclusive_descendant,
+                            concerns,
+                        )? =>
+                    {
+                        return Ok(true);
+                    }
+                    _ => {}
+                }
+                continue;
+            };
             let resolved = descriptor
                 .path
                 .contains(&DescriptorPathSegment::Referent)
@@ -821,35 +869,133 @@ impl<'a> super::super::Storage<'a> {
             else {
                 continue;
             };
-            let mut relevant = false;
-            let mut all_governed = true;
-            for identity in choice.loans() {
-                let candidate =
-                    self.loan_parent(identity, formed, post_loans.by_obligation, concerns)?;
-                if choice.includes_incoming() && candidate.lender != Lender::Incoming {
-                    all_governed = false;
-                    break;
-                }
-                if !candidate.can_govern_same_use(self, loan) {
-                    continue;
-                }
-                if exclusive_descendant && !candidate.access.is_exclusive() {
-                    all_governed = false;
-                    break;
-                }
-                relevant = true;
-                if candidate.obligation != loan.obligation
-                    && !self.descends(candidate, loan, formed, post_loans.by_obligation)?
-                {
-                    all_governed = false;
-                    break;
-                }
-            }
-            if relevant && all_governed {
+            if self.selected_choice_authorizes(
+                &choice,
+                loan,
+                formed,
+                post_loans.by_obligation,
+                exclusive_descendant,
+                concerns,
+            )? {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    fn selected_choice_authorizes(
+        &self,
+        choice: &terminal_semantics::descriptor_lifetimes::DescriptorLoanChoice,
+        loan: &Formed,
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+        exclusive_descendant: bool,
+        concerns: Construct,
+    ) -> Checked<bool> {
+        let mut relevant = false;
+        let mut all_governed = true;
+        for identity in choice.loans() {
+            let candidate = self.loan_parent(identity, formed, by_obligation, concerns)?;
+            if choice.includes_incoming() && candidate.lender != Lender::Incoming {
+                all_governed = false;
+                break;
+            }
+            if !candidate.can_govern_same_use(self, loan) {
+                continue;
+            }
+            if exclusive_descendant && !candidate.access.is_exclusive() {
+                all_governed = false;
+                break;
+            }
+            relevant = true;
+            if candidate.obligation != loan.obligation
+                && !self.descends(candidate, loan, formed, by_obligation)?
+            {
+                all_governed = false;
+                break;
+            }
+        }
+        Ok(relevant && all_governed)
+    }
+
+    /// Translate a `Lineage` containing runtime array/view indices into a
+    /// `DescriptorContentsQuery` so descriptor authorization works uniformly
+    /// for references and views stored inside runtime-indexed collections.
+    pub(super) fn lineage_contents_query(
+        &self,
+        place: &super::super::Lineage,
+        concerns: Construct,
+    ) -> Checked<terminal_semantics::descriptor_results::DescriptorContentsQuery> {
+        use terminal_psi::StructuralTypeShape;
+        use terminal_semantics::descriptor_lifetimes::descriptor_location_type;
+        use terminal_semantics::descriptor_results::{
+            DescriptorContentsQuery, DescriptorContentsStep,
+        };
+
+        let root_type = self.root_type(place.root, concerns)?;
+        let mut tip = root_type;
+        let mut steps = Vec::with_capacity(place.segments.len());
+        let mut static_segments = Vec::new();
+        for segment in &place.segments {
+            match segment {
+                DescriptorPathSegment::RuntimeIndex { .. } => {
+                    if !static_segments.is_empty() {
+                        tip = descriptor_location_type(self.types, tip, &static_segments)
+                            .ok_or_else(|| {
+                                self.foreign(
+                                    concerns,
+                                    "reference authorization has no exact descriptor path",
+                                )
+                            })?;
+                        steps.extend(
+                            static_segments
+                                .drain(..)
+                                .map(DescriptorContentsStep::Address),
+                        );
+                    }
+                    let element = match self.declaration(tip, concerns)?.shape {
+                        StructuralTypeShape::FixedArray { element, .. }
+                        | StructuralTypeShape::ElementView { element, .. } => element,
+                        _ => {
+                            return Err(self.foreign(
+                                concerns,
+                                "reference authorization has no exact descriptor path",
+                            ));
+                        }
+                    };
+                    steps.push(DescriptorContentsStep::Element {
+                        element,
+                        selector: None,
+                    });
+                    tip = element;
+                }
+                DescriptorPathSegment::AnyElement
+                | DescriptorPathSegment::Extent
+                | DescriptorPathSegment::UnknownContents => {
+                    return Err(self.foreign(
+                        concerns,
+                        "reference authorization has no exact descriptor path",
+                    ));
+                }
+                _ => static_segments.push(*segment),
+            }
+        }
+        steps.extend(
+            static_segments
+                .into_iter()
+                .map(DescriptorContentsStep::Address),
+        );
+        let query = DescriptorContentsQuery {
+            root: place.root,
+            steps,
+        };
+        query.validate(self.types, root_type).ok_or_else(|| {
+            self.foreign(
+                concerns,
+                "reference authorization has no exact descriptor path",
+            )
+        })?;
+        Ok(query)
     }
 
     pub(super) fn successor_conflict(&self, at: Construct, conflict: LoanConflict) -> Refusal {
@@ -931,7 +1077,7 @@ impl<'a> super::super::Storage<'a> {
                                 loan.lifetime.as_ref().map(|life| (loan.obligation, life))
                             }),
                         )
-                        .map_err(|reason| self.unsupported(concerns, reason))?;
+                        .map_err(|reason| self.loan_source_refusal(concerns, reason))?;
                     }
                     // Every incoming edge checks its arguments together. A
                     // successor may forward two distinct inputs from that

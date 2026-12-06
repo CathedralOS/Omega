@@ -1,12 +1,23 @@
 //! Bind a supplied static callback to its declared requirement and source occurrence.
 //! A generic checking frame may inspect a selection authored by a different machine.
 use crate::read::refuse_at;
+use terminal_check_tables::{Construct, Refusal, RefusalReason, RefusalSite};
 
 use super::{
     AuthoredDeclarationSelectionOccurrenceId, CallTarget, Checked, Expression, ExpressionKind,
     MachineId, Program, Signature, StaticMachineArgument, StaticMachineTarget, SymbolHandle,
     SymbolKind, Unserved,
 };
+
+pub(super) fn identity(machine: MachineId, detail: impl Into<String>) -> Refusal {
+    Refusal {
+        reason: RefusalReason::ForeignIdentity,
+        site: RefusalSite::Machine(machine, Construct::Machine),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
 
 struct RequiredCallback<'a> {
     parameter: SymbolHandle,
@@ -38,16 +49,16 @@ impl Program<'_> {
         if !binder.is_valid() {
             return Ok((target, None));
         }
-        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        let foreign = |what| identity(id, what);
         let owner = self
             .symbols
             .get(id)
-            .ok_or_else(|| unserved("static call has no owner"))?;
+            .ok_or_else(|| foreign("static call has no owner"))?;
         let (position, argument) = self
             .typed
             .static_machine_binding(*owner, binder, target)
-            .map_err(unserved)?
-            .ok_or_else(|| unserved("static call target is not selected by its binder"))?;
+            .map_err(foreign)?
+            .ok_or_else(|| foreign("static call target is not selected by its binder"))?;
         let occurrence = self.static_argument_selection(id, argument)?;
         Ok((
             binder,
@@ -91,12 +102,7 @@ impl Program<'_> {
                     .typed
                     .expression_table
                     .static_member(application.member)
-                    .ok_or_else(|| {
-                        refuse_at(
-                            id,
-                            Unserved::Call("static argument lost its selected member"),
-                        )
-                    })?;
+                    .ok_or_else(|| identity(id, "static argument lost its selected member"))?;
                 self.static_argument_selections(id, member)?;
             }
         }
@@ -111,17 +117,17 @@ impl Program<'_> {
         argument: &StaticMachineArgument,
         expected: SymbolHandle,
     ) -> Checked<AuthoredDeclarationSelectionOccurrenceId> {
-        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        let foreign = |what| identity(id, what);
         let conformance = self
             .typed
             .conformance_by_symbol(expected)
-            .ok_or_else(|| unserved("static conformance argument lost its declaration"))?;
+            .ok_or_else(|| foreign("static conformance argument lost its declaration"))?;
         let selection = argument
             .authored_selection
             .and_then(|occurrence| self.typed.authored_declaration_selections().get(occurrence))
-            .ok_or_else(|| unserved("static conformance argument lost its authored selection"))?;
+            .ok_or_else(|| foreign("static conformance argument lost its authored selection"))?;
         use crate::declaration_selection::AuthoredDeclarationSelectionKind as Kind;
-        let changed = || unserved("static conformance argument changed its authored selection");
+        let changed = || foreign("static conformance argument changed its authored selection");
         let selected = selection
             .target()
             .as_resolved()
@@ -162,14 +168,14 @@ impl Program<'_> {
             .typed
             .symbols
             .source_file(selection_source)
-            .ok_or_else(|| unserved("static conformance selection has no source file"))?;
+            .ok_or_else(|| foreign("static conformance selection has no source file"))?;
         if selection_source.span.start >= selection_source.span.end
             || file
                 .source
                 .get(selection_source.span.start..selection_source.span.end)
                 .is_none()
         {
-            return Err(unserved(
+            return Err(foreign(
                 "static conformance selection has no authored source coordinate",
             ));
         }
@@ -182,11 +188,11 @@ impl Program<'_> {
         id: MachineId,
         argument: &StaticMachineArgument,
     ) -> Checked<AuthoredDeclarationSelectionOccurrenceId> {
-        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        let foreign = |what| identity(id, what);
         let selection = argument
             .authored_selection
             .and_then(|occurrence| self.typed.authored_declaration_selections().get(occurrence))
-            .ok_or_else(|| unserved("static call argument lost its authored selection"))?;
+            .ok_or_else(|| foreign("static call argument lost its authored selection"))?;
         use crate::declaration_selection::AuthoredDeclarationSelectionKind as Kind;
         if !matches!(
             selection.kind(),
@@ -208,7 +214,7 @@ impl Program<'_> {
                                     == self.entered_machine(argument.symbol)
                         }))
         }) {
-            return Err(unserved(
+            return Err(foreign(
                 "static call argument changed its authored selection",
             ));
         }
@@ -217,14 +223,14 @@ impl Program<'_> {
             .typed
             .symbols
             .source_file(selection_source)
-            .ok_or_else(|| unserved("static call selection has no source file"))?;
+            .ok_or_else(|| foreign("static call selection has no source file"))?;
         if selection_source.span.start >= selection_source.span.end
             || file
                 .source
                 .get(selection_source.span.start..selection_source.span.end)
                 .is_none()
         {
-            return Err(unserved(
+            return Err(foreign(
                 "static call selection has no authored source coordinate",
             ));
         }
@@ -250,7 +256,7 @@ impl Program<'_> {
         let Some(&owner) = self.symbols.get(id) else {
             return Ok(Vec::new());
         };
-        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        let foreign = |what| identity(id, what);
         if application.is_valid() {
             let forwarded = &self
                 .typed
@@ -270,7 +276,7 @@ impl Program<'_> {
                     if let Some(caller_position) = self
                         .typed
                         .static_machine_binding_position(owner, binder, argument.symbol)
-                        .map_err(unserved)?
+                        .map_err(foreign)?
                     {
                         pairs.push((callee_position, caller_position));
                     }
@@ -328,9 +334,9 @@ impl Program<'_> {
                 ..
             } = &mut call.kind
             else {
-                return Err(refuse_at(
+                return Err(identity(
                     id,
-                    Unserved::Call("static callback did not retain its exact machine invocation"),
+                    "static callback did not retain its exact machine invocation",
                 ));
             };
             *static_reach_binding = Some(binding.position);
@@ -358,11 +364,9 @@ impl Program<'_> {
                     ..
                 } => {}
                 _ => {
-                    return Err(refuse_at(
+                    return Err(identity(
                         id,
-                        Unserved::Call(
-                            "forwarded callback did not retain its exact machine invocation",
-                        ),
+                        "forwarded callback did not retain its exact machine invocation",
                     ));
                 }
             }
@@ -382,18 +386,10 @@ impl Program<'_> {
             let required = self
                 .typed
                 .retained_static_machine_contract(parameter)
-                .ok_or_else(|| {
-                    refuse_at(
-                        caller,
-                        Unserved::Call("callable argument lost its originating contract"),
-                    )
-                })?
+                .ok_or_else(|| identity(caller, "callable argument lost its originating contract"))?
                 .signature();
             let row = self.machine_context(callee).ok_or_else(|| {
-                refuse_at(
-                    caller,
-                    Unserved::Call("callable argument lost its receiving type scope"),
-                )
+                identity(caller, "callable argument lost its receiving type scope")
             })?;
             let scope = row.scope.clone();
             let source_scope = row.source_scope.clone();
@@ -441,9 +437,9 @@ impl Program<'_> {
         let mut bindings = Vec::new();
         for &(parameter, operand, actual_ref) in records {
             let Some(record) = self.record_parameter(parameter) else {
-                return Err(refuse_at(
+                return Err(identity(
                     caller,
-                    Unserved::Call("record argument lost its receiving schema binding"),
+                    "record argument lost its receiving schema binding",
                 ));
             };
             let members: Vec<_> = record
@@ -459,12 +455,9 @@ impl Program<'_> {
                     )
                 })
                 .collect();
-            let row = self.machine_context(callee).ok_or_else(|| {
-                refuse_at(
-                    caller,
-                    Unserved::Call("record argument lost its receiving type scope"),
-                )
-            })?;
+            let row = self
+                .machine_context(callee)
+                .ok_or_else(|| identity(caller, "record argument lost its receiving type scope"))?;
             let callee_scope = row.scope.clone();
             let callee_source_scope = row.source_scope.clone();
             let callee_const_scope = row.const_scope.clone();
@@ -491,11 +484,9 @@ impl Program<'_> {
                         .iter()
                         .position(|member| member.requirement == req_symbol)
                         .ok_or_else(|| {
-                            refuse_at(
+                            identity(
                                 caller,
-                                Unserved::Call(
-                                    "forwarded record argument lost its matching requirement",
-                                ),
+                                "forwarded record argument lost its matching requirement",
                             )
                         })?;
                     let caller_sig = caller_record.signatures[caller_pos].clone();
@@ -516,10 +507,7 @@ impl Program<'_> {
                 } else {
                     let conformance =
                         self.typed.conformance_by_symbol(operand).ok_or_else(|| {
-                            refuse_at(
-                                caller,
-                                Unserved::Call("record argument has no conformance declaration"),
-                            )
+                            identity(caller, "record argument has no conformance declaration")
                         })?;
                     let realization = conformance
                         .rows
@@ -527,11 +515,9 @@ impl Program<'_> {
                         .find(|row| row.requirement == req_symbol)
                         .map(|row| row.realization_machine)
                         .ok_or_else(|| {
-                            refuse_at(
+                            identity(
                                 caller,
-                                Unserved::Call(
-                                    "record conformance lost its requirement realization",
-                                ),
+                                "record conformance lost its requirement realization",
                             )
                         })?;
                     let selected = if self
@@ -546,11 +532,9 @@ impl Program<'_> {
                             ..
                         } = self.typed.type_reference_table.type_reference(actual_ref)
                         else {
-                            return Err(refuse_at(
+                            return Err(identity(
                                 caller,
-                                Unserved::Call(
-                                    "generic record conformance lost its applied arguments",
-                                ),
+                                "generic record conformance lost its applied arguments",
                             ));
                         };
                         let arguments = self
@@ -575,13 +559,8 @@ impl Program<'_> {
                     .trait_machine_signature(req_symbol)
                     .is_some_and(|(owner, _)| owner.is_boundary);
                 let envelope = self.static_envelope(caller, &member_sig, is_boundary)?;
-                let conformance =
-                    u32::try_from(self.static_contracts.conformances.len()).map_err(|_| {
-                        refuse_at(
-                            caller,
-                            Unserved::Call("too many record conformance questions"),
-                        )
-                    })?;
+                let conformance = u32::try_from(self.static_contracts.conformances.len())
+                    .map_err(|_| identity(caller, "too many record conformance questions"))?;
                 self.static_contracts.conformances.push(
                     crate::callables::static_contracts::SourceConformance {
                         declaration: member_sig.symbol,
@@ -613,17 +592,15 @@ impl Program<'_> {
         caller: MachineId,
         symbol: SymbolHandle,
     ) -> Checked<()> {
-        let unavailable = |what| refuse_at(caller, Unserved::Call(what));
-        let Some(crate::source_state::MachineInstantiation::Specialization(receipt)) = self
-            .typed
-            .machine_instantiation(symbol)
-            .map_err(unavailable)?
+        let foreign = |what| identity(caller, what);
+        let Some(crate::source_state::MachineInstantiation::Specialization(receipt)) =
+            self.typed.machine_instantiation(symbol).map_err(foreign)?
         else {
             return Ok(());
         };
         self.typed
             .specialization_binding_declaration(receipt)
-            .map_err(unavailable)?;
+            .map_err(foreign)?;
         let application = receipt.binding_application;
         let invocation = self
             .typed
@@ -633,14 +610,14 @@ impl Program<'_> {
         for (selected, bound) in self
             .typed
             .refined_record_arguments(receipt)
-            .map_err(|reason| crate::read::unavailable(caller, reason))?
+            .map_err(|reason| identity(caller, reason))?
         {
             self.selected_record_bound(caller, selected, &bound)?;
         }
         let contracts = self
             .typed
             .static_callback_requirements(application)
-            .map_err(unavailable)?;
+            .map_err(foreign)?;
         for contract in contracts {
             let has_own_static_parameters = self
                 .typed
@@ -694,12 +671,12 @@ impl Program<'_> {
     ) -> Checked<()> {
         use crate::source_state::data::TypeParameterKind;
         let caller = MachineId::new(1).expect("1 is nonzero");
-        let unavailable = |what| refuse_at(caller, Unserved::Call(what));
+        let foreign = |what| identity(caller, what);
         let (required_signature, argument) = if let Some(target) = witness.requirement_target {
             let closed = self
                 .typed
                 .closed_requirement_application(target)
-                .ok_or_else(|| unavailable("polymorphic callback witness lost its requirement"))?;
+                .ok_or_else(|| foreign("polymorphic callback witness lost its requirement"))?;
             let actuals = self
                 .typed
                 .expression_table
@@ -709,9 +686,9 @@ impl Program<'_> {
                 .iter()
                 .zip(actuals)
                 .find(|(_, actual)| actual.parameter == witness.parameter)
-                .ok_or_else(|| unavailable("polymorphic callback witness lost its binding"))?;
+                .ok_or_else(|| foreign("polymorphic callback witness lost its binding"))?;
             let TypeParameterKind::Machine { contract } = &formal.kind else {
-                return Err(unavailable(
+                return Err(foreign(
                     "polymorphic callback witness parameter is not a machine",
                 ));
             };
@@ -719,25 +696,25 @@ impl Program<'_> {
                 selected,
             ) = &actual.value
             else {
-                return Err(unavailable(
+                return Err(foreign(
                     "polymorphic callback witness has no selected machine",
                 ));
             };
             let required = self
                 .typed
                 .machine_parameter_contract_view(contract)
-                .ok_or_else(|| unavailable("polymorphic callback witness lost its contract"))?
+                .ok_or_else(|| foreign("polymorphic callback witness lost its contract"))?
                 .signature();
             (required, selected)
         } else {
             let contracts = self
                 .typed
                 .static_callback_requirements(witness.application)
-                .map_err(unavailable)?;
+                .map_err(foreign)?;
             let contract = contracts
                 .into_iter()
                 .find(|contract| contract.parameter == witness.parameter)
-                .ok_or_else(|| unavailable("polymorphic callback witness lost its contract"))?;
+                .ok_or_else(|| foreign("polymorphic callback witness lost its contract"))?;
             (contract.required, contract.argument)
         };
         let required_parameters = self
@@ -808,19 +785,19 @@ impl Program<'_> {
             source: required,
             signature,
         } = required;
-        let unavailable = |reason| refuse_at(caller, Unserved::Call(reason));
+        let foreign = |reason| identity(caller, reason);
         let supplier = self
             .typed
             .static_operand_region_supplier(argument, lexical_owner)
-            .map_err(unavailable)?;
+            .map_err(foreign)?;
         self.static_argument_selection(caller, argument)?;
         let target = self
             .entered_machine(argument.symbol)
-            .ok_or_else(|| unavailable("supplied callable has no declared machine body"))?;
+            .ok_or_else(|| foreign("supplied callable has no declared machine body"))?;
         let machine = self
             .typed
             .machine_by_symbol(target)
-            .ok_or_else(|| unavailable("supplied callable has no machine declaration"))?;
+            .ok_or_else(|| foreign("supplied callable has no machine declaration"))?;
         let supplied_type_parameters: Vec<SymbolHandle> = self
             .typed
             .machine_type_parameters(machine)
@@ -829,7 +806,16 @@ impl Program<'_> {
             .map(|parameter| parameter.symbol)
             .collect();
         if supplied_type_parameters.len() != required_type_positions.len() {
-            return Err(unavailable(
+            let source = argument
+                .authored_selection
+                .and_then(|occurrence| self.typed.authored_declaration_selections().get(occurrence))
+                .map(|selection| crate::SourceOrigin::of(selection.source_span()))
+                .unwrap_or(crate::SourceOrigin::Unpositioned(
+                    crate::Unpositioned::SpanAbsent,
+                ));
+            return Err(crate::reject(
+                caller,
+                source,
                 "supplied polymorphic callable has a different type parameter count",
             ));
         }
@@ -873,7 +859,7 @@ impl Program<'_> {
             )
             .and_then(|identity| self.typed.type_identity_text(identity))
             .filter(|identity| !identity.is_empty())
-            .ok_or_else(|| unavailable("callable argument lost its exact application identity"))?;
+            .ok_or_else(|| foreign("callable argument lost its exact application identity"))?;
         let is_boundary = self
             .typed
             .trait_machine_signature(required.symbol)
@@ -929,10 +915,10 @@ impl Program<'_> {
         {
             return Ok(());
         }
-        let unavailable = |detail| refuse_at(caller, Unserved::Call(detail));
+        let foreign = |detail| identity(caller, detail);
         self.typed
             .require_closed_requirement_call_application(target, application)
-            .map_err(unavailable)?;
+            .map_err(foreign)?;
         let lexical_owner = self
             .typed
             .expression_table
@@ -947,12 +933,12 @@ impl Program<'_> {
                 continue;
             };
             let StaticMachineBindingValue::Machine(selected) = &argument.value else {
-                return Err(unavailable("requirement callback has no selected machine"));
+                return Err(foreign("requirement callback has no selected machine"));
             };
             let required = self
                 .typed
                 .machine_parameter_contract_view(contract)
-                .ok_or_else(|| unavailable("requirement callback lost its applied contract"))?
+                .ok_or_else(|| foreign("requirement callback lost its applied contract"))?
                 .signature();
             let has_own_static_parameters = self
                 .typed
@@ -1006,11 +992,11 @@ impl Program<'_> {
             source: required,
             signature,
         } = required;
-        let unavailable = |reason| refuse_at(caller, Unserved::Call(reason));
+        let foreign = |reason| identity(caller, reason);
         let supplier = self
             .typed
             .static_operand_region_supplier(argument, lexical_owner)
-            .map_err(unavailable)?;
+            .map_err(foreign)?;
         let (implementation, selection) = if self
             .typed
             .symbols
@@ -1020,8 +1006,9 @@ impl Program<'_> {
             && self.typed.symbols.get(argument.symbol).kind == SymbolKind::MachineParameter
         {
             if argument.application.is_some() {
-                return Err(unavailable(
-                    "a forwarded callback parameter carries another application",
+                return Err(refuse_at(
+                    caller,
+                    Unserved::Call("a forwarded callback parameter carries another application"),
                 ));
             }
             let supplied = self
@@ -1033,7 +1020,7 @@ impl Program<'_> {
                         .machine_parameter_signature_in(owner, argument.symbol)
                 })
                 .ok_or_else(|| {
-                    unavailable("forwarded callback is outside its caller's lexical context")
+                    foreign("forwarded callback is outside its caller's lexical context")
                 })?;
             let projection = self.binder_requirement(argument.symbol, supplied, &[])?;
             let position = self.static_reach_parameter(caller, argument.symbol, projection)?;
@@ -1096,24 +1083,14 @@ impl Program<'_> {
             )
             .and_then(|identity| self.typed.type_identity_text(identity))
             .filter(|identity| !identity.is_empty())
-            .ok_or_else(|| {
-                refuse_at(
-                    caller,
-                    Unserved::Call("callable argument lost its exact application identity"),
-                )
-            })?;
+            .ok_or_else(|| foreign("callable argument lost its exact application identity"))?;
         let is_boundary = self
             .typed
             .trait_machine_signature(required.symbol)
             .is_some_and(|(owner, _)| owner.is_boundary);
         let envelope = self.static_envelope(caller, required, is_boundary)?;
-        let conformance =
-            u32::try_from(self.static_contracts.conformances.len()).map_err(|_| {
-                refuse_at(
-                    caller,
-                    Unserved::Call("too many callback conformance questions"),
-                )
-            })?;
+        let conformance = u32::try_from(self.static_contracts.conformances.len())
+            .map_err(|_| foreign("too many callback conformance questions"))?;
         self.static_contracts.conformances.push(
             crate::callables::static_contracts::SourceConformance {
                 declaration: parameter,
@@ -1140,12 +1117,9 @@ impl Program<'_> {
         argument: &StaticMachineArgument,
         supplier: SymbolHandle,
     ) -> Checked<AppliedCallback> {
-        let target = self.entered_machine(argument.symbol).ok_or_else(|| {
-            refuse_at(
-                caller,
-                Unserved::Call("supplied callable has no declared machine body"),
-            )
-        })?;
+        let target = self
+            .entered_machine(argument.symbol)
+            .ok_or_else(|| identity(caller, "supplied callable has no declared machine body"))?;
         let actual = if let Some(applied) = &argument.application {
             if applied.member.is_valid() || !applied.lifetime_arguments.is_empty() {
                 return Err(refuse_at(
@@ -1228,12 +1202,11 @@ impl Program<'_> {
         parameter: SymbolHandle,
         requirement: MachineId,
     ) -> Checked<u32> {
-        let unavailable = |what| refuse_at(owner, Unserved::Call(what));
         let source = self.machine_symbol(owner)?;
         let position = self
             .static_parameter_position(source, parameter)
             .and_then(|position| u32::try_from(position).ok())
-            .ok_or_else(|| unavailable("static callback lost its exact parameter position"))?;
+            .ok_or_else(|| identity(owner, "static callback lost its exact parameter position"))?;
         let row = terminal_psi::static_reach::StaticReachParameter {
             owner,
             parameter: position,

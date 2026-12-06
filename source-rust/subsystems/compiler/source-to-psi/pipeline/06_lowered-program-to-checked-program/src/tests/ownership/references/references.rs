@@ -1059,7 +1059,7 @@ fn an_original_returned_reference_keeps_its_backing_and_excludes_its_parent() {
     ));
     assert_eq!(
         conflicts[0].statement,
-        "storage is changed while a conflicting reference remains live"
+        "mutates `original` while local borrow `child` is still active"
     );
 }
 

@@ -3,6 +3,7 @@
 
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/elf64.omg as elf64;
 use {compiler_psi_to_native}/elf64_arm64.omg as elf64_a64;
@@ -106,7 +107,7 @@ requires buf.length == 81920 terminates? {
     ok_s && imp0 == 0 && imp1 == 1 && ok_p && lay.ok && lay.phnum == 5 && lay.has_ver
         && pos.ok && pos.machine_arch == 62 && (r_info0 & 4294967295) == |elf64|::R_X86_64_JUMP_SLOT
         && interp_ok && plt_ok && patch_ok
-        && !neg_wx.ok && neg_wx.err_code == |chk|::CHK_OBJ_WX_VIOLATION
+        && !neg_wx.ok && neg_wx.err_code == |cst|::CHK_OBJ_WX_VIOLATION
         && !bad_lay.ok && !bad_v.ok
 }
 
@@ -185,7 +186,7 @@ requires buf.length == 81920 terminates? {
 
     ok_s && lay.ok && lay.phnum == 4 && etype == 3 && e_entry == 0
         && pos.ok && pos.entry_addr == 0 && bloom_ok && chain_ok
-        && !neg_nodyn.ok && neg_nodyn.err_code == |chk|::CHK_OBJ_ENTRY_OR_RELOC
+        && !neg_nodyn.ok && neg_nodyn.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
 }
 
 // --- G4: Dynamic Mach-O ARM64 (MH_EXECUTE, 16 KiB pages, stubs/GOT, chained fixups, SHA-256 sig) ---
@@ -434,7 +435,7 @@ requires buf.length == 81920 terminates? {
 
     glay.ok && gpos.ok && gui_sub == |pe64|::PE_SUBSYS_GUI
         && elay.ok && epos.ok && efi_sub == |pe64|::PE_SUBSYS_EFI_APP && efi_stk >= 131072 && reloc_sz == 12
-        && !neg_efi_v.ok && neg_efi_v.err_code == |chk|::CHK_OBJ_HEADER
+        && !neg_efi_v.ok && neg_efi_v.err_code == |cst|::CHK_OBJ_HEADER
         && !blay.ok && !slay.ok
 }
 

@@ -120,7 +120,7 @@ impl<'a> Storage<'a> {
                             resident,
                         )
                         .map(|_| true)
-                        .map_err(|reason| self.unsupported(concerns, reason))?,
+                        .map_err(|reason| self.foreign(concerns, reason))?,
                         None => terminal_semantics::access_reference_correspondence(
                             self.module,
                             actual,
@@ -128,7 +128,7 @@ impl<'a> Storage<'a> {
                             source.access,
                         )
                         .map(|_| true)
-                        .map_err(|reason| self.unsupported(concerns, &reason))?,
+                        .map_err(|reason| self.access_correspondence_refusal(concerns, &reason))?,
                     },
                     _ => false,
                 }
@@ -138,7 +138,7 @@ impl<'a> Storage<'a> {
                     self.lowered,
                     source.place,
                 )
-                .map_err(|reason| self.unsupported(concerns, reason))?;
+                .map_err(|reason| self.reference_view_refusal(concerns, reason))?;
                 if storage.window_end.is_some() {
                     terminal_semantics::reference_byte_window_layouts(
                         self.module,
@@ -146,7 +146,7 @@ impl<'a> Storage<'a> {
                         &source.path,
                         result.structural_type,
                     )
-                    .map_err(|reason| self.unsupported(concerns, reason))?;
+                    .map_err(|reason| self.reference_view_refusal(concerns, reason))?;
                     storage.stored_scalar.is_none()
                 } else {
                     let offset = tables.values.get(storage.byte_offset).ok_or_else(|| {
@@ -155,7 +155,7 @@ impl<'a> Storage<'a> {
                     let terminal_check_tables::values::ValueOrigin::Operation(producer) =
                         offset.origin
                     else {
-                        return Err(self.unsupported(
+                        return Err(self.foreign(
                             concerns,
                             "reference view offset without captured geometry evidence",
                         ));
@@ -190,7 +190,7 @@ impl<'a> Storage<'a> {
                             storage.byte_offset,
                         )
                     {
-                        return Err(self.unsupported(
+                        return Err(self.foreign(
                             concerns,
                             "reference view offset without captured geometry evidence",
                         ));
@@ -202,7 +202,7 @@ impl<'a> Storage<'a> {
                         result.structural_type,
                         storage.stored_scalar,
                     )
-                    .map_err(|reason| self.unsupported(concerns, reason))?
+                    .map_err(|reason| self.reference_view_refusal(concerns, reason))?
                 }
             } else {
                 match self.shape(&raw, concerns)? {
@@ -532,7 +532,9 @@ impl<'a> Storage<'a> {
             .is_some_and(|ty| ty.id == referent);
             let place = self.argument(source, concerns)?;
             match self.storage_loan_region(references, &place, at, concerns)? {
-                LoanRegion::Storage(backing) => sources.push(backing),
+                LoanRegion::Storage(backing) | LoanRegion::ProviderAndStorage(_, backing) => {
+                    sources.push(backing)
+                }
                 LoanRegion::Provider(_) => sources.push(Backing::direct(place)),
                 LoanRegion::ImmutableImageBytes(_) => {
                     return Err(self.foreign(
@@ -544,5 +546,42 @@ impl<'a> Storage<'a> {
         }
         let backing = Backing::native_address(address, descriptor, sources, exact);
         Ok(LoanRegion::Storage(backing))
+    }
+
+    fn access_correspondence_refusal(&self, concerns: Construct, reason: &str) -> Refusal {
+        let is_malformed = reason
+            .starts_with("RAM interpretation has an invalid placement catalog")
+            || matches!(
+                reason,
+                "placed establishment requires an ordinary reference descriptor"
+                    | "placed establishment cannot acquire access from its result type"
+                    | "RAM interpretation requires one exact retained placement"
+                    | "RAM interpretation must retain its ordinary source schema"
+                    | "RAM source schema is missing"
+                    | "RAM interpretation requires its exact record schema"
+                    | "RAM interpretation lost its exact access slot"
+                    | "RAM interpretation lost its unique source field"
+                    | "RAM region source is not structural"
+            );
+        if is_malformed {
+            self.foreign(concerns, reason)
+        } else {
+            crate::refusal(RefusalReason::Violation, self.machine, concerns, reason)
+        }
+    }
+
+    fn reference_view_refusal(&self, concerns: Construct, reason: &str) -> Refusal {
+        match reason {
+            "reference view source has no fixed incoming storage width"
+            | "reference view source changes its incoming storage width"
+            | "writable reference view cannot preserve the source's validity"
+            | "reference view requires target validity not established by its source bits"
+            | "shared storage view contains bytes not initialized in every case"
+            | "byte view lacks complete readable bit coverage in the fragmented record"
+            | "byte window cannot establish the requested size and alignment" => {
+                crate::refusal(RefusalReason::Violation, self.machine, concerns, reason)
+            }
+            _ => self.foreign(concerns, reason),
+        }
     }
 }

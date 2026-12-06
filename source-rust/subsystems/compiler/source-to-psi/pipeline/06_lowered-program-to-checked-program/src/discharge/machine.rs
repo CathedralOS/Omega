@@ -52,7 +52,7 @@ pub(super) fn machine(
     terminal_machine(&module.machines, id, id)?;
     if !tables.knowledge.is_empty() {
         return Err(refusal(
-            RefusalReason::Unsupported,
+            RefusalReason::ForeignIdentity,
             id,
             Construct::Machine,
             "knowledge rows already present",
@@ -897,7 +897,7 @@ fn check_prepared_machine(
     for ((obligation, row), verdict) in tables.obligations.iter().zip(decided) {
         let verdict = verdict.unwrap_or_else(|| {
             Err(refusal(
-                RefusalReason::Unsupported,
+                RefusalReason::ForeignIdentity,
                 id,
                 Construct::Obligation(obligation),
                 "obligation left undecided",

@@ -1390,17 +1390,17 @@ pub(crate) fn arrival_goal<'a>(
         .erased_scalar_formals
         .iter()
         .zip(erased_arguments)
-        .map(|(formal, term)| match term {
-            ScalarTerm::Value { .. }
-            | ScalarTerm::Integer { .. }
-            | ScalarTerm::Boolean(_)
-            | ScalarTerm::DeclarationApplication { .. } => Ok((formal.id, term.clone())),
-            _ => Err(refusal(
-                RefusalReason::Unsupported,
-                id,
-                concerns,
-                "erased arrival actual outside values, literals, and declaration applications",
-            )),
+        .map(|(formal, term)| {
+            if term.scalar_type() == formal.scalar_type {
+                Ok((formal.id, term.clone()))
+            } else {
+                Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    concerns,
+                    "erased arrival actual type differs from the join formal",
+                ))
+            }
         })
         .collect::<Checked<Vec<_>>>()?;
     let renaming: Vec<(ValueId, ValueId)> = join
@@ -1474,7 +1474,7 @@ pub(crate) fn arrival_goal<'a>(
                     &rename(&original.predicate, &renaming),
                     &roots,
                 )
-                .map_err(|detail| refusal(RefusalReason::Unsupported, id, concerns, detail))?;
+                .map_err(|detail| refusal(RefusalReason::ForeignIdentity, id, concerns, detail))?;
             lowered
                 .contract
                 .requires
@@ -1506,5 +1506,127 @@ pub(crate) fn arrival_goal<'a>(
         Ok(connective(vec![stated, original], true))
     } else {
         Ok(stated)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::RouteVerdict;
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarTerm};
+    use terminal_check_tables::RefusalReason;
+    use terminal_check_tables::obligations::ObligationKind;
+
+    fn lower_entry(source: &str) -> crate::lowering::Elaboration {
+        let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
+        let typed = crate::prepare_fixture(typed);
+        let root = typed
+            .trees()
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == "entry")
+            .unwrap()
+            .symbol;
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[root],
+                subjects: &[],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("lower the join fixture")
+        .program;
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+        else {
+            panic!("prepare the join fixture");
+        };
+        prepared
+            .closure
+            .unwrap_or_else(|refusal| panic!("{}", refusal.detail))
+    }
+
+    #[test]
+    fn erased_arithmetic_arrival_actuals_are_judged_on_join_edges() {
+        let source = r#"
+machine entry(remaining: u64, cap [erased]: u64) -> u64
+requires remaining <= cap
+requires cap < 100u64
+terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> entry(remaining - 1u64, cap),
+        false -> 0u64
+    }
+}
+"#;
+        let base = lower_entry(source);
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let one = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(1)).unwrap();
+
+        let rewrite_backedge_erased = |term_fn: &dyn Fn(ScalarTerm) -> ScalarTerm| {
+            let mut form = base.clone();
+            let machine = &mut form.module.machines[0];
+            let entry = machine.entry;
+            let mut updated = 0usize;
+            for block in &mut machine.blocks {
+                if block.id == entry {
+                    continue;
+                }
+                if let terminal_psi::Terminator::Jump {
+                    erased_arguments, ..
+                } = &mut block.terminator
+                    && let Some(arg) = erased_arguments.first_mut()
+                {
+                    *arg = term_fn(arg.clone());
+                    updated += 1;
+                }
+            }
+            assert_eq!(
+                updated, 1,
+                "expected one backedge erased argument to rewrite"
+            );
+            form
+        };
+
+        // Positive: `cap - 1u64` is an `ExactIntegerSubtract` erased arrival
+        // actual; under `remaining > 0 && remaining <= cap && cap < 100`, both
+        // `remaining - 1 <= cap - 1` and `cap - 1 < 100` hold on the backedge.
+        let valid = rewrite_backedge_erased(&|cap| {
+            ScalarTerm::exact_integer_subtract(u64_ty, cap, one.clone()).unwrap()
+        });
+        let accepted = crate::judge(Ok(valid)).expect("judge valid erased arithmetic join");
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "erased arithmetic arrival actual on join edge must be judged: {accepted:?}"
+        );
+
+        // Negative twin: `cap + 1u64` breaks `requires cap < 100u64` when `cap == 99`.
+        let invalid = rewrite_backedge_erased(&|cap| {
+            ScalarTerm::exact_integer_add(u64_ty, cap, one.clone()).unwrap()
+        });
+        let rejected = crate::judge(Ok(invalid)).expect("judge invalid erased arithmetic join");
+        assert!(
+            matches!(
+                rejected,
+                RouteVerdict::Rejected { ref unproved, .. }
+                    if unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::ArrivalInvariant { .. }))
+            ),
+            "violated erased arithmetic join invariant must reject at ArrivalInvariant: {rejected:?}"
+        );
+
+        // Malformed IR: a `bool` erased arrival actual for a `u64` formal
+        // reports `ForeignIdentity`, not `Unsupported`.
+        let mismatched = rewrite_backedge_erased(&|_| ScalarTerm::Boolean(true));
+        let refused = crate::judge(Ok(mismatched)).expect_err("type mismatch must refuse");
+        assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
     }
 }

@@ -201,22 +201,26 @@ fn a_constant_read_in_a_nested_machine_selects_the_package_constant() {
 /// its right-hand side and the tail all select it, and `seed` selects the
 /// parameter.
 #[test]
-fn every_use_after_a_let_selects_the_local_it_introduces() {
+fn every_use_of_a_mutable_local_selects_its_declaration() {
     let program =
         "machine step(seed: u8) -> u8 { mutable total: u8 = seed; total = total + 1; total }";
     let trees = resolved(&[("main.omg", program)]);
-    let local = declared("Local", "step\\entry\\total", 0, 43);
-    assert_eq!(
-        uses(&trees, "total"),
-        [
-            ((0, 61), local.clone()),
-            ((0, 69), local.clone()),
-            ((0, 80), local)
-        ]
-    );
+    let mut totals = program.match_indices("total").map(|(offset, _)| offset);
+    let local = declared("Local", "step\\entry\\total", 0, totals.next().unwrap());
+    let expected: Vec<_> = totals.map(|offset| ((0, offset), local.clone())).collect();
+    assert_eq!(expected.len(), 3);
+    assert_eq!(uses(&trees, "total"), expected);
     assert_eq!(
         uses(&trees, "seed"),
-        [((0, 55), declared("Parameter", "step\\entry\\seed", 0, 13))]
+        [(
+            (0, program.rfind("seed").unwrap()),
+            declared(
+                "Parameter",
+                "step\\entry\\seed",
+                0,
+                program.find("seed").unwrap()
+            )
+        )]
     );
 }
 

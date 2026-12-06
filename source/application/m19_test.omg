@@ -27,6 +27,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/elf64.omg as elf64;
 use {compiler_psi_to_native}/elf64_arm64.omg as elf64_a64;
@@ -289,7 +290,7 @@ machine g6_component_wx_macos() -> bool terminates? {
 
 // --- Group 7: Program launch delegation, two-axis 16-bit PhysicalAuthorityClass, Network + 5 children ---
 
-machine g7_launch_phys_network(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine g7_launch_phys_network(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     let g_ok: |cli|::LaunchGrant  = |cli|::LaunchGrant { explicitly_delegated: true, allowed_exe_hash: 5555 };
     let g_def: |cli|::LaunchGrant = |cli|::LaunchGrant { explicitly_delegated: false, allowed_exe_hash: 5555 };
     let ok_launch: bool = |cli|::check_program_launch(g_ok, 5555) == 0
@@ -312,7 +313,7 @@ machine g7_launch_phys_network(prog: @mutable |arena|::ProgramArena, ir: @mutabl
         && push_m19_op(ir, |fir|::OP_PHYS_AUTH_CHK, remote_ex as u64, |cli|::PHYS_HOST_NET_STACK as u64, 1)
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_PHYS_AUTHORITY;
+        && cs.err_kind == |cst|::CHK_PHYS_AUTHORITY;
 
     // Network + 5 children closure:
     let closed_send: u64 = |cli|::close_network_reach(|cli|::SVC_NET_SEND);
@@ -359,7 +360,7 @@ machine g8_scoped_config_ocreq() -> bool terminates? {
 
 // --- Group 9: Pre-opt behavior exclusions, opt rollback & boundary shapes ---
 
-machine g9_exclusions_opt_shapes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine g9_exclusions_opt_shapes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     // Slot 1: clean pre-opt summary (no Trap, no Console, history retained).
     // Slot 2: pre-opt had Trap (even if post-opt pruned it), history retained.
@@ -376,12 +377,12 @@ machine g9_exclusions_opt_shapes(prog: @mutable |arena|::ProgramArena, ir: @muta
         && push_m19_op(ir, |fir|::OP_BEHAVIOR_EXCL_CHK, s2, |arena|::CRASH_TRAP as u64, 0)
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_BEHAVIOR_EXCLUDED;
+        && cs.err_kind == |cst|::CHK_BEHAVIOR_EXCLUDED;
     let excl_neg_hist: bool = s3 == 3 && begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_BEHAVIOR_EXCL_CHK, s3, 0, 0)
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_BEHAVIOR_EXCLUDED;
+        && cs.err_kind == |cst|::CHK_BEHAVIOR_EXCLUDED;
 
     // Optimizations empty-default + `--disable-optimization` rollback + unknown pass refusal:
     let opt0: |cli|::OptSelection = |cli|::OptSelection { enabled_mask: 0, rollback_mask: 0, ok: true };
@@ -401,19 +402,19 @@ machine g9_exclusions_opt_shapes(prog: @mutable |arena|::ProgramArena, ir: @muta
         && push_m19_op(ir, |fir|::OP_BOUNDARY_SHAPE_CHK, |fir|::BSHAPE_ALL_ERASED, 0, 0)
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_BOUNDARY_SHAPE;
+        && cs.err_kind == |cst|::CHK_BOUNDARY_SHAPE;
     let sh_neg_slice: bool = begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_BOUNDARY_SHAPE_CHK, |fir|::BSHAPE_BARE_SLICE, 1, 0)
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_BOUNDARY_SHAPE;
+        && cs.err_kind == |cst|::CHK_BOUNDARY_SHAPE;
 
     excl_pos && excl_neg_trap && excl_neg_hist && ok_opt && sh_pos && sh_neg_erased && sh_neg_slice
 }
 
 // --- Group 10: Quotients (`MereEquivalence`/`IsMere`, opacity, `lift`/`define`, `DecidesEquivalence`) ---
 
-machine g10_quotients(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine g10_quotients(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     let fl_full: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_IS_MERE | |arena|::QUOTF_OPAQUE | |arena|::QUOTF_DECIDES_EQ;
     let fl_nomere: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_OPAQUE;
@@ -434,35 +435,35 @@ machine g10_quotients(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::
         && push_m19_op(ir, |fir|::OP_QUOTIENT_PROJECT, q_nomere, 1, 0)
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_QUOTIENT_INVALID;
+        && cs.err_kind == |cst|::CHK_QUOTIENT_INVALID;
 
     // Negative 2: opacity breach on lift:
     let neg_opaque: bool = begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_QUOTIENT_LIFT, q_ok, 1, 4) // opaque_breach = 1
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_QUOTIENT_INVALID;
+        && cs.err_kind == |cst|::CHK_QUOTIENT_INVALID;
 
     // Negative 3: missing congruence proof on lift:
     let neg_cong: bool = begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_QUOTIENT_LIFT, q_ok, 0, 1) // cong_proved = 0
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_QUOTIENT_INVALID;
+        && cs.err_kind == |cst|::CHK_QUOTIENT_INVALID;
 
     // Negative 4: requesting DecidesEquivalence without conformance:
     let neg_dec: bool = q_nodec == 3 && begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_QUOTIENT_LIFT, q_nodec, 1, 2) // decides_eq = 1
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_QUOTIENT_INVALID;
+        && cs.err_kind == |cst|::CHK_QUOTIENT_INVALID;
 
     pos && neg_mere && neg_opaque && neg_cong && neg_dec
 }
 
 // --- Group 11: Classicality audit (zero Classical rules), scoped contradiction elim & kernel metatheory ---
 
-machine g11_classicality_and_kernel(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine g11_classicality_and_kernel(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     // Exhaustive audit of all 32 certificate rules:
     let ok_audit: bool = |chk|::audit_all_proof_rules_constructive()
@@ -486,42 +487,42 @@ machine g11_classicality_and_kernel(prog: @mutable |arena|::ProgramArena, ir: @m
         && push_m19_op(ir, |fir|::OP_PROOF_RULE_CHECK, 99, 1, |fir|::PROOF_SYSTEM_MARKER_V9)
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_CLASSICAL_RULE;
+        && cs.err_kind == |cst|::CHK_CLASSICAL_RULE;
 
     // Negative 2: contradiction elimination escaping local scope:
     let neg_contra: bool = begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_CONTRA_ELIM, 1, 7, 1) // escapes_scope = 1
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_CLASSICAL_RULE;
+        && cs.err_kind == |cst|::CHK_CLASSICAL_RULE;
 
     // Negative 3: kernel prefix-order violation (ref_decl 5 >= decl 5):
     let neg_pref: bool = begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_KERNEL_SIG_CHECK, 5, 5, 1)
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_KERNEL_PREFIX_ORDER;
+        && cs.err_kind == |cst|::CHK_KERNEL_PREFIX_ORDER;
 
     // Negative 4: non-strictly-positive inductive constructor:
     let neg_pos: bool = begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_KERNEL_SIG_CHECK, 5, 2, 0) // strict_pos = 0
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_KERNEL_STRICT_POS;
+        && cs.err_kind == |cst|::CHK_KERNEL_STRICT_POS;
 
     // Negative 5: budgeted conversion exceeds StepCeiling -> Incomplete:
     let neg_bud: bool = begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_KERNEL_CONVERT, 150, 100, 0)
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_KERNEL_STEP_CEILING;
+        && cs.err_kind == |cst|::CHK_KERNEL_STEP_CEILING;
 
     ok_audit && pos && neg_class && neg_contra && neg_pref && neg_pos && neg_bud
 }
 
 // --- Group 12: `psi-execution-admission`, pre-opt history retention & `structural_predicates` ---
 
-machine g12_psi_admission_and_struct_pred(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+machine g12_psi_admission_and_struct_pred(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     // `psi-execution-admission` rules:
     let ok_admit: bool = |psi|::admit_psi_execution(|psi|::PSI_ADMIT_TRUSTED, |psi|::PSI_USE_NATIVE, true, true)
@@ -555,12 +556,12 @@ machine g12_psi_admission_and_struct_pred(prog: @mutable |arena|::ProgramArena, 
         && push_m19_op(ir, |fir|::OP_STRUCT_PRED_EQ, sp_erased, 0, |arena|::SPRED_SHAPE_ALL_ERASED as u64)
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_STRUCT_PRED_CANON;
+        && cs.err_kind == |cst|::CHK_STRUCT_PRED_CANON;
     let p3_neg_ieee: bool = sp_ieee_bad == 3 && begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_STRUCT_PRED_EQ, sp_ieee_bad, 0, |arena|::SPRED_SHAPE_RECORD as u64)
         && finish_m19_ir(ir)
         && !|chk|::check_machine(prog, ir, cs)
-        && cs.err_kind == |chk|::CHK_STRUCT_PRED_CANON;
+        && cs.err_kind == |cst|::CHK_STRUCT_PRED_CANON;
 
     ok_admit && ok_hist && ok_sp_psi && p3_pos && p3_neg_erased && p3_neg_ieee
 }
@@ -569,7 +570,7 @@ machine g12_psi_admission_and_struct_pred(prog: @mutable |arena|::ProgramArena, 
 public machine run_all_diag(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> u64 terminates? {
     transition {
         !g1_package_key()                              -> 1,

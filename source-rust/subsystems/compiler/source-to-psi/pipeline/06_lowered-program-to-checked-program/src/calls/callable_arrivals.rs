@@ -116,7 +116,7 @@ fn check_witness(
         if !result.conflicts.is_empty() {
             return Err(
                 crate::verdict::Roster::of(elaboration).locate(crate::refusal(
-                    RefusalReason::Unsupported,
+                    RefusalReason::Conflict,
                     machine,
                     Construct::Machine,
                     "internal compiler error: call proof is missing its loan check",
