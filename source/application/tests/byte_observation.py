@@ -6,6 +6,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from spec_parity import (
+    RUST_ERROR_LOCATION_RE, SOURCE_COMPILER_ERR_RE, first_error_line, unjudged_refusal,
+)
+
 
 FIXTURE = Path(__file__).resolve().parent / "byte_observation"
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -103,18 +107,95 @@ def run_native(compiler, directory, target, expected_exit=0):
         )
 
 
-def check_rejected(compilers, directory, entry, label):
-    for compiler in compilers:
-        result = subprocess.run(
-            [str(compiler), "--check", "--target", "linux_x86_64", entry],
-            cwd=directory,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if result.returncode == 0:
-            raise AssertionError(f"{label} ({compiler}): unexpectedly accepted")
+SCALAR_ARGUMENT_LIMIT = "not supported yet: call argument for a borrowed formal that is not a borrow"
+
+
+def byte_call_outcome(result, rust_reason, lowering_code):
+    primary = first_error_line(result.stderr)
+    if result.returncode != 1 or not primary:
+        return None
+    diagnostics = result.stderr + "\n" + result.stdout
+    if "Traceback (most recent call last):" in diagnostics:
+        return None
+
+    message = RUST_ERROR_LOCATION_RE.sub("", primary).removeprefix("error:").lstrip()
+    if rust_reason == SCALAR_ARGUMENT_LIMIT and message.startswith(rust_reason):
+        # The Rust checker explicitly declines to judge this argument. Report
+        # that limitation only if the compiler reported no other failure.
+        rest = diagnostics.replace(primary, "", 1)
+        if not first_error_line(rest) and not unjudged_refusal(rest):
+            return "checker limitation"
+        return None
+    if unjudged_refusal(diagnostics):
+        return None
+    if source := SOURCE_COMPILER_ERR_RE.fullmatch(primary):
+        if (source["cmd"], source["path"], source["stage"], int(source["code"])) == (
+            "check", "main.omg", "lower", lowering_code
+        ):
+            return "refused"
+    elif message.startswith(rust_reason):
+        return "refused"
+    return None
+
+
+def check_rejection_pair(compilers, directory, label, invalid, repaired, rust_reason, lowering_code):
+    entry = directory / "main.omg"
+    for source, should_pass in ((invalid, False), (repaired, True)):
+        entry.write_text(source)
+        for compiler in compilers:
+            result = subprocess.run(
+                [str(compiler), "--check", "--target", "linux_x86_64", entry.name],
+                cwd=directory, stdin=subprocess.DEVNULL, capture_output=True,
+                text=True, timeout=120,
+            )
+            output = result.stderr + "\n" + result.stdout
+            if should_pass:
+                if result.returncode == 0:
+                    continue
+                expected = "the repaired program to check"
+            else:
+                outcome = byte_call_outcome(result, rust_reason, lowering_code)
+                if outcome == "checker limitation":
+                    print(f"{label} ({compiler}): {outcome}: {rust_reason}", flush=True)
+                if outcome:
+                    continue
+                expected = f"the byte-call refusal ({rust_reason} or lower {lowering_code})"
+            raise AssertionError(f"{label} ({compiler}): expected {expected}, exit {result.returncode}\n{output}")
+
+
+def check_lookup_and_argument_pairs(compilers, root):
+    (root / "other.omg").write_text("public machine unrelated() -> bool { true }\n")
+    byte_import = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
+    view = "machine main() { let a: [u8; 1] = [65]; let _x: bool = "
+
+    def call(alias, member):
+        return f"{view}|{alias}|::{member}(@a[..]); }}\n"
+
+    unknown_call = "this call has no visible declaration in its source scope"
+    good_utf8 = byte_import + call("bytes", "valid_utf8")
+    cases = [
+        (
+            "unknown core byte_observation name", byte_import + call("bytes", "bogus"),
+            good_utf8, unknown_call, 142,
+        ),
+        (
+            "unknown module alias for valid_utf8", call("missing", "valid_utf8"),
+            byte_import.replace("as bytes", "as missing") + call("missing", "valid_utf8"),
+            unknown_call, 142,
+        ),
+    ]
+    for member in ("valid_utf8", "no_nul"):
+        cases.append((
+            f"unrelated module alias for {member}", "use other.omg as bytes;\n" + call("bytes", member),
+            byte_import + call("bytes", member), unknown_call, 142,
+        ))
+    scalar = byte_import + "machine main() { let x: u64 = 65; let _b: bool = |bytes|::valid_utf8(x); }\n"
+    cases.append((
+        "non-slice argument to valid_utf8", scalar, scalar.replace("valid_utf8(x)", 'valid_utf8("A")'),
+        SCALAR_ARGUMENT_LIMIT, 165,
+    ))
+    for label, invalid, repaired, rust_reason, lowering_code in cases:
+        check_rejection_pair(compilers, root, label, invalid, repaired, rust_reason, lowering_code)
 
 
 def check_literal_proofs(compiler, directory, cases):
@@ -459,39 +540,9 @@ def main():
         for compiler in compilers:
             run_native(compiler, root, native_tgt)
 
-    # 3. Compile-time rejections: unknown member, unknown alias, unrelated module, wrong arg type.
     with scratch_dir() as tmp:
-        root = Path(tmp)
-        (root / "other.omg").write_text("public machine unrelated() -> bool { true }\n")
-        negatives = [
-            (
-                "unknown core byte_observation name",
-                "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
-                "machine main() { let a: [u8; 1] = [65]; let _x: bool = |bytes|::bogus(@a[..]); }\n",
-            ),
-            (
-                "unknown module alias for valid_utf8",
-                "machine main() { let a: [u8; 1] = [65]; let _x: bool = |missing|::valid_utf8(@a[..]); }\n",
-            ),
-            (
-                "unrelated module alias for valid_utf8",
-                "use other.omg as bytes;\n"
-                "machine main() { let a: [u8; 1] = [65]; let _x: bool = |bytes|::valid_utf8(@a[..]); }\n",
-            ),
-            (
-                "unrelated module alias for no_nul",
-                "use other.omg as bytes;\n"
-                "machine main() { let a: [u8; 1] = [65]; let _x: bool = |bytes|::no_nul(@a[..]); }\n",
-            ),
-            (
-                "non-slice argument to valid_utf8",
-                "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
-                "machine main() { let x: u64 = 65; let _b: bool = |bytes|::valid_utf8(x); }\n",
-            ),
-        ]
-        for label, src in negatives:
-            (root / "main.omg").write_text(src)
-            check_rejected(compilers, root, "main.omg", label)
+        check_lookup_and_argument_pairs(compilers, Path(tmp))
+
 
 
 if __name__ == "__main__":
