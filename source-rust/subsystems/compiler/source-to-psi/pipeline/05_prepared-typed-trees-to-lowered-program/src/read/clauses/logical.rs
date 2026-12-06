@@ -1473,9 +1473,9 @@ pub(crate) fn projected_arrival(
             && typed.normalized_type_identity(required.return_type)
                 != typed.normalized_type_identity(state.return_type))
     {
-        return Err(refuse_at(
+        return Err(identity(
             entry,
-            Unserved::Contract("projected refinement needs its complete result correspondence"),
+            "projected refinement needs its complete result correspondence",
         ));
     }
     // Use the caller-facing requirement contract for a conformer; the
@@ -1509,11 +1509,9 @@ pub(crate) fn projected_arrival(
                     && typed.normalized_type_identity(signature.return_type)
                         != typed.normalized_type_identity(required.return_type))
             {
-                return Err(refuse_at(
+                return Err(identity(
                     callee,
-                    Unserved::Contract(
-                        "projected interface needs its complete result correspondence",
-                    ),
+                    "projected interface needs its complete result correspondence",
                 ));
             }
             // The closed header holds the substituted contract; its template

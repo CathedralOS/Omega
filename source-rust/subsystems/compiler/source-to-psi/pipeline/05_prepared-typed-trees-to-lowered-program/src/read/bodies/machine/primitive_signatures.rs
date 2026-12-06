@@ -1,4 +1,5 @@
 use super::*;
+use crate::publication::identity as foreign;
 use semantic_vocabulary::Proposition;
 
 impl<'t> Program<'t> {
@@ -42,13 +43,12 @@ impl<'t> Program<'t> {
         target: SymbolHandle,
     ) -> Checked<Signature> {
         use language_core::sealed_intrinsics::CompilerPrimitive;
-        let unavailable = |detail| refuse_at(id, Unserved::Call(detail));
         let Some((CompilerPrimitive::ByteObservation(_), _schema)) = self
             .typed
             .compiler_primitive_schema(target)
-            .map_err(|_| unavailable("byte observation has no complete authenticated schema"))?
+            .map_err(|_| foreign(id, "byte observation has no complete authenticated schema"))?
         else {
-            return Err(unavailable("byte observation has no exact catalog custody"));
+            return Err(foreign(id, "byte observation has no exact catalog custody"));
         };
         self.served(id, target)?;
         let (machine, state) = self.declaration(id, target)?;
@@ -67,7 +67,7 @@ impl<'t> Program<'t> {
                 formal.is_const || formal.is_mutable
                 || formal.relevance != language_core::BindingRelevance::Relevant)
         {
-            return Err(unavailable("byte observation has another static, operational or entry contract"));
+            return Err(foreign(id, "byte observation has another static, operational or entry contract"));
         }
         let signature = self.pure_primitive_contract(id, machine, state)?;
         let valid_parameter = match signature.parameters.as_slice() {
@@ -108,7 +108,8 @@ impl<'t> Program<'t> {
             || machine.suspends
             || machine.blocks
         {
-            return Err(unavailable(
+            return Err(foreign(
+                id,
                 "byte observation differs from its complete pure byte-view contract",
             ));
         }
@@ -135,11 +136,10 @@ impl<'t> Program<'t> {
             &[],
             bound,
         )?;
-        signature.termination =
-            {
-                self.published_premises(id, machine, signature.termination_premises.len())?;
-                self.termination(machine)
-            };
+        signature.termination = {
+            self.published_premises(id, machine, signature.termination_premises.len())?;
+            self.termination(machine)
+        };
         signature.reaches = self.reach_ceiling(id, machine.symbol, machine.service_reach_row)?;
         signature.invokes = self.entry_ceiling(
             id,
@@ -176,22 +176,21 @@ impl<'t> Program<'t> {
         Signature,
     )> {
         use language_core::sealed_intrinsics::CompilerPrimitive;
-        let unavailable = |detail| refuse_at(id, Unserved::Call(detail));
         let Some((CompilerPrimitive::PackedInteger(primitive), _schema)) = self
             .typed
             .compiler_primitive_schema(target)
-            .map_err(|_| unavailable("packed operation has no complete authenticated schema"))?
+            .map_err(|_| foreign(id, "packed operation has no complete authenticated schema"))?
         else {
-            return Err(unavailable("packed operation has no exact catalog custody"));
+            return Err(foreign(id, "packed operation has no exact catalog custody"));
         };
         if immediates.len() != primitive.immediates() {
-            return Err(unavailable("packed operation immediate count mismatch"));
+            return Err(foreign(id, "packed operation immediate count mismatch"));
         }
         self.served(id, target)?;
         let (machine, state) = self.declaration(id, target)?;
         let type_parameters = self.typed.machine_type_parameters(machine);
         if type_parameters.len() != immediates.len() {
-            return Err(unavailable("packed operation header parameter mismatch"));
+            return Err(foreign(id, "packed operation header parameter mismatch"));
         }
         let bound: Vec<_> = type_parameters
             .iter()
@@ -251,7 +250,8 @@ impl<'t> Program<'t> {
             || machine.suspends
             || machine.blocks
         {
-            return Err(unavailable(
+            return Err(foreign(
+                id,
                 "packed operation lost its shared arrays, owned result or pure contract",
             ));
         }
@@ -265,13 +265,18 @@ impl<'t> Program<'t> {
     ) -> Checked<MachineId> {
         use crate::source_state::data::TypeParameterKind;
         use language_core::sealed_intrinsics::CompilerPrimitive;
-        let unavailable = |detail| refuse_at(caller, Unserved::Call(detail));
-        let Some((CompilerPrimitive::PackedInteger(primitive), _)) = self
-            .typed
-            .compiler_primitive_schema(target)
-            .map_err(|_| unavailable("packed operation has no complete authenticated schema"))?
+        let Some((CompilerPrimitive::PackedInteger(primitive), _)) =
+            self.typed.compiler_primitive_schema(target).map_err(|_| {
+                foreign(
+                    caller,
+                    "packed operation has no complete authenticated schema",
+                )
+            })?
         else {
-            return Err(unavailable("packed operation has no exact catalog custody"));
+            return Err(foreign(
+                caller,
+                "packed operation has no exact catalog custody",
+            ));
         };
         let origin = RequirementHeaderOrigin::Declared(target);
         for &(known, id) in &self.requirement_headers {
@@ -287,41 +292,35 @@ impl<'t> Program<'t> {
             }
         }
         let id = self.read_row(target, |program, id| {
-            let row_unavailable = |detail| refuse_at(id, Unserved::Call(detail));
             let Some((CompilerPrimitive::PackedInteger(primitive), _)) = program
                 .typed
                 .compiler_primitive_schema(target)
                 .map_err(|_| {
-                    row_unavailable("packed operation has no complete authenticated schema")
+                    foreign(id, "packed operation has no complete authenticated schema")
                 })?
             else {
-                return Err(row_unavailable(
-                    "packed operation has no exact catalog custody",
-                ));
+                return Err(foreign(id, "packed operation has no exact catalog custody"));
             };
             program.served(id, target)?;
             let (machine, state) = program.declaration(id, target)?;
             let type_parameters = program.typed.machine_type_parameters(machine);
             if type_parameters.len() != primitive.immediates() {
-                return Err(row_unavailable(
-                    "packed operation header parameter mismatch",
-                ));
+                return Err(foreign(id, "packed operation header parameter mismatch"));
             }
             let mut rigid = Vec::with_capacity(type_parameters.len());
             for parameter in &type_parameters {
                 if parameter.bounds != crate::source_state::data::DataProperties::default() {
-                    return Err(row_unavailable("packed operation parameter has bounds"));
+                    return Err(foreign(id, "packed operation parameter has bounds"));
                 }
                 let (TypeParameterKind::Const { type_reference }
                 | TypeParameterKind::Value { type_reference }) = parameter.kind
                 else {
-                    return Err(row_unavailable(
-                        "packed operation parameter must be a constant",
-                    ));
+                    return Err(foreign(id, "packed operation parameter must be a constant"));
                 };
                 let scalar_type = program.scalar_type(id, type_reference)?;
                 let semantic_vocabulary::ScalarType::Integer(int_type) = scalar_type else {
-                    return Err(row_unavailable(
+                    return Err(foreign(
+                        id,
                         "packed operation constant parameter must be an integer",
                     ));
                 };
@@ -329,7 +328,8 @@ impl<'t> Program<'t> {
                     || int_type.bits() != Some(64)
                     || int_type.is_address()
                 {
-                    return Err(row_unavailable(
+                    return Err(foreign(
+                        id,
                         "packed operation constant parameter must be u64",
                     ));
                 }
@@ -360,8 +360,7 @@ impl<'t> Program<'t> {
             program.lifetime_owner = owner;
             program.elision = elision;
             let (mut signature, names) = read?;
-            signature.termination =
-                {
+            signature.termination = {
                 program.published_premises(id, machine, signature.termination_premises.len())?;
                 program.termination(machine)
             };
@@ -423,7 +422,8 @@ impl<'t> Program<'t> {
                 || machine.suspends
                 || machine.blocks
             {
-                return Err(row_unavailable(
+                return Err(foreign(
+                    id,
                     "packed operation lost its shared arrays, owned result or pure contract",
                 ));
             }
@@ -462,7 +462,8 @@ impl<'t> Program<'t> {
         if self.typed.symbols.sealed_intrinsic(target)
             != Some(language_core::sealed_intrinsics::SealedIntrinsic::FloatOperationRequirement)
         {
-            return Err(unavailable(
+            return Err(foreign(
+                id,
                 "numeric primitive has no exact catalog custody",
             ));
         }
@@ -470,11 +471,11 @@ impl<'t> Program<'t> {
             crate::source_state::declarations::intrinsic_requirements::IntrinsicRequirement::by_symbol(
                 self.typed, target,
             )
-            .ok_or_else(|| unavailable("numeric primitive has no complete declaration"))?;
+            .ok_or_else(|| foreign(id, "numeric primitive has no complete declaration"))?;
         let meaning = self
             .typed
             .numeric_intrinsic_execution(target)
-            .ok_or_else(|| unavailable("numeric primitive has no closed semantic meaning"))?;
+            .ok_or_else(|| foreign(id, "numeric primitive has no closed semantic meaning"))?;
         let ensures =
             terminal_semantics::numeric_primitives::ensures(meaning).map_err(unavailable)?;
         let parameters = requirement
@@ -483,7 +484,7 @@ impl<'t> Program<'t> {
             .map(|formal| {
                 let (value_type, erased, borrowed) = self.formal(id, formal)?;
                 if erased || borrowed.is_some() || formal.is_const || formal.is_mutable {
-                    return Err(unavailable("numeric primitive has a noncanonical formal"));
+                    return Err(foreign(id, "numeric primitive has a noncanonical formal"));
                 }
                 Ok(value_type)
             })
@@ -491,9 +492,9 @@ impl<'t> Program<'t> {
         let result = self.result_type(id, requirement.return_type)?;
         let expected = meaning
             .signature()
-            .ok_or_else(|| unavailable("numeric primitive has no scalar signature"))?;
+            .ok_or_else(|| foreign(id, "numeric primitive has no scalar signature"))?;
         let expected_operand = semantic_vocabulary::ScalarType::from_numeric_type(expected.operand)
-            .ok_or_else(|| unavailable("numeric primitive has no scalar operand"))?;
+            .ok_or_else(|| foreign(id, "numeric primitive has no scalar operand"))?;
         let expected_result = terminal_semantics::numeric_primitives::result_scalar_type(meaning)
             .map_err(unavailable)?;
         let expected_policy =
@@ -528,7 +529,8 @@ impl<'t> Program<'t> {
                 .any(|parameter| *parameter != ValueType::plain(expected_operand))
             || !result_matches
         {
-            return Err(unavailable(
+            return Err(foreign(
+                id,
                 "numeric primitive differs from its canonical scalar signature",
             ));
         }
@@ -590,7 +592,7 @@ impl<'t> Program<'t> {
     ) -> Checked<SymbolHandle> {
         self.shared
             .sealed_collection_declaration(self.typed, self.purpose, primitive)
-            .map_err(|detail| refuse_at(id, Unserved::Call(detail)))
+            .map_err(|detail| foreign(id, detail))
     }
 
     /// Read the exact `requires` and `ensures` contract clauses from the
@@ -613,36 +615,40 @@ impl<'t> Program<'t> {
         use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarTerm, ScalarType};
         use terminal_semantics::CollectionExtent;
 
-        let unavailable = |detail| refuse_at(id, Unserved::Call(detail));
         let Some((CompilerPrimitive::Collection(checked), _)) =
             self.typed.compiler_primitive_schema(target).map_err(|_| {
-                unavailable("core indexing declaration has no complete authenticated schema")
+                foreign(
+                    id,
+                    "core indexing declaration has no complete authenticated schema",
+                )
             })?
         else {
-            return Err(unavailable(
+            return Err(foreign(
+                id,
                 "core indexing declaration has no exact catalog custody",
             ));
         };
         if checked != primitive {
-            return Err(unavailable(
+            return Err(foreign(
+                id,
                 "core indexing declaration changed its primitive",
             ));
         }
         let (machine, state) = self.declaration(id, target)?;
         let formals = self.typed.state_parameters(state);
         let u64_type = IntegerType::new(IntegerSign::Unsigned, 64)
-            .map_err(|_| unavailable("u64 count carrier"))?;
+            .map_err(|_| foreign(id, "u64 count carrier"))?;
         let u64_scalar = ScalarType::Integer(u64_type);
         let extent = match extent {
             Some(CollectionExtent::Fixed(length)) => Some(
                 ScalarTerm::integer(u64_type, IntegerValue::Unsigned(u128::from(length)))
-                    .map_err(|_| refuse_at(id, Unserved::Type("fixed array extent literal")))?,
+                    .map_err(|_| foreign(id, "fixed array extent literal"))?,
             ),
             Some(CollectionExtent::Parameter { owner, value }) => {
                 if owner != id {
-                    return Err(refuse_at(
+                    return Err(foreign(
                         id,
-                        Unserved::Type("array extent parameter belongs to another machine"),
+                        "array extent parameter belongs to another machine",
                     ));
                 }
                 let scalar_type = self
@@ -657,12 +663,7 @@ impl<'t> Program<'t> {
                 let scalar_type = self
                     .scalar_applications
                     .scalar_type(application)
-                    .ok_or_else(|| {
-                        refuse_at(
-                            id,
-                            Unserved::Type("array extent application has no scalar type"),
-                        )
-                    })?;
+                    .ok_or_else(|| foreign(id, "array extent application has no scalar type"))?;
                 Some(ScalarTerm::Application {
                     application,
                     scalar_type,
@@ -707,7 +708,7 @@ impl<'t> Program<'t> {
                     | CollectionPrimitive::WriteArray,
                 ) => {
                     let index = index_type.ok_or_else(|| {
-                        unavailable("fixed-array indexing requires an index type")
+                        foreign(id, "fixed-array indexing requires an index type")
                     })?;
                     (ValueType::plain(index), None)
                 }
@@ -716,11 +717,12 @@ impl<'t> Program<'t> {
                 }
                 (2, CollectionPrimitive::Write | CollectionPrimitive::WriteArray) => {
                     let element = element_type
-                        .ok_or_else(|| unavailable("collection write requires an element type"))?;
+                        .ok_or_else(|| foreign(id, "collection write requires an element type"))?;
                     (element, None)
                 }
                 _ => {
-                    return Err(unavailable(
+                    return Err(foreign(
+                        id,
                         "core indexing declaration formal count differs from its primitive",
                     ));
                 }
@@ -749,7 +751,7 @@ impl<'t> Program<'t> {
                 crate::source_state::data::TypeParameterKind::Const { .. }
             ) {
                 let extent_term = extent.clone().ok_or_else(|| {
-                    unavailable("fixed-array core operation lost its extent term")
+                    foreign(id, "fixed-array core operation lost its extent term")
                 })?;
                 // Represent non-literal `Extent` (const parameters and computed
                 // applications) as `collection.length` (`Extent(PlaceId(1))`)
@@ -794,7 +796,7 @@ impl<'t> Program<'t> {
             })
             .count();
         let result_value = ValueId::new(scalar_formals as u64 + 1)
-            .ok_or_else(|| unavailable("collection contract result identity"))?;
+            .ok_or_else(|| foreign(id, "collection contract result identity"))?;
         let required_scope = ClauseScope {
             slots: &slots,
             values: &values,

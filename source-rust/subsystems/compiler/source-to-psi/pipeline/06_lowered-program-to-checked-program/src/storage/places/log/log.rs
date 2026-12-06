@@ -1181,48 +1181,14 @@ impl<'a> Storage<'a> {
                         }
                     }
                 }
-                let (preserves_extent_descriptor, is_run_slice) =
-                    if let OperationKind::BoundaryCall { boundary, .. } = kind {
-                        self.module
-                            .boundary_machine(*boundary)
-                            .and_then(|decl| decl.declaration.as_ref())
-                            .map_or((false, false), |decl| {
-                                (
-                                    matches!(
-                                        decl.execution,
-                                        terminal_psi::CheckedBoundaryExecution::AccessView
-                                            | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                                    ),
-                                    matches!(
-                                        decl.execution,
-                                        terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                                    ),
-                                )
-                            })
-                    } else {
-                        (false, false)
-                    };
                 for argument in kind.structural_arguments() {
                     match argument.access {
                         StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
                             let backed = self.argument(argument, concerns)?;
-                            let only_extent_descriptors = preserves_extent_descriptor
-                                && backed.address_count() > 0
-                                && (0..backed.address_count()).all(|index| {
-                                    let root = backed.address(index).root;
-                                    self.lowered
-                                        .structural_place_type(root)
-                                        .and_then(|ty| self.module.structural_type(ty))
-                                        .is_some_and(|decl| {
-                                            let ident = self
-                                                .module
-                                                .identities
-                                                .text(decl.declaration_identity);
-                                            ident == Some("toolchain::Extent")
-                                                || (is_run_slice && ident == Some("toolchain::Run"))
-                                        })
-                                });
-                            if !only_extent_descriptors {
+                            if !self.operation_preserves_borrowed_extent_descriptor(
+                                operation,
+                                (0..backed.address_count()).map(|i| backed.address(i).root),
+                            ) {
                                 rows.push((backed, Stored::Established));
                             }
                         }
@@ -1412,6 +1378,12 @@ impl<'a> Storage<'a> {
                     else {
                         continue;
                     };
+                    if self.operation_preserves_borrowed_extent_descriptor(
+                        operation,
+                        (0..backing.address_count()).map(|i| backing.address(i).root),
+                    ) {
+                        continue;
+                    }
                     let already_written_at = |block: BlockId, position: usize| {
                         self.log.iter().any(|row| {
                             row.block == block
@@ -1489,6 +1461,47 @@ impl<'a> Storage<'a> {
                 .sort_by_key(|row| (row.block, row.position));
         }
         Ok(())
+    }
+
+    fn operation_preserves_borrowed_extent_descriptor(
+        &self,
+        operation: &Operation,
+        roots: impl ExactSizeIterator<Item = semantic_vocabulary::PlaceId>,
+    ) -> bool {
+        let OperationKind::BoundaryCall { boundary, .. } = &operation.kind else {
+            return false;
+        };
+        let (preserves_extent_descriptor, is_run_slice) = self
+            .module
+            .boundary_machine(*boundary)
+            .and_then(|decl| decl.declaration.as_ref())
+            .map_or((false, false), |decl| {
+                (
+                    matches!(
+                        decl.execution,
+                        terminal_psi::CheckedBoundaryExecution::AccessView
+                            | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                    ),
+                    matches!(
+                        decl.execution,
+                        terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                    ),
+                )
+            });
+        if !preserves_extent_descriptor || roots.len() == 0 {
+            return false;
+        }
+        let mut roots = roots;
+        roots.all(|root| {
+            self.lowered
+                .structural_place_type(root)
+                .and_then(|ty| self.module.structural_type(ty))
+                .is_some_and(|decl| {
+                    let ident = self.module.identities.text(decl.declaration_identity);
+                    ident == Some("toolchain::Extent")
+                        || (is_run_slice && ident == Some("toolchain::Run"))
+                })
+        })
     }
 
     /// The authenticated store log is immutable once captured addresses and

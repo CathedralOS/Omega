@@ -54,7 +54,7 @@ impl Program<'_> {
                         .data_type_parameter_by_symbol(*parameter)
                         .is_none()
                 {
-                    return Err(crate::read::unavailable(
+                    return Err(crate::publication::identity(
                         context,
                         "calling storage has a stale source application binding",
                     ));
@@ -93,7 +93,7 @@ impl Program<'_> {
         source: &SourceCallingPolicies,
     ) -> Checked<PreparedCallingDescriptions> {
         if self.type_purpose != TypePurpose::StorageDescription {
-            return Err(crate::read::unavailable(
+            return Err(crate::publication::identity(
                 context,
                 "calling storage before the complete body closure",
             ));
@@ -114,7 +114,7 @@ impl Program<'_> {
                     .projections_in_context(typed, self.purpose)
                     .next()
                     .ok_or_else(|| {
-                        crate::read::unavailable(
+                        crate::publication::identity(
                             context,
                             "calling ABI has no declaration in the selected checked context",
                         )
@@ -129,7 +129,7 @@ impl Program<'_> {
                         || original.default_eligible != selected.default_eligible
                         || original.physical_owner != selected.physical_owner
                     {
-                        return Err(crate::read::unavailable(
+                        return Err(crate::publication::identity(
                             context,
                             "equal declaration ABI keys have different declarations in the selected checked context",
                         ));
@@ -143,7 +143,7 @@ impl Program<'_> {
                         .as_ref()
                         .map_err(|reason| crate::read::unavailable(context, reason.clone()))?;
                     if projection.parameters.len() != telescope.parameters.len() {
-                        return Err(crate::read::unavailable(
+                        return Err(crate::publication::identity(
                             context,
                             "calling storage differs from its exact native formal telescope",
                         ));
@@ -185,7 +185,7 @@ impl Program<'_> {
                             .type_reference_table
                             .contains_type_reference(projection.result)
                     {
-                        return Err(crate::read::unavailable(
+                        return Err(crate::publication::identity(
                             context,
                             "calling storage lost its explicit result type",
                         ));
@@ -210,7 +210,7 @@ impl Program<'_> {
                     };
                     let storage = (parameters, result, telescope.clone());
                     if agreed.as_ref().is_some_and(|prior| prior != &storage) {
-                        return Err(crate::read::unavailable(
+                        return Err(crate::publication::identity(
                             context,
                             "equal declaration ABI keys have different complete storage projections",
                         ));
@@ -218,7 +218,7 @@ impl Program<'_> {
                     agreed = Some(storage);
                 }
                 let (parameters, result, telescope) = agreed.ok_or_else(|| {
-                    crate::read::unavailable(
+                    crate::publication::identity(
                         context,
                         "calling ABI has no exact source storage projection",
                     )
@@ -240,5 +240,33 @@ impl Program<'_> {
         self.scope = previous_scope;
         self.lifetime_owner = previous_owner;
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn stale_calling_storage_binding_refuses_as_foreign_identity() {
+        let typed = crate::source_state::TypedTrees::default();
+        let mut program = Program::new(&typed, false);
+        let context = MachineId::new(1).unwrap();
+        let refusal = program
+            .bind_calling_storage_substitutions(
+                context,
+                symbols::SymbolHandle::invalid(),
+                &[(
+                    symbols::SymbolHandle::invalid(),
+                    TypeReferenceHandle::invalid(),
+                )],
+            )
+            .unwrap_err();
+        assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            refusal.detail,
+            "calling storage has a stale source application binding"
+        );
     }
 }

@@ -113,7 +113,7 @@ fn emitted(
 #[test]
 fn edge_copy_zero_small_tail_and_bulk_boundary_emit_exact_extents() {
     for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
-        for (size, chunks) in [(0, 0), (1, 1), (15, 4), (4096, 512)] {
+        for (size, chunks) in [(0, 0), (1, 1), (15, 4), (64, 8)] {
             let (instructions, memory, _, _) = emitted(target, size, 0);
             assert_eq!(instructions.len(), 2 + 4 * chunks);
             assert!(
@@ -146,7 +146,7 @@ fn edge_copy_zero_small_tail_and_bulk_boundary_emit_exact_extents() {
                 );
             }
         }
-        let (instructions, memory, _, _) = emitted(target, 4097, 0);
+        let (instructions, memory, _, _) = emitted(target, 65, 0);
         assert_eq!(instructions.len(), 6);
         assert_eq!(
             instructions
@@ -161,7 +161,7 @@ fn edge_copy_zero_small_tail_and_bulk_boundary_emit_exact_extents() {
                 .filter(|access| access.role == SelectedMemoryAccessRole::ReadPlace)
                 .map(|access| access.byte_count)
                 .collect::<Vec<_>>(),
-            [4097]
+            [65]
         );
     }
 }

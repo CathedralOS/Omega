@@ -1,3 +1,4 @@
+use {omega}/language/core/nat.omg;
 use domain/model/model.omg;
 // Sutherland-Hodgman clipping against a*x+b*y<=c. No geometric tolerance
 // changes cell ownership: points exactly on a bisector belong to both closures.
@@ -6,17 +7,18 @@ public machine append(polygon: @mutable |model|::Polygon, x: f64, y: f64) -> boo
         true -> store(polygon, x, y),
         false -> (false)
     }
-    machine store(polygon: @mutable |model|::Polygon, x: f64, y: f64) -> bool {
+    machine store(polygon: @mutable |model|::Polygon, x: f64, y: f64) -> bool requires polygon.count < 32 {
         polygon.x[polygon.count] = x;
         polygon.y[polygon.count] = y;
         polygon.count = polygon.count + 1;
         true
     }
 }
-public machine clip(input: @|model|::Polygon, output: @mutable |model|::Polygon, a: f64, b: f64, c: f64) -> bool terminates? {
+public machine clip(input: @|model|::Polygon, output: @mutable |model|::Polygon, a: f64, b: f64, c: f64) -> bool {
     output.count = 0;
     transition { _ -> edge(input, output, a, b, c, 0) }
-    machine edge(input: @|model|::Polygon, output: @mutable |model|::Polygon, a: f64, b: f64, c: f64, index: u64) -> bool terminates? {
+    machine edge(input: @|model|::Polygon, output: @mutable |model|::Polygon, a: f64, b: f64, c: f64, index: u64) -> bool
+    terminates by index -> |nat|::Nat::IncreasingTo(32) {
         let count: u64 = input.count;
         transition count > 0 && count <= 32 && index < count && index < 32 {
             true -> classify(input, output, a, b, c, index, (index + 1) % count),
@@ -25,7 +27,7 @@ public machine clip(input: @|model|::Polygon, output: @mutable |model|::Polygon,
     }
     machine classify(input: @|model|::Polygon, output: @mutable |model|::Polygon, a: f64, b: f64, c: f64, index: u64, next: u64) -> bool
     requires index < 32 && next < 32
-    terminates?
+    terminates by index -> |nat|::Nat::IncreasingTo(32)
     {
         let start: f64 = a * input.x[index] + b * input.y[index] - c;
         let finish: f64 = a * input.x[next] + b * input.y[next] - c;
@@ -36,7 +38,7 @@ public machine clip(input: @|model|::Polygon, output: @mutable |model|::Polygon,
     }
     machine crossing(input: @|model|::Polygon, output: @mutable |model|::Polygon, a: f64, b: f64, c: f64, index: u64, next: u64, start: f64, finish: f64) -> bool
     requires index < 32 && next < 32
-    terminates?
+    terminates by index -> |nat|::Nat::IncreasingTo(32)
     {
         let fraction: f64 = start / (start - finish);
         let x: f64 = input.x[index] + fraction * (input.x[next] - input.x[index]);
@@ -49,7 +51,7 @@ public machine clip(input: @|model|::Polygon, output: @mutable |model|::Polygon,
     }
     machine endpoint(input: @|model|::Polygon, output: @mutable |model|::Polygon, a: f64, b: f64, c: f64, index: u64, next: u64, finish: f64) -> bool
     requires index < 32 && next < 32
-    terminates?
+    terminates by index -> |nat|::Nat::IncreasingTo(32)
     {
         transition finish <= 0.0 {
             true -> keep(input, output, a, b, c, index, next),
@@ -58,7 +60,7 @@ public machine clip(input: @|model|::Polygon, output: @mutable |model|::Polygon,
     }
     machine keep(input: @|model|::Polygon, output: @mutable |model|::Polygon, a: f64, b: f64, c: f64, index: u64, next: u64) -> bool
     requires index < 32 && next < 32
-    terminates?
+    terminates by index -> |nat|::Nat::IncreasingTo(32)
     {
         let stored: bool = append(output, input.x[next], input.y[next]);
         transition stored {

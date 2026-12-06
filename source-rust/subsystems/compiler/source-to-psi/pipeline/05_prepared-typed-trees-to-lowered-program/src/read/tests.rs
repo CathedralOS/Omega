@@ -1885,17 +1885,17 @@ fn each_dispatch_form_outside_the_slice_is_refused_by_name_or_rejected() {
             .unwrap_err();
         assert_eq!(
             refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
+            terminal_check_tables::RefusalReason::Violation
         );
         refusal.detail
     };
     assert_eq!(
         detail(pattern(truth, ExpressionHandle::invalid())),
-        "transition pattern head that is not a case"
+        "pattern head that is not a case"
     );
     assert_eq!(
         detail(pattern(ExpressionHandle::invalid(), truth)),
-        "transition pattern head that is not a case"
+        "pattern head that is not a case"
     );
 }
 
@@ -1982,10 +1982,14 @@ fn each_place_statement_outside_the_slice_is_refused_by_name() {
         program
             .assignment(id, &slots, &TableAssignment { target, value })
             .unwrap_err()
-            .detail
     };
-    assert_eq!(assigned(whole), "typing assigned value type");
-    assert_eq!(assigned(value), "statement assignment to a projected place");
+    assert_eq!(assigned(whole).detail, "typing assigned value type");
+    let non_place = assigned(value);
+    assert_eq!(
+        non_place.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(non_place.detail, "assignment to a projected place");
     // A binding that is not `mutable` is neither replaced nor stored into.
     let frozen = [Slot {
         symbol: local,
@@ -2036,23 +2040,31 @@ fn each_place_statement_outside_the_slice_is_refused_by_name() {
             )
             .map(drop)
             .unwrap_err()
-            .detail
     };
-    assert_eq!(
-        declared(
-            language_core::LocalBindingRole::Value,
-            ExpressionHandle::invalid()
-        ),
-        "statement uninitialized local without a declared type"
+    let untyped = declared(
+        language_core::LocalBindingRole::Value,
+        ExpressionHandle::invalid(),
     );
     assert_eq!(
-        declared(language_core::LocalBindingRole::RecordPattern, whole),
-        "statement record pattern binding"
+        untyped.reason,
+        terminal_check_tables::RefusalReason::Violation
     );
     assert_eq!(
-        declared(language_core::LocalBindingRole::ArmPattern, whole),
-        "statement arm pattern binding"
+        untyped.detail,
+        "uninitialized local without a declared type"
     );
+    let record_pattern = declared(language_core::LocalBindingRole::RecordPattern, whole);
+    assert_eq!(
+        record_pattern.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(record_pattern.detail, "record pattern binding");
+    let arm_pattern = declared(language_core::LocalBindingRole::ArmPattern, whole);
+    assert_eq!(
+        arm_pattern.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(arm_pattern.detail, "arm pattern binding");
     assert_eq!(
         program
             .expression(id, &slots, named_constant, None)
@@ -2218,21 +2230,35 @@ fn a_record_pattern_is_covered_by_field_symbols_never_by_spellings() {
     let mut refusal = |pattern_subject, pattern_fields, initial_value| {
         read(pattern_subject, pattern_fields, initial_value).unwrap_err()
     };
+    let omitted = refusal(point, partial, subject);
     assert_eq!(
-        refusal(point, partial, subject).detail,
-        "statement record pattern that omits a field"
+        omitted.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(omitted.detail, "record pattern that omits a field");
+    let repeated = refusal(point, duplicate, subject);
+    assert_eq!(
+        repeated.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(repeated.detail, "record pattern repeats a field");
+    let missing_symbol = refusal(point, spelled, subject);
+    assert_eq!(
+        missing_symbol.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
     assert_eq!(
-        refusal(point, duplicate, subject).detail,
-        "typing record pattern repeats a field"
+        missing_symbol.detail,
+        "record pattern field without a symbol"
+    );
+    let foreign_symbol = refusal(point, foreign, subject);
+    assert_eq!(
+        foreign_symbol.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
     assert_eq!(
-        refusal(point, spelled, subject).detail,
-        "spelling record pattern field without a symbol"
-    );
-    assert_eq!(
-        refusal(point, foreign, subject).detail,
-        "spelling record pattern field without a symbol"
+        foreign_symbol.detail,
+        "record pattern field without a symbol"
     );
     let unresolved = refusal(SymbolHandle::invalid(), full, subject);
     assert_eq!(
@@ -2408,11 +2434,12 @@ fn operand_captures_keep_their_complete_binding_type() {
         }
     ));
     let mut refusal = |local: &TableLocalData| {
-        program
-            .local(id, &borrowed, local)
-            .map(drop)
-            .unwrap_err()
-            .detail
+        let refusal = program.local(id, &borrowed, local).map(drop).unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
+        refusal.detail
     };
     assert_eq!(
         refusal(&TableLocalData {
@@ -2420,28 +2447,28 @@ fn operand_captures_keep_their_complete_binding_type() {
             initial_value: borrowed_name,
             ..local.clone()
         }),
-        "statement reference capture without matching storage and access"
+        "reference capture without matching storage and access"
     );
     assert_eq!(
         refusal(&TableLocalData {
             is_mutable: true,
             ..local.clone()
         }),
-        "statement operand capture without its immutable value binding"
+        "operand capture without its immutable value binding"
     );
     assert_eq!(
         refusal(&TableLocalData {
             type_reference: TypeReferenceHandle::invalid(),
             ..local.clone()
         }),
-        "statement operand capture without its retained initializer and type"
+        "operand capture without its retained initializer and type"
     );
     assert_eq!(
         refusal(&TableLocalData {
             initial_value: ExpressionHandle::invalid(),
             ..local
         }),
-        "statement operand capture without its retained initializer and type"
+        "operand capture without its retained initializer and type"
     );
 }
 

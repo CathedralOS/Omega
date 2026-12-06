@@ -2,7 +2,7 @@
 
 This program walks a 3×4 grid using `cells[y * 4 + x]`, with dependent state
 contracts bounding both coordinates. It adds each cell's coordinates to its
-heat; the seeded cell at `(2, 3)` goes from 40 to 45. The required process exit
+heat. The seeded cell in row 2, column 3 goes from 40 to 45. The required process exit
 is **45**. The source uses ordinary initialization, indexed reads/writes,
 conversion calls and state transfers—none needs a sample-specific compiler path.
 
@@ -11,32 +11,34 @@ coordinates and the running maximum travel as state parameters, while per-cell
 calculations are locals. `Grid` contains only the cells and grid dimensions.
 The final state takes only the maximum, not the grid borrow.
 
-From the repository root on macOS ARM64:
+## Run the sample
+
+From the repository root, set the path to the Build file and run the interpreter
+on the host target. The program exits 45 and writes no output.
 
 ```sh
-target/release/omega run samples/cli/collections/heat_grid/main.omg
+sample=samples/programs/collections/heat_grid
+omega run "$sample/build.omg"
 ```
 
-To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/collections/heat_grid` from the repository root.
+To publish and run the Linux x86-64 executable on a matching host:
 
-The first command completes this checkout's package review for measurement and
-checks the native exit oracle. It records acceptance, not a dependency audit.
-The second compares native execution with the checked interpreter; both must
-exit 45. `omega run` interprets for the host target by default.
-The former receiver-based sample produced native and interpreted exit 45 on
-macOS ARM64. That result is not execution evidence for the static migration.
+```sh
+omega --target linux_x86_64 --build-dir build/heat-grid "$sample/build.omg"
+build/heat-grid/omega-program
+```
 
-On Windows at compiler revision `c252be7fa2d1`, the migrated sample passes
-`omega --check` after package review. Native production stops in Omega 05's
-certificate search with `proof_search_integer_certificate_work` exhausted at
-65,536 work units. The original field-based accumulator also fails certificate
-production on this compiler, so this is not a new failure introduced by moving
-the maximum into state parameters. Lowering must consume the retained
-source-checker decisions without re-proving them; raising
-the search limit is not the intended repair. Native and interpreted exit 45
-remain required.
+For the full package review and native/Psi comparison, run
+`mbx xtask sample-gate --filter samples/programs/collections/heat_grid` on the
+target host.
 
-On Windows PowerShell, use `python`, `target/release/omega.exe`, and the gate's
-`--target windows_x86_64`. Matching-host Windows and Linux execution remain
-separate validation requirements; a macOS run does not establish them.
+## Qualification
+
+With compiler revision `4545fd4ccd4`, the published Linux x86-64 executable
+and Linux-target Psi both exited 45. On the same Linux host, the compiler also
+published a Windows x86-64 PE executable, and Windows-target Psi exited 45.
+Execution of that PE on a Windows host remains open.
+
+At revision `c252be7fa2d1`, Windows native publication had stopped at the
+65,536-unit integer-certificate search limit. The earlier receiver-based
+sample produced native and interpreted exit 45 on macOS ARM64.
