@@ -14,7 +14,7 @@ machine consume(first: |producer|::InternetAddress in |producer|::InternetAddres
 }
 machine marker_accepted(marker: |producer|::AdmissionMarker in |producer|::AdmissionMarker::Observed) -> bool { marker.accepted }
 machine observe() -> bool reaches |producer|::AddressParts, |producer|::AddressBridge {
- let marker: |producer|::AdmissionMarker in |producer|::AdmissionMarker::Observed = |producer|::AdmissionMarker { accepted: |producer|::AddressBridge::host(|producer|::AddressBridge::make(10, 66051)) == 66051 };
+ let marker: |producer|::AdmissionMarker in |producer|::AdmissionMarker::Observed = (|producer|::AdmissionMarker { accepted: |producer|::AddressBridge::host(|producer|::AddressBridge::make(10, 66051)) == 66051 }) as + |producer|::AdmissionMarker::Observed;
  let first: |producer|::InternetAddress in |producer|::InternetAddress::Classified = |producer|::AddressBridge::classified_make(10, 66051);
  let moved: |producer|::InternetAddress in |producer|::InternetAddress::Classified = first;
  marker_accepted(marker) && consume(moved, |producer|::AddressBridge::make(44048, 513))

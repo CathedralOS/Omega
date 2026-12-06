@@ -1,1 +1,1 @@
-opaque carrier contains independent ownership or cleanup
+opaque type cannot contain fields with independent ownership or cleanup

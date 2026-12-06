@@ -1,0 +1,7 @@
+{
+  "role": "intended-invalid",
+  "rejection_contains": [
+    "this cast adds `InternetAddress::Classified` in a machine that is not one of the domain's establishment routes",
+    "AddressBridgeProvider::classified_make"
+  ]
+}

@@ -177,6 +177,57 @@ pub(super) fn result_multiplicity_retained(
     )
 }
 
+fn collect_declared_domain_coordinates(
+    source: &source_compiler::representations::source_state::TypedTrees,
+    private_owner: Option<PackageKeyIdentity>,
+    symbol: symbols::SymbolHandle,
+    semantic_id: semantic_vocabulary::SemanticDomainId,
+    coordinates: &mut BTreeSet<(u32, u32, u32)>,
+) -> bool {
+    let mut stack = vec![(symbol, semantic_id)];
+    while let Some((current_symbol, current_id)) = stack.pop() {
+        let Some(definition) = source.domain_definition(current_symbol) else {
+            return false;
+        };
+        if !definition.is_public
+            && (private_owner.is_none()
+                || source.symbols.symbol_package_identity(current_symbol) != private_owner)
+        {
+            return false;
+        }
+        if definition.alias.is_some() {
+            let Ok(members) =
+                source_compiler::representations::source_state::domain::expanded_alias_members(
+                    source,
+                    current_symbol,
+                )
+            else {
+                return false;
+            };
+            for (member, member_id) in members {
+                stack.push((member.symbol, member_id));
+            }
+            continue;
+        }
+        let coordinate = (
+            current_symbol.arena_index(),
+            current_symbol.generation(),
+            current_id.0,
+        );
+        if !coordinates.insert(coordinate) {
+            continue;
+        }
+        for (parent_symbol, parent_id) in
+            source_compiler::representations::source_state::domain::inherited_domain_applications(
+                source, definition,
+            )
+        {
+            stack.push((parent_symbol, parent_id));
+        }
+    }
+    true
+}
+
 pub(super) fn result_domains_retained(
     accepted: &AcceptedTerminalSource,
     result: &BoundaryStructuralResultDeclaration,
@@ -217,23 +268,15 @@ pub(super) fn result_domains_retained(
         for constraint in table.constraints(*constraints) {
             if let TypeConstraintNode::Domain(domain) = constraint
                 && domain.subject == DomainConstraintSubject::Declared
+                && !collect_declared_domain_coordinates(
+                    source,
+                    private_owner,
+                    domain.symbol,
+                    domain.semantic_id,
+                    &mut declared,
+                )
             {
-                let Some(definition) = source.domain_definition(domain.symbol) else {
-                    return false;
-                };
-                if !definition.is_public
-                    && (private_owner.is_none()
-                        || source.symbols.symbol_package_identity(domain.symbol) != private_owner)
-                {
-                    return false;
-                }
-                if !declared.insert((
-                    domain.symbol.arena_index(),
-                    domain.symbol.generation(),
-                    domain.semantic_id.0,
-                )) {
-                    return false;
-                }
+                return false;
             }
         }
         current = *base_type;
@@ -520,16 +563,19 @@ impl FieldDomains<'_> {
             // Scalar predicates are accounted for with the primitive storage.
             return Some(());
         }
+        let mut declared = BTreeSet::new();
         for domain in memberships {
-            let declaration = source.domain_definition(domain.symbol)?;
-            if !declaration.is_public && !self.can_read_private(domain.symbol) {
+            if !collect_declared_domain_coordinates(
+                source,
+                self.private_owner,
+                domain.symbol,
+                domain.semantic_id,
+                &mut declared,
+            ) {
                 return None;
             }
-            let coordinate = (
-                domain.symbol.arena_index(),
-                domain.symbol.generation(),
-                domain.semantic_id.0,
-            );
+        }
+        for coordinate in declared {
             self.pending
                 .remove(&(self.path.clone(), coordinate))
                 .then_some(())?;
@@ -596,16 +642,19 @@ impl FieldDomains<'_> {
                 _ => break,
             }
         }
+        let mut declared = BTreeSet::new();
         for domain in memberships {
-            let declaration = source.domain_definition(domain.symbol)?;
-            if !declaration.is_public && !self.can_read_private(domain.symbol) {
+            if !collect_declared_domain_coordinates(
+                source,
+                self.private_owner,
+                domain.symbol,
+                domain.semantic_id,
+                &mut declared,
+            ) {
                 return None;
             }
-            let coordinate = (
-                domain.symbol.arena_index(),
-                domain.symbol.generation(),
-                domain.semantic_id.0,
-            );
+        }
+        for coordinate in declared {
             self.pending
                 .remove(&(self.path.clone(), coordinate))
                 .then_some(())?;
