@@ -1162,3 +1162,36 @@ machine build(plan: @mutable BuildPlan) {
         }
     }
 }
+
+#[test]
+fn interpreted_linux_cli_entry_borrows_forwarded_utf8_arguments() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/arguments/run/psi_linux_cli_entry");
+    for target in ["linux_x86_64", "linux_arm64"] {
+        let run = |arguments: &[&str]| {
+            Command::new(omega_bin())
+                .current_dir(&fixture)
+                .env("OMEGA_LIBRARY_ROOT", library_root())
+                .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+                .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
+                .args(["run", "--target", target, "build.omg", "--"])
+                .args(arguments)
+                .output()
+                .unwrap()
+        };
+        for arguments in [&[][..], &["a b", "", "é", ""][..]] {
+            let result = run(arguments);
+            assert!(result.status.success(), "{target}: {}", show(&result));
+        }
+        let rejected = run(&["short"]);
+        assert!(
+            !rejected.status.success(),
+            "{target} ignored the guest's argument-count check"
+        );
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("Trap"),
+            "{}",
+            show(&rejected)
+        );
+    }
+}
