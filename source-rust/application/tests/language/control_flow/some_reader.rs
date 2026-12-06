@@ -137,7 +137,7 @@ fn named_opening_refuses_different_element_expired_opening_escape_and_ordinary_b
             format!(
                 "{LOCAL_ELEMENT_SOURCE}\nmachine leak(reader: @mutable Reader<some S>) -> @mutable S {{ reader.state }}\n"
             ),
-            "the declared result exposes a witness outside its package opening",
+            "return type exposes a hidden type outside its opened package",
         ),
         (
             "binder on ordinary generic argument",

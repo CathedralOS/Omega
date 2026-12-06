@@ -1,6 +1,8 @@
 // A helper that returns from either arm of its branch is inlined into its
 // caller's loop; each arm's result reaches the caller.
-machine byte_or(view: @[u8], at: u64, missing: u32) -> u32 {
+machine byte_or(view: @[u8], at: u64, missing: u32) -> u32
+requires missing <= 255
+ensures result <= 255 {
     transition at < view.length {
         true -> (view[at] as u32),
         false -> missing,
