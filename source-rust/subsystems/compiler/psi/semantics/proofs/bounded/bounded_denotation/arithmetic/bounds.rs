@@ -1213,11 +1213,21 @@ impl Denotation {
         let [(Proposition::Equal(result, expr), def_eq)] = defs else {
             return Ok(None);
         };
-        let ScalarTerm::ExactIntegerRemainder {
+        let (ScalarTerm::ExactIntegerRemainder {
             left: dividend,
             right: divisor,
             ..
-        } = expr
+        }
+        | ScalarTerm::WrappingIntegerRemainder {
+            left: dividend,
+            right: divisor,
+            ..
+        }
+        | ScalarTerm::SaturatingIntegerRemainder {
+            left: dividend,
+            right: divisor,
+            ..
+        }) = expr
         else {
             return Ok(None);
         };
@@ -1545,6 +1555,16 @@ impl Denotation {
                     scalar_type,
                     left,
                     right,
+                }
+                | ScalarTerm::WrappingIntegerRemainder {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::SaturatingIntegerRemainder {
+                    scalar_type,
+                    left,
+                    right,
                 },
                 [],
             ) if right.as_ref() == &witness.root => {
@@ -1557,11 +1577,21 @@ impl Denotation {
                 if result != &witness.target {
                     return Ok(None);
                 }
-                let ScalarTerm::ExactIntegerRemainder {
+                let (ScalarTerm::ExactIntegerRemainder {
                     scalar_type,
                     left,
                     right,
-                } = expr
+                }
+                | ScalarTerm::WrappingIntegerRemainder {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::SaturatingIntegerRemainder {
+                    scalar_type,
+                    left,
+                    right,
+                }) = expr
                 else {
                     return Ok(None);
                 };
@@ -1729,11 +1759,21 @@ impl Denotation {
         if !defs.is_empty() {
             return Ok(None);
         }
-        let ScalarTerm::ExactIntegerRemainder {
+        let (ScalarTerm::ExactIntegerRemainder {
             scalar_type,
             left,
             right,
-        } = &witness.target
+        }
+        | ScalarTerm::WrappingIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::SaturatingIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        }) = &witness.target
         else {
             return Ok(None);
         };
@@ -2326,7 +2366,7 @@ impl Denotation {
         x_le_y: TermHandle,
         c_le_neg1: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let (_, _, mul_laws, _, _) = self.integer_div_laws()?;
+        let (_, _, mul_laws) = self.ensure_integer_mul_laws()?;
         let anti_fn = self.constant(mul_laws.int_mul_antitone_neg);
         let yc_le_xc = self
             .arena
@@ -2340,6 +2380,523 @@ impl Denotation {
         let comm_xc = self.arena.apply_binary(comm_fn, x, c);
         let s1 = self.ord_subst(false, true, yc, cy, xc, comm_yc, yc_le_xc)?;
         self.ord_subst(false, false, xc, cx, cy, comm_xc, s1)
+    }
+
+    /// Derive a `BoundRoute::DirectShift` bound (`ExactIntegerShiftLeft` or
+    /// `ExactIntegerShiftRight`) directly in the checked mathematical kernel using
+    /// `int_pow2_mono`, `int_mul_le_mono_*`, and `int_floor_div_{lower,upper}`.
+    pub(super) fn direct_shift_bound_evidence(
+        &mut self,
+        root_bound: &Proposition,
+        root_ev: TermHandle,
+        witness: &IntegerAffineWitness,
+        goal: &Proposition,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if !witness.definition_axioms.is_empty() || !witness.literal_axioms.is_empty() {
+            return Ok(None);
+        }
+        let (value_type, count_type, value, count, left_shift) = match &witness.target {
+            ScalarTerm::ExactIntegerShiftLeft {
+                value_type,
+                count_type,
+                value,
+                count,
+            } => (
+                *value_type,
+                *count_type,
+                value.as_ref(),
+                count.as_ref(),
+                true,
+            ),
+            ScalarTerm::ExactIntegerShiftRight {
+                value_type,
+                count_type,
+                value,
+                count,
+            } => (
+                *value_type,
+                *count_type,
+                value.as_ref(),
+                count.as_ref(),
+                false,
+            ),
+            _ => return Ok(None),
+        };
+        if value != &witness.root || !value_type.is_computational() {
+            return Ok(None);
+        }
+        let Some(bits) = value_type.bits() else {
+            return Ok(None);
+        };
+
+        // Unpack `root_bound` conjunction into `(prop, ev)` parts.
+        let parts: Vec<(&Proposition, TermHandle)> = match root_bound {
+            Proposition::Conjunction(ps) if ps.len() == 1 => vec![(&ps[0], root_ev)],
+            Proposition::Conjunction(ps) if ps.len() >= 2 => {
+                let mut out = Vec::with_capacity(ps.len());
+                let mut rest = root_ev;
+                for (i, p) in ps.iter().enumerate() {
+                    if i + 1 < ps.len() {
+                        out.push((p, self.fst(rest)));
+                        rest = self.snd(rest);
+                    } else {
+                        out.push((p, rest));
+                    }
+                }
+                out
+            }
+            _ => vec![(root_bound, root_ev)],
+        };
+
+        let mut val_bound: Option<(bool, BigInt, TermHandle, TermHandle)> = None;
+        let mut exact_count: Option<(BigInt, TermHandle, &Proposition, TermHandle)> = None;
+        let mut count_lo: Option<(BigInt, TermHandle, TermHandle)> = None;
+        let mut count_hi: Option<(BigInt, TermHandle, TermHandle)> = None;
+
+        for (part, ev) in &parts {
+            match part {
+                Proposition::LessOrEqual(l, r) if r == &witness.root => {
+                    let Some((ty, v)) = l.integer_big() else {
+                        return Ok(None);
+                    };
+                    if ty != value_type || val_bound.is_some() {
+                        return Ok(None);
+                    }
+                    let lt = self.fixed_scalar_term(l)?;
+                    val_bound = Some((true, v, lt, *ev));
+                }
+                Proposition::LessOrEqual(l, r) if l == &witness.root => {
+                    let Some((ty, v)) = r.integer_big() else {
+                        return Ok(None);
+                    };
+                    if ty != value_type || val_bound.is_some() {
+                        return Ok(None);
+                    }
+                    let rt = self.fixed_scalar_term(r)?;
+                    val_bound = Some((false, v, rt, *ev));
+                }
+                Proposition::Equal(l, r) if l == count || r == count => {
+                    let lit = if l == count { r } else { l };
+                    let Some((ty, v)) = lit.integer_big() else {
+                        return Ok(None);
+                    };
+                    if ty != count_type || exact_count.is_some() {
+                        return Ok(None);
+                    }
+                    let lt = self.fixed_scalar_term(lit)?;
+                    exact_count = Some((v, lt, *part, *ev));
+                }
+                Proposition::LessOrEqual(l, r) if r == count => {
+                    let Some((ty, v)) = l.integer_big() else {
+                        return Ok(None);
+                    };
+                    if ty != count_type || v.is_negative() {
+                        return Ok(None);
+                    }
+                    if count_lo.as_ref().is_none_or(|(prior, _, _)| *prior < v) {
+                        let lt = self.fixed_scalar_term(l)?;
+                        count_lo = Some((v, lt, *ev));
+                    }
+                }
+                Proposition::LessOrEqual(l, r) if l == count => {
+                    let Some((ty, v)) = r.integer_big() else {
+                        return Ok(None);
+                    };
+                    if ty != count_type || count_hi.is_some() {
+                        return Ok(None);
+                    }
+                    let rt = self.fixed_scalar_term(r)?;
+                    count_hi = Some((v, rt, *ev));
+                }
+                _ => return Ok(None),
+            }
+        }
+
+        let Some((root_is_lower, bound_val, bound_t, val_ev)) = val_bound else {
+            return Ok(None);
+        };
+        let val_t = self.fixed_scalar_term(value)?;
+        let count_t = self.fixed_scalar_term(count)?;
+        let (core, order, mul_laws, pow2) = self.ensure_integer_pow2_laws()?;
+        let int = self.constant(core.int);
+        let zero_big = BigInt::zero();
+        let neg_one_big = BigInt::from_i64(-1);
+
+        // Resolve `(c_min, c_min_le_count)` and `(c_max, count_le_c_max)`.
+        let (c_min_u32, c_min_le_count, c_max_u32, count_le_c_max) = if let Some((ty, emb)) =
+            count.integer_big()
+        {
+            if ty != count_type || exact_count.is_some() || count_hi.is_some() {
+                return Ok(None);
+            }
+            let Some(c_u64) = emb.to_u64() else {
+                return Ok(None);
+            };
+            let Ok(c_u32) = u32::try_from(c_u64) else {
+                return Ok(None);
+            };
+            let refl = self.le_refl(count_t)?;
+            (c_u32, refl, c_u32, refl)
+        } else if let Some((val, lit_t, eq_prop, eq_ev)) = exact_count {
+            if count_hi.is_some() {
+                return Ok(None);
+            }
+            let Some(c_u64) = val.to_u64() else {
+                return Ok(None);
+            };
+            let Ok(c_u32) = u32::try_from(c_u64) else {
+                return Ok(None);
+            };
+            let Some(eq_lc) = self.directed_prop_eq(eq_prop, eq_ev, lit_t, count_t)? else {
+                return Ok(None);
+            };
+            let Some(eq_cl) = self.directed_prop_eq(eq_prop, eq_ev, count_t, lit_t)? else {
+                return Ok(None);
+            };
+            let eq_to_le = self.constant(order.int_eq_to_le);
+            let le1 = self
+                .arena
+                .apply_arguments(eq_to_le, &[lit_t, count_t, eq_lc]);
+            let le2 = self
+                .arena
+                .apply_arguments(eq_to_le, &[count_t, lit_t, eq_cl]);
+            (c_u32, le1, c_u32, le2)
+        } else {
+            let (lo_v, lo_ev) = if let Some((v, _, ev)) = count_lo {
+                (v, ev)
+            } else if count_type.sign() == IntegerSign::Unsigned {
+                let (ep, ev) = self.carrier_bound(count, true, &count_type)?;
+                let Some((_, v)) = ep.integer_big() else {
+                    return Ok(None);
+                };
+                (v, ev)
+            } else {
+                return Ok(None);
+            };
+            let (hi_v, hi_ev) = if let Some((v, _, ev)) = count_hi {
+                (v, ev)
+            } else {
+                let (ep, ev) = self.carrier_bound(count, false, &count_type)?;
+                let Some((_, v)) = ep.integer_big() else {
+                    return Ok(None);
+                };
+                (v, ev)
+            };
+            let (Some(lo_u64), Some(hi_u64)) = (lo_v.to_u64(), hi_v.to_u64()) else {
+                return Ok(None);
+            };
+            let (Ok(lo_u32), Ok(hi_u32)) = (u32::try_from(lo_u64), u32::try_from(hi_u64)) else {
+                return Ok(None);
+            };
+            (lo_u32, lo_ev, hi_u32, hi_ev)
+        };
+
+        if c_min_u32 > c_max_u32 || c_max_u32 >= u32::from(bits) {
+            return Ok(None);
+        }
+
+        // Derive `d_min_t <= int_pow2 count_t <= d_max_t` and `0 < int_pow2 count_t`.
+        let (c_min_t, z_le_cmin, pow_cmin_eq) =
+            self.pow2_binary_literal_eq(u64::from(c_min_u32))?;
+        let (c_max_t, _, pow_cmax_eq) = self.pow2_binary_literal_eq(u64::from(c_max_u32))?;
+        let d_min_val = BigInt::from_u64(1).shl_bits(c_min_u32 as usize);
+        let d_max_val = BigInt::from_u64(1).shl_bits(c_max_u32 as usize);
+        let d_min_t = self.math_literal(d_min_val.clone())?;
+        let d_max_t = self.math_literal(d_max_val.clone())?;
+        let d_t = self.pow2_term(count_t)?;
+        let pow_cmin_t = self.pow2_term(c_min_t)?;
+        let pow_cmax_t = self.pow2_term(c_max_t)?;
+        let pow_mono = self.constant(pow2.int_pow2_mono);
+        let raw_lo_pow = self
+            .arena
+            .apply_arguments(pow_mono, &[c_min_t, count_t, z_le_cmin, c_min_le_count]);
+        let d_min_le_d = self.ord_subst(
+            false,
+            true,
+            pow_cmin_t,
+            d_min_t,
+            d_t,
+            pow_cmin_eq,
+            raw_lo_pow,
+        )?;
+        let zero_t = self.constant(core.int_zero);
+        let z_le_count = self.ord_trans(
+            false,
+            false,
+            zero_t,
+            c_min_t,
+            count_t,
+            z_le_cmin,
+            c_min_le_count,
+        )?;
+        let raw_hi_pow = self
+            .arena
+            .apply_arguments(pow_mono, &[count_t, c_max_t, z_le_count, count_le_c_max]);
+        let d_le_d_max = self.ord_subst(
+            false,
+            false,
+            pow_cmax_t,
+            d_max_t,
+            d_t,
+            pow_cmax_eq,
+            raw_hi_pow,
+        )?;
+        let Some(z_lt_dmin) = self.big_lt_numeral(&zero_big, &d_min_val)? else {
+            return Ok(None);
+        };
+        let z_lt_d = self.ord_trans(true, false, zero_t, d_min_t, d_t, z_lt_dmin, d_min_le_d)?;
+        let lt_to_le = self.constant(order.int_lt_to_le);
+        let z_le_d = self.arena.apply_arguments(lt_to_le, &[zero_t, d_t, z_lt_d]);
+
+        if left_shift {
+            // Goal is `IntegerMathLessOrEqual(lit, shifted)` or `IntegerMathLessOrEqual(shifted, lit)`.
+            let (goal_lower, goal_lit_t, goal_shift_t) = match goal {
+                Proposition::IntegerMathLessOrEqual(l, r) if root_is_lower => {
+                    (true, self.math_term(l)?, self.math_term(r)?)
+                }
+                Proposition::IntegerMathLessOrEqual(l, r) if !root_is_lower => {
+                    (false, self.math_term(r)?, self.math_term(l)?)
+                }
+                _ => return Ok(None),
+            };
+            let use_max = root_is_lower == bound_val.is_negative();
+            let chosen_c = if use_max { c_max_u32 } else { c_min_u32 };
+            let (d_ch_val, d_ch_t) = if use_max {
+                (&d_max_val, d_max_t)
+            } else {
+                (&d_min_val, d_min_t)
+            };
+            let shifted_val = bound_val.shl_bits(chosen_c as usize);
+            let shifted_t = self.math_literal(shifted_val.clone())?;
+            let val_mul_d = self.binary_terms(BinaryOp::Mul, val_t, d_t)?;
+            let bound_mul_d = self.binary_terms(BinaryOp::Mul, bound_t, d_t)?;
+            let bound_mul_dch = self.binary_terms(BinaryOp::Mul, bound_t, d_ch_t)?;
+
+            // Step 1: `bound * d <= val * d` (if lower) or `val * d <= bound * d` (if upper).
+            let mono_r = self.constant(mul_laws.int_mul_le_mono_right);
+            let step1 = if goal_lower {
+                self.arena
+                    .apply_arguments(mono_r, &[bound_t, val_t, d_t, z_le_d, val_ev])
+            } else {
+                self.arena
+                    .apply_arguments(mono_r, &[val_t, bound_t, d_t, z_le_d, val_ev])
+            };
+
+            // Step 2: compare `bound * d_ch` with `bound * d`.
+            let step2 = if !bound_val.is_negative() {
+                let Some(z_le_b) = self.big_le_numeral(&zero_big, &bound_val)? else {
+                    return Ok(None);
+                };
+                let mono_l = self.constant(mul_laws.int_mul_le_mono_left);
+                if goal_lower {
+                    self.arena
+                        .apply_arguments(mono_l, &[bound_t, d_min_t, d_t, z_le_b, d_min_le_d])
+                } else {
+                    self.arena
+                        .apply_arguments(mono_l, &[bound_t, d_t, d_max_t, z_le_b, d_le_d_max])
+                }
+            } else {
+                let Some(b_le_n1) = self.big_le_numeral(&bound_val, &neg_one_big)? else {
+                    return Ok(None);
+                };
+                if goal_lower {
+                    self.int_mul_le_anti_left(bound_t, d_t, d_max_t, d_le_d_max, b_le_n1)?
+                } else {
+                    self.int_mul_le_anti_left(bound_t, d_min_t, d_t, d_min_le_d, b_le_n1)?
+                }
+            };
+
+            let raw_ord = if goal_lower {
+                self.ord_trans(
+                    false,
+                    false,
+                    bound_mul_dch,
+                    bound_mul_d,
+                    val_mul_d,
+                    step2,
+                    step1,
+                )?
+            } else {
+                self.ord_trans(
+                    false,
+                    false,
+                    val_mul_d,
+                    bound_mul_d,
+                    bound_mul_dch,
+                    step1,
+                    step2,
+                )?
+            };
+            let mul_eq = self.rem_eval_mul_big(&bound_val, d_ch_val)?;
+            let with_lit = self.ord_subst(
+                false,
+                goal_lower,
+                bound_mul_dch,
+                shifted_t,
+                val_mul_d,
+                mul_eq,
+                raw_ord,
+            )?;
+            let with_target = if self.arena.structurally_equal(val_mul_d, goal_shift_t) {
+                with_lit
+            } else if self.arena.structurally_equal(d_t, goal_shift_t)
+                && value
+                    .integer_big()
+                    .is_some_and(|(_, v)| v == BigInt::from_u64(1))
+            {
+                let one_left = self.constant(mul_laws.int_mul_one_left);
+                let eq_1d = self.app(one_left, d_t);
+                self.ord_subst(
+                    false,
+                    !goal_lower,
+                    val_mul_d,
+                    d_t,
+                    shifted_t,
+                    eq_1d,
+                    with_lit,
+                )?
+            } else {
+                return Ok(None);
+            };
+            if self.arena.structurally_equal(shifted_t, goal_lit_t) {
+                return Ok(Some(with_target));
+            }
+            return Ok(None);
+        }
+
+        // Right shift: goal is `LessOrEqual(lit, target)` or `LessOrEqual(target, lit)`.
+        let (goal_lower, goal_lit) = match goal {
+            Proposition::LessOrEqual(l, r) if r == &witness.target && root_is_lower => (true, l),
+            Proposition::LessOrEqual(l, r) if l == &witness.target && !root_is_lower => (false, r),
+            _ => return Ok(None),
+        };
+        let Some((g_ty, g_val)) = goal_lit.integer_big() else {
+            return Ok(None);
+        };
+        if g_ty != value_type {
+            return Ok(None);
+        }
+        let use_max = root_is_lower != bound_val.is_negative();
+        let chosen_c = if use_max { c_max_u32 } else { c_min_u32 };
+        let (d_ch_val, d_ch_t) = if use_max {
+            (&d_max_val, d_max_t)
+        } else {
+            (&d_min_val, d_min_t)
+        };
+        let k_val = bound_val.shr_bits(chosen_c as usize);
+        let k_t = self.math_literal(k_val.clone())?;
+        let (_, _, _, floor_div) = self.integer_floor_div_laws()?;
+
+        let fd_ord = if goal_lower {
+            // Need `k * d <= val_t`, then `int_floor_div_lower`.
+            let kd_t = self.binary_terms(BinaryOp::Mul, k_t, d_t)?;
+            let kd_ch_t = self.binary_terms(BinaryOp::Mul, k_t, d_ch_t)?;
+            let kd_le_kdch = if !k_val.is_negative() {
+                // `k >= 0`, `chosen = c_max`, `d <= d_max` => `k * d <= k * d_max`.
+                let Some(z_le_k) = self.big_le_numeral(&zero_big, &k_val)? else {
+                    return Ok(None);
+                };
+                let mono_l = self.constant(mul_laws.int_mul_le_mono_left);
+                self.arena
+                    .apply_arguments(mono_l, &[k_t, d_t, d_max_t, z_le_k, d_le_d_max])
+            } else {
+                // `k < 0`, `chosen = c_min`, `d_min <= d` => `k * d <= k * d_min`.
+                let Some(k_le_n1) = self.big_le_numeral(&k_val, &neg_one_big)? else {
+                    return Ok(None);
+                };
+                self.int_mul_le_anti_left(k_t, d_min_t, d_t, d_min_le_d, k_le_n1)?
+            };
+            let prod_val = k_val.mul(d_ch_val);
+            let prod_t = self.math_literal(prod_val.clone())?;
+            let mul_eq = self.rem_eval_mul_big(&k_val, d_ch_val)?;
+            let kd_le_prod =
+                self.ord_subst(false, false, kd_ch_t, prod_t, kd_t, mul_eq, kd_le_kdch)?;
+            let Some(prod_le_b) = self.big_le_numeral(&prod_val, &bound_val)? else {
+                return Ok(None);
+            };
+            let kd_le_b =
+                self.ord_trans(false, false, kd_t, prod_t, bound_t, kd_le_prod, prod_le_b)?;
+            let kd_le_val = self.ord_trans(false, false, kd_t, bound_t, val_t, kd_le_b, val_ev)?;
+            let head = self.constant(floor_div.int_floor_div_lower);
+            self.arena
+                .apply_arguments(head, &[val_t, d_t, k_t, z_lt_d, kd_le_val])
+        } else {
+            // Need `val_t < (k + 1) * d`, then `int_floor_div_upper`.
+            let one_big = BigInt::from_u64(1);
+            let one_t = self.constant(core.int_one);
+            let k1_val = k_val.add(&one_big);
+            let k1_t = self.math_literal(k1_val.clone())?;
+            let k_add_1 = self.binary_terms(BinaryOp::Add, k_t, one_t)?;
+            let k1_d_t = self.binary_terms(BinaryOp::Mul, k1_t, d_t)?;
+            let k1_dch_t = self.binary_terms(BinaryOp::Mul, k1_t, d_ch_t)?;
+            let k1dch_le_k1d = if !k1_val.is_negative() {
+                // `k + 1 >= 0`, `chosen = c_min`, `d_min <= d` => `(k+1)*d_min <= (k+1)*d`.
+                let Some(z_le_k1) = self.big_le_numeral(&zero_big, &k1_val)? else {
+                    return Ok(None);
+                };
+                let mono_l = self.constant(mul_laws.int_mul_le_mono_left);
+                self.arena
+                    .apply_arguments(mono_l, &[k1_t, d_min_t, d_t, z_le_k1, d_min_le_d])
+            } else {
+                // `k + 1 < 0`, `chosen = c_max`, `d <= d_max` => `(k+1)*d_max <= (k+1)*d`.
+                let Some(k1_le_n1) = self.big_le_numeral(&k1_val, &neg_one_big)? else {
+                    return Ok(None);
+                };
+                self.int_mul_le_anti_left(k1_t, d_t, d_max_t, d_le_d_max, k1_le_n1)?
+            };
+            let prod_val = k1_val.mul(d_ch_val);
+            let prod_t = self.math_literal(prod_val.clone())?;
+            let mul_eq = self.rem_eval_mul_big(&k1_val, d_ch_val)?;
+            let prod_le_k1d =
+                self.ord_subst(false, true, k1_dch_t, prod_t, k1_d_t, mul_eq, k1dch_le_k1d)?;
+            let Some(b_lt_prod) = self.big_lt_numeral(&bound_val, &prod_val)? else {
+                return Ok(None);
+            };
+            let val_lt_prod =
+                self.ord_trans(false, true, val_t, bound_t, prod_t, val_ev, b_lt_prod)?;
+            let val_lt_k1d =
+                self.ord_trans(true, false, val_t, prod_t, k1_d_t, val_lt_prod, prod_le_k1d)?;
+            // Rewrite `k1_t * d_t` to `(k_t + 1) * d_t` via `rem_eval_add_big(&k_val, &1)`.
+            let add1_eq = self.rem_eval_add_big(&k_val, &one_big)?;
+            let sym_add1 = self.symmetry(int, k_add_1, k1_t, add1_eq);
+            let kadd1_d_t = self.binary_terms(BinaryOp::Mul, k_add_1, d_t)?;
+            let mul_fn = self.constant(core.int_mul);
+            let eq_k1d = {
+                let shifted_l = shift(&mut self.arena, k1_d_t, 0, 2);
+                let shifted_d = shift(&mut self.arena, d_t, 0, 2);
+                let v1 = self.var(1);
+                let rhs = self.arena.apply_binary(mul_fn, v1, shifted_d);
+                let body = self.id(int, shifted_l, rhs);
+                let base = self.refl(int, k1_d_t);
+                self.id_elim(int, k1_t, k_add_1, sym_add1, base, body)
+            };
+            let val_lt_kadd1_d =
+                self.ord_subst(true, false, k1_d_t, kadd1_d_t, val_t, eq_k1d, val_lt_k1d)?;
+            let head = self.constant(floor_div.int_floor_div_upper);
+            self.arena
+                .apply_arguments(head, &[val_t, d_t, k_t, z_lt_d, val_lt_kadd1_d])
+        };
+
+        if k_val == g_val {
+            return Ok(Some(fd_ord));
+        }
+        let target_t = self.fixed_scalar_term(&witness.target)?;
+        let g_t = self.fixed_scalar_term(goal_lit)?;
+        if goal_lower {
+            let Some(g_le_k) = self.big_le_numeral(&g_val, &k_val)? else {
+                return Ok(None);
+            };
+            Ok(Some(self.ord_trans(
+                false, false, g_t, k_t, target_t, g_le_k, fd_ord,
+            )?))
+        } else {
+            let Some(k_le_g) = self.big_le_numeral(&k_val, &g_val)? else {
+                return Ok(None);
+            };
+            Ok(Some(self.ord_trans(
+                false, false, target_t, k_t, g_t, fd_ord, k_le_g,
+            )?))
+        }
     }
 
     /// Derive `L <= a * b` or `a * b <= U` for `BoundRoute::DirectMultiply`
@@ -3581,6 +4138,8 @@ impl Denotation {
                 val: BigInt,
                 operand: ScalarTerm,
             },
+            ShiftLeft(u32),
+            ShiftRight(u32),
         }
         struct ParsedStep {
             op: ChainOp,
@@ -3792,7 +4351,21 @@ impl Denotation {
                     scalar_type,
                     left,
                     right,
-                } if *scalar_type == ity && left.as_ref() == current => {
+                }
+                | ScalarTerm::WrappingIntegerDivide {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::SaturatingIntegerDivide {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity
+                    && left.as_ref() == current
+                    && (matches!(expr, ScalarTerm::ExactIntegerDivide { .. })
+                        || ity.sign() == IntegerSign::Unsigned) =>
+                {
                     let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
                         return Ok(None);
                     };
@@ -3806,6 +4379,16 @@ impl Denotation {
                     Ok(Some((ChainOp::Div(val), canon, eq)))
                 }
                 ScalarTerm::ExactIntegerRemainder {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::WrappingIntegerRemainder {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::SaturatingIntegerRemainder {
                     scalar_type,
                     left,
                     right,
@@ -4091,6 +4674,92 @@ impl Denotation {
                         canon,
                         eq,
                     )))
+                }
+                ScalarTerm::ExactIntegerShiftLeft {
+                    value_type,
+                    count_type,
+                    value,
+                    count,
+                }
+                | ScalarTerm::ExactIntegerShiftRight {
+                    value_type,
+                    count_type,
+                    value,
+                    count,
+                } if *value_type == ity && value.as_ref() == current => {
+                    let is_left = matches!(expr, ScalarTerm::ExactIntegerShiftLeft { .. });
+                    let Some(bits) = ity.bits() else {
+                        return Ok(None);
+                    };
+                    let (count_val, lit_t, eq_vl) = if let Some((ty, val)) = count.integer_big() {
+                        if ty != *count_type || opt_lit.is_some() {
+                            return Ok(None);
+                        }
+                        (val, this.fixed_scalar_term(count)?, None)
+                    } else if let Some((lit_prop, lit_ev)) = opt_lit
+                        && let Proposition::Equal(a, b) = lit_prop
+                    {
+                        let lit_term = if a == count.as_ref() {
+                            b
+                        } else if b == count.as_ref() {
+                            a
+                        } else {
+                            return Ok(None);
+                        };
+                        let Some((ty, val)) = lit_term.integer_big() else {
+                            return Ok(None);
+                        };
+                        if ty != *count_type {
+                            return Ok(None);
+                        }
+                        let vt = this.fixed_scalar_term(count)?;
+                        let ltt = this.fixed_scalar_term(lit_term)?;
+                        let Some(eq_vl) = this.directed_prop_eq(lit_prop, *lit_ev, vt, ltt)? else {
+                            return Ok(None);
+                        };
+                        (val, ltt, Some(eq_vl))
+                    } else {
+                        return Ok(None);
+                    };
+                    let Some(c_u64) = count_val.to_u64() else {
+                        return Ok(None);
+                    };
+                    let Ok(c_u32) = u32::try_from(c_u64) else {
+                        return Ok(None);
+                    };
+                    if c_u32 >= u32::from(bits) {
+                        return Ok(None);
+                    }
+                    let (_, _, _, pow2) = this.ensure_integer_pow2_laws()?;
+                    let pow2_fn = this.constant(pow2.int_pow2);
+                    let pow_lit = this.pow2_term(lit_t)?;
+                    let op_fn = if is_left {
+                        this.constant(core.int_mul)
+                    } else {
+                        let (_, div_ops) = this.integer_div_ops()?;
+                        this.constant(div_ops.int_floor_div)
+                    };
+                    let canon = this.arena.apply_binary(op_fn, cur_t, pow_lit);
+                    let eq = if let Some(eq_vl) = eq_vl {
+                        let cnt_t = this.fixed_scalar_term(count)?;
+                        let sym_lit = this.symmetry(int, cnt_t, lit_t, eq_vl);
+                        let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                        let shifted_cur = shift(&mut this.arena, cur_t, 0, 2);
+                        let v1 = this.var(1);
+                        let pv1 = this.app(pow2_fn, v1);
+                        let rhs = this.arena.apply_binary(op_fn, shifted_cur, pv1);
+                        let body = this.id(int, shifted_c, rhs);
+                        let base = this.refl(int, canon);
+                        this.id_elim(int, lit_t, cnt_t, sym_lit, base, body)
+                    } else {
+                        this.refl(int, canon)
+                    };
+                    let op = if is_left {
+                        ChainOp::ShiftLeft(c_u32)
+                    } else {
+                        ChainOp::ShiftRight(c_u32)
+                    };
+                    Ok(Some((op, canon, eq)))
                 }
                 _ => Ok(None),
             }
@@ -6140,6 +6809,149 @@ impl Denotation {
                         strict, !cur_lower, sum_sub_c, next_t, next_val_t, cancel_eq, s1,
                     )?;
                     cur_val = next_val;
+                }
+                ChainOp::ShiftLeft(count) => {
+                    if strict {
+                        return Ok(None);
+                    }
+                    let (_, _, mul_laws, _) = self.ensure_integer_pow2_laws()?;
+                    let (count_t, _, pow_eq) = self.pow2_binary_literal_eq(u64::from(count))?;
+                    let d_val = BigInt::from_u64(1).shl_bits(count as usize);
+                    let d_t = self.math_literal(d_val.clone())?;
+                    let pow_t = self.pow2_term(count_t)?;
+                    let Some(z_le_d) = self.big_le_numeral(&zero_big, &d_val)? else {
+                        return Ok(None);
+                    };
+                    let next_val = cur_val.shl_bits(count as usize);
+                    let next_val_t = self.math_literal(next_val.clone())?;
+                    let cur_mul_d = self.binary_terms(BinaryOp::Mul, cur_t, d_t)?;
+                    let val_mul_d = self.binary_terms(BinaryOp::Mul, cur_val_t, d_t)?;
+                    let cur_mul_pow = self.binary_terms(BinaryOp::Mul, cur_t, pow_t)?;
+                    let mono_r = self.constant(mul_laws.int_mul_le_mono_right);
+                    let ord_raw = if cur_lower {
+                        self.arena
+                            .apply_arguments(mono_r, &[cur_val_t, cur_t, d_t, z_le_d, cur_ev])
+                    } else {
+                        self.arena
+                            .apply_arguments(mono_r, &[cur_t, cur_val_t, d_t, z_le_d, cur_ev])
+                    };
+                    let val_eq = self.rem_eval_mul_big(&cur_val, &d_val)?;
+                    let s1 = self.ord_subst(
+                        false, cur_lower, val_mul_d, next_val_t, cur_mul_d, val_eq, ord_raw,
+                    )?;
+                    let sym_pow = self.symmetry(int, pow_t, d_t, pow_eq);
+                    let eq_d_pow = {
+                        let shifted_l = shift(&mut self.arena, cur_mul_d, 0, 2);
+                        let shifted_c = shift(&mut self.arena, cur_t, 0, 2);
+                        let v1 = self.var(1);
+                        let rhs = self.arena.apply_binary(mul_fn, shifted_c, v1);
+                        let body = self.id(int, shifted_l, rhs);
+                        let base = self.refl(int, cur_mul_d);
+                        self.id_elim(int, d_t, pow_t, sym_pow, base, body)
+                    };
+                    let full_eq = self.transitivity(
+                        int,
+                        cur_mul_d,
+                        cur_mul_pow,
+                        next_t,
+                        eq_d_pow,
+                        step.eq_expr_next,
+                    );
+                    cur_ev = self.ord_subst(
+                        false, !cur_lower, cur_mul_d, next_t, next_val_t, full_eq, s1,
+                    )?;
+                    cur_val = next_val;
+                }
+                ChainOp::ShiftRight(count) => {
+                    if strict {
+                        return Ok(None);
+                    }
+                    let (_, _, _, floor_div) = self.integer_floor_div_laws()?;
+                    let (_, div_ops) = self.integer_div_ops()?;
+                    let fd_fn = self.constant(div_ops.int_floor_div);
+                    let (count_t, _, pow_eq) = self.pow2_binary_literal_eq(u64::from(count))?;
+                    let d_val = BigInt::from_u64(1).shl_bits(count as usize);
+                    let d_t = self.math_literal(d_val.clone())?;
+                    let pow_t = self.pow2_term(count_t)?;
+                    let Some(z_lt_d) = self.big_lt_numeral(&zero_big, &d_val)? else {
+                        return Ok(None);
+                    };
+                    let k_val = cur_val.shr_bits(count as usize);
+                    let k_t = self.math_literal(k_val.clone())?;
+                    let fd_d = self.floor_div_term(cur_t, d_t)?;
+                    let fd_pow = self.floor_div_term(cur_t, pow_t)?;
+                    let fd_ord = if cur_lower {
+                        let prod_val = k_val.mul(&d_val);
+                        let prod_t = self.math_literal(prod_val.clone())?;
+                        let kd_t = self.binary_terms(BinaryOp::Mul, k_t, d_t)?;
+                        let mul_eq = self.rem_eval_mul_big(&k_val, &d_val)?;
+                        let sym_mul = self.symmetry(int, kd_t, prod_t, mul_eq);
+                        let Some(prod_le_v) = self.big_le_numeral(&prod_val, &cur_val)? else {
+                            return Ok(None);
+                        };
+                        let kd_le_v = self
+                            .ord_subst(false, true, prod_t, kd_t, cur_val_t, sym_mul, prod_le_v)?;
+                        let kd_le_cur =
+                            self.ord_trans(false, false, kd_t, cur_val_t, cur_t, kd_le_v, cur_ev)?;
+                        let head = self.constant(floor_div.int_floor_div_lower);
+                        self.arena
+                            .apply_arguments(head, &[cur_t, d_t, k_t, z_lt_d, kd_le_cur])
+                    } else {
+                        let k1_val = k_val.add(&one_big);
+                        let k1_t = self.math_literal(k1_val.clone())?;
+                        let k_add_1 = self.binary_terms(BinaryOp::Add, k_t, one)?;
+                        let prod_val = k1_val.mul(&d_val);
+                        let prod_t = self.math_literal(prod_val.clone())?;
+                        let k1d_t = self.binary_terms(BinaryOp::Mul, k1_t, d_t)?;
+                        let kadd1_d_t = self.binary_terms(BinaryOp::Mul, k_add_1, d_t)?;
+                        let Some(v_lt_prod) = self.big_lt_numeral(&cur_val, &prod_val)? else {
+                            return Ok(None);
+                        };
+                        let cur_lt_prod = self
+                            .ord_trans(false, true, cur_t, cur_val_t, prod_t, cur_ev, v_lt_prod)?;
+                        let mul_eq = self.rem_eval_mul_big(&k1_val, &d_val)?;
+                        let sym_mul = self.symmetry(int, k1d_t, prod_t, mul_eq);
+                        let cur_lt_k1d = self.ord_subst(
+                            true,
+                            false,
+                            prod_t,
+                            k1d_t,
+                            cur_t,
+                            sym_mul,
+                            cur_lt_prod,
+                        )?;
+                        let add1_eq = self.rem_eval_add_big(&k_val, &one_big)?;
+                        let sym_add1 = self.symmetry(int, k_add_1, k1_t, add1_eq);
+                        let eq_k1d = {
+                            let shifted_l = shift(&mut self.arena, k1d_t, 0, 2);
+                            let shifted_d = shift(&mut self.arena, d_t, 0, 2);
+                            let v1 = self.var(1);
+                            let rhs = self.arena.apply_binary(mul_fn, v1, shifted_d);
+                            let body = self.id(int, shifted_l, rhs);
+                            let base = self.refl(int, k1d_t);
+                            self.id_elim(int, k1_t, k_add_1, sym_add1, base, body)
+                        };
+                        let cur_lt_kadd1_d = self
+                            .ord_subst(true, false, k1d_t, kadd1_d_t, cur_t, eq_k1d, cur_lt_k1d)?;
+                        let head = self.constant(floor_div.int_floor_div_upper);
+                        self.arena
+                            .apply_arguments(head, &[cur_t, d_t, k_t, z_lt_d, cur_lt_kadd1_d])
+                    };
+                    let sym_pow = self.symmetry(int, pow_t, d_t, pow_eq);
+                    let eq_d_pow = {
+                        let shifted_l = shift(&mut self.arena, fd_d, 0, 2);
+                        let shifted_c = shift(&mut self.arena, cur_t, 0, 2);
+                        let v1 = self.var(1);
+                        let rhs = self.arena.apply_binary(fd_fn, shifted_c, v1);
+                        let body = self.id(int, shifted_l, rhs);
+                        let base = self.refl(int, fd_d);
+                        self.id_elim(int, d_t, pow_t, sym_pow, base, body)
+                    };
+                    let full_eq =
+                        self.transitivity(int, fd_d, fd_pow, next_t, eq_d_pow, step.eq_expr_next);
+                    cur_ev =
+                        self.ord_subst(false, !cur_lower, fd_d, next_t, k_t, full_eq, fd_ord)?;
+                    cur_val = k_val;
                 }
             }
             cur_term = step.next;
@@ -8717,5 +9529,247 @@ mod tests {
             Proposition::LessThan(ux.clone(), uy.clone()),
             1,
         );
+    }
+
+    #[test]
+    fn shift_bounds_derive_without_rule_axioms() {
+        use crate::{Budget, verify_bounded_certificate};
+        use bignum::BigInt;
+        use semantic_vocabulary::IntegerMathTerm;
+        let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+        let u = |v: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(v)).unwrap();
+        let s = |v: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(v)).unwrap();
+        let ux = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty));
+        let uc = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty));
+        let uy = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(u8_ty));
+        let ix = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty));
+        let ic = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty));
+        let iy = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(i8_ty));
+        let uctx = PropositionContext::from_value_types([
+            (ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty)),
+            (ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty)),
+            (ValueId::new(3).unwrap(), ScalarType::Integer(u8_ty)),
+        ])
+        .unwrap();
+        let ictx = PropositionContext::from_value_types([
+            (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
+            (ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty)),
+            (ValueId::new(3).unwrap(), ScalarType::Integer(i8_ty)),
+        ])
+        .unwrap();
+
+        let assert_no_pi = |label: &str,
+                            ctx: &PropositionContext,
+                            prem: Proposition,
+                            axioms: &[Proposition],
+                            witness: IntegerAffineWitness,
+                            goal: Proposition| {
+            let checked = verify_bounded_certificate(
+                ctx,
+                &goal,
+                std::slice::from_ref(&prem),
+                axioms,
+                &ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::IntegerAffineBound {
+                        root_bound: Box::new(ProofNode {
+                            conclusion: prem.clone(),
+                            rule: ProofRule::Assumption { index: 0 },
+                        }),
+                        witness,
+                    },
+                },
+                &mut Budget::default(),
+            )
+            .unwrap_or_else(|err| panic!("{label} failed: {err:?}"));
+            let closure = certificate_assumption_closure(&checked.arena, &checked.certificate);
+            for &decl_idx in &closure {
+                let decl = &checked.certificate.signature[decl_idx as usize];
+                assert!(
+                    !matches!(
+                        checked.arena.get(decl.ty),
+                        mathematical_kernel::Term::Pi { .. }
+                    ),
+                    "{label}: unexpected rule_instance Pi assumption at decl {decl_idx}"
+                );
+            }
+        };
+
+        // 1. Direct left shift (signed negative lower & positive upper with bounded count).
+        let ishl = ScalarTerm::ExactIntegerShiftLeft {
+            value_type: i8_ty,
+            count_type: u8_ty,
+            value: Box::new(ix.clone()),
+            count: Box::new(ic.clone()),
+        };
+        let math_ishl = IntegerMathTerm::ShiftLeft {
+            value: Box::new(IntegerMathTerm::MathValue {
+                source_type: i8_ty,
+                value: ValueId::new(1).unwrap(),
+            }),
+            count: Box::new(IntegerMathTerm::MathValue {
+                source_type: u8_ty,
+                value: ValueId::new(2).unwrap(),
+            }),
+        };
+        assert_no_pi(
+            "i8 direct shl negative lower",
+            &ictx,
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(s(-5), ix.clone()),
+                Proposition::LessOrEqual(u(1), ic.clone()),
+                Proposition::LessOrEqual(ic.clone(), u(3)),
+            ]),
+            &[],
+            IntegerAffineWitness {
+                root: ix.clone(),
+                target: ishl.clone(),
+                definition_axioms: Vec::new(),
+                literal_axioms: Vec::new(),
+            },
+            Proposition::IntegerMathLessOrEqual(
+                IntegerMathTerm::big_literal(&BigInt::from_i64(-40)),
+                math_ishl.clone(),
+            ),
+        );
+        assert_no_pi(
+            "i8 direct shl positive upper",
+            &ictx,
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(ix.clone(), s(7)),
+                Proposition::LessOrEqual(u(1), ic.clone()),
+                Proposition::LessOrEqual(ic.clone(), u(3)),
+            ]),
+            &[],
+            IntegerAffineWitness {
+                root: ix.clone(),
+                target: ishl,
+                definition_axioms: Vec::new(),
+                literal_axioms: Vec::new(),
+            },
+            Proposition::IntegerMathLessOrEqual(
+                math_ishl,
+                IntegerMathTerm::big_literal(&BigInt::from_i64(56)),
+            ),
+        );
+
+        // 2. Direct right shift (signed negative floor division & unsigned bounded count).
+        let ishr = ScalarTerm::ExactIntegerShiftRight {
+            value_type: i8_ty,
+            count_type: u8_ty,
+            value: Box::new(ix.clone()),
+            count: Box::new(ic.clone()),
+        };
+        assert_no_pi(
+            "i8 direct shr negative lower (-3 >> 1 == -2)",
+            &ictx,
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(s(-3), ix.clone()),
+                Proposition::LessOrEqual(u(1), ic.clone()),
+                Proposition::LessOrEqual(ic.clone(), u(3)),
+            ]),
+            &[],
+            IntegerAffineWitness {
+                root: ix.clone(),
+                target: ishr.clone(),
+                definition_axioms: Vec::new(),
+                literal_axioms: Vec::new(),
+            },
+            Proposition::LessOrEqual(s(-2), ishr.clone()),
+        );
+        assert_no_pi(
+            "i8 direct shr negative upper (-9 >> 2 == -3)",
+            &ictx,
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(ix.clone(), s(-9)),
+                Proposition::LessOrEqual(u(1), ic.clone()),
+                Proposition::LessOrEqual(ic.clone(), u(2)),
+            ]),
+            &[],
+            IntegerAffineWitness {
+                root: ix.clone(),
+                target: ishr.clone(),
+                definition_axioms: Vec::new(),
+                literal_axioms: Vec::new(),
+            },
+            Proposition::LessOrEqual(ishr.clone(), s(-3)),
+        );
+
+        // 3. Chain ShiftLeft and ShiftRight (unsigned & signed).
+        let u_shl_def = Proposition::Equal(
+            uy.clone(),
+            ScalarTerm::ExactIntegerShiftLeft {
+                value_type: u8_ty,
+                count_type: u8_ty,
+                value: Box::new(ux.clone()),
+                count: Box::new(u(2)),
+            },
+        );
+        assert_no_pi(
+            "u8 chain shl upper",
+            &uctx,
+            Proposition::LessOrEqual(ux.clone(), u(30)),
+            std::slice::from_ref(&u_shl_def),
+            IntegerAffineWitness {
+                root: ux.clone(),
+                target: uy.clone(),
+                definition_axioms: vec![0],
+                literal_axioms: vec![None],
+            },
+            Proposition::LessOrEqual(uy.clone(), u(120)),
+        );
+        let i_shr_def = Proposition::Equal(
+            iy.clone(),
+            ScalarTerm::ExactIntegerShiftRight {
+                value_type: i8_ty,
+                count_type: u8_ty,
+                value: Box::new(ix.clone()),
+                count: Box::new(u(1)),
+            },
+        );
+        assert_no_pi(
+            "i8 chain shr negative upper (-3 >> 1 == -2)",
+            &ictx,
+            Proposition::LessOrEqual(ix.clone(), s(-3)),
+            std::slice::from_ref(&i_shr_def),
+            IntegerAffineWitness {
+                root: ix.clone(),
+                target: iy.clone(),
+                definition_axioms: vec![0],
+                literal_axioms: vec![None],
+            },
+            Proposition::LessOrEqual(iy.clone(), s(-2)),
+        );
+
+        // 4. Negative twin: tighter shift bound (-3 >> 1 <= -3) is refused.
+        let bad_goal = Proposition::LessOrEqual(iy.clone(), s(-3));
+        let bad_prem = Proposition::LessOrEqual(ix.clone(), s(-3));
+        assert!(
+            verify_bounded_certificate(
+                &ictx,
+                &bad_goal,
+                std::slice::from_ref(&bad_prem),
+                std::slice::from_ref(&i_shr_def),
+                &ProofNode {
+                    conclusion: bad_goal.clone(),
+                    rule: ProofRule::IntegerAffineBound {
+                        root_bound: Box::new(ProofNode {
+                            conclusion: bad_prem.clone(),
+                            rule: ProofRule::Assumption { index: 0 },
+                        }),
+                        witness: IntegerAffineWitness {
+                            root: ix,
+                            target: iy,
+                            definition_axioms: vec![0],
+                            literal_axioms: vec![None],
+                        },
+                    },
+                },
+                &mut Budget::default(),
+            )
+            .is_err()
+        );
+        let _ = (uc, ishr);
     }
 }

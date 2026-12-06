@@ -256,6 +256,34 @@ pub(super) fn emit_div_ops(
         },
     )?;
 
+    // 8. int_floor_div : Int -> Int -> Int
+    //    int_floor_div x d = case_two (int_is_nonneg (int_rem x d)) (int_sub (int_quot x d) int_one) (int_quot x d)
+    let int_floor_div = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.arrow(i, b.arrow(i, i))
+        },
+        |b| {
+            let i = b.c0(c.int);
+            let two = b.two();
+            b.lam("x", i, |b| {
+                b.lam("d", i, |b| {
+                    let x = b.var("x");
+                    let d = b.var("d");
+                    let q = b.app2(int_quot, x, d);
+                    let r = b.app2(int_rem, x, d);
+                    let one = b.c0(c.int_one);
+                    let qm1 = b.app2(c.int_sub, q, one);
+                    let scrut = b.app1(cmp.int_is_nonneg, r);
+                    let motive = b.lam("_", two, |_| i);
+                    b.case_two(motive, qm1, q, scrut)
+                })
+            })
+        },
+    )?;
+
     Some(IntegerDivOps {
         nat_rem,
         nat_div,
@@ -264,6 +292,7 @@ pub(super) fn emit_div_ops(
         int_rem,
         int_euc_mod_adjust,
         int_wrap_range,
+        int_floor_div,
     })
 }
 
@@ -6237,5 +6266,632 @@ pub(super) fn emit_wrap_laws(
         int_rem_small,
         int_euc_mod_adjust_of_nonneg,
         int_wrap_range_id,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_floor_div_laws(
+    arena: &mut TermArena,
+    declarations: &mut Vec<Declaration>,
+    c: IntegerCore,
+    o: IntegerOrderLaws,
+    m: IntegerMulLaws,
+    cmp: IntegerCompareOps,
+    d: IntegerDivOps,
+    dl: IntegerDivLaws,
+) -> Option<IntegerFloorDivLaws> {
+    // Helper 1: int_floor_div_mul_le : Π(x mv : Int). int_lt int_zero mv -> int_le (int_mul (int_floor_div x mv) mv) x
+    let int_floor_div_mul_le = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("x", i, |b| {
+                b.pi("mv", i, |b| {
+                    let x = b.var("x");
+                    let mv = b.var("mv");
+                    let z = b.c0(c.int_zero);
+                    let fd = b.app2(d.int_floor_div, x, mv);
+                    b.arrow(
+                        b.app2(c.int_lt, z, mv),
+                        b.app2(c.int_le, b.app2(c.int_mul, fd, mv), x),
+                    )
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            let n = b.c0(c.nat);
+            let two = b.two();
+            let irec = b.c_level(c.int_rec, 0);
+            b.lam("x", i, |b| {
+                b.lam("mv", i, |b| {
+                    let mv = b.var("mv");
+                    let z = b.c0(c.int_zero);
+                    b.lam("hd", b.app2(c.int_lt, z, mv), |b| {
+                        let x = b.var("x");
+                        let mv = b.var("mv");
+                        let r = b.app2(d.int_rem, x, mv);
+                        let motive = b.lam("rv", i, |b| {
+                            let x = b.var("x");
+                            let mv = b.var("mv");
+                            let rv = b.var("rv");
+                            let q = b.app2(d.int_quot, x, mv);
+                            let r = b.app2(d.int_rem, x, mv);
+                            let one = b.c0(c.int_one);
+                            let qm1 = b.app2(c.int_sub, q, one);
+                            let ct_m = b.lam("_", two, |_| i);
+                            let fd_rv = b.case_two(ct_m, qm1, q, b.app1(cmp.int_is_nonneg, rv));
+                            b.arrow(
+                                b.id(i, r, rv),
+                                b.app2(c.int_le, b.app2(c.int_mul, fd_rv, mv), x),
+                            )
+                        });
+                        let nonneg_branch = b.lam("k", n, |b| {
+                            let x = b.var("x");
+                            let mv = b.var("mv");
+                            let k = b.var("k");
+                            let r = b.app2(d.int_rem, x, mv);
+                            let nk = b.app1(c.int_nonneg, k);
+                            b.lam("hr", b.id(i, r, nk), |b| {
+                                let x = b.var("x");
+                                let mv = b.var("mv");
+                                let k = b.var("k");
+                                let hr = b.var("hr");
+                                let z = b.c0(c.int_zero);
+                                let q = b.app2(d.int_quot, x, mv);
+                                let r = b.app2(d.int_rem, x, mv);
+                                let nk = b.app1(c.int_nonneg, k);
+                                let qd = b.app2(c.int_mul, q, mv);
+                                // 0 <= NonNeg k => 0 <= r => q*d + 0 <= q*d + r => q*d <= x
+                                let z_le_nk = b.pair(k, b.app1(o.int_add_zero_left, nk));
+                                let nk_eq_r = b.sym(i, r, nk, hr);
+                                let z_le_r = b.apps(
+                                    b.c0(o.int_le_subst_right),
+                                    &[z, nk, r, nk_eq_r, z_le_nk],
+                                );
+                                let qd_le_qd = b.app1(o.int_le_refl, qd);
+                                let qd0_le_qdr = b.apps(
+                                    b.c0(o.int_add_monotone_both),
+                                    &[qd, qd, z, r, qd_le_qd, z_le_r],
+                                );
+                                let qd0 = b.app2(c.int_add, qd, z);
+                                let qdr = b.app2(c.int_add, qd, r);
+                                let qd_le_qdr = b.apps(
+                                    b.c0(o.int_le_subst_left),
+                                    &[qd0, qd, qdr, b.app1(o.int_add_zero_right, qd), qd0_le_qdr],
+                                );
+                                b.apps(
+                                    b.c0(o.int_le_subst_right),
+                                    &[qd, qdr, x, b.app2(dl.int_quot_rem_eq, x, mv), qd_le_qdr],
+                                )
+                            })
+                        });
+                        let negsucc_branch = b.lam("k", n, |b| {
+                            let x = b.var("x");
+                            let mv = b.var("mv");
+                            let k = b.var("k");
+                            let r = b.app2(d.int_rem, x, mv);
+                            let nk = b.app1(c.int_negsucc, k);
+                            b.lam("_hr", b.id(i, r, nk), |b| {
+                                let x = b.var("x");
+                                let mv = b.var("mv");
+                                let hd = b.var("hd");
+                                let one = b.c0(c.int_one);
+                                let neg_one = b.app1(c.int_neg, one);
+                                let neg_d = b.app1(c.int_neg, mv);
+                                let q = b.app2(d.int_quot, x, mv);
+                                let r = b.app2(d.int_rem, x, mv);
+                                let qm1 = b.app2(c.int_sub, q, one);
+                                let qd = b.app2(c.int_mul, q, mv);
+                                let qm1_d = b.app2(c.int_mul, qm1, mv);
+                                let qdr = b.app2(c.int_add, qd, r);
+                                // -d < r => -d <= r => q*d + (-d) <= q*d + r = x
+                                let nd_lt_r = b.apps(b.c0(dl.int_rem_gt_neg_pos), &[x, mv, hd]);
+                                let nd_le_r = b.apps(b.c0(o.int_lt_to_le), &[neg_d, r, nd_lt_r]);
+                                let qd_le_qd = b.app1(o.int_le_refl, qd);
+                                let qd_nd = b.app2(c.int_add, qd, neg_d);
+                                let qd_nd_le_qdr = b.apps(
+                                    b.c0(o.int_add_monotone_both),
+                                    &[qd, qd, neg_d, r, qd_le_qd, nd_le_r],
+                                );
+                                let qd_nd_le_x = b.apps(
+                                    b.c0(o.int_le_subst_right),
+                                    &[
+                                        qd_nd,
+                                        qdr,
+                                        x,
+                                        b.app2(dl.int_quot_rem_eq, x, mv),
+                                        qd_nd_le_qdr,
+                                    ],
+                                );
+                                // (q - 1) * d = q * d + (-1) * d = q * d + (-(1 * d)) = q * d + (-d)
+                                let n1_d = b.app2(c.int_mul, neg_one, mv);
+                                let one_d = b.app2(c.int_mul, one, mv);
+                                let neg_one_d = b.app1(c.int_neg, one_d);
+                                let s1 = b.app2(c.int_add, qd, n1_d);
+                                let s2 = b.app2(c.int_add, qd, neg_one_d);
+                                let e01 =
+                                    b.apps(b.c0(m.int_mul_distrib_add_right), &[q, neg_one, mv]);
+                                let n1d_eq_n1_d = b.app2(m.int_mul_neg_left, one, mv);
+                                let e12 = b.cong(
+                                    i,
+                                    i,
+                                    b.lam("_t", i, |b| {
+                                        b.app2(c.int_add, b.shift(qd, 0, 1), b.var("_t"))
+                                    }),
+                                    n1_d,
+                                    neg_one_d,
+                                    n1d_eq_n1_d,
+                                );
+                                let neg_1d_eq_nd = b.cong(
+                                    i,
+                                    i,
+                                    b.c0(c.int_neg),
+                                    one_d,
+                                    mv,
+                                    b.app1(m.int_mul_one_left, mv),
+                                );
+                                let e23 = b.cong(
+                                    i,
+                                    i,
+                                    b.lam("_t", i, |b| {
+                                        b.app2(c.int_add, b.shift(qd, 0, 1), b.var("_t"))
+                                    }),
+                                    neg_one_d,
+                                    neg_d,
+                                    neg_1d_eq_nd,
+                                );
+                                let qm1d_eq =
+                                    b.trans_chain(i, qm1_d, &[(s1, e01), (s2, e12), (qd_nd, e23)]);
+                                let eq_sym = b.sym(i, qm1_d, qd_nd, qm1d_eq);
+                                b.apps(
+                                    b.c0(o.int_le_subst_left),
+                                    &[qd_nd, qm1_d, x, eq_sym, qd_nd_le_x],
+                                )
+                            })
+                        });
+                        let rec = b.apps(irec, &[motive, nonneg_branch, negsucc_branch, r]);
+                        b.apps(rec, &[b.refl(i, r)])
+                    })
+                })
+            })
+        },
+    )?;
+
+    // Helper 2: int_floor_div_lt_succ_mul : Π(x mv : Int). int_lt int_zero mv -> int_lt x (int_mul (int_add (int_floor_div x mv) int_one) mv)
+    let int_floor_div_lt_succ_mul = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("x", i, |b| {
+                b.pi("mv", i, |b| {
+                    let x = b.var("x");
+                    let mv = b.var("mv");
+                    let z = b.c0(c.int_zero);
+                    let one = b.c0(c.int_one);
+                    let fd = b.app2(d.int_floor_div, x, mv);
+                    b.arrow(
+                        b.app2(c.int_lt, z, mv),
+                        b.app2(
+                            c.int_lt,
+                            x,
+                            b.app2(c.int_mul, b.app2(c.int_add, fd, one), mv),
+                        ),
+                    )
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            let n = b.c0(c.nat);
+            let two = b.two();
+            let irec = b.c_level(c.int_rec, 0);
+            b.lam("x", i, |b| {
+                b.lam("mv", i, |b| {
+                    let mv = b.var("mv");
+                    let z = b.c0(c.int_zero);
+                    b.lam("hd", b.app2(c.int_lt, z, mv), |b| {
+                        let x = b.var("x");
+                        let mv = b.var("mv");
+                        let r = b.app2(d.int_rem, x, mv);
+                        let motive = b.lam("rv", i, |b| {
+                            let x = b.var("x");
+                            let mv = b.var("mv");
+                            let rv = b.var("rv");
+                            let q = b.app2(d.int_quot, x, mv);
+                            let r = b.app2(d.int_rem, x, mv);
+                            let one = b.c0(c.int_one);
+                            let qm1 = b.app2(c.int_sub, q, one);
+                            let ct_m = b.lam("_", two, |_| i);
+                            let fd_rv = b.case_two(ct_m, qm1, q, b.app1(cmp.int_is_nonneg, rv));
+                            b.arrow(
+                                b.id(i, r, rv),
+                                b.app2(
+                                    c.int_lt,
+                                    x,
+                                    b.app2(c.int_mul, b.app2(c.int_add, fd_rv, one), mv),
+                                ),
+                            )
+                        });
+                        let nonneg_branch = b.lam("k", n, |b| {
+                            let x = b.var("x");
+                            let mv = b.var("mv");
+                            let k = b.var("k");
+                            let r = b.app2(d.int_rem, x, mv);
+                            let nk = b.app1(c.int_nonneg, k);
+                            b.lam("_hr", b.id(i, r, nk), |b| {
+                                let x = b.var("x");
+                                let mv = b.var("mv");
+                                let hd = b.var("hd");
+                                let one = b.c0(c.int_one);
+                                let q = b.app2(d.int_quot, x, mv);
+                                let r = b.app2(d.int_rem, x, mv);
+                                let qd = b.app2(c.int_mul, q, mv);
+                                let qdr = b.app2(c.int_add, qd, r);
+                                let qd_d = b.app2(c.int_add, qd, mv);
+                                let q1 = b.app2(c.int_add, q, one);
+                                let q1_d = b.app2(c.int_mul, q1, mv);
+                                // r < d => r + 1 <= d => (q*d + r) + 1 <= q*d + d => q*d + r < q*d + d
+                                let r_lt_d = b.apps(b.c0(dl.int_rem_lt_pos), &[x, mv, hd]);
+                                let r1_le_d =
+                                    b.apps(b.c0(o.int_lt_to_add_one_le), &[r, mv, r_lt_d]);
+                                let r1 = b.app2(c.int_add, r, one);
+                                let qd_le_qd = b.app1(o.int_le_refl, qd);
+                                let qd_r1_le = b.apps(
+                                    b.c0(o.int_add_monotone_both),
+                                    &[qd, qd, r1, mv, qd_le_qd, r1_le_d],
+                                );
+                                let qdr_1 = b.app2(c.int_add, qdr, one);
+                                let qd_r1 = b.app2(c.int_add, qd, r1);
+                                let assoc = b.apps(b.c0(o.int_add_assoc), &[qd, r, one]);
+                                let assoc_sym = b.sym(i, qdr_1, qd_r1, assoc);
+                                let qdr1_le_qdd = b.apps(
+                                    b.c0(o.int_le_subst_left),
+                                    &[qd_r1, qdr_1, qd_d, assoc_sym, qd_r1_le],
+                                );
+                                let qdr_lt_qdd =
+                                    b.apps(b.c0(o.int_add_one_le_to_lt), &[qdr, qd_d, qdr1_le_qdd]);
+                                let x_lt_qdd = b.apps(
+                                    b.c0(o.int_lt_subst_left),
+                                    &[qdr, x, qd_d, b.app2(dl.int_quot_rem_eq, x, mv), qdr_lt_qdd],
+                                );
+                                // (q + 1) * d = q * d + 1 * d = q * d + d
+                                let one_d = b.app2(c.int_mul, one, mv);
+                                let s1 = b.app2(c.int_add, qd, one_d);
+                                let e01 = b.apps(b.c0(m.int_mul_distrib_add_right), &[q, one, mv]);
+                                let e12 = b.cong(
+                                    i,
+                                    i,
+                                    b.lam("_t", i, |b| {
+                                        b.app2(c.int_add, b.shift(qd, 0, 1), b.var("_t"))
+                                    }),
+                                    one_d,
+                                    mv,
+                                    b.app1(m.int_mul_one_left, mv),
+                                );
+                                let q1d_eq = b.trans(i, q1_d, s1, qd_d, e01, e12);
+                                let qdd_eq_q1d = b.sym(i, q1_d, qd_d, q1d_eq);
+                                b.apps(
+                                    b.c0(o.int_lt_subst_right),
+                                    &[x, qd_d, q1_d, qdd_eq_q1d, x_lt_qdd],
+                                )
+                            })
+                        });
+                        let negsucc_branch = b.lam("k", n, |b| {
+                            let x = b.var("x");
+                            let mv = b.var("mv");
+                            let k = b.var("k");
+                            let r = b.app2(d.int_rem, x, mv);
+                            let nk = b.app1(c.int_negsucc, k);
+                            b.lam("hr", b.id(i, r, nk), |b| {
+                                let x = b.var("x");
+                                let mv = b.var("mv");
+                                let k = b.var("k");
+                                let hr = b.var("hr");
+                                let z = b.c0(c.int_zero);
+                                let one = b.c0(c.int_one);
+                                let q = b.app2(d.int_quot, x, mv);
+                                let r = b.app2(d.int_rem, x, mv);
+                                let qm1 = b.app2(c.int_sub, q, one);
+                                let qm1_p1 = b.app2(c.int_add, qm1, one);
+                                let qd = b.app2(c.int_mul, q, mv);
+                                let qdr = b.app2(c.int_add, qd, r);
+                                let qd0 = b.app2(c.int_add, qd, z);
+                                let nk = b.app1(c.int_negsucc, k);
+                                // Prove `0 < NonNeg (Succ k)`, then negate to `NegSucc k < 0`.
+                                let sk = b.app1(c.nat_succ, k);
+                                let nsk = b.app1(c.int_nonneg, sk);
+                                let nk_pos = b.app1(c.int_nonneg, k);
+                                let z1 = b.app2(c.int_add, z, one);
+                                let z1_nk = b.app2(c.int_add, z1, nk_pos);
+                                let one_nk = b.app2(c.int_add, one, nk_pos);
+                                let e_z1 = b.cong(
+                                    i,
+                                    i,
+                                    b.lam("_t", i, |b| {
+                                        b.app2(c.int_add, b.var("_t"), b.shift(nk_pos, 0, 1))
+                                    }),
+                                    z1,
+                                    one,
+                                    b.app1(o.int_add_zero_left, one),
+                                );
+                                let one_nat = b.app1(c.nat_succ, b.c0(c.nat_zero));
+                                let e_1nk = b.app2(o.int_add_nonneg_add, one_nat, k);
+                                let z_lt_nsk =
+                                    b.pair(k, b.trans(i, z1_nk, one_nk, nsk, e_z1, e_1nk));
+                                let neg_nsk_lt_neg_z =
+                                    b.apps(b.c0(o.int_negate_order), &[z, nsk, z_lt_nsk]);
+                                let neg_z = b.app1(c.int_neg, z);
+                                let nk_lt_z = b.apps(
+                                    b.c0(o.int_lt_subst_right),
+                                    &[nk, neg_z, z, b.c0(o.int_negate_zero), neg_nsk_lt_neg_z],
+                                );
+                                let nk_eq_r = b.sym(i, r, nk, hr);
+                                let r_lt_z = b
+                                    .apps(b.c0(o.int_lt_subst_left), &[nk, r, z, nk_eq_r, nk_lt_z]);
+                                // r < 0 => r + 1 <= 0 => (q*d + r) + 1 <= q*d + 0 => q*d + r < q*d
+                                let r1_le_z = b.apps(b.c0(o.int_lt_to_add_one_le), &[r, z, r_lt_z]);
+                                let r1 = b.app2(c.int_add, r, one);
+                                let qd_le_qd = b.app1(o.int_le_refl, qd);
+                                let qd_r1_le = b.apps(
+                                    b.c0(o.int_add_monotone_both),
+                                    &[qd, qd, r1, z, qd_le_qd, r1_le_z],
+                                );
+                                let qdr_1 = b.app2(c.int_add, qdr, one);
+                                let qd_r1 = b.app2(c.int_add, qd, r1);
+                                let assoc = b.apps(b.c0(o.int_add_assoc), &[qd, r, one]);
+                                let assoc_sym = b.sym(i, qdr_1, qd_r1, assoc);
+                                let qdr1_le_qd0 = b.apps(
+                                    b.c0(o.int_le_subst_left),
+                                    &[qd_r1, qdr_1, qd0, assoc_sym, qd_r1_le],
+                                );
+                                let qdr1_le_qd = b.apps(
+                                    b.c0(o.int_le_subst_right),
+                                    &[
+                                        qdr_1,
+                                        qd0,
+                                        qd,
+                                        b.app1(o.int_add_zero_right, qd),
+                                        qdr1_le_qd0,
+                                    ],
+                                );
+                                let qdr_lt_qd =
+                                    b.apps(b.c0(o.int_add_one_le_to_lt), &[qdr, qd, qdr1_le_qd]);
+                                let x_lt_qd = b.apps(
+                                    b.c0(o.int_lt_subst_left),
+                                    &[qdr, x, qd, b.app2(dl.int_quot_rem_eq, x, mv), qdr_lt_qd],
+                                );
+                                // ((q - 1) + 1) * d = q * d
+                                let qm1p1_eq_q = b.app2(o.int_add_cancel_sub, q, one);
+                                let q_eq_qm1p1 = b.sym(i, qm1_p1, q, qm1p1_eq_q);
+                                let qd_eq_target = b.cong(
+                                    i,
+                                    i,
+                                    b.lam("_t", i, |b| {
+                                        b.app2(c.int_mul, b.var("_t"), b.shift(mv, 0, 1))
+                                    }),
+                                    q,
+                                    qm1_p1,
+                                    q_eq_qm1p1,
+                                );
+                                let target_rhs = b.app2(c.int_mul, qm1_p1, mv);
+                                b.apps(
+                                    b.c0(o.int_lt_subst_right),
+                                    &[x, qd, target_rhs, qd_eq_target, x_lt_qd],
+                                )
+                            })
+                        });
+                        let rec = b.apps(irec, &[motive, nonneg_branch, negsucc_branch, r]);
+                        b.apps(rec, &[b.refl(i, r)])
+                    })
+                })
+            })
+        },
+    )?;
+
+    // 1. int_floor_div_lower : Π(x mv k : Int). int_lt int_zero mv -> int_le (int_mul k mv) x -> int_le k (int_floor_div x mv)
+    let int_floor_div_lower = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("x", i, |b| {
+                b.pi("mv", i, |b| {
+                    b.pi("k", i, |b| {
+                        let x = b.var("x");
+                        let mv = b.var("mv");
+                        let k = b.var("k");
+                        let z = b.c0(c.int_zero);
+                        let fd = b.app2(d.int_floor_div, x, mv);
+                        b.arrow(
+                            b.app2(c.int_lt, z, mv),
+                            b.arrow(
+                                b.app2(c.int_le, b.app2(c.int_mul, k, mv), x),
+                                b.app2(c.int_le, k, fd),
+                            ),
+                        )
+                    })
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("x", i, |b| {
+                b.lam("mv", i, |b| {
+                    b.lam("k", i, |b| {
+                        let mv = b.var("mv");
+                        let z = b.c0(c.int_zero);
+                        b.lam("hd", b.app2(c.int_lt, z, mv), |b| {
+                            let x = b.var("x");
+                            let mv = b.var("mv");
+                            let k = b.var("k");
+                            b.lam("h_le", b.app2(c.int_le, b.app2(c.int_mul, k, mv), x), |b| {
+                                let x = b.var("x");
+                                let mv = b.var("mv");
+                                let k = b.var("k");
+                                let fd = b.app2(d.int_floor_div, x, mv);
+                                let target = b.app2(c.int_le, k, fd);
+                                int_le_or_lt_elim(
+                                    b,
+                                    c,
+                                    o,
+                                    k,
+                                    fd,
+                                    target,
+                                    |_b, le| le,
+                                    |b, fd_lt_k| {
+                                        let x = b.var("x");
+                                        let mv = b.var("mv");
+                                        let k = b.var("k");
+                                        let hd = b.var("hd");
+                                        let h_le = b.var("h_le");
+                                        let z = b.c0(c.int_zero);
+                                        let one = b.c0(c.int_one);
+                                        let fd = b.app2(d.int_floor_div, x, mv);
+                                        let fd1 = b.app2(c.int_add, fd, one);
+                                        let fd1_le_k =
+                                            b.apps(b.c0(o.int_lt_to_add_one_le), &[fd, k, fd_lt_k]);
+                                        let z_le_d = b.apps(b.c0(o.int_lt_to_le), &[z, mv, hd]);
+                                        let fd1_d_le_kd = b.apps(
+                                            b.c0(m.int_mul_le_mono_right),
+                                            &[fd1, k, mv, z_le_d, fd1_le_k],
+                                        );
+                                        let fd1_d = b.app2(c.int_mul, fd1, mv);
+                                        let kd = b.app2(c.int_mul, k, mv);
+                                        let fd1_d_le_x = b.apps(
+                                            b.c0(o.int_le_trans),
+                                            &[fd1_d, kd, x, fd1_d_le_kd, h_le],
+                                        );
+                                        let x_lt_fd1_d =
+                                            b.apps(b.c0(int_floor_div_lt_succ_mul), &[x, mv, hd]);
+                                        let absurd_lt = b.apps(
+                                            b.c0(o.int_lt_le_trans),
+                                            &[x, fd1_d, x, x_lt_fd1_d, fd1_d_le_x],
+                                        );
+                                        let absurd = b.apps(b.c0(o.int_lt_irrefl), &[x, absurd_lt]);
+                                        b.empty_elim(b.app2(c.int_le, k, fd), absurd)
+                                    },
+                                )
+                            })
+                        })
+                    })
+                })
+            })
+        },
+    )?;
+
+    // 2. int_floor_div_upper : Π(x mv k : Int). int_lt int_zero mv -> int_lt x (int_mul (int_add k int_one) mv) -> int_le (int_floor_div x mv) k
+    let int_floor_div_upper = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("x", i, |b| {
+                b.pi("mv", i, |b| {
+                    b.pi("k", i, |b| {
+                        let x = b.var("x");
+                        let mv = b.var("mv");
+                        let k = b.var("k");
+                        let z = b.c0(c.int_zero);
+                        let one = b.c0(c.int_one);
+                        let fd = b.app2(d.int_floor_div, x, mv);
+                        b.arrow(
+                            b.app2(c.int_lt, z, mv),
+                            b.arrow(
+                                b.app2(
+                                    c.int_lt,
+                                    x,
+                                    b.app2(c.int_mul, b.app2(c.int_add, k, one), mv),
+                                ),
+                                b.app2(c.int_le, fd, k),
+                            ),
+                        )
+                    })
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("x", i, |b| {
+                b.lam("mv", i, |b| {
+                    b.lam("k", i, |b| {
+                        let mv = b.var("mv");
+                        let z = b.c0(c.int_zero);
+                        let one = b.c0(c.int_one);
+                        b.lam("hd", b.app2(c.int_lt, z, mv), |b| {
+                            let x = b.var("x");
+                            let mv = b.var("mv");
+                            let k = b.var("k");
+                            b.lam(
+                                "h_lt",
+                                b.app2(
+                                    c.int_lt,
+                                    x,
+                                    b.app2(c.int_mul, b.app2(c.int_add, k, one), mv),
+                                ),
+                                |b| {
+                                    let x = b.var("x");
+                                    let mv = b.var("mv");
+                                    let k = b.var("k");
+                                    let fd = b.app2(d.int_floor_div, x, mv);
+                                    let target = b.app2(c.int_le, fd, k);
+                                    int_le_or_lt_elim(
+                                        b,
+                                        c,
+                                        o,
+                                        fd,
+                                        k,
+                                        target,
+                                        |_b, le| le,
+                                        |b, k_lt_fd| {
+                                            let x = b.var("x");
+                                            let mv = b.var("mv");
+                                            let k = b.var("k");
+                                            let hd = b.var("hd");
+                                            let h_lt = b.var("h_lt");
+                                            let z = b.c0(c.int_zero);
+                                            let one = b.c0(c.int_one);
+                                            let fd = b.app2(d.int_floor_div, x, mv);
+                                            let k1 = b.app2(c.int_add, k, one);
+                                            let k1_le_fd = b.apps(
+                                                b.c0(o.int_lt_to_add_one_le),
+                                                &[k, fd, k_lt_fd],
+                                            );
+                                            let z_le_d = b.apps(b.c0(o.int_lt_to_le), &[z, mv, hd]);
+                                            let k1_d_le_fd_d = b.apps(
+                                                b.c0(m.int_mul_le_mono_right),
+                                                &[k1, fd, mv, z_le_d, k1_le_fd],
+                                            );
+                                            let k1_d = b.app2(c.int_mul, k1, mv);
+                                            let fd_d = b.app2(c.int_mul, fd, mv);
+                                            let fd_d_le_x =
+                                                b.apps(b.c0(int_floor_div_mul_le), &[x, mv, hd]);
+                                            let k1_d_le_x = b.apps(
+                                                b.c0(o.int_le_trans),
+                                                &[k1_d, fd_d, x, k1_d_le_fd_d, fd_d_le_x],
+                                            );
+                                            let absurd_lt = b.apps(
+                                                b.c0(o.int_lt_le_trans),
+                                                &[x, k1_d, x, h_lt, k1_d_le_x],
+                                            );
+                                            let absurd =
+                                                b.apps(b.c0(o.int_lt_irrefl), &[x, absurd_lt]);
+                                            b.empty_elim(b.app2(c.int_le, fd, k), absurd)
+                                        },
+                                    )
+                                },
+                            )
+                        })
+                    })
+                })
+            })
+        },
+    )?;
+
+    Some(IntegerFloorDivLaws {
+        int_floor_div_lower,
+        int_floor_div_upper,
     })
 }

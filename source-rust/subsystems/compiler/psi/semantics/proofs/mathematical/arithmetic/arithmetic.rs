@@ -232,6 +232,7 @@ pub struct IntegerDivOps {
     pub int_rem: u32,
     pub int_euc_mod_adjust: u32,
     pub int_wrap_range: u32,
+    pub int_floor_div: u32,
 }
 
 /// Declaration indices of checked division, remainder, dividend-bound, and
@@ -280,6 +281,13 @@ pub struct IntegerWrapLaws {
     pub int_rem_small: u32,
     pub int_euc_mod_adjust_of_nonneg: u32,
     pub int_wrap_range_id: u32,
+}
+
+/// Declaration indices of checked floor-division bound theorems over [`IntegerDivLaws`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegerFloorDivLaws {
+    pub int_floor_div_lower: u32,
+    pub int_floor_div_upper: u32,
 }
 
 /// Declaration indices of checked two's-complement bitwise AND and OR
@@ -371,6 +379,7 @@ pub struct IntegerTheory {
     mul: Option<IntegerMulLaws>,
     div: Option<IntegerDivLaws>,
     wrap: Option<IntegerWrapLaws>,
+    floor_div: Option<IntegerFloorDivLaws>,
     pow2: Option<IntegerPow2Laws>,
     bitwise: Option<IntegerBitwiseLaws>,
 }
@@ -549,6 +558,26 @@ impl IntegerTheory {
         let laws = div::emit_wrap_laws(arena, declarations, c, o, m, ops, div_laws)?;
         self.wrap = Some(laws);
         Some((c, o, laws))
+    }
+
+    pub fn ensure_floor_div_laws(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(
+        IntegerCore,
+        IntegerOrderLaws,
+        IntegerMulLaws,
+        IntegerFloorDivLaws,
+    )> {
+        let (_, cmp) = self.ensure_compare_ops(arena, declarations)?;
+        let (c, o, m, ops, div_laws) = self.ensure_div_laws(arena, declarations)?;
+        if let Some(laws) = self.floor_div {
+            return Some((c, o, m, laws));
+        }
+        let laws = div::emit_floor_div_laws(arena, declarations, c, o, m, cmp, ops, div_laws)?;
+        self.floor_div = Some(laws);
+        Some((c, o, m, laws))
     }
 
     pub fn ensure_binary_add_laws(

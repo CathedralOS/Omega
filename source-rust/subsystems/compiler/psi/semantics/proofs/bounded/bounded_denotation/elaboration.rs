@@ -1421,6 +1421,13 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                 )? {
                     Some(ev)
+                } else if let Some(ev) = self.denotation.direct_shift_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
                 } else {
                     self.denotation.chain_bound_evidence(
                         rb,
@@ -1430,21 +1437,11 @@ impl<'a> Elaboration<'a> {
                         &proof.conclusion,
                     )?
                 };
-                if let Some(ev) = derived {
-                    self.rules.insert(AcceptedProofRule::IntegerAffineBound);
-                    return Ok(ev);
-                }
-                let (mut ps, mut evs) = (
-                    Vec::with_capacity(defs.len() + 1),
-                    Vec::with_capacity(defs.len() + 1),
-                );
-                ps.push(rb.clone());
-                evs.push(root);
-                for (p, v) in defs {
-                    ps.push(p);
-                    evs.push(v);
-                }
-                self.rule_instance(rule, ps, evs, &proof.conclusion)
+                let Some(ev) = derived else {
+                    return Err(BoundedDenotationError::Unsupported("integer affine bound"));
+                };
+                self.rules.insert(rule);
+                Ok(ev)
             }
             ProofRule::IntegerExactAddDefinitionBound {
                 left_bound,

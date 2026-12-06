@@ -531,6 +531,32 @@ impl Denotation {
             .ensure_wrap_laws(&mut self.arena, &mut self.declarations)
             .ok_or(BoundedDenotationError::DepthLimitExceeded)
     }
+    pub(super) fn floor_div_term(
+        &mut self,
+        value: TermHandle,
+        divisor: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, div_ops) = self.integer_div_ops()?;
+        let op = self.constant(div_ops.int_floor_div);
+        Ok(self.arena.apply_binary(op, value, divisor))
+    }
+    pub(super) fn integer_floor_div_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerOrderLaws,
+            mathematical_kernel::arithmetic::IntegerMulLaws,
+            mathematical_kernel::arithmetic::IntegerFloorDivLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_floor_div_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
     pub(super) fn integer_binary_add_laws(
         &mut self,
     ) -> Result<
@@ -1991,6 +2017,8 @@ impl Denotation {
             LeftRem(&'a ScalarTerm),
             LeftBitAnd(&'a ScalarTerm),
             LeftBitOr(&'a ScalarTerm),
+            LeftExactShl(&'a ScalarTerm),
+            LeftExactShr(&'a ScalarTerm),
             Right(Option<BinaryOp>, Option<IntegerOperation>, TermHandle),
             RightClampSub(TermHandle),
             RightClampRange(BinaryOp, IntegerType, TermHandle),
@@ -1999,6 +2027,8 @@ impl Denotation {
             RightRem(TermHandle),
             RightBitAnd(TermHandle),
             RightBitOr(TermHandle),
+            RightExactShl(TermHandle),
+            RightExactShr(TermHandle),
         }
         let (mut pending, mut cur) = (Vec::new(), term);
         'enter: loop {
@@ -2103,7 +2133,23 @@ impl Denotation {
                         cur = left;
                         continue 'enter;
                     }
-                    ScalarTerm::ExactIntegerRemainder { left, right, .. } => {
+                    ScalarTerm::WrappingIntegerDivide {
+                        scalar_type,
+                        left,
+                        right,
+                    }
+                    | ScalarTerm::SaturatingIntegerDivide {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.sign() == IntegerSign::Unsigned => {
+                        pending.push(Pending::LeftQuot(right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::ExactIntegerRemainder { left, right, .. }
+                    | ScalarTerm::WrappingIntegerRemainder { left, right, .. }
+                    | ScalarTerm::SaturatingIntegerRemainder { left, right, .. } => {
                         pending.push(Pending::LeftRem(right));
                         cur = left;
                         continue 'enter;
@@ -2116,6 +2162,16 @@ impl Denotation {
                     ScalarTerm::IntegerBitwiseOr { left, right, .. } => {
                         pending.push(Pending::LeftBitOr(right));
                         cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::ExactIntegerShiftLeft { value, count, .. } => {
+                        pending.push(Pending::LeftExactShl(count));
+                        cur = value;
+                        continue 'enter;
+                    }
+                    ScalarTerm::ExactIntegerShiftRight { value, count, .. } => {
+                        pending.push(Pending::LeftExactShr(count));
+                        cur = value;
                         continue 'enter;
                     }
                     _ => {
@@ -2190,6 +2246,16 @@ impl Denotation {
                         cur = r;
                         continue 'enter;
                     }
+                    Some(Pending::LeftExactShl(r)) => {
+                        pending.push(Pending::RightExactShl(val));
+                        cur = r;
+                        continue 'enter;
+                    }
+                    Some(Pending::LeftExactShr(r)) => {
+                        pending.push(Pending::RightExactShr(val));
+                        cur = r;
+                        continue 'enter;
+                    }
                     Some(Pending::Right(Some(b), None, l)) => val = self.binary_terms(b, l, val)?,
                     Some(Pending::Right(None, Some(p), l)) => {
                         val = self.apply_integer_operation(p, l, Some(val))?
@@ -2219,6 +2285,14 @@ impl Denotation {
                     Some(Pending::RightRem(l)) => val = self.int_rem_terms(l, val)?,
                     Some(Pending::RightBitAnd(l)) => val = self.int_and_terms(l, val)?,
                     Some(Pending::RightBitOr(l)) => val = self.int_or_terms(l, val)?,
+                    Some(Pending::RightExactShl(l)) => {
+                        let pow = self.pow2_term(val)?;
+                        val = self.binary_terms(BinaryOp::Mul, l, pow)?;
+                    }
+                    Some(Pending::RightExactShr(l)) => {
+                        let pow = self.pow2_term(val)?;
+                        val = self.floor_div_term(l, pow)?;
+                    }
                     Some(Pending::Right(..)) => unreachable!(),
                     None => return Ok(val),
                 }
