@@ -822,6 +822,32 @@ fn byte_predicate_spelling_needs_its_exact_domain_call() {
             .any(|one| one.statement.contains("valid_utf8(@self[..])")),
         "{shadowed}\n{unproved:?}"
     );
+    // Constructing the same uninhabited `Rejection` directly in a unit-returning
+    // machine must also reject at `valid_utf8(@self[..])` rather than failing
+    // membership completion on the uninhabited structural return.
+    let inline_shadowed = shadowed.replace(
+        "let outcome: Outcome = refuse();",
+        "let outcome: Outcome = Outcome::Rejected { reason: Rejection { reason: \"plain\" as +Text } };",
+    );
+    let Ok(RouteVerdict::Rejected {
+        formations,
+        violations,
+        unproved,
+        unestablished,
+        ..
+    }) = judge_build(&inline_shadowed)
+    else {
+        panic!("expected inline cast rejection for false user predicate:\n{inline_shadowed}");
+    };
+    assert!(formations.is_empty(), "{formations:?}");
+    assert!(violations.is_empty(), "{violations:?}");
+    assert!(unestablished.is_empty(), "{unestablished:?}");
+    assert!(
+        unproved
+            .iter()
+            .any(|one| one.statement.contains("valid_utf8(@self[..])")),
+        "{inline_shadowed}\n{unproved:?}"
+    );
 }
 
 /// A formal in a byte domain, `name: @[u8] in Name`, owes the domain's
@@ -1184,7 +1210,10 @@ fn a_variable_byte_store_preserves_the_buffers_utf8_domain() {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/views/run/mutable_domain_buffer/main.omg"
     ))
-    .replace("use {omega}/language/core/byte_observation/byte_observation.omg;", "")
+    .replace(
+        "use {omega}/language/core/byte_observation/byte_observation.omg;",
+        "",
+    )
     .replace("machine main()", "machine build_entry()");
     let multibyte = source.replace("ABCD", r"\xc3\xa9CD");
     for valid in [&source, &multibyte] {
