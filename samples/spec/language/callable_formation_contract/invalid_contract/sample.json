@@ -1,1 +1,8 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["crash"]}
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "cannot prove the runtime callable permits `Trap` on this crash route",
+    "in machine `crashing_step`"
+  ]
+}

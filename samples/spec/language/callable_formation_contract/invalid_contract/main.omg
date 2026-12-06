@@ -3,7 +3,7 @@ data PureStep = machine(x: u32) -> u32 reaches none requires x < 100;
 machine crashing_step(x: u32) -> u32 requires x < 100 crashes? Trap {
     transition x == 0 { true -> bad(), false -> ok(x) }
     machine ok(v: u32) -> u32 requires v < 100 { v + 1 }
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() -> u32 crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap {
     let step: PureStep = crashing_step;

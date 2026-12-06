@@ -116,7 +116,7 @@ pub fn finalize_callable_refinements(
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
     use terminal_semantics::calls::callable_refinement::{
-        callable_refinement_context, descriptor_refinement_goals,
+        CallableRefinementGoalKind, callable_refinement_context, descriptor_refinement_goals,
         validate_callable_evidence_contracts_in, validate_descriptor_refinement_evidence,
     };
     // A real construction owes its operational contract before acceptance,
@@ -213,6 +213,17 @@ pub fn finalize_callable_refinements(
                     &declarations,
                     activity,
                 )
+                .map_err(|mut refusal| {
+                    if let CallableRefinementGoalKind::Crash { cause } = goal.kind
+                        && matches!(refusal.reason, RefusalReason::Unproved(_))
+                    {
+                        refusal.detail = format!(
+                            "cannot prove the runtime callable permits `{cause:?}` on this crash route: {}",
+                            refusal.detail
+                        );
+                    }
+                    refusal
+                })
             })
             .collect::<Checked<Vec<_>>>()?;
         prepared.push((descriptor.id, certificates));
