@@ -79,7 +79,7 @@ public data DirEntry [copy] {
 // The target keeps both its open handle and unconsumed native records here.
 // Each successful open returns an independent owner. Closing consumes it.
 public data DirectoryCursor {
-    handle: DirectoryHandle in DirectoryHandle::Open;
+    handle: u64;
     records: [u8; 1024];
     offset: u64;
     length: u64;
@@ -87,27 +87,22 @@ public data DirectoryCursor {
     finished: bool;
 }
 
-// An issued handle is affine. A caller cannot copy it to a second stream or
-// replace its underlying descriptor while preserving its qualification.
-public data DirectoryHandle { bits: u64; }
-public domain DirectoryHandle::Open access DirectoryHandleIssuance;
-
-DirectoryHandleIssuance satisfies |layout|::AccessPolicy {
+// An open stream keeps its descriptor and enumeration state together.
+public domain DirectoryCursor::Open access DirectoryCursorAccess;
+DirectoryCursorAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(
-            @schema, |layout|::Issuance::Only { routes: [|reflect|::callable(directory_descriptor)] }
+            @schema, |layout|::Issuance::Only { routes: [|reflect|::callable(Filesystem::open_dir)] }
         );
-        |access|::allow_writers(@mutable plan, schema, []);
+        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(Filesystem::read_dir_next)]);
+        |access|::allow_writers(@mutable plan, |reflect|::field(DirectoryCursor::handle), []);
+        |access|::allow_readers(@mutable plan, |reflect|::field(DirectoryCursor::handle),
+            [|reflect|::callable(Filesystem::read_dir_next), |reflect|::callable(Filesystem::close_dir)]);
         plan
     }
 }
-public domain DirectoryCursor::Open access |layout|::IssuedBy<|reflect|::callable(Filesystem::open_dir)>;
 public data ReadDir [linear] {
     cursor: DirectoryCursor in DirectoryCursor::Open;
-}
-
-machine directory_descriptor(value: u64) -> DirectoryHandle in DirectoryHandle::Open {
-    DirectoryHandle { bits: value } as +DirectoryHandle::Open
 }
 
 public data OpenDirResult {

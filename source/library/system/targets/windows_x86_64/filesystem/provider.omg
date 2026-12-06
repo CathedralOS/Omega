@@ -270,7 +270,7 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
 
     machine close_dir(directory: |filesystem|::ReadDir) -> |filesystem|::UnitResult blocks? {
         let |filesystem|::ReadDir { cursor } = move directory;
-        blocks? |handles|::windows_filesystem_close(|filesystem|::File { handle: cursor.handle.bits })
+        blocks? |handles|::windows_filesystem_close(|filesystem|::File { handle: cursor.handle })
     }
 
     machine read_dir_count(path: @[u8] in |paths|::Path) -> |filesystem|::IoResult

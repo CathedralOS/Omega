@@ -83,12 +83,12 @@ blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemCont
         let read: |win_fs|::WindowsDirectoryPageResult = blocks? |win_fs|::WindowsFilesystemHost::directory_page(handle, @mutable page);
         transition read {
             |win_fs|::WindowsDirectoryPageResult::Error { code } -> blocks? release(handle, code),
-            |win_fs|::WindowsDirectoryPageResult::End -> (WindowsDirectoryOpening::Ok { directory: |filesystem|::DirectoryCursor { handle: |filesystem|::directory_descriptor(handle), finished: true, .. } }),
+            |win_fs|::WindowsDirectoryPageResult::End -> (WindowsDirectoryOpening::Ok { directory: |filesystem|::DirectoryCursor { handle: handle, finished: true, .. } }),
             |win_fs|::WindowsDirectoryPageResult::Filled -> ready(handle, @page)
         }
     }
     machine ready(handle: u64, page: @|win_fs|::WindowsDirectoryPage) -> WindowsDirectoryOpening {
-        mutable directory: |filesystem|::DirectoryCursor = |filesystem|::DirectoryCursor { handle: |filesystem|::directory_descriptor(handle), .. };
+        mutable directory: |filesystem|::DirectoryCursor = |filesystem|::DirectoryCursor { handle: handle, .. };
         directory.length = 1024;
         windows_store_directory_page(@mutable directory.records, page);
         WindowsDirectoryOpening::Ok { directory: move directory }
@@ -170,7 +170,7 @@ blocks? terminates? reaches |authority|::DirectoryEnumeration + |authority|::Fil
     }
     machine refill(directory: @mutable |filesystem|::ReadDir) -> |filesystem|::DirEntryResult blocks? terminates? {
         mutable page: |win_fs|::WindowsDirectoryPage;
-        let read: |win_fs|::WindowsDirectoryPageResult = blocks? |win_fs|::WindowsFilesystemHost::directory_page(directory.cursor.handle.bits, @mutable page);
+        let read: |win_fs|::WindowsDirectoryPageResult = blocks? |win_fs|::WindowsFilesystemHost::directory_page(directory.cursor.handle, @mutable page);
         transition read {
             |win_fs|::WindowsDirectoryPageResult::Error { code } -> (|filesystem|::DirEntryResult::Error { kind: |errors|::windows_filesystem_error(code) }),
             |win_fs|::WindowsDirectoryPageResult::End -> end(directory),
