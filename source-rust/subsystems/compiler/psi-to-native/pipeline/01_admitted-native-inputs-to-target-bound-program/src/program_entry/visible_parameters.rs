@@ -78,23 +78,19 @@ pub(super) fn from_terminal(
         {
             return Err("Linux CLI entry requires a shared list and returns Unit".into());
         }
-        let element = module
+        let Some(terminal_psi::StructuralTypeShape::ElementView {
+            element,
+            access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+        }) = module
             .structural_type(parameter.structural_type)
-            .and_then(|carrier| {
-                calling_conventions::terminal_layout::borrowed_slice_element(
-                    &carrier.shape,
-                    parameter.access,
-                )
-            })
-            .and_then(|element| module.structural_type(element));
-        if !matches!(
-            element.map(|carrier| &carrier.shape),
-            Some(terminal_psi::StructuralTypeShape::ByteSequence(
-                terminal_psi::ByteSequenceCarrier::BorrowedView {
-                    access: Some(terminal_psi::StructuralAccess::SharedBorrow)
-                }
-            ))
-        ) {
+            .map(|carrier| &carrier.shape)
+        else {
+            return Err("Linux CLI entry requires a shared slice argument".into());
+        };
+        if !module
+            .structural_type(*element)
+            .is_some_and(|carrier| carrier.shape.is_shared_readable_byte_view())
+        {
             return Err("Linux CLI entry requires read-only byte slices as its elements".into());
         }
         return Ok(vec![SelectedProgramEntrySignature::physical_parameter(
