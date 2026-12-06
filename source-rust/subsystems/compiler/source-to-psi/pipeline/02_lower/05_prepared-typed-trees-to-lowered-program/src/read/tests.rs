@@ -720,9 +720,11 @@ fn targetless_runtime_calls_keep_their_actual_authored_caller() {
                 .insert_statements([StatementNode::Expression(handle)]);
             (body, crate::source_state::SourceNode::Expression(handle))
         };
-        let state = typed.machine_states.get_mut(state);
-        state.parameters = parameters;
-        state.statement_nodes = body;
+        {
+            let mut state = typed.machine_states.get_mut(state);
+            state.parameters = parameters;
+            state.statement_nodes = body;
+        }
         let mut program = Program::new(&typed, false);
         let id = program.machine(caller).expect("admit the actual caller");
         let scalar_type = program.callable_type(id, contract).unwrap();
