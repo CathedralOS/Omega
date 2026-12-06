@@ -729,3 +729,179 @@ fn an_application_cannot_replace_its_declared_predicate() {
         "record application changed its declaration's storage obligations"
     );
 }
+
+#[test]
+fn sampler_and_record_operations_classify_handoff_defects_and_arity_violations() {
+    use crate::source_state::SourceTypeScope;
+    use crate::source_state::machine::Machine;
+    use crate::source_state::signature::StateSignature;
+    use crate::source_state::state::State;
+    use crate::source_state::static_operand_binding::Stop;
+    use crate::source_state::trait_definition::{AppliedTraitScope, Conformance, TraitDefinition};
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    let mut builder = SymbolTableBuilder::new();
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let mut children = SymbolTableBuilder::child_handles(builder.insert_children(
+        root,
+        [
+            (SymbolKind::Machine, SymbolNameRef::Static("good_sampler")),
+            (SymbolKind::Machine, SymbolNameRef::Static("empty_sampler")),
+            (SymbolKind::Trait, SymbolNameRef::Static("Ops")),
+            (SymbolKind::Conformance, SymbolNameRef::Static("GoodOps")),
+            (SymbolKind::Conformance, SymbolNameRef::Static("BrokenOps")),
+        ],
+    ));
+    let good_sampler = children.next().unwrap();
+    let empty_sampler = children.next().unwrap();
+    let ops_trait = children.next().unwrap();
+    let good_ops = children.next().unwrap();
+    let broken_ops = children.next().unwrap();
+    let good_entry = SymbolTableBuilder::child_handles(builder.insert_children(
+        good_sampler,
+        [(SymbolKind::State, SymbolNameRef::Static("good_sampler"))],
+    ))
+    .next()
+    .unwrap();
+    let mut typed = crate::source_state::TypedTrees {
+        symbols: builder.finish(),
+        ..Default::default()
+    };
+
+    let u32_atom =
+        symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::unsigned(32));
+    let u32_symbol = typed
+        .symbols
+        .builtin_atom_symbol(u32_atom)
+        .unwrap_or(SymbolHandle::invalid());
+    let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+        symbol: u32_symbol,
+        name: "u32".into(),
+    });
+    let mut good_machine = Machine {
+        symbol: good_sampler,
+        name: "good_sampler".into(),
+        ..Default::default()
+    };
+    typed.push_machine_state(
+        &mut good_machine,
+        State {
+            symbol: good_entry,
+            name: "good_sampler".into(),
+            return_type: u32_ref,
+            ..Default::default()
+        },
+    );
+    typed.push_machine(good_machine);
+    typed.push_machine(Machine {
+        symbol: empty_sampler,
+        name: "empty_sampler".into(),
+        ..Default::default()
+    });
+
+    let required_signature = StateSignature {
+        return_type: u32_ref,
+        ..Default::default()
+    };
+    let good_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+        symbol: good_sampler,
+        name: "good_sampler".into(),
+    });
+    let empty_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+        symbol: empty_sampler,
+        name: "empty_sampler".into(),
+    });
+    let scope = SourceTypeScope::default();
+    // Positive control: a machine with a matching entry state succeeds.
+    assert_eq!(
+        selected_sampler(&typed, &required_signature, good_ref, &scope).ok(),
+        Some(good_sampler)
+    );
+    // Negative (ForeignIdentity / Malformed): a machine declaration with no entry state.
+    assert!(matches!(
+        selected_sampler(&typed, &required_signature, empty_ref, &scope),
+        Err(SelectedMachine::Malformed(
+            "record machine argument without its entry"
+        ))
+    ));
+
+    let trait_def = TraitDefinition {
+        symbol: ops_trait,
+        name: "Ops".into(),
+        ..Default::default()
+    };
+    typed.push_trait_definition(trait_def.clone());
+    typed.push_conformance(Conformance {
+        symbol: good_ops,
+        trait_symbol: ops_trait,
+        ..Default::default()
+    });
+    typed.push_conformance(Conformance {
+        symbol: broken_ops,
+        trait_symbol: SymbolHandle::invalid(),
+        ..Default::default()
+    });
+
+    let good_ops_generic = typed
+        .type_reference_table
+        .insert(TypeReferenceNode::Generic {
+            base_symbol: good_ops,
+            base_name: "GoodOps".into(),
+            lifetime_arguments: Vec::new(),
+            arguments: HandleSpan::empty(),
+        });
+    let wrong_arity_ops = typed
+        .type_reference_table
+        .insert(TypeReferenceNode::Generic {
+            base_symbol: good_ops,
+            base_name: "GoodOps".into(),
+            lifetime_arguments: vec!["a".into()],
+            arguments: HandleSpan::empty(),
+        });
+    let broken_ops_generic = typed
+        .type_reference_table
+        .insert(TypeReferenceNode::Generic {
+            base_symbol: broken_ops,
+            base_name: "BrokenOps".into(),
+            lifetime_arguments: Vec::new(),
+            arguments: HandleSpan::empty(),
+        });
+    let trait_decl = typed.trait_definition_by_symbol(ops_trait).unwrap();
+    let required_ops = AppliedTraitScope::new(
+        &typed,
+        trait_decl,
+        crate::source_state::trait_definition::TraitApplicationArguments {
+            lexical_owner: ops_trait,
+            enclosing_data_applications: &[],
+            arguments: &[],
+            lifetimes: &[],
+        },
+    )
+    .unwrap();
+    let app = |reference| SourceTypeApplication {
+        reference,
+        substitutions: Vec::new(),
+        scope: Default::default(),
+    };
+
+    // Positive control: a conformance with matching static arity and schema succeeds.
+    assert!(
+        check_record_operations(&typed, required_ops.clone(), &scope, &app(good_ops_generic))
+            .is_ok()
+    );
+
+    // Negative (Violation / Rejected): wrong number of static/lifetime arguments.
+    assert!(matches!(
+        check_record_operations(&typed, required_ops.clone(), &scope, &app(wrong_arity_ops)),
+        Err(Stop::Rejected(reason)) if reason == "record operation argument has wrong number of static arguments"
+    ));
+
+    // Negative (ForeignIdentity / Defect): conformance missing its declaring trait schema.
+    assert!(matches!(
+        check_record_operations(&typed, required_ops, &scope, &app(broken_ops_generic)),
+        Err(Stop::Defect(
+            "record operation argument lost its complete schema application"
+        ))
+    ));
+}
