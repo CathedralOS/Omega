@@ -324,7 +324,7 @@ machine init_tables(main: @mutable Main) terminates? {
             _ -> it_done(main)
         }
     }
-    machine it_read(main: @mutable Main) terminates? {
+    machine it_read(main: @mutable Main) requires main.x >= 0 && main.x < 26 terminates? {
         main.plug[main.x] = main.x;
         main.ismenu[main.x] = 0;
         main.il = main.fwd_left[main.x];
@@ -337,7 +337,7 @@ machine init_tables(main: @mutable Main) terminates? {
             _ -> it_bad(main)
         }
     }
-    machine it_write(main: @mutable Main) terminates? {
+    machine it_write(main: @mutable Main) requires main.il >= 0 && main.il < 26 && main.im >= 0 && main.im < 26 && main.ir >= 0 && main.ir < 26 && main.x >= 0 && main.x < 26 terminates? {
         main.inv_left[main.il] = main.x;
         main.inv_mid[main.im] = main.x;
         main.inv_right[main.ir] = main.x;
@@ -361,7 +361,7 @@ machine build_edges(main: @mutable Main) terminates? {
             _ -> be_done(main)
         }
     }
-    machine be_read(main: @mutable Main) terminates? {
+    machine be_read(main: @mutable Main) requires main.e >= 0 && main.e < 17 terminates? {
         main.pe = main.crib[main.e];
         main.pc = main.cseg[main.e];
         transition main.pe >= 0 && main.pe < 26 && main.pc >= 0 && main.pc < 26 && main.e >= 0 && main.e < 17 {
@@ -369,7 +369,7 @@ machine build_edges(main: @mutable Main) terminates? {
             _ -> be_bad(main)
         }
     }
-    machine be_store(main: @mutable Main) terminates? {
+    machine be_store(main: @mutable Main) requires main.pe >= 0 && main.pe < 26 && main.pc >= 0 && main.pc < 26 && main.e >= 0 && main.e < 17 terminates? {
         main.ep[main.e] = main.pe;
         main.ec[main.e] = main.pc;
         main.ismenu[main.pe] = 1;
@@ -408,7 +408,7 @@ machine demo_press(main: @mutable Main) terminates? reaches |process_exit|::Proc
             _ -> dp_cmp_init(main)
         }
     }
-    machine dp_press(main: @mutable Main) terminates? {
+    machine dp_press(main: @mutable Main) requires main.i >= 0 && main.i < 25 terminates? {
         main.c = main.msg[main.i];
         let c: i32 = main.c;
         let l: i32 = main.l;
@@ -451,7 +451,7 @@ machine demo_press(main: @mutable Main) terminates? reaches |process_exit|::Proc
             _ -> dp_bad3(main)
         }
     }
-    machine dp_emit_go(main: @mutable Main) terminates? {
+    machine dp_emit_go(main: @mutable Main) requires main.eout >= 0 && main.eout < 26 && main.i >= 0 && main.i < 25 terminates? {
         main.cipher[main.i] = main.eout;
         |console|::Console::write_byte(main.eout + 65);
         main.i = main.i + 1;
@@ -487,13 +487,13 @@ machine check_demo(main: @mutable Main) terminates? reaches |process_exit|::Proc
             _ -> dp_done(main)
         }
     }
-    machine dp_cmp_one(main: @mutable Main) terminates? {
+    machine dp_cmp_one(main: @mutable Main) requires main.i >= 0 && main.i < 25 terminates? {
         transition main.cipher[main.i] == main.cexp[main.i] && main.i >= 0 {
             true -> dp_cmp_next(main),
             _ -> dp_fail(main)
         }
     }
-    machine dp_cmp_next(main: @mutable Main) terminates? {
+    machine dp_cmp_next(main: @mutable Main) requires main.i >= 0 && main.i < 25 terminates? {
         main.i = main.i + 1;
         transition { _ -> dp_cmp(main) }
     }
@@ -562,7 +562,7 @@ machine perm_build(main: @mutable Main) terminates? {
             _ -> pb_drop_w(main)
         }
     }
-    machine pb_wr(main: @mutable Main) terminates? {
+    machine pb_wr(main: @mutable Main) requires main.pout >= 0 && main.pout < 26 && main.pj >= 0 && main.pj < 442 && main.x >= 0 && main.x < 26 terminates? {
         main.perm[main.pj] = main.pout;
         main.pj = main.pj + 1;
         main.x = main.x + 1;
@@ -574,7 +574,7 @@ machine perm_build(main: @mutable Main) terminates? {
             _ -> pb_done(main)
         }
     }
-    machine pb_einc(main: @mutable Main) terminates? {
+    machine pb_einc(main: @mutable Main) requires main.e >= 0 && main.e < 17 terminates? {
         main.e = main.e + 1;
         transition main.e >= 0 && main.e < 17 {
             true -> pb_step(main),
@@ -605,14 +605,14 @@ machine image(main: @mutable Main) terminates? {
             _ -> ig_done(main)
         }
     }
-    machine ig_read(main: @mutable Main) terminates? {
+    machine ig_read(main: @mutable Main) requires main.x >= 0 && main.x < 26 && main.pj >= 0 && main.pj < 442 terminates? {
         main.t = main.perm[main.pj];
         transition main.t >= 0 && main.t < 26 && ((main.imask >> (main.x & 31)) & 1) == 1 {
             true -> ig_set(main),
             _ -> ig_next(main)
         }
     }
-    machine ig_set(main: @mutable Main) terminates? {
+    machine ig_set(main: @mutable Main) requires main.t >= 0 && main.t < 26 terminates? {
         main.iout = main.iout | (1i32 << main.t);
         transition { _ -> ig_next2(main) }
     }
@@ -628,12 +628,12 @@ machine image(main: @mutable Main) terminates? {
             _ -> ig_done2(main)
         }
     }
-    machine ig_inc(main: @mutable Main) terminates? {
+    machine ig_inc(main: @mutable Main) requires main.x >= 0 && main.x < 26 && main.pj >= 0 && main.pj < 442 terminates? {
         main.x = main.x + 1;
         main.pj = main.pj + 1;
         transition { _ -> ig_loop(main) }
     }
-    machine ig_inc2(main: @mutable Main) terminates? {
+    machine ig_inc2(main: @mutable Main) requires main.x >= 0 && main.x < 26 && main.pj >= 0 && main.pj < 442 terminates? {
         main.x = main.x + 1;
         main.pj = main.pj + 1;
         transition { _ -> ig_loop(main) }
@@ -663,7 +663,7 @@ machine propagate(main: @mutable Main) terminates? {
             _ -> pr_board(main)
         }
     }
-    machine pr_read(main: @mutable Main) terminates? {
+    machine pr_read(main: @mutable Main) requires main.e >= 0 && main.e < 17 terminates? {
         main.pe = main.ep[main.e];
         main.pc = main.ec[main.e];
         main.pi = main.e * 26;
@@ -672,7 +672,7 @@ machine propagate(main: @mutable Main) terminates? {
             _ -> pr_drop1(main)
         }
     }
-    machine pr_fwd(main: @mutable Main) terminates? {
+    machine pr_fwd(main: @mutable Main) requires main.pe >= 0 && main.pe < 26 && main.pc >= 0 && main.pc < 26 terminates? {
         main.imask = main.wires[main.pe];
         image(main);
         transition { _ -> pr_fcmp(main) }
@@ -683,7 +683,7 @@ machine propagate(main: @mutable Main) terminates? {
             _ -> pr_drop2(main)
         }
     }
-    machine pr_fwr(main: @mutable Main) terminates? {
+    machine pr_fwr(main: @mutable Main) requires main.pc >= 0 && main.pc < 26 terminates? {
         main.acc = main.wires[main.pc];
         main.wires[main.pc] = main.acc | main.iout;
         main.changed = main.changed | (main.acc ^ main.wires[main.pc]);
@@ -697,7 +697,7 @@ machine propagate(main: @mutable Main) terminates? {
             _ -> pr_drop3(main)
         }
     }
-    machine pr_bwr(main: @mutable Main) terminates? {
+    machine pr_bwr(main: @mutable Main) requires main.pe >= 0 && main.pe < 26 && main.e >= 0 && main.e < 17 terminates? {
         main.acc = main.wires[main.pe];
         main.wires[main.pe] = main.acc | main.iout;
         main.changed = main.changed | (main.acc ^ main.wires[main.pe]);
@@ -721,7 +721,7 @@ machine propagate(main: @mutable Main) terminates? {
             _ -> pr_drop4(main)
         }
     }
-    machine pr_rinc(main: @mutable Main) terminates? {
+    machine pr_rinc(main: @mutable Main) requires main.rounds >= 0 && main.rounds < 64 terminates? {
         main.rounds = main.rounds + 1;
         transition { _ -> pr_round(main) }
     }
@@ -758,7 +758,7 @@ machine board_mirror(main: @mutable Main) terminates? {
             _ -> bx_jnxt3(main)
         }
     }
-    machine bx_chk(main: @mutable Main) terminates? {
+    machine bx_chk(main: @mutable Main) requires main.d >= 0 && main.d < 26 && main.j >= 0 && main.j < 26 terminates? {
         transition main.ismenu[main.d] == 1 && main.ismenu[main.j] == 1
                 && ((main.wires[main.d] >> (main.j & 31)) & 1) == 1
                 && main.j >= 0 && main.j < 26 && main.d >= 0 && main.d < 32 {
@@ -766,7 +766,7 @@ machine board_mirror(main: @mutable Main) terminates? {
             _ -> bx_next(main)
         }
     }
-    machine bx_set(main: @mutable Main) terminates? {
+    machine bx_set(main: @mutable Main) requires main.j >= 0 && main.j < 26 && main.d >= 0 && main.d < 26 terminates? {
         main.acc = main.wires[main.j];
         main.wires[main.j] = main.acc | (1i32 << main.d);
         main.changed = main.changed | (main.acc ^ main.wires[main.j]);
@@ -784,11 +784,11 @@ machine board_mirror(main: @mutable Main) terminates? {
             _ -> bx_jnxt2(main)
         }
     }
-    machine bx_dinc(main: @mutable Main) terminates? {
+    machine bx_dinc(main: @mutable Main) requires main.d >= 0 && main.d < 26 terminates? {
         main.d = main.d + 1;
         transition { _ -> bx_inner(main) }
     }
-    machine bx_dinc2(main: @mutable Main) terminates? {
+    machine bx_dinc2(main: @mutable Main) requires main.d >= 0 && main.d < 26 terminates? {
         main.d = main.d + 1;
         transition { _ -> bx_inner(main) }
     }
@@ -810,15 +810,15 @@ machine board_mirror(main: @mutable Main) terminates? {
             _ -> bm_done3(main)
         }
     }
-    machine bx_jinc(main: @mutable Main) terminates? {
+    machine bx_jinc(main: @mutable Main) requires main.j >= 0 && main.j < 26 terminates? {
         main.j = main.j + 1;
         transition { _ -> bx_loop(main) }
     }
-    machine bx_jinc2(main: @mutable Main) terminates? {
+    machine bx_jinc2(main: @mutable Main) requires main.j >= 0 && main.j < 26 terminates? {
         main.j = main.j + 1;
         transition { _ -> bx_loop(main) }
     }
-    machine bx_jinc3(main: @mutable Main) terminates? {
+    machine bx_jinc3(main: @mutable Main) requires main.j >= 0 && main.j < 26 terminates? {
         main.j = main.j + 1;
         transition { _ -> bx_loop(main) }
     }
@@ -839,7 +839,7 @@ machine clear_wires(main: @mutable Main) terminates? {
             _ -> cw_done(main)
         }
     }
-    machine cw_clr(main: @mutable Main) terminates? {
+    machine cw_clr(main: @mutable Main) requires main.x >= 0 && main.x < 26 terminates? {
         main.wires[main.x] = 0;
         main.x = main.x + 1;
         transition { _ -> cw_loop(main) }
@@ -884,14 +884,14 @@ machine scan(main: @mutable Main) terminates? reaches |process_authority|::Stand
             _ -> sc_next(main)
         }
     }
-    machine sc_ct(main: @mutable Main) terminates? {
+    machine sc_ct(main: @mutable Main) requires main.stop_count >= 0 && main.stop_count < 20000 terminates? {
         main.stop_count = main.stop_count + 1;
         transition main.stop_used >= 0 && main.stop_used < 64 {
             true -> sc_store(main),
             _ -> sc_print(main)
         }
     }
-    machine sc_store(main: @mutable Main) terminates? {
+    machine sc_store(main: @mutable Main) requires main.stop_used >= 0 && main.stop_used < 64 terminates? {
         main.stops_l[main.stop_used] = main.l;
         main.stops_m[main.stop_used] = main.m;
         main.stops_r[main.stop_used] = main.r;
@@ -942,7 +942,7 @@ machine scan(main: @mutable Main) terminates? reaches |process_authority|::Stand
             _ -> sc_carry_m(main)
         }
     }
-    machine sc_inc_r(main: @mutable Main) terminates? {
+    machine sc_inc_r(main: @mutable Main) requires main.r >= 0 && main.r < 25 terminates? {
         main.r = main.r + 1;
         transition { _ -> sc_pos(main) }
     }
@@ -953,7 +953,7 @@ machine scan(main: @mutable Main) terminates? reaches |process_authority|::Stand
             _ -> sc_carry_l(main)
         }
     }
-    machine sc_inc_m(main: @mutable Main) terminates? {
+    machine sc_inc_m(main: @mutable Main) requires main.m >= 0 && main.m < 25 terminates? {
         main.m = main.m + 1;
         transition { _ -> sc_pos(main) }
     }
@@ -964,7 +964,7 @@ machine scan(main: @mutable Main) terminates? reaches |process_authority|::Stand
             _ -> sc_done(main)
         }
     }
-    machine sc_inc_l(main: @mutable Main) terminates? {
+    machine sc_inc_l(main: @mutable Main) requires main.l >= 0 && main.l < 25 terminates? {
         main.l = main.l + 1;
         transition { _ -> sc_pos(main) }
     }
@@ -988,7 +988,7 @@ machine deduce_board(main: @mutable Main) terminates? {
             _ -> pl_done(main)
         }
     }
-    machine pl_class(main: @mutable Main) terminates? {
+    machine pl_class(main: @mutable Main) requires main.x >= 0 && main.x < 26 terminates? {
         transition main.ismenu[main.x] == 1 {
             true -> pl_menu(main),
             _ -> pl_nm_init(main)
@@ -1004,7 +1004,7 @@ machine deduce_board(main: @mutable Main) terminates? {
             _ -> pl_self(main)
         }
     }
-    machine pl_bit(main: @mutable Main) terminates? {
+    machine pl_bit(main: @mutable Main) requires main.d >= 0 && main.d < 26 && main.x >= 0 && main.x < 26 terminates? {
         transition ((main.wires[main.x] >> (main.d & 31)) & 1) == 1 && main.x >= 0 && main.x < 26 {
             true -> pl_set(main),
             _ -> pl_lownext(main)
@@ -1016,11 +1016,11 @@ machine deduce_board(main: @mutable Main) terminates? {
             _ -> pl_self2(main)
         }
     }
-    machine pl_dinc(main: @mutable Main) terminates? {
+    machine pl_dinc(main: @mutable Main) requires main.d >= 0 && main.d < 26 terminates? {
         main.d = main.d + 1;
         transition { _ -> pl_lowbit(main) }
     }
-    machine pl_set(main: @mutable Main) terminates? {
+    machine pl_set(main: @mutable Main) requires main.x >= 0 && main.x < 26 terminates? {
         main.plug[main.x] = main.d;
         main.x = main.x + 1;
         transition { _ -> pl_loop(main) }
@@ -1031,7 +1031,7 @@ machine deduce_board(main: @mutable Main) terminates? {
             _ -> pl_dead(main)
         }
     }
-    machine pl_selfwr(main: @mutable Main) terminates? {
+    machine pl_selfwr(main: @mutable Main) requires main.x >= 0 && main.x < 26 terminates? {
         main.plug[main.x] = main.x;
         main.x = main.x + 1;
         transition { _ -> pl_loop(main) }
@@ -1042,7 +1042,7 @@ machine deduce_board(main: @mutable Main) terminates? {
             _ -> pl_dead2(main)
         }
     }
-    machine pl_selfwr2(main: @mutable Main) terminates? {
+    machine pl_selfwr2(main: @mutable Main) requires main.x >= 0 && main.x < 26 terminates? {
         main.plug[main.x] = main.x;
         main.x = main.x + 1;
         transition { _ -> pl_loop(main) }
@@ -1075,7 +1075,7 @@ machine deduce_board(main: @mutable Main) terminates? {
             _ -> pl_dead4(main)
         }
     }
-    machine pl_selfwr3(main: @mutable Main) terminates? {
+    machine pl_selfwr3(main: @mutable Main) requires main.x >= 0 && main.x < 26 terminates? {
         main.plug[main.x] = main.x;
         main.x = main.x + 1;
         transition { _ -> pl_loop(main) }
@@ -1086,7 +1086,7 @@ machine deduce_board(main: @mutable Main) terminates? {
             _ -> pl_nm_bad(main)
         }
     }
-    machine pl_nm_go(main: @mutable Main) terminates? {
+    machine pl_nm_go(main: @mutable Main) requires main.b >= 0 && main.b < 26 && main.x >= 0 && main.x < 26 terminates? {
         main.plug[main.x] = main.b;
         main.x = main.x + 1;
         transition { _ -> pl_loop(main) }
@@ -1098,7 +1098,7 @@ machine deduce_board(main: @mutable Main) terminates? {
             _ -> pl_dead5(main)
         }
     }
-    machine pl_binc(main: @mutable Main) terminates? {
+    machine pl_binc(main: @mutable Main) requires main.x >= 0 && main.x < 26 terminates? {
         main.x = main.x + 1;
         transition { _ -> pl_loop(main) }
     }
@@ -1177,7 +1177,7 @@ machine dec_crib(main: @mutable Main) terminates? {
             _ -> dc_hit(main)
         }
     }
-    machine dc_read(main: @mutable Main) terminates? {
+    machine dc_read(main: @mutable Main) requires main.e >= 0 && main.e < 17 terminates? {
         main.c = main.cseg[main.e];
         main.b = main.crib[main.e];
         let c: i32 = main.c;
@@ -1221,7 +1221,7 @@ machine dec_crib(main: @mutable Main) terminates? {
             _ -> dc_miss(main)
         }
     }
-    machine dc_next(main: @mutable Main) terminates? {
+    machine dc_next(main: @mutable Main) requires main.e >= 0 && main.e < 17 terminates? {
         main.e = main.e + 1;
         transition { _ -> dc_loop(main) }
     }
@@ -1246,20 +1246,20 @@ machine involution(main: @mutable Main) terminates? {
             _ -> vr_chk_ok(main)
         }
     }
-    machine vr_chk_a(main: @mutable Main) terminates? {
+    machine vr_chk_a(main: @mutable Main) requires main.x >= 0 && main.x < 26 terminates? {
         main.t = main.plug[main.x];
         transition main.t >= 0 && main.t < 26 {
             true -> vr_chk_b(main),
             _ -> vr_chk_bad(main)
         }
     }
-    machine vr_chk_b(main: @mutable Main) terminates? {
+    machine vr_chk_b(main: @mutable Main) requires main.t >= 0 && main.t < 26 && main.x >= 0 && main.x < 26 terminates? {
         transition main.plug[main.t] == main.x && main.x < 26 {
             true -> vr_chk_next(main),
             _ -> vr_chk_bad2(main)
         }
     }
-    machine vr_chk_next(main: @mutable Main) terminates? {
+    machine vr_chk_next(main: @mutable Main) requires main.x >= 0 && main.x < 26 terminates? {
         main.x = main.x + 1;
         transition { _ -> vr_chk_loop(main) }
     }
@@ -1287,7 +1287,7 @@ machine verify(main: @mutable Main) terminates? {
             _ -> vr_done(main)
         }
     }
-    machine vr_unpack(main: @mutable Main) terminates? {
+    machine vr_unpack(main: @mutable Main) requires main.s >= 0 && main.s < 64 terminates? {
         main.vl = main.stops_l[main.s];
         main.vm = main.stops_m[main.s];
         main.vr = main.stops_r[main.s];
@@ -1300,7 +1300,7 @@ machine verify(main: @mutable Main) terminates? {
             _ -> vr_done2(main)
         }
     }
-    machine vr_sinc(main: @mutable Main) terminates? {
+    machine vr_sinc(main: @mutable Main) requires main.s >= 0 && main.s < 64 terminates? {
         main.s = main.s + 1;
         transition { _ -> vr_loop(main) }
     }
@@ -1361,15 +1361,15 @@ machine verify_stop(main: @mutable Main) terminates? {
             _ -> vr_done4(main)
         }
     }
-    machine vr_kinc3(main: @mutable Main) terminates? {
+    machine vr_kinc3(main: @mutable Main) requires main.k >= 0 && main.k < 26 terminates? {
         main.k = main.k + 1;
         transition { _ -> vr_dead(main) }
     }
-    machine vr_kinc(main: @mutable Main) terminates? {
+    machine vr_kinc(main: @mutable Main) requires main.k >= 0 && main.k < 26 terminates? {
         main.k = main.k + 1;
         transition { _ -> vr_dead(main) }
     }
-    machine vr_kinc2(main: @mutable Main) terminates? {
+    machine vr_kinc2(main: @mutable Main) requires main.k >= 0 && main.k < 26 terminates? {
         main.k = main.k + 1;
         transition { _ -> vr_dead(main) }
     }
@@ -1395,7 +1395,7 @@ machine try_hypothesis(main: @mutable Main) terminates?
             _ -> th_drop0(main)
         }
     }
-    machine th_seed(main: @mutable Main) terminates? {
+    machine th_seed(main: @mutable Main) requires main.k >= 0 && main.k < 26 terminates? {
         main.wires[4] = 1i32 << main.k;
         propagate(main);
         transition { _ -> th_full(main) }
@@ -1435,7 +1435,7 @@ machine try_hypothesis(main: @mutable Main) terminates?
             _ -> th_drop5(main)
         }
     }
-    machine th_hgo(main: @mutable Main) terminates? {
+    machine th_hgo(main: @mutable Main) requires main.verified >= 0 && main.verified < 64 && main.vl >= 0 && main.vl < 26 && main.vm >= 0 && main.vm < 26 && main.vr >= 0 && main.vr < 26 terminates? {
         main.verified = main.verified + 1;
         |console|::Console::write_line("verified:");
         |console|::Console::write_byte(main.vl + 65);
