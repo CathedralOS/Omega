@@ -582,7 +582,7 @@ impl Program<'_> {
                     if let Some(application) = &application {
                         self.admit_record_argument_types(id, symbol, application)?;
                     }
-                    self.elision = crate::read::regions::Elision::Members;
+                    self.elision = crate::read::regions::Elision::Members(symbol);
                     self.declared_members(id, typed.data_members(data))
                 })();
                 self.elided_member_regions = prev_elided;
@@ -718,7 +718,7 @@ impl Program<'_> {
                 self.admit_record_argument_types(id, symbol, application)?;
             }
             // Arguments are checked above; read fields using member lifetime elision.
-            self.elision = crate::read::regions::Elision::Members;
+            self.elision = crate::read::regions::Elision::Members(symbol);
             self.declared_members(id, members)
         })();
         self.elided_member_regions = prev_elided;

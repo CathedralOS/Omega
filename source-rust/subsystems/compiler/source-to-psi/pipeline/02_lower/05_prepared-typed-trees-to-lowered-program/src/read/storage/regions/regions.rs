@@ -34,14 +34,12 @@
 //! Storage owned by this invocation instead retains its exact
 //! machine and storage root: it cannot establish one of that machine's universal
 //! result lifetimes, even when the borrowed window is empty.
-use crate::read::refuse_at;
 
 use crate::source_state::type_identity::LifetimeParameterIdentity;
 use semantic_vocabulary::MachineId;
 use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
 
-use crate::Unserved;
 use crate::body::{Regions, ValueType};
 use crate::read::Program;
 
@@ -785,9 +783,14 @@ impl Program<'_> {
                     {
                         return Err(rejection);
                     }
-                    return Err(refuse_at(
+                    let origin = argument_site.map_or(
+                        crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                        |site| site.origin,
+                    );
+                    return Err(crate::reject(
                         id,
-                        Unserved::Typing("call that gives one lifetime two regions"),
+                        origin,
+                        "call that gives one lifetime two regions",
                     ));
                 }
             } else {
@@ -882,7 +885,7 @@ pub(crate) enum Elision {
     /// refused (`elided_region`, `elided_regions`): it never takes the named
     /// declaration's own binders, which are not the field's owner's, nor one
     /// region shared by every declaration that elides it.
-    Members,
+    Members(SymbolHandle),
     /// In a machine's or requirement's inputs: each elided position is a
     /// fresh lifetime parameter of that declaration, which a call
     /// instantiates like a named one.
@@ -941,10 +944,21 @@ impl Program<'_> {
     pub(crate) fn elided_region(&mut self, id: MachineId) -> Checked<Option<Region>> {
         match self.elision {
             Elision::Declaration => Ok(None),
-            Elision::Members => Err(refuse_at(
-                id,
-                Unserved::Typing("data field that elides a view's lifetime"),
-            )),
+            Elision::Members(owner) => {
+                let at = owner
+                    .is_valid()
+                    .then(|| self.typed.symbols.symbol_source_span(owner))
+                    .flatten()
+                    .map_or(
+                        crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                        crate::SourceOrigin::of,
+                    );
+                Err(crate::reject(
+                    id,
+                    at,
+                    "data field that elides a view's lifetime",
+                ))
+            }
             Elision::Inputs(owner) => Ok(Some(self.mint_lifetime(owner))),
             Elision::Result(_, InputLifetimes::One(region)) => Ok(Some(region)),
             Elision::Result(owner, InputLifetimes::None) => {
@@ -995,10 +1009,21 @@ impl Program<'_> {
         data: SymbolHandle,
     ) -> Checked<Vec<Region>> {
         let own = self.own_regions(data);
-        if self.elision == Elision::Members && !own.is_empty() {
-            return Err(refuse_at(
+        if let Elision::Members(owner) = self.elision
+            && !own.is_empty()
+        {
+            let at = owner
+                .is_valid()
+                .then(|| self.typed.symbols.symbol_source_span(owner))
+                .flatten()
+                .map_or(
+                    crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    crate::SourceOrigin::of,
+                );
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("data field that elides a lifetime argument"),
+                at,
+                "data field that elides a lifetime argument",
             ));
         }
         let mut regions = Vec::with_capacity(own.len());
