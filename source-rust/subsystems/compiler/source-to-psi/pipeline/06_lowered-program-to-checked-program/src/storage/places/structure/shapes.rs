@@ -128,6 +128,9 @@ impl<'a> Storage<'a> {
                 scalar: Some(scalar_type),
                 ..
             } => Ok(Shape::Scalar(scalar_type)),
+            StructuralFieldType::IeeeFloat(format) => {
+                Ok(Shape::Scalar(ScalarType::IeeeFloat(format)))
+            }
             StructuralFieldType::Structural(nested) => Ok(Shape::Typed(nested)),
             ref stored if is_stored_view(stored) => Ok(Shape::View),
             _ => Err(self.unsupported(concerns, "a field type outside plain data")),
@@ -343,15 +346,13 @@ impl<'a> Storage<'a> {
                 (Shape::Typed(owner), Segment::Field(field)) => {
                     let Some(fields) = self.declaration(owner, concerns)?.shape.direct_fields()
                     else {
-                        return Err(
-                            self.unsupported(concerns, "a field of storage that is no record")
-                        );
+                        return Err(self.foreign(concerns, "a field of storage that is no record"));
                     };
                     self.field_shape(fields, *field, concerns)?
                 }
                 (Shape::Typed(owner), Segment::Case(case)) => {
                     let Some(cases) = self.declaration(owner, concerns)?.shape.sum_cases() else {
-                        return Err(self.unsupported(concerns, "a case of storage that is no sum"));
+                        return Err(self.foreign(concerns, "a case of storage that is no sum"));
                     };
                     Shape::Payload(
                         cases
@@ -1366,5 +1367,189 @@ impl<'a> Storage<'a> {
             .map_err(crate::semantics_refusal(self.machine, operation.id))?
             .map(|(_, goal)| goal)
             .ok_or_else(|| self.foreign(concerns, "a byte operation has no canonical bounds goal"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{StructuralCaseId, StructuralFieldId};
+    use terminal_check_tables::RefusalReason;
+    use terminal_check_tables::compilation::TerminalCompilation;
+    use terminal_psi::{StructuralFieldType, StructuralTypeShape};
+
+    fn prepare(source: &str) -> TerminalCompilation {
+        let typed =
+            crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(source));
+        crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("lower shapes fixture")
+        .program
+    }
+
+    fn rewrite_float_fields_to_ieee_variant(program: &mut TerminalCompilation) {
+        let mut rewritten = 0usize;
+        let TerminalCompilation::Prepared(prepared) = program else {
+            panic!("expected prepared compilation");
+        };
+        if let Ok(closure) = &mut prepared.closure {
+            for ty in &mut closure.module.types.structural_types {
+                if let StructuralTypeShape::Record { fields, .. } = &mut ty.shape {
+                    for field in fields {
+                        if let StructuralFieldType::Scalar(ScalarType::IeeeFloat(format)) =
+                            field.field_type
+                        {
+                            field.field_type = StructuralFieldType::IeeeFloat(format);
+                            rewritten += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(rewritten > 0, "expected at least one f64 field to rewrite");
+    }
+
+    #[test]
+    fn ieee_float_field_declarations_check_positive_and_uninitialized_negative_twins() {
+        let positive_src = r#"
+            public data Sample [copy] { reading: f64; }
+            public machine inspect(x: f64) -> f64 {
+                let items: [Sample; 2] = [Sample { reading: x }, Sample { reading: x }];
+                items[0].reading
+            }
+        "#;
+        let mut positive = prepare(positive_src);
+        rewrite_float_fields_to_ieee_variant(&mut positive);
+        let verdicts = crate::judge_compilation(positive);
+        assert!(
+            verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, Ok(crate::RouteVerdict::Accepted(_)))),
+            "IeeeFloat record field and array element must be judged and accepted: {verdicts:?}"
+        );
+
+        let negative_src = r#"
+            public data Sample { reading: f64; }
+            public machine inspect(item: Sample) -> f64 {
+                let moved: Sample = item;
+                let _discard: Sample = moved;
+                item.reading
+            }
+        "#;
+        let mut negative = prepare(negative_src);
+        rewrite_float_fields_to_ieee_variant(&mut negative);
+        let verdicts = crate::judge_compilation(negative);
+        assert!(
+            verdicts.iter().any(|verdict| matches!(
+                verdict,
+                Ok(crate::RouteVerdict::Rejected { unestablished, .. }) if !unestablished.is_empty()
+            )),
+            "uninitialized IeeeFloat field must reject as unestablished: {verdicts:?}"
+        );
+    }
+
+    #[test]
+    fn malformed_field_on_sum_and_case_on_record_refuse_as_foreign_identity() {
+        let src = r#"
+            public data Pair [copy] { value: u64; }
+            public data Choice [copy] { case Left(x: u64); case Right; }
+            public machine inspect(pair: Pair, choice: Choice) -> u64 {
+                let _c: Choice = choice;
+                pair.value
+            }
+        "#;
+        let TerminalCompilation::Prepared(mut prepared) = prepare(src) else {
+            panic!("expected prepared compilation");
+        };
+        let elaboration = prepared.closure.as_mut().expect("one closure");
+        let machine_id = elaboration.module.machines[0].id;
+        let machine = &elaboration.module.machines[0];
+        let tables = elaboration
+            .tables
+            .machines
+            .get_mut(machine_id)
+            .expect("machine tables");
+        let formed = crate::formation::FormedModule::new(
+            &elaboration.module,
+            &elaboration.nominal_calls,
+            &elaboration.static_schemas,
+        );
+        let prepared_machine = crate::prepare(formed, machine_id, tables).unwrap();
+        let mut references =
+            prepared_machine.references(&elaboration.module.types.structural_types);
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &elaboration.module.types.structural_types,
+        );
+        let storage = Storage::new(
+            machine_id,
+            machine,
+            &elaboration.module,
+            &[],
+            &prepared_machine.graph,
+            tables,
+            &prepared_machine.types,
+            &type_index,
+            &mut references,
+        )
+        .unwrap();
+        let pair_place = machine.structural_parameters[0].place;
+        let choice_place = machine.structural_parameters[1].place;
+
+        let field_on_sum = storage
+            .shape(
+                &Lineage {
+                    root: choice_place,
+                    segments: vec![Segment::Field(StructuralFieldId::new(1).unwrap())],
+                },
+                Construct::Machine,
+            )
+            .err()
+            .expect("field projection on sum must refuse");
+        assert_eq!(
+            field_on_sum.reason,
+            RefusalReason::ForeignIdentity,
+            "{field_on_sum:?}"
+        );
+        assert!(
+            field_on_sum
+                .detail
+                .contains("a field of storage that is no record"),
+            "{field_on_sum:?}"
+        );
+
+        let case_on_record = storage
+            .shape(
+                &Lineage {
+                    root: pair_place,
+                    segments: vec![Segment::Case(StructuralCaseId::new(1).unwrap())],
+                },
+                Construct::Machine,
+            )
+            .err()
+            .expect("case projection on record must refuse");
+        assert_eq!(
+            case_on_record.reason,
+            RefusalReason::ForeignIdentity,
+            "{case_on_record:?}"
+        );
+        assert!(
+            case_on_record
+                .detail
+                .contains("a case of storage that is no sum"),
+            "{case_on_record:?}"
+        );
     }
 }

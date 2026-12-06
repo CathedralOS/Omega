@@ -78,7 +78,8 @@ impl Storage<'_> {
             match field.field_type {
                 StructuralFieldType::Atomic(_)
                 | StructuralFieldType::AtomicBoundedInteger(_)
-                | StructuralFieldType::Scalar(_) => visit(state, at),
+                | StructuralFieldType::Scalar(_)
+                | StructuralFieldType::IeeeFloat(_) => visit(state, at),
                 StructuralFieldType::Structural(nested) => {
                     self.leaves_of(nested, at, concerns, state, established_array, visit)?;
                 }
@@ -132,6 +133,7 @@ impl Storage<'_> {
                     }
                     match field.field_type {
                         StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::IeeeFloat(_)
                         | StructuralFieldType::Atomic(_)
                         | StructuralFieldType::AtomicBoundedInteger(_) => {}
                         StructuralFieldType::Structural(nested)
