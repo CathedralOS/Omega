@@ -1004,8 +1004,7 @@ pub(crate) fn affine_refusal(
 pub(crate) enum ClaimRows<'s, 'r, 'm> {
     /// Reuse claims from the module's affine check, or walk shared module analyses.
     Module(&'s crate::ModuleReplays<'r, 'm>),
-    /// Walk claims for a single standalone machine (`crate::prepare`).
-    #[cfg(any(test, feature = "test-support"))]
+    /// Walk claims for a single standalone machine (`crate::prepare` or crash-route narrowing).
     Alone,
 }
 
@@ -1013,7 +1012,6 @@ impl<'s, 'r, 'm> ClaimRows<'s, 'r, 'm> {
     pub(crate) fn replays(self) -> Option<&'s crate::ModuleReplays<'r, 'm>> {
         match self {
             Self::Module(replays) => Some(replays),
-            #[cfg(any(test, feature = "test-support"))]
             Self::Alone => None,
         }
     }
