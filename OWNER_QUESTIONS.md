@@ -86,3 +86,38 @@ and preserves every representable argument. A reversible byte encoding such
 as WTF-8 would preserve unpaired code units too, at the cost of admitting
 non-UTF-8 Windows arguments into the portable interface. POSIX can return
 the original NUL-free bytes in either design.
+
+### How does a freestanding kernel enter Ring 3 and switch user trap frames?
+
+Cathedral’s pure-Omega UEFI kernel now boots through GOP framebuffer discovery,
+full-RAM reclaiming frame allocation, live PE32+ W^X section validation, GDT/TSS
+reload, and hardware timer wakes ([Cathedral PR #145](https://github.com/CathedralOS/Cathedral/pull/145)),
+and all shipping F5 userspace programs already run as standalone Omega ELFs.
+Retiring the remaining Rust kernel (`source-rs/kernel/`) requires entering
+Ring-3 user tasks, switching `CR3` between the kernel root and a restricted user
+page-table root on trap entry and exit, inspecting and updating the saved user
+register/FXSAVE/IRET frame on syscalls (`int 0x80`), faults, and timer
+preemption, and returning via `iretq` to a scheduler-selected context
+([Rust reference entry](https://github.com/CathedralOS/Cathedral/blob/main/source-rs/kernel/arch/isa/x86_64/interrupts/entry.S)).
+
+The governing contracts currently leave this transition unspecified:
+[hardware materialization](wiki/spec/build/hardware_materialization.md#checked-instructions)
+makes `iretq` and `sysret` deriver-only so source cannot synthesize control
+exits; [checked assembly](wiki/spec/language/assembly.md) excludes `iretq`,
+`sysret`, and `fxsave64`/`fxrstor64` trap-frame returns; and
+[interrupt entry obligations](wiki/spec/build/interrupt_obligations.md) covers
+only fatal non-returning handlers and returning handlers that resume the same
+interrupted kernel activation on the same stack and address space.
+
+Should Omega define a compiler-derived, provider-admitted trap-frame
+context-switching boundary (extending static interrupt installation so an
+admitted x86-64 dispatcher receives a typed saved-context/CR3 view and selects
+the next validated Ring-0 or Ring-3 context + `CR3` for deriver-emitted
+`iretq`), rather than admitting raw `iretq`/`sysret` in source `asm` or
+requiring a prebuilt foreign assembly blob per kernel? **Recommend the
+deriver-owned trap-frame boundary.** Keeping `iretq` and register/FXSAVE
+restoration deriver-owned preserves Omega’s checked exit invariants (valid
+selectors, canonical user RIP/RSP, safe RFLAGS mask, and kernel-root restore on
+re-entry) while letting freestanding kernels stay 100% Omega source without
+hand-written `.S` entry stubs.
+
