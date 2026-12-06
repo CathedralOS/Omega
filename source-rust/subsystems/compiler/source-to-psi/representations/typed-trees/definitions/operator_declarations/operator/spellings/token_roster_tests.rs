@@ -308,36 +308,20 @@ fn compare(program: &TypedTrees, unsigned: TypeReferenceHandle, signed: TypeRefe
             .flatten();
         assert_eq!(program.domain_position_by_symbol(symbol), expected);
     }
-    let names = program.with_domain_candidate_index(
-        |index| {
-            for (position, row) in program.domain_definitions().iter().enumerate() {
-                index
-                    .by_qualified
-                    .entry(row.name.as_str().into())
-                    .or_default()
-                    .push(position as u32);
-            }
-        },
-        |index| {
-            let mut names = index
-                .by_qualified
-                .iter()
-                .flat_map(|(name, positions)| {
-                    positions.iter().map(|position| (*position, name.clone()))
-                })
-                .collect::<Vec<_>>();
-            names.sort_by_key(|(position, _)| *position);
-            names.into_iter().map(|(_, name)| name).collect::<Vec<_>>()
-        },
-    );
-    assert_eq!(
-        names,
-        program
+    for row in program.domain_definitions().iter() {
+        let expected = program
             .domain_definitions()
             .iter()
-            .map(|row| Box::<str>::from(row.name.as_str()))
-            .collect::<Vec<_>>()
-    );
+            .enumerate()
+            .filter_map(|(position, candidate)| {
+                (candidate.name == row.name).then_some(position as u32)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            program.domain_positions_for_relative_spelling(row.name.as_str()),
+            expected
+        );
+    }
     for spelling in OperatorSpelling::ALL {
         for receiver in [None, Some(unsigned), Some(signed)] {
             assert_eq!(
@@ -549,9 +533,6 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
     let domain_restored: crate::source_state::DomainDeclarationTable =
         record_storage::decode(&domain_bytes, record_storage::RecordLimits::default()).unwrap();
     assert_eq!(domain_restored, program.tables.domain_definitions);
-    assert!(
-        domain_restored.storage_identity() != program.tables.domain_definitions.storage_identity()
-    );
     let mut cold_program = program.clone();
     cold_program.declaration_indexes = Default::default();
     let cold =

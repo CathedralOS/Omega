@@ -324,53 +324,6 @@ fn normalize_constraint_span(
     Ok(())
 }
 
-fn spell_domain_range(
-    source: &SymbolResolvedTrees,
-    definitions: arena::RootRows<'_, DomainDefinition>,
-    index: &mut crate::source_state::declaration_index::DomainCandidateIndex,
-    range: std::ops::Range<usize>,
-) {
-    for position in range {
-        let domain = &definitions[position];
-        let qualified = source.symbols.display_path(domain.symbol, "::");
-        index
-            .by_qualified
-            .entry(qualified.into_boxed_str())
-            .or_default()
-            .push(position as u32);
-        let local = domain.name.as_str();
-        let mut spellings = vec![local.to_owned()];
-        if let Some((_, members)) = local.split_once("::") {
-            spellings.push(members.to_owned());
-        }
-        let leaf = local.rsplit("::").next().unwrap_or(local);
-        if leaf != local {
-            spellings.push(leaf.to_owned());
-        }
-        spellings.sort_unstable();
-        spellings.dedup();
-        for spelling in spellings {
-            index
-                .by_relative
-                .entry(spelling.into_boxed_str())
-                .or_default()
-                .push(position as u32);
-        }
-    }
-}
-
-fn with_domain_candidate_index<R>(
-    source: &SymbolResolvedTrees,
-    program: &TypedTrees,
-    reader: impl FnOnce(&crate::source_state::declaration_index::DomainCandidateIndex) -> R,
-) -> R {
-    let definitions = program.domain_definitions();
-    program.with_domain_candidate_index(
-        |index| spell_domain_range(source, definitions, index, 0..definitions.len()),
-        reader,
-    )
-}
-
 /// Select a visible declaration on the underlying carrier. When several
 /// share a name, the written qualifications must distinguish their targets.
 fn written_domain_candidates(
@@ -621,32 +574,31 @@ pub(crate) fn select_domain_candidates_where(
             .cloned()
             .collect()
     } else {
-        with_domain_candidate_index(source, program, |index| {
-            let mut merged = Vec::new();
-            if let Some(bucket) = index.by_qualified.get(authored_name) {
-                merged.extend_from_slice(bucket);
-            }
-            if let Some(bucket) = index.by_relative.get(authored_name) {
-                merged.extend_from_slice(bucket);
+        let mut merged = program.domain_positions_for_relative_spelling(authored_name);
+        let leaf = authored_name.rsplit("::").next().unwrap_or(authored_name);
+        if leaf != authored_name {
+            for position in program.domain_positions_for_relative_spelling(leaf) {
+                let domain = &definitions[position as usize];
+                if source.symbols.display_path(domain.symbol, "::") == authored_name {
+                    merged.push(position);
+                }
             }
             merged.sort_unstable();
             merged.dedup();
-            merged
-                .into_iter()
-                .filter_map(|position| {
-                    let domain = &definitions[position as usize];
-                    (visible(domain)
-                        && reference.is_some_and(|reference| {
-                            source.symbols.domain_name_reaches(
-                                domain.symbol,
-                                authored_name,
-                                reference,
-                            )
-                        })
-                        && accepts(domain))
-                    .then(|| domain.clone())
-                })
-                .collect()
-        })
+        }
+        merged
+            .into_iter()
+            .filter_map(|position| {
+                let domain = &definitions[position as usize];
+                (visible(domain)
+                    && reference.is_some_and(|reference| {
+                        source
+                            .symbols
+                            .domain_name_reaches(domain.symbol, authored_name, reference)
+                    })
+                    && accepts(domain))
+                .then(|| domain.clone())
+            })
+            .collect()
     }
 }
