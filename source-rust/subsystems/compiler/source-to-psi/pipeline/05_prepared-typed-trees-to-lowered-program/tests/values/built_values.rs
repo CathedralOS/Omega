@@ -297,7 +297,7 @@ fn a_linear_value_left_unconsumed_is_rejected() {
         .judged(|_| {})
         .accepted();
     // Each is rejected at the value that is lost: the construction a local
-    // holds, or, for a formal, the machine as a whole.
+    // holds, or, for a formal, the name of the machine losing it.
     for (source, at) in [
         (
             "data Point [linear] { x: u8; } machine make() { mutable p: Point = (Point { x: 1 }); p.x = 2; }",
@@ -307,7 +307,7 @@ fn a_linear_value_left_unconsumed_is_rejected() {
             "data Lease [linear] {} data Held { a: Lease; } machine keep() { let h: Held = Held { a: Lease {} }; }",
             "Held { a: Lease {} }",
         ),
-        ("data Lease [linear] {} machine stop(l: Lease) {}", ""),
+        ("data Lease [linear] {} machine stop(l: Lease) {}", "stop"),
     ] {
         let refusal = refused(source);
         assert_eq!(
@@ -446,6 +446,50 @@ fn an_omitted_array_is_one_zeroing_and_an_omitted_float_is_its_formats_zero() {
 /// A literal whose suffix names another carrier than its context receives
 /// is refused at the literal, however it is grouped, as a pattern, a local's
 /// initializer, an argument or a result.
+#[test]
+fn an_exact_calculation_lands_in_the_same_integer_type_in_a_clause_and_a_body() {
+    const VALUE: &str = "340282366920938463463374607431768211455 + 1";
+    const EXACT: &str = "340282366920938463463374607431768211456";
+    for source in [
+        format!(
+            "machine bound(x: u257) -> u257 requires x == ({VALUE}) ensures result == {EXACT} {{ x }}"
+        ),
+        format!("machine value() -> u257 ensures result == {EXACT} {{ {VALUE} }}"),
+    ] {
+        Program::of(&source).judged(|_| {}).accepted();
+    }
+    for source in [
+        format!("machine bound(x: u128) requires x <= ({VALUE}) {{}}"),
+        format!("machine value() -> u128 {{ {VALUE} }}"),
+    ] {
+        let refusal = refused(&source);
+        assert!(refusal.message.starts_with("Violation:"), "{refusal:?}");
+        assert!(refusal.message.contains(EXACT), "{refusal:?}");
+        assert!(
+            refusal.message.contains("does not fit in `u128`"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_decimal_or_folded_numeric_value_cannot_land_in_a_boolean() {
+    for (operand, at) in [("1.5", "1.5"), ("1 + 2", "+")] {
+        let source = format!("machine pick() -> bool {{ {operand} }}");
+        let refusal = refused(&source);
+        assert_eq!(
+            (refusal.stage, refusal.at.as_str()),
+            ("lowering", at),
+            "{refusal:?}"
+        );
+        assert!(
+            refusal.message.starts_with("Violation:")
+                && refusal.message.contains("cannot land in `bool`"),
+            "{refusal:?}"
+        );
+    }
+}
+
 #[test]
 fn a_literal_of_another_carrier_is_refused_at_the_literal() {
     for source in [
