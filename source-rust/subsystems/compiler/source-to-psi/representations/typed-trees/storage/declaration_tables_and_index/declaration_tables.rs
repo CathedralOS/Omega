@@ -669,7 +669,10 @@ impl TypedTrees {
                 .insert(crate::source_state::DataApplicationView::default());
         }
         let row = Handle::from_parts(application.arena_index(), application.generation());
-        let definition = self.tables.data_definitions.insert(definition);
+        let definition = self
+            .tables
+            .data_definitions
+            .insert_application_view(definition);
         self.tables.data_application_definitions.set(
             row,
             crate::source_state::DataApplicationView {

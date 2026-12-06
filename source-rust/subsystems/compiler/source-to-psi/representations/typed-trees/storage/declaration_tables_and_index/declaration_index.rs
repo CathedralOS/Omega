@@ -1272,8 +1272,6 @@ use arena::HandleKeyMap as HashMap;
 
 type StatePositionIndex = SymbolRows<(u32, u32)>;
 
-pub use crate::source_state::data_definitions::DataDefinitionIndex;
-
 type DomainPositionIndex = SymbolRows<usize>;
 
 /// Every input the call-target index reads: each arena's freshness stamp and the
@@ -1391,7 +1389,6 @@ impl crate::source_state::TypedTrees {
         self.with_state_position_index(|_| ());
         self.prepare_root_state_declarations();
         self.with_data_members(|_| ());
-        self.with_data_definition_index(|_| ());
         self.declaration_indexes.constants = (!self.roots.const_declarations.is_empty())
             .then(|| Arc::new(PublishedConstantRows::from_program(self)));
         self.domain_position_by_symbol(any_symbol);
@@ -1405,7 +1402,6 @@ impl crate::source_state::TypedTrees {
         self.tables.machines.seal();
         indexes.states.seal_with(SymbolRows::densify);
         indexes.data_members.seal_with(DataMemberIndex::densify);
-        self.tables.data_definitions.seal();
         indexes.domains.seal_with(SymbolRows::densify);
         indexes.call_targets.seal();
         indexes
@@ -1420,7 +1416,6 @@ impl crate::source_state::TypedTrees {
         self.tables.machines.unseal();
         indexes.states.unseal();
         indexes.data_members.unseal();
-        self.tables.data_definitions.unseal();
         indexes.domains.unseal();
         indexes.constants = None;
         indexes.call_targets.unseal();
@@ -1620,17 +1615,10 @@ impl crate::source_state::TypedTrees {
         Some(self.data_type_parameters.get(handle))
     }
 
-    pub fn with_data_definition_index<R>(&self, run: impl FnOnce(&DataDefinitionIndex) -> R) -> R {
+    pub fn data_definition_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
         self.tables
             .data_definitions
-            .with_index(self.roots.data_definitions, run)
-    }
-
-    pub fn data_definition_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.with_data_definition_index(|index| index.first_position(symbol))
+            .first_position_for_symbol(self.roots.data_definitions, symbol)
     }
 
     pub fn data_definition_by_symbol(&self, symbol: SymbolHandle) -> Option<&data::DataDefinition> {
@@ -1656,24 +1644,23 @@ impl crate::source_state::TypedTrees {
         &self,
         symbol: SymbolHandle,
     ) -> Option<&data::DataDefinition> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        let position = self.with_data_definition_index(|index| {
-            let [position] = index.positions_for_symbol(symbol) else {
-                return None;
-            };
-            Some(*position as usize)
-        })?;
+        let position = self
+            .tables
+            .data_definitions
+            .unique_position_for_symbol(self.roots.data_definitions, symbol)?;
         self.data_definitions().get(position)
     }
 
     pub fn data_definition_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
-        self.with_data_definition_index(|index| index.positions_for_symbol(symbol).to_vec())
+        self.tables
+            .data_definitions
+            .positions_for_symbol(self.roots.data_definitions, symbol)
     }
 
     pub fn data_definition_positions_for_name(&self, name: &str) -> Vec<u32> {
-        self.with_data_definition_index(|index| index.positions_for_name(name).to_vec())
+        self.tables
+            .data_definitions
+            .positions_for_name(self.roots.data_definitions, name)
     }
 
     fn published_constants(&self) -> Option<&PublishedConstantRows> {

@@ -1301,17 +1301,19 @@ mod tests {
             panic!("Point has its scalar carrier field");
         };
         let carrier = field.type_reference;
-        program
-            .tables
-            .data_definitions
-            .get_mut(program.roots.data_definitions.start())
-            .quotient = Some(Box::new(crate::source_state::data::QuotientDefinition {
-            carrier,
-            relation: Vec::new(),
-            relation_symbol: Default::default(),
-            relation_arguments: Default::default(),
-            equivalence: None,
-        }));
+        program.tables.data_definitions.mutate_handle(
+            program.roots.data_definitions.start(),
+            |definition| {
+                definition.quotient =
+                    Some(Box::new(crate::source_state::data::QuotientDefinition {
+                        carrier,
+                        relation: Vec::new(),
+                        relation_symbol: Default::default(),
+                        relation_arguments: Default::default(),
+                        equivalence: None,
+                    }));
+            },
+        );
         let (family, _) = super::prepare_selections(&program).unwrap();
         let mut preparation = super::Preparation {
             program: &mut program,
