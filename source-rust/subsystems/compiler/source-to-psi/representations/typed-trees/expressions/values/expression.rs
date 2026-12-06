@@ -892,5 +892,10 @@ mod layout_size_tests {
             "StatementNode grew to {} bytes",
             size_of::<crate::source_state::statement::StatementNode>()
         );
+        assert!(
+            size_of::<crate::source_state::data::DataDefinition>() <= 240,
+            "DataDefinition grew to {} bytes",
+            size_of::<crate::source_state::data::DataDefinition>()
+        );
     }
 }
