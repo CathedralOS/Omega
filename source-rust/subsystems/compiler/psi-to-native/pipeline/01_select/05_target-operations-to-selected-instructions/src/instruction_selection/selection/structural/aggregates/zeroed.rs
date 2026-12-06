@@ -23,6 +23,7 @@ pub(crate) fn establish(
                 source,
                 established,
             )
+            .map(coalesce_leaf_stores)
         })
         .flatten()
         .filter(|stores| stores.len() <= INLINE_MAX_LEAF_STORES);
@@ -76,4 +77,245 @@ fn store_each_leaf(
         builder.emit_store(displacement, width, pointer, zero, provenance(row))?;
     }
     Ok(())
+}
+
+// Coalesce contiguous leaf zero writes into 8/4/2/1-byte chunks before checking
+// `INLINE_MAX_LEAF_STORES` so small byte arrays such as `[u8; 16]` lower to
+// straight-line zero stores instead of `ZeroBytes` loops (and expose their local
+// slot cleanly to `SelectedPackedVectorPromotion`), without spanning across
+// padding gaps between separated fields.
+fn coalesce_leaf_stores(mut stores: Vec<(u32, u8)>) -> Vec<(u32, u8)> {
+    if stores.len() <= 1 {
+        return stores;
+    }
+    stores.sort_unstable_by_key(|&(offset, width)| (offset, std::cmp::Reverse(width)));
+    let mut coalesced = Vec::new();
+    let mut iter = stores.into_iter();
+    if let Some((first_offset, first_width)) = iter.next() {
+        let mut run_start = first_offset;
+        let mut run_end = first_offset.saturating_add(u32::from(first_width));
+        for (offset, width) in iter {
+            let end = offset.saturating_add(u32::from(width));
+            if offset <= run_end {
+                run_end = run_end.max(end);
+            } else {
+                for (chunk_off, chunk_width) in
+                    crate::instruction_selection::selection::extent_copy::chunks(
+                        run_end - run_start,
+                    )
+                {
+                    coalesced.push((run_start + chunk_off, chunk_width));
+                }
+                run_start = offset;
+                run_end = end;
+            }
+        }
+        for (chunk_off, chunk_width) in
+            crate::instruction_selection::selection::extent_copy::chunks(run_end - run_start)
+        {
+            coalesced.push((run_start + chunk_off, chunk_width));
+        }
+    }
+    coalesced
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{coalesce_leaf_stores, establish};
+    use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometries};
+    use crate::instruction_selection::selection::construction::scalar_graph::operation_control::OpenBlock;
+    use crate::instruction_selection::selection::structural::access_lifecycles::tests::with_builder;
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
+    use legalized_operations::{
+        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
+        LegalizedScalarInstructionKind, LegalizedScalarReturn, LegalizedScalarReturnValue,
+        LegalizedScalarTerminator, LegalizedStructuralContract,
+    };
+    use operation_evidence::provenance::EffectLink;
+    use selected_instructions::{SelectedBlockId, SelectedBlockOrigin, SelectedInstructionKind};
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, PlaceId, ScalarType,
+        StructuralTypeId,
+    };
+    use target::NativeTarget;
+    use terminal_psi::{
+        ArrayExtent, StructuralMultiplicity, StructuralOperationResult, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityTableBuilder,
+    };
+
+    fn run_zeroed_u8_array(length: u64) -> Vec<SelectedInstructionKind> {
+        let mut kinds = Vec::new();
+        with_builder(NativeTarget::host(), |builder, _| {
+            let block_id = BlockId::new(1).unwrap();
+            builder.open_block = Some(OpenBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(block_id),
+                start: 0,
+            });
+            builder.next_block = 1;
+            let mut names = TerminalIdentityTableBuilder::default();
+            let u8_ty = StructuralTypeId::new(1).unwrap();
+            let arr_ty = StructuralTypeId::new(2).unwrap();
+            let u8_scalar =
+                ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+            let types = vec![
+                StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: u8_ty,
+                    identity: names.intern("u8"),
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::PrimitiveScalar(u8_scalar),
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                },
+                StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: arr_ty,
+                    identity: names.intern("[u8; N]"),
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::FixedArray {
+                        element: u8_ty,
+                        length: ArrayExtent::Literal(length),
+                    },
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                },
+            ];
+            let arr_op = OperationId::new(10).unwrap();
+            let arr_place = PlaceId::new(1).unwrap();
+            let row = LegalizedScalarInstruction {
+                operation: arr_op,
+                result: None,
+                kind: LegalizedScalarInstructionKind::EstablishZeroedStructural {
+                    result: StructuralOperationResult {
+                        place: arr_place,
+                        structural_type: arr_ty,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                        additional_input_qualifications: Vec::new(),
+                        qualification_establishments: Vec::new(),
+                        claims: Vec::new(),
+                    },
+                    shape: ValueShape::integer(length as u32, 1),
+                },
+                work: Vec::new(),
+                effect: EffectLink {
+                    input: 0,
+                    output: 1,
+                },
+                ownership: Vec::new(),
+            };
+            let call_plan = evaluate_call_plan(
+                CallingPolicy::native_for_target(NativeTarget::host()),
+                &CallSignature {
+                    parameters: Vec::new(),
+                    result: None,
+                },
+            )
+            .unwrap();
+            let function = LegalizedScalarFunction {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                call_plan,
+                parameters: Vec::new(),
+                entry_block: block_id,
+                structural: Some(LegalizedStructuralContract {
+                    result: None,
+                    structural_types: types.into(),
+                    parameters: Vec::new(),
+                    structural_places: Vec::new(),
+                    entry_claims: Vec::new(),
+                    published_service_ceiling: Vec::new(),
+                }),
+                blocks: vec![LegalizedScalarBlock {
+                    id: block_id,
+                    parameters: Vec::new(),
+                    structural_parameters: Default::default(),
+                    instructions: vec![row.clone()],
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: EdgeId::new(1).unwrap(),
+                        value: LegalizedScalarReturnValue::Unit,
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 1,
+                            output: 2,
+                        },
+                        ownership: Vec::new(),
+                    }),
+                }],
+            };
+            let geometries = NativeGeometries::new(
+                std::iter::once(function.native_layout_inputs()),
+                NativeTarget::host(),
+            )
+            .unwrap();
+            let (decl, inputs) = function.native_layout_inputs();
+            let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+            establish(&source, &row, builder).unwrap();
+            kinds = builder.instructions.iter().map(|ins| ins.kind).collect();
+        });
+        kinds
+    }
+
+    #[test]
+    fn coalesce_leaf_stores_merges_contiguous_bytes_without_crossing_padding() {
+        let desc: Vec<(u32, u8)> = (0..16).rev().map(|off| (off, 1)).collect();
+        assert_eq!(coalesce_leaf_stores(desc), vec![(0, 8), (8, 8)]);
+
+        let bytes64: Vec<(u32, u8)> = (0..64).map(|off| (off, 1)).collect();
+        assert_eq!(
+            coalesce_leaf_stores(bytes64),
+            (0..8).map(|i| (i * 8, 8)).collect::<Vec<_>>()
+        );
+
+        let padded = vec![(4, 4), (0, 1)];
+        assert_eq!(coalesce_leaf_stores(padded), vec![(0, 1), (4, 4)]);
+    }
+
+    #[test]
+    fn u8x16_zero_init_selects_two_8_byte_stores_without_zero_bytes_loop() {
+        let kinds = run_zeroed_u8_array(16);
+        assert!(
+            !kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
+            "16-byte array zero-init must not fall back to ZeroBytes: {kinds:?}"
+        );
+        let stores: Vec<(u32, u8)> = kinds
+            .iter()
+            .filter_map(|k| match *k {
+                SelectedInstructionKind::Store {
+                    byte_offset,
+                    byte_size,
+                } => Some((byte_offset, byte_size)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stores, vec![(0, 8), (8, 8)]);
+    }
+
+    #[test]
+    fn oversized_byte_array_still_uses_zero_bytes_loop() {
+        let kinds = run_zeroed_u8_array(80);
+        assert!(
+            kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
+            "arrays larger than INLINE_HOME_MAX_BYTES should still use ZeroBytes: {kinds:?}"
+        );
+    }
 }
