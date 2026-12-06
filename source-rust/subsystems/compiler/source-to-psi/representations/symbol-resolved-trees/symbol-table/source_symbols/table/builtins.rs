@@ -265,19 +265,7 @@ impl SymbolTable {
         &self,
         symbol: SymbolHandle,
     ) -> std::borrow::Cow<'_, str> {
-        let index = self.module_path_index.0.get_or_init(|| {
-            let mut paths = arena::HandleKeyMap::default();
-            for candidate in self
-                .child_handles(self.root)
-                .into_iter()
-                .flatten()
-                .chain(self.module_symbols.iter().map(|(_, handle)| *handle))
-            {
-                paths.insert(candidate, Arc::from(self.display_path(candidate, "::")));
-            }
-            ModulePathIndex { paths }
-        });
-        match index.paths.get(&symbol) {
+        match self.module_path_index.paths.get(&symbol) {
             Some(path) => std::borrow::Cow::Borrowed(path.as_ref()),
             None => std::borrow::Cow::Owned(self.display_path(symbol, "::")),
         }

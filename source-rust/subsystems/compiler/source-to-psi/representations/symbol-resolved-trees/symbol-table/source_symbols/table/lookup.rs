@@ -341,100 +341,199 @@ impl SymbolTable {
             .map_or(EMPTY, |scope| scope.bindings.as_slice())
     }
 
-    /* The root children bucketed by name, built on the first name lookup. */
+    /* The root children bucketed by name, maintained eagerly. */
     pub(super) fn root_name_rows(&self) -> &RootNameRows {
-        let index = self.root_names.0.get_or_init(Default::default);
-        index.names.get_or_init(|| self.root_name_index())
+        &self.root_names
     }
 
-    fn root_name_index(&self) -> RootNameRows {
+    pub(super) fn module_child_roster(&self) -> &ModuleChildRoster {
+        &self.module_children
+    }
+
+    pub(super) fn module_scope_index(&self) -> &ModuleScopeIndex {
+        &self.module_scope_index
+    }
+
+    pub(super) fn rebuild_root_names(&mut self) {
         let mut index = RootNameRows::default();
         if let Some(children) = self.child_handles(self.root) {
             for (position, symbol) in children.enumerate() {
                 let full_name = self.name(symbol);
+                let position = position as u32;
+                index.root_count = position + 1;
                 index
                     .by_name
                     .entry(full_name.into())
                     .or_default()
-                    .push((position as u32, symbol));
+                    .push((position, symbol));
                 if let Some((_, leaf)) = full_name.rsplit_once("::") {
                     index
                         .by_leaf
                         .entry(leaf.into())
                         .or_default()
-                        .push((position as u32, symbol));
+                        .push((position, symbol));
                 }
                 if self.get(symbol).kind == SymbolKind::Domain {
                     index.domains.push(symbol);
                 }
             }
         }
-        index
+        self.root_names = Arc::new(index);
     }
 
-    /*
-        Every module's members, built on the first module member lookup.
-        Nested module symbols precede the root children a module declares.
-        Building it reads no module's children, so it cannot reenter itself.
-    */
-    pub(super) fn module_child_roster(&self) -> &ModuleChildRoster {
-        self.root_names
-            .0
-            .get_or_init(Default::default)
-            .module_children
-            .get_or_init(|| {
-                let nested = self
-                    .module_symbols
-                    .iter()
-                    .map(|(_, module)| (self.get(*module).parent, *module));
-                let declared = self
-                    .child_handles(self.root)
-                    .into_iter()
-                    .flatten()
-                    .map(|symbol| (self.symbol_module(symbol), symbol))
-                    .filter(|(module, _)| module.is_valid());
-                ModuleChildRoster::from_members(nested.chain(declared))
-            })
+    pub(super) fn rebuild_module_children(&mut self) {
+        let nested = self
+            .module_symbols
+            .iter()
+            .map(|(_, module)| (self.get(*module).parent, *module));
+        let declared = self
+            .child_handles(self.root)
+            .into_iter()
+            .flatten()
+            .map(|symbol| (self.symbol_module(symbol), symbol))
+            .filter(|(module, _)| module.is_valid());
+        self.module_children = Arc::new(ModuleChildRoster::from_members(nested.chain(declared)));
     }
 
-    /*
-        The `find_module_qualified_reference` candidate roster — root
-        children then module symbols, in the same order — bucketed by every
-        key the match arms can select on. Built once per table state.
-    */
-    pub(super) fn module_scope_index(&self) -> &ModuleScopeIndex {
-        self.module_scope_index.0.get_or_init(|| {
-            let mut index = ModuleScopeIndex::default();
-            let candidates = self
-                .child_handles(self.root)
-                .into_iter()
-                .flatten()
-                .chain(self.module_symbols.iter().map(|(_, handle)| *handle));
-            for (order, candidate) in (0u32..).zip(candidates) {
-                let name = self.name(candidate);
-                index
+    pub(super) fn rebuild_module_indexes(&mut self) {
+        self.rebuild_module_children();
+        let mut paths = arena::HandleKeyMap::default();
+        for candidate in self
+            .child_handles(self.root)
+            .into_iter()
+            .flatten()
+            .chain(self.module_symbols.iter().map(|(_, handle)| *handle))
+        {
+            paths.insert(candidate, Arc::from(self.display_path(candidate, "::")));
+        }
+        self.module_path_index = Arc::new(ModulePathIndex { paths });
+
+        let mut scope = ModuleScopeIndex::default();
+        for (order, candidate) in (0u32..).zip(self.child_handles(self.root).into_iter().flatten())
+        {
+            self.insert_module_scope_entry(&mut scope, order, candidate);
+        }
+        for (offset, (_, candidate)) in self.module_symbols.iter().enumerate() {
+            let order = MODULE_ORDER_BIT | (offset as u32);
+            self.insert_module_scope_entry(&mut scope, order, *candidate);
+        }
+        self.module_scope_index = Arc::new(scope);
+        self.rebuild_binding_source_index();
+    }
+
+    pub(super) fn rebuild_all_indexes(&mut self) {
+        self.rebuild_root_names();
+        self.rebuild_module_indexes();
+    }
+
+    pub(super) fn record_root_children(&mut self, appended: HandleSpan<Symbol>) {
+        if appended.is_empty() {
+            return;
+        }
+        let mut rows: Vec<(
+            u32,
+            SymbolHandle,
+            Box<str>,
+            Option<Box<str>>,
+            Arc<str>,
+            bool,
+            bool,
+        )> = Vec::with_capacity(appended.count() as usize);
+        let base = self.root_names.root_count;
+        let mut has_module_member = false;
+        for (offset, symbol) in appended.handles().enumerate() {
+            let order = base + offset as u32;
+            let full_name = self.name(symbol);
+            let leaf = full_name
+                .rsplit_once("::")
+                .map(|(_, leaf)| Box::<str>::from(leaf));
+            let path = Arc::<str>::from(self.display_path(symbol, "::"));
+            let is_domain = self.get(symbol).kind == SymbolKind::Domain;
+            let in_module = self.symbol_module(symbol).is_valid();
+            has_module_member |= in_module;
+            rows.push((
+                order,
+                symbol,
+                Box::<str>::from(full_name),
+                leaf,
+                path,
+                is_domain,
+                in_module,
+            ));
+        }
+        {
+            let root_names = Arc::make_mut(&mut self.root_names);
+            let module_paths = Arc::make_mut(&mut self.module_path_index);
+            let module_scope = Arc::make_mut(&mut self.module_scope_index);
+            root_names.root_count = base + rows.len() as u32;
+            for (order, symbol, full_name, leaf, path, is_domain, _) in rows {
+                root_names
                     .by_name
-                    .entry(name.into())
+                    .entry(full_name.clone())
                     .or_default()
-                    .push((order, candidate));
-                let path = self.indexed_display_path(candidate);
-                index
-                    .by_path
-                    .entry(path.as_ref().into())
-                    .or_default()
-                    .push((order, candidate));
-                if self.get(candidate).kind == SymbolKind::Domain
-                    && let Some((_, leaf)) = name.rsplit_once("::")
-                {
-                    index
-                        .domain_leaves
-                        .entry(leaf.into())
+                    .push((order, symbol));
+                if let Some(leaf) = leaf {
+                    root_names
+                        .by_leaf
+                        .entry(leaf.clone())
                         .or_default()
-                        .push((order, candidate));
+                        .push((order, symbol));
+                    if is_domain {
+                        module_scope
+                            .domain_leaves
+                            .entry(leaf)
+                            .or_default()
+                            .push((order, symbol));
+                    }
                 }
+                if is_domain {
+                    root_names.domains.push(symbol);
+                }
+                module_paths.paths.insert(symbol, path.clone());
+                module_scope
+                    .by_name
+                    .entry(full_name)
+                    .or_default()
+                    .push((order, symbol));
+                module_scope
+                    .by_path
+                    .entry(Box::<str>::from(path.as_ref()))
+                    .or_default()
+                    .push((order, symbol));
             }
+        }
+        if has_module_member {
+            self.rebuild_module_children();
+        }
+    }
+
+    fn insert_module_scope_entry(
+        &self,
+        index: &mut ModuleScopeIndex,
+        order: u32,
+        candidate: SymbolHandle,
+    ) {
+        let name = self.name(candidate);
+        index
+            .by_name
+            .entry(name.into())
+            .or_default()
+            .push((order, candidate));
+        let path = self.indexed_display_path(candidate);
+        index
+            .by_path
+            .entry(path.as_ref().into())
+            .or_default()
+            .push((order, candidate));
+        if self.get(candidate).kind == SymbolKind::Domain
+            && let Some((_, leaf)) = name.rsplit_once("::")
+        {
             index
-        })
+                .domain_leaves
+                .entry(leaf.into())
+                .or_default()
+                .push((order, candidate));
+        }
     }
 
     /*

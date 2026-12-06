@@ -26,6 +26,7 @@ impl SymbolTable {
             source_module_index,
             inherited_symbols,
             root_names: _,
+            module_children: _,
             binding_source_index: _,
             module_path_index: _,
             module_scope_index: _,
@@ -148,7 +149,7 @@ impl SymbolTable {
         )
     }
 
-    fn append_children_from<'name>(
+    pub(super) fn append_children_raw<'name>(
         &mut self,
         parent: SymbolHandle,
         children: impl IntoIterator<Item = (SymbolHandle, SymbolKind, SymbolNameRef<'name>)>,
@@ -172,13 +173,21 @@ impl SymbolTable {
             );
             appended.push_contiguous(child);
         }
-        if appended.is_empty() {
-            return appended;
+        if !appended.is_empty() {
+            self.supplemental_children.append(parent, appended);
         }
-        self.supplemental_children.append(parent, appended);
-        self.root_names.clear();
-        self.module_path_index.clear();
-        self.module_scope_index.clear();
+        appended
+    }
+
+    fn append_children_from<'name>(
+        &mut self,
+        parent: SymbolHandle,
+        children: impl IntoIterator<Item = (SymbolHandle, SymbolKind, SymbolNameRef<'name>)>,
+    ) -> HandleSpan<Symbol> {
+        let appended = self.append_children_raw(parent, children);
+        if parent == self.root && !appended.is_empty() {
+            self.record_root_children(appended);
+        }
         appended
     }
 
@@ -238,10 +247,7 @@ impl SymbolTable {
                 .insert(SymbolName::from_ref(SymbolNameRef::Borrowed(name))),
         };
         self.symbols.get_mut(symbol).name = name;
-        self.binding_source_index.clear();
-        self.module_path_index.clear();
-        self.module_scope_index.clear();
-        self.root_names.clear();
+        self.rebuild_all_indexes();
     }
 
     /*
@@ -263,9 +269,6 @@ impl SymbolTable {
                 bindings.push(binding);
             }
         }
-        self.binding_source_index.clear();
-        self.module_path_index.clear();
-        self.module_scope_index.clear();
         SymbolTableExtension { table: self }
     }
 
@@ -320,15 +323,11 @@ impl SymbolTable {
         self.inherited_symbols = Arc::new(inherited);
         self.sources = Some(sources);
         self.source_scoped_top_level_bindings = Arc::new(source_scoped_top_level_bindings);
-        self.binding_source_index.clear();
-        self.root_names.clear();
-        self.module_path_index.clear();
-        self.module_scope_index.clear();
         for binding in authored_imports {
             if let (BindingProducer::AuthoredFile { root, path }, BindingTarget::FileAlias(alias)) =
                 (&binding.producer, &binding.target)
             {
-                self.register_source_file_import(
+                self.register_source_file_import_raw(
                     binding.reference_source,
                     root.as_deref(),
                     path,
@@ -356,9 +355,6 @@ impl SymbolTable {
                 && self.symbols.get(generated_from).kind != SymbolKind::Unknown,
             "compiler-generated symbols require one existing derivation origin"
         );
-        self.root_names.clear();
-        self.module_path_index.clear();
-        self.module_scope_index.clear();
         let name = self
             .names
             .insert(SymbolName::from_ref(SymbolNameRef::Borrowed(name)));
@@ -406,11 +402,8 @@ impl SymbolTable {
                 && self.symbols.get(*origin).kind != SymbolKind::Unknown),
             "compiler-generated symbols require existing derivation origins"
         );
-        self.root_names.clear();
-        self.module_path_index.clear();
-        self.module_scope_index.clear();
         let names = &mut self.names;
-        self.symbols.insert_children(
+        let span = self.symbols.insert_children(
             parent,
             children
                 .into_iter()
@@ -422,7 +415,11 @@ impl SymbolTable {
                     name: names.insert(SymbolName::from_ref(SymbolNameRef::Borrowed(name))),
                     generated_from,
                 }),
-        )
+        );
+        if parent == self.root && !span.is_empty() {
+            self.rebuild_all_indexes();
+        }
+        span
     }
 
     #[inline]
