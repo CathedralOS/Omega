@@ -120,11 +120,15 @@ TRACK_FILTERS = {
 }
 
 SOURCE_COMPILER_ERR_RE = re.compile(
-    r"^error:\s+(?P<cmd>\S+)\s+(?P<path>\S+)\s+\(err=(?P<code>\d+),\s*stage=(?P<stage>[^,]+),\s*pos=(?P<pos>\d+)\):\s*(?P<msg>.*)$"
+    r"^error:\s+(?P<cmd>\S+)\s+(?P<path>.+?)\s+\(err=(?P<code>\d+),\s*stage=(?P<stage>[^,]+),\s*pos=(?P<pos>\d+)\):\s*(?P<msg>.*)$"
 )
 SOURCE_SIMPLE_ERR_RE = re.compile(
-    r"^error:\s+(?P<cmd>\S+)\s+(?P<path>\S+):\s*(?P<msg>.*)$"
+    r"^error:\s+(?P<cmd>\S+)\s+(?P<path>\S+|.+?\.omg):\s+(?P<msg>.*)$"
 )
+RUST_ERROR_LOCATION_RE = re.compile(
+    r"^error: (?:.*?\.omg|/.*?|[A-Za-z]:[\\/].*?):[0-9]+:[0-9]+: "
+)
+RUST_LOCATION_LINE_RE = re.compile(r"^(?:at |in package `).+:[0-9]+:[0-9]+$")
 RUST_PSI_EXIT_RE = re.compile(r"^Psi exit (-?\d+)$")
 
 # Mirror tools/xtask/src/samples.rs CLI_FLAG_SPECS: (arity, allow_check, allow_build, allow_run).
@@ -703,6 +707,23 @@ def unjudged_refusal(diagnostics: str) -> str | None:
     return None
 
 
+def rejection_reasons(diagnostics: str, *, source_compiler: bool) -> str:
+    """Exclude source locations from sample expectations, as the Rust sample gate does."""
+    messages = []
+    for line in diagnostics.splitlines():
+        stripped = line.lstrip()
+        if source_compiler:
+            match = SOURCE_COMPILER_ERR_RE.match(stripped) or SOURCE_SIMPLE_ERR_RE.match(stripped)
+            if match:
+                line = match.group("msg")
+        elif RUST_LOCATION_LINE_RE.fullmatch(stripped):
+            continue
+        elif match := RUST_ERROR_LOCATION_RE.match(stripped):
+            line = stripped[match.end() :]
+        messages.append(line)
+    return "\n".join(messages)
+
+
 def match_rejection_fragments(project: SampleProject, diagnostics: str) -> str | None:
     if not project.rejection and not project.rejection_any:
         return "intended-invalid sample requires diagnostic expectations"
@@ -1039,7 +1060,8 @@ def evaluate_sample(
         elif r_code != 1:
             r_rej_err = f"expected rejection exit 1, got {r_code}"
         else:
-            r_rej_err = match_rejection_fragments(project, r_diag)
+            r_reasons = rejection_reasons(r_diag, source_compiler=False)
+            r_rej_err = match_rejection_fragments(project, r_reasons)
         if r_rej_err is None:
             rust_res["status"] = "rejected"
         else:
@@ -1076,8 +1098,9 @@ def evaluate_sample(
             omega_res.update(status="crash", stage=stage, err_code=code, detail=f"exit {o_code}: {msg}")
         else:
             stage, code, msg = parse_source_diagnostic(o_diag, o_code, False, default_stage="check")
-            unjudged = unjudged_refusal(o_diag)
-            low_diag = o_diag.lower()
+            o_reasons = rejection_reasons(o_diag, source_compiler=True)
+            unjudged = unjudged_refusal(o_reasons)
+            low_diag = o_reasons.lower()
             if stage == "loader" or "arena slab capacity" in low_diag or "pool capacity" in low_diag:
                 omega_res.update(status="capacity_or_loader_fail", stage=stage, err_code=code, detail=msg)
             elif unjudged:
@@ -1095,7 +1118,7 @@ def evaluate_sample(
                     detail=f"unrecognized exit 1 failure: {msg}",
                 )
             else:
-                o_rej_err = match_rejection_fragments(project, o_diag)
+                o_rej_err = match_rejection_fragments(project, o_reasons)
                 if o_rej_err is None:
                     omega_res.update(status="reject_exact", stage=stage, err_code=code, detail=msg)
                 else:
