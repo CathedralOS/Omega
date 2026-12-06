@@ -228,36 +228,32 @@ pub fn validate_entry_arguments(
         let [captured] = source.visible_parameters() else {
             return Err(invalid());
         };
-        let words = if target == target::NativeTarget::linux_x64() {
-            [
-                calling_conventions::MachineRegister::X86Rdi,
-                calling_conventions::MachineRegister::X86Rsi,
-            ]
+        // The target presents (base, length). An ordinary Omega shared
+        // parameter borrows the address of that two-word descriptor.
+        let argument_register = if target == target::NativeTarget::linux_x64() {
+            calling_conventions::MachineRegister::X86Rdi
         } else {
-            [
-                calling_conventions::MachineRegister::Aarch64X(0),
-                calling_conventions::MachineRegister::Aarch64X(1),
-            ]
+            calling_conventions::MachineRegister::Aarch64X(0)
         };
-        let locations = words.into_iter().enumerate().map(|(index, register)| {
-            calling_conventions::ValueLocation::Register {
-                register,
-                value_byte_offset: index as u32 * 8,
-                byte_size: 8,
-            }
-        });
         if !private_entry_ram.is_empty()
             || formal.access != terminal_psi::StructuralAccess::SharedBorrow
             || captured.role() != crate::ProgramStorageEntryRootRole::ProcessArguments
             || actual.structural_type != formal.structural_type
             || actual.place != formal.place
             || actual.access != formal.access
-            || actual.shape != captured.value_shape()
+            || actual.shape.byte_size != captured.value_shape().byte_size
+            || actual.shape.alignment != captured.value_shape().alignment
             || actual.placement != *placement
-            || placement.shape != actual.shape
-            || placement.locations.iter().copied().ne(locations)
+            || !receiver_pointer_matches(
+                actual.shape,
+                placement,
+                calling_conventions::IndirectPointerLocation::Register(argument_register),
+            )
         {
-            return Err(invalid());
+            return Err(Diagnostic::error(format!(
+                "Linux CLI entry cannot lend its argument descriptor at {placement:?}"
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid));
         }
         return Ok(());
     }

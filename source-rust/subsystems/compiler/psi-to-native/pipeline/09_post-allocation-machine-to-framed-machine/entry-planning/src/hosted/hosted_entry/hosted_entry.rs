@@ -31,7 +31,8 @@ pub fn plan_hosted_entry(
     let mut operations = Vec::new();
     let mut imports = Vec::new();
     let call_overhead = match mode {
-        HostedEntryMode::LoaderStack | HostedEntryMode::LinuxArguments => 0,
+        HostedEntryMode::LoaderStack => 0,
+        HostedEntryMode::LinuxArguments => 16,
         HostedEntryMode::Receiver if target == NativeTarget::windows_x64() => 72,
         HostedEntryMode::OwnedStack if target == NativeTarget::windows_x64() => 40,
         _ if target.architecture == Architecture::X86_64 => 8,
@@ -669,6 +670,7 @@ fn x86_template_effects(
                 R::X86Rcx,
             ]);
             writes.extend([
+                R::X86Rsp,
                 R::X86Rax,
                 R::X86Rdi,
                 R::X86Rsi,
@@ -680,7 +682,7 @@ fn x86_template_effects(
                 R::X86R11,
             ]);
             used.extend([S::StackPointer, S::Flags]);
-            clobbered.push(S::Flags);
+            clobbered.extend([S::StackPointer, S::Flags]);
         }
         AlignStack | ObserverFrame | ObserverStack => {
             reads.push(R::X86Rsp);
@@ -804,7 +806,7 @@ fn a64_template_effects(
             reads.extend((0..=8).map(x));
             writes.extend((0..=8).map(x));
             used.extend([S::StackPointer, S::Flags]);
-            clobbered.push(S::Flags);
+            clobbered.extend([S::StackPointer, S::Flags]);
         }
         SaveLoaderFrame => {
             reads.extend([x(29), x(30)]);

@@ -46,6 +46,9 @@ pub(super) const X86_64: &[u8] = &[
     // Lbad:
     0x0f, 0x0b,                                  // ud2
     // Lready:
+    0x56,                                        // push rsi  (length)
+    0x57,                                        // push rdi  (base; stack stays 16-byte aligned)
+    0x48, 0x89, 0xe7,                            // mov rdi, rsp  (borrow the descriptor)
 ];
 
 #[rustfmt::skip]
@@ -85,4 +88,6 @@ pub(super) const AARCH64: &[u32] = &[
     // Lbad:
     0xd420_0000, // brk 0
     // Lready:
+    0xa9bf_07e0, // stp x0, x1, [sp, #-16]!  (base, length)
+    0x9100_03e0, // mov x0, sp  (borrow the descriptor)
 ];

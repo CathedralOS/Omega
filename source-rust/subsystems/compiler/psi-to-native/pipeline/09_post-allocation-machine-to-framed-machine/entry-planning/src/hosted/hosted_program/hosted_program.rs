@@ -93,7 +93,6 @@ pub fn plan_hosted_program_entry(
     let mode = if receiver.as_ref().is_some_and(|binding| {
         binding.source().target_slot().schema == target::ProgramEntrySchema::LinuxCliApplication
     }) {
-        check_loader_stack_supply(&input.demand)?;
         HostedEntryMode::LinuxArguments
     } else if receiver.is_some() {
         HostedEntryMode::Receiver
@@ -106,7 +105,6 @@ pub fn plan_hosted_program_entry(
             )
             .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed));
         }
-        check_loader_stack_supply(&input.demand)?;
         HostedEntryMode::LoaderStack
     } else {
         HostedEntryMode::OwnedStack
@@ -127,6 +125,12 @@ pub fn plan_hosted_program_entry(
             Diagnostic::error(message)
                 .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
         })?;
+    if matches!(
+        mode,
+        HostedEntryMode::LoaderStack | HostedEntryMode::LinuxArguments
+    ) {
+        check_loader_stack_supply(&input.demand, entry_program.call_overhead())?;
+    }
     let backing = if mode == HostedEntryMode::LinuxArguments {
         HostedStackBacking::LinuxArguments(
             receiver.expect("selected argument arrival carries its checked binding"),
@@ -172,10 +176,10 @@ pub fn plan_hosted_program_entry(
 
 /// A hosted import runs on the loader's stack, so the checked Omega frames
 /// must fit in it with headroom for the frames they cannot see.
-fn check_loader_stack_supply(demand: &StackDemand) -> Result<(), Diagnostic> {
+fn check_loader_stack_supply(demand: &StackDemand, adapter_bytes: u64) -> Result<(), Diagnostic> {
     use target::LOADER_STACK_HEADROOM_BYTES as HEADROOM;
     let target = demand.target();
-    let needed = demand.known_stack_bytes();
+    let needed = demand.known_stack_bytes().saturating_add(adapter_bytes);
     let supply = target.loader_stack_supply_bytes(needed);
     if supply.is_some_and(|supply| needed <= supply.saturating_sub(HEADROOM)) {
         return Ok(());
