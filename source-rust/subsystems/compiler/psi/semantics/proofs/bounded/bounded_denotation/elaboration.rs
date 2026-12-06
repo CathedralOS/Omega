@@ -716,12 +716,17 @@ impl<'a> Elaboration<'a> {
             ProofRule::IntegerFloatExact => {
                 crate::check_integer_float_exact(self.context, &proof.conclusion)
                     .map_err(|e| cert_err!(ProofError::FloatIntegerConversion(Box::new(e))))?;
-                self.rule_instance(
-                    AcceptedProofRule::IntegerFloatExact,
-                    Vec::new(),
-                    Vec::new(),
-                    &proof.conclusion,
-                )
+                let Proposition::IntegerIeeeFloatExact { source, target } = &proof.conclusion
+                else {
+                    return Err(cert_err!(ProofError::RuleConclusionMismatch(
+                        "integer-to-float exactness",
+                    )));
+                };
+                let term = self
+                    .denotation
+                    .integer_float_exact_evidence(source, *target)?;
+                self.rules.insert(AcceptedProofRule::IntegerFloatExact);
+                Ok(term)
             }
             ProofRule::FloatIntegerConversion { premise, computed } => {
                 crate::check_float_integer_conversion(

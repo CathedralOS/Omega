@@ -97,7 +97,6 @@ fn only_rules_admitted_as_provisional_are_marked_so() {
                 AcceptedProofRule::IeeeFloatOrderChain
                     | AcceptedProofRule::FloatMeaningNormalization
                     | AcceptedProofRule::FloatIntegerConversion
-                    | AcceptedProofRule::IntegerFloatExact
             ),
             "{rule:?} provisional marking changed"
         );

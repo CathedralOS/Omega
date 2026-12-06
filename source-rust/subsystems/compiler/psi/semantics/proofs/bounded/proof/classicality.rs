@@ -74,7 +74,6 @@ impl AcceptedProofRule {
             Self::IeeeFloatOrderChain
                 | Self::FloatMeaningNormalization
                 | Self::FloatIntegerConversion
-                | Self::IntegerFloatExact
         )
     }
 

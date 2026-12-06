@@ -1311,7 +1311,8 @@ impl Denotation {
         y: TermHandle,
         x_le_y: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let (core, order) = self.ensure_integer_order_laws()?;
+        let (core, order, clamp) = self.integer_clamp_laws()?;
+        let int = self.constant(core.int);
         let zero = self.constant(core.int_zero);
         let z_le_z = self.le_refl(zero)?;
         let sub_mono = self.constant(order.int_sub_monotone_antitone);
@@ -1323,9 +1324,16 @@ impl Denotation {
         let neg_y = self.app(neg_fn, y);
         let sub_zy = self.binary_terms(BinaryOp::Sub, zero, y)?;
         let sub_zx = self.binary_terms(BinaryOp::Sub, zero, x)?;
+        let add_zy = self.binary_terms(BinaryOp::Add, zero, neg_y)?;
+        let add_zx = self.binary_terms(BinaryOp::Add, zero, neg_x)?;
+        let sub_def = self.constant(clamp.int_sub_def_eq);
+        let sub_def_y = self.arena.apply_binary(sub_def, zero, y);
+        let sub_def_x = self.arena.apply_binary(sub_def, zero, x);
         let add_z_l = self.constant(order.int_add_zero_left);
-        let eq_y = self.app(add_z_l, neg_y);
-        let eq_x = self.app(add_z_l, neg_x);
+        let add_y_eq = self.app(add_z_l, neg_y);
+        let add_x_eq = self.app(add_z_l, neg_x);
+        let eq_y = self.transitivity(int, sub_zy, add_zy, neg_y, sub_def_y, add_y_eq);
+        let eq_x = self.transitivity(int, sub_zx, add_zx, neg_x, sub_def_x, add_x_eq);
         let s1 = self.ord_subst(false, true, sub_zy, neg_y, sub_zx, eq_y, sub_le)?;
         self.ord_subst(false, false, sub_zx, neg_x, neg_y, eq_x, s1)
     }
@@ -7864,6 +7872,250 @@ impl Denotation {
             bty = sg;
         }
         Ok(self.arena.structurally_equal(bty, goal).then_some(bd))
+    }
+
+    /// Derives `Proposition::IntegerIeeeFloatExact { source, target }` inside the
+    /// mathematical kernel by exhibiting a signed significand `s` and nonnegative
+    /// shift exponent `e` with `s * 2^e = source`, `-2^p <= s <= 2^p`, and
+    /// `-2^(e_max + 1) < source < 2^(e_max + 1)`.
+    pub(super) fn integer_float_exact_evidence(
+        &mut self,
+        source: &ScalarTerm,
+        target: semantic_vocabulary::IeeeFloatFormat,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let Some(int_ty) = source.scalar_type().as_integer() else {
+            return Err(BoundedDenotationError::Unsupported(
+                "integer-to-float exactness requires an integer source",
+            ));
+        };
+        let carrier = semantic_vocabulary::fixed_integer_type(int_ty).map_err(|_| {
+            BoundedDenotationError::Unsupported(
+                "integer-to-float exactness requires a fixed-width integer source",
+            )
+        })?;
+        let (precision, maximum_exponent) = match target {
+            semantic_vocabulary::IeeeFloatFormat::Binary32 => (24u64, 127u64),
+            semantic_vocabulary::IeeeFloatFormat::Binary64 => (53u64, 1023u64),
+        };
+        let exact_pred_pos = self.integer_float_exact_predicate(target)?;
+        let exact_pred = self.constant(exact_pred_pos);
+        let (core, _, mul, pow2) = self.ensure_integer_pow2_laws()?;
+        let int = self.constant(core.int);
+        let int_mul = self.constant(core.int_mul);
+        let int_neg = self.constant(core.int_neg);
+        let int_pow2 = self.constant(pow2.int_pow2);
+
+        let zero = self.binary_term(false, 0)?;
+        let n_t = self.fixed_scalar_term(source)?;
+        let p_big = BigInt::from_u64(1).shl_bits(precision as usize);
+        let neg_p_big = p_big.negate();
+        let p_bound = self.math_literal(p_big.clone())?;
+        let neg_p_bound = self.math_literal(neg_p_big.clone())?;
+        let exp_limit_big = BigInt::from_u64(maximum_exponent + 1);
+        let exp_limit = self.math_literal(exp_limit_big.clone())?;
+        let exp_bound = self.app(int_pow2, exp_limit);
+        let neg_exp_bound = self.app(int_neg, exp_bound);
+
+        let all_values = carrier.width() - u64::from(carrier.is_signed()) <= precision
+            && carrier.width() - 1 <= maximum_exponent;
+
+        let (s_t, e_t, ev_c1, ev_c2, ev_c3, ev_c4, k, n_lt_two_k, neg_two_k_lt_n) =
+            if let ScalarTerm::Integer { value, .. } = source {
+                let (val_big, magnitude) = match value {
+                    IntegerValue::Signed(v) => (BigInt::from_i128(*v), v.unsigned_abs()),
+                    IntegerValue::Unsigned(v) => (BigInt::from_u128(*v), *v),
+                };
+                let (s_big, tz, k) = if magnitude == 0 {
+                    (BigInt::zero(), 0u64, 1u64)
+                } else {
+                    let tz = u64::from(magnitude.trailing_zeros());
+                    let odd = magnitude >> tz;
+                    let s_big = if val_big.is_negative() {
+                        BigInt::from_u128(odd).negate()
+                    } else {
+                        BigInt::from_u128(odd)
+                    };
+                    let k = u64::from(u128::BITS - magnitude.leading_zeros());
+                    (s_big, tz, k)
+                };
+                let s_t = self.math_literal(s_big.clone())?;
+                let (e_t, ev_c1, pow2_e_eq) = self.pow2_binary_literal_eq(tz)?;
+                let pow2_e_val = BigInt::from_u64(1).shl_bits(tz as usize);
+                let pow2_e_lit = self.math_literal(pow2_e_val.clone())?;
+                let pow2_e = self.app(int_pow2, e_t);
+                let mul_s_pow2 = self.binary_terms(BinaryOp::Mul, s_t, pow2_e)?;
+                let mul_s_lit = self.binary_terms(BinaryOp::Mul, s_t, pow2_e_lit)?;
+                let mul_s = self.app(int_mul, s_t);
+                let cong_mul = self.source_congruence(mul_s, pow2_e, pow2_e_lit, pow2_e_eq)?;
+                let eval_mul = self.rem_eval_mul_big(&s_big, &pow2_e_val)?;
+                let ev_c2 = self.transitivity(int, mul_s_pow2, mul_s_lit, n_t, cong_mul, eval_mul);
+                let ev_c3 = self.big_le_numeral(&neg_p_big, &s_big)?.ok_or(
+                    BoundedDenotationError::Unsupported("significand below -2^p"),
+                )?;
+                let ev_c4 = self
+                    .big_le_numeral(&s_big, &p_big)?
+                    .ok_or(BoundedDenotationError::Unsupported("significand above 2^p"))?;
+                let two_k_big = BigInt::from_u64(1).shl_bits(k as usize);
+                let neg_two_k_big = two_k_big.negate();
+                let n_lt_two_k = self
+                    .big_lt_numeral(&val_big, &two_k_big)?
+                    .ok_or(BoundedDenotationError::Unsupported("literal not below 2^k"))?;
+                let neg_two_k_lt_n = self.big_lt_numeral(&neg_two_k_big, &val_big)?.ok_or(
+                    BoundedDenotationError::Unsupported("literal not above -2^k"),
+                )?;
+                (
+                    s_t,
+                    e_t,
+                    ev_c1,
+                    ev_c2,
+                    ev_c3,
+                    ev_c4,
+                    k,
+                    n_lt_two_k,
+                    neg_two_k_lt_n,
+                )
+            } else if all_values {
+                let ev_c1 = self.le_refl(zero)?;
+                let mul_one_right = self.constant(mul.int_mul_one_right);
+                let ev_c2 = self.app(mul_one_right, n_t);
+                let (min_ep, min_le_n) = self.carrier_bound(source, true, &int_ty)?;
+                let (max_ep, n_le_max) = self.carrier_bound(source, false, &int_ty)?;
+                let min_big = int_ty
+                    .minimum_big()
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "integer-to-float exactness requires a known minimum endpoint",
+                    ))?;
+                let max_big = int_ty
+                    .maximum_big()
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "integer-to-float exactness requires a known maximum endpoint",
+                    ))?;
+                let min_t = self.fixed_scalar_term(&min_ep)?;
+                let max_t = self.fixed_scalar_term(&max_ep)?;
+                let neg_p_le_min = self.big_le_numeral(&neg_p_big, &min_big)?.ok_or(
+                    BoundedDenotationError::Unsupported("carrier minimum below -2^p"),
+                )?;
+                let ev_c3 = self.ord_trans(
+                    false,
+                    false,
+                    neg_p_bound,
+                    min_t,
+                    n_t,
+                    neg_p_le_min,
+                    min_le_n,
+                )?;
+                let max_le_p = self.big_le_numeral(&max_big, &p_big)?.ok_or(
+                    BoundedDenotationError::Unsupported("carrier maximum above 2^p"),
+                )?;
+                let ev_c4 =
+                    self.ord_trans(false, false, n_t, max_t, p_bound, n_le_max, max_le_p)?;
+
+                let k = precision + 1;
+                let two_k_big = BigInt::from_u64(1).shl_bits(k as usize);
+                let neg_two_k_big = two_k_big.negate();
+                let two_k_t = self.math_literal(two_k_big.clone())?;
+                let neg_two_k_t = self.math_literal(neg_two_k_big.clone())?;
+                let p_lt_two_k = self
+                    .big_lt_numeral(&p_big, &two_k_big)?
+                    .ok_or(BoundedDenotationError::Unsupported("2^p < 2^(p+1) failed"))?;
+                let n_lt_two_k =
+                    self.ord_trans(false, true, n_t, p_bound, two_k_t, ev_c4, p_lt_two_k)?;
+                let neg_two_k_lt_neg_p = self.big_lt_numeral(&neg_two_k_big, &neg_p_big)?.ok_or(
+                    BoundedDenotationError::Unsupported("-2^(p+1) < -2^p failed"),
+                )?;
+                let neg_two_k_lt_n = self.ord_trans(
+                    true,
+                    false,
+                    neg_two_k_t,
+                    neg_p_bound,
+                    n_t,
+                    neg_two_k_lt_neg_p,
+                    ev_c3,
+                )?;
+                (
+                    n_t,
+                    zero,
+                    ev_c1,
+                    ev_c2,
+                    ev_c3,
+                    ev_c4,
+                    k,
+                    n_lt_two_k,
+                    neg_two_k_lt_n,
+                )
+            } else {
+                return Err(BoundedDenotationError::Unsupported(
+                    "integer-to-float exactness requires a representable carrier or literal",
+                ));
+            };
+
+        let (k_t, k_nonneg, pow2_k_eq) = self.pow2_binary_literal_eq(k)?;
+        let pow2_k = self.app(int_pow2, k_t);
+        let two_k_big = BigInt::from_u64(1).shl_bits(k as usize);
+        let two_k_t = self.math_literal(two_k_big)?;
+        let k_le_lim = self
+            .big_le_numeral(&BigInt::from_u64(k), &exp_limit_big)?
+            .ok_or(BoundedDenotationError::Unsupported(
+                "exponent exceeds IEEE maximum exponent",
+            ))?;
+        let pow2_mono = self.constant(pow2.int_pow2_mono);
+        let pow2_k_le_exp = self
+            .arena
+            .apply_arguments(pow2_mono, &[k_t, exp_limit, k_nonneg, k_le_lim]);
+
+        let two_k_eq_pow2_k = self.symmetry(int, pow2_k, two_k_t, pow2_k_eq);
+        let n_lt_pow2_k = self.ord_subst(
+            true,
+            false,
+            two_k_t,
+            pow2_k,
+            n_t,
+            two_k_eq_pow2_k,
+            n_lt_two_k,
+        )?;
+        let ev_c6 = self.ord_trans(
+            true,
+            false,
+            n_t,
+            pow2_k,
+            exp_bound,
+            n_lt_pow2_k,
+            pow2_k_le_exp,
+        )?;
+
+        let neg_pow2_k = self.app(int_neg, pow2_k);
+        let neg_two_k_app = self.app(int_neg, two_k_t);
+        let neg_two_k_eq_neg_pow2_k =
+            self.source_congruence(int_neg, two_k_t, pow2_k, two_k_eq_pow2_k)?;
+        let neg_pow2_k_lt_n = self.ord_subst(
+            true,
+            true,
+            neg_two_k_app,
+            neg_pow2_k,
+            n_t,
+            neg_two_k_eq_neg_pow2_k,
+            neg_two_k_lt_n,
+        )?;
+        let neg_exp_le_neg_pow2_k = self.int_neg_le_antitone(pow2_k, exp_bound, pow2_k_le_exp)?;
+        let ev_c5 = self.ord_trans(
+            false,
+            true,
+            neg_exp_bound,
+            neg_pow2_k,
+            n_t,
+            neg_exp_le_neg_pow2_k,
+            neg_pow2_k_lt_n,
+        )?;
+
+        let p5 = self.pair(ev_c5, ev_c6);
+        let p4 = self.pair(ev_c4, p5);
+        let p3 = self.pair(ev_c3, p4);
+        let p2 = self.pair(ev_c2, p3);
+        let p1 = self.pair(ev_c1, p2);
+        let pe = self.pair(e_t, p1);
+        let ps = self.pair(s_t, pe);
+        let goal_ty = self.app(exact_pred, n_t);
+        Ok(self.ascribe(goal_ty, ps))
     }
 }
 
