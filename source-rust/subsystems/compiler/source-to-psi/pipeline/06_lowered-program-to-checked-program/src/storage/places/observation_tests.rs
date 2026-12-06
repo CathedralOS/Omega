@@ -1904,3 +1904,82 @@ fn unread_owned_sum_entry_case_rejects_as_unproved() {
         "unread owned sum with unproved ensures case must reject as unproved, not unsupported: {rejected:?}"
     );
 }
+
+#[test]
+fn retained_transparent_mutable_reference_keeps_exact_store_and_read_facts() {
+    let valid = "
+        data Choice [copy] {
+            case Empty;
+            case Full(value: u64);
+        }
+        machine clear(destination: @mutable Choice) {
+            $destination = Choice::Empty;
+        }
+        machine capture<'a>(choice: @'a mutable Choice, other: @mutable Choice) -> @'a mutable Choice {
+            clear(other);
+            choice
+        }
+        machine retain<'a>(slot: @'a mutable u64) -> @'a mutable u64 {
+            slot
+        }
+        machine restore(slot: @mutable u64, value: u64)
+            ensures $slot == value
+        {
+            $slot = value;
+        }
+        machine need_42(value: u64) -> u64
+            requires value == 42
+        {
+            value
+        }
+        machine entry(input: Choice) -> u64 {
+            mutable choice: Choice = input;
+            mutable other: Choice = Choice::Full { value: 7 };
+            let saved: bool = capture(@mutable choice, @mutable other) in Choice::Full;
+            clear(@mutable other);
+            let _from_case: u64 = match saved {
+                true -> choice.value,
+                false -> 0
+            };
+            mutable slot: u64 = 0;
+            let kept: @mutable u64 = retain(@mutable slot);
+            restore(kept, 42);
+            let _from_restore: u64 = need_42(slot);
+            let kept2: @mutable u64 = retain(@mutable slot);
+            $kept2 = 42;
+            need_42(slot)
+        }
+    ";
+    let verdict = crate::judge(Ok(storage_fixture(valid))).unwrap();
+    assert!(
+        matches!(verdict, crate::RouteVerdict::Accepted(_)),
+        "transparent retained mutable reference must keep saved case, restore ensures, and direct store facts: {verdict:?}"
+    );
+
+    let overwritten_case = valid.replace("clear(@mutable other);", "clear(@mutable choice);");
+    assert!(
+        !matches!(
+            crate::judge(Ok(storage_fixture(&overwritten_case))).unwrap(),
+            crate::RouteVerdict::Accepted(_)
+        ),
+        "mutating choice after saving its case predicate must still reject payload access"
+    );
+
+    let wrong_restore = valid.replace("restore(kept, 42);", "restore(kept, 99);");
+    assert!(
+        matches!(
+            crate::judge(Ok(storage_fixture(&wrong_restore))).unwrap(),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "restoring the wrong value through a retained reference must fail the downstream requirement"
+    );
+
+    let wrong_direct_store = valid.replace("$kept2 = 42;", "$kept2 = 99;");
+    assert!(
+        matches!(
+            crate::judge(Ok(storage_fixture(&wrong_direct_store))).unwrap(),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "storing the wrong value directly through a retained reference must fail the downstream requirement"
+    );
+}
