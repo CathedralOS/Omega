@@ -15,7 +15,7 @@ use std::cell::RefCell;
 
 use crate::PlainData;
 use crate::plain_data::PlainField;
-use crate::signature::Declaration;
+use crate::signature::{Declaration, Signature};
 use crate::substitution::shift;
 use crate::term::{Level, Sort, Term, TermArena, TermHandle};
 
@@ -934,6 +934,223 @@ impl IntegerTheory {
         self.ieee_div_sqrt = Some(ids);
         Some((bin, arith, bds, ops, basic, ia, ids))
     }
+}
+
+/// Pre-checked slices of the zero-assumption integer arithmetic theory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum IntegerTheoryTier {
+    /// Base `Nat`, `Int`, arithmetic operators, numerals, and `<`/`<=`.
+    Core,
+    /// `Core` plus additive group, subtraction, order, and discreteness theorems.
+    Order,
+    /// `Order` plus comparison, clamping, and multiplication theorems.
+    Standard,
+    /// `Standard` plus division, remainder, wrapping, and floor-division theorems.
+    Div,
+    /// `Standard` plus power-of-two, binary-addition, and bitwise theorems.
+    Bitwise,
+}
+
+/// A kernel-verified prefix of [`IntegerTheory`] sealed to its own append-only
+/// [`TermArena`] identity.
+///
+/// Only this module can construct a `CheckedIntegerPrefix`, and every
+/// declaration in it is verified by `check_signature` or `extend_signature`
+/// with zero assumptions. Callers start a certificate from [`Self::instantiate`]
+/// and verify the completed certificate with [`Self::verify_certificate`],
+/// which checks only the declarations after the verified prefix plus the
+/// certificate's own judgment (falling back to full verification if the arena
+/// or prefix signature differs in any way).
+pub struct CheckedIntegerPrefix {
+    arena: TermArena,
+    prefix_id: u64,
+    signature: Signature,
+    theory: IntegerTheory,
+}
+
+impl CheckedIntegerPrefix {
+    /// Returns the kernel-verified static prefix for `tier`, built and checked
+    /// once per process on first demand.
+    pub fn get(tier: IntegerTheoryTier) -> &'static Self {
+        match tier {
+            IntegerTheoryTier::Core => checked_core_prefix(),
+            IntegerTheoryTier::Order => checked_order_prefix(),
+            IntegerTheoryTier::Standard => checked_standard_prefix(),
+            IntegerTheoryTier::Div => checked_div_prefix(),
+            IntegerTheoryTier::Bitwise => checked_bitwise_prefix(),
+        }
+    }
+
+    /// Clones the verified base arena, declaration list, and theory index map
+    /// so a caller can append certificate-specific declarations and proof terms.
+    pub fn instantiate(&self) -> (TermArena, Vec<Declaration>, IntegerTheory) {
+        (
+            self.arena.clone(),
+            self.signature.declarations().to_vec(),
+            self.theory,
+        )
+    }
+
+    /// Verifies `certificate` in `arena`, skipping re-verification of the
+    /// already-checked prefix declarations when `arena` still carries this
+    /// prefix's append-only identity and `certificate.signature` begins with
+    /// the exact verified prefix declarations. Any mismatch falls back to full
+    /// `verify_mathematical_certificate`.
+    pub fn verify_certificate(
+        &self,
+        arena: &mut TermArena,
+        certificate: &crate::MathematicalCertificate,
+        budget: &mut crate::Budget,
+    ) -> Result<(), crate::CoreError> {
+        let prefix_len = self.signature.len();
+        if self.prefix_id == 0
+            || arena.prefix_id() != self.prefix_id
+            || !arena.is_all_valid_and_interned()
+            || certificate.signature.len() < prefix_len
+            || certificate.signature[..prefix_len] != *self.signature.declarations()
+        {
+            return crate::verify_mathematical_certificate(arena, certificate, budget);
+        }
+        for declaration in &certificate.signature[prefix_len..] {
+            arena
+                .try_node(declaration.ty)
+                .ok_or(crate::CoreError::DummyTerm)?;
+            if let Some(body) = declaration.body {
+                arena.try_node(body).ok_or(crate::CoreError::DummyTerm)?;
+            }
+        }
+        let mut inferred = crate::typing::InferredTypes::new();
+        let signature = crate::signature::check_signature_extension_with_cache(
+            arena,
+            self.signature.clone(),
+            &certificate.signature,
+            prefix_len,
+            budget,
+            &mut inferred,
+        )
+        .map_err(|failure| failure.error)?;
+        crate::certificate::verify_certificate_judgment_with_signature(
+            arena,
+            &signature,
+            &mut inferred,
+            certificate.level_arity,
+            &certificate.context,
+            certificate.term,
+            certificate.expected,
+            budget,
+        )
+    }
+
+    fn extend_from(
+        base: &Self,
+        emit: impl FnOnce(&mut IntegerTheory, &mut TermArena, &mut Vec<Declaration>),
+    ) -> Self {
+        let (mut arena, mut declarations, mut theory) = base.instantiate();
+        let start = declarations.len();
+        emit(&mut theory, &mut arena, &mut declarations);
+        let mut budget = crate::Budget::new(crate::DEFAULT_CONVERSION_STEPS);
+        let signature = crate::signature::extend_signature(
+            &mut arena,
+            &base.signature,
+            &declarations[start..],
+            &mut budget,
+        )
+        .expect("static integer arithmetic theory extension must check in kernel");
+        let prefix_id = arena.seal_prefix_id();
+        Self {
+            arena,
+            prefix_id,
+            signature,
+            theory,
+        }
+    }
+}
+
+fn checked_core_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        let mut arena = TermArena::new();
+        let mut declarations = Vec::new();
+        let mut theory = IntegerTheory::default();
+        theory
+            .ensure_core(&mut arena, &mut declarations)
+            .expect("emit integer core theory");
+        let mut budget = crate::Budget::new(crate::DEFAULT_CONVERSION_STEPS);
+        let signature = crate::signature::check_signature(&mut arena, &declarations, &mut budget)
+            .expect("static integer core theory must check in kernel");
+        let prefix_id = arena.seal_prefix_id();
+        CheckedIntegerPrefix {
+            arena,
+            prefix_id,
+            signature,
+            theory,
+        }
+    })
+}
+
+fn checked_order_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        CheckedIntegerPrefix::extend_from(checked_core_prefix(), |theory, arena, declarations| {
+            theory
+                .ensure_order_laws(arena, declarations)
+                .expect("emit integer order laws");
+        })
+    })
+}
+
+fn checked_standard_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        CheckedIntegerPrefix::extend_from(checked_order_prefix(), |theory, arena, declarations| {
+            theory
+                .ensure_compare_laws(arena, declarations)
+                .expect("emit integer compare laws");
+            theory
+                .ensure_clamp_laws(arena, declarations)
+                .expect("emit integer clamp laws");
+            theory
+                .ensure_mul_laws(arena, declarations)
+                .expect("emit integer mul laws");
+            theory
+                .ensure_pow2_laws(arena, declarations)
+                .expect("emit integer pow2 laws");
+        })
+    })
+}
+
+fn checked_div_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        CheckedIntegerPrefix::extend_from(
+            checked_standard_prefix(),
+            |theory, arena, declarations| {
+                theory
+                    .ensure_div_laws(arena, declarations)
+                    .expect("emit integer div laws");
+                theory
+                    .ensure_wrap_laws(arena, declarations)
+                    .expect("emit integer wrap laws");
+                theory
+                    .ensure_floor_div_laws(arena, declarations)
+                    .expect("emit integer floor div laws");
+            },
+        )
+    })
+}
+
+fn checked_bitwise_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        CheckedIntegerPrefix::extend_from(
+            checked_standard_prefix(),
+            |theory, arena, declarations| {
+                theory
+                    .ensure_bitwise_laws(arena, declarations)
+                    .expect("emit integer bitwise laws");
+            },
+        )
+    })
 }
 
 /// Named-binder term builder over `TermArena` for readable, de-Bruijn-safe proof construction.

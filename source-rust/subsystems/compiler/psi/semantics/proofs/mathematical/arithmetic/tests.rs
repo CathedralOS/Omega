@@ -1254,3 +1254,82 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
         check_proof(&mut arena, lhs, te, proof, "f32 sqrt RNE(2.0)");
     }
 }
+
+#[test]
+fn checked_integer_prefix_verifies_valid_extensions_and_rejects_tampering() {
+    let prefix = CheckedIntegerPrefix::get(IntegerTheoryTier::Order);
+    let (mut arena, mut decls, theory) = prefix.instantiate();
+    let core = theory.core().expect("core emitted");
+    let order = theory.order.expect("order emitted");
+
+    let zero = arena.insert(Term::Constant {
+        declaration: core.int_zero,
+        levels: Vec::new(),
+    });
+    let le = arena.insert(Term::Constant {
+        declaration: core.int_le,
+        levels: Vec::new(),
+    });
+    let refl = arena.insert(Term::Constant {
+        declaration: order.int_le_refl,
+        levels: Vec::new(),
+    });
+    let expected = arena.apply_binary(le, zero, zero);
+    let term = arena.apply_arguments(refl, &[zero]);
+
+    // Append a valid derived definition after the prefix.
+    let def_pos = u32::try_from(decls.len()).unwrap();
+    decls.push(Declaration::definition(0, expected, term));
+    let def_ref = arena.insert(Term::Constant {
+        declaration: def_pos,
+        levels: Vec::new(),
+    });
+    let cert = crate::MathematicalCertificate::with_signature(decls, Vec::new(), def_ref, expected);
+
+    let mut fast_budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    prefix
+        .verify_certificate(&mut arena, &cert, &mut fast_budget)
+        .expect("valid extension verifies through checked prefix");
+    let fast_steps = DEFAULT_CONVERSION_STEPS - fast_budget.remaining();
+
+    let mut full_budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    crate::verify_mathematical_certificate(&mut arena, &cert, &mut full_budget)
+        .expect("same certificate verifies independently from scratch");
+    let full_steps = DEFAULT_CONVERSION_STEPS - full_budget.remaining();
+    assert!(
+        fast_steps < full_steps,
+        "prefix extension should spend fewer steps ({fast_steps}) than full re-check ({full_steps})"
+    );
+
+    // Tampering with a prefix declaration must be rejected even via verify_certificate.
+    let mut tampered = cert.clone();
+    tampered.signature[core.int_zero as usize].body = Some(le);
+    assert!(
+        prefix
+            .verify_certificate(&mut arena, &tampered, &mut Budget::default())
+            .is_err()
+    );
+
+    // A bad tail declaration after the prefix must be rejected.
+    let mut bad_tail = cert.clone();
+    bad_tail.signature[def_pos as usize].body = Some(zero);
+    assert!(
+        prefix
+            .verify_certificate(&mut arena, &bad_tail, &mut Budget::default())
+            .is_err()
+    );
+
+    // A certificate with a foreign arena falls back cleanly (valid passes, invalid fails).
+    let mut foreign_arena = TermArena::new();
+    let bad_foreign = crate::MathematicalCertificate::with_signature(
+        cert.signature.clone(),
+        Vec::new(),
+        def_ref,
+        expected,
+    );
+    assert!(
+        prefix
+            .verify_certificate(&mut foreign_arena, &bad_foreign, &mut Budget::default())
+            .is_err()
+    );
+}
