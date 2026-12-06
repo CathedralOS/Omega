@@ -4,13 +4,13 @@ data Shape {
     case Empty;
 }
 machine read(counter: @Counter) -> u32 { counter.value }
-machine double(value: u32) -> u32 { value * 2 }
+machine double(value: u32) -> u32 requires value <= 1000 { value * 2 }
 machine port_of(code: u32) -> u32 {
     match code { 0 -> { let port: u32 = 1; port }, _ -> 2, }
 }
 machine choose(code: u32) -> u32 {
     transition code { 0 -> { let port: u32 = 1; done(port) }, _ -> other() }
-    machine done(port: u32) -> u32 { port + 10 }
+    machine done(port: u32) -> u32 requires port <= 1000 { port + 10 }
     machine other() -> u32 { 20 }
 }
 machine in_let(code: u32) -> u32 {
