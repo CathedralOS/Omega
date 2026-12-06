@@ -57,7 +57,7 @@ fn a_dependency_without_a_build_file_is_refused_for_having_no_named_owner() {
     let (compiled, stderr) = check("undeclared", None);
     assert!(!compiled);
     assert!(
-        stderr.contains("default Build has no authored named source owner"),
+        stderr.contains("default Build has no declared named source owner"),
         "{stderr}"
     );
     assert!(!stderr.contains("consumer cohort"), "{stderr}");

@@ -232,7 +232,10 @@ fn the_selected_build_provider_must_have_its_imports_before_entry() {
     );
     for (provider, refusal) in [
         ("Seventeen", "no admitted logical file `future.omg`"),
-        ("TwentyThree", "Build path is not a canonical relative path"),
+        (
+            "TwentyThree",
+            "Build path must be a normalized relative path",
+        ),
     ] {
         let fixture = project(
             "linux_x86_64",
@@ -1338,7 +1341,7 @@ machine build(plan: @mutable BuildPlan) blocks? terminates? {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        program_report.contains("lacks the ProgramLaunch ceiling"),
+        program_report.contains("uses `ProgramLaunch` without permission"),
         "{program_report}"
     );
     assert!(

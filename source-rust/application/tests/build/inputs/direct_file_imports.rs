@@ -118,7 +118,7 @@ fn imported_domains_with_the_same_name_select_the_subjects_carrier() {
     for (carrier, value, error) in [
         ("u16", 3, None),
         ("u32", 30, None),
-        ("u8", 3, Some("does not qualify carrier `u8`")),
+        ("u8", 3, Some("does not apply to type `u8`")),
         ("u32", 3, Some("domain `u32::Small` requires `self >= 10`")),
     ] {
         let source = format!(

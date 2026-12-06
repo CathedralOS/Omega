@@ -31,7 +31,7 @@ machine build(builder: @mutable BuildPlan) {{
     project::check(
         name,
         &[("main.omg", "machine main() { }\n"), ("build.omg", &build)],
-        &["--check", "main.omg"],
+        &["--check", "--target", "linux_x86_64", "main.omg"],
     )
 }
 

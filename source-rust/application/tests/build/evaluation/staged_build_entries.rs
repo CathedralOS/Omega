@@ -179,7 +179,7 @@ fn a_successor_must_be_one_canonical_file_in_the_frozen_source_view() {
     for (name, reason) in [
         (
             "../outside.omg",
-            "Build successor entry requires a canonical package-relative .omg filename",
+            "Build successor entry must be a normalized package-relative `.omg` filename",
         ),
         ("absent.omg", "cannot select source"),
     ] {

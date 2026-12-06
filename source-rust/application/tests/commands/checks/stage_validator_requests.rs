@@ -126,8 +126,8 @@ fn two_borrow_provider_call_agrees_across_native_and_psi_and_passes_target_valid
 
 PairWriter satisfies PairWrite {{
     machine {signature} {{
-        left = 41;
-        right = 43;
+        $left = 41;
+        $right = 43;
     }}
 }}
 

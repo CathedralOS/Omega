@@ -230,7 +230,7 @@ machine build(builder: @mutable BuildPlan) {{
     );
     assert!(!status.success(), "{report}");
     assert!(
-        report.contains("requires independent component admission"),
+        report.contains("requires separate component approval"),
         "{report}"
     );
 

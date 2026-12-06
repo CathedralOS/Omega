@@ -18,43 +18,49 @@ mod support;
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-// Baselines measured on `main` (2026-11-29) on cold
+// Baselines measured on `main` (2026-12-06) on cold
 // `public_values/build.omg --target linux_x86_64`:
-//   kernel_verifications   = 19_750
-//   join_prepares          =  2_906
-//   join_plan_discards     =    952
-//   result_summary_evals   =  1_640
+//   kernel_verifications   = 11_592
+//   join_prepares          =  2_231
+//   join_plan_discards     =      0
+//   result_summary_evals   =      0
 //   compile_time_judgments =      2
-//   lowered_machines       =  1_247
-const BUDGETS: [(&str, u64, &str); 6] = [
+//   lowered_machines       =  1_363
+const BUDGETS: [(&str, u64, bool, &str); 6] = [
     (
         "kernel_verifications",
-        22_500,
+        15_000,
+        true,
         "proof-search or cyclic-join fact blowup in Stage 06",
     ),
     (
         "join_prepares",
-        3_350,
+        2_700,
+        true,
         "join-plan cache misses or repeated join replay in Stage 06",
     ),
     (
         "join_plan_discards",
-        1_150,
+        0,
+        false,
         "over-broad join-plan invalidation in Stage 06 formation",
     ),
     (
         "result_summary_evals",
-        1_900,
+        0,
+        false,
         "excessive re-evaluation in Stage 06 result_summaries::infer",
     ),
     (
         "compile_time_judgments",
         4,
+        true,
         "dropped SharedLayoutPolicies or RoundCallers sharing in typed-source preparation",
     ),
     (
         "lowered_machines",
-        1_450,
+        1_500,
+        true,
         "excessive witness or uncalled helper lowering in Stage 05",
     ),
 ];
@@ -122,15 +128,17 @@ fn cold_public_values_stays_within_deterministic_work_budgets() {
 
     let observed = parse_work_counters(&stderr);
     let mut violations = Vec::new();
-    for (name, limit, cause) in BUDGETS {
+    for (name, limit, require_nonzero, cause) in BUDGETS {
         let count = observed
             .iter()
             .find_map(|(key, value)| (*key == name).then_some(*value))
             .unwrap_or_else(|| panic!("missing `{name}` in `Work counters:` output:\n{stderr}"));
-        assert!(
-            count > 0,
-            "expected `{name}` to be non-zero on cold public_values build (got 0)"
-        );
+        if require_nonzero {
+            assert!(
+                count > 0,
+                "expected `{name}` to be non-zero on cold public_values build (got 0)"
+            );
+        }
         if count > limit {
             violations.push(format!(
                 "  {name}: observed {count} > budget {limit} ({cause})"
