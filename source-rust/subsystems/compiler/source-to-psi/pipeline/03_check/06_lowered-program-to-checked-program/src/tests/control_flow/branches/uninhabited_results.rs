@@ -1303,6 +1303,39 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
         source_admission::SourceOrigin::User,
         source_provenance::DependencyScope::Product,
     );
+    // Load the core layout declarations before checking the system table domains.
+    let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../../source/library/core");
+    for (file, text) in [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("byte_observation/byte_observation.omg"),
+        core!("c_layout.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("foundation.omg"),
+        core!("integer/integer.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("never.omg"),
+        core!("numeric_policy/numeric_policy.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("representation.omg"),
+        core!("run.omg"),
+        core!("uefi_handoff_termination.omg"),
+    ] {
+        parse_file(
+            core_root.join(file),
+            core_root.clone(),
+            text,
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_provenance::DependencyScope::Product,
+        );
+    }
     let system_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../../../../source/library/system");
     let handoff_id = parse_file(
@@ -1372,38 +1405,6 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
             system_root.clone(),
             text,
             Some(system_package),
-            source_admission::SourceOrigin::Toolchain,
-            source_provenance::DependencyScope::Product,
-        );
-    }
-    let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../../../../source/library/core");
-    for (file, text) in [
-        core!("access/access.omg"),
-        core!("algebra.omg"),
-        core!("byte_observation/byte_observation.omg"),
-        core!("c_layout.omg"),
-        core!("content.omg"),
-        core!("conversion.omg"),
-        core!("device.omg"),
-        core!("extent.omg"),
-        core!("foundation.omg"),
-        core!("integer/integer.omg"),
-        core!("layout.omg"),
-        core!("nat.omg"),
-        core!("never.omg"),
-        core!("numeric_policy/numeric_policy.omg"),
-        core!("option.omg"),
-        core!("reflect/reflect.omg"),
-        core!("representation.omg"),
-        core!("run.omg"),
-        core!("uefi_handoff_termination.omg"),
-    ] {
-        parse_file(
-            core_root.join(file),
-            core_root.clone(),
-            text,
-            None,
             source_admission::SourceOrigin::Toolchain,
             source_provenance::DependencyScope::Product,
         );
