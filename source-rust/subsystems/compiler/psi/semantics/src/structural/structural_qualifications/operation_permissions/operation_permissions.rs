@@ -976,6 +976,15 @@ impl<'a> Permissions<'a> {
                     )
             });
             if observation
+                && matches!(
+                    &call.target,
+                    crate::descriptor_results::DescriptorInvocationTarget::Provider {
+                        write_effect: crate::descriptor_results::ProviderWriteEffect::None,
+                        invalidates_contents: false,
+                        effects,
+                        ..
+                    } if effects.is_empty()
+                )
                 && descriptor
                     .private_storage
                     .read_only_boundary_calls
