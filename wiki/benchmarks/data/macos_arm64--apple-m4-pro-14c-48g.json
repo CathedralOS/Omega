@@ -9,7 +9,7 @@
   "profiles": [
     {
       "id": "omega-in-rust",
-      "name": "Omega in Rust",
+      "name": "Ω in Rust",
       "build_wall_s": 238.0,
       "compile": {
         "passed": 11,
@@ -21,7 +21,32 @@
             "wall_ms": 889.7,
             "cpu_ms": 2791.8,
             "rss_mib": 533.4,
-            "phases": { "build": 92.5, "lex_parse": 21.6, "resolve": 98.9, "type": 113.4, "prepare": 405.2, "lower": 44.1, "check": 19.7, "native": 26.3 }
+            "psi_stages": {
+              "psi00_lex": 1.7,
+              "psi01_parse": 19.9,
+              "psi02_resolve": 98.9,
+              "psi03_type": 113.4,
+              "psi04_prepare": 405.2,
+              "psi05_lower": 44.1,
+              "psi06_check": 19.7,
+              "psi07_publish": 0.0
+            },
+            "native_stages": {
+              "nat00_admit": 0.0,
+              "nat01_bind": 22.8,
+              "nat02_lower": 0.6,
+              "nat04_legalize": 0.3,
+              "nat05_select": 0.9,
+              "nat06_optimize": 0.0,
+              "nat07_allocate": 0.9,
+              "nat08_regalloc": 0.0,
+              "nat09_prepare": 0.0,
+              "nat11_encode": 0.0,
+              "nat12_layout": 0.0,
+              "nat13_place": 0.0,
+              "nat14_objects": 0.0,
+              "nat15_link": 0.1
+            }
           },
           {
             "name": "compiler_snapshot",
@@ -29,7 +54,17 @@
             "wall_ms": 1098.8,
             "cpu_ms": 3811.7,
             "rss_mib": 641.5,
-            "phases": { "build": 91.1, "lex_parse": 21.4, "resolve": 179.2, "type": 239.7, "prepare": 48.3, "lower": 131.8, "check": 254.0, "native": 0.0 }
+            "psi_stages": {
+              "psi00_lex": 1.5,
+              "psi01_parse": 19.9,
+              "psi02_resolve": 179.2,
+              "psi03_type": 239.7,
+              "psi04_prepare": 48.3,
+              "psi05_lower": 131.8,
+              "psi06_check": 254.0,
+              "psi07_publish": 0.0
+            },
+            "native_stages": null
           },
           {
             "name": "generics_heavy",
@@ -37,7 +72,32 @@
             "wall_ms": 1122.2,
             "cpu_ms": 3347.0,
             "rss_mib": 567.5,
-            "phases": { "build": 92.3, "lex_parse": 21.0, "resolve": 101.5, "type": 114.3, "prepare": 529.9, "lower": 63.2, "check": 66.1, "native": 42.1 }
+            "psi_stages": {
+              "psi00_lex": 1.5,
+              "psi01_parse": 19.5,
+              "psi02_resolve": 101.5,
+              "psi03_type": 114.3,
+              "psi04_prepare": 529.9,
+              "psi05_lower": 63.2,
+              "psi06_check": 66.1,
+              "psi07_publish": 0.0
+            },
+            "native_stages": {
+              "nat00_admit": 0.0,
+              "nat01_bind": 24.1,
+              "nat02_lower": 2.8,
+              "nat04_legalize": 4.2,
+              "nat05_select": 1.6,
+              "nat06_optimize": 0.3,
+              "nat07_allocate": 3.9,
+              "nat08_regalloc": 0.1,
+              "nat09_prepare": 0.7,
+              "nat11_encode": 1.9,
+              "nat12_layout": 0.1,
+              "nat13_place": 0.8,
+              "nat14_objects": 0.1,
+              "nat15_link": 0.2
+            }
           },
           {
             "name": "numerical",
@@ -45,7 +105,32 @@
             "wall_ms": 5394.0,
             "cpu_ms": 12447.2,
             "rss_mib": 1263.1,
-            "phases": { "build": 198.7, "lex_parse": 38.6, "resolve": 262.5, "type": 290.9, "prepare": 712.3, "lower": 234.8, "check": 1393.4, "native": 195.1 }
+            "psi_stages": {
+              "psi00_lex": 2.7,
+              "psi01_parse": 35.9,
+              "psi02_resolve": 262.5,
+              "psi03_type": 290.9,
+              "psi04_prepare": 712.3,
+              "psi05_lower": 234.8,
+              "psi06_check": 1393.4,
+              "psi07_publish": 0.0
+            },
+            "native_stages": {
+              "nat00_admit": 0.0,
+              "nat01_bind": 127.9,
+              "nat02_lower": 19.3,
+              "nat04_legalize": 16.1,
+              "nat05_select": 3.8,
+              "nat06_optimize": 1.2,
+              "nat07_allocate": 5.4,
+              "nat08_regalloc": 0.6,
+              "nat09_prepare": 3.3,
+              "nat11_encode": 10.2,
+              "nat12_layout": 1.0,
+              "nat13_place": 2.7,
+              "nat14_objects": 0.8,
+              "nat15_link": 0.7
+            }
           },
           {
             "name": "filesystem",
@@ -53,7 +138,32 @@
             "wall_ms": 14550.5,
             "cpu_ms": 31442.2,
             "rss_mib": 2197.7,
-            "phases": { "build": 124.8, "lex_parse": 27.0, "resolve": 278.3, "type": 263.8, "prepare": 787.3, "lower": 1418.8, "check": 7752.3, "native": 301.0 }
+            "psi_stages": {
+              "psi00_lex": 2.0,
+              "psi01_parse": 25.0,
+              "psi02_resolve": 278.3,
+              "psi03_type": 263.8,
+              "psi04_prepare": 787.3,
+              "psi05_lower": 1418.8,
+              "psi06_check": 7752.3,
+              "psi07_publish": 0.0
+            },
+            "native_stages": {
+              "nat00_admit": 0.0,
+              "nat01_bind": 192.9,
+              "nat02_lower": 17.1,
+              "nat04_legalize": 8.4,
+              "nat05_select": 8.6,
+              "nat06_optimize": 1.2,
+              "nat07_allocate": 14.1,
+              "nat08_regalloc": 4.2,
+              "nat09_prepare": 10.8,
+              "nat11_encode": 16.9,
+              "nat12_layout": 5.2,
+              "nat13_place": 13.7,
+              "nat14_objects": 1.7,
+              "nat15_link": 3.6
+            }
           },
           {
             "name": "proof_heavy",
@@ -71,11 +181,6 @@
             "rss_mib": null,
             "error": "check_limb/clear: cannot prove index < 8"
           }
-        ],
-        "scaling_flags": [
-          "scale_joins 4x→16x: Native 07 allocate 11.2x (1.5→17.9 ms)",
-          "scale_joins 4x→16x: Native 04 legalize 8.0x (6.2→50.8 ms)",
-          "scale_joins 4x→16x: Native/emit 6.6x (14.2→94.7 ms)"
         ]
       },
       "runtime": {
@@ -114,7 +219,11 @@
       "numerical_ms": 5394.0,
       "filesystem_ms": 14550.5,
       "lexer_mibs": 157.1,
-      "rust_lexer_mibs": 251.3
+      "rust_lexer_mibs": 251.3,
+      "call_heavy_ms": 51.0,
+      "simd_ms": 35.7,
+      "aggregate_memory_ms": 27.5,
+      "numerical_rt_ms": 18.5
     }
   ]
 }

@@ -432,7 +432,7 @@ pub(super) fn compare(
                 }
                 cmd.arg(entry)
                     .arg(&directory)
-                    .arg(fixture.name()?)
+                    .arg(fixture.library_names()?)
                     .arg(
                         project
                             .psi_work_budget

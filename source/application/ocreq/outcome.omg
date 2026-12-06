@@ -24,10 +24,11 @@ public const REJECT_MISSING_ENTRY: u64     = 11;
 public const REJECT_CHECK_FAILURE: u64     = 90;
 
 // Assigned Incomplete scalar-resource codes (tag 2)
-public const PROV_REQUEST_SUBJECT_BYTES: u64    = 1;
-public const PROV_REQUEST_INVOCATION_BYTES: u64 = 2;
-public const PROV_COVERAGE_REQUEST_SEMANTICS: u64 = 25;
-public const PROV_REQUEST_STAGING_BYTES: u64    = 26;
+public const PROV_REQUEST_SUBJECT_BYTES: u64       = 1;
+public const PROV_REQUEST_INVOCATION_BYTES: u64    = 2;
+public const PROV_COVERAGE_REQUEST_SEMANTICS: u64  = 25;
+public const PROV_REQUEST_STAGING_BYTES: u64       = 26;
+public const PROV_PROOF_INDEX_EXPANSION_TERMS: u64 = 38;
 
 // Assigned InternalFailure codes (tag 3)
 public const INTERNAL_INVARIANT_VIOLATION: u64 = 1;
@@ -110,6 +111,10 @@ public machine outcome_incomplete(code: u64, space: u8, coordinate: u64, limit: 
 
 public machine coverage_request_semantics() -> Outcome {
     outcome_incomplete(PROV_COVERAGE_REQUEST_SEMANTICS, SPACE_NONE, 0, 0, 0)
+}
+
+public machine incomplete_expansion_terms(row: u64, limit: u64, requested: u64) -> Outcome {
+    outcome_incomplete(PROV_PROOF_INDEX_EXPANSION_TERMS, SPACE_INTERNAL_ROW, row, limit, requested)
 }
 
 public machine internal_failure(row_id: u64) -> Outcome {

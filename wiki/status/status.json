@@ -1,12 +1,13 @@
 {
   "schema_version": 1,
-  "commit": "dbcba841e48f9e1be67b5cd9a9c1370a4d49f421",
+  "commit": "ef9a94b1e642f4b7ecca5f315a457c7d5fd053a8",
   "profile": "dev",
   "release_url": null,
   "inventory": {
-    "total_samples": 3124,
+    "total_samples": 1980,
     "groups": {
-      "cli": 3124
+      "programs": 400,
+      "spec": 1580
     }
   },
   "features": [
@@ -58,11 +59,11 @@
     {
       "area": "Core Language",
       "name": "Nested machine unification",
-      "rust_status": "in_progress",
+      "rust_status": "implemented",
       "omega_status": "in_progress",
       "spec": "wiki/spec/language/machines.md",
-      "task": "NESTED-MACHINE-UNIFICATION",
-      "summary": "Basic nested machines work; unifying recursive scopes, cyclic arrivals, local inference, and SCC rank measures across all call shapes."
+      "task": null,
+      "summary": "Nested machines unify recursive scopes, cyclic arrivals, disjunctive local entry inference, and SCC rank measures across call shapes."
     },
     {
       "area": "Core Language",
@@ -85,11 +86,11 @@
     {
       "area": "Core Language",
       "name": "Dynamic `some` packages & owning packages",
-      "rust_status": "in_progress",
+      "rust_status": "implemented",
       "omega_status": "planned",
       "spec": "wiki/spec/language/some_packages.md",
-      "task": "RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY",
-      "summary": "Named openings exist in typing; finishing envelopes, indirect lowering, codec migration, and owning `some` packages."
+      "task": null,
+      "summary": "Named openings, narrowed dynamic callable envelopes, indirect lowering, wire serialization, and owning `some` packages work across Psi and native."
     },
     {
       "area": "Core Language",
@@ -98,16 +99,25 @@
       "omega_status": "planned",
       "spec": "wiki/spec/language/numeric_values.md",
       "task": null,
-      "summary": "Fixed-width integers from 65 to 4096 bits lower natively as stack-backed N-limb values with zero hidden allocation across all five hosted targets."
+      "summary": "Fixed-width integers from 65 to 4096 bits lower natively as stack-backed N-limb values with zero hidden allocation across all six hosted targets."
     },
     {
       "area": "Core Language",
       "name": "Unbounded mathematical integers (`i`/`u`)",
-      "rust_status": "in_progress",
+      "rust_status": "implemented",
       "omega_status": "planned",
       "spec": "wiki/spec/language/numeric_values.md",
-      "task": "OPERATOR-MACHINE-SUPPLY",
-      "summary": "Implementing unbounded mathematical `i`/`u`, exact math `/`, quotient/remainder, and checked bridges."
+      "task": null,
+      "summary": "Unbounded mathematical `i`/`u` carriers, exact math `/`, quotient/remainder bounds, checked bridges, and guarded mathematical match clauses work in the Rust compiler (`unbounded_integer_ops` twins)."
+    },
+    {
+      "area": "Core Language",
+      "name": "Width-1 integers (`u1`/`i1`) & checked SIMD vectors",
+      "rust_status": "implemented",
+      "omega_status": "in_progress",
+      "spec": "wiki/spec/language/simd.md",
+      "task": null,
+      "summary": "Width-1 `u1`/`i1` range checking (`width_one_integers`) and checked `asm` SIMD (`i16x8` `vpaddw`/`vpsraw` in `simd_lane_bounds`) pass native + Psi twins."
     },
     {
       "area": "Proofs & Safety",
@@ -152,16 +162,25 @@
       "omega_status": "in_progress",
       "spec": "wiki/spec/language/effects.md",
       "task": null,
-      "summary": "Call graphs statically track which external services (filesystem, network, unsafe) any machine or dependency can reach."
+      "summary": "Call graphs statically track which external services (filesystem, network, unsafe) any machine or dependency can reach, including `reaches <= Bound`, `crashes? Abort`, 3-state `suspends?`/`blocks?`, and `const F` callback ceilings."
     },
     {
       "area": "Proofs & Safety",
-      "name": "Scalar range domains & repair facts",
-      "rust_status": "in_progress",
+      "name": "Bounded proof floor (`--floor-only`) & `IntegerMultiplyOrder`",
+      "rust_status": "implemented",
+      "omega_status": "in_progress",
+      "spec": "wiki/spec/proofs/foundation.md",
+      "task": null,
+      "summary": "Explicit `--check --floor-only` proof-floor discharge (`floor_only_discharge`) and `IntegerMultiplyOrder` (`0 <= a && b <= c => a * b <= a * c`) pass verified twins."
+    },
+    {
+      "area": "Proofs & Safety",
+      "name": "Scalar range domains, carrier membership & repair facts",
+      "rust_status": "implemented",
       "omega_status": "in_progress",
       "spec": "wiki/spec/language/domains.md",
-      "task": "CANONICALIZE-SCALAR-RANGE-CONTRACTS",
-      "summary": "Basic scalar range domains work; completing field/case bounds across writes, array updates, and carrier-exact record domains."
+      "task": null,
+      "summary": "Scalar range contracts, field/case/joined-loan bounds, carrier-exact record and array domains, domain access policies, and repair facts work in the Rust compiler."
     },
     {
       "area": "Proofs & Safety",
@@ -206,7 +225,7 @@
       "omega_status": "in_progress",
       "spec": "wiki/spec/layouts/plans.md",
       "task": null,
-      "summary": "Explicit record layout plans, fixed-size arrays, byte views, and proof-gated recasts."
+      "summary": "Explicit record layout plans, fixed-size arrays, byte views, `FieldAccess::External` MMIO policies (`device_access_mmio`), and proof-gated recasts."
     },
     {
       "area": "Memory & Layouts",
@@ -220,11 +239,11 @@
     {
       "area": "Memory & Layouts",
       "name": "Allocators, typed runs & generic `Vec`",
-      "rust_status": "in_progress",
+      "rust_status": "implemented",
       "omega_status": "in_progress",
       "spec": "wiki/spec/resources/allocation.md",
-      "task": "EXTENT-LIBRARY-TRANSFORMS",
-      "summary": "Core extent/run contracts exist; renaming Arena to Allocator and delivering checked generic `Vec` over live/vacant runs."
+      "task": null,
+      "summary": "Checked `Allocator` backing, typed live/vacant runs, resident domain arguments, and generic `Vec` work across Psi and native."
     },
     {
       "area": "Memory & Layouts",
@@ -238,11 +257,11 @@
     {
       "area": "Memory & Layouts",
       "name": "Owned activations & suspension",
-      "rust_status": "in_progress",
+      "rust_status": "implemented",
       "omega_status": "planned",
       "spec": "wiki/spec/resources/suspension.md",
-      "task": "OWNED-ACTIVATIONS",
-      "summary": "Fixed-stack caller-owned activations, typed reply slots, and core rendezvous generators run on Psi and all five hosted native targets; suspension leases, pause-protocol progress contracts, Split storage plans, and TaskRuntime rebuild remain."
+      "task": null,
+      "summary": "Fixed and conservative Split caller-owned activations (`step_fixed`, `step_split`, per-step progress), typed reply slots, suspension leases, pause-protocol inference, core rendezvous generators, cooperative round-robin task scheduling, and selected `TaskRuntime` boundary provider integration with explicit `TaskRuntimeAuthority` run on Psi and hosted native targets."
     },
     {
       "area": "Build & Packages",
@@ -251,7 +270,7 @@
       "omega_status": "in_progress",
       "spec": "wiki/spec/build/declarations.md",
       "task": null,
-      "summary": "Declarative `build.omg` products, `omega.lock` dependency pinning, and reachability audits."
+      "summary": "Declarative `build.omg` products, `omega.lock` dependency pinning, `ProgramLaunch` grants (`--allow ProgramLaunch`), `Build::exclude_service`, and reachability audits."
     },
     {
       "area": "Build & Packages",
@@ -282,12 +301,12 @@
     },
     {
       "area": "Targets & Self-Hosting",
-      "name": "Native ELF, Mach-O & PE (Linux x86-64/ARM64, macOS ARM64, Windows x86-64)",
+      "name": "Native ELF, Mach-O & PE (Linux x64/ARM64, macOS ARM64/x64, Windows x64)",
       "rust_status": "implemented",
       "omega_status": "in_progress",
       "spec": "wiki/spec/build/command_line.md",
       "task": null,
-      "summary": "Direct native executable emission across all four established desktop/server targets, verified against Psi."
+      "summary": "Direct native executable emission across all five verified desktop/server targets (including `macos_x86_64`), verified against Psi."
     },
     {
       "area": "Targets & Self-Hosting",
@@ -305,7 +324,7 @@
       "omega_status": "in_progress",
       "spec": "wiki/spec/build/compiler_request.md",
       "task": null,
-      "summary": "Rust compiler serves as the reference compiler; `source/application/construction` achieved bit-for-bit Gen1→Gen2→Gen3 Alpha self-rebuild, while peer bootstrap routes continue in `TASKS_BOOTSTRAP.md`."
+      "summary": "Rust compiler serves as the reference compiler; the Omega-written compiler (`source/`) achieved bit-exact Stage-3/Stage-4 self-hosting (`#9130`, `286/286` `--self-test`), while `spec_parity.py` tracks full `samples/spec/` parity."
     }
   ],
   "hosts": [
@@ -319,6 +338,7 @@
         "total": 0,
         "pass": 0,
         "rejected": 0,
+        "incomplete": 0,
         "checked": 0,
         "no_oracle": 0,
         "not_host_runnable": 0,
@@ -335,6 +355,7 @@
         "total": 0,
         "pass": 0,
         "rejected": 0,
+        "incomplete": 0,
         "checked": 0,
         "no_oracle": 0,
         "not_host_runnable": 0,
@@ -351,6 +372,24 @@
         "total": 0,
         "pass": 0,
         "rejected": 0,
+        "incomplete": 0,
+        "checked": 0,
+        "no_oracle": 0,
+        "not_host_runnable": 0,
+        "fail": 0
+      }
+    },
+    {
+      "target": "macos_x86_64",
+      "status": "not_run",
+      "mode": null,
+      "dirty": false,
+      "report_sha256": null,
+      "counts": {
+        "total": 0,
+        "pass": 0,
+        "rejected": 0,
+        "incomplete": 0,
         "checked": 0,
         "no_oracle": 0,
         "not_host_runnable": 0,
@@ -359,18 +398,19 @@
     },
     {
       "target": "windows_x86_64",
-      "status": "partial",
-      "mode": "full gate",
+      "status": "not_run",
+      "mode": null,
       "dirty": false,
-      "report_sha256": "26f3bfc200301b090ec672135798d06d2a71e8170249fa73d0ab4b99641225bc",
+      "report_sha256": null,
       "counts": {
-        "total": 8832,
-        "pass": 182,
-        "rejected": 1929,
-        "checked": 104,
-        "no_oracle": 110,
-        "not_host_runnable": 80,
-        "fail": 6427
+        "total": 0,
+        "pass": 0,
+        "rejected": 0,
+        "incomplete": 0,
+        "checked": 0,
+        "no_oracle": 0,
+        "not_host_runnable": 0,
+        "fail": 0
       }
     },
     {
@@ -383,6 +423,7 @@
         "total": 0,
         "pass": 0,
         "rejected": 0,
+        "incomplete": 0,
         "checked": 0,
         "no_oracle": 0,
         "not_host_runnable": 0,
@@ -399,6 +440,7 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "not_run",
         "macos_arm64": "not_run",
+        "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
         "windows_x86_64": "not_run"
       },
@@ -412,8 +454,9 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "not_run",
         "macos_arm64": "not_run",
+        "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "open"
+        "windows_x86_64": "not_run"
       },
       "note": "Requires both sample-gate and full workspace nextest integration suites."
     },
@@ -425,8 +468,9 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "not_run",
         "macos_arm64": "not_run",
+        "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "partial"
+        "windows_x86_64": "not_run"
       },
       "note": "Requires build-declarations and source-acquisition nextest + doctest runs."
     },
@@ -438,8 +482,9 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "not_run",
         "macos_arm64": "not_run",
+        "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "open"
+        "windows_x86_64": "not_run"
       },
       "note": "Matching-host native execution agreeing with Psi; cross-target bytes do not close this gate."
     },
@@ -451,8 +496,9 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "not_run",
         "macos_arm64": "not_run",
+        "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "open"
+        "windows_x86_64": "not_run"
       },
       "note": "Intended-invalid samples must fail at their expected compile-time error."
     },
@@ -464,512 +510,79 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "not_run",
         "macos_arm64": "not_run",
+        "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "open"
+        "windows_x86_64": "not_run"
       },
       "note": "Unfiltered sample-gate on each required host with result categories inspected."
     }
   ],
-  "categories_by_host": [
-    {
-      "target": "windows_x86_64",
-      "categories": [
-        {
-          "category": "cli/algorithms",
-          "group": "cli",
-          "counts": {
-            "total": 13,
-            "pass": 0,
-            "rejected": 2,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 11
-          }
-        },
-        {
-          "category": "cli/arithmetic",
-          "group": "cli",
-          "counts": {
-            "total": 24,
-            "pass": 0,
-            "rejected": 1,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 23
-          }
-        },
-        {
-          "category": "cli/audio",
-          "group": "cli",
-          "counts": {
-            "total": 6,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 6
-          }
-        },
-        {
-          "category": "cli/basics",
-          "group": "cli",
-          "counts": {
-            "total": 11,
-            "pass": 1,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 10
-          }
-        },
-        {
-          "category": "cli/collections",
-          "group": "cli",
-          "counts": {
-            "total": 19,
-            "pass": 0,
-            "rejected": 2,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 17
-          }
-        },
-        {
-          "category": "cli/facts",
-          "group": "cli",
-          "counts": {
-            "total": 7769,
-            "pass": 163,
-            "rejected": 1793,
-            "checked": 37,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 5776
-          }
-        },
-        {
-          "category": "cli/games",
-          "group": "cli",
-          "counts": {
-            "total": 9,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 9
-          }
-        },
-        {
-          "category": "cli/interpreters",
-          "group": "cli",
-          "counts": {
-            "total": 8,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 8
-          }
-        },
-        {
-          "category": "cli/probes",
-          "group": "cli",
-          "counts": {
-            "total": 672,
-            "pass": 18,
-            "rejected": 73,
-            "checked": 61,
-            "no_oracle": 110,
-            "not_host_runnable": 18,
-            "fail": 392
-          }
-        },
-        {
-          "category": "cli/proofs",
-          "group": "cli",
-          "counts": {
-            "total": 8,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 8
-          }
-        },
-        {
-          "category": "cli/rendering",
-          "group": "cli",
-          "counts": {
-            "total": 11,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 11
-          }
-        },
-        {
-          "category": "cli/scientific",
-          "group": "cli",
-          "counts": {
-            "total": 217,
-            "pass": 0,
-            "rejected": 58,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 61,
-            "fail": 98
-          }
-        },
-        {
-          "category": "cli/simulation",
-          "group": "cli",
-          "counts": {
-            "total": 15,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 15
-          }
-        },
-        {
-          "category": "cli/support",
-          "group": "cli",
-          "counts": {
-            "total": 7,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 5,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 2
-          }
-        },
-        {
-          "category": "cli/systems",
-          "group": "cli",
-          "counts": {
-            "total": 14,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 14
-          }
-        },
-        {
-          "category": "cli/text",
-          "group": "cli",
-          "counts": {
-            "total": 20,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 20
-          }
-        },
-        {
-          "category": "gui/dungeon_crawler",
-          "group": "gui",
-          "counts": {
-            "total": 2,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 1,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 1
-          }
-        },
-        {
-          "category": "gui/dungeon_crawler_models",
-          "group": "gui",
-          "counts": {
-            "total": 1,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 1
-          }
-        },
-        {
-          "category": "gui/dungeon_crawler_smoke",
-          "group": "gui",
-          "counts": {
-            "total": 1,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 1
-          }
-        },
-        {
-          "category": "gui/image_viewer",
-          "group": "gui",
-          "counts": {
-            "total": 1,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 1
-          }
-        },
-        {
-          "category": "gui/window_app",
-          "group": "gui",
-          "counts": {
-            "total": 1,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 1
-          }
-        },
-        {
-          "category": "gui/window_demo",
-          "group": "gui",
-          "counts": {
-            "total": 1,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 1
-          }
-        },
-        {
-          "category": "gui/windowed_calculator",
-          "group": "gui",
-          "counts": {
-            "total": 1,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 0,
-            "fail": 1
-          }
-        },
-        {
-          "category": "uefi/uefi_hello",
-          "group": "uefi",
-          "counts": {
-            "total": 1,
-            "pass": 0,
-            "rejected": 0,
-            "checked": 0,
-            "no_oracle": 0,
-            "not_host_runnable": 1,
-            "fail": 0
-          }
-        }
-      ]
-    }
-  ],
-  "failure_clusters": [
-    {
-      "target": "windows_x86_64",
-      "count": 2537,
-      "diagnostic": "machine <name> has an uncovered Trap crash; publish a same-cause <name> route whose guard covers this site. (no proof found from the facts available here: the goal is false)",
-      "example": "samples/cli/facts/core/additional_input_domain_mutation/call_result"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 392,
-      "diagnostic": "not supported yet: call argument for a borrowed formal that is not a borrow while reading the local binding of <name> while reading the body of <name>; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
-      "example": "samples/cli/algorithms/bubble_sort"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 120,
-      "diagnostic": "intended-invalid sample requires diagnostic expectations",
-      "example": "samples/cli/facts/core/borrowed_store_call/invalid_target_body"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 96,
-      "diagnostic": "this value's type carries no domain and the local it initializes declares <name>: a type gains or loses a domain only through a cast that names the domain (<name>, <name>), never by where the value is supplied while reading the local binding of <name> while reading the body of <name>",
-      "example": "samples/cli/facts/core/address_count_partition"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 93,
-      "diagnostic": "this explicit borrow adds a reference layer beyond the destination type while reading the body of <name>",
-      "example": "samples/cli/facts/core/case_match_payload_loan/other_machine"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 81,
-      "diagnostic": "this value's type carries no domain and the machine's result declares <name>: a type gains or loses a domain only through a cast that names the domain (<name>, <name>), never by where the value is supplied while reading the body of <name>",
-      "example": "samples/cli/facts/core/body_bearing_comparison/call_result"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 59,
-      "diagnostic": "builtin operator <name> takes unqualified operands only, but <name> has type <name> and no operator <name> is declared for it; remove the domain with a cast first, such as <name>",
-      "example": "samples/cli/facts/core/domain_pattern_match_bound/invalid_field"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 54,
-      "diagnostic": "root grant subject <name> must name one visible provider or admitted machine declaration",
-      "example": "samples/cli/facts/core/progress_selector/call_result"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 52,
-      "diagnostic": "not supported yet: declaration holding a call whose static arguments no pass specializes yet: a static implementation argument must name an implementation without its own application while reading the signature of <name>; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
-      "example": "samples/cli/facts/core/buffered_representation_agreement/call_result"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 51,
-      "diagnostic": "not supported yet: contract termination promise over a call cycle; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
-      "example": "samples/cli/algorithms/binary_search_viz"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 49,
-      "diagnostic": "not supported yet: declaration holding a call whose name resolves to no declaration while reading the signature of <name>; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
-      "example": "samples/cli/facts/core/computed_record_window"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 45,
-      "diagnostic": "not supported yet: call borrow of a value that is not a place while reading the body of <name>; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
-      "example": "samples/cli/facts/core/borrowed_projection_cleanup/call_result"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 45,
-      "diagnostic": "not supported yet: expression cast to a type that is not a scalar while reading the body of <name>; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
-      "example": "samples/cli/facts/core/case_dependent_default_domain/invalid_call_result"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 45,
-      "diagnostic": "not supported yet: expression type parameter while reading the trait of <name>; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
-      "example": "samples/cli/facts/core/open_array_const_implementation"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 44,
-      "diagnostic": "not supported yet: exact arithmetic in machine <name> state <name> local <name> may overflow <name>: the operands are not provably in range (decision 17 -- exact arithmetic is a proof obligation). (the prover has no rule for this form of goal: the operands' bounds exceed the carrier); the checker could not judge it either way [Incomplete code 36 (coverage_proof_goal_forms): obligation 1]",
-      "example": "samples/cli/facts/core/integer_width_truncation_mask_bound/invalid_call_result"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 40,
-      "diagnostic": "not supported yet: while checking control-flow edge: normal edge cannot implicitly dispose storage without an authorized disposition; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
-      "example": "samples/cli/facts/core/generic_comparison_body/invalid_call_result"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 38,
-      "diagnostic": "not supported yet: contract termination promise over an unranked cycle in machine <name>; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
-      "example": "samples/cli/facts/extended/checked_asm_countdown"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 37,
-      "diagnostic": "not supported yet: contract record formal named whole in a clause while reading the trait of <name>; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
-      "example": "samples/cli/facts/core/inline_member_helper/call_result"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 36,
-      "diagnostic": "not supported yet: expression anonymous integer literal without an expected type while reading the signature of <name>; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
-      "example": "samples/cli/facts/extended/atomic_bounded_fetch"
-    },
-    {
-      "target": "windows_x86_64",
-      "count": 36,
-      "diagnostic": "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set: declared result domains <name>; expected <name> while reading the signature of <name>",
-      "example": "samples/cli/facts/core/guarded_line_loan/invalid_other_state"
-    }
-  ],
+  "categories_by_host": [],
+  "failure_clusters": [],
   "flagship_programs": [
     {
       "name": "window_demo",
-      "path": "samples/gui/window_demo",
+      "path": "samples/programs/gui/window_demo",
       "description": "Native GUI window blitting 60 frames",
       "results": {
         "linux_arm64": "not_run",
         "linux_x86_64": "not_run",
         "macos_arm64": "not_run",
+        "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "fail"
+        "windows_x86_64": "not_run"
       }
     },
     {
       "name": "Hollow",
-      "path": "samples/gui/dungeon_crawler",
+      "path": "samples/programs/gui/dungeon_crawler",
       "description": "Interactive dungeon-crawler engine",
       "results": {
         "linux_arm64": "not_run",
         "linux_x86_64": "not_run",
         "macos_arm64": "not_run",
+        "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "fail"
+        "windows_x86_64": "not_run"
       }
     },
     {
       "name": "windowed_calculator",
-      "path": "samples/gui/windowed_calculator",
+      "path": "samples/programs/gui/windowed_calculator",
       "description": "Desktop GUI calculator",
       "results": {
         "linux_arm64": "not_run",
         "linux_x86_64": "not_run",
         "macos_arm64": "not_run",
+        "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "fail"
+        "windows_x86_64": "not_run"
       }
     },
     {
       "name": "image_viewer",
-      "path": "samples/gui/image_viewer",
+      "path": "samples/programs/gui/image_viewer",
       "description": "Native image viewer",
       "results": {
         "linux_arm64": "not_run",
         "linux_x86_64": "not_run",
         "macos_arm64": "not_run",
+        "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "fail"
+        "windows_x86_64": "not_run"
       }
     },
     {
       "name": "uefi_hello",
-      "path": "samples/uefi/uefi_hello",
+      "path": "samples/programs/uefi/uefi_hello",
       "description": "Freestanding UEFI entry",
       "results": {
         "linux_arm64": "not_run",
         "linux_x86_64": "not_run",
         "macos_arm64": "not_run",
+        "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "not-host-runnable"
+        "windows_x86_64": "not_run"
       }
     },
     {
@@ -980,6 +593,7 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "not_run",
         "macos_arm64": "not_run",
+        "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
         "windows_x86_64": "not_run"
       }
