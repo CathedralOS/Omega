@@ -303,13 +303,14 @@ impl<'t> Program<'t> {
     ) -> Checked<MachineRow> {
         self.served(id, requirement.symbol)?;
         let unserved = |what| Err(refuse_at(id, Unserved::Machine(what)));
+        let foreign = |what| Err(crate::publication::identity(id, what));
         if let Some(closed) = self
             .typed
             .closed_requirement_application(requirement.symbol)
         {
             use crate::source_state::static_operand_binding::{Stop, type_argument_meets_bounds};
             if closed.invocation_contract_parameters.len() != closed.local_arguments.len() {
-                return unserved("closed requirement lost one or more arguments");
+                return foreign("closed requirement lost one or more arguments");
             }
             for (parameter, actual) in closed
                 .invocation_contract_parameters
@@ -322,9 +323,7 @@ impl<'t> Program<'t> {
                 let Some(reference) = actual.static_operand().filter(|_| {
                     parameter.kind == crate::source_state::data::TypeParameterKind::Type
                 }) else {
-                    return unserved(
-                        "a bounded requirement parameter needs a static type argument",
-                    );
+                    return foreign("a bounded requirement parameter needs a static type argument");
                 };
                 type_argument_meets_bounds(self.typed, parameter, reference).map_err(|reason| {
                     match reason {
@@ -332,7 +331,7 @@ impl<'t> Program<'t> {
                             crate::reject(id, self.declared_at(requirement.symbol), detail)
                         }
                         Stop::Unserved(reason) => crate::read::unavailable(id, reason),
-                        Stop::Defect(reason) => crate::read::unavailable(id, reason),
+                        Stop::Defect(reason) => crate::publication::identity(id, reason),
                     }
                 })?;
             }
@@ -367,7 +366,7 @@ impl<'t> Program<'t> {
                         .zip(arguments)
                         .any(|((_, scalar_type), value)| value.scalar_type() != *scalar_type)
                 {
-                    return unserved("value arguments that are not the requirement's parameters");
+                    return foreign("value arguments that are not the requirement's parameters");
                 }
                 (
                     Vec::new(),
@@ -389,7 +388,7 @@ impl<'t> Program<'t> {
                         .zip(arguments)
                         .any(|((_, scalar_type), value)| value.scalar_type() != *scalar_type)
                 {
-                    return unserved("value arguments that are not the requirement's parameters");
+                    return foreign("value arguments that are not the requirement's parameters");
                 }
                 (
                     enclosing.to_vec(),
@@ -449,7 +448,7 @@ impl<'t> Program<'t> {
         let clause_owner = match self.typed.machine_by_symbol(requirement.symbol) {
             Some(machine) if machine.has_bodyless_signature() => {
                 let Some([entry]) = self.typed.machine_states(machine).as_array() else {
-                    return unserved("bodyless machine contract without its unique entry");
+                    return foreign("bodyless machine contract without its unique entry");
                 };
                 entry.symbol
             }
