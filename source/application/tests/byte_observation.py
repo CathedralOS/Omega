@@ -123,15 +123,15 @@ def check_literal_proofs(compiler, directory, cases):
             condition = "result" if required else "!result"
             (directory / "main.omg").write_text(
                 "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
-                f"machine proof() -> bool ensures {condition} {{ {setup} |bytes|::{predicate}({argument}) }}\n"
-                "machine main() { let ignored: bool = proof(); }\n"
+                f"machine proof(value: u8) -> bool ensures {condition} {{ {setup} |bytes|::{predicate}({argument}) }}\n"
+                "machine main() { let ignored: bool = proof(65); }\n"
             )
             result = subprocess.run(
                 [str(compiler), "--check", "--target", "linux_x86_64", "main.omg"],
                 cwd=directory, capture_output=True, text=True, timeout=120,
             )
             output = result.stdout + result.stderr
-            accepted = required == truth
+            accepted = truth is not None and required == truth
             if result.returncode != int(not accepted) or (
                 not accepted and "cannot prove ensures" not in output and "postcondition not proved" not in output
             ):
@@ -300,6 +300,7 @@ def main():
             ("slice through a scalar", array, "@data[1..3]", "valid_utf8", False),
             ("empty window", array, "@data[3..3]", "non_empty", False),
             ("overwritten byte", 'mutable data: [u8; 1] = "A"; data[0] = 255;', "@data[..]", "ascii_only", False),
+            ("unknown replacement", 'mutable data: [u8; 1] = "A"; data[0] = value;', "@data[..]", "ascii_only", None),
         ])
 
     # 3. Compile-time rejections: unknown member, unknown alias, unrelated module, wrong arg type.
