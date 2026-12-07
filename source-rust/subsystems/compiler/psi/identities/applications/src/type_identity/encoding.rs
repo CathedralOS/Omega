@@ -62,10 +62,17 @@ impl Spelled for CoordinateTag {
 /// A declaration's name and selected signature identify one overload.
 /// Source producers and receiving checks must frame both the same way.
 pub fn callable_declaration_path(path: &str, callable: &str) -> String {
-    compound(
-        CoordinateTag::Declaration,
-        [atom(CoordinateTag::Path, path), callable.to_owned()],
-    )
+    let decl_tag = CoordinateTag::Declaration.spelling();
+    let path_tag = CoordinateTag::Path.spelling();
+    let mut output =
+        String::with_capacity(decl_tag.len() + path_tag.len() + path.len() + callable.len() + 5);
+    output.push_str(decl_tag);
+    output.push('(');
+    push_framed_atom(&mut output, path_tag, path);
+    output.push(',');
+    output.push_str(callable);
+    output.push(')');
+    output
 }
 
 pub fn bare(tag: impl Spelled) -> String {
@@ -76,8 +83,7 @@ pub fn atom(tag: impl Spelled, value: &str) -> String {
     framed_atom(tag.spelling(), value)
 }
 
-pub(super) fn framed_atom(tag: &str, value: &str) -> String {
-    let mut output = String::with_capacity(tag.len() + value.len() + 2);
+fn push_framed_atom(output: &mut String, tag: &str, value: &str) {
     output.push_str(tag);
     output.push('(');
     if value
@@ -94,32 +100,76 @@ pub(super) fn framed_atom(tag: &str, value: &str) -> String {
         output.push_str(value);
     }
     output.push(')');
+}
+
+pub(super) fn framed_atom(tag: &str, value: &str) -> String {
+    let mut output = String::with_capacity(tag.len() + value.len() + 2);
+    push_framed_atom(&mut output, tag, value);
     output
 }
 
 pub fn byte_atom(tag: impl Spelled, value: &[u8]) -> String {
+    use std::fmt::Write as _;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+
     let tag = tag.spelling();
     let mut output = String::with_capacity(tag.len() + value.len().saturating_mul(2) + 24);
     output.push_str(tag);
     output.push('(');
-    output.push_str(&value.len().to_string());
-    output.push(':');
-    output.push_str(&wire::digest_encoder::hex(value));
+    let _ = write!(output, "{}:", value.len());
+    for &byte in value {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
     output.push(')');
     output
 }
 
 pub fn compound(tag: impl Spelled, parts: impl IntoIterator<Item = String>) -> String {
     let tag = tag.spelling();
-    let parts = parts.into_iter().collect::<Vec<_>>();
-    let mut output =
-        String::with_capacity(tag.len() + parts.iter().map(String::len).sum::<usize>() + 2);
+    let mut iter = parts.into_iter();
+    let Some(first) = iter.next() else {
+        let mut output = String::with_capacity(tag.len() + 2);
+        output.push_str(tag);
+        output.push_str("()");
+        return output;
+    };
+    let Some(second) = iter.next() else {
+        let mut output = String::with_capacity(tag.len() + first.len() + 2);
+        output.push_str(tag);
+        output.push('(');
+        output.push_str(&first);
+        output.push(')');
+        return output;
+    };
+    let Some(third) = iter.next() else {
+        let mut output = String::with_capacity(tag.len() + first.len() + second.len() + 3);
+        output.push_str(tag);
+        output.push('(');
+        output.push_str(&first);
+        output.push(',');
+        output.push_str(&second);
+        output.push(')');
+        return output;
+    };
+    let rest: Vec<String> = iter.collect();
+    let capacity = tag.len()
+        + first.len()
+        + second.len()
+        + third.len()
+        + rest.iter().map(String::len).sum::<usize>()
+        + 4
+        + rest.len();
+    let mut output = String::with_capacity(capacity);
     output.push_str(tag);
     output.push('(');
-    for (index, part) in parts.into_iter().enumerate() {
-        if index > 0 {
-            output.push(',');
-        }
+    output.push_str(&first);
+    output.push(',');
+    output.push_str(&second);
+    output.push(',');
+    output.push_str(&third);
+    for part in rest {
+        output.push(',');
         output.push_str(&part);
     }
     output.push(')');
