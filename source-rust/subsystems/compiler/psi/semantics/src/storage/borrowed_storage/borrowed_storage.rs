@@ -1025,6 +1025,136 @@ impl Projection {
         })
     }
 
+    /// Recover the underlying carrier path for a checked view-to-array cast.
+    /// Inline fixed arrays and bounded owned byte fields belong to `root`;
+    /// borrowed views and element views only resolve when `direct_view_access`
+    /// supplies the parameter authority of a direct incoming view parameter.
+    pub(crate) fn captured_window_reference_backing<'a>(
+        &self,
+        types: impl Iterator<Item = &'a terminal_psi::StructuralTypeDeclaration> + Clone,
+        root: semantic_vocabulary::StructuralTypeId,
+        reference: semantic_vocabulary::StructuralTypeId,
+        direct_view_access: Option<terminal_psi::StructuralAccess>,
+        mut position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<(Vec<StructuralPathSegment>, bool)> {
+        if let Some(window) = self.captured_array_window(types.clone(), root, &mut position_exists)
+        {
+            return crate::reference_source_projection_compatible(
+                types,
+                window.presentation,
+                window.selection(),
+                reference,
+            )
+            .then(|| (window.backing().to_vec(), window.byte_recast));
+        }
+        self.window?;
+        self.captured_at?;
+        if self.indirect
+            || self.native_enclosing_storage
+            || self.within_region_enclosing_storage
+            || self.resident_extent_view
+        {
+            return None;
+        }
+        self.validate_captured_storage_address(position_exists)
+            .ok()?;
+        let (path, depth) = self.captured_window_carrier_path()?;
+        let (backing, presented) = path.split_at(depth);
+        let (
+            StructuralPathSegment::RepresentationView {
+                structural_type,
+                stored_scalar: None,
+            },
+            selection,
+        ) = presented.split_first()?
+        else {
+            return None;
+        };
+        let Some(terminal_psi::StructuralTypeShape::Reference {
+            access: ref_access, ..
+        }) = crate::structural_shape(types.clone(), reference)
+        else {
+            return None;
+        };
+        let needs_writable = matches!(
+            ref_access,
+            terminal_psi::StructuralAccess::MutableBorrow
+                | terminal_psi::StructuralAccess::WriteOnlyBorrow
+        );
+        let access_permits_write = |access: Option<terminal_psi::StructuralAccess>| {
+            matches!(
+                access.or(direct_view_access),
+                Some(
+                    terminal_psi::StructuralAccess::Owned
+                        | terminal_psi::StructuralAccess::MutableBorrow
+                        | terminal_psi::StructuralAccess::WriteOnlyBorrow
+                )
+            )
+        };
+        let Some(terminal_psi::StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(_),
+        }) = crate::structural_shape(types.clone(), *structural_type)
+        else {
+            return None;
+        };
+        let source = crate::runtime_structural_path_tip(types.clone(), root, backing)?;
+        let compatible = match source.shape {
+            terminal_psi::StructuralTypeShape::ByteSequence(carrier) => {
+                let inline_bounded = matches!(
+                    carrier,
+                    terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+                );
+                let carrier_allowed =
+                    inline_bounded || (direct_view_access.is_some() && backing.is_empty());
+                let access_allowed = !needs_writable
+                    || match carrier {
+                        terminal_psi::ByteSequenceCarrier::BoundedOwned { .. } => true,
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { access }
+                        | terminal_psi::ByteSequenceCarrier::BoundedView { access, .. } => {
+                            access_permits_write(access)
+                        }
+                    };
+                let is_u8 = matches!(
+                    crate::structural_shape(types.clone(), *element),
+                    Some(terminal_psi::StructuralTypeShape::PrimitiveScalar(
+                        semantic_vocabulary::ScalarType::Integer(int)
+                    )) if int.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                        && int.bits() == Some(8)
+                );
+                carrier_allowed && access_allowed && is_u8
+            }
+            terminal_psi::StructuralTypeShape::ElementView {
+                element: view_element,
+                access: view_access,
+            } => {
+                let access_allowed = !needs_writable || access_permits_write(view_access);
+                direct_view_access.is_some()
+                    && backing.is_empty()
+                    && access_allowed
+                    && *element == view_element
+            }
+            _ => false,
+        };
+        if !compatible
+            || !crate::projection_stays_in_inline_storage(types.clone(), root, backing)
+            || !crate::projection_stays_in_inline_storage(
+                types.clone(),
+                *structural_type,
+                selection,
+            )
+            || !crate::reference_source_projection_compatible(
+                types,
+                *structural_type,
+                selection,
+                reference,
+            )
+        {
+            return None;
+        }
+        Some((backing.to_vec(), false))
+    }
+
     /// Validate the complete retained address without erasing dynamic
     /// capture coordinates. A window is complete but not a single path. An
     /// erased window is one too: it lies in the storage named before it,
@@ -1066,6 +1196,48 @@ impl Projection {
         Ok((!window).then_some(path))
     }
 
+    /// Validate a captured path optionally narrowed by trailing windows on that
+    /// inline backing. Trailing `Window` / `ErasedWindow` steps return the path
+    /// before those windows; any path or erased element after a window returns
+    /// `None`.
+    pub(crate) fn captured_window_or_storage_address(
+        &self,
+        mut position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<Vec<StructuralPathSegment>> {
+        if self.indirect
+            || self.native_enclosing_storage
+            || self.within_region_enclosing_storage
+            || self.resident_extent_view
+        {
+            return None;
+        }
+        let steps = self.address.as_ref()?;
+        let mut path = Vec::new();
+        let mut in_window = false;
+        for step in steps {
+            match step {
+                AddressStep::Path(segments, at) if !in_window => {
+                    if segments.iter().any(|step| step.runtime_index().is_some()) && at.is_none() {
+                        return None;
+                    }
+                    if at.is_some_and(|at| !position_exists(at)) {
+                        return None;
+                    }
+                    path.extend_from_slice(segments);
+                }
+                AddressStep::Window { at, .. } => {
+                    if !position_exists(*at) {
+                        return None;
+                    }
+                    in_window = true;
+                }
+                AddressStep::ErasedWindow { .. } => in_window = true,
+                AddressStep::Path(..) | AddressStep::ErasedElement { .. } => return None,
+            }
+        }
+        Some(path)
+    }
+
     /// Reference completeness must inspect every captured crossing. The
     /// overlap-oriented `indirect` flag intentionally skips a leading
     /// Referent and cannot authenticate that descriptor's entry identity.
@@ -1082,6 +1254,49 @@ impl Projection {
     pub fn captured_address_path(&self) -> Result<Vec<StructuralPathSegment>, &'static str> {
         self.validate_captured_storage_address(|_| true)?
             .ok_or("captured storage window is not a finite structural path")
+    }
+
+    /// An exported element selector has lost its runtime coordinate, while its
+    /// captured origin remains bounded by the enclosing array or view and any
+    /// trailing inline field or case selection stays exact.
+    pub(crate) fn captured_element_bound_path(
+        &self,
+        mut position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
+        if self.indirect
+            || self.native_enclosing_storage
+            || self.within_region_enclosing_storage
+            || self.resident_extent_view
+            || self.window.is_some()
+        {
+            return None;
+        }
+        let steps = self.address.as_ref()?;
+        for step in steps {
+            match step {
+                AddressStep::Path(segments, at) => {
+                    if segments
+                        .iter()
+                        .any(|segment| segment.runtime_index().is_some())
+                        && at.is_none()
+                    {
+                        return None;
+                    }
+                    if at.is_some_and(|at| !position_exists(at)) {
+                        return None;
+                    }
+                }
+                AddressStep::Window { at, .. } => {
+                    if !position_exists(*at) {
+                        return None;
+                    }
+                }
+                AddressStep::ErasedElement { captured: true }
+                | AddressStep::ErasedWindow { .. } => {}
+                AddressStep::ErasedElement { captured: false } => return None,
+            }
+        }
+        self.origin_path_with(|_, _| None)
     }
 
     /// A checked fixed array supplies its declared length. Each subsequent
@@ -1298,6 +1513,57 @@ impl Projection {
         self.input_before_windows(|step| match step {
             AddressStep::Window { at, .. } => position_exists(*at),
             AddressStep::ErasedWindow { .. } => true,
+            _ => false,
+        })
+    }
+
+    /// Recover the inline backing path before any window when the remaining
+    /// steps only narrow through captured windows and fixed-array window
+    /// presentations (`[T; N]`) whose elements have plain owned shapes.
+    pub(crate) fn window_presentation_input_path<'a>(
+        &self,
+        types: impl Iterator<Item = &'a terminal_psi::StructuralTypeDeclaration> + Clone,
+        mut position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<&[StructuralPathSegment]> {
+        let mut presentation_index_allowed = false;
+        self.input_before_windows(|step| match step {
+            AddressStep::Window { at, .. } => {
+                presentation_index_allowed = false;
+                position_exists(*at)
+            }
+            AddressStep::ErasedWindow { .. } => {
+                presentation_index_allowed = false;
+                true
+            }
+            AddressStep::ErasedElement { captured: true } if presentation_index_allowed => true,
+            AddressStep::Path(segments, captured) if captured.is_none_or(&mut position_exists) => {
+                segments.iter().all(|segment| match segment {
+                    StructuralPathSegment::RepresentationView {
+                        structural_type,
+                        stored_scalar: None,
+                    } => {
+                        let allowed = matches!(
+                            crate::structural_shape(types.clone(), *structural_type),
+                            Some(terminal_psi::StructuralTypeShape::FixedArray {
+                                element,
+                                length: terminal_psi::ArrayExtent::Literal(_),
+                            }) if crate::descriptor_results::plain_owned_shape(
+                                types.clone(),
+                                *element,
+                            )
+                        );
+                        presentation_index_allowed = allowed;
+                        allowed
+                    }
+                    StructuralPathSegment::FixedIndex(_)
+                    | StructuralPathSegment::RuntimeIndex { .. }
+                        if presentation_index_allowed =>
+                    {
+                        true
+                    }
+                    _ => false,
+                })
+            }
             _ => false,
         })
     }
@@ -1885,10 +2151,33 @@ impl Projection {
                                 *repeated = true;
                                 continue;
                             }
-                            if steps.iter().any(|prior| {
+                            if let Some(prior_index) = steps.iter().position(|prior| {
                                 matches!(prior, AddressStep::Window { at: previous, .. } if previous == at)
-                            })
-                            {
+                            }) {
+                                if matches!(
+                                    steps[prior_index],
+                                    AddressStep::Window {
+                                        start: previous_start,
+                                        end: previous_end,
+                                        ..
+                                    } if (previous_start, previous_end) == (*start, *end)
+                                ) && steps[prior_index..].iter().all(|prior| {
+                                    matches!(
+                                        prior,
+                                        AddressStep::Window { .. }
+                                            | AddressStep::ErasedWindow { .. }
+                                    )
+                                }) {
+                                    // Mutual recursion across multiple slice sites visits windows
+                                    // in alternating order. Keep each site once and mark the whole
+                                    // cyclic window run repeated so bounds stay unknown.
+                                    for prior in &mut steps[prior_index..] {
+                                        if let AddressStep::Window { repeated, .. } = prior {
+                                            *repeated = true;
+                                        }
+                                    }
+                                    continue;
+                                }
                                 return None;
                             }
                         }

@@ -14,6 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("FLOAT_OPERATIONS", &["float_operations.omg"]),
         ("LAYOUT", &["layout.omg"]),
         ("NUMERIC_POLICY", &["numeric_policy", "numeric_policy.omg"]),
+        ("PROCESS_AUTHORITY", &["process_authority.omg"]),
         ("PROCESS_EXIT", &["process_exit.omg"]),
         ("PROCESS_EXIT_NATIVE", &["process_exit_native.omg"]),
         ("PROGRAM_IMAGE", &["program_image.omg"]),
@@ -24,6 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &["uefi_handoff_termination.omg"],
         ),
         ("UNSAFE", &["unsafe.omg"]),
+        ("WAIT_WAKE", &["wait_wake.omg"]),
     ] {
         let mut path = core.to_path_buf();
         for component in components {
