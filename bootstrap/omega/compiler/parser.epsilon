@@ -2226,8 +2226,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             self.scan.token_start, self.scan.token_end) }
     }
     machine bound_operator(end: i32) {
-        // Provider, trait and implementation rows need their own checked selection.
-        transition (self.in_trait == 1) || (self.in_implementation == 1) || (self.machine_is_boundary == 1) {
+        // Trait and implementation rows need their own checked selection.
+        transition (self.in_trait == 1) || (self.in_implementation == 1) {
             true -> incomplete_root()
             _ -> retain_bound_operator(end)
         }
@@ -4291,7 +4291,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine local_data_name_token() {
-        transition self.scan.token_kind {
+        transition self.reference_token(source) {
             OmegaTokenKind::Punctuation -> local_pattern_open()
             OmegaTokenKind::Identifier -> retain_local_data_name()
             OmegaTokenKind::Keyword -> local_data_name_keyword()
@@ -4347,12 +4347,23 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine local_data_colon_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::LeftBrace -> start_local_pattern(1)
-            OmegaPunctuationKind::Colon -> begin_local_data_type()
+            OmegaPunctuationKind::Colon -> check_local_data_colon_name()
             _ -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedLocalDataColon,
                 self.scan.token_start,
                 self.scan.token_end
             )
+        }
+    }
+
+    machine check_local_data_colon_name() {
+        transition source[self.local_data_name_start] == '|' {
+            true -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedLocalDataName,
+                self.local_data_name_start,
+                self.local_data_name_end
+            )
+            _ -> begin_local_data_type()
         }
     }
 

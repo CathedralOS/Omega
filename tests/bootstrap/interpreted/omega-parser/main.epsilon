@@ -842,6 +842,8 @@ machine Main::main(@mutable self) {
     self.check_generic_membership_domains();
     self.check_mathematical_let_definitions();
     self.check_boundary_implementation_machines();
+    self.check_file_selected_let_destructure();
+    self.check_boundary_bound_operators();
     self.parser.parse_view("machine p(){machine self(){}}");
     self.check_syntax_refused(20, 24);
     self.parser.parse_view("machine p(){machine 7(){}}");
@@ -3695,5 +3697,56 @@ machine Main::check_boundary_implementation_machines(@mutable self) {
     self.parser.parse_view("public Native satisfies Entry { machine enter(x: u8) reaches none; }");
     self.check_refused();
     self.parser.parse_view("public Native satisfies Entry { boundary data X {} }");
+    self.check_refused();
+}
+
+machine Main::check_file_selected_let_destructure(@mutable self) {
+    let source: @[u8] = "machine close_dir(directory: |filesystem|::ReadDir) { let |filesystem|::ReadDir { cursor } = move directory; }";
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.local_data_statement_count == 2;
+    self.check_local_subject_head(source, 0, "|filesystem|::ReadDir", 1);
+
+    self.parser.parse_view("machine bad() { let |filesystem|::ReadDir: u8 = 1; }");
+    self.check_syntax_refused(20, 41);
+    self.parser.parse_view("machine bad(d: R) { mutable |filesystem|::ReadDir { cursor } = move d; }");
+    self.check_refused();
+}
+
+machine Main::check_local_subject_head(
+    @mutable self,
+    source: @[u8],
+    index: i32,
+    expected_head: @[u8],
+    expected_fields: i32
+) {
+    transition self.parser.local_data_statements[index].role {
+        OmegaLocalBindingRole::Subject{pattern} -> verify(pattern)
+        _ -> self.console.exit_process(1)
+    }
+    machine verify(pattern: OmegaPatternSyntax) {
+        assert pattern.path_member_count == 1;
+        assert pattern.pattern_field_count == expected_fields;
+        self.check_span(source, self.parser.members[pattern.first_path_member], expected_head);
+    }
+}
+
+machine Main::check_boundary_bound_operators(@mutable self) {
+    let source: @[u8] = "public boundary machine + Float::add(left: f32, right: f32) -> f32; boundary machine - Float::subtract(left: f32, right: f32) -> f32;";
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.boundary_machine_count == 2;
+    assert self.parser.owned_machine_count == 2;
+    assert self.parser.owned_machines[0].is_boundary == 1;
+    assert self.parser.owned_machines[0].is_public == 1;
+    assert self.parser.owned_machines[0].is_bodyless == 1;
+    self.check_span(source, self.parser.owned_machines[0].bound_operator, "+");
+    assert self.parser.owned_machines[1].is_boundary == 1;
+    assert self.parser.owned_machines[1].is_public == 0;
+    self.check_span(source, self.parser.owned_machines[1].bound_operator, "-");
+
+    self.parser.parse_view("trait T { machine + add(left: f32, right: f32) -> f32; }");
+    self.check_refused();
+    self.parser.parse_view("public Native satisfies Entry { boundary machine + add(left: f32, right: f32) -> f32; }");
     self.check_refused();
 }
