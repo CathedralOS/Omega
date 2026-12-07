@@ -1322,8 +1322,13 @@ public machine plan_regalloc(
     requires prev < 1024, last < 1024 terminates? {
         let ip: |fir|::Inst = ir.insts[prev];
         let il: |fir|::Inst = ir.insts[last];
-        let is_cmp: bool = ip.op == |fir|::OP_CMP_LT || ip.op == |fir|::OP_CMP_LE
+        let is_int_cmp: bool = ip.op == |fir|::OP_CMP_LT || ip.op == |fir|::OP_CMP_LE
             || ip.op == |fir|::OP_CMP_EQ || ip.op == |fir|::OP_CMP_NEQ;
+        // ARMv8-A `fcmp` sets NZCV=0011 on unordered NaN, making all 6 conditions
+        // (EQ/NE/MI/LS/GT/GE) and their ^1 inverses NaN-safe for direct `b.cond`.
+        // Keep x86-64 `ucomisd`/`ucomiss` out of VF_FUSED_CMP (PF parity check needed).
+        let is_fp_cmp: bool = plan.arch == ARCH_A64 && ip.op == |fir|::OP_FCMP;
+        let is_cmp: bool = is_int_cmp || is_fp_cmp;
         let er_p: bool = (ir.inst_flags[prev] & |fir|::INST_ERASED) != 0;
         let er_l: bool = (ir.inst_flags[last] & |fir|::INST_ERASED) != 0;
         transition !er_p && !er_l && is_cmp && il.op == |fir|::OP_BRANCH && il.arg0 == ip.dst && ip.dst > 0 && ip.dst < 1024 {

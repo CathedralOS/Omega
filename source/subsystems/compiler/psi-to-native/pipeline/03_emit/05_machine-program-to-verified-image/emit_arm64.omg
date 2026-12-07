@@ -1640,13 +1640,33 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             push_a64_fixup(out, FIXUP_A64_B26, p, tgt) && emit_word(out, enc_b(0))
         }
     }
+    machine fcmp_cond_a64(imm: u64) -> u32 terminates? {
+        transition imm {
+            0 -> COND_EQ,
+            1 -> COND_NE,
+            2 -> COND_MI,
+            3 -> COND_LS,
+            4 -> COND_GT,
+            _ -> COND_GE
+        }
+    }
+    machine emit_fcmp_pair_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, a0: u64, a1: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let is_f64: bool = a0 > 0 && a0 < 1024 && ir.vals[a0].type_id != |fir|::TY_F32;
+        let r0: u8 = |ra|::get_val_reg(plan, a0);
+        let r1: u8 = |ra|::get_val_reg(plan, a1);
+        let vn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> REG_V0 };
+        let vm: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> REG_V1 };
+        let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_fp(plan, pc, a0, REG_V0, is_f64, out) };
+        let ok1: bool = ok0 && match r1 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_fp(plan, pc, a1, REG_V1, is_f64, out) };
+        ok1 && emit_word(out, match is_f64 { true -> enc_fcmp_d(vn, vm), _ -> enc_fcmp_s(vn, vm) })
+    }
     machine emit_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        transition |ra|::is_fused_cmp(plan, inst.arg0) && inst.arg0 > 0 && inst.arg0 < 512 {
+        transition |ra|::is_fused_cmp(plan, inst.arg0) && inst.arg0 > 0 && inst.arg0 < 1024 {
             true -> do_fused_br(ir, plan, pc, cur_blk, inst.arg0, inst.arg1, inst.imm, out),
             _ -> do_plain_br(ir, plan, pc, cur_blk, inst.arg0, inst.arg1, inst.imm, out)
         }
         machine do_fused_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, cv: u64, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool
-        requires cv < 512 terminates? {
+        requires cv < 1024 terminates? {
             let di: u64 = plan.val_def[cv] as u64;
             transition di > 0 && di < 1024 {
                 true -> emit_fc_br(ir, plan, pc, cur_blk, ir.insts[di], t_blk, f_blk, out),
@@ -1654,7 +1674,14 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
         machine emit_fc_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, ci: |fir|::Inst, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-            let sig: bool = ci.arg0 > 0 && ci.arg0 < 512 && |fir|::is_signed_type(ir.vals[ci.arg0].type_id);
+            transition ci.op == |fir|::OP_FCMP {
+                true -> (emit_fcmp_pair_a64(ir, plan, pc, ci.arg0, ci.arg1, out)
+                    && emit_bcond_targets(cur_blk, fcmp_cond_a64(ci.imm), t_blk, f_blk, out)),
+                _ -> emit_int_fc_br(ir, plan, pc, cur_blk, ci, t_blk, f_blk, out)
+            }
+        }
+        machine emit_int_fc_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, ci: |fir|::Inst, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let sig: bool = ci.arg0 > 0 && ci.arg0 < 1024 && |fir|::is_signed_type(ir.vals[ci.arg0].type_id);
             let cond: u32 = match ci.op {
                 7  -> match sig { true -> COND_LT, _ -> COND_LO },
                 8  -> match sig { true -> COND_LE, _ -> COND_LS },
@@ -1805,19 +1832,17 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_fp_val(plan, pc, REG_V7, inst.dst, is_f64, out) }
     }
     machine emit_fcmp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        let is_f64: bool = inst.arg0 > 0 && inst.arg0 < 512 && ir.vals[inst.arg0].type_id != |fir|::TY_F32;
-        let cond: u32 = match inst.imm { 0 -> COND_EQ, 1 -> COND_NE, 2 -> COND_MI, 3 -> COND_LS, 4 -> COND_GT, _ -> COND_GE };
-        let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
-        let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
-        let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
-        let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
-        let vn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> REG_V0 };
-        let vm: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> REG_V1 };
-        let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_fp(plan, pc, inst.arg0, REG_V0, is_f64, out) };
-        let ok1: bool = ok0 && match r1 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_fp(plan, pc, inst.arg1, REG_V1, is_f64, out) };
-        ok1 && emit_word(out, match is_f64 { true -> enc_fcmp_d(vn, vm), _ -> enc_fcmp_s(vn, vm) })
-            && emit_word(out, enc_cset(rd, cond))
-            && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
+        transition |ra|::is_fused_cmp(plan, inst.dst) {
+            true -> true, // Fused into adjacent OP_BRANCH!
+            _ -> do_fc(ir, plan, pc, inst, out)
+        }
+        machine do_fc(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
+            let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
+            emit_fcmp_pair_a64(ir, plan, pc, inst.arg0, inst.arg1, out)
+                && emit_word(out, enc_cset(rd, fcmp_cond_a64(inst.imm)))
+                && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
+        }
     }
     machine emit_fcvt(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         let kind: u64 = inst.imm >> 4;
