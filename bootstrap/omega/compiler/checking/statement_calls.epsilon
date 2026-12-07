@@ -35,8 +35,14 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
     machine global(member: OmegaRelativeSpan) {
         let callee: i32 = self.resolve_machine(source, self.parser.members[call.first_receiver_member].start, member.end);
         transition callee >= 0 {
-            true -> ordinary(self.parser.machine_items[callee].first_state)
+            true -> demanded_global(callee)
             _ -> intrinsic(member)
+        }
+    }
+    machine demanded_global(callee: i32) {
+        transition self.demand.machines[callee] {
+            1 -> ordinary(self.parser.machine_items[callee].first_state)
+            _ -> unsupported(call.start)
         }
     }
     machine ordinary(target: i32) {

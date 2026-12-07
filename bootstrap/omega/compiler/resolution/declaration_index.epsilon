@@ -69,6 +69,12 @@ machine OmegaScalarCompiler::index_product_declarations(@mutable self, source: @
         }
     }
     machine named(number: i32, kind: OmegaDeclarationKind, node: i32, name: OmegaRelativeSpan) {
+        transition (name.start == 0) && (name.end == 0) {
+            true -> row(number, kind, node - 1)
+            _ -> non_empty_name(number, kind, node, name)
+        }
+    }
+    machine non_empty_name(number: i32, kind: OmegaDeclarationKind, node: i32, name: OmegaRelativeSpan) {
         transition (name.start >= 0) && (name.end > name.start) && (name.end <= source.len) {
             true -> file(number, kind, node, name, self.parser.sources.unit_at(name.start))
             _ -> return

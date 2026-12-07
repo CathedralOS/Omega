@@ -62,9 +62,17 @@ machine OmegaScalarCompiler::unique_supplier_name(@mutable self, source: @[u8], 
 
 machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u8]) -> i32 {
     self.exit_primitive = -1;
+    self.exit_primitive_start = 0;
+    self.exit_provider_machine = -1;
     transition self.parser.boundary_machine_count + self.parser.implementation_count > 0 {
-        true -> service(0)
+        true -> check_exit_service()
         _ -> return 1
+    }
+    machine check_exit_service() {
+        transition self.exit_service >= 0 {
+            true -> primitive(0)
+            _ -> service(0)
+        }
     }
     machine service(index: i32) {
         transition index < self.parser.boundary_trait_count {
@@ -99,8 +107,14 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     }
     machine primitive(index: i32) {
         transition index < self.parser.boundary_machine_count {
-            true -> boundary_item(index, self.parser.owned_machines[self.parser.boundary_machines[index]])
+            true -> load_primitive(index)
             _ -> implementation(0)
+        }
+    }
+    machine load_primitive(index: i32) {
+        transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::BoundaryMachine, index)) {
+            1 -> boundary_item(index, self.parser.owned_machines[self.parser.boundary_machines[index]])
+            _ -> return 0
         }
     }
     machine boundary_item(index: i32, row: OmegaMachineSyntax) {
@@ -119,26 +133,34 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         }
     }
     machine non_exit_boundary_item(index: i32, row: OmegaMachineSyntax) {
-        transition self.build.checking_scope {
-            1 -> primitive(index + 1)
+        transition (self.build.checking_scope == 1) ||
+            (self.is_subject_unit(self.parser.sources.unit_at(row.start)) == 0) {
+            true -> primitive(index + 1)
             _ -> unsupported(row.start)
         }
     }
     machine binding(index: i32, row: OmegaMachineSyntax, name: OmegaRelativeSpan) {
         transition (self.unique_supplier_name(source, name) == 1) &&
             (self.exit_member_contract(source, row, 1) == 1) {
-            true -> remember_primitive(index)
+            true -> remember_primitive(index, row.start)
             _ -> rejected(name.start)
         }
     }
-    machine remember_primitive(index: i32) {
+    machine remember_primitive(index: i32, start: i32) {
         self.exit_primitive = index;
+        self.exit_primitive_start = start;
         transition true { true -> primitive(index + 1) }
     }
     machine implementation(index: i32) {
         transition index < self.parser.implementation_count {
-            true -> provider(index, self.parser.implementations[index])
+            true -> load_implementation(index)
             _ -> return 1
+        }
+    }
+    machine load_implementation(index: i32) {
+        transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Implementation, index)) {
+            1 -> provider(index, self.parser.implementations[index])
+            _ -> return 0
         }
     }
     machine provider(index: i32, row: OmegaImplementationSyntax) {
@@ -155,8 +177,9 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         }
     }
     machine non_host_provider(index: i32, row: OmegaImplementationSyntax) {
-        transition self.build.checking_scope {
-            1 -> implementation(index + 1)
+        transition (self.build.checking_scope == 1) ||
+            (self.is_subject_unit(self.parser.sources.unit_at(row.start)) == 0) {
+            true -> implementation(index + 1)
             _ -> unsupported(row.name.start)
         }
     }
@@ -203,8 +226,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         }
     }
     machine selected_slot(index: i32, slot: OmegaRelativeSpan, target: OmegaRelativeSpan) {
-        let service: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[self.exit_service];
-        transition self.parser.sources.equal_name(source, slot, self.parser.callable_signatures[service.first_requirement].name) {
+        transition self.span_equals(source, slot.start, slot.end, "exit_process") {
             1 -> selected_target(index, target)
             _ -> rejected(slot.start)
         }
@@ -231,9 +253,19 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     }
     machine ordinary_contract(index: i32, target: OmegaRelativeSpan, row: OmegaMachineSyntax) {
         transition (row.is_bodyless == 0) && (self.exit_member_contract(source, row, 0) == 1) {
-            true -> body(index, self.parser.machine_states[row.first_state], target)
+            true -> ordinary_body(index, self.parser.machine_states[row.first_state], target)
             _ -> rejected(target.start)
         }
+    }
+    machine ordinary_body(index: i32, entry: OmegaMachineStateSyntax, target: OmegaRelativeSpan) {
+        transition self.forwards_exit_status(source, entry) {
+            1 -> remember_ordinary_provider(index, target)
+            _ -> unsupported(target.start)
+        }
+    }
+    machine remember_ordinary_provider(index: i32, target: OmegaRelativeSpan) {
+        self.exit_provider_machine = self.resolve_machine(source, target.start, target.end);
+        transition true { true -> implementation(index + 1) }
     }
     machine member(index: i32, row: OmegaMachineSyntax) {
         transition true { true -> inline_contract(index, row, self.first_inline_binder(row)) }
@@ -268,7 +300,7 @@ machine OmegaScalarCompiler::exit_member_contract(
 ) -> i32 {
     let entry: OmegaMachineStateSyntax = self.parser.machine_states[member.first_state];
     return (member.state_count == 1) &&
-        (self.terminal_signature(source, entry.first_parameter, entry.parameter_count,
+        (self.terminal_signature(source, self.parameter_syntax_row(entry.first_parameter), entry.parameter_count,
             entry.has_return_type, entry.return_type, entry.requirement_count, 1) == self.exit_result) &&
         (self.terminal_promises(source, self.exit_service, member.first_clause, member.clause_count, primitive) == 1);
 }

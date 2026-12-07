@@ -20,10 +20,22 @@ machine OmegaScalarCompiler::declaration_name(
         OmegaDeclarationKind::Alias -> alias_name()
         OmegaDeclarationKind::Data -> record_name()
         OmegaDeclarationKind::Service -> service_name()
-        OmegaDeclarationKind::BoundaryMachine -> return self.parser.members[self.parser.owned_machines[self.parser.boundary_machines[index]].first_path_member]
-        OmegaDeclarationKind::Implementation -> return self.parser.implementations[index].name
+        OmegaDeclarationKind::BoundaryMachine -> boundary_machine_name()
+        OmegaDeclarationKind::Implementation -> implementation_name()
         OmegaDeclarationKind::Machine -> machine_name()
         OmegaDeclarationKind::Const -> const_name()
+    }
+    machine boundary_machine_name() {
+        transition self.construction.active {
+            1 -> return self.construction.boundary_machines[index].name
+            _ -> return self.parser.members[self.parser.owned_machines[self.parser.boundary_machines[index]].first_path_member]
+        }
+    }
+    machine implementation_name() {
+        transition self.construction.active {
+            1 -> return self.construction.implementations[index].name
+            _ -> return self.parser.implementations[index].name
+        }
     }
     machine alias_name() {
         transition self.construction.active {
@@ -64,10 +76,22 @@ machine OmegaScalarCompiler::declaration_public(
         OmegaDeclarationKind::Alias -> alias_visibility()
         OmegaDeclarationKind::Data -> record_visibility()
         OmegaDeclarationKind::Service -> service_visibility()
-        OmegaDeclarationKind::BoundaryMachine -> return self.parser.owned_machines[self.parser.boundary_machines[index]].is_public
-        OmegaDeclarationKind::Implementation -> return self.parser.implementations[index].is_public
+        OmegaDeclarationKind::BoundaryMachine -> boundary_machine_visibility()
+        OmegaDeclarationKind::Implementation -> implementation_visibility()
         OmegaDeclarationKind::Machine -> machine_visibility()
         OmegaDeclarationKind::Const -> const_visibility()
+    }
+    machine boundary_machine_visibility() {
+        transition self.construction.active {
+            1 -> return self.construction.boundary_machines[index].is_public
+            _ -> return self.parser.owned_machines[self.parser.boundary_machines[index]].is_public
+        }
+    }
+    machine implementation_visibility() {
+        transition self.construction.active {
+            1 -> return self.construction.implementations[index].is_public
+            _ -> return self.parser.implementations[index].is_public
+        }
     }
     machine alias_visibility() {
         transition self.construction.active {
@@ -309,8 +333,14 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     transition true { true -> record(0) }
     machine record(index: i32) {
         transition index < self.parser.data_count {
-            true -> record_visibility(index)
+            true -> record_demanded(index)
             _ -> machine_item(0)
+        }
+    }
+    machine record_demanded(index: i32) {
+        transition self.demand.types[index] {
+            1 -> record_visibility(index)
+            _ -> record(index + 1)
         }
     }
     machine record_visibility(index: i32) {
@@ -362,8 +392,14 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     }
     machine machine_item(index: i32) {
         transition index < self.parser.machine_count {
-            true -> machine_visibility(index)
+            true -> machine_demanded(index)
             _ -> return 1
+        }
+    }
+    machine machine_demanded(index: i32) {
+        transition self.demand.machines[index] {
+            1 -> machine_visibility(index)
+            _ -> machine_item(index + 1)
         }
     }
     machine machine_visibility(index: i32) {
@@ -415,8 +451,20 @@ machine OmegaScalarCompiler::check_data_lifetimes(@mutable self, source: @[u8]) 
     transition true { true -> item(0) }
     machine item(index: i32) {
         transition index < self.parser.data_count {
-            true -> direct(index, self.parser.data_items[index], 0)
+            true -> item_demanded(index)
             _ -> return 1
+        }
+    }
+    machine item_demanded(index: i32) {
+        transition self.demand.types[index] {
+            1 -> item_loaded(index)
+            _ -> item(index + 1)
+        }
+    }
+    machine item_loaded(index: i32) {
+        transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Data, index)) {
+            1 -> direct(index, self.parser.data_items[index], 0)
+            _ -> return 0
         }
     }
     machine direct(index: i32, owner: OmegaDataSyntax, offset: i32) {

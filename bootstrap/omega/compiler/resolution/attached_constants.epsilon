@@ -28,7 +28,17 @@ machine OmegaScalarCompiler::resolve_attached_const(@mutable self, source: @[u8]
 machine OmegaScalarCompiler::package_level_name(@mutable self, kind: OmegaDeclarationKind, index: i32) -> i32 {
     transition kind {
         OmegaDeclarationKind::Const -> owner(self.const_owner(index))
+        OmegaDeclarationKind::Machine -> machine_level()
         _ -> return 1
     }
     machine owner(span: OmegaRelativeSpan) { return span.start == span.end; }
+    machine machine_level() {
+        transition self.construction.active {
+            1 -> return self.construction.machines[index].name.end > self.construction.machines[index].name.start
+            _ -> return (self.parser.machine_items[index].bound_operator.end == 0) &&
+                (self.parser.machine_items[index].file_qualifier.end == 0) &&
+                (self.parser.machine_items[index].path_member_count == 1) &&
+                (self.parser.machine_items[index].has_target == 0)
+        }
+    }
 }
