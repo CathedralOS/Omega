@@ -387,8 +387,9 @@ machine OmegaScalarCompiler::declares_terminal_requirement(
 
 // Recognize the canonical Console boundary trait declaring read_byte() -> ByteRead
 // (reaches StandardInput, blocks?) and write_byte(byte: i32) (reaches StandardOutput).
-// Sibling text operations (write_line, write, read_line) are admitted on the
-// trait declaration while calls to them stay outside coverage.
+// Sibling text and stream operations (write_line, write, read_line,
+// read_stdin_bytes, write_stdout_bytes) are admitted on the trait declaration
+// while calls to them stay outside coverage.
 machine OmegaScalarCompiler::declares_console_service(
     @mutable self, source: @[u8], service: i32
 ) -> i32 {
@@ -419,7 +420,9 @@ machine OmegaScalarCompiler::declares_console_service(
     machine check_sibling(cursor: i32, limit: i32, seen: i32, byte_read: i32, item: OmegaCallableSignatureSyntax) {
         transition (self.span_equals(source, item.name.start, item.name.end, "write_line") == 1) ||
             (self.span_equals(source, item.name.start, item.name.end, "write") == 1) ||
-            (self.span_equals(source, item.name.start, item.name.end, "read_line") == 1) {
+            (self.span_equals(source, item.name.start, item.name.end, "read_line") == 1) ||
+            (self.span_equals(source, item.name.start, item.name.end, "read_stdin_bytes") == 1) ||
+            (self.span_equals(source, item.name.start, item.name.end, "write_stdout_bytes") == 1) {
             true -> req(cursor + 1, limit, seen, byte_read)
             _ -> return 0
         }

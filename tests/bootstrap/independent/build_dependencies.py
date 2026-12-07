@@ -138,11 +138,13 @@ def deployments():
     # Epsilon subset) stay out of both Build and Product checking, while unused
     # subject files and demanded dependency files are still checked in full.
     def with_extra(extra_units, extra_paths, *, left_source=b'public machine one()->u8 {42}',
-                   build_uses=b'', registrations=left + right):
+                   build_uses=b'', registrations=left + right,
+                   left_build_uses=b'', left_build_body=b''):
         units = [(0, main), (1, left_source), (2, b'public machine two(value:u8)->u8 {value}'), *extra_units]
         paths = ['main.omg', 'one.omg', 'two.omg', *extra_paths]
         files = [(0, 'build.omg', build_uses + prelude + registrations + b'}'),
-                 (1, 'build.omg', b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"left"};}'),
+                 (1, 'build.omg', left_build_uses + b'machine build(builder:@mutable BuildPlan){'
+                  b'builder.product=BuildProduct::Package{name:"left"};' + left_build_body + b'}'),
                  (2, 'build.omg', b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"right"};}'),
                  (3, 'defaults/build.omg', default)]
         wire, _, _, rows = encode(PACKAGES, EDGES, units, 0, b'entry_start',
@@ -174,3 +176,77 @@ def deployments():
     arena_size, = struct.unpack_from('<I', wire, 32)
     dup_build_start = wire[-arena_size:].index(b'use {left}/extra.omg;')
     yield 'build-rejects-duplicate-non-host-service', wire, roots, b'\0' + struct.pack('<II', 2, dup_build_start)
+
+    # Package Build operations used by bundled system/build.omg:
+    # Build::enable_unsafe, Build::bind_native (hosted and uefi_x86_64),
+    # non-terminal Build::select_provider, and same-package deferred helpers.
+    pkg_surfaces = (
+        b'public boundary trait Unsafe {} '
+        b'public boundary trait ForeignCodeExecution: Unsafe {} '
+        b'public boundary trait NativeIo { machine ping() -> u8 reaches ForeignCodeExecution; } '
+        b'public boundary trait Clock { machine now() -> u8 reaches Clock; } '
+        b'public boundary trait Other { machine id() -> u8 reaches Other; } '
+        b'public LocalClock satisfies Clock { machine now() -> u8 reaches Clock { 1 } } '
+        b'public OtherImpl satisfies Other { machine id() -> u8 reaches Other { 2 } }'
+    )
+    hosted_helper = (
+        b'use extra.omg; '
+        b'machine configure_hosted(builder: @mutable BuildPlan) { '
+        b'Build::bind_native::<|extra|::NativeIo::ping>(builder, uefi_x86_64, 0); }'
+    )
+    alpha_helper = (
+        b'use extra.omg; '
+        b'machine configure_hosted(builder: @mutable BuildPlan) { '
+        b'Build::bind_native::<|extra|::NativeIo::ping>(builder, alpha_bootstrap, 0); }'
+    )
+    def pkg_build_case(left_body, *, extra_units=None, extra_paths=None,
+                       left_uses=b'use extra.omg;', app_uses=b'', app_extra=b''):
+        eu = [(1, pkg_surfaces)] if extra_units is None else extra_units
+        ep = ['extra.omg'] if extra_paths is None else extra_paths
+        wire, roots, _ = with_extra(eu, ep, build_uses=app_uses,
+                                    registrations=left + right + app_extra,
+                                    left_build_uses=left_uses, left_build_body=left_body)
+        size, = struct.unpack_from('<I', wire, 32)
+        return wire, roots, wire[-size:].index(app_uses + prelude)
+
+    wire, roots, _ = pkg_build_case(
+        b'Build::enable_unsafe::<|extra|::ForeignCodeExecution>(builder); '
+        b'Build::bind_native::<|extra|::NativeIo::ping>(builder, linux_x86_64, 0); '
+        b'Build::bind_native::<|extra|::NativeIo::ping>(builder, uefi_x86_64, 0); '
+        b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, alpha_bootstrap); '
+        b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64); '
+        b'|bindings|::configure_hosted(builder);',
+        extra_units=[(1, pkg_surfaces), (1, hosted_helper)],
+        extra_paths=['extra.omg', 'bindings.omg'],
+        left_uses=b'use extra.omg; use bindings.omg;',
+    )
+    yield 'build-package-system-operations', wire, roots, 42
+    for name, body, eu, ep, lu, au, ae in [
+        ('build-rejects-enable-unsafe-root',
+         b'Build::enable_unsafe::<|extra|::Unsafe>(builder);',
+         None, None, b'use extra.omg;', b'', b''),
+        ('build-rejects-bind-native-alpha',
+         b'Build::bind_native::<|extra|::NativeIo::ping>(builder, alpha_bootstrap, 0);',
+         None, None, b'use extra.omg;', b'', b''),
+        ('build-rejects-bind-native-missing-method',
+         b'Build::bind_native::<|extra|::NativeIo::missing>(builder, linux_x86_64, 0);',
+         None, None, b'use extra.omg;', b'', b''),
+        ('build-rejects-duplicate-other-provider',
+         b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64);'
+         b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64);',
+         None, None, b'use extra.omg;', b'', b''),
+        ('build-rejects-mismatched-other-provider',
+         b'Build::select_provider::<|extra|::Clock, |extra|::OtherImpl>(builder, linux_x86_64);',
+         None, None, b'use extra.omg;', b'', b''),
+        ('build-rejects-alpha-in-deferred-helper',
+         b'|bindings|::configure_hosted(builder);',
+         [(1, pkg_surfaces), (1, alpha_helper)], ['extra.omg', 'bindings.omg'],
+         b'use extra.omg; use bindings.omg;', b'', b''),
+        ('build-rejects-cross-package-helper',
+         b'',
+         [(1, pkg_surfaces), (1, hosted_helper)], ['extra.omg', 'bindings.omg'],
+         b'use extra.omg;', b'use {left}/bindings.omg;', b'|bindings|::configure_hosted(builder);'),
+    ]:
+        wire, roots, bstart = pkg_build_case(body, extra_units=eu, extra_paths=ep,
+                                             left_uses=lu, app_uses=au, app_extra=ae)
+        yield name, wire, roots, b'\0' + struct.pack('<II', 2, bstart)
