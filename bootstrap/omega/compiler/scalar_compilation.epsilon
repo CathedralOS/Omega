@@ -4512,8 +4512,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine scoped_demanded_item(index: i32) {
         transition self.demand.types[index] {
-            1 -> scoped_demanded_row(index, self.parser.data_items[index])
+            1 -> scoped_demanded_unit(index)
             _ -> check_scoped_demanded_data(index + 1)
+        }
+    }
+    machine scoped_demanded_unit(index: i32) {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> scoped_demanded_row(index, self.parser.data_items[index])
+            _ -> return
         }
     }
     machine scoped_demanded_row(index: i32, row: OmegaDataSyntax) {

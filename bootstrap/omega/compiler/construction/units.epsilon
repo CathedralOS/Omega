@@ -90,6 +90,7 @@ data OmegaConstructionDirectory {
     machines: [OmegaConstructionDeclaration; 4096];
     types: [OmegaConstructionDeclaration; 4096];
     data_empty: [i32; 4096];
+    data_lifetime_counts: [i32; 4096];
     services: [OmegaConstructionDeclaration; 4096];
     service_has_parents: [i32; 4096];
     service_requirement_counts: [i32; 4096];
@@ -351,6 +352,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         self.construction.types[global].unit = unit;
         self.construction.types[global].is_public = row.is_public;
         self.construction.data_empty[global] = self.empty_record(row);
+        self.construction.data_lifetime_counts[global] = row.lifetime_count;
         transition true { true -> data_item(unit, index + 1) }
     }
     machine field(unit: i32, index: i32) {

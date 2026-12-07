@@ -317,7 +317,7 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
     }
     machine record(data_index: i32) {
         transition data_index >= 0 {
-            true -> visibility(self.parser.data_items[data_index].is_public)
+            true -> visibility(self.declaration_public(OmegaDeclarationKind::Data, data_index))
             _ -> return OmegaTypeVisibility::Private
         }
     }
@@ -585,7 +585,7 @@ machine OmegaScalarCompiler::check_type_lifetimes(
     }
     machine target(row: OmegaTypeReferenceSyntax, arity: i32, index: i32) {
         transition index >= 0 {
-            true -> declared_arity(row, arity, self.parser.data_items[index].lifetime_count)
+            true -> declared_arity(row, arity, self.data_lifetime_count(index))
             _ -> unknown(row, arity)
         }
     }
@@ -603,6 +603,13 @@ machine OmegaScalarCompiler::check_type_lifetimes(
     }
     machine invalid(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
+}
+
+machine OmegaScalarCompiler::data_lifetime_count(@mutable self, index: i32) -> i32 {
+    transition self.construction.active {
+        1 -> return self.construction.data_lifetime_counts[index]
+        _ -> return self.parser.data_items[index].lifetime_count
+    }
 }
 
 machine OmegaScalarCompiler::find_static_binder(

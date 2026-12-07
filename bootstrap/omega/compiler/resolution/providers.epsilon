@@ -95,7 +95,8 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         }
     }
     machine result(index: i32, type_index: i32) {
-        transition (type_index >= 0) && (self.core_file_name(source, self.parser.data_items[type_index].name, "types/never.omg", "Never") == 1) {
+        transition (type_index >= 0) &&
+            (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Data, type_index), "types/never.omg", "Never") == 1) {
             true -> remember(index, type_index)
             _ -> service(index + 1)
         }
