@@ -25,6 +25,9 @@ pub(crate) fn encode_register_access(
     for value in event.inputs() {
         writer.id(*value);
     }
+    if let RegisterAccessEvent::ModelSpecificEntryWrite { target, .. } = event {
+        writer.id(target);
+    }
     Ok(())
 }
 
@@ -57,6 +60,7 @@ pub(crate) fn decode_register_access(
         }
         RegisterOperation::MemoryFence(kind) => RegisterAccessEvent::MemoryFence { kind },
         RegisterOperation::ProcessorHalt => RegisterAccessEvent::ProcessorHalt,
+        RegisterOperation::SwapGsBase => RegisterAccessEvent::SwapGsBase,
         RegisterOperation::InterruptControl(kind) => RegisterAccessEvent::InterruptControl { kind },
         RegisterOperation::SystemRead(register) => RegisterAccessEvent::Read { register },
         RegisterOperation::SystemWrite(register) => RegisterAccessEvent::Write {
@@ -77,6 +81,12 @@ pub(crate) fn decode_register_access(
             index: reader.id("ValueId")?,
             value: reader.id("ValueId")?,
         },
+        RegisterOperation::ModelSpecificEntryWrite => {
+            RegisterAccessEvent::ModelSpecificEntryWrite {
+                index: reader.id("ValueId")?,
+                target: reader.id("MachineId")?,
+            }
+        }
     };
     Ok(OperationKind::RegisterAccess { service, event })
 }

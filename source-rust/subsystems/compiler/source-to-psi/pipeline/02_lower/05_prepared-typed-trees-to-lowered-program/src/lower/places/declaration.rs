@@ -130,6 +130,11 @@ pub(super) fn zero_eligibility(
             .map_or_else(|| data.fields(), |case| case.fields.as_slice());
         let mut children = Vec::new();
         for field in fields {
+            if !field.byte_predicates.holds_for(&[]) {
+                return Err(Invalid(
+                    "byte view initialization requires actual readable backing",
+                ));
+            }
             match field.value_type {
                 ValueType::Rigid(_) => return Err(Invalid("a field of a rigid type")),
                 ValueType::Scalar(ScalarType::Callable(_), _) => return Err(Callable),
@@ -577,7 +582,17 @@ pub(crate) fn declare<'a, 'b>(
         let scalar_type = value_type
             .scalar()
             .ok_or_else(|| foreign_identity(entry, "a primitive home without a scalar type"))?;
-        let home_value_type = if value_type.policy().is_none()
+        let has_qualified_record = types.iter().any(|(_, row)| {
+            row.identity == *home
+                && matches!(
+                    row.shape,
+                    crate::StorageShape::PrimitiveScalar {
+                        scalar_type: row_scalar,
+                        qualification,
+                    } if row_scalar == scalar_type && !qualification.is_none()
+                )
+        });
+        let home_value_type = if !has_qualified_record
             && (types.iter().any(|(_, row)| {
                 row.identity == *home
                     && matches!(
@@ -599,7 +614,8 @@ pub(crate) fn declare<'a, 'b>(
         let home_type = if let Some((known, _, declared)) = matching.next() {
             if matching.next().is_some()
                 || (*known != home_value_type
-                    && !(home_value_type.policy().is_none()
+                    && !(home_value_type.scalar() == Some(scalar_type)
+                        && !has_qualified_record
                         && *known == ValueType::plain(scalar_type)))
             {
                 return Err(foreign_identity(
@@ -660,21 +676,21 @@ pub(crate) fn declare<'a, 'b>(
                 "byte domain repeats its source and carrier declaration",
             ));
         }
-        let sources = source_admission::source_identity::toolchain_source_identities(
-            typed.symbols.source_files(),
-        )
-        .or_else(|error| {
-            if identities.is_invocation_scoped() {
-                Ok(Vec::new())
-            } else {
-                Err(error)
-            }
-        })
-        .map_err(|detail| {
-            foreign_identity(entry, format!("byte domain source identity: {detail}"))
-        })?;
+        let sources = typed
+            .symbols
+            .toolchain_source_identities()
+            .or_else(|error| {
+                if identities.is_invocation_scoped() {
+                    Ok(&[][..])
+                } else {
+                    Err(error)
+                }
+            })
+            .map_err(|detail| {
+                foreign_identity(entry, format!("byte domain source identity: {detail}"))
+            })?;
         let declaration =
-            crate::qualifications::domain_identity(typed, &sources, source.source, &mut identities)
+            crate::qualifications::domain_identity(typed, sources, source.source, &mut identities)
                 .map_err(unavailable)?;
         let semantic_domain = match semantic_domains
             .iter()
@@ -912,8 +928,17 @@ fn statement_homes<'b>(
     homes: &mut impl FnMut(ValueType, Option<&'b String>, Option<usize>),
 ) {
     match statement {
-        Statement::Observe { value, .. }
-        | Statement::Bind { value, .. }
+        Statement::Observe { value, home, .. } => {
+            if let (Some(home), Some(value_type @ ValueType::Scalar(..))) = (home, value.result) {
+                let slot = match value.kind {
+                    ExpressionKind::Slot(slot) => Some(slot),
+                    _ => None,
+                };
+                homes(value_type, Some(home), slot);
+            }
+            expression_homes(value, slots, homes);
+        }
+        Statement::Bind { value, .. }
         | Statement::Decompose { subject: value }
         | Statement::ProveCase { subject: value, .. }
         | Statement::Evaluate {
@@ -942,13 +967,19 @@ fn statement_homes<'b>(
             expression_homes(operand, slots, homes);
         }
         Statement::PrivilegeExit {
-            operands, frame, ..
+            operands,
+            frame,
+            restored_registers,
+            ..
         } => {
             for operand in operands {
                 expression_homes(operand, slots, homes);
             }
             if let Some((frame_expr, _)) = frame {
                 expression_homes(frame_expr, slots, homes);
+            }
+            if let Some((regs_expr, _)) = restored_registers {
+                expression_homes(regs_expr, slots, homes);
             }
         }
         // An uninitialized scalar local allocates its own storage.
@@ -1389,9 +1420,7 @@ impl Records<'_> {
         let mut matching = self.primitives.iter().filter(|(known, home, _)| {
             Some(home.as_str()) == identity
                 && (*known == value_type
-                    || (value_type.policy().is_none()
-                        && known.scalar() == value_type.scalar()
-                        && known.qualification().is_none()))
+                    || (known.scalar() == value_type.scalar() && known.qualification().is_none()))
         });
         let found = matching.next();
         if let Some((_, _, home)) = found

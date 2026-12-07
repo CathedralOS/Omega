@@ -389,23 +389,32 @@ impl<'t> Program<'t> {
         type_sources: Vec<(SymbolHandle, TypeReferenceHandle)>,
     ) -> Checked<MachineId> {
         let refused = |what| refuse_at(caller, Unserved::Call(what));
-        let (owner, declared) = self
-            .typed
-            .trait_machine_signature(target)
-            .filter(|(owner, signature)| {
-                owner.is_boundary
-                    && signature.symbol == target
-                    && self
-                        .typed
-                        .state_signature_type_parameters(signature)
-                        .iter()
-                        .all(|parameter| {
-                            parameter.kind == crate::source_state::data::TypeParameterKind::Type
-                        })
-                    && self.typed.state_signature_type_parameters(signature).len() == types.len()
-                    && signature.lifetime_parameters.is_empty()
+        let Some((owner, declared)) = self.typed.trait_machine_signature(target) else {
+            return Err(foreign(
+                caller,
+                "open service call target is not a trait method",
+            ));
+        };
+        if !owner.is_boundary || declared.symbol != target {
+            return Err(foreign(
+                caller,
+                "open service call target is not a boundary requirement",
+            ));
+        }
+        let method_params = self.typed.state_signature_type_parameters(declared);
+        if !declared.lifetime_parameters.is_empty()
+            || !method_params.iter().all(|parameter| {
+                parameter.kind == crate::source_state::data::TypeParameterKind::Type
             })
-            .ok_or_else(|| refused("open service call needs its exact declared method"))?;
+        {
+            return Err(refused("open service call needs its exact declared method"));
+        }
+        if method_params.len() != types.len() {
+            return Err(foreign(
+                caller,
+                "open service call received wrong method type argument count",
+            ));
+        }
         if crate::source_state::boundary_completions::boundary_requirement_completion(
             self.typed, target,
         ) != semantic_vocabulary::BoundaryCompletion::NormalReturn
@@ -660,5 +669,134 @@ impl<'t> Program<'t> {
                             .fact_restates_formal_domain(typed.state_parameters(state), fact)
                     })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_state::name::Identifier;
+    use crate::source_state::trait_definition::{AppliedTraitScope, TraitDefinition};
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn applied_service_requirement_at_separates_foreign_handoffs_from_unsupported() {
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let syms = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Trait, SymbolNameRef::Static("PlainTrait")),
+                (SymbolKind::Machine, SymbolNameRef::Static("plain_method")),
+                (SymbolKind::Trait, SymbolNameRef::Static("BoundaryTrait")),
+                (SymbolKind::Machine, SymbolNameRef::Static("typed_method")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+                (SymbolKind::Machine, SymbolNameRef::Static("lt_method")),
+            ],
+        );
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let plain_trait_sym = syms.handle_at(0);
+        let plain_method_sym = syms.handle_at(1);
+        let boundary_trait_sym = syms.handle_at(2);
+        let typed_method_sym = syms.handle_at(3);
+        let t_param_sym = syms.handle_at(4);
+        let lt_method_sym = syms.handle_at(5);
+
+        let plain_methods = typed.trait_machine_signatures.insert_many([StateSignature {
+            symbol: plain_method_sym,
+            name: Identifier::generated("plain_method"),
+            ..Default::default()
+        }]);
+        typed.push_trait_definition(TraitDefinition {
+            symbol: plain_trait_sym,
+            is_boundary: false,
+            name: Identifier::generated("PlainTrait"),
+            machines: plain_methods,
+            ..Default::default()
+        });
+
+        let method_t = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: t_param_sym,
+            name: Identifier::generated("T"),
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        }]);
+        let boundary_methods = typed.trait_machine_signatures.insert_many([
+            StateSignature {
+                symbol: typed_method_sym,
+                name: Identifier::generated("typed_method"),
+                type_parameters: method_t,
+                ..Default::default()
+            },
+            StateSignature {
+                symbol: lt_method_sym,
+                name: Identifier::generated("lt_method"),
+                lifetime_parameters: vec![Identifier::generated("a")],
+                ..Default::default()
+            },
+        ]);
+        typed.push_trait_definition(TraitDefinition {
+            symbol: boundary_trait_sym,
+            is_boundary: true,
+            name: Identifier::generated("BoundaryTrait"),
+            machines: boundary_methods,
+            ..Default::default()
+        });
+
+        let boundary_def = typed
+            .trait_definition_by_symbol(boundary_trait_sym)
+            .expect("boundary trait");
+        let scope = AppliedTraitScope::abstract_scope(boundary_def);
+        let caller = MachineId::new(1).expect("nonzero machine id");
+        let mut program = Program::new(&typed, true);
+
+        // ForeignIdentity: non-trait target symbol.
+        let not_a_method = program
+            .applied_service_requirement_at(
+                caller,
+                SymbolHandle::invalid(),
+                &scope,
+                Vec::new(),
+                Vec::new(),
+            )
+            .expect_err("non-trait target must refuse as ForeignIdentity");
+        assert_eq!(not_a_method.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: method on a non-boundary trait.
+        let not_boundary = program
+            .applied_service_requirement_at(
+                caller,
+                plain_method_sym,
+                &scope,
+                Vec::new(),
+                Vec::new(),
+            )
+            .expect_err("non-boundary trait method must refuse as ForeignIdentity");
+        assert_eq!(not_boundary.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: wrong type argument count for boundary method.
+        let wrong_arity = program
+            .applied_service_requirement_at(
+                caller,
+                typed_method_sym,
+                &scope,
+                Vec::new(),
+                Vec::new(),
+            )
+            .expect_err("wrong method type argument count must refuse as ForeignIdentity");
+        assert_eq!(wrong_arity.reason, RefusalReason::ForeignIdentity);
+
+        // Unsupported: lifetime-parameterized boundary method remains Unsupported.
+        let lifetime_method = program
+            .applied_service_requirement_at(caller, lt_method_sym, &scope, Vec::new(), Vec::new())
+            .expect_err("lifetime-parameterized boundary method stays Unsupported");
+        assert_eq!(lifetime_method.reason, RefusalReason::Unsupported);
     }
 }

@@ -3,12 +3,12 @@
 //
 // Parses and checks `machine main() -> u8 { <u8-expr> }` (integer literals and
 // checked `+`, `-`, `*` within 0..=255) and emits a `PSITERM\0` module
-// (format marker 315, vocabulary marker 143) matching `psi_wire.omg`.
+// (format marker 321, vocabulary marker 143) matching `psi_wire.omg`.
 
 use outcome.omg as results;
 
 public const ARTIFACT_CAP: u64      = 4096;
-public const PSI_FORMAT_MARKER: u16 = 315;
+public const PSI_FORMAT_MARKER: u16 = 321;
 public const PSI_VOCAB_MARKER: u16  = 143;
 
 public data ArtifactBuffer {
@@ -45,7 +45,7 @@ machine w_u64(buf: @mutable ArtifactBuffer, v: u64) -> bool {
 // Emit a `PSITERM\0` module containing `machine 1 () -> u8 { return <val>; }`.
 public machine emit_u8_const_psi(val: u8, out: @mutable ArtifactBuffer) -> bool {
     out.len = 0;
-    // Header: "PSITERM\0" + format(315) + vocab(143)
+    // Header: "PSITERM\0" + format(321) + vocab(143)
     let hdr_ok: bool = w_u8(out, 80) && w_u8(out, 83) && w_u8(out, 73) && w_u8(out, 84)
         && w_u8(out, 69) && w_u8(out, 82) && w_u8(out, 77) && w_u8(out, 0)
         && w_u16(out, PSI_FORMAT_MARKER)

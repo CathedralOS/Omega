@@ -21,7 +21,7 @@ machine guarded_width(main: @mutable Main) crashes? Trap {
         Interval::Point { lo, hi } -> take(lo, hi, main),
         Interval::Empty -> fail()
     }
-    machine take(lo: u64, hi: u64, main: @mutable Main) {
+    machine take(lo: u64, hi: u64, main: @mutable Main) crashes? Trap requires lo == hi {
         main.width = hi - lo;
         transition main.width == 0 {
             true -> pass(),

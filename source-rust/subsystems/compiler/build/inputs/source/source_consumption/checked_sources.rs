@@ -11,7 +11,7 @@
 
 use super::{
     PackageCompilationSubject, PackageSourceConsumptionCommitment,
-    derive_package_compilation_subject, toolchain_source_identities,
+    derive_package_compilation_subject,
 };
 use crate::{PackageBuildHandoff, PackageCompilationInputs};
 use diagnostics::Diagnostic;
@@ -78,7 +78,11 @@ impl BuildSourceCustody {
                 )
             })
             .transpose()?;
-        let exact_toolchain_sources = toolchain_source_identities(program.symbols.source_files())?;
+        let exact_toolchain_sources = program
+            .symbols
+            .toolchain_source_identities()
+            .map(<[(source_text::SourceId, [u8; 32])]>::to_vec)
+            .map_err(|reason| vec![Diagnostic::error(reason)])?;
         Ok(CheckedSourceCustody {
             owner: ProductSourceIdentity::new(program),
             build: self,

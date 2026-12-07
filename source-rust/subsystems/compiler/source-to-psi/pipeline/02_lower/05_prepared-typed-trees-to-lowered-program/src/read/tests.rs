@@ -93,13 +93,13 @@ fn each_expression_kind_outside_the_subset_is_refused_by_name() {
                 end: invalid,
                 end_inclusive: false,
             }),
-            Unsupported,
-            "expression range",
+            Violation,
+            "range expression cannot be evaluated as a standalone value",
         ),
         (
             ExpressionNode::ZeroValue(TypeReferenceHandle::invalid()),
-            Unsupported,
-            "expression zero value",
+            ForeignIdentity,
+            "zero value without a type reference",
         ),
         (
             ExpressionNode::TypeExpression(TypeReferenceHandle::invalid()),
@@ -720,9 +720,11 @@ fn targetless_runtime_calls_keep_their_actual_authored_caller() {
                 .insert_statements([StatementNode::Expression(handle)]);
             (body, crate::source_state::SourceNode::Expression(handle))
         };
-        let state = typed.machine_states.get_mut(state);
-        state.parameters = parameters;
-        state.statement_nodes = body;
+        {
+            let mut state = typed.machine_states.get_mut(state);
+            state.parameters = parameters;
+            state.statement_nodes = body;
+        }
         let mut program = Program::new(&typed, false);
         let id = program.machine(caller).expect("admit the actual caller");
         let scalar_type = program.callable_type(id, contract).unwrap();
@@ -838,7 +840,7 @@ fn wholly_anonymous_arithmetic_lands_exactly_or_is_refused() {
     let missing_owner = read(&mut program, exact).unwrap_err();
     assert_eq!(
         missing_owner.reason,
-        terminal_check_tables::RefusalReason::Unsupported
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
     assert!(missing_owner.detail.contains("no reserved row"));
     program.reserve_row(caller).unwrap();
@@ -2910,7 +2912,7 @@ fn a_comparison_of_embedded_integers_is_a_mathematical_proposition() {
         .unwrap_err();
     assert_eq!(
         spelled_refusal.reason,
-        terminal_check_tables::RefusalReason::Unsupported
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
     assert_eq!(
         spelled_refusal.detail,
@@ -4327,7 +4329,7 @@ fn spec_ruled_query_template_and_domain_cast_refusals_reject_as_violations() {
             name: "F".into(),
             symbol: fn_param_a,
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(fn_sig_u8.clone()),
+                contract: MachineParameterContract::Structural(Box::new(fn_sig_u8.clone())),
             },
             bounds: Default::default(),
         },
@@ -4335,7 +4337,7 @@ fn spec_ruled_query_template_and_domain_cast_refusals_reject_as_violations() {
             name: "H".into(),
             symbol: fn_param_u64,
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(fn_sig_u64),
+                contract: MachineParameterContract::Structural(Box::new(fn_sig_u64)),
             },
             bounds: Default::default(),
         },
@@ -4344,7 +4346,7 @@ fn spec_ruled_query_template_and_domain_cast_refusals_reject_as_violations() {
         name: "G".into(),
         symbol: fn_param_b,
         kind: TypeParameterKind::Machine {
-            contract: MachineParameterContract::Structural(fn_sig_u8),
+            contract: MachineParameterContract::Structural(Box::new(fn_sig_u8)),
         },
         bounds: Default::default(),
     }]);

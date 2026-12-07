@@ -217,21 +217,23 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Check the arm's field coverage and read its optional predicate. The
-    /// resolved predicate tests projected fields in order, followed by the
-    /// authored guard. Both forms of dispatch evaluate it on their saved subject.
-    pub(in crate::read) fn record_arm(
+    /// Validate a record destructuring pattern's carrier, head name, and field
+    /// coverage without reading executable expressions. Shared by executable
+    /// dispatch (`record_arm`) and contract matches (`case_matches`).
+    pub(in crate::read) fn check_record_pattern(
         &mut self,
         id: MachineId,
-        slots: &[Slot],
         record: Opened,
         pattern: &TableDestructurePattern,
         at: SourceOrigin,
-    ) -> Checked<Option<Expression>> {
-        let unserved = |what| refuse_at(id, Unserved::Transition(what));
+    ) -> Checked<()> {
         self.check_pattern_carrier(id, pattern.application_type, record, at)?;
         if !pattern.proof_selectors.is_empty() {
-            return Err(unserved("pattern with proof selectors"));
+            return Err(crate::reject(
+                id,
+                at,
+                "outcome proof selectors are only allowed on a case pattern",
+            ));
         }
         let source = self.source(id, record.record())?;
         if pattern.head.is_valid() {
@@ -273,7 +275,21 @@ impl Program<'_> {
             &source.record_members(declaration),
             roster,
             pattern.has_rest,
-        )?;
+        )
+    }
+
+    /// Check the arm's field coverage and read its optional predicate. The
+    /// resolved predicate tests projected fields in order, followed by the
+    /// authored guard. Both forms of dispatch evaluate it on their saved subject.
+    pub(in crate::read) fn record_arm(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        record: Opened,
+        pattern: &TableDestructurePattern,
+        at: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        self.check_record_pattern(id, record, pattern, at)?;
         if !self.has_pattern_predicate(pattern) {
             return Ok(None);
         }
@@ -287,6 +303,67 @@ impl Program<'_> {
             return Err(foreign(id, "record pattern condition is not bool"));
         }
         Ok(Some(condition))
+    }
+
+    /// Check a domain pattern on a scalar subject and read its executable
+    /// membership predicate. Name resolution already lowered the pattern head
+    /// into `subject in Domain` (combined with any inline guard).
+    pub(in crate::read) fn scalar_domain_arm(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        subject: Option<ValueType>,
+        pattern: &TableDestructurePattern,
+        at: SourceOrigin,
+    ) -> Checked<Expression> {
+        if !pattern.proof_selectors.is_empty() {
+            return Err(crate::reject(
+                id,
+                at,
+                "outcome proof selectors are only allowed on a case pattern",
+            ));
+        }
+        if !self
+            .typed
+            .expression_table
+            .match_fields(pattern.fields)
+            .is_empty()
+        {
+            return Err(crate::reject(
+                id,
+                at,
+                "destructuring pattern on a scalar subject",
+            ));
+        }
+        if pattern.application_type.is_valid() {
+            let head = self.local_type(id, pattern.application_type)?;
+            if !self.same_type(subject, head) {
+                return Err(self.mistyped(
+                    id,
+                    at,
+                    crate::read::rejections::Destination::RecordPattern,
+                    Some(head),
+                    subject,
+                    "pattern type arguments",
+                ));
+            }
+        }
+        if !pattern.condition.is_valid() {
+            return Err(foreign(
+                id,
+                "scalar domain pattern without a membership condition",
+            ));
+        }
+        let condition = self.expression(
+            id,
+            slots,
+            pattern.condition,
+            Some(ValueType::plain(ScalarType::Boolean)),
+        )?;
+        if condition.result != Some(ValueType::plain(ScalarType::Boolean)) {
+            return Err(foreign(id, "scalar domain pattern condition is not bool"));
+        }
+        Ok(condition)
     }
 
     /// A member the typed trees hold only as a spelling. It is an error

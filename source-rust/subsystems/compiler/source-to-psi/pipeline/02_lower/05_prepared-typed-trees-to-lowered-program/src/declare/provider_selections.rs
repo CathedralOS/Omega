@@ -41,10 +41,11 @@ pub(crate) fn publish(
             "competing source provider-selection publication",
         ));
     }
-    let source_identities = source_admission::source_identity::toolchain_source_identities(
-        source.source.symbols.source_files(),
-    )
-    .map_err(|reason| identity(context, reason))?;
+    let source_identities = source
+        .source
+        .symbols
+        .toolchain_source_identities()
+        .map_err(|reason| identity(context, reason))?;
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let mut rows: Vec<terminal_psi::TerminalProviderSelection> =
         Vec::with_capacity(source.rows.len());
@@ -77,7 +78,7 @@ pub(crate) fn publish(
             });
             let provider_declaration = crate::declare::nominal(
                 source_owner,
-                &source_identities,
+                source_identities,
                 source.provider_declaration,
                 &mut identities,
             )

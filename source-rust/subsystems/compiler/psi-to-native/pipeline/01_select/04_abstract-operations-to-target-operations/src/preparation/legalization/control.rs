@@ -212,19 +212,37 @@ pub(crate) fn project(
             interrupt_control,
             kind,
             operands,
-        } => LegalizedScalarTerminator::PrivilegeExit {
-            psi_edge: *psi_edge,
-            machine_control: *machine_control,
-            interrupt_control: *interrupt_control,
-            kind: *kind,
-            operands: operands
-                .iter()
-                .map(|operand| operand.source_value())
-                .collect(),
-            work: metadata.work.clone(),
-            effect: metadata.effect,
-            ownership: metadata.ownership.clone(),
-        },
+            restored_registers,
+        } => {
+            let restored_registers = match restored_registers {
+                Some(regs) => Some(legalized_operations::LegalizedPrivilegeExitRegisters {
+                    source: regs.source.place,
+                    access: regs.source.access,
+                    path: regs.source.path.clone(),
+                    indices: crate::preparation::legalization::runtime_indices::retained_operands(
+                        facts,
+                        machine,
+                        terminal_psi::ExecutionSite::Block(block.block),
+                        &regs.indices,
+                    )?,
+                }),
+                None => None,
+            };
+            LegalizedScalarTerminator::PrivilegeExit {
+                psi_edge: *psi_edge,
+                machine_control: *machine_control,
+                interrupt_control: *interrupt_control,
+                kind: *kind,
+                operands: operands
+                    .iter()
+                    .map(|operand| operand.source_value())
+                    .collect(),
+                restored_registers,
+                work: metadata.work.clone(),
+                effect: metadata.effect,
+                ownership: metadata.ownership.clone(),
+            }
+        }
         TargetControlTerminator::ExternalCompletion {
             psi_edge,
             boundary,

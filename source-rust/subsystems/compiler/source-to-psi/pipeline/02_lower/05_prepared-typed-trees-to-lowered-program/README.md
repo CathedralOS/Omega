@@ -1073,7 +1073,6 @@ Refused by name:
 | Saturating left shift as a contract term | `contract selected arithmetic operator has no canonical contract term` |
 | a cast that changes the carrier of an integer that already carries a policy ("Rejected: each of these changes the carrier of a qualified value") | `expression cast that changes the carrier of a policy-qualified integer` |
 | a literal or other plain value where a policy-qualified one is declared: `let x: u32 in Wrapping = 5;`, an argument, a field initializer, a result ("An expected type selects the carrier in which an anonymous literal lands. It never inserts a domain cast") | `typing local initializer without the arithmetic policy of its local`, `typing argument types`, `typing record literal field type`, `typing arm value type`, `typing final value type`, `typing assigned value type` |
-| a policy-qualified local declared without an initializer, `@T in Wrapping`, a loan of such a place, an `[erased]` one, and a value `match` that yields one | `statement uninitialized local of a policy-qualified type`, `parameter reference to a policy-qualified integer`, `call loan of a policy-qualified integer`, `parameter erased parameter of a policy-qualified type`, `expression match with a policy-qualified result` |
 
 ### Mathematical integers in a clause
 
@@ -1468,9 +1467,9 @@ refuses, by name, what the slice does not serve:
 | a borrow anywhere but the argument for a borrowed formal | `expression borrow` |
 | an owned argument that requires an explicit loan, a borrow with another access than its formal's, or a borrow of a value that is not a place | `call argument for a borrowed formal that is not a borrow`, `call borrow whose access differs from its formal's`, `call borrow of a value that is not a place` |
 | `@mutable` of a binding that is not `mutable` (an exclusive reborrow of a shared reference is the checker's conflict) | `call exclusive loan of an immutable binding` |
-| another argument of the same call that names a lent slot (`f(@mutable a, a)`): Lowering evaluates an earlier scalar to a value or transfers an owned record into its own home before the next loan forms. An overlapping read after an exclusive loan still refuses. A shared loan beside a shared loan is not refused: a nested call's `@a` in `f(g(@a), @a)` reborrows and moves nothing | `call argument that names storage another argument lends` |
+| another argument of the same call that names a lent slot (`f(@mutable a, a)`): Lowering evaluates an earlier scalar to a value or transfers an owned record into its own home before the next loan forms. An overlapping read after an exclusive loan still refuses. A shared loan beside a shared loan is not refused: a nested call's `@a` in `f(g(@a), @a)` reborrows and moves nothing | `argument that names storage another argument lends` |
 | a loan that would give an SSA local a home inside the right of `&&` or `||` or a value `match` arm, so on some paths only | `call loan of a value local on some paths only` |
-| `let r = reference;` without a declared type | `statement local bound to a reference without a declared type` |
+| `mutable r = reference;` without a declared type | `statement mutable local bound to a reference without a declared type` |
 | whole assignment to a slice formal | `statement whole assignment through a reference` |
 | an `ensures` that names a borrowed formal: what it holds at the return is a version no slice states yet | `contract clause that names a borrowed formal outside requires`, `contract clause that projects a formal or result` |
 
@@ -1526,7 +1525,7 @@ the slice that serves it:
 | a field type constrained by a declared domain or by `Trapping` | `type constrained by a domain that is not one arithmetic policy`, `type constrained by Trapping` |
 | linear data, or data with a cleanup selection | `type data with custody` |
 | data with common fields beside its cases | `type mixed data` |
-| a lifetime binder stated twice, a lifetime application with another count of arguments than its declaration's binders, a field that names lifetime-parameterised data without its arguments | `typing data that declares a lifetime twice`, `typing lifetime argument count differs from the data declaration's`, `typing data field that elides a lifetime argument` |
+| a lifetime binder stated twice, a lifetime application with another count of arguments than its declaration's binders, a field that names lifetime-parameterised data without its arguments | `typing data that declares a lifetime twice`, `typing lifetime argument count differs from the data declaration's`, `data field that elides a lifetime argument` |
 | data with type, const or machine parameters, an instance of such data, quotient or opaque data, or data with a carry policy | `type generic data`, `type quotient data`, `type data without a checked shape`, `type data with a carry policy` |
 | an erased field of a qualified, borrowed or generic type, a term for an erased field of data other than a constructor without fields, a read of an erased field (by a clause, a data `requires` or a pattern binding), a zero value or `..` where an erased field needs a term | `type data with an erased field of a qualified, borrowed or generic type`, `type data with an erased field of data indexed by values`, `expression erased field of data supplied by a term other than a constructor without fields`, `expression read of an erased field of data`, `statement zero value of data with an erased field`, ``expression record literal that leaves an erased field to `..` `` |
 | a store into a field of a value that is not a local, or into an indexed place | `statement store into a value that is not a local`, `statement assignment to a projected place` |
@@ -1535,7 +1534,6 @@ the slice that serves it:
 | a payload member whose spelling two cases share | `spelling member without a field symbol` (finding 19) |
 | a field of a data payload binding, `inner.x` | `expression field read beneath a case payload` |
 | a pattern that binds its case | `transition pattern that binds its case` |
-| `crash` in a case arm | `transition crash in a case arm` (finding 21) |
 | `match` on a scalar or with value patterns, on a subject that is not a place, with a data result | `expression match on a scalar subject`, `expression match arm on a value pattern`, `expression match on a subject that is not a place`, `expression match with a data result` |
 | `s in S::C` whose right side names no case | `expression case membership` |
 | a pattern that names fewer than all payload fields without `..` | `typing pattern misses a payload field` |

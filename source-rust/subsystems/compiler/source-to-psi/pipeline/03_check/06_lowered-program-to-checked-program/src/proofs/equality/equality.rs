@@ -254,6 +254,42 @@ use rearrangement::{Rewriting, exchange, mentions, order, paired, rearrange, rew
 pub(crate) use search::prove_under;
 pub(crate) use search::{prove, prove_licensed};
 
+fn declaration_refusal(
+    machine: MachineId,
+    obligation: ObligationId,
+    why: &str,
+) -> terminal_check_tables::Refusal {
+    let core = why
+        .strip_prefix("the machine's Identity table cannot be declared: ")
+        .unwrap_or(why);
+    let reason = match core {
+        "an Identity table for a module with no machine"
+        | "a named signature entry has no declaration"
+        | "the same signature entry has two different types"
+        | "a trait operation that is not in the form's Identity table"
+        | "a cited law that is not in the form's Identity table"
+        | "a field outside its record"
+        | "an input whose root has no declared record"
+        | "law names storage outside its telescope"
+        | "Identity operand does not match its declared type"
+        | "an Identity table names no input"
+        | "law scalar names a foreign input"
+        | "mathematical machine outside its signature"
+        | "a construction whose fields differ from its record's"
+        | "a case outside its sum"
+        | "a case construction has the wrong number of fields"
+        | "citation changed the law's endpoints or term table"
+        | "law has no declaration identities for its scalar inputs"
+        | "proof citation changed a type"
+        | "citation changed the selected law operation"
+        | "law has a foreign formal"
+        | "one formal received different values at a single citation"
+        | "law needs a supplied term for each formal" => RefusalReason::ForeignIdentity,
+        _ => RefusalReason::Unsupported,
+    };
+    crate::refusal(reason, machine, Construct::Obligation(obligation), why)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn discharge(
     module: &TerminalModule,
@@ -278,12 +314,21 @@ pub(crate) fn discharge(
             why,
         )
     };
+    let foreign = |why: &str| {
+        crate::refusal(
+            RefusalReason::ForeignIdentity,
+            machine.id,
+            Construct::Obligation(obligation),
+            why,
+        )
+    };
+    let declaration_error = |why: &str| declaration_refusal(machine.id, obligation, why);
     // A machine of a generic check form with const record parameters
     // starts from the form's Identity table, which the kernel checked once.
     // Any other machine has no trait operation or law to share and declares
     // what each obligation names.
     let table = identities
-        .map(|table| table.as_ref().map_err(|why| unavailable(why)))
+        .map(|table| table.as_ref().map_err(|why| declaration_error(why)))
         .transpose()?;
     let mut declarations = match table {
         Some(table) => Declarations::from_table(module, machine, table, entry),
@@ -350,11 +395,15 @@ pub(crate) fn discharge(
             };
             if declared != Some(premise) && !stated().is_some_and(|stated| stated.contains(premise))
             {
-                return Err(unavailable(
+                return Err(foreign(
                     "entry equality differs from its declared requirement",
                 ));
             }
-            premises.push(declarations.identity(actual, &[]).map_err(unavailable)?);
+            premises.push(
+                declarations
+                    .identity(actual, &[])
+                    .map_err(declaration_error)?,
+            );
             citations.push(row);
             continue;
         }
@@ -379,7 +428,7 @@ pub(crate) fn discharge(
         let call = tables
             .invocations
             .get(*invocation)
-            .ok_or_else(|| unavailable("citation lost its invocation"))?;
+            .ok_or_else(|| foreign("citation lost its invocation"))?;
         if let Some(clause) = clause
             && let Callee::Declared(TargetMachineCallable::Machine(callee)) = call.callee
             && law_instances.binary_search(&callee).is_ok()
@@ -389,12 +438,12 @@ pub(crate) fn discharge(
                 let Some(Proposition::DeclarationIdentity(original)) =
                     call.contract.ensures.iter().nth(*clause as usize)
                 else {
-                    return Err(unavailable("citation lost its declared equality"));
+                    return Err(foreign("citation lost its declared equality"));
                 };
                 proofs.push(
                     declarations
                         .cite(callee, *clause, original, actual, &call.contract)
-                        .map_err(unavailable)?,
+                        .map_err(declaration_error)?,
                 );
                 citations.push(row);
                 continue;
@@ -444,10 +493,16 @@ pub(crate) fn discharge(
         if !fresh {
             continue;
         }
-        premises.push(declarations.identity(actual, &[]).map_err(unavailable)?);
+        premises.push(
+            declarations
+                .identity(actual, &[])
+                .map_err(declaration_error)?,
+        );
         citations.push(row);
     }
-    let expected = declarations.identity(goal, &[]).map_err(unavailable)?;
+    let expected = declarations
+        .identity(goal, &[])
+        .map_err(declaration_error)?;
     // An equality of a value an input's field held at entry, such as the
     // instantiated requirement `a.x == b.x`, is a field identity the goal
     // may rebuild a record from. Other scalar equalities stay with the
@@ -529,7 +584,7 @@ pub(crate) fn discharge(
             premises.push(
                 declarations
                     .scalar_identity(left, right)
-                    .map_err(unavailable)?,
+                    .map_err(declaration_error)?,
             );
             citations.push(*row);
             if !connected_contents.contains(left) {
@@ -574,7 +629,7 @@ pub(crate) fn discharge(
         premises.push(
             declarations
                 .scalar_identity(left, right)
-                .map_err(unavailable)?,
+                .map_err(declaration_error)?,
         );
         citations.push(row);
     }
@@ -590,7 +645,7 @@ pub(crate) fn discharge(
             let related = &tables.quotient_soundness[position].related;
             let (statement, sound) = declarations
                 .soundness(position, related, expected)
-                .map_err(unavailable)?;
+                .map_err(declaration_error)?;
             let carrier = FieldCarrier::Clause(related.values[related.left as usize].carrier);
             Some((statement, sound, carrier))
         }
@@ -644,7 +699,7 @@ pub(crate) fn discharge(
     };
     declarations
         .declare_integer_bridges()
-        .map_err(unavailable)?;
+        .map_err(declaration_error)?;
     // A table of ordinary declarations can be extended directly. Rechecking
     // an inductive block also reconstructs its constructor and recursor tables.
     let signature = match table {
@@ -674,7 +729,7 @@ pub(crate) fn discharge(
     // What the premises give through the same-type integer identity bridge.
     let bridged = declarations
         .integer_bridges(&context, &proofs, &mut budget)
-        .map_err(unavailable)?;
+        .map_err(declaration_error)?;
     proofs.extend(bridged);
     let licenses = match (auto_licenses, table) {
         (Some(index_expansion_terms), Some(table)) => {
@@ -786,5 +841,41 @@ mod integer_bridge_tests {
             &subject(1, address),
             &subject(2, address)
         ));
+    }
+
+    #[test]
+    fn declaration_refusal_separates_foreign_table_defects_from_unserved_forms() {
+        use super::declaration_refusal;
+        use semantic_vocabulary::{MachineId, ObligationId};
+        use terminal_check_tables::RefusalReason;
+
+        let machine = MachineId::new(1).expect("nonzero machine id");
+        let obligation = ObligationId::new(1).expect("nonzero obligation id");
+
+        for defect in [
+            "a cited law that is not in the form's Identity table",
+            "a trait operation that is not in the form's Identity table",
+            "citation changed the law's endpoints or term table",
+            "law has a foreign formal",
+            "an input whose root has no declared record",
+        ] {
+            assert_eq!(
+                declaration_refusal(machine, obligation, defect).reason,
+                RefusalReason::ForeignIdentity,
+                "{defect}"
+            );
+        }
+
+        for unserved in [
+            "a path step other than a field has no kernel term",
+            "a product of no fields",
+            "no whole-value mathematical input for this clause operand",
+        ] {
+            assert_eq!(
+                declaration_refusal(machine, obligation, unserved).reason,
+                RefusalReason::Unsupported,
+                "{unserved}"
+            );
+        }
     }
 }

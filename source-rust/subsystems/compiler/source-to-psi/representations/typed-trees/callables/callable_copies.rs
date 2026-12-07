@@ -146,11 +146,11 @@ impl<'source, 'target, 'records> TypeCopy<'source, 'target, 'records> {
                     *type_reference = self.ty(*type_reference)
                 }
                 TypeParameterKind::Proof { contract } => {
-                    *contract = self.signature(contract.clone())
+                    **contract = self.signature((**contract).clone())
                 }
                 TypeParameterKind::Machine { contract } => match contract {
                     MachineParameterContract::Structural(required) => {
-                        *required = self.signature(required.clone())
+                        **required = self.signature((**required).clone())
                     }
                     MachineParameterContract::Nominal {
                         receiving_arguments,

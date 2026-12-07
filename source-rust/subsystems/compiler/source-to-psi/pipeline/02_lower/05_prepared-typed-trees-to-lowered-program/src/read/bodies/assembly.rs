@@ -21,7 +21,7 @@ use language_core::inline_assembly::{
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 use semantic_vocabulary::{MachineId, ServiceId, ServiceReachId, ValueId};
-use symbols::SymbolHandle;
+use symbols::{SymbolHandle, SymbolKind};
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, RefusalSite};
 
 fn foreign(id: MachineId, detail: impl Into<String>) -> Refusal {
@@ -165,9 +165,9 @@ impl Program<'_> {
         AsmInstructionContract,
     )> {
         if !operation.is_admitted() {
-            return Err(refuse_at(
+            return Err(foreign(
                 id,
-                Unserved::Statement("assembly register operation is not admitted by the catalog"),
+                "assembly register operation is not admitted by the catalog",
             ));
         }
         let Some(mnemonic) = asm_intrinsic_mnemonic(name) else {
@@ -211,6 +211,101 @@ impl Program<'_> {
             ));
         }
         Ok((inputs, source_service, service, contract))
+    }
+
+    /// Lower `wrmsr index, entry_stub` when the second operand names a closed
+    /// executable machine declaration rather than a numeric `u64` value, keeping
+    /// the entry-stub identity sealed without exposing a numeric code address.
+    fn assembly_sealed_msr_entry_write(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        index_handle: ExpressionHandle,
+        value_handle: ExpressionHandle,
+        source: SourceOrigin,
+    ) -> Checked<Option<(Statement, &'static [&'static str])>> {
+        let ExpressionNode::Name(path) = self.node(id, value_handle)? else {
+            return Ok(None);
+        };
+        if !path.symbol.is_valid() {
+            return Ok(None);
+        }
+        let kind = self.typed.symbols.get(path.symbol).kind;
+        match kind {
+            SymbolKind::Machine | SymbolKind::State => {}
+            SymbolKind::Data
+            | SymbolKind::Trait
+            | SymbolKind::Proposition
+            | SymbolKind::MathematicalDefinition
+            | SymbolKind::Conformance => {
+                return Err(reject(
+                    id,
+                    source,
+                    "wrmsr sealed entry-stub operand must name a closed executable machine, not a data or proof-only declaration",
+                ));
+            }
+            _ => return Ok(None),
+        }
+        if path.static_application.is_valid() {
+            return Err(reject(
+                id,
+                source,
+                "wrmsr sealed entry-stub operand requires a closed executable machine",
+            ));
+        }
+        let Some(machine_decl) = self.typed.machine_by_own_or_state_symbol(path.symbol) else {
+            return Err(reject(
+                id,
+                source,
+                "wrmsr sealed entry-stub operand must name a closed executable machine",
+            ));
+        };
+        if machine_decl.has_specialization_parameters() {
+            return Err(reject(
+                id,
+                source,
+                "wrmsr sealed entry-stub operand requires a closed non-generic executable machine",
+            ));
+        }
+        let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry("wrmsr") else {
+            return Err(foreign(
+                id,
+                "assembly register operation without an instruction contract",
+            ));
+        };
+        let u32_scalar = ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).expect("u32 is a valid carrier"),
+        );
+        let index = self.expression(id, slots, index_handle, Some(ValueType::plain(u32_scalar)))?;
+        if index.result.and_then(ValueType::scalar) != Some(u32_scalar) {
+            return Err(reject(
+                id,
+                index.source,
+                "wrmsr MSR index operand must have exact type `u32`",
+            ));
+        }
+        let target_symbol = self.call_target_symbol(id, path.symbol)?;
+        self.visible_to(id, target_symbol)?;
+        let target = self.machine(target_symbol)?;
+        let (source_service, service) =
+            self.resolve_assembly_service(id, contract.required_authority, source)?;
+        if service.is_none() {
+            return Err(foreign(
+                id,
+                "wrmsr sealed entry write disagrees with its catalog service authority",
+            ));
+        }
+        Ok(Some((
+            Statement::RegisterAccess {
+                operation: AsmRegisterOperation::ModelSpecificEntryWrite,
+                inputs: vec![index],
+                entry_target: Some(target),
+                source_service,
+                service,
+                source,
+            },
+            contract.clobbers,
+        )))
     }
 
     fn assembly_global_descriptor_table(
@@ -420,31 +515,12 @@ impl Program<'_> {
         let u64_scalar = ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a valid carrier"),
         );
-        let (operands, frame) = if kind == AsmPrivilegeExitKind::InterruptReturn
-            && raw_inputs.len() == 1
-        {
-            let (frame_expr, access) = self.read_descriptor_array_argument(
-                id,
-                slots,
-                raw_inputs[0],
-                64,
-                5,
-                false,
-                "iretq hardware frame",
-                source,
-            )?;
-            (Vec::new(), Some((frame_expr, access)))
-        } else {
-            if raw_inputs.len() != kind.input_count() {
-                return Err(reject(
-                    id,
-                    source,
-                    "privilege-exit instruction operand count disagrees with its catalog signature",
-                ));
-            }
-            let mut operands = Vec::with_capacity(raw_inputs.len());
-            for &input in raw_inputs {
-                let expr = self.expression(id, slots, input, Some(ValueType::plain(u64_scalar)))?;
+        let read_u64_operands = |this: &mut Self,
+                                 handles: &[ExpressionHandle]|
+         -> Checked<Vec<Expression>> {
+            let mut operands = Vec::with_capacity(handles.len());
+            for &input in handles {
+                let expr = this.expression(id, slots, input, Some(ValueType::plain(u64_scalar)))?;
                 if expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
                     return Err(reject(
                         id,
@@ -454,13 +530,119 @@ impl Program<'_> {
                 }
                 operands.push(expr);
             }
-            (operands, None)
+            Ok(operands)
+        };
+        let (kind, operands, frame, restored_registers) = match (kind, raw_inputs.len()) {
+            (AsmPrivilegeExitKind::InterruptReturn, 1) => {
+                let (frame_expr, access) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    raw_inputs[0],
+                    64,
+                    5,
+                    false,
+                    "iretq hardware frame",
+                    source,
+                )?;
+                (
+                    AsmPrivilegeExitKind::InterruptReturn,
+                    Vec::new(),
+                    Some((frame_expr, access)),
+                    None,
+                )
+            }
+            (AsmPrivilegeExitKind::InterruptReturn, 2) => {
+                let (frame_expr, frame_access) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    raw_inputs[0],
+                    64,
+                    5,
+                    false,
+                    "iretq hardware frame",
+                    source,
+                )?;
+                let (regs_expr, regs_access) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    raw_inputs[1],
+                    64,
+                    15,
+                    false,
+                    "iretq restored register block",
+                    source,
+                )?;
+                (
+                    AsmPrivilegeExitKind::InterruptReturnFullContext,
+                    Vec::new(),
+                    Some((frame_expr, frame_access)),
+                    Some((regs_expr, regs_access)),
+                )
+            }
+            (AsmPrivilegeExitKind::InterruptReturn, 5) => (
+                AsmPrivilegeExitKind::InterruptReturn,
+                read_u64_operands(self, raw_inputs)?,
+                None,
+                None,
+            ),
+            (AsmPrivilegeExitKind::InterruptReturn, 6) => {
+                let operands = read_u64_operands(self, &raw_inputs[..5])?;
+                let (regs_expr, regs_access) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    raw_inputs[5],
+                    64,
+                    15,
+                    false,
+                    "iretq restored register block",
+                    source,
+                )?;
+                (
+                    AsmPrivilegeExitKind::InterruptReturnFullContext,
+                    operands,
+                    None,
+                    Some((regs_expr, regs_access)),
+                )
+            }
+            (AsmPrivilegeExitKind::SystemReturn, 2) => (
+                AsmPrivilegeExitKind::SystemReturn,
+                read_u64_operands(self, raw_inputs)?,
+                None,
+                None,
+            ),
+            (AsmPrivilegeExitKind::SystemReturn, 4) => {
+                let operands = read_u64_operands(self, &raw_inputs[..3])?;
+                let (regs_expr, regs_access) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    raw_inputs[3],
+                    64,
+                    15,
+                    false,
+                    "sysretq restored register block",
+                    source,
+                )?;
+                (
+                    AsmPrivilegeExitKind::SystemReturnFullContext,
+                    operands,
+                    None,
+                    Some((regs_expr, regs_access)),
+                )
+            }
+            _ => {
+                return Err(reject(
+                    id,
+                    source,
+                    "privilege-exit instruction operand count disagrees with its catalog signature",
+                ));
+            }
         };
         Ok((
             Statement::PrivilegeExit {
                 kind,
                 operands,
                 frame,
+                restored_registers,
                 source_machine_control,
                 machine_control,
                 source_interrupt_control,
@@ -488,12 +670,25 @@ impl Program<'_> {
         if let Some(operation) = AsmRegisterOperation::from_intrinsic_name(name)
             && !operation.produces_value()
         {
+            if operation == AsmRegisterOperation::ModelSpecificWrite
+                && let [index_handle, value_handle] = raw_inputs
+                && let Some(statement) = self.assembly_sealed_msr_entry_write(
+                    id,
+                    slots,
+                    *index_handle,
+                    *value_handle,
+                    source,
+                )?
+            {
+                return Ok(Some(statement));
+            }
             let (inputs, source_service, service, contract) =
                 self.assembly_register_operation(id, slots, name, operation, raw_inputs, source)?;
             return Ok(Some((
                 Statement::RegisterAccess {
                     operation,
                     inputs,
+                    entry_target: None,
                     source_service,
                     service,
                     source,
@@ -762,13 +957,23 @@ impl Program<'_> {
                 "descriptor control entry-count operand must be a closed constant",
             ));
         };
+        if !self
+            .typed
+            .type_reference_table
+            .contains_type_reference(reference)
+        {
+            return Err(foreign(
+                id,
+                "descriptor control entry-count operand has an invalid type reference",
+            ));
+        }
         let literal = self
             .typed
             .static_const_literal_from_type_reference(reference)
             .ok_or_else(|| {
-                refuse_at(
+                crate::publication::identity(
                     id,
-                    Unserved::Call("descriptor control entry-count operand has no integer value"),
+                    "descriptor control entry-count operand has no integer value",
                 )
             })?;
         let value = literal
@@ -783,6 +988,59 @@ impl Program<'_> {
                 format!("descriptor-table entry count must be within {min_entries}..=8192"),
             )),
         }
+    }
+
+    fn validate_descriptor_control_call_shape(
+        &self,
+        id: MachineId,
+        call: &TableCallExpression,
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        let namespace = self
+            .typed
+            .expression_table
+            .name_path_node(call.receiver)
+            .map_or_else(SymbolHandle::invalid, |path| path.symbol);
+        if call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(reject(
+                id,
+                source,
+                "synchronous descriptor control operation does not suspend or block",
+            ));
+        }
+        if !call.evidence_arguments.is_empty() {
+            return Err(reject(
+                id,
+                source,
+                "descriptor control call does not accept evidence arguments",
+            ));
+        }
+        if call.receiver.is_valid() && !self.names_requirement(call.target_symbol, namespace) {
+            return Err(reject(
+                id,
+                source,
+                "descriptor control call cannot take a runtime value receiver",
+            ));
+        }
+        if call.build_selection.is_valid()
+            || call.static_requirement_dispatch.is_some()
+            || call.requirement_application.is_valid()
+            || call.exact_coercion_target.is_valid()
+            || call.static_machine_parameter.is_valid()
+            || call.quotient_operation.is_some()
+            || call.private_layout_operation.is_some()
+            || call.installed_interrupt_operation.is_some()
+            || call.layout_query.is_some()
+            || call.native_code_layout.is_some()
+        {
+            return Err(foreign(
+                id,
+                "descriptor control call carries conflicting call metadata",
+            ));
+        }
+        Ok(())
     }
 
     pub(in crate::read) fn descriptor_control_call_expression(
@@ -812,7 +1070,6 @@ impl Program<'_> {
         ) {
             return Ok(None);
         }
-        let unavailable = |what| refuse_at(id, Unserved::Call(what));
         self.visible_to(id, machine_symbol)?;
         self.direct_selection(
             id,
@@ -820,37 +1077,7 @@ impl Program<'_> {
             call.authored_call_selection,
             call.authored_call_binding,
         )?;
-        let namespace = self
-            .typed
-            .expression_table
-            .name_path_node(call.receiver)
-            .map_or_else(SymbolHandle::invalid, |path| path.symbol);
-        if call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
-        {
-            return Err(reject(
-                id,
-                source,
-                "synchronous descriptor control operation does not suspend or block",
-            ));
-        }
-        if (call.receiver.is_valid() && !self.names_requirement(call.target_symbol, namespace))
-            || call.build_selection.is_valid()
-            || call.static_requirement_dispatch.is_some()
-            || call.requirement_application.is_valid()
-            || call.exact_coercion_target.is_valid()
-            || call.static_machine_parameter.is_valid()
-            || !call.evidence_arguments.is_empty()
-            || call.quotient_operation.is_some()
-            || call.private_layout_operation.is_some()
-            || call.installed_interrupt_operation.is_some()
-            || call.layout_query.is_some()
-            || call.native_code_layout.is_some()
-        {
-            return Err(unavailable(
-                "descriptor control call has another call operation or value receiver",
-            ));
-        }
+        self.validate_descriptor_control_call_shape(id, call, source)?;
         let (source_service, service) = self.resolve_service_vocabulary(
             id,
             CoreVocabulary::MachineControlService,
@@ -1211,6 +1438,16 @@ impl Program<'_> {
                         }
                     }
                     continue;
+                }
+                if matches!(
+                    row,
+                    StatementNode::AssemblyFact(fact) if fact.kind == AssemblyFactKind::Requires
+                ) {
+                    return Err(reject(
+                        id,
+                        default_site,
+                        "assembly block precondition must appear before instructions",
+                    ));
                 }
                 let StatementNode::Assignment(assignment) = row else {
                     return Err(unsupported(
@@ -1876,5 +2113,64 @@ mod tests {
                 .reason,
             Unsupported
         );
+    }
+
+    #[test]
+    fn unadmitted_register_write_and_descriptor_control_refusals_classify_accurately() {
+        use language_core::inline_assembly::{AsmControlRegister, AsmSystemRegister};
+
+        let machine = MachineId::new(1).unwrap();
+        let source = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let (mut typed, owner) = empty_typed();
+
+        let unadmitted =
+            AsmRegisterOperation::SystemWrite(AsmSystemRegister::Control(AsmControlRegister::Cr2));
+        assert!(!unadmitted.is_admitted());
+        let refused = Program::new(&typed, false)
+            .assembly_register_operation(machine, &[], "asm#write_cr2", unadmitted, &[], source)
+            .expect_err("unadmitted catalog write must refuse as ForeignIdentity");
+        assert_eq!(refused.reason, ForeignIdentity);
+
+        let recv = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let program = Program::new(&typed, false);
+
+        // Positive: plain direct call with no extra receiver, evidence, or conflicting metadata.
+        let clean = TableCallExpression {
+            target_symbol: owner,
+            ..Default::default()
+        };
+        program
+            .validate_descriptor_control_call_shape(machine, &clean, source)
+            .expect("clean descriptor control call shape must pass");
+
+        let with_evidence = TableCallExpression {
+            target_symbol: owner,
+            evidence_arguments: vec![Identifier::generated("E")].into_boxed_slice(),
+            ..Default::default()
+        };
+        let evidence_err = program
+            .validate_descriptor_control_call_shape(machine, &with_evidence, source)
+            .expect_err("evidence arguments on descriptor control must reject as Violation");
+        assert_eq!(evidence_err.reason, Violation);
+
+        let with_receiver = TableCallExpression {
+            target_symbol: owner,
+            receiver: recv,
+            ..Default::default()
+        };
+        let receiver_err = program
+            .validate_descriptor_control_call_shape(machine, &with_receiver, source)
+            .expect_err("runtime receiver on descriptor control must reject as Violation");
+        assert_eq!(receiver_err.reason, Violation);
+
+        let conflicting = TableCallExpression {
+            target_symbol: owner,
+            static_machine_parameter: owner,
+            ..Default::default()
+        };
+        let conflict_err = program
+            .validate_descriptor_control_call_shape(machine, &conflicting, source)
+            .expect_err("conflicting call metadata must refuse as ForeignIdentity");
+        assert_eq!(conflict_err.reason, ForeignIdentity);
     }
 }

@@ -412,6 +412,7 @@ impl Lowering<'_> {
             Statement::RegisterAccess {
                 operation,
                 inputs,
+                entry_target,
                 service,
                 source,
                 ..
@@ -462,6 +463,9 @@ impl Lowering<'_> {
                             (AsmRegisterOperation::ProcessorHalt, []) => {
                                 terminal_psi::RegisterAccessEvent::ProcessorHalt
                             }
+                            (AsmRegisterOperation::SwapGsBase, []) => {
+                                terminal_psi::RegisterAccessEvent::SwapGsBase
+                            }
                             (AsmRegisterOperation::MemoryFence(kind), []) => {
                                 terminal_psi::RegisterAccessEvent::MemoryFence { kind }
                             }
@@ -484,6 +488,17 @@ impl Lowering<'_> {
                                 terminal_psi::RegisterAccessEvent::ModelSpecificWrite {
                                     index: *index,
                                     value: *value,
+                                }
+                            }
+                            (AsmRegisterOperation::ModelSpecificEntryWrite, [index]) => {
+                                let target = entry_target.ok_or_else(|| {
+                                    self.internal(
+                                        "sealed MSR entry write is missing its target machine",
+                                    )
+                                })?;
+                                terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite {
+                                    index: *index,
+                                    target,
                                 }
                             }
                             _ => {
@@ -516,6 +531,22 @@ impl Lowering<'_> {
                         ObligationKind::AssemblyInstructionContract {
                             site: terminal_check_tables::obligations::ExecutionSite::Operation(id),
                             check: terminal_check_tables::obligations::AssemblyInstructionCheck::Cr3RootAddress,
+                        },
+                        before,
+                        *source,
+                    );
+                }
+                if matches!(
+                    &kind,
+                    terminal_psi::OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { .. },
+                        ..
+                    }
+                ) {
+                    self.obligation(
+                        ObligationKind::AssemblyInstructionContract {
+                            site: terminal_check_tables::obligations::ExecutionSite::Operation(id),
+                            check: terminal_check_tables::obligations::AssemblyInstructionCheck::MsrSealedEntryIndex,
                         },
                         before,
                         *source,
@@ -602,6 +633,7 @@ impl Lowering<'_> {
                 kind,
                 operands,
                 frame,
+                restored_registers,
                 machine_control,
                 interrupt_control,
                 source,
@@ -651,9 +683,26 @@ impl Lowering<'_> {
                     words
                 };
                 let site = self.current()?;
+                let restored_registers = if let Some((regs_expr, access)) = restored_registers {
+                    let lent = continuing!(self.lend(regs_expr, *access, false));
+                    let arguments = self.structural_arguments(
+                        vec![lent.argument],
+                        terminal_check_tables::obligations::ExecutionSite::Block(site),
+                        *source,
+                    )?;
+                    let [argument] = arguments.try_into().map_err(|_| {
+                        self.internal(
+                            "full-context privilege exit requires one register-block borrow",
+                        )
+                    })?;
+                    Some(argument)
+                } else {
+                    None
+                };
                 let before = self.here()?;
                 let checks: &[Check] = match kind {
-                    AsmPrivilegeExitKind::InterruptReturn => &[
+                    AsmPrivilegeExitKind::InterruptReturn
+                    | AsmPrivilegeExitKind::InterruptReturnFullContext => &[
                         Check::IretCanonicalRip,
                         Check::IretCanonicalRsp,
                         Check::IretSelectors,
@@ -661,6 +710,13 @@ impl Lowering<'_> {
                     ],
                     AsmPrivilegeExitKind::SystemReturn => &[
                         Check::SysretCanonicalUserRip,
+                        Check::TrapSafeRflags,
+                        Check::SysretStarConfiguration,
+                        Check::SysretLstarConfiguration,
+                    ],
+                    AsmPrivilegeExitKind::SystemReturnFullContext => &[
+                        Check::SysretCanonicalUserRip,
+                        Check::SysretCanonicalUserRsp,
                         Check::TrapSafeRflags,
                         Check::SysretStarConfiguration,
                         Check::SysretLstarConfiguration,
@@ -683,6 +739,7 @@ impl Lowering<'_> {
                     interrupt_control: *interrupt_control,
                     kind: *kind,
                     operands: lowered,
+                    restored_registers,
                 })?;
                 Ok(Reached::Ended(*source))
             }
@@ -811,7 +868,7 @@ impl Lowering<'_> {
                 *self.slot_mut(*slot)? = Some(bound);
                 Ok(Reached::Value(()))
             }
-            Statement::Observe { slot, value } => self.observe(*slot, value),
+            Statement::Observe { slot, value, .. } => self.observe(*slot, value),
             Statement::CaptureReference { slot, original } => {
                 let bound = *self.slot_mut(*original)?;
                 if !matches!(
@@ -1079,17 +1136,12 @@ impl Lowering<'_> {
     /// Lowers `crash Cause;` by adding a `CrashCoverage` check and a
     /// no-successor terminator. `frontier_lower_bound` stays empty without
     /// active claims.
+    ///
+    /// `site_guard` records the scalar path decisions along the route to the
+    /// crash; when inside a case arm, stage 06 also has the active case fact
+    /// from `SelectCase` when checking `CrashCoverage` against the machine's
+    /// published `crashes?` contract.
     fn crash(&mut self, cause: CrashCause, source: SourceOrigin) -> Checked<()> {
-        // The site guard conjoins prior branch decisions (`value == bool`).
-        // A case dispatch choice is not a scalar value, so we refuse crashes
-        // inside case arms rather than emit an over-broad guard.
-        if !self.selected.is_empty() {
-            return Err(refuse(
-                self.id,
-                self.current.map_or(Construct::Machine, Construct::Block),
-                Unserved::Transition("crash in a case arm"),
-            ));
-        }
         let site = self.current()?;
         let before = self.here()?;
         let site_guard =
@@ -1695,14 +1747,21 @@ impl Lowering<'_> {
         let join = self.block(source);
         let result = match result_type {
             None => Value::Unit,
-            Some(ValueType::Scalar(scalar_type, _)) => {
-                let result = self.value(
-                    scalar_type,
-                    ValueOrigin::BlockParameter {
-                        block: join,
-                        position: 0,
-                    },
-                );
+            Some(value_type @ (ValueType::Scalar(..) | ValueType::Rigid(_))) => {
+                let (scalar_type, rigid) = value_type
+                    .declared()
+                    .ok_or_else(|| self.internal("a match join value has no declaration"))?;
+                let result = self
+                    .tables
+                    .values
+                    .push(terminal_check_tables::values::ValueRow {
+                        scalar_type,
+                        origin: ValueOrigin::BlockParameter {
+                            block: join,
+                            position: 0,
+                        },
+                        rigid,
+                    });
                 self.parameter(join, result, scalar_type)?;
                 Value::Scalar(result)
             }
@@ -1749,9 +1808,6 @@ impl Lowering<'_> {
                 let named = self.exact_root(place)?;
                 self.name_contents(named, ValueType::record(record))?;
                 Value::Record(place)
-            }
-            Some(ValueType::Rigid(_)) => {
-                return Err(self.internal("a rigid match result has no established join"));
             }
         };
         let join_reads = JoinReads::new(

@@ -246,3 +246,237 @@ pub struct StaticRequirementDispatch {
     pub realization_machine: symbols::SymbolHandle,
     pub realization_state: symbols::SymbolHandle,
 }
+
+#[derive(Clone, Default)]
+pub struct CapturedMachineApplicationTable {
+    arena: arena::RootedArena<CapturedMachineApplication>,
+    by_instance: std::sync::Arc<
+        arena::HandleKeyMap<
+            symbols::SymbolHandle,
+            Vec<(arena::Handle<CapturedMachineApplication>, u32)>,
+        >,
+    >,
+}
+
+impl PartialEq for CapturedMachineApplicationTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.arena == other.arena
+    }
+}
+
+impl Eq for CapturedMachineApplicationTable {}
+
+impl std::fmt::Debug for CapturedMachineApplicationTable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.arena, formatter)
+    }
+}
+
+impl std::ops::Deref for CapturedMachineApplicationTable {
+    type Target = arena::RootedArena<CapturedMachineApplication>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.arena
+    }
+}
+
+impl record_storage::Record for CapturedMachineApplicationTable {
+    fn write(
+        &self,
+        writer: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        self.arena.write(writer)
+    }
+
+    fn read<Context>(
+        reader: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let arena = arena::RootedArena::<CapturedMachineApplication>::read(reader)?;
+        Ok(Self::from_rooted_arena(arena))
+    }
+}
+
+impl From<arena::Arena<CapturedMachineApplication>> for CapturedMachineApplicationTable {
+    fn from(arena: arena::Arena<CapturedMachineApplication>) -> Self {
+        Self::from_rooted_arena(arena.into())
+    }
+}
+
+impl From<arena::RootedArena<CapturedMachineApplication>> for CapturedMachineApplicationTable {
+    fn from(arena: arena::RootedArena<CapturedMachineApplication>) -> Self {
+        Self::from_rooted_arena(arena)
+    }
+}
+
+/// Mutable handle guard for a row in [`CapturedMachineApplicationTable`].
+/// Reindexes `by_instance` on drop only if the declaration instances changed.
+pub struct CapturedMachineApplicationMut<'a> {
+    table: &'a mut CapturedMachineApplicationTable,
+    handle: arena::Handle<CapturedMachineApplication>,
+    old_instances: Vec<symbols::SymbolHandle>,
+}
+
+impl std::ops::Deref for CapturedMachineApplicationMut<'_> {
+    type Target = CapturedMachineApplication;
+
+    fn deref(&self) -> &Self::Target {
+        self.table.arena.get(self.handle)
+    }
+}
+
+impl std::ops::DerefMut for CapturedMachineApplicationMut<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.table.arena.get_mut(self.handle)
+    }
+}
+
+impl Drop for CapturedMachineApplicationMut<'_> {
+    fn drop(&mut self) {
+        let changed = {
+            let declarations = &self.table.arena.get(self.handle).declarations;
+            declarations.len() != self.old_instances.len()
+                || declarations
+                    .iter()
+                    .zip(&self.old_instances)
+                    .any(|(decl, &old)| decl.instance != old)
+        };
+        if changed {
+            self.table
+                .reindex_declarations(self.handle, &self.old_instances);
+        }
+    }
+}
+
+impl CapturedMachineApplicationTable {
+    pub fn from_rooted_arena(arena: arena::RootedArena<CapturedMachineApplication>) -> Self {
+        let mut by_instance: arena::HandleKeyMap<
+            symbols::SymbolHandle,
+            Vec<(arena::Handle<CapturedMachineApplication>, u32)>,
+        > = arena::HandleKeyMap::default();
+        for (handle, application) in arena.iter() {
+            for (position, declaration) in application.declarations.iter().enumerate() {
+                by_instance
+                    .entry(declaration.instance)
+                    .or_default()
+                    .push((handle, position as u32));
+            }
+        }
+        Self {
+            arena,
+            by_instance: std::sync::Arc::new(by_instance),
+        }
+    }
+
+    pub fn declarations_for_instance(
+        &self,
+        instance: symbols::SymbolHandle,
+    ) -> &[(arena::Handle<CapturedMachineApplication>, u32)] {
+        if !instance.is_valid() {
+            return &[];
+        }
+        self.by_instance
+            .get(&instance)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn insert(
+        &mut self,
+        application: CapturedMachineApplication,
+    ) -> arena::Handle<CapturedMachineApplication> {
+        let handle = self.arena.insert(application);
+        if !self.arena.get(handle).declarations.is_empty() {
+            let map = std::sync::Arc::make_mut(&mut self.by_instance);
+            for (position, declaration) in self.arena.get(handle).declarations.iter().enumerate() {
+                insert_captured_entry_ordered(
+                    map.entry(declaration.instance).or_default(),
+                    (handle, position as u32),
+                );
+            }
+        }
+        handle
+    }
+
+    pub fn get_mut(
+        &mut self,
+        handle: arena::Handle<CapturedMachineApplication>,
+    ) -> CapturedMachineApplicationMut<'_> {
+        let old_instances = self
+            .arena
+            .get(handle)
+            .declarations
+            .iter()
+            .map(|decl| decl.instance)
+            .collect();
+        CapturedMachineApplicationMut {
+            table: self,
+            handle,
+            old_instances,
+        }
+    }
+
+    pub fn free(&mut self, handle: arena::Handle<CapturedMachineApplication>) -> bool {
+        if !self.arena.is_valid(handle) {
+            return false;
+        }
+        let old_instances: Vec<_> = self
+            .arena
+            .get(handle)
+            .declarations
+            .iter()
+            .map(|decl| decl.instance)
+            .collect();
+        let freed = self.arena.free(handle);
+        if freed && !old_instances.is_empty() {
+            let map = std::sync::Arc::make_mut(&mut self.by_instance);
+            for instance in old_instances {
+                if let Some(rows) = map.get_mut(&instance) {
+                    rows.retain(|&(existing, _)| existing != handle);
+                    if rows.is_empty() {
+                        map.remove(&instance);
+                    }
+                }
+            }
+        }
+        freed
+    }
+
+    fn reindex_declarations(
+        &mut self,
+        handle: arena::Handle<CapturedMachineApplication>,
+        old_instances: &[symbols::SymbolHandle],
+    ) {
+        let map = std::sync::Arc::make_mut(&mut self.by_instance);
+        for &instance in old_instances {
+            if let Some(rows) = map.get_mut(&instance) {
+                rows.retain(|&(existing, _)| existing != handle);
+                if rows.is_empty() {
+                    map.remove(&instance);
+                }
+            }
+        }
+        for (position, declaration) in self.arena.get(handle).declarations.iter().enumerate() {
+            insert_captured_entry_ordered(
+                map.entry(declaration.instance).or_default(),
+                (handle, position as u32),
+            );
+        }
+    }
+}
+
+fn insert_captured_entry_ordered(
+    rows: &mut Vec<(arena::Handle<CapturedMachineApplication>, u32)>,
+    entry: (arena::Handle<CapturedMachineApplication>, u32),
+) {
+    let key = (entry.0.arena_index(), entry.1);
+    match rows.last() {
+        None => rows.push(entry),
+        Some(last) if (last.0.arena_index(), last.1) < key => rows.push(entry),
+        Some(_) => {
+            let pos = rows.partition_point(|existing| (existing.0.arena_index(), existing.1) < key);
+            if rows.get(pos) != Some(&entry) {
+                rows.insert(pos, entry);
+            }
+        }
+    }
+}

@@ -833,6 +833,8 @@ mod conformance_storage_tests {
         let mut lowerer = Lowerer {
             typed_trees: program,
             source_trees: &source,
+            generic_origins:
+                crate::types::type_reference::generic_origins::GenericOriginIndex::build(&source),
             source_owner: SymbolHandle::invalid(),
             type_reference_exposure: None,
             admits_contract_policy_operators: false,

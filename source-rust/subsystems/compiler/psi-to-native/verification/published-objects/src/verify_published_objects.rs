@@ -283,7 +283,7 @@ fn verify_physical_origins(
         diagnostics::Diagnostic::error(message)
             .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     };
-    frame_planning::PhysicalEmissionFactsAudit {
+    register_allocation::PhysicalEmissionFactsAudit {
         program,
         layout: &current.program().frame,
         semantic: &facts.semantic.program,

@@ -298,7 +298,7 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
     let native_07 = find_row(
         &rows,
         "Product (linux_x86_64)",
-        "Native 07: OptimizedInstructions -> PostAllocationMachine",
+        "Native 07: OptimizedInstructions -> FramedBody",
     );
     let native_11 = find_row(
         &rows,

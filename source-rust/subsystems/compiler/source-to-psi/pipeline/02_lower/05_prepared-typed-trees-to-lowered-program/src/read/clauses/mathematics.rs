@@ -352,7 +352,14 @@ impl<'t> Program<'t> {
         // A definition typing could not finish holds a deferred request
         // (`crate::source_state::deferred_refusals`); its body is never read through.
         self.served(id, definition.symbol)?;
-        if call.receiver.is_valid() || !call.evidence_arguments.is_empty() {
+        if call.receiver.is_valid() {
+            return Err(crate::reject(
+                id,
+                no_span,
+                "mathematical definition cannot be called with a receiver",
+            ));
+        }
+        if !call.evidence_arguments.is_empty() {
             return Err(unserved("open mathematical premise application"));
         }
         // Each binder stands for the static argument the call writes for it,
@@ -408,6 +415,17 @@ impl<'t> Program<'t> {
             for (binder, argument) in matched_binders.iter().zip(&call.machine_arguments) {
                 match binder {
                     DefinitionBinder::Level(_) => {
+                        if argument
+                            .const_literal
+                            .as_ref()
+                            .is_some_and(|literal| literal.is_negative())
+                        {
+                            return Err(crate::reject(
+                                id,
+                                no_span,
+                                "mathematical universe level argument cannot be negative",
+                            ));
+                        }
                         let valid_level = argument
                             .const_literal
                             .as_ref()
@@ -420,7 +438,25 @@ impl<'t> Program<'t> {
                                     .nodes()
                                     .is_valid(argument.symbol)
                                 && self.typed.symbols.get(argument.symbol).kind
-                                    == symbols::SymbolKind::TypeParameter);
+                                    == symbols::SymbolKind::TypeParameter)
+                            || (argument.type_reference.is_valid()
+                                && self
+                                    .typed
+                                    .type_reference_table
+                                    .contains_type_reference(argument.type_reference)
+                                && matches!(
+                                    sort_level(
+                                        self.typed,
+                                        self.typed
+                                            .type_reference_table
+                                            .type_reference(argument.type_reference),
+                                        &level_binders,
+                                    ),
+                                    Some(
+                                        mathematical_kernel::Level::Constant(0)
+                                            | mathematical_kernel::Level::Parameter(_)
+                                    )
+                                ));
                         if !valid_level {
                             return Err(unserved(
                                 "mathematical premise level binder without a level argument",
@@ -547,6 +583,12 @@ impl<'t> Program<'t> {
                             {
                                 actual_inputs
                                     .bind_carrier(*symbol, MathematicalCarrier::Scalar(scalar));
+                            } else if argument.type_reference.is_valid()
+                                && let Ok(value_type @ crate::body::ValueType::Record(..)) =
+                                    self.value_type(id, argument.type_reference)
+                            {
+                                actual_inputs
+                                    .bind_carrier(*symbol, MathematicalCarrier::Record(value_type));
                             } else if arg_symbol.is_valid()
                                 && self.typed.symbols.symbols().nodes().is_valid(arg_symbol)
                                 && let Some(atom) = self.typed.symbols.builtin_type_atom(arg_symbol)
@@ -699,18 +741,16 @@ impl<'t> Program<'t> {
                     if actual
                         != crate::body::ValueType::Scalar(scalar, crate::body::Qualification::NONE)
                     {
-                        if actual.qualified(crate::body::Qualification::NONE)
-                            != Some(crate::body::ValueType::plain(scalar))
-                        {
-                            return Err(crate::reject(
-                                id,
-                                crate::SourceOrigin::of(
-                                    self.typed.expression_table.source_span(*argument),
-                                ),
-                                "mathematical premise input carrier differs",
-                            ));
-                        }
-                        return Err(unserved("qualified mathematical premise input"));
+                        return Err(self.mistyped(
+                            id,
+                            crate::SourceOrigin::of(
+                                self.typed.expression_table.source_span(*argument),
+                            ),
+                            crate::read::rejections::Destination::Parameter,
+                            Some(crate::body::ValueType::plain(scalar)),
+                            Some(actual),
+                            "qualified mathematical premise input",
+                        ));
                     }
                     bound.push((parameter.symbol, term));
                 }
@@ -797,27 +837,131 @@ impl<'t> Program<'t> {
             MathematicalType::Application { callee, arguments } => {
                 let MathematicalType::Ordinary(callee_ref) = *self.typed.mathematical_type(callee)
                 else {
-                    return Err(unserved(
+                    return Err(crate::reject(
+                        id,
+                        no_span,
                         "mathematical evidence codomain callee is not a named predicate",
                     ));
                 };
-                let callee_symbol = match self.typed.type_reference_table.type_reference(callee_ref)
-                {
-                    TypeReferenceNode::Named { symbol, .. } => *symbol,
-                    TypeReferenceNode::Generic { base_symbol, .. } => *base_symbol,
-                    _ => {
-                        return Err(unserved(
-                            "mathematical evidence codomain callee is not a named predicate",
-                        ));
-                    }
-                };
+                let (callee_symbol, static_args) =
+                    match self.typed.type_reference_table.type_reference(callee_ref) {
+                        TypeReferenceNode::Named { symbol, .. } => (*symbol, Vec::new()),
+                        TypeReferenceNode::Generic {
+                            base_symbol,
+                            arguments,
+                            ..
+                        } => (
+                            *base_symbol,
+                            self.typed
+                                .type_reference_table
+                                .type_reference_handles(*arguments)
+                                .to_vec(),
+                        ),
+                        _ => {
+                            return Err(crate::reject(
+                                id,
+                                no_span,
+                                "mathematical evidence codomain callee is not a named predicate",
+                            ));
+                        }
+                    };
                 let (definition_index, definition) =
                     self.mathematical_definition(callee_symbol).ok_or_else(|| {
-                        unserved(
+                        crate::reject(
+                            id,
+                            no_span,
                             "mathematical evidence codomain must name a transparent mathematical predicate",
                         )
                     })?;
                 self.served(id, definition.symbol)?;
+                let binders = self.definition_binders(id, definition)?;
+                let level_binders: Vec<SymbolHandle> = binders
+                    .iter()
+                    .filter_map(|binder| match binder {
+                        DefinitionBinder::Level(symbol) => Some(*symbol),
+                        _ => None,
+                    })
+                    .collect();
+                let mut actual_inputs = MathematicalInputs::empty();
+                let mut bound = Vec::new();
+                if binders.is_empty() {
+                    if !static_args.is_empty() {
+                        return Err(crate::reject(
+                            id,
+                            no_span,
+                            "mathematical evidence codomain predicate takes no static arguments",
+                        ));
+                    }
+                } else {
+                    let leading_levels = binders
+                        .iter()
+                        .take_while(|binder| matches!(binder, DefinitionBinder::Level(_)))
+                        .count();
+                    let elided = binders
+                        .len()
+                        .checked_sub(static_args.len())
+                        .filter(|&missing| missing <= leading_levels)
+                        .ok_or_else(|| {
+                            crate::reject(
+                                id,
+                                no_span,
+                                "mathematical evidence codomain without an argument for each binder",
+                            )
+                        })?;
+                    for (binder, &arg_ref) in binders[elided..].iter().zip(&static_args) {
+                        match binder {
+                            DefinitionBinder::Level(_) => {
+                                let valid_level = self
+                                    .typed
+                                    .type_reference_table
+                                    .contains_type_reference(arg_ref)
+                                    && matches!(
+                                        sort_level(
+                                            self.typed,
+                                            self.typed.type_reference_table.type_reference(arg_ref),
+                                            &level_binders,
+                                        ),
+                                        Some(
+                                            mathematical_kernel::Level::Constant(0)
+                                                | mathematical_kernel::Level::Parameter(_)
+                                        )
+                                    );
+                                if !valid_level {
+                                    return Err(unserved(
+                                        "mathematical evidence codomain level binder without a level argument",
+                                    ));
+                                }
+                            }
+                            DefinitionBinder::Type(symbol) => {
+                                if let Ok(scalar) = crate::read::logical::scalar_type(
+                                    self.typed,
+                                    id,
+                                    arg_ref,
+                                    MathematicalAddressContext::of(scope),
+                                ) {
+                                    actual_inputs
+                                        .bind_carrier(*symbol, MathematicalCarrier::Scalar(scalar));
+                                } else if let Ok(value_type @ crate::body::ValueType::Record(..)) =
+                                    self.value_type(id, arg_ref)
+                                {
+                                    actual_inputs.bind_carrier(
+                                        *symbol,
+                                        MathematicalCarrier::Record(value_type),
+                                    );
+                                } else {
+                                    return Err(unserved(
+                                        "mathematical evidence codomain type argument is not a scalar or record",
+                                    ));
+                                }
+                            }
+                            DefinitionBinder::Value(..) => {
+                                return Err(unserved(
+                                    "mathematical evidence codomain value binder is not yet served",
+                                ));
+                            }
+                        }
+                    }
+                }
                 let parameters = self.typed.mathematical_parameters(definition.parameters);
                 let arg_handles = self
                     .typed
@@ -839,8 +983,8 @@ impl<'t> Program<'t> {
                         "mathematical evidence codomain argument count differs from predicate",
                     ));
                 }
-                let mut bound = Vec::with_capacity(parameters.len());
-                let actual_inputs = MathematicalInputs::empty();
+                bound.reserve(parameters.len());
+                let mut record_arguments = Vec::new();
                 for (parameter, argument) in parameters.iter().zip(arg_handles) {
                     if !self.typed.mathematical_types.is_valid(parameter.ty) {
                         return Err(foreign(
@@ -853,32 +997,66 @@ impl<'t> Program<'t> {
                     else {
                         return Err(unserved("higher-order mathematical predicate input"));
                     };
-                    let scalar = crate::read::logical::scalar_type(
-                        self.typed,
-                        id,
-                        *reference,
-                        MathematicalAddressContext::of(scope),
-                    )?;
-                    let (term, actual) = self
-                        .clause_term(id, scope, argument, ClauseUse::Scalar(Some(scalar)))?
-                        .scalar(id)?;
-                    if actual
-                        != crate::body::ValueType::Scalar(scalar, crate::body::Qualification::NONE)
+                    let carrier = if self
+                        .typed
+                        .type_reference_table
+                        .contains_type_reference(*reference)
+                        && let TypeReferenceNode::Named { symbol, .. } =
+                            self.typed.type_reference_table.type_reference(*reference)
+                        && let Some(bound_carrier) = actual_inputs.carrier_argument(*symbol)
                     {
-                        if actual.qualified(crate::body::Qualification::NONE)
-                            != Some(crate::body::ValueType::plain(scalar))
-                        {
-                            return Err(crate::reject(
+                        bound_carrier
+                    } else if let value_type @ crate::body::ValueType::Record(..) =
+                        self.value_type(id, *reference)?
+                    {
+                        MathematicalCarrier::Record(value_type)
+                    } else {
+                        MathematicalCarrier::Scalar(crate::read::logical::scalar_type(
+                            self.typed,
+                            id,
+                            *reference,
+                            MathematicalAddressContext::of(scope),
+                        )?)
+                    };
+                    match carrier {
+                        MathematicalCarrier::Record(value_type) => {
+                            self.clause_term(
                                 id,
-                                crate::SourceOrigin::of(
-                                    self.typed.expression_table.source_span(argument),
-                                ),
-                                "mathematical predicate input carrier differs",
+                                scope,
+                                argument,
+                                ClauseUse::Operand(value_type, &mut Vec::new()),
+                            )?;
+                            record_arguments.push((parameter.symbol, argument));
+                        }
+                        MathematicalCarrier::Scalar(scalar) => {
+                            let (term, actual) = self
+                                .clause_term(id, scope, argument, ClauseUse::Scalar(Some(scalar)))?
+                                .scalar(id)?;
+                            if actual
+                                != crate::body::ValueType::Scalar(
+                                    scalar,
+                                    crate::body::Qualification::NONE,
+                                )
+                            {
+                                return Err(self.mistyped(
+                                    id,
+                                    crate::SourceOrigin::of(
+                                        self.typed.expression_table.source_span(argument),
+                                    ),
+                                    crate::read::rejections::Destination::Parameter,
+                                    Some(crate::body::ValueType::plain(scalar)),
+                                    Some(actual),
+                                    "qualified mathematical predicate input",
+                                ));
+                            }
+                            bound.push((parameter.symbol, term));
+                        }
+                        MathematicalCarrier::Abstract(_) => {
+                            return Err(unserved(
+                                "mathematical evidence codomain abstract predicate input",
                             ));
                         }
-                        return Err(unserved("qualified mathematical predicate input"));
                     }
-                    bound.push((parameter.symbol, term));
                 }
                 let address = MathematicalAddressContext::of(scope);
                 let expanding = scope.logical.map_or(&[][..], |logical| logical.expanding);
@@ -890,24 +1068,38 @@ impl<'t> Program<'t> {
                 )?;
                 let mut expanding = expanding.to_vec();
                 expanding.push(definition.symbol);
+                bound.extend_from_slice(scope.bound);
+                let argument_owner = scope.owner;
                 let inner_scope = ClauseScope {
-                    slots: &[],
-                    values: &[],
+                    slots: scope.slots,
+                    values: scope.values,
                     bound: &bound,
                     owner: definition.symbol,
                     result: ResultTerm::Absent("result in a mathematical evidence codomain"),
-                    subject: None,
+                    subject: scope.subject,
                     formal_fields: true,
                     logical: Some(actual_inputs.scope(id, address, &expanding)),
                 };
-                match self.definition_body(id, &inner_scope, definition, body)? {
+                self.applied_propositions
+                    .push(crate::read::contracts::AppliedProposition {
+                        declaration: Some(definition.symbol),
+                        argument_owner: Some(argument_owner),
+                        arguments: record_arguments,
+                    });
+                let result = self.definition_body(id, &inner_scope, definition, body);
+                self.applied_propositions.pop();
+                match result? {
                     MathematicalPredicateBody::Proposition(proposition) => Ok(proposition),
-                    MathematicalPredicateBody::TypeParameter(_) => Err(unserved(
+                    MathematicalPredicateBody::TypeParameter(_) => Err(crate::reject(
+                        id,
+                        no_span,
                         "mathematical evidence codomain is an abstract type parameter",
                     )),
                 }
             }
-            MathematicalType::Ordinary(_) | MathematicalType::Arrow { .. } => Err(unserved(
+            MathematicalType::Ordinary(_) | MathematicalType::Arrow { .. } => Err(crate::reject(
+                id,
+                no_span,
                 "mathematical evidence field codomain must apply a mathematical predicate",
             )),
         }
@@ -921,9 +1113,10 @@ impl<'t> Program<'t> {
         body: MathematicalBody,
     ) -> Checked<MathematicalPredicateBody> {
         let sort = self.predicate_result(definition).ok_or_else(|| {
-            refuse_at(
+            crate::reject(
                 id,
-                Unserved::Contract("mathematical body without a predicate result"),
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "mathematical body without a predicate result",
             )
         })?;
         match body {
@@ -1032,7 +1225,9 @@ impl<'t> Program<'t> {
         }
         let args = typed.expression_table.expression_handles(call.arguments);
         let [left, right] = args else {
-            return Err(unserved(
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::of(typed.expression_table.source_span(body)),
                 "dependent-arrow core\\Identity must take two witnesses",
             ));
         };
@@ -1140,8 +1335,11 @@ impl<'t> Program<'t> {
         if parameters.len() != definition.parameters.len() {
             return Err(foreign(id, "mathematical predicate formal correspondence"));
         }
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         if self.predicate_result(definition).is_none() {
-            return Err(unserved(
+            return Err(crate::reject(
+                id,
+                no_span,
                 "mathematical premise needs a formed Core Strict<0> or Type<0> result",
             ));
         }
@@ -1329,9 +1527,16 @@ impl<'t> Program<'t> {
                 "for-every definition takes no static arguments",
             ));
         }
-        if call.receiver.is_valid() || !call.evidence_arguments.is_empty() {
+        if call.receiver.is_valid() {
+            return Err(crate::reject(
+                id,
+                no_span,
+                "for-every definition cannot be called with a receiver",
+            ));
+        }
+        if !call.evidence_arguments.is_empty() {
             return Err(unserved(
-                "for-every definition applied with a receiver or evidence argument",
+                "for-every definition applied with an evidence argument",
             ));
         }
         let parameters = typed.mathematical_parameters(definition.parameters);
@@ -2080,5 +2285,608 @@ mod address_context_tests {
                 .reason,
             ForeignIdentity
         );
+    }
+
+    #[test]
+    fn evidence_codomain_lowers_record_arguments_generic_type_binders_and_rejects_violations() {
+        use crate::source_state::data::{
+            DataDefinition, DataField, DataMember, TypeParameter, TypeParameterKind,
+        };
+        use crate::source_state::expression::{
+            MemberSelection, NamePath, StaticMachineArgument, TableMemberExpression,
+        };
+        use crate::source_state::name::Identifier;
+        use terminal_check_tables::RefusalReason::Violation;
+
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols()
+                .into_iter()
+                .chain(builtin_function_symbols())
+                .chain(fixed_core_declaration_symbols())
+                .chain([
+                    (SymbolKind::Data, SymbolNameRef::Static("Pair")),
+                    (SymbolKind::Field, SymbolNameRef::Static("x")),
+                    (SymbolKind::Field, SymbolNameRef::Static("y")),
+                    (
+                        SymbolKind::MathematicalDefinition,
+                        SymbolNameRef::Static("eq_pair"),
+                    ),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("q")),
+                    (
+                        SymbolKind::MathematicalDefinition,
+                        SymbolNameRef::Static("eq_gen"),
+                    ),
+                    (SymbolKind::TypeParameter, SymbolNameRef::Static("u")),
+                    (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("a")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("b")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("witness")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("p")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("lhs")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("rhs")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("wrap_lhs")),
+                ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let base =
+            symbols::BUILTIN_TYPE_COUNT + BuiltinFunction::COUNT + FixedCoreDeclaration::COUNT;
+        let pair_sym = handles[base];
+        let pair_x = handles[base + 1];
+        let pair_y = handles[base + 2];
+        let eq_pair_sym = handles[base + 3];
+        let param_q = handles[base + 4];
+        let eq_gen_sym = handles[base + 5];
+        let level_u = handles[base + 6];
+        let type_t = handles[base + 7];
+        let param_a = handles[base + 8];
+        let param_b = handles[base + 9];
+        let param_witness = handles[base + 10];
+        let caller_p = handles[base + 11];
+        let caller_lhs = handles[base + 12];
+        let caller_rhs = handles[base + 13];
+        let caller_wrap = handles[base + 14];
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(
+                numerics::integer_carrier::FixedInteger::unsigned(32),
+            ))
+            .unwrap();
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let pair_members = typed.data_members.insert_many([
+            DataMember::Field(DataField {
+                symbol: pair_x,
+                name: Identifier::generated("x"),
+                type_reference: u32_ref,
+                relevance: language_core::BindingRelevance::Relevant,
+                ..Default::default()
+            }),
+            DataMember::Field(DataField {
+                symbol: pair_y,
+                name: Identifier::generated("y"),
+                type_reference: u32_ref,
+                relevance: language_core::BindingRelevance::Relevant,
+                ..Default::default()
+            }),
+        ]);
+        typed.push_data_definition(DataDefinition {
+            symbol: pair_sym,
+            name: Identifier::generated("Pair"),
+            members: pair_members,
+            ..Default::default()
+        });
+        let pair_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: pair_sym,
+            name: Identifier::generated("Pair"),
+        });
+
+        let zero = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+        let zero_type = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::ConstExpression(zero));
+        let zero_args = typed
+            .type_reference_table
+            .insert_type_reference_handles([zero_type]);
+        let strict_symbol = typed
+            .symbols
+            .fixed_core_declaration_symbol(FixedCoreDeclaration::Strict)
+            .unwrap();
+        let level_symbol = typed
+            .symbols
+            .fixed_core_declaration_symbol(FixedCoreDeclaration::Level)
+            .unwrap();
+        let strict_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: strict_symbol,
+                base_name: Identifier::generated("core::Strict"),
+                lifetime_arguments: Vec::new(),
+                arguments: zero_args,
+            });
+        let strict_math = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(strict_ref));
+        let level_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: level_symbol,
+            name: Identifier::generated("core::Level"),
+        });
+        let u32_math = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(u32_ref));
+        let pair_math = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(pair_ref));
+        let t_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: type_t,
+            name: Identifier::generated("T"),
+        });
+        let t_math = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(t_ref));
+
+        let name_expr = |typed: &mut TypedTrees, symbol, text: &str| {
+            typed.expression_table.insert_name_path(&NamePath::resolved(
+                vec![Identifier::generated(text)],
+                symbol,
+                symbol,
+            ))
+        };
+
+        // `let eq_pair(q: Pair): Strict<0> = q.x == q.y;`
+        let q1 = name_expr(&mut typed, param_q, "q");
+        let q2 = name_expr(&mut typed, param_q, "q");
+        let qx = typed
+            .expression_table
+            .insert(ExpressionNode::Member(TableMemberExpression {
+                receiver: q1,
+                selection: MemberSelection::Field(pair_x),
+                member: Identifier::generated("x"),
+                case_variant: None,
+            }));
+        let qy = typed
+            .expression_table
+            .insert(ExpressionNode::Member(TableMemberExpression {
+                receiver: q2,
+                selection: MemberSelection::Field(pair_y),
+                member: Identifier::generated("y"),
+                case_variant: None,
+            }));
+        let eq_pair_body =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::Equal,
+                    left: qx,
+                    right: qy,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+        let eq_pair_params = typed
+            .mathematical_parameters
+            .insert_many([MathematicalParameter {
+                symbol: param_q,
+                name: Identifier::generated("q"),
+                relevance: language_core::BindingRelevance::Relevant,
+                ty: pair_math,
+            }]);
+        typed.push_mathematical_definition(MathematicalDefinition {
+            symbol: eq_pair_sym,
+            name: Identifier::generated("eq_pair"),
+            parameters: eq_pair_params,
+            result: strict_math,
+            body: MathematicalBody::Definition(eq_pair_body),
+            ..Default::default()
+        });
+
+        // `let eq_gen<u: Level, T>(a: u32, b: u32, witness: T): Strict<0> = a == b;`
+        let a_expr = name_expr(&mut typed, param_a, "a");
+        let b_expr = name_expr(&mut typed, param_b, "b");
+        let eq_gen_body =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::Equal,
+                    left: a_expr,
+                    right: b_expr,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+        let eq_gen_binders = typed.data_type_parameters.insert_many([
+            TypeParameter {
+                symbol: level_u,
+                name: Identifier::generated("u"),
+                kind: TypeParameterKind::Const {
+                    type_reference: level_ref,
+                },
+                ..Default::default()
+            },
+            TypeParameter {
+                symbol: type_t,
+                name: Identifier::generated("T"),
+                kind: TypeParameterKind::Type,
+                ..Default::default()
+            },
+        ]);
+        let eq_gen_params = typed.mathematical_parameters.insert_many([
+            MathematicalParameter {
+                symbol: param_a,
+                name: Identifier::generated("a"),
+                relevance: language_core::BindingRelevance::Relevant,
+                ty: u32_math,
+            },
+            MathematicalParameter {
+                symbol: param_b,
+                name: Identifier::generated("b"),
+                relevance: language_core::BindingRelevance::Relevant,
+                ty: u32_math,
+            },
+            MathematicalParameter {
+                symbol: param_witness,
+                name: Identifier::generated("witness"),
+                relevance: language_core::BindingRelevance::Relevant,
+                ty: t_math,
+            },
+        ]);
+        typed.push_mathematical_definition(MathematicalDefinition {
+            symbol: eq_gen_sym,
+            name: Identifier::generated("eq_gen"),
+            binders: eq_gen_binders,
+            parameters: eq_gen_params,
+            result: strict_math,
+            body: MathematicalBody::Definition(eq_gen_body),
+            ..Default::default()
+        });
+
+        // Build codomain types:
+        // 1) `eq_pair(p)` (record argument)
+        let eq_pair_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: eq_pair_sym,
+            name: Identifier::generated("eq_pair"),
+        });
+        let eq_pair_callee = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(eq_pair_ref));
+        let p_arg = name_expr(&mut typed, caller_p, "p");
+        let eq_pair_args = typed.expression_table.insert_expression_handles([p_arg]);
+        let eq_pair_codomain = typed
+            .mathematical_types
+            .insert(MathematicalType::Application {
+                callee: eq_pair_callee,
+                arguments: eq_pair_args,
+            });
+
+        // 2) `eq_gen::<u32>(lhs, rhs, lhs)` and `eq_gen::<Pair>(lhs, rhs, p)`
+        let u32_static_args = typed
+            .type_reference_table
+            .insert_type_reference_handles([u32_ref]);
+        let pair_static_args = typed
+            .type_reference_table
+            .insert_type_reference_handles([pair_ref]);
+        let eq_gen_u32_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: eq_gen_sym,
+                base_name: Identifier::generated("eq_gen"),
+                lifetime_arguments: Vec::new(),
+                arguments: u32_static_args,
+            });
+        let eq_gen_pair_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: eq_gen_sym,
+                base_name: Identifier::generated("eq_gen"),
+                lifetime_arguments: Vec::new(),
+                arguments: pair_static_args,
+            });
+        let eq_gen_u32_callee = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(eq_gen_u32_ref));
+        let eq_gen_pair_callee = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(eq_gen_pair_ref));
+        let lhs_arg = name_expr(&mut typed, caller_lhs, "lhs");
+        let rhs_arg = name_expr(&mut typed, caller_rhs, "rhs");
+        let wrap_arg = name_expr(&mut typed, caller_wrap, "wrap_lhs");
+        let gen_args = typed
+            .expression_table
+            .insert_expression_handles([lhs_arg, rhs_arg, lhs_arg]);
+        let gen_pair_args = typed
+            .expression_table
+            .insert_expression_handles([lhs_arg, rhs_arg, p_arg]);
+        let eq_gen_codomain = typed
+            .mathematical_types
+            .insert(MathematicalType::Application {
+                callee: eq_gen_u32_callee,
+                arguments: gen_args,
+            });
+        let eq_gen_pair_codomain = typed
+            .mathematical_types
+            .insert(MathematicalType::Application {
+                callee: eq_gen_pair_callee,
+                arguments: gen_pair_args,
+            });
+        // Negative twin: unexpected static args on binderless `eq_pair::<u32>(p)` -> Violation.
+        let bad_static_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: eq_pair_sym,
+                base_name: Identifier::generated("eq_pair"),
+                lifetime_arguments: Vec::new(),
+                arguments: u32_static_args,
+            });
+        let bad_static_callee = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(bad_static_ref));
+        let bad_static_codomain = typed
+            .mathematical_types
+            .insert(MathematicalType::Application {
+                callee: bad_static_callee,
+                arguments: eq_pair_args,
+            });
+        // Negative twin: policy-qualified scalar passed to plain `u32` -> Violation.
+        let qual_args = typed
+            .expression_table
+            .insert_expression_handles([wrap_arg, rhs_arg, lhs_arg]);
+        let qual_codomain = typed
+            .mathematical_types
+            .insert(MathematicalType::Application {
+                callee: eq_gen_u32_callee,
+                arguments: qual_args,
+            });
+
+        let id = MachineId::new(1).unwrap();
+        let mut program = Program::new(&typed, false);
+        let pair_ty = program.value_type(id, pair_ref).unwrap();
+        let u32_scalar = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+        );
+        let wrap_qual = crate::body::Qualification {
+            policy: Some(crate::body::Policy::Wrapping),
+            ..crate::body::Qualification::NONE
+        };
+        let slots = [
+            Slot {
+                symbol: caller_p,
+                value_type: pair_ty,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+            Slot {
+                symbol: caller_wrap,
+                value_type: ValueType::Scalar(u32_scalar, wrap_qual),
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+        ];
+        let values = [None, Some(ValueId::new(3).unwrap())];
+        let bound = [
+            (
+                caller_lhs,
+                semantic_vocabulary::ScalarTerm::value(ValueId::new(1).unwrap(), u32_scalar),
+            ),
+            (
+                caller_rhs,
+                semantic_vocabulary::ScalarTerm::value(ValueId::new(2).unwrap(), u32_scalar),
+            ),
+        ];
+        let scope = ClauseScope {
+            slots: &slots,
+            values: &values,
+            bound: &bound,
+            owner: root,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+
+        // Positive twin 1: `eq_pair(p)` unfolds record fields cleanly in evidence codomain.
+        let pair_prop = program
+            .read_mathematical_codomain_proposition(id, &scope, eq_pair_codomain)
+            .expect("record argument in mathematical evidence codomain must unfold cleanly");
+        assert!(matches!(pair_prop, Proposition::Equal(_, _)));
+
+        // Positive twin 2: `eq_gen::<u32>(lhs, rhs, lhs)` and `eq_gen::<Pair>(lhs, rhs, p)`
+        // bind scalar and record type parameters in evidence codomains and `applied_definition`.
+        let gen_prop = program
+            .read_mathematical_codomain_proposition(id, &scope, eq_gen_codomain)
+            .expect("generic scalar type binder in mathematical evidence codomain must unfold");
+        assert!(matches!(gen_prop, Proposition::Equal(_, _)));
+        let gen_pair_prop = program
+            .read_mathematical_codomain_proposition(id, &scope, eq_gen_pair_codomain)
+            .expect("generic record type binder in mathematical evidence codomain must unfold");
+        assert!(matches!(gen_pair_prop, Proposition::Equal(_, _)));
+        let applied_record_call = TableCallExpression {
+            target_symbol: eq_gen_sym,
+            arguments: gen_pair_args,
+            machine_arguments: Box::new([StaticMachineArgument {
+                symbol: pair_sym,
+                type_reference: pair_ref,
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let applied_record_body = program
+            .applied_definition(id, &scope, &applied_record_call)
+            .expect("applied_definition must bind Record carrier through DefinitionBinder::Type");
+        assert!(matches!(
+            applied_record_body,
+            MathematicalPredicateBody::Proposition(Proposition::Equal(_, _))
+        ));
+
+        // Negative twin 1: unexpected static arg on binderless predicate -> Violation.
+        let bad_static_err = program
+            .read_mathematical_codomain_proposition(id, &scope, bad_static_codomain)
+            .expect_err("extra static argument on binderless codomain predicate must reject");
+        assert_eq!(bad_static_err.reason, Violation);
+
+        // Negative twin 2: policy-qualified scalar passed to plain `u32` -> Violation.
+        let qual_err = program
+            .read_mathematical_codomain_proposition(id, &scope, qual_codomain)
+            .expect_err("policy-qualified scalar passed to plain mathematical input must reject");
+        assert_eq!(qual_err.reason, Violation);
+
+        // Negative twin 3: receiver on mathematical definition call -> Violation.
+        let recv_call = TableCallExpression {
+            target_symbol: eq_pair_sym,
+            receiver: p_arg,
+            arguments: eq_pair_args,
+            ..Default::default()
+        };
+        let recv_err = program
+            .applied_definition(id, &scope, &recv_call)
+            .expect_err("receiver on mathematical definition call must reject");
+        assert_eq!(recv_err.reason, Violation);
+
+        // Negative twin 4: negative universe level literal -> Violation.
+        let neg_level_call = TableCallExpression {
+            target_symbol: eq_gen_sym,
+            arguments: gen_args,
+            machine_arguments: Box::new([
+                StaticMachineArgument {
+                    const_literal: Some(IntegerLiteral::from_value(-1)),
+                    ..Default::default()
+                },
+                StaticMachineArgument {
+                    symbol: u32_symbol,
+                    type_reference: u32_ref,
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        };
+        let neg_level_err = program
+            .applied_definition(id, &scope, &neg_level_call)
+            .expect_err("negative universe level argument must reject as Violation");
+        assert_eq!(neg_level_err.reason, Violation);
+    }
+
+    #[test]
+    fn evidence_codomain_and_non_predicate_results_reject_as_violation() {
+        use crate::source_state::TypedTrees;
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::mathematical::{
+            MathematicalBody, MathematicalDefinition, MathematicalType,
+        };
+        use crate::source_state::name::Identifier;
+        use crate::source_state::types::TypeReferenceNode;
+        use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+        use numeric_literals::IntegerLiteral;
+        use numerics::integer_carrier::FixedInteger;
+        use symbols::{BuiltinTypeAtom, SymbolKind, SymbolNameRef};
+        use terminal_check_tables::RefusalReason::Violation;
+
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (
+                    SymbolKind::MathematicalDefinition,
+                    SymbolNameRef::Static("value_def"),
+                ),
+                (SymbolKind::Machine, SymbolNameRef::Static("not_math")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let base = symbols::BUILTIN_TYPE_COUNT;
+        let value_def_sym = handles[base];
+        let non_math_sym = handles[base + 1];
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .unwrap();
+
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let zero_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+        let u32_math = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(u32_ref));
+        let non_math_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: non_math_sym,
+            name: Identifier::generated("not_math"),
+        });
+        let non_math_callee = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(non_math_ref));
+        let empty_args = typed.expression_table.insert_expression_handles([]);
+        let bad_callee_app = typed
+            .mathematical_types
+            .insert(MathematicalType::Application {
+                callee: non_math_callee,
+                arguments: empty_args,
+            });
+
+        typed.push_mathematical_definition(MathematicalDefinition {
+            symbol: value_def_sym,
+            name: Identifier::generated("value_def"),
+            binders: arena::HandleSpan::empty(),
+            parameters: arena::HandleSpan::empty(),
+            result: u32_math,
+            body: MathematicalBody::Definition(zero_expr),
+            application: None,
+            is_public: false,
+        });
+
+        let id = MachineId::new(1).unwrap();
+        let mut program = Program::new(&typed, false);
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: root,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+
+        // Non-application codomain (`u32`) -> Violation.
+        let ord_err = program
+            .read_mathematical_codomain_proposition(id, &scope, u32_math)
+            .unwrap_err();
+        assert_eq!(ord_err.reason, Violation);
+
+        // Application codomain targeting a non-mathematical declaration -> Violation.
+        let callee_err = program
+            .read_mathematical_codomain_proposition(id, &scope, bad_callee_app)
+            .unwrap_err();
+        assert_eq!(callee_err.reason, Violation);
+
+        // Non-predicate result sort (`u32` instead of `Strict<0>`/`Type<0>`) -> Violation.
+        let sort_err = program
+            .mathematical_predicate_definition(id, 0, MathematicalAddressContext::of(&scope), &[])
+            .unwrap_err();
+        assert_eq!(sort_err.reason, Violation);
     }
 }

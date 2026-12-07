@@ -10,8 +10,7 @@ label groups satisfiers of that requirement. Calling `add` by name goes
 through `Sum::combine`. It may block, so the inline member writes
 `blocks? add(left, right)`.
 
-Owning tasks: **STATIC-MACHINE-MIGRATION**, replacing old member-to-machine
-assignments with ordinary inline calls; and Build-owned target selection,
+Scope: static-machine conformances, replacing old member-to-machine assignments with ordinary inline calls; and Build-owned target selection,
 replacing target prefixes with explicit Build selections, in
 [TASKS.md](../../../../../TASKS.md).
 

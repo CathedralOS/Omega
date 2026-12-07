@@ -68,13 +68,12 @@ pub fn instantiate(
     term: TermHandle,
     arguments: &[TermHandle],
 ) -> TermHandle {
-    let mut term = term;
-    for (outer, &argument) in arguments.iter().enumerate().rev() {
-        let outer = u32::try_from(outer).expect("a telescope fits the variable index width");
-        let lifted = shift(arena, argument, 0, outer);
-        term = substitute(arena, term, lifted);
+    match arguments {
+        [] => term,
+        [argument] => substitute(arena, term, *argument),
+        _ => remap(arena, term, 0, Remapping::Instantiate { arguments })
+            .expect("term instantiation has no universe parameters to refuse"),
     }
-    term
 }
 
 pub fn instantiate_levels(
@@ -140,14 +139,16 @@ pub fn universe_parameter_arity(arena: &TermArena, roots: &[TermHandle]) -> u32 
 enum Remapping<'a> {
     Shift { amount: u32 },
     Substitute { argument: TermHandle },
+    Instantiate { arguments: &'a [TermHandle] },
     Levels { arguments: &'a [Level] },
     Constants { offset: u32 },
 }
 
 impl Remapping<'_> {
+    #[inline]
     fn preserves(self, arena: &TermArena, term: TermHandle, scope: u32) -> bool {
         match self {
-            Self::Shift { .. } | Self::Substitute { .. } => arena
+            Self::Shift { .. } | Self::Substitute { .. } | Self::Instantiate { .. } => arena
                 .required_bindings(term)
                 .is_some_and(|required| required <= scope),
             Self::Levels { .. } => arena.has_level_params(term) == Some(false),
@@ -155,29 +156,68 @@ impl Remapping<'_> {
         }
     }
 
+    #[inline]
     fn child_scope(self, scope: u32, binders: u32) -> u32 {
         match self {
             Self::Levels { .. } | Self::Constants { .. } => 0,
-            Self::Shift { .. } | Self::Substitute { .. } => scope
+            Self::Shift { .. } | Self::Substitute { .. } | Self::Instantiate { .. } => scope
                 .checked_add(binders)
                 .expect("term binder depth overflow"),
         }
     }
 
-    fn leaf(self, arena: &mut TermArena, term: TermHandle, scope: u32) -> Result<TermHandle, u32> {
+    #[inline]
+    fn leaf(
+        self,
+        arena: &mut TermArena,
+        term: TermHandle,
+        scope: u32,
+        shifted_argument: &mut Vec<Option<TermHandle>>,
+    ) -> Result<TermHandle, u32> {
         match (self, arena.node(term)) {
             (Self::Shift { amount }, Term::Variable(index)) if *index >= scope => {
                 let index = index.checked_add(amount).expect("variable shift overflow");
                 Ok(arena.insert(Term::Variable(index)))
             }
             (Self::Substitute { argument }, Term::Variable(index)) => match index.cmp(&scope) {
-                std::cmp::Ordering::Equal => Ok(shift(arena, argument, 0, scope)),
+                std::cmp::Ordering::Equal => {
+                    if scope == 0 || arena.required_bindings(argument) == Some(0) {
+                        return Ok(argument);
+                    }
+                    let depth = scope as usize;
+                    if let Some(&Some(shifted)) = shifted_argument.get(depth) {
+                        return Ok(shifted);
+                    }
+                    let shifted = shift(arena, argument, 0, scope);
+                    if depth < 1024 {
+                        if depth >= shifted_argument.len() {
+                            shifted_argument.resize(depth + 1, None);
+                        }
+                        shifted_argument[depth] = Some(shifted);
+                    }
+                    Ok(shifted)
+                }
                 std::cmp::Ordering::Greater => {
                     let index = index - 1;
                     Ok(arena.insert(Term::Variable(index)))
                 }
                 std::cmp::Ordering::Less => Ok(term),
             },
+            (Self::Instantiate { arguments }, Term::Variable(index)) if *index >= scope => {
+                let count = u32::try_from(arguments.len())
+                    .expect("a telescope fits the variable index width");
+                let free = *index - scope;
+                if free < count {
+                    let argument = arguments[(count - 1 - free) as usize];
+                    if scope == 0 || arena.required_bindings(argument) == Some(0) {
+                        Ok(argument)
+                    } else {
+                        Ok(shift(arena, argument, 0, scope))
+                    }
+                } else {
+                    Ok(arena.insert(Term::Variable(*index - count)))
+                }
+            }
             (Self::Levels { arguments }, Term::Sort(sort)) => {
                 let old_level = sort.level();
                 if old_level.parameter_arity() == 0 {
@@ -237,15 +277,135 @@ enum Work {
     Finish { term: TermHandle, scope: u32 },
 }
 
+#[derive(Clone, Copy)]
+struct RemapSlot {
+    stamp: u32,
+    generation: u32,
+    scope: u32,
+    result: TermHandle,
+}
+
+impl RemapSlot {
+    const EMPTY: Self = Self {
+        stamp: 0,
+        generation: 0,
+        scope: 0,
+        result: TermHandle::invalid(),
+    };
+}
+
+/// Reusable per-query traversal workspace.
+///
+/// The fast path stores one `(term, scope) -> result` entry per arena slot
+/// stamped with a monotonically advancing query counter so resetting between
+/// calls is O(1) without clearing a hash table. Rare multi-scope visits to the
+/// same DAG node within one query spill to `overflow`.
 #[derive(Default)]
 struct RemapScratch {
     pending: Vec<Work>,
     values: Vec<TermHandle>,
-    mapped: FastHashMap<(TermHandle, u32), TermHandle>,
+    slots: Vec<RemapSlot>,
+    stamp: u32,
+    overflow: FastHashMap<(TermHandle, u32), TermHandle>,
+    shifted_argument: Vec<Option<TermHandle>>,
+}
+
+impl RemapScratch {
+    #[inline]
+    fn begin(&mut self) {
+        self.pending.clear();
+        self.values.clear();
+        if !self.overflow.is_empty() {
+            self.overflow.clear();
+        }
+        if !self.shifted_argument.is_empty() {
+            self.shifted_argument.clear();
+        }
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            self.slots.fill(RemapSlot::EMPTY);
+            self.stamp = 1;
+        }
+    }
+
+    #[inline]
+    fn get(&self, term: TermHandle, scope: u32) -> Option<TermHandle> {
+        let index = term.arena_index() as usize;
+        if let Some(slot) = self.slots.get(index)
+            && slot.stamp == self.stamp
+        {
+            if slot.generation == term.generation() && slot.scope == scope {
+                return Some(slot.result);
+            }
+            if !self.overflow.is_empty() {
+                return self.overflow.get(&(term, scope)).copied();
+            }
+            return None;
+        }
+        if !self.overflow.is_empty() {
+            return self.overflow.get(&(term, scope)).copied();
+        }
+        None
+    }
+
+    #[inline]
+    fn put(&mut self, term: TermHandle, scope: u32, result: TermHandle, dense_limit: usize) {
+        let index = term.arena_index() as usize;
+        if index < dense_limit {
+            if index >= self.slots.len() {
+                self.slots.resize(index + 1, RemapSlot::EMPTY);
+            }
+            let slot = &mut self.slots[index];
+            if slot.stamp != self.stamp {
+                *slot = RemapSlot {
+                    stamp: self.stamp,
+                    generation: term.generation(),
+                    scope,
+                    result,
+                };
+                return;
+            }
+            if slot.generation == term.generation() && slot.scope == scope {
+                slot.result = result;
+                return;
+            }
+        }
+        self.overflow.insert((term, scope), result);
+    }
 }
 
 std::thread_local! {
-    static REMAP_SCRATCH: RefCell<RemapScratch> = RefCell::new(RemapScratch::default());
+    static REMAP_SCRATCH_POOL: RefCell<Vec<RemapScratch>> = const { RefCell::new(Vec::new()) };
+}
+
+struct PooledScratch {
+    scratch: Option<RemapScratch>,
+}
+
+impl PooledScratch {
+    #[inline]
+    fn acquire() -> Self {
+        let scratch = REMAP_SCRATCH_POOL
+            .with(|pool| pool.borrow_mut().pop())
+            .unwrap_or_default();
+        Self {
+            scratch: Some(scratch),
+        }
+    }
+}
+
+impl Drop for PooledScratch {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(scratch) = self.scratch.take() {
+            let _ = REMAP_SCRATCH_POOL.try_with(|pool| {
+                let mut pool = pool.borrow_mut();
+                if pool.len() < 4 {
+                    pool.push(scratch);
+                }
+            });
+        }
+    }
 }
 
 fn remap(
@@ -257,18 +417,13 @@ fn remap(
     if operation.preserves(arena, root, scope) {
         return Ok(root);
     }
-    REMAP_SCRATCH.with(|cell| {
-        if let Ok(mut scratch) = cell.try_borrow_mut() {
-            let result = remap_with_scratch(arena, root, scope, operation, &mut scratch);
-            scratch.pending.clear();
-            scratch.values.clear();
-            scratch.mapped.clear();
-            result
-        } else {
-            let mut scratch = RemapScratch::default();
-            remap_with_scratch(arena, root, scope, operation, &mut scratch)
-        }
-    })
+    let mut pooled = PooledScratch::acquire();
+    let scratch = pooled
+        .scratch
+        .as_mut()
+        .expect("pooled scratch stays live until drop");
+    scratch.begin();
+    remap_with_scratch(arena, root, scope, operation, scratch)
 }
 
 fn remap_with_scratch(
@@ -278,37 +433,34 @@ fn remap_with_scratch(
     operation: Remapping<'_>,
     scratch: &mut RemapScratch,
 ) -> Result<TermHandle, u32> {
-    let RemapScratch {
-        pending,
-        values,
-        mapped,
-    } = scratch;
-    pending.push(Work::Enter { term: root, scope });
-    while let Some(work) = pending.pop() {
+    let dense_limit = arena.len().saturating_add(1);
+    scratch.pending.push(Work::Enter { term: root, scope });
+    while let Some(work) = scratch.pending.pop() {
         match work {
             Work::Enter { term, scope } => {
-                if let Some(&result) = mapped.get(&(term, scope)) {
-                    values.push(result);
+                if operation.preserves(arena, term, scope) {
+                    scratch.values.push(term);
                     continue;
                 }
-                if operation.preserves(arena, term, scope) {
-                    mapped.insert((term, scope), term);
-                    values.push(term);
+                if let Some(result) = scratch.get(term, scope) {
+                    scratch.values.push(result);
                     continue;
                 }
                 #[cfg(test)]
                 REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
                 let slots = arena.node(term).subterms();
                 if slots.is_empty() {
-                    let result = operation.leaf(arena, term, scope)?;
-                    mapped.insert((term, scope), result);
-                    values.push(result);
+                    let result =
+                        operation.leaf(arena, term, scope, &mut scratch.shifted_argument)?;
+                    scratch.values.push(result);
                 } else {
-                    pending.push(Work::Finish { term, scope });
-                    pending.extend(slots.iter().rev().map(|(term, binders)| Work::Enter {
-                        term,
-                        scope: operation.child_scope(scope, binders),
-                    }));
+                    scratch.pending.push(Work::Finish { term, scope });
+                    scratch
+                        .pending
+                        .extend(slots.iter().rev().map(|(term, binders)| Work::Enter {
+                            term,
+                            scope: operation.child_scope(scope, binders),
+                        }));
                 }
             }
             Work::Finish { term, scope } => {
@@ -316,7 +468,7 @@ fn remap_with_scratch(
                 let slots = node.subterms();
                 let mut children = [term; MAX_SUBTERMS];
                 for index in (0..slots.len()).rev() {
-                    children[index] = values.pop().expect("one result per child slot");
+                    children[index] = scratch.values.pop().expect("one result per child slot");
                 }
                 let changed = slots
                     .iter()
@@ -328,12 +480,15 @@ fn remap_with_scratch(
                 } else {
                     term
                 };
-                mapped.insert((term, scope), result);
-                values.push(result);
+                scratch.put(term, scope, result, dense_limit);
+                scratch.values.push(result);
             }
         }
     }
-    let result = values.pop().expect("the root has one remapped result");
-    debug_assert!(values.is_empty());
+    let result = scratch
+        .values
+        .pop()
+        .expect("the root has one remapped result");
+    debug_assert!(scratch.values.is_empty());
     Ok(result)
 }

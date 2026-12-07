@@ -360,8 +360,14 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
                 selected_instructions::PrivilegeExitKind::InterruptReturn,
             ) => MachineSemanticKind::PrivilegeInterruptReturn,
             selected_instructions::RegisterOperation::PrivilegeExit(
+                selected_instructions::PrivilegeExitKind::InterruptReturnFullContext,
+            ) => MachineSemanticKind::PrivilegeInterruptReturnFullContext,
+            selected_instructions::RegisterOperation::PrivilegeExit(
                 selected_instructions::PrivilegeExitKind::SystemReturn,
             ) => MachineSemanticKind::PrivilegeSystemReturn,
+            selected_instructions::RegisterOperation::PrivilegeExit(
+                selected_instructions::PrivilegeExitKind::SystemReturnFullContext,
+            ) => MachineSemanticKind::PrivilegeSystemReturnFullContext,
             selected_instructions::RegisterOperation::SystemRead(
                 selected_instructions::SystemRegister::Control(_),
             ) => MachineSemanticKind::ControlRegisterRead,
@@ -383,12 +389,14 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             selected_instructions::RegisterOperation::ModelSpecificRead => {
                 MachineSemanticKind::ModelSpecificRead
             }
-            selected_instructions::RegisterOperation::ModelSpecificWrite => {
+            selected_instructions::RegisterOperation::ModelSpecificWrite
+            | selected_instructions::RegisterOperation::ModelSpecificEntryWrite => {
                 MachineSemanticKind::ModelSpecificWrite
             }
             selected_instructions::RegisterOperation::ProcessorHalt => {
                 MachineSemanticKind::ProcessorHalt
             }
+            selected_instructions::RegisterOperation::SwapGsBase => MachineSemanticKind::SwapGsBase,
             selected_instructions::RegisterOperation::MemoryFence(_) => {
                 MachineSemanticKind::MemoryFence
             }

@@ -32,7 +32,7 @@ impl<'a> Prover<'a> {
             let scalar_type = ScalarType::Integer(*source_type);
             let minuend = ScalarTerm::value(*minuend, scalar_type);
             let subtrahend = ScalarTerm::value(*subtrahend, scalar_type);
-            if let Ok(relation) = self.prove(&Proposition::LessOrEqual(
+            if let Ok(relation) = self.prove_direct_subgoal(&Proposition::LessOrEqual(
                 subtrahend.clone(),
                 minuend.clone(),
             )) && let Ok(target) =

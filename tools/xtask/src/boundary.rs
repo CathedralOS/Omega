@@ -46,7 +46,7 @@ const PUBLISHED_RUNTIME_INPUT: &str =
 const PUBLISHED_RUNTIME_INPUT_ISSUER: &str =
     "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/issuer";
 // Stage 09 binds each framed body after the driver measures every retained handler.
-const INSTALLATION_BINDING: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine/entry-planning";
+const INSTALLATION_BINDING: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes/entry-planning";
 
 const PSI_RECORDS: &str = "source-rust/subsystems/compiler/psi";
 const PSI_ARTIFACT: &str = "source-rust/subsystems/compiler/psi/artifact";
@@ -257,18 +257,18 @@ pub fn forbidden_rules() -> Vec<Rule> {
         forbidden_packages: vec![VERIFIED_OPTIMIZATION_INPUT],
         allowed: vec![
             Allowance {
-                owner: NATIVE_STAGES[1],
+                owner: NATIVE_STAGES[0],
                 dependency: VERIFIED_OPTIMIZATION_INPUT,
             },
             Allowance {
-                owner: NATIVE_STAGES[2],
+                owner: NATIVE_STAGES[1],
                 dependency: VERIFIED_OPTIMIZATION_INPUT,
             },
         ],
         ..rule(
             vec![""],
             vec![],
-            "verified-optimization-input is the stage 02 to stage 04 handoff; read proposals from target-bound-proposal and runtime inputs from published-runtime-input",
+            "verified-optimization-input is the stage 01 to stage 04 handoff; read proposals from target-bound-proposal and runtime inputs from published-runtime-input",
         )
     });
     rules.push(Rule {
@@ -335,7 +335,7 @@ pub fn forbidden_rules() -> Vec<Rule> {
     });
     rules.extend(native_stages::rules());
     rules.push(rule(
-        NATIVE_STAGES[3..=6].to_vec(),
+        NATIVE_STAGES[2..=5].to_vec(),
         vec![EARLIER_PROGRAM_FORMS, SEALED_TERMINAL_MODULE],
         "physical planning reads the retained target operations",
     ));
@@ -495,15 +495,12 @@ const AFTER_PREPARATION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
-    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
     "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
     "source-rust/subsystems/compiler/psi-to-native/targets/register-environment",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
 ];
 
@@ -526,15 +523,12 @@ const AFTER_SELECTION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
-    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
     "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     INSTALLATION_BINDING,
     PROGRAM_ENTRY_CONTRACTS,
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
     native_stages::IMAGE_EMISSION,
 ];
@@ -575,15 +569,12 @@ const SELECTION_REPRESENTATIONS: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
-    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
     "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
     "source-rust/subsystems/compiler/psi-to-native/targets/register-environment",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
 ];
 
@@ -1063,12 +1054,7 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine/src/plan_frame.rs",
-        "plan_function_frame",
-        1,
-    ),
-    (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding/src/encode.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout/src/encoding/encode.rs",
         "encode",
         1,
     ),
@@ -1218,7 +1204,7 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         "only the accepted source judgment can issue target provider demand for its published artifact",
     ));
     errors.extend(call_violations(root, &["retain_selected_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions/src/select_instructions.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn retain_selected_body_facts(")], "only instruction selection may issue the joined body facts"));
-    errors.extend(call_violations(root, &["into_framed_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine/entry-planning/src/imports.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn into_framed_body_facts(")], "only frame publication may open the carried body facts"));
+    errors.extend(call_violations(root, &["into_framed_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes/entry-planning/src/imports.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn into_framed_body_facts(")], "only frame publication may open the carried body facts"));
     errors.extend(call_violations(
         root,
         &["retain_target_operations"],
@@ -1574,7 +1560,6 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         violations.extend(transitive_exact_violations(
             &metadata,
             &[
-                linear_pipeline::NATIVE_STAGES[0],
                 TARGET_BOUND_PROGRAM,
                 "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/proposal",
                 PUBLISHED_RUNTIME_INPUT,
@@ -1582,7 +1567,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 native_stages::PRODUCT_PUBLICATION,
             ],
             VERIFIED_OPTIMIZATION_INPUT,
-            "stage 01, target-bound representations, runtime publication, and image/product publication must not reach stage 02's verified-optimization-input",
+            "target-bound representations, runtime publication, and image/product publication must not reach verified-optimization-input",
         )?);
         violations.extend(transitive_forbidden_violations(
             &metadata,
@@ -1768,9 +1753,9 @@ mod tests {
             workspace_root: "/repo".into(),
             packages: vec![
                 pkg("entry-planning", INSTALLATION_BINDING, &key),
-                pkg("frame-planning", linear_pipeline::NATIVE_STAGES[6], &key),
+                pkg("frame-planning", linear_pipeline::NATIVE_STAGES[4], &key),
                 pkg("bound-framed-machine", BOUND_FRAMED_MACHINE, &key),
-                pkg("native-encoding", linear_pipeline::NATIVE_STAGES[7], &key),
+                pkg("native-encoding", linear_pipeline::NATIVE_STAGES[5], &key),
             ],
         };
         let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
@@ -1926,12 +1911,12 @@ mod tests {
 
     #[test]
     fn only_the_native_driver_runs_omega_stages() {
-        let library = linear_pipeline::NATIVE_STAGES[8];
+        let library = linear_pipeline::NATIVE_STAGES[5];
         let stages = linear_pipeline::NATIVE_STAGES;
         for (owner, dependency, kind, permitted) in [
-            (native_stages::DRIVER, stages[5], None, true),
-            (stages[9], stages[8], None, false),
-            (stages[8], stages[7], None, false),
+            (native_stages::DRIVER, stages[4], None, true),
+            (stages[6], stages[5], None, false),
+            (stages[5], stages[4], None, false),
             (
                 linear_pipeline::PSI_STAGES[7],
                 SOURCE_PROVIDER_PUBLICATION,
@@ -1973,7 +1958,7 @@ mod tests {
             (PACKAGE_MANAGER, linear_pipeline::SOURCE_DRIVER, None, false),
             (PACKAGE_MANAGER, linear_pipeline::TEXT_READER, None, true),
             (library, stages[0], None, false),
-            (library, stages[5], None, false),
+            (library, stages[4], None, false),
             (native_stages::IMAGE_EMISSION, stages[1], None, false),
             (
                 native_stages::PRODUCT_PUBLICATION,
@@ -2473,7 +2458,7 @@ mod tests {
                 workspace_root: "/repo".to_owned(),
                 packages: vec![pkg(
                     "selection",
-                    linear_pipeline::NATIVE_STAGES[3],
+                    linear_pipeline::NATIVE_STAGES[2],
                     &[("dependency", dependency, kind)],
                 )],
             };
@@ -2934,13 +2919,13 @@ mod tests {
     }
 
     #[test]
-    fn verified_optimization_input_stays_a_stage_02_to_04_handoff() {
+    fn verified_optimization_input_stays_a_stage_01_to_04_handoff() {
         let rules = forbidden_rules();
         for (owner, permitted) in [
+            (linear_pipeline::NATIVE_STAGES[0], true),
             (linear_pipeline::NATIVE_STAGES[1], true),
-            (linear_pipeline::NATIVE_STAGES[2], true),
             (native_stages::OBJECT_REPLAY, false),
-            (linear_pipeline::NATIVE_STAGES[0], false),
+            (linear_pipeline::NATIVE_STAGES[2], false),
             (PUBLISHED_RUNTIME_INPUT, false),
             (native_stages::IMAGE_EMISSION, false),
             (native_stages::NATIVE_ARTIFACT, false),

@@ -4,8 +4,7 @@ use super::*;
 
 impl<'a> Replay<'a> {
     pub(crate) fn initial(&self, machine: &DescriptorMachine) -> Option<State> {
-        let mut state = State::default();
-        let independent = machine
+        let independent: Arc<[(PlaceId, bool)]> = machine
             .places
             .iter()
             .filter_map(|row| {
@@ -20,36 +19,43 @@ impl<'a> Replay<'a> {
                     .then_some((row.place, direct_fields))
             })
             .collect();
-        state.slots_mut().alias_index = Some(AliasIndex {
-            independent,
+        let alias_probe = AliasIndex {
+            independent: Arc::clone(&independent),
             indirect: Arc::default(),
-        });
+        };
+        let none: Arc<Value> = Arc::new(None);
+        let mut root_entries = Vec::with_capacity(machine.places.len());
+        let mut indirect = Vec::new();
+        let mut unknown_projected_roots = Vec::new();
+
         for row in &machine.places {
-            state
-                .slots_mut()
-                .insert(DescriptorLocation::whole(row.place), None);
             let inventory =
                 self.slot_kind
                     .entry_inventory_indexed(&self.type_index, machine, row.place)?;
-            for slot in inventory.slots.iter().chain(
-                inventory
-                    .unknown_contents
-                    .iter()
-                    .map(|unknown| &unknown.location),
-            ) {
-                state.slots_mut().insert(slot.clone(), None);
-            }
-            if let DescriptorDefinition::Parameter {
-                structural_type,
-                access,
-                ..
-            } = row.definition
-            {
-                if access == StructuralAccess::WriteOnlyBorrow
-                    && self.is_descriptor(structural_type)
-                {
-                    continue;
+            let mut whole = Arc::clone(&none);
+            let mut projected: Vec<(DescriptorLocation, Arc<Value>)> =
+                Vec::with_capacity(inventory.slots.len() + inventory.unknown_contents.len());
+            let mut has_unknown_projected = false;
+
+            let is_initialized_parameter = match row.definition {
+                DescriptorDefinition::Parameter {
+                    structural_type,
+                    access,
+                    ..
+                } => {
+                    !(access == StructuralAccess::WriteOnlyBorrow
+                        && self.is_descriptor(structural_type))
                 }
+                _ => false,
+            };
+
+            if is_initialized_parameter
+                && let DescriptorDefinition::Parameter {
+                    structural_type,
+                    access,
+                    ..
+                } = row.definition
+            {
                 let origin = if self
                     .slot_kind
                     .parameter_is_incoming_slot_indexed(&self.type_index, structural_type)
@@ -63,30 +69,91 @@ impl<'a> Replay<'a> {
                 } else {
                     Origin::Storage(DescriptorLocation::whole(row.place))
                 };
-                state.slots_mut().insert(
-                    DescriptorLocation::whole(row.place),
-                    Some(BTreeSet::from([origin])),
-                );
-                for slot in inventory.slots {
-                    if !slot.path.is_empty() {
-                        state
-                            .slots_mut()
-                            .insert(slot.clone(), Some(BTreeSet::from([Origin::Incoming(slot)])));
-                    }
-                }
-                if access != StructuralAccess::WriteOnlyBorrow {
-                    for contents in inventory.unknown_contents {
-                        if contents.kind == UnknownContentsKind::Value {
-                            let location = contents.location;
-                            state.slots_mut().insert(
-                                location.clone(),
-                                Some(BTreeSet::from([Origin::Incoming(location)])),
-                            );
+                whole = Arc::new(Some(OriginSet::singleton(origin)));
+                // Non-qualifying unknown contents remain unknown; push them
+                // before known slots/contents so last-write-wins matches the
+                // sequential initialization order if any path overlaps.
+                for contents in inventory.unknown_contents {
+                    let is_known = access != StructuralAccess::WriteOnlyBorrow
+                        && contents.kind == UnknownContentsKind::Value;
+                    let location = contents.location;
+                    if !is_known {
+                        if alias_probe.may_redirect(&location) {
+                            indirect.push(location.clone());
+                        }
+                        if location.path.is_empty() {
+                            // Whole parameter origin overrides the initial `None` write.
+                        } else {
+                            has_unknown_projected = true;
+                            projected.push((location, Arc::clone(&none)));
+                        }
+                    } else {
+                        if alias_probe.may_redirect(&location) {
+                            indirect.push(location.clone());
+                        }
+                        let val = Arc::new(Some(OriginSet::singleton(Origin::Incoming(
+                            location.clone(),
+                        ))));
+                        if location.path.is_empty() {
+                            whole = val;
+                        } else {
+                            projected.push((location, val));
                         }
                     }
                 }
+                for slot in inventory.slots {
+                    if !slot.path.is_empty() {
+                        if alias_probe.may_redirect(&slot) {
+                            indirect.push(slot.clone());
+                        }
+                        let val =
+                            Arc::new(Some(OriginSet::singleton(Origin::Incoming(slot.clone()))));
+                        projected.push((slot, val));
+                    }
+                }
+            } else {
+                for slot in inventory.slots.into_iter().chain(
+                    inventory
+                        .unknown_contents
+                        .into_iter()
+                        .map(|unknown| unknown.location),
+                ) {
+                    if alias_probe.may_redirect(&slot) {
+                        indirect.push(slot.clone());
+                    }
+                    if !slot.path.is_empty() {
+                        has_unknown_projected = true;
+                        projected.push((slot, Arc::clone(&none)));
+                    }
+                }
             }
+
+            let whole_loc = DescriptorLocation::whole(row.place);
+            if alias_probe.may_redirect(&whole_loc) {
+                indirect.push(whole_loc);
+            }
+            if has_unknown_projected {
+                unknown_projected_roots.push(row.place);
+            }
+            root_entries.push((row.place, Some(whole), projected));
         }
+
+        indirect.sort_unstable();
+        indirect.dedup();
+        unknown_projected_roots.sort_unstable();
+        unknown_projected_roots.dedup();
+
+        let state = State {
+            slots: Arc::new(super::state::Slots {
+                values: LocationMap::from_root_entries(root_entries),
+                alias_index: Some(AliasIndex {
+                    independent,
+                    indirect: Arc::new(indirect),
+                }),
+                unknown_projected_roots: Arc::new(unknown_projected_roots),
+            }),
+            ..State::default()
+        };
         Some(state)
     }
     pub(crate) fn project(
@@ -157,8 +224,11 @@ impl<'a> Replay<'a> {
                         "projected captured reference crossing needs its actual prestate")
                         });
                     let origin = account.singular_coordinate()?.origin();
-                    let mut values =
-                        self.project(machine, Some(BTreeSet::from([origin])), Some(projection))?;
+                    let mut values = self.project(
+                        machine,
+                        Some(OriginSet::singleton(origin)),
+                        Some(projection),
+                    )?;
                     let Origin::Backing(origin) = values.pop_first()? else {
                         return None;
                     };
@@ -899,7 +969,7 @@ impl<'a> Replay<'a> {
             if carries_backing(shape) {
                 continue;
             }
-            let value = Some(BTreeSet::from([Origin::Storage(parameter.clone())]));
+            let value = Some(OriginSet::singleton(Origin::Storage(parameter.clone())));
             if after.slots.get(parameter) != Some(&value) {
                 after.slots_mut().insert(parameter.clone(), value);
             }
@@ -1133,7 +1203,7 @@ impl<'a> Replay<'a> {
                     destinations.push((location, strong, effect.parameter));
                 }
             }
-            let mut origins = BTreeSet::new();
+            let mut origins = OriginSet::new();
             let mut dropped_retired_incoming = false;
             for origin in &effect.origins {
                 match self.substitute_with_depth(machine, before, call, origin, reads) {
@@ -1180,8 +1250,10 @@ impl<'a> Replay<'a> {
                     &mut |path, containing_type, slot| {
                         let mut destination = result.clone();
                         destination.path.extend_from_slice(path);
-                        descriptor_path(self.types, containing_type, &slot.path).ok_or(())?;
-                        let mut origins = BTreeSet::new();
+                        self.type_index
+                            .descriptor_path(containing_type, &slot.path)
+                            .ok_or(())?;
+                        let mut origins = OriginSet::new();
                         let mut known = true;
                         for origin in &slot.origins {
                             if matches!(origin, DescriptorStoredOrigin::Carried { .. }) {
@@ -1224,7 +1296,7 @@ impl<'a> Replay<'a> {
                 let expected = self
                     .unknown_contents_type(machine, &destination)
                     .ok_or("borrowed contents do not match the result's declared type")?;
-                let mut origins = BTreeSet::new();
+                let mut origins = OriginSet::new();
                 for origin in &packet.origins {
                     if let DescriptorStoredOrigin::ProducedContents(produced) = origin {
                         if produced.structural_type != expected {

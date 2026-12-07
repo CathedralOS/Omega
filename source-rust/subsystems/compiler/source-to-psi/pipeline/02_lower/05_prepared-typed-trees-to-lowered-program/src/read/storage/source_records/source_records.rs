@@ -96,13 +96,17 @@ pub(super) fn selected_sampler(
     use SelectedMachine::{Malformed, Rejected, Unserved};
     let selected = typed
         .static_operand_from_type_reference(argument)
-        .map_err(|_| Unserved("record machine argument that names no machine"))?;
+        .map_err(Malformed)?;
     let symbol = selected.symbol;
-    if !typed.symbols.symbols().nodes().is_valid(symbol)
-        || selected.application.is_some()
-        || selected.evidence_projection.is_some()
-        || selected.const_literal.is_some()
+    if selected.const_literal.is_some()
+        || (!symbol.is_valid() && selected.type_reference.is_valid())
     {
+        return Err(Rejected("a static machine argument must name a machine"));
+    }
+    if !typed.symbols.symbols().nodes().is_valid(symbol) {
+        return Err(Malformed("record machine argument lost its symbol"));
+    }
+    if selected.application.is_some() || selected.evidence_projection.is_some() {
         return Err(Unserved(
             "record machine argument that names no closed machine",
         ));
@@ -117,13 +121,23 @@ pub(super) fn selected_sampler(
         symbols::SymbolKind::State => typed.symbols.get(symbol).parent,
         symbols::SymbolKind::MachineParameter => {
             let parent = typed.symbols.get(symbol).parent;
-            let Some(crate::source_state::data::TypeParameterKind::Machine {
-                contract: crate::source_state::data::MachineParameterContract::Structural(supplied),
-            }) = typed
+            let Some(kind) = typed
                 .declaration_type_parameters(parent)
                 .iter()
                 .find(|param| param.symbol == symbol)
                 .map(|param| &param.kind)
+            else {
+                return Err(Malformed(
+                    "record machine argument lost its parameter declaration",
+                ));
+            };
+            let crate::source_state::data::TypeParameterKind::Machine { contract } = kind else {
+                return Err(Malformed(
+                    "record machine argument parameter has a non-machine kind",
+                ));
+            };
+            let crate::source_state::data::MachineParameterContract::Structural(supplied) =
+                contract
             else {
                 return Err(Unserved(
                     "record machine argument still names an unbound parameter",
@@ -150,26 +164,23 @@ pub(super) fn selected_sampler(
             }
             return Ok(symbol);
         }
-        symbols::SymbolKind::TypeParameter => {
-            return Err(Unserved(
-                "record machine argument still names an unbound parameter",
-            ));
-        }
-        _ => return Err(Unserved("record machine argument that names no machine")),
+        _ => return Err(Rejected("a static machine argument must name a machine")),
     };
-    let machine = typed
-        .machine_by_symbol(owner)
-        .ok_or(Unserved("record machine argument that names no machine"))?;
+    let machine = typed.machine_by_symbol(owner).ok_or(Malformed(
+        "record machine argument lost its machine declaration",
+    ))?;
     if !typed.machine_type_parameters(machine).is_empty() {
-        return Err(Unserved("record machine argument that is generic"));
+        return Err(Rejected(
+            "a generic machine argument must bind its static parameters",
+        ));
     }
     let entry = typed
         .machine_states(machine)
         .first()
         .ok_or(Malformed("record machine argument without its entry"))?;
     if symbol != owner && symbol != entry.symbol {
-        return Err(Unserved(
-            "record machine argument selects a state other than the machine entry",
+        return Err(Rejected(
+            "a static machine argument must name a machine or its entry state",
         ));
     }
     let formals = typed
@@ -255,8 +266,15 @@ pub(super) fn check_record_operations(
             ..
         } => {
             let Some(selected) = typed.conformance_by_symbol(*base_symbol) else {
-                return Err(unserved(
-                    "record operation argument needs its exact named value",
+                if !typed.symbols.symbols().nodes().is_valid(*base_symbol)
+                    || typed.symbols.get(*base_symbol).kind == symbols::SymbolKind::Conformance
+                {
+                    return Err(Stop::Defect(
+                        "record operation argument lost its conformance declaration",
+                    ));
+                }
+                return Err(Stop::Rejected(
+                    "a static record operand must name a conformance".into(),
                 ));
             };
             let parameters = typed.conformance_type_parameters(selected);
@@ -324,8 +342,8 @@ pub(super) fn check_record_operations(
             }
             Ok(())
         }
-        _ => Err(unserved(
-            "record operation argument needs its exact named value",
+        _ => Err(Stop::Rejected(
+            "a static record operand must name a conformance".into(),
         )),
     }
 }

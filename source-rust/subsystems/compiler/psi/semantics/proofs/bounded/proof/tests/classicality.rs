@@ -88,17 +88,11 @@ fn exactly_the_bound_rules_and_axiom_citation_carry_axiom_rosters() {
 }
 
 #[test]
-fn only_rules_admitted_as_provisional_are_marked_so() {
+fn no_accepted_rule_remains_provisional() {
     for rule in ALL {
-        assert_eq!(
-            rule.is_provisional(),
-            matches!(
-                rule,
-                AcceptedProofRule::IeeeFloatOrderChain
-                    | AcceptedProofRule::FloatMeaningNormalization
-                    | AcceptedProofRule::FloatIntegerConversion
-            ),
-            "{rule:?} provisional marking changed"
+        assert!(
+            !rule.is_provisional(),
+            "{rule:?} must be derived in the mathematical core rather than provisional"
         );
     }
 }

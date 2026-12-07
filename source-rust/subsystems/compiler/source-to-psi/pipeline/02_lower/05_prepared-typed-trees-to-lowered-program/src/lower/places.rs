@@ -269,6 +269,41 @@ pub(super) struct Located {
     fresh: bool,
 }
 
+/// A captured storage location held by a `Statement::Observe` slot, covering
+/// both record places and scalar places (homes, fields, or array elements).
+#[derive(Debug, Clone)]
+pub(super) enum Observed {
+    Record(Located),
+    Scalar {
+        root: PlaceId,
+        place: ExactPlaceId,
+        path: Vec<Step>,
+    },
+}
+
+impl Observed {
+    pub(super) fn root(&self) -> PlaceId {
+        match self {
+            Self::Record(located) => located.root,
+            Self::Scalar { root, .. } => *root,
+        }
+    }
+
+    pub(super) fn place(&self) -> ExactPlaceId {
+        match self {
+            Self::Record(located) => located.place,
+            Self::Scalar { place, .. } => *place,
+        }
+    }
+
+    pub(super) fn path(&self) -> &[Step] {
+        match self {
+            Self::Record(located) => &located.path,
+            Self::Scalar { path, .. } => path,
+        }
+    }
+}
+
 type CaseSelection = (Vec<(BlockId, Chosen)>, Option<(BlockId, Chosen)>);
 
 /// A structural root's whole-value domains and the projected domains of the

@@ -35,6 +35,7 @@ impl AsmRegisterCarrier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum AsmRegisterOperation {
     ProcessorHalt, // Stop instruction execution until the architecture's admitted wake event.
+    SwapGsBase, // Exchange active GS.base and IA32_KERNEL_GS_BASE on x86-64 privilege boundaries.
     InterruptControl(AsmInterruptControlKind),
     MemoryFence(AsmFenceKind), // Ordering event with exact architecture and access mask retained.
     SystemRead(AsmSystemRegister),
@@ -43,6 +44,8 @@ pub enum AsmRegisterOperation {
     PortWrite,
     ModelSpecificRead,
     ModelSpecificWrite,
+    /// Write a compiler-sealed symbolic entry-stub identity to an admitted MSR (`IA32_LSTAR`).
+    ModelSpecificEntryWrite,
     GlobalDescriptorTable(AsmGlobalDescriptorTableOperation), // Native descriptor access; byte loan retained separately.
     TaskRegisterActivate,
     TaskRegisterRead,
@@ -57,6 +60,8 @@ impl AsmRegisterOperation {
         match self {
             Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn) => 0x630,
             Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn) => 0x631,
+            Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturnFullContext) => 0x632,
+            Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturnFullContext) => 0x633,
             Self::FxState(AsmFxStateOperation::Save) => 0x640,
             Self::FxState(AsmFxStateOperation::Restore) => 0x641,
             Self::TaskRegisterActivate => 0x602,
@@ -68,6 +73,7 @@ impl AsmRegisterOperation {
             Self::ProcessorHalt => 0x400,
             Self::InterruptControl(AsmInterruptControlKind::Disable) => 0x401,
             Self::InterruptControl(AsmInterruptControlKind::Enable) => 0x402,
+            Self::SwapGsBase => 0x403,
             Self::MemoryFence(AsmFenceKind::Load) => 0x500,
             Self::MemoryFence(AsmFenceKind::Store) => 0x501,
             Self::MemoryFence(AsmFenceKind::Full) => 0x502,
@@ -80,6 +86,7 @@ impl AsmRegisterOperation {
             Self::PortWrite => 0x201,
             Self::ModelSpecificRead => 0x300,
             Self::ModelSpecificWrite => 0x301,
+            Self::ModelSpecificEntryWrite => 0x302,
         }
     }
 
@@ -87,6 +94,16 @@ impl AsmRegisterOperation {
         match tag {
             0x630 => return Some(Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn)),
             0x631 => return Some(Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn)),
+            0x632 => {
+                return Some(Self::PrivilegeExit(
+                    AsmPrivilegeExitKind::InterruptReturnFullContext,
+                ));
+            }
+            0x633 => {
+                return Some(Self::PrivilegeExit(
+                    AsmPrivilegeExitKind::SystemReturnFullContext,
+                ));
+            }
             0x640 => return Some(Self::FxState(AsmFxStateOperation::Save)),
             0x641 => return Some(Self::FxState(AsmFxStateOperation::Restore)),
             0x602 => return Some(Self::TaskRegisterActivate),
@@ -116,6 +133,7 @@ impl AsmRegisterOperation {
             0x400 => return Some(Self::ProcessorHalt),
             0x401 => return Some(Self::InterruptControl(AsmInterruptControlKind::Disable)),
             0x402 => return Some(Self::InterruptControl(AsmInterruptControlKind::Enable)),
+            0x403 => return Some(Self::SwapGsBase),
             0x500 => return Some(Self::MemoryFence(AsmFenceKind::Load)),
             0x501 => return Some(Self::MemoryFence(AsmFenceKind::Store)),
             0x502 => return Some(Self::MemoryFence(AsmFenceKind::Full)),
@@ -126,6 +144,7 @@ impl AsmRegisterOperation {
             0x201 => return Some(Self::PortWrite),
             0x300 => return Some(Self::ModelSpecificRead),
             0x301 => return Some(Self::ModelSpecificWrite),
+            0x302 => return Some(Self::ModelSpecificEntryWrite),
             _ => {}
         }
         let Some(register) = AsmSystemRegister::from_catalog_id((tag & 0xff) as u8) else {
@@ -141,6 +160,7 @@ impl AsmRegisterOperation {
     pub fn from_intrinsic_name(name: &str) -> Option<Self> {
         match name {
             "asm#hlt" => return Some(Self::ProcessorHalt),
+            "asm#swapgs" => return Some(Self::SwapGsBase),
             "asm#port_in" => return Some(Self::PortRead),
             "asm#port_out" => return Some(Self::PortWrite),
             "asm#rdmsr" => return Some(Self::ModelSpecificRead),
@@ -175,18 +195,25 @@ impl AsmRegisterOperation {
             Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn) => {
                 &[U64, U64, U64, U64, U64]
             }
+            Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturnFullContext) => {
+                &[U64, U64, U64, U64, U64, U64]
+            }
             Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn) => &[U64, U64],
+            Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturnFullContext) => {
+                &[U64, U64, U64, U64]
+            }
             Self::TaskRegisterActivate => &[U64, U64, U16, U64, U64],
             Self::TaskRegisterRead | Self::SegmentRead(_) => &[],
             Self::SegmentReload(_) => &[U64, U16, U64, U64],
             Self::SystemRead(_)
             | Self::ProcessorHalt
+            | Self::SwapGsBase
             | Self::InterruptControl(_)
             | Self::MemoryFence(_) => &[],
             Self::SystemWrite(_) | Self::GlobalDescriptorTable(_) | Self::FxState(_) => &[U64],
             Self::PortRead => &[U16],
             Self::PortWrite => &[U16, U8],
-            Self::ModelSpecificRead => &[U32],
+            Self::ModelSpecificRead | Self::ModelSpecificEntryWrite => &[U32],
             Self::ModelSpecificWrite => &[U32, U64],
         }
     }
@@ -219,9 +246,11 @@ impl AsmRegisterOperation {
             | Self::PortWrite
             | Self::ModelSpecificRead
             | Self::ProcessorHalt
+            | Self::SwapGsBase
             | Self::InterruptControl(_)
             | Self::MemoryFence(_)
             | Self::ModelSpecificWrite
+            | Self::ModelSpecificEntryWrite
             | Self::GlobalDescriptorTable(_)
             | Self::FxState(_)
             | Self::PrivilegeExit(_)

@@ -79,7 +79,10 @@ pub(super) fn record_shape_for(
             return Err(reject_unpositioned(id, "opaque data with declared members"));
         }
         if !data.requires_facts.is_empty() {
-            return unserved("opaque data without its checked value predicates");
+            return Err(reject_unpositioned(
+                id,
+                "opaque boundary data cannot declare default-domain requires predicates",
+            ));
         }
     }
     // Lifetime parameters are not generic data: they are erased regions that
@@ -112,17 +115,22 @@ pub(super) fn record_shape_for(
             DataMember::Variant(variant) => {
                 cases = true;
                 if !variant.requires_facts.is_empty() {
-                    return unserved("data requires");
+                    return Err(reject_unpositioned(
+                        id,
+                        "individual cases cannot declare a requires clause",
+                    ));
                 }
             }
             DataMember::Field(_) => fields = true,
         }
     }
-    // Common fields beside cases: a case literal names no common field
-    // (`Token::Mark { kind: 2 }`), so what they hold after construction
-    // is a rule of its own that no slice of this lane lowers yet.
+    // `data_and_literals.md`: "The compiler rejects any data body that mixes
+    // fields and cases."
     if fields && cases {
-        return unserved("mixed data");
+        return Err(reject_unpositioned(
+            id,
+            "data body cannot mix fields and cases",
+        ));
     }
     Ok(())
 }

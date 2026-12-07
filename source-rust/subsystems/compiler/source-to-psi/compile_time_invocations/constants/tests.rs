@@ -1058,6 +1058,94 @@ fn guarded_crash_route_constant_initializers_admit_only_impossible_routes() {
     let Ok(_) = evaluate_with_reaches(&mut typed, request(&[entry]), None, &mut accounting) else {
         panic!("unreachable crashing arm in constant initializer must be admitted");
     };
+
+    let taken = "machine forbidden() -> u64 crashes? Trap { crash Trap; }
+        const TAKEN: u64 = match true { true -> forbidden(), _ -> 7u64 };
+        machine main() -> u64 { TAKEN }";
+    let mut typed = typed_source(taken);
+    let entry = typed.realized_machine_named("main").unwrap().symbol;
+    let mut accounting = SourceCompletionAccounting::default();
+    let Err(errors) = evaluate_with_reaches(&mut typed, request(&[entry]), None, &mut accounting)
+    else {
+        panic!("reachable crashing arm in constant initializer must be refused");
+    };
+    assert!(
+        errors.iter().any(|error| {
+            error
+                .message
+                .contains("no crash route can occur before execution")
+        }),
+        "expected build-time crash-admission refusal for reachable arm, got {errors:?}"
+    );
+}
+
+#[test]
+fn guarded_crash_route_array_extents_and_multi_cause_constants_check_each_cause() {
+    let valid_extent = "machine guarded(x: u64) -> u64 reaches none crashes? Trap x == 0u64 { x }
+        machine main() -> u64 {
+            mutable values: [u8; guarded(3u64)];
+            values[0u64] = 1u8;
+            values.length
+        }";
+    let mut typed = typed_source(valid_extent);
+    let entry = typed.realized_machine_named("main").unwrap().symbol;
+    let mut accounting = SourceCompletionAccounting::default();
+    evaluate_with_reaches(&mut typed, request(&[entry]), None, &mut accounting)
+        .expect("array extent with disproved guarded crash route must be admitted");
+
+    let invalid_extent = "machine guarded(x: u64) -> u64 reaches none crashes? Trap x == 0u64 { x }
+        machine main() -> u64 {
+            mutable values: [u8; guarded(0u64)];
+            values.length
+        }";
+    let mut typed = typed_source(invalid_extent);
+    let entry = typed.realized_machine_named("main").unwrap().symbol;
+    let mut accounting = SourceCompletionAccounting::default();
+    let Err(errors) = evaluate_with_reaches(&mut typed, request(&[entry]), None, &mut accounting)
+    else {
+        panic!("array extent with possible guarded crash route must be refused");
+    };
+    assert!(
+        errors.iter().any(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Driver(
+                    diagnostics::DriverRefusalKind::ConstArgumentEvaluationFailed,
+                ))
+                && error
+                    .message
+                    .contains("no crash route can occur before execution")
+        }),
+        "expected build-time crash-admission refusal for array extent, got {errors:?}"
+    );
+
+    let both_impossible = "machine dual(x: u8, y: u8) -> u8 reaches none crashes? Trap x == 0 crashes? Abort y == 0 { x }
+        const SAFE: u8 = dual(3u8, 4u8);
+        machine main() -> u8 { SAFE }";
+    let mut typed = typed_source(both_impossible);
+    let entry = typed.realized_machine_named("main").unwrap().symbol;
+    let mut accounting = SourceCompletionAccounting::default();
+    evaluate_with_reaches(&mut typed, request(&[entry]), None, &mut accounting)
+        .expect("constant disproving both Trap and Abort routes must be admitted");
+
+    let abort_possible = "machine dual(x: u8, y: u8) -> u8 reaches none crashes? Trap x == 0 crashes? Abort y == 0 { x }
+        const UNSAFE: u8 = dual(3u8, 0u8);
+        machine main() -> u8 { UNSAFE }";
+    let mut typed = typed_source(abort_possible);
+    let entry = typed.realized_machine_named("main").unwrap().symbol;
+    let mut accounting = SourceCompletionAccounting::default();
+    let Err(errors) = evaluate_with_reaches(&mut typed, request(&[entry]), None, &mut accounting)
+    else {
+        panic!("constant with possible Abort route must be refused even when Trap is disproved");
+    };
+    assert!(
+        errors.iter().any(|error| {
+            error.message.contains("Abort")
+                && error
+                    .message
+                    .contains("no crash route can occur before execution")
+        }),
+        "expected Abort build-time crash-admission refusal, got {errors:?}"
+    );
 }
 
 /// Independent calls that one evaluation round can freeze together, and one

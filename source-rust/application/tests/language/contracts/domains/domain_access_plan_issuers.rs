@@ -229,13 +229,13 @@ public StampedProbe satisfies Probe {
         } else {
             let (succeeded, report) = invoke(&["--check"], project.path(), &["build.omg"]);
             assert!(!succeeded, "{report}");
-            // The checker names the member whose body holds the removal.
-            let (prefix, _) = program.split_once("probe() -> i64 {").unwrap();
+            // The checker names the member and cast whose body holds the removal.
+            let (prefix, _) = program.split_once("stamped as -Stamped").unwrap();
             let line = prefix.lines().count();
             assert!(
                 report.contains("removal of a domain governed by an access policy")
                     && report.contains("the body of `main::StampedProbe::probe`")
-                    && report.contains(&format!("stamps.omg:{line}:13")),
+                    && report.contains(&format!("stamps.omg:{line}:20")),
                 "{report}"
             );
         }
@@ -435,9 +435,9 @@ public domain Ticket::Either access |layout|::IssuedByAny<2, [|reflect|::callabl
 public domain Ticket::EitherBoundary access |layout|::IssuedByAny<2, [|reflect|::callable(mint_either_boundary), |reflect|::callable(BoundaryGrants::grant)]>;
 domain Ticket::Nobody access |layout|::IssuedByAny<0, []>;
 
-machine mint_one() -> Ticket in One { (Ticket { number: 1u64 }) as +One }
-machine mint_either() -> Ticket in Either { (Ticket { number: 2u64 }) as +Either }
-machine mint_either_boundary() -> Ticket in EitherBoundary { (Ticket { number: 3u64 }) as +EitherBoundary }
+machine mint_one() -> Ticket in One ensures result.number == 1u64 { (Ticket { number: 1u64 }) as +One }
+machine mint_either() -> Ticket in Either ensures result.number == 2u64 { (Ticket { number: 2u64 }) as +Either }
+machine mint_either_boundary() -> Ticket in EitherBoundary ensures result.number == 3u64 { (Ticket { number: 3u64 }) as +EitherBoundary }
 machine forward_req(t: Ticket in Req) -> Ticket in Req { t }
 machine forward_boundary(t: Ticket in BoundaryReq) -> Ticket in BoundaryReq { t }
 machine forward_nobody(t: Ticket in Nobody) -> Ticket in Nobody { t }

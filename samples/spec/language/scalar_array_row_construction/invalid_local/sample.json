@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "[u64; 2]"
+    "the array element it initializes requires the array carrier `[u64; 2]` but the supplied array has carrier `[u32; 2]`"
   ]
 }

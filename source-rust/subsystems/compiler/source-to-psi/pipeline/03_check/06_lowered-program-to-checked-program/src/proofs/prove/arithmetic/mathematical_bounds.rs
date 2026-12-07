@@ -142,7 +142,7 @@ impl Prover<'_> {
                 } else {
                     Proposition::IntegerMathLessOrEqual(offset.clone(), zero)
                 };
-                let Ok(proof) = self.prove(&bound) else {
+                let Ok(proof) = self.prove_direct_subgoal(&bound) else {
                     continue;
                 };
                 if let Some(translated) = self.translate_mathematical_order(
@@ -609,7 +609,7 @@ impl Prover<'_> {
                     let strict =
                         Proposition::IntegerMathLessThan((**smaller).clone(), (**larger).clone());
                     if let Some(scalar) = lower_integer_math_relation(&strict)
-                        && let Ok(proof) = self.prove(&scalar)
+                        && let Ok(proof) = self.prove_direct_subgoal(&scalar)
                     {
                         let one = IntegerMathTerm::literal(IntegerValue::Unsigned(1));
                         let relation = node(
@@ -632,7 +632,7 @@ impl Prover<'_> {
                         }
                     }
                 }
-                if let Ok(proof) = self.prove(&Proposition::IntegerMathLessOrEqual(
+                if let Ok(proof) = self.prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
                     (**smaller).clone(),
                     (**larger).clone(),
                 )) && let Some(proof) = self.translate_mathematical_order(

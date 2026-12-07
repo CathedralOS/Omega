@@ -69,6 +69,8 @@ pub(in crate::read) struct StaticInvocation<'a> {
     selection: Option<AuthoredDeclarationSelectionOccurrenceId>,
     binding: Option<ResolvedAuthoredCallBinding>,
     pub(in crate::read) unsupported: bool,
+    pub(in crate::read) conflicting_metadata: bool,
+    pub(in crate::read) has_evidence_arguments: bool,
     runtime_receiver: bool,
     receiver: Option<SymbolHandle>,
 }

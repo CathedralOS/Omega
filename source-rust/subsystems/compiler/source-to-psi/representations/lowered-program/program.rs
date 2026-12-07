@@ -263,6 +263,9 @@ pub struct Elaboration {
     /// inferred preconditions become call-site requirements before checking.
     /// Explicit `requires true`, entries, providers, and requirements are excluded.
     pub private_inputs: Vec<MachineId>,
+    /// Private checked helpers in the subject that cannot be entered directly
+    /// from outside the package (regardless of whether they wrote `requires`).
+    pub private_helpers: Vec<MachineId>,
     /// Bodyless requirement entries for rigid machine parameters of a generic
     /// check form (`lower_generic`). Empty for concrete modules; modules with
     /// any entry here are never sealed, encoded, or run (generics.md: "Generic

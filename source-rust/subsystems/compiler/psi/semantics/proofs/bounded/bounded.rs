@@ -61,7 +61,8 @@ pub use integer_rules::closed_integer::{
 pub use integer_rules::integer_affine::{
     CheckedIntegerAffineForm, IntegerAffineBoundConversionError, IntegerAffineWitness,
     IntegerAffineWitnessError, check_integer_affine_bound_conversion, check_integer_affine_witness,
-    integer_affine_truth_bounds, integer_affine_wrapping_evidence, map_integer_affine_bound,
+    check_integer_affine_witness_with_premise, integer_affine_truth_bounds,
+    integer_affine_wrapping_evidence, map_integer_affine_bound,
 };
 pub use integer_rules::integer_cast::{
     CheckedIntegerCastChain, IntegerCastBoundConversionError, IntegerCastChainWitness,

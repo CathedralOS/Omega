@@ -12,7 +12,10 @@ pub struct NativeProgramPlanningRequest<'request, 'contract> {
     pub proposal: &'contract TerminalNativeRealizationProposal,
     pub execution: &'contract PreparedNativeExecution,
     pub scalar_applications: Option<&'contract psi_scalar_applications::AdmittedScalarApplications>,
-    pub admission: &'request artifact_lowering::NativeAdmissionRequest<'contract, 'contract>,
+    pub admission: &'request provider_realization::abstract_lowering::NativeAdmissionRequest<
+        'contract,
+        'contract,
+    >,
     pub optimization_selections: &'contract optimization_core::PostTerminalOptimizationSelections,
     pub budget: optimization_core::OptimizationWorkBudget,
     pub retain_native_stage_inputs: bool,
@@ -33,8 +36,8 @@ pub(super) struct CallableAdmission {
 }
 
 pub(super) fn plan_callable(
-    mut admitted: artifact_lowering::AdmittedNativeRealization<'_>,
-    admission: artifact_lowering::NativeAdmissionRequest<'_, '_>,
+    mut admitted: provider_realization::abstract_lowering::AdmittedNativeRealization<'_>,
+    admission: provider_realization::abstract_lowering::NativeAdmissionRequest<'_, '_>,
     selections: &optimization_core::PostTerminalOptimizationSelections,
     budget: optimization_core::OptimizationWorkBudget,
     artifact: &terminal_codec::CanonicalTerminalArtifact,
@@ -156,7 +159,7 @@ pub struct PlannedNativeProgram<'contract> {
 }
 
 pub fn plan_program<'contract>(
-    mut admitted: artifact_lowering::AdmittedNativeRealization<'contract>,
+    mut admitted: provider_realization::abstract_lowering::AdmittedNativeRealization<'contract>,
     request: &NativeProgramPlanningRequest<'_, 'contract>,
     observation: &crate::driver::observations::NativePipelineObservation,
 ) -> Result<PlannedNativeProgram<'contract>, Vec<Diagnostic>> {
@@ -339,7 +342,7 @@ fn plan_callback_target(
 ) -> Result<CallableTargetProduct, Vec<Diagnostic>> {
     let body = occurrence.callback_thunk_artifact();
     let artifact = body.artifact();
-    let admission = artifact_lowering::NativeAdmissionRequest {
+    let admission = provider_realization::abstract_lowering::NativeAdmissionRequest {
         private_entry_ram: &[],
         entry: terminal_psi::TargetMachineCallable::Machine(body.entry()),
         providers: provider_admission::ProviderAdmissionRequest {
@@ -355,22 +358,25 @@ fn plan_callback_target(
             artifact,
             entry: admission.entry,
         })?;
-    let (input, boundary_coverage) =
-        artifact_lowering::lower(artifact_lowering::NativeCallableLowering {
+    let (input, boundary_coverage) = provider_realization::abstract_lowering::lower(
+        provider_realization::abstract_lowering::NativeCallableLowering {
             callable,
-            scalars: request
-                .scalar_applications
-                .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
-        })?;
-    let admission = artifact_lowering::NativeAdmissionRequest {
+            scalars: request.scalar_applications.map(|completed| {
+                provider_realization::abstract_lowering::NativeScalarApplications { completed }
+            }),
+        },
+    )?;
+    let admission = provider_realization::abstract_lowering::NativeAdmissionRequest {
         boundary_application_coverage: Some(&boundary_coverage),
         ..admission
     };
-    let admitted = artifact_lowering::lower(artifact_lowering::NativeRealizationAdmission {
-        input,
-        artifact,
-        request: &admission,
-    })?;
+    let admitted = provider_realization::abstract_lowering::lower(
+        provider_realization::abstract_lowering::NativeRealizationAdmission {
+            input,
+            artifact,
+            request: &admission,
+        },
+    )?;
     plan_callable(
         admitted,
         admission,

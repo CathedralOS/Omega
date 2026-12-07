@@ -312,9 +312,9 @@ fn collection_primitive_headers_reject_altered_bounds_binders_lifetimes_and_cont
     let element_param = missing_copy.machines()[read_idx].type_parameters.start();
     missing_copy
         .data_type_parameters
-        .get_mut(element_param)
-        .bounds
-        .multiplicity = language_core::Multiplicity::Affine;
+        .mutate_handle(element_param, |parameter| {
+            parameter.bounds.multiplicity = language_core::Multiplicity::Affine;
+        });
     assert!(
         missing_copy
             .compiler_primitive_schema(missing_copy.machines()[read_idx].symbol)
@@ -327,9 +327,9 @@ fn collection_primitive_headers_reject_altered_bounds_binders_lifetimes_and_cont
     let element_param = extra_copy.machines()[borrow_idx].type_parameters.start();
     extra_copy
         .data_type_parameters
-        .get_mut(element_param)
-        .bounds
-        .multiplicity = language_core::Multiplicity::Unrestricted;
+        .mutate_handle(element_param, |parameter| {
+            parameter.bounds.multiplicity = language_core::Multiplicity::Unrestricted;
+        });
     assert!(
         extra_copy
             .compiler_primitive_schema(extra_copy.machines()[borrow_idx].symbol)
@@ -340,7 +340,11 @@ fn collection_primitive_headers_reject_altered_bounds_binders_lifetimes_and_cont
     let mut wrong_kind = base();
     let view_idx = machine_index(&wrong_kind, "view");
     let extent_param = wrong_kind.machines()[view_idx].type_parameters.handle_at(1);
-    wrong_kind.data_type_parameters.get_mut(extent_param).kind = TypeParameterKind::Type;
+    wrong_kind
+        .data_type_parameters
+        .mutate_handle(extent_param, |parameter| {
+            parameter.kind = TypeParameterKind::Type;
+        });
     assert!(
         wrong_kind
             .compiler_primitive_schema(wrong_kind.machines()[view_idx].symbol)
@@ -2706,6 +2710,166 @@ reaches |assembly|::PortIo
 "#,
     );
 
+    // 1b. `mov reg, cr2`: reads faulting linear address under `MachineControl` without granting memory authority.
+    assert_accepted(
+        "mov reg, cr2 under MachineControl reach",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main() -> u64
+reaches |assembly|::MachineControl
+{
+    mutable fault_addr: u64 = 0;
+    asm { mov fault_addr, cr2 }
+    fault_addr
+}
+"#,
+    );
+    assert_rejected(
+        "mov reg, cr2 without MachineControl reach",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main() -> u64
+reaches |assembly|::PortIo
+{
+    mutable fault_addr: u64 = 0;
+    asm { mov fault_addr, cr2 }
+    fault_addr
+}
+"#,
+    );
+
+    // 1c. `swapgs`: persistent GS.base regime tracking with positive and negative twins.
+    assert_accepted(
+        "paired swapgs restores kernel GS.base before normal return",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    asm {
+        swapgs;
+        swapgs;
+    }
+}
+"#,
+    );
+    assert_accepted(
+        "swapgs before non-local sysretq privilege exit",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star_val: u64 = 5348058917240832;
+    let lstar_val: u64 = 18446603336221196288;
+    let user_rip: u64 = 4194304;
+    let user_flags: u64 = 514;
+    asm { wrmsr star_msr, star_val }
+    asm { wrmsr lstar_msr, lstar_val }
+    asm {
+        swapgs;
+        sysretq user_rip, user_flags;
+    }
+}
+"#,
+    );
+    assert_rejected(
+        "conditional swapgs joining kernel and user GS.base before sysretq must reject",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(flag: bool)
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star_val: u64 = 5348058917240832;
+    let lstar_val: u64 = 18446603336221196288;
+    let user_rip: u64 = 4194304;
+    let user_flags: u64 = 514;
+    asm { wrmsr star_msr, star_val }
+    asm { wrmsr lstar_msr, lstar_val }
+    transition flag {
+        true -> swapped(user_rip, user_flags),
+        false -> exit(user_rip, user_flags),
+    }
+    machine swapped(target_rip: u64, target_flags: u64) {
+        asm { swapgs }
+        transition true {
+            true -> exit(target_rip, target_flags),
+            false -> exit(target_rip, target_flags),
+        }
+    }
+    machine exit(target_rip: u64, target_flags: u64) {
+        asm { sysretq target_rip, target_flags }
+    }
+}
+"#,
+    );
+    assert_rejected(
+        "unpaired swapgs returning to ordinary code must reject",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    asm { swapgs }
+}
+"#,
+    );
+    assert_rejected(
+        "calling ordinary Omega machine while user GS.base is active must reject",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine helper() {}
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    asm { swapgs }
+    helper();
+    asm { swapgs }
+}
+"#,
+    );
+    assert_rejected(
+        "conditional swapgs joining kernel and user GS.base regimes must reject",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(flag: bool)
+reaches |assembly|::MachineControl
+{
+    transition flag {
+        true -> swapped(),
+        false -> done(),
+    }
+    machine swapped() {
+        asm { swapgs }
+        transition true {
+            true -> done(),
+            false -> done(),
+        }
+    }
+    machine done() {}
+}
+"#,
+    );
+    assert_rejected(
+        "swapgs without MachineControl reach must reject",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::PortIo
+{
+    asm {
+        swapgs;
+        swapgs;
+    }
+}
+"#,
+    );
+
     // 2. `iretq`: Ring-0, Ring-3, `@frame`, linear ack, and negative twins.
     assert_accepted(
         "iretq Ring-0 5-operand exit",
@@ -3013,6 +3177,331 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 }
 "#,
         Check::SysretStarConfiguration,
+    );
+
+    // 3b. `wrmsr` with compiler-sealed symbolic entry-stub identity for `IA32_LSTAR`.
+    assert_accepted(
+        "wrmsr sealed entry-stub identity to IA32_LSTAR satisfies sysret without numeric code addresses",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    asm { sysretq user_rip, user_flags }
+}
+"#,
+    );
+    assert_accepted(
+        "wrmsr sealed asm machine entry-stub identity with contracted IA32_LSTAR parameter",
+        r#"use {omega}/language/core/assembly.omg;
+
+asm machine syscall_stub()
+reaches |assembly|::MachineControl
+{
+    hlt;
+    ret;
+}
+
+machine main(msr: u32)
+requires msr == 3221225602u32
+reaches |assembly|::MachineControl
+{
+    asm { wrmsr msr, syscall_stub }
+}
+"#,
+    );
+    assert_accepted(
+        "wrmsr sealed entry-stub write to IA32_LSTAR overrides earlier invalid numeric write",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    let zero_val: u64 = 0;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, zero_val }
+    asm { wrmsr lstar_msr, syscall_entry }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    asm { sysretq user_rip, user_flags }
+}
+"#,
+    );
+    assert_unproved_check(
+        "wrmsr sealed entry-stub identity to IA32_STAR (non-LSTAR MSR) rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    let star_msr: u32 = 3221225601;
+    asm { wrmsr star_msr, syscall_entry }
+}
+"#,
+        Check::MsrSealedEntryIndex,
+    );
+    assert_unproved_check(
+        "wrmsr sealed entry-stub identity to unconstrained MSR index rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main(msr: u32)
+reaches |assembly|::MachineControl
+{
+    asm { wrmsr msr, syscall_entry }
+}
+"#,
+        Check::MsrSealedEntryIndex,
+    );
+    assert_unproved_check(
+        "sysret rejects sealed IA32_LSTAR overwritten by later invalid numeric write",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    let zero_val: u64 = 0;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry }
+    asm { wrmsr lstar_msr, zero_val }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    asm { sysretq user_rip, user_flags }
+}
+"#,
+        Check::SysretLstarConfiguration,
+    );
+    assert_rejected(
+        "wrmsr sealed entry-stub identity without MachineControl reach rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main()
+reaches none
+{
+    let lstar_msr: u32 = 3221225602;
+    asm { wrmsr lstar_msr, syscall_entry }
+}
+"#,
+    );
+    assert_rejected(
+        "wrmsr sealed entry-stub operand naming a data type rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+data NotAnEntry { word: u64; }
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    let lstar_msr: u32 = 3221225602;
+    asm { wrmsr lstar_msr, NotAnEntry }
+}
+"#,
+    );
+
+    // 3b. Full-context non-returning `iretq` and `sysretq` exits restoring GPRs and user RSP.
+    assert_accepted(
+        "full-context iretq @frame, @regs Ring-3 exit",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(frame: @[u64; 5], regs: @[u64; 15])
+requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    asm { iretq @frame, @regs }
+}
+"#,
+    );
+    assert_accepted(
+        "full-context iretq 5 scalar operands + @regs Ring-0 exit",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(regs: @[u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let target_rip: u64 = 4096;
+    let code_sel: u64 = 8;
+    let rflags_val: u64 = 514;
+    let stack_ptr: u64 = 8192;
+    let stack_sel: u64 = 16;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel, @regs }
+}
+"#,
+    );
+    assert_rejected(
+        "full-context iretq wrong register-block length rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(frame: @[u64; 5], regs: @[u64; 14])
+requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    asm { iretq @frame, @regs }
+}
+"#,
+    );
+    assert_rejected(
+        "full-context iretq write-only register-block borrow rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(frame: @[u64; 5], regs: @write [u64; 15])
+requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    asm { iretq @frame, @write regs }
+}
+"#,
+    );
+    assert_accepted(
+        "full-context sysretq with canonical user RIP, user RSP, sealed LSTAR, swapgs, and @regs",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main(regs: @[u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry }
+    asm { swapgs }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    let user_rsp: u64 = 16384;
+    asm { sysretq user_rip, user_flags, user_rsp, @regs }
+}
+"#,
+    );
+    assert_unproved_check(
+        "full-context sysretq kernel-half user_rsp rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main(regs: @[u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    let user_rsp: u64 = 18446603336221196288;
+    asm { sysretq user_rip, user_flags, user_rsp, @regs }
+}
+"#,
+        Check::SysretCanonicalUserRsp,
+    );
+    assert_rejected(
+        "full-context sysretq wrong register-block length rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main(regs: @[u64; 16])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    let user_rsp: u64 = 16384;
+    asm { sysretq user_rip, user_flags, user_rsp, @regs }
+}
+"#,
+    );
+    assert_rejected(
+        "full-context sysretq unconsumed linear acknowledgement rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+data IrqAck [linear] { vector: u8; }
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main(ack: IrqAck, regs: @[u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    let user_rsp: u64 = 16384;
+    asm { sysretq user_rip, user_flags, user_rsp, @regs }
+}
+"#,
     );
 
     // 4. `fxsave64` / `fxrstor64`: unprivileged (`reaches none`), 16-byte alignment, and control restoration.

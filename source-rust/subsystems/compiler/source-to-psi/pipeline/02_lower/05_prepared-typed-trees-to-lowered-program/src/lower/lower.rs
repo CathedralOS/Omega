@@ -1041,7 +1041,7 @@ struct Lowering<'a> {
     >,
     /// Enclosing case-dispatch arms (outermost first) with their tag and payload bindings.
     selected: Vec<places::Chosen>,
-    observed: Vec<places::Located>,
+    observed: Vec<places::Observed>,
     /// `OwnedTemporary` roots created during the current statement, retired in
     /// reverse order if the statement does not keep a reference into them.
     statement_temporaries: Vec<PlaceId>,

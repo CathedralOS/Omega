@@ -294,7 +294,7 @@ public machine main() reaches |process|::ProcessExit crashes? Trap {
 }
 
 machine next(value: i32) -> i32 { value +% 1i32 }
-machine require_nonempty(bytes: @[u8]) {
+machine require_nonempty(bytes: @[u8]) crashes? Trap {
     transition bytes.length == 0 {
         true -> fail(),
         _ -> done()

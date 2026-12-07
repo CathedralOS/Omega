@@ -29,7 +29,7 @@ pub(crate) fn compile(
 pub(crate) fn encode(
     entry: bound_framed_machine::entries::BoundForeignAdapter<entry_planning::PhysicalRecipeOrigin>,
 ) -> Result<EncodedForeignAdapter, String> {
-    native_encoding::encode(entry)
+    placement::encoding::encode(entry)
         .map_err(|reason| format!("foreign runtime adapter physical transport: {reason:?}"))
 }
 

@@ -60,7 +60,6 @@ impl<'t> Program<'t> {
         expected: ValueType,
         materialize_recast: bool,
     ) -> Checked<(Expression, String)> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
         let source = SourceOrigin::of(self.typed.expression_table.source_span(argument));
         if formal.referent == crate::body::BorrowedReferent::Slice
             && let Some(view) = self.borrowed_array_range(
@@ -166,7 +165,11 @@ impl<'t> Program<'t> {
                 if cast.domain != numerics::arithmetic::ArithmeticDomain::Exact
                     || qualification.policy.is_some()
                 {
-                    return unserved("storage view with an arithmetic policy");
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "storage view with an arithmetic policy",
+                    ));
                 }
                 if cast.semantic_domain_symbol.is_valid() || !cast.semantic_domain.is_empty() {
                     let selected = crate::body::DomainInstance {
@@ -492,21 +495,25 @@ impl<'t> Program<'t> {
         // A scalar local that is an SSA value here gets a home for the loan;
         // its type identity comes from the actual lender. A representation
         // view must not give the backing the destination's different type.
-        // A reference formal's referent is never policy-qualified
-        // (`formal`), and the place a loan lends has the referent's type.
-        if place.result.and_then(ValueType::policy).is_some() {
-            return unserved("loan of a policy-qualified integer");
-        }
         let mut home = match (&place.kind, slot.and_then(|slot| slots.get(slot))) {
             (ExpressionKind::Slot(_), Some(lender))
-                if matches!(lender.value_type, ValueType::Scalar(_, qualification) if qualification.policy.is_none())
-                    && !lender.homed =>
+                if matches!(lender.value_type, ValueType::Scalar(..)) && !lender.homed =>
             {
                 let scalar = lender
                     .value_type
                     .scalar()
                     .ok_or_else(|| identity(id, "scalar lender without its carrier"))?;
-                let storage = self.plain_scalar_storage(id, scalar)?;
+                let storage = if Self::has_builtin_scalar_storage(scalar) {
+                    self.plain_scalar_storage(id, scalar)?
+                } else {
+                    let owner =
+                        *terminal_check_tables::row(&self.symbols, id, id, Construct::Machine)?;
+                    let (_, state) = self.declaration(id, owner)?;
+                    let declared = self
+                        .typed
+                        .declared_binding_type_by_symbol(state, lender.symbol);
+                    self.scalar_storage_for_reference(id, scalar, declared)?
+                };
                 Some(self.data_type(id, storage)?.identity.clone())
             }
             _ => None,
@@ -785,15 +792,17 @@ pub(super) fn lent_storage_is_untouched<'a>(
         };
         if let ExpressionKind::Borrow { place, .. } = &argument.kind {
             if touches.selectors(place, &mut captures)? {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Call("loan selector that names storage another argument lends"),
+                    argument.source,
+                    "loan selector that names storage another argument lends",
                 ));
             }
         } else if touches.expression(argument, false, &mut captures)? {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Call("argument that names storage another argument lends"),
+                argument.source,
+                "argument that names storage another argument lends",
             ));
         }
     }

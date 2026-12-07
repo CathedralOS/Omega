@@ -942,6 +942,9 @@ impl<'a> Storage<'a> {
                 references
                     .call_preserves_descriptor_storage(self.machine, at, parameter, &relative.path)
                     .map_err(|detail| self.foreign(concerns, detail))?
+                    || (relative.path.is_empty()
+                        && self
+                            .bodyless_direct_view_preserves_extent(operation, parameter, argument))
             };
             if !preserves {
                 return Ok(false);
@@ -949,6 +952,43 @@ impl<'a> Storage<'a> {
             covered = true;
         }
         Ok(covered)
+    }
+
+    /// A bodyless direct call or callable whose formal is a direct canonical
+    /// view (`@mutable [u8]`, `@mutable [T]`, or a bounded view with
+    /// `access: None`) lends the view's elements, not the caller's descriptor
+    /// storage. Its length survives the call while element facts are still
+    /// invalidated by the call's write row.
+    fn bodyless_direct_view_preserves_extent(
+        &self,
+        operation: &terminal_psi::Operation,
+        parameter: usize,
+        argument: &terminal_psi::StructuralArgument,
+    ) -> bool {
+        let formal = if let Some(call) = terminal_psi::direct_call_parts(&operation.kind) {
+            let Some(callee) = self.module.machine(call.callee) else {
+                return false;
+            };
+            if !callee.blocks.is_empty() {
+                return false;
+            }
+            callee.structural_parameters.get(parameter)
+        } else if let Some(call) = operation.kind.callable_invocation() {
+            let Some(contract) = self.module.execution.callables.contract(call.contract) else {
+                return false;
+            };
+            contract.structural_parameters.get(parameter)
+        } else {
+            return false;
+        };
+        let Some(formal) = formal else {
+            return false;
+        };
+        formal.access == argument.access
+            && self
+                .module
+                .structural_type(formal.structural_type)
+                .is_some_and(|decl| decl.shape.is_canonical_view_descriptor())
     }
 
     /// Whether `block` is the machine entry or belongs to a control-flow

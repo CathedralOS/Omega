@@ -15,6 +15,86 @@ pub(crate) fn emit(
     };
     let operation = event.operation();
     let keys = &builder.constraints.keys;
+    let matches_carrier = |scalar, bits| {
+        matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
+        if !integer.is_address() && integer.bits() == bits && integer.sign() == IntegerSign::Unsigned)
+    };
+    if let terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { index, target } = event {
+        let write_key = keys
+            .model_specific_write
+            .ok_or_else(|| SelectedInstructionError::unsupported_shape(function))?;
+        let address_key = keys
+            .byte_literal_image_address
+            .ok_or_else(|| SelectedInstructionError::unsupported_shape(function))?;
+        let load_key = keys
+            .load64
+            .ok_or_else(|| SelectedInstructionError::unsupported_shape(function))?;
+        if row.result.is_some() {
+            return Err(SelectedInstructionError::custody());
+        }
+        let (_, index_register, _, scalar) = builder
+            .resolve(index)
+            .ok_or_else(SelectedInstructionError::custody)?;
+        if !matches_carrier(scalar, 32) {
+            return Err(SelectedInstructionError::custody());
+        }
+        let next_instruction = selected_instructions::SelectedInstructionId(
+            builder
+                .instructions
+                .len()
+                .try_into()
+                .map_err(|_| SelectedInstructionError::custody())?,
+        );
+        let layout_ptr = super::super::push_scratch(
+            &mut builder.registers,
+            builder.class,
+            IntegerSign::Unsigned,
+            next_instruction,
+            0,
+        )
+        .ok_or_else(SelectedInstructionError::custody)?;
+        let provenance = operation_provenance(row, vec![]);
+        builder.emit(
+            SelectedInstructionKind::ImageAddress {
+                reference: selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
+                    machine: target,
+                },
+            },
+            address_key,
+            &[layout_ptr],
+            provenance.clone(),
+        )?;
+        let load_instruction = selected_instructions::SelectedInstructionId(
+            builder
+                .instructions
+                .len()
+                .try_into()
+                .map_err(|_| SelectedInstructionError::custody())?,
+        );
+        let entry_addr = super::super::push_scratch(
+            &mut builder.registers,
+            builder.class,
+            IntegerSign::Unsigned,
+            load_instruction,
+            1,
+        )
+        .ok_or_else(SelectedInstructionError::custody)?;
+        builder.emit(
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            load_key,
+            &[layout_ptr, entry_addr],
+            provenance,
+        )?;
+        builder.emit(
+            SelectedInstructionKind::RegisterAccess {
+                operation: RegisterOperation::ModelSpecificWrite,
+            },
+            write_key,
+            &[index_register, entry_addr],
+            operation_provenance(row, vec![index]),
+        )?;
+        return Ok(true);
+    }
     let key = match operation {
         RegisterOperation::GlobalDescriptorTable(_)
         | RegisterOperation::FxState(_)
@@ -22,7 +102,8 @@ pub(crate) fn emit(
         | RegisterOperation::TaskRegisterActivate
         | RegisterOperation::TaskRegisterRead
         | RegisterOperation::SegmentReload(_)
-        | RegisterOperation::SegmentRead(_) => {
+        | RegisterOperation::SegmentRead(_)
+        | RegisterOperation::ModelSpecificEntryWrite => {
             return Err(SelectedInstructionError::custody());
         }
         RegisterOperation::SystemRead(terminal_psi::SystemRegister::Control(_)) => {
@@ -38,14 +119,11 @@ pub(crate) fn emit(
         RegisterOperation::ModelSpecificRead => keys.model_specific_read,
         RegisterOperation::ModelSpecificWrite => keys.model_specific_write,
         RegisterOperation::ProcessorHalt => keys.processor_halt,
+        RegisterOperation::SwapGsBase => keys.swap_gs_base,
         RegisterOperation::InterruptControl(_) => keys.interrupt_control,
         RegisterOperation::MemoryFence(_) => keys.memory_fence,
     }
     .ok_or_else(|| SelectedInstructionError::unsupported_shape(function))?;
-    let matches_carrier = |scalar, bits| {
-        matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
-        if !integer.is_address() && integer.bits() == bits && integer.sign() == IntegerSign::Unsigned)
-    };
     let mut registers = Vec::new();
     for (value, carrier) in event.inputs().zip(operation.input_carriers()) {
         let (_, register, _, scalar) = builder
@@ -88,4 +166,89 @@ pub(crate) fn emit(
         ));
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instruction_selection::selection::construction::scalar_graph::structural::access_lifecycles::tests::with_builder;
+    use operation_evidence::provenance::ValueDefinitionSite;
+    use selected_instructions::{SelectedImageAddressReference, SelectedInstructionKind};
+    use semantic_vocabulary::{
+        ClosedIntegerType, ClosedScalarType, MachineId, OperationId, ServiceId, ValueId,
+    };
+    use target::NativeTarget;
+
+    #[test]
+    fn sealed_msr_entry_write_selects_native_code_layout_load_and_wrmsr_on_x86_64_and_rejects_arm64()
+     {
+        let index = ValueId::new(1).unwrap();
+        let target_machine = MachineId::new(7).unwrap();
+        let u32_ty =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let site = ValueDefinitionSite::FunctionParameter(0);
+        let msr_kind = LegalizedScalarInstructionKind::RegisterAccess {
+            service: Some(ServiceId::new(1).unwrap()),
+            event: terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite {
+                index,
+                target: target_machine,
+            },
+        };
+
+        with_builder(NativeTarget::linux_x64(), |builder, base_row| {
+            let mut msr_row = base_row.clone();
+            msr_row.operation = OperationId::new(2).unwrap();
+            msr_row.result = None;
+            msr_row.kind = msr_kind.clone();
+            let index_reg = builder.register(index, site, u32_ty).unwrap();
+            builder.definitions.push((index, index_reg, site, u32_ty));
+            assert!(emit(0, &msr_row, builder).unwrap());
+            assert_eq!(builder.instructions.len(), 3);
+            assert_eq!(
+                builder.instructions[0].kind,
+                SelectedInstructionKind::ImageAddress {
+                    reference: SelectedImageAddressReference::NativeCodeLayout {
+                        machine: target_machine,
+                    },
+                }
+            );
+            let layout_ptr = builder.instructions[0].operands[0].virtual_register;
+            assert_eq!(
+                builder.instructions[1].kind,
+                SelectedInstructionKind::Load64 { byte_offset: 0 }
+            );
+            assert_eq!(
+                builder.instructions[1].operands[0].virtual_register,
+                layout_ptr
+            );
+            let entry_addr = builder.instructions[1].operands[1].virtual_register;
+            assert_eq!(
+                builder.instructions[2].kind,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: RegisterOperation::ModelSpecificWrite,
+                }
+            );
+            assert_eq!(
+                builder.instructions[2].operands[0].virtual_register,
+                index_reg
+            );
+            assert_eq!(
+                builder.instructions[2].operands[1].virtual_register,
+                entry_addr
+            );
+        });
+
+        with_builder(NativeTarget::linux_arm64(), |builder, base_row| {
+            let mut msr_row = base_row.clone();
+            msr_row.operation = OperationId::new(2).unwrap();
+            msr_row.result = None;
+            msr_row.kind = msr_kind.clone();
+            let index_reg = builder.register(index, site, u32_ty).unwrap();
+            builder.definitions.push((index, index_reg, site, u32_ty));
+            assert!(
+                emit(0, &msr_row, builder).is_err(),
+                "aarch64 must refuse x86-64 sealed MSR entry write"
+            );
+        });
+    }
 }

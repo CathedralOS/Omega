@@ -71,7 +71,6 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
             lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
             attached_machines: &attached_machines,
             binder_roles: &binder_roles,
-            resolution_indexes: &program.resolution_indexes,
             type_parameters: declarations.data_type_parameters.span_or_empty(parameters),
             attached_data_symbol: SymbolHandle::invalid(),
             inherited_data_members: None,
@@ -104,7 +103,6 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
             lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
             attached_machines: &attached_machines,
             binder_roles: &binder_roles,
-            resolution_indexes: &program.resolution_indexes,
             type_parameters: declarations.data_type_parameters.span_or_empty(parameters),
             attached_data_symbol: SymbolHandle::invalid(),
             inherited_data_members: None,
@@ -160,7 +158,6 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
                 lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
                 attached_machines: &attached_machines,
                 binder_roles: &binder_roles,
-                resolution_indexes: &program.resolution_indexes,
                 type_parameters: &[],
                 attached_data_symbol: SymbolHandle::invalid(),
                 inherited_data_members: None,
@@ -196,7 +193,6 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
             lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
             attached_machines: &attached_machines,
             binder_roles: &binder_roles,
-            resolution_indexes: &program.resolution_indexes,
             type_parameters: parameters,
             attached_data_symbol: SymbolHandle::invalid(),
             inherited_data_members: None,
@@ -249,7 +245,6 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
             lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
             attached_machines: &attached_machines,
             binder_roles: &binder_roles,
-            resolution_indexes: &program.resolution_indexes,
             type_parameters: declarations
                 .data_type_parameters
                 .span_or_empty(definition.type_parameters),
@@ -772,7 +767,7 @@ fn assign_type_value_expressions_with_declarations(
         TypeReference::AliasUse {
             expansion,
             application,
-            definition_references,
+            provenance,
             ..
         } => {
             assign_type_value_expressions_with_declarations(
@@ -786,7 +781,7 @@ fn assign_type_value_expressions_with_declarations(
                 declaration_references,
             );
             let mut references = declaration_references.to_vec();
-            references.extend_from_slice(definition_references);
+            references.extend_from_slice(&provenance.definition_references);
             assign_type_value_expressions_with_declarations(
                 symbols,
                 machine,

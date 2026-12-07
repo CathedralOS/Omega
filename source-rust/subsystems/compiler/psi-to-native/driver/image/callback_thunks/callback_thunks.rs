@@ -93,7 +93,7 @@ impl PlannedPrivateBody {
 impl BoundPrivateBody {
     pub(super) fn encode(self) -> Result<EncodedPrivateBody, Vec<Diagnostic>> {
         let callable = self.callable.encode()?;
-        let entry = native_encoding::encode(self.entry).map_err(|error| {
+        let entry = placement::encoding::encode(self.entry).map_err(|error| {
             realization_error(
                 "callback entry ABI",
                 format!("native entry transport: {error}"),

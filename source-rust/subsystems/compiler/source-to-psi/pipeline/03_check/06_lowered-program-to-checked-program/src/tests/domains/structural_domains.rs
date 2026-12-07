@@ -2198,6 +2198,46 @@ machine entry() -> u32 reaches TicketBridge {
     );
 }
 
+#[test]
+fn authorized_boundary_issuer_admits_unconditional_content_domain_result() {
+    let source = r#"
+use {omega}/language/core/content.omg as algebra;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/nat.omg as nat;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data ByteUnit {}
+data Buffer { value: u64; }
+domain Buffer::Owned access |layout|::IssuedBy<|reflect|::callable(Custody::acquire)>;
+machine Owned::measure(subject: @Buffer) -> |algebra|::CountedQuantity<ByteUnit>
+satisfies |algebra|::Content<Buffer, |algebra|::CountedQuantity<ByteUnit>>::project {
+    |algebra|::CountedQuantity { magnitude: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } }
+}
+boundary trait Custody {
+    machine acquire() -> Buffer in Buffer::Owned reaches none;
+    machine unissued() -> Buffer in Buffer::Owned reaches none;
+}
+machine entry() -> u64 reaches Custody {
+    let buffer: Buffer in Buffer::Owned = Custody::acquire();
+    buffer.value
+}
+"#;
+    assert!(
+        matches!(checked_invocation(source), Ok(RouteVerdict::Accepted(_))),
+        "directly authorized issuer of content-bearing domain must check: {:?}",
+        checked_invocation(source)
+    );
+    let unauthorized = source.replace("Custody::acquire()", "Custody::unissued()");
+    let RouteVerdict::FallBack(refusal) = checked_invocation(&unauthorized).unwrap() else {
+        panic!("unauthorized boundary returning a content-bearing domain must still refuse");
+    };
+    assert!(
+        refusal
+            .detail
+            .contains("boundary call needs its structural qualification proof"),
+        "{refusal:?}"
+    );
+}
+
 /// An exact-machine issuer establishes its own declared result provenance on a
 /// bare result (authority.md, "Requirement and exact-machine routes"), while an
 /// unlisted machine returning a bare result without a cast is rejected.
@@ -2526,5 +2566,293 @@ machine entry() -> u64 { 0u64 }
     assert_eq!(
         secret_denied.detail,
         "this function is not allowed to read this value"
+    );
+}
+
+#[test]
+fn domain_type_parameter_bounds_check_non_carrier_and_rigid_arguments() {
+    let assert_rejected_bound = |name: &str, source: &str, expected: &str| {
+        let verdict = checked_invocation(source).unwrap_or_else(|refused| {
+            panic!("{name}: expected language rejection, got {refused:?}")
+        });
+        let RouteVerdict::Rejected { violations, .. } = verdict else {
+            panic!("{name}: expected rejected verdict, got {verdict:?}");
+        };
+        assert!(
+            violations.iter().any(|v| v.statement.contains(expected)),
+            "{name}: expected `{expected}` in {violations:?}"
+        );
+    };
+
+    let positive_copy = r#"
+data CopyTag [copy] { v: u32; }
+domain<Value [copy]> u32::CopyTagged<Value> requires self > 0u32;
+machine entry() -> u32 {
+    let a: u32 in CopyTagged<CopyTag> = 3u32 as +CopyTagged<CopyTag>;
+    let b: u32 in CopyTagged<u32> = 4u32 as +CopyTagged<u32>;
+    (a as -CopyTagged<CopyTag>) + (b as -CopyTagged<u32>)
+}
+"#;
+    assert_unsigned_invocation(positive_copy, 7);
+
+    for (name, decl, arg) in [
+        ("affine", "data AffineTag { v: u32; }", "AffineTag"),
+        ("linear", "data LinearTag [linear] { v: u32; }", "LinearTag"),
+    ] {
+        let negative = format!(
+            r#"
+{decl}
+domain<Value [copy]> u32::CopyTagged<Value> requires self > 0u32;
+machine entry() -> u32 {{
+    let a: u32 in CopyTagged<{arg}> = 3u32 as +CopyTagged<{arg}>;
+    a as -CopyTagged<{arg}>
+}}
+"#
+        );
+        assert_rejected_bound(
+            name,
+            &negative,
+            "requires a `copy` type argument for parameter `Value`",
+        );
+    }
+
+    let positive_linear = r#"
+data LinearTag [linear] { v: u32; }
+domain<Value [linear]> u32::LinearTagged<Value> requires self > 0u32;
+machine entry() -> u32 {
+    let a: u32 in LinearTagged<LinearTag> = 9u32 as +LinearTagged<LinearTag>;
+    a as -LinearTagged<LinearTag>
+}
+"#;
+    assert_unsigned_invocation(positive_linear, 9);
+
+    for (name, decl, arg) in [
+        ("scalar", "", "u32"),
+        ("copy", "data CopyTag [copy] { v: u32; }", "CopyTag"),
+        ("affine", "data AffineTag { v: u32; }", "AffineTag"),
+    ] {
+        let negative = format!(
+            r#"
+{decl}
+domain<Value [linear]> u32::LinearTagged<Value> requires self > 0u32;
+machine entry() -> u32 {{
+    let a: u32 in LinearTagged<{arg}> = 9u32 as +LinearTagged<{arg}>;
+    a as -LinearTagged<{arg}>
+}}
+"#
+        );
+        assert_rejected_bound(
+            name,
+            &negative,
+            "requires a `linear` type argument for parameter `Value`",
+        );
+    }
+
+    // Wrapped carrier: parameter `T` sits inside `Wrap<T>` rather than being the whole carrier.
+    let positive_wrapped = r#"
+data CopyTag [copy] { v: u32; }
+data Wrap<T> { item: T; }
+domain<T [copy]> Wrap<T>::CopyItem<T>;
+machine entry() -> u32 {
+    let w: Wrap<CopyTag> in CopyItem<CopyTag> =
+        Wrap::<CopyTag> { item: CopyTag { v: 11u32 } } as +CopyItem<CopyTag>;
+    let plain: Wrap<CopyTag> = w as -CopyItem<CopyTag>;
+    plain.item.v
+}
+"#;
+    assert_unsigned_invocation(positive_wrapped, 11);
+
+    let negative_wrapped = positive_wrapped.replace("data CopyTag [copy]", "data CopyTag");
+    assert_rejected_bound(
+        "wrapped affine",
+        &negative_wrapped,
+        "requires a `copy` type argument for parameter `T`",
+    );
+
+    // Multi-parameter family checking both a bounded carrier and a bounded index parameter.
+    let positive_paired = r#"
+data CopyBox [copy] { v: u32; }
+data LinearTag [linear] { id: u32; }
+domain<T [copy], U [linear]> T::Paired<U>;
+machine entry() -> u32 {
+    let b: CopyBox in Paired<LinearTag> = CopyBox { v: 13u32 } as +Paired<LinearTag>;
+    let plain: CopyBox = b as -Paired<LinearTag>;
+    plain.v
+}
+"#;
+    assert_unsigned_invocation(positive_paired, 13);
+
+    let negative_paired_index =
+        positive_paired.replace("data LinearTag [linear]", "data LinearTag");
+    assert_rejected_bound(
+        "paired non-linear index",
+        &negative_paired_index,
+        "requires a `linear` type argument for parameter `U`",
+    );
+
+    let negative_paired_carrier = positive_paired.replace("data CopyBox [copy]", "data CopyBox");
+    assert_rejected_bound(
+        "paired affine carrier",
+        &negative_paired_carrier,
+        "admits only a `copy` carrier",
+    );
+
+    // Generic machine forwarding a rigid type parameter into a bounded domain parameter.
+    let positive_rigid = r#"
+data CopyTag [copy] { v: u32; }
+domain<Value [copy]> u32::CopyTagged<Value>;
+machine unwrap<U [copy]>(x: u32 in CopyTagged<U>) -> u32 { x as -CopyTagged<U> }
+machine entry() -> u32 {
+    let x: u32 in CopyTagged<CopyTag> = 5u32 as +CopyTagged<CopyTag>;
+    unwrap::<CopyTag>(x)
+}
+"#;
+    assert_unsigned_invocation(positive_rigid, 5);
+
+    let negative_rigid = positive_rigid.replace("unwrap<U [copy]>", "unwrap<U>");
+    assert_rejected_bound(
+        "unbounded rigid",
+        &negative_rigid,
+        "requires a `copy` type argument for parameter `Value`",
+    );
+}
+
+#[test]
+fn scalar_domain_patterns_work_in_transition_and_match_with_facts_and_psi_execution() {
+    // 1. `transition` with scalar domain patterns (`u32::Small` alias, `u32::Positive`) proves
+    //    `x > 0` on each matched arm so `20u32 / x` and `100u32 / x` are safe, and agrees under Terminal Psi.
+    let transition_positive = r#"
+domain u32::Positive requires self > 0;
+domain u32::AtMostTen requires self <= 10;
+domain u32::Small = u32::Positive & u32::AtMostTen;
+
+machine divide_or_zero(x: u32) -> u32 ensures result <= 100u32 {
+    transition x {
+        u32::Small -> 20u32 / x,
+        u32::Positive -> 100u32 / x,
+        _ -> 99u32
+    }
+}
+machine entry() -> u32 {
+    divide_or_zero(4u32) + divide_or_zero(20u32) + divide_or_zero(0u32)
+}
+"#;
+    // 20/4 = 5, 100/20 = 5, 0 -> 99 => total 109.
+    assert_unsigned_invocation(transition_positive, 109);
+
+    // Negative twin: dividing by `x` in the fallback `_` arm must be rejected as unproved.
+    let transition_negative_fallback = transition_positive.replace("_ -> 99u32", "_ -> 20u32 / x");
+    let rejected = checked_invocation(&transition_negative_fallback).unwrap();
+    assert!(
+        matches!(rejected, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "division in fallback arm without Positive proof must be rejected: {rejected:?}"
+    );
+
+    // 2. `match` with scalar domain patterns (plain subject, row guard, and already-qualified subject).
+    let match_positive = r#"
+domain u32::Positive requires self > 0;
+domain u32::AtMostTen requires self <= 10;
+
+machine score(x: u32) -> u32 ensures result <= 100u32 {
+    match x {
+        u32::Positive if x <= 5u32 -> 20u32 / x,
+        u32::Positive -> 40u32 / x,
+        _ -> 7u32
+    }
+}
+machine refine_positive(x: u32 in Positive) -> u32 ensures result <= 100u32 {
+    match x {
+        u32::AtMostTen -> (x as -Positive) + 1u32,
+        _ -> 50u32
+    }
+}
+machine entry() -> u32 {
+    let p: u32 in Positive = 6u32 as +Positive;
+    let q: u32 in Positive = 15u32 as +Positive;
+    score(4u32) + score(8u32) + score(0u32) + refine_positive(p) + refine_positive(q)
+}
+"#;
+    // score(4)=5, score(8)=5, score(0)=7, refine(6)=7, refine(15)=50 => total 74.
+    assert_unsigned_invocation(match_positive, 74);
+
+    // Negative twin: dividing by `x` in `match` fallback `_` arm must be rejected as unproved.
+    let match_negative_fallback = match_positive.replace("_ -> 7u32", "_ -> 20u32 / x");
+    let rejected_match = checked_invocation(&match_negative_fallback).unwrap();
+    assert!(
+        matches!(rejected_match, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "division in match fallback arm must be rejected: {rejected_match:?}"
+    );
+
+    // Negative twin: domain pattern declared on `i32` applied to a `u32` subject must be rejected.
+    let wrong_carrier = r#"
+domain i32::PosI32 requires self > 0;
+machine bad(x: u32) -> u32 {
+    match x {
+        i32::PosI32 -> 1u32,
+        _ -> 0u32
+    }
+}
+machine entry() -> u32 { bad(1u32) }
+"#;
+    let wrong_carrier_verdict = checked_invocation(wrong_carrier).unwrap();
+    assert!(
+        matches!(wrong_carrier_verdict, RouteVerdict::Rejected { ref violations, .. } if !violations.is_empty()),
+        "domain pattern declared on another scalar carrier must be rejected: {wrong_carrier_verdict:?}"
+    );
+}
+
+#[test]
+fn unfolded_pure_boolean_machine_records_runtime_call_congruence_with_negative_twins() {
+    let positive = include_str!(
+        "../../../../../../../../../../samples/spec/language/abstract_signature_call/local/main.omg"
+    );
+    let negative = include_str!(
+        "../../../../../../../../../../samples/spec/language/abstract_signature_call/invalid_local/main.omg"
+    );
+    let accepted = crate::tests::build_purpose::judge_build(&format!(
+        "{positive}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
+    ))
+    .unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "abstract_signature_call/local positive failed: {accepted:?}"
+    );
+    let rejected = crate::tests::build_purpose::judge_build(&format!(
+        "{negative}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
+    ))
+    .unwrap();
+    assert!(
+        matches!(rejected, RouteVerdict::Rejected { .. }),
+        "abstract_signature_call/invalid_local must be rejected: {rejected:?}"
+    );
+
+    let guarded = r#"
+machine is_positive(x: u64) -> bool {
+    x > 0u64
+}
+machine use_positive(x: u64) -> u64 requires is_positive(x) {
+    100u64 / x
+}
+machine entry(x: u64) -> u64 {
+    transition is_positive(x) {
+        true -> use_positive(x),
+        false -> 0u64
+    }
+}
+"#;
+    let guarded_verdict = checked_invocation(guarded).unwrap();
+    assert!(
+        matches!(guarded_verdict, RouteVerdict::Accepted(_)),
+        "guarding on an unfolded pure Boolean machine must prove its contract: {guarded_verdict:?}"
+    );
+
+    let wrong_arm = guarded.replace(
+        "true -> use_positive(x),\n        false -> 0u64",
+        "true -> 0u64,\n        false -> use_positive(x)",
+    );
+    let wrong_arm_verdict = checked_invocation(&wrong_arm).unwrap();
+    assert!(
+        matches!(wrong_arm_verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "false arm of an unfolded pure Boolean machine must not prove its contract: {wrong_arm_verdict:?}"
     );
 }

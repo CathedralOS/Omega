@@ -1116,13 +1116,14 @@ fn verify_native_rejection(
         return Err("native build succeeded; expected native admission to refuse it".to_owned());
     }
     let output = format!(
-        "{}{}",
+        "{}\n{}",
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
+    let reasons = normal_rejection_reasons(build.status.code(), &output)?;
     match fragments
         .iter()
-        .find(|fragment| !output.contains(fragment.as_str()))
+        .find(|fragment| !reasons.contains(fragment.as_str()))
     {
         Some(missing) => Err(format!(
             "missing native rejection fragment {missing:?} in: {output}"
@@ -1279,6 +1280,14 @@ pub fn judge_rejection(
     diagnostics: &str,
 ) -> Result<(), String> {
     expectations_usable(project)?;
+    let reasons = normal_rejection_reasons(exit, diagnostics)?;
+    if let Some(site) = &project.rejection_at {
+        return site.judge(project, diagnostics);
+    }
+    match_rejection_fragments(project, &reasons, diagnostics)
+}
+
+fn normal_rejection_reasons(exit: Option<i32>, diagnostics: &str) -> Result<String, String> {
     if exit != Some(1) {
         let mut reason = format!("expected rejection exit 1, got {exit:?}");
         if !diagnostics.trim().is_empty() {
@@ -1299,10 +1308,7 @@ pub fn judge_rejection(
     if let Some(line) = reasons.lines().find(|line| unjudged_refusal(line)) {
         return Err(format!("refused without a verdict: {}", line.trim()));
     }
-    if let Some(site) = &project.rejection_at {
-        return site.judge(project, diagnostics);
-    }
-    match_rejection_fragments(project, &reasons, diagnostics)
+    Ok(reasons)
 }
 
 fn match_rejection_fragments(
@@ -2940,6 +2946,58 @@ esac
             assert!(error.contains("diagnostic expectations"), "{error}");
         }
         assert!(!directory.join("evidence").exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_rejection_requires_a_verdict_after_source_check() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        fs::write(directory.join("main.omg"), "machine main() {}").unwrap();
+        fs::write(
+            directory.join("sample.json"),
+            r#"{"role":"program","package_workflow":"staged"}"#,
+        )
+        .unwrap();
+        fs::write(directory.join(NATIVE_REJECTION_FILE), "missing issuer").unwrap();
+        let sample = project_at(&directory, &directory).unwrap();
+        let cli = directory.join("compiler");
+        for (case, code, diagnostic, accepted) in [
+            ("refusal", 1, "error: missing issuer", true),
+            ("crash", 3, "error: missing issuer", false),
+            ("incomplete", 2, "error: missing issuer", false),
+            (
+                "defect",
+                1,
+                "error: missing issuer\nerror: internal compiler error: native layout",
+                false,
+            ),
+            (
+                "location",
+                1,
+                "error: unrelated\n  at missing issuer.omg:1:1",
+                false,
+            ),
+        ] {
+            fs::write(&cli, format!(
+                "#!/bin/sh\n[ \"$1\" = --check ] && exit 0\nprintf '%s\\n' '{diagnostic}' >&2\nexit {code}\n"
+            )).unwrap();
+            fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+            let result = verify_sample(
+                &cli,
+                &directory,
+                &sample,
+                host_target(),
+                &directory.join(case),
+            );
+            if accepted {
+                assert_eq!(result.unwrap(), "native-rejected");
+            } else {
+                assert!(result.is_err(), "{case}: {result:?}");
+            }
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 

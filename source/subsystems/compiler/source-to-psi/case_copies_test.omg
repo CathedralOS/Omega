@@ -1,6 +1,6 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use check.omg as checker;
+use pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as checker;
 use {compiler_foundation}/check_state.omg as cst;
 
 const ORIGINAL: u64 = 1;

@@ -663,8 +663,11 @@ impl<'a> Prover<'a> {
                 // A non-local disjunction (such as `stride < 0 || 0 < stride`
                 // from `stride != 0` on an unsigned value) may connect to the
                 // goal through call-contract equalities rather than `definitions`.
-                // Remember it so we can unit-propagate it before branching.
-                if parts.len() >= 2 && parts.iter().any(can_refute_assumption) {
+                // Remember it so we can unit-propagate it before branching,
+                // outside `--floor-only` mode (which only splits disjunctions
+                // sharing a subject with the goal).
+                if !self.floor_only() && parts.len() >= 2 && parts.iter().any(can_refute_assumption)
+                {
                     unrelated_refutable.push(index);
                 }
                 continue;
@@ -709,10 +712,13 @@ impl<'a> Prover<'a> {
     }
 
     fn is_unit_disjunction(&mut self, parts: &[Proposition]) -> bool {
+        let was_refuting = std::mem::replace(&mut self.refuting, true);
         let mut surviving = 0usize;
+        let mut unit = true;
         for part in parts {
             if self.steps_exhausted {
-                return false;
+                unit = false;
+                break;
             }
             if can_refute_assumption(part)
                 && self
@@ -723,10 +729,12 @@ impl<'a> Prover<'a> {
             }
             surviving += 1;
             if surviving > 1 {
-                return false;
+                unit = false;
+                break;
             }
         }
-        true
+        self.refuting = was_refuting;
+        unit
     }
 
     /// `subjects` and, transitively, the subjects of each value's exact
@@ -836,7 +844,16 @@ impl<'a> Prover<'a> {
             return Err(STEPS_EXHAUSTED);
         };
         self.remaining_steps = remaining;
+        static TRUTH: Proposition = Proposition::Truth;
         let mut assumptions = self.assumptions.clone();
+        // `scoped_depth` tracks open kernel assumptions pushed in place (such
+        // as `refute_branch_assumption`). Pad those active slots before pushing
+        // `premise` so `Known` assigns `Origin::Assumption` indices that match
+        // the kernel's assumption stack.
+        assumptions
+            .local
+            .resize(assumptions.local.len() + assumptions.scoped_depth, &TRUTH);
+        assumptions.scoped_depth = 0;
         assumptions.local.push(premise);
         let mut branch = Prover::prepare(
             self.context,
@@ -852,6 +869,7 @@ impl<'a> Prover<'a> {
         );
         branch.mode = self.mode;
         branch.case_split = self.case_split;
+        branch.refuting = self.refuting;
         branch.data_subjects = self.data_subjects;
         branch.remaining_case_combinations = self.remaining_case_combinations;
         branch.case_combinations_exhausted = self.case_combinations_exhausted;
@@ -981,6 +999,7 @@ impl<'a> Prover<'a> {
     ) -> Result<ProofNode, Unproven> {
         let body = match self.refute_branch_assumption(premise, conclusion) {
             Some(contradiction) => contradiction,
+            None if self.refuting => return Err("nested refutation"),
             None => self.prove_under(premise, conclusion)?,
         };
         Ok(node(
@@ -1013,7 +1032,13 @@ impl<'a> Prover<'a> {
         let case_split = std::mem::replace(&mut self.case_split, false);
         self.assumptions.scoped_depth += 1;
         let contradiction = self.refute_assumption(premise, &local, goal);
+        let exited_depth = self.assumptions.scoped_depth;
         self.assumptions.scoped_depth -= 1;
+        if self.assumptions.scoped_depth == 0 {
+            self.scoped_bounds.clear();
+        } else {
+            self.scoped_bounds.retain(|&(_, _, d), _| d < exited_depth);
+        }
         self.case_split = case_split;
         contradiction
     }

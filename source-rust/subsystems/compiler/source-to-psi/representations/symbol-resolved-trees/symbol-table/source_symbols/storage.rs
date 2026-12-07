@@ -31,6 +31,7 @@ impl<T: Default> SymbolRows<T> {
     pub fn insert(&mut self, value: T) -> Handle<T> {
         if self.pending == PAGE_ROWS {
             self.rows.finish_append_page();
+            self.rows.reserve(PAGE_ROWS);
             self.pending = 0;
         }
         let handle = self.rows.insert(value);
@@ -66,6 +67,12 @@ impl<T: Default> SymbolRows<T> {
     }
     pub fn iter(&self) -> impl Iterator<Item = (Handle<T>, &T)> {
         self.rows.iter()
+    }
+    pub fn eq_shared(&self, other: &Self) -> bool
+    where
+        T: Eq,
+    {
+        self.rows.eq_shared(&other.rows)
     }
 }
 

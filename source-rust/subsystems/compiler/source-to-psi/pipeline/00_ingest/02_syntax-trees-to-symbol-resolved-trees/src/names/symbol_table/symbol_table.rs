@@ -55,12 +55,23 @@ pub(super) fn extend_symbol_table(
         };
     }
     extend_root_family!(domain_definitions, Domain, insert_domain_symbol_children);
-    extend_root_family!(
-        data_definitions,
-        Data,
-        insert_data_symbol_children,
-        evidence
-    );
+    for index in roots.data_definitions..program.data_definitions.len() {
+        let definition = program.data_definitions[index].clone();
+        let symbol = extension.insert_top_level([symbol_seed(
+            SymbolKind::Data,
+            &definition.name,
+            has_sources,
+        )])[0];
+        insert_data_symbol_children(
+            &mut extension,
+            evidence,
+            program,
+            symbol,
+            &definition,
+            has_sources,
+        );
+        program.data_definitions.set_symbol(index, symbol);
+    }
     extend_root_family!(
         type_aliases,
         TypeAlias,
@@ -91,7 +102,7 @@ pub(super) fn extend_symbol_table(
             continue;
         }
         let symbol = extension.insert_top_level([machine_symbol_seed(&machine, has_sources)])[0];
-        program.machines[index].symbol = symbol;
+        program.machines.set_symbol(index, symbol);
     }
     extend_root_family!(
         propositions,
@@ -256,7 +267,13 @@ pub(super) fn build_symbol_table(
         };
     }
     install_root_family!(domain_definitions, insert_domain_symbol_children);
-    install_root_family!(data_definitions, insert_data_symbol_children, evidence);
+    for ordinal in 0..program.data_definitions.len() {
+        let item = &program.data_definitions[ordinal];
+        if let Some(symbol) = root_children.next() {
+            insert_data_symbol_children(&mut builder, evidence, program, symbol, item, has_sources);
+            program.data_definitions.set_symbol(ordinal, symbol);
+        }
+    }
     install_root_family!(type_aliases, insert_type_alias_symbol_children, evidence);
     for ordinal in 0..program.conformances.len() {
         let conformance = &program.conformances[ordinal];
@@ -274,11 +291,11 @@ pub(super) fn build_symbol_table(
             program.conformances[ordinal].symbol = conformance_symbol;
         }
     }
-    for index in 0..program.machines.len() {
-        if !program.machines[index].lexical_parent.is_valid() {
-            program.machines[index].symbol = root_children.next().unwrap_or_default();
+    program.machines.for_each_mut(|machine| {
+        if !machine.lexical_parent.is_valid() {
+            machine.symbol = root_children.next().unwrap_or_default();
         }
-    }
+    });
     install_root_family!(propositions, insert_proposition_symbol_children);
     install_root_family!(
         mathematical_definitions,
@@ -324,7 +341,7 @@ pub(super) fn insert_selected_machine_children(
             let parent = program.machines.get(machine.lexical_parent).symbol;
             let children =
                 extension.append_children(parent, [machine_symbol_seed(&machine, has_sources)]);
-            program.machines[index].symbol = children.start();
+            program.machines.set_symbol(index, children.start());
             children.start()
         } else {
             machine.symbol

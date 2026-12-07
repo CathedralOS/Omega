@@ -16,14 +16,12 @@ unordered under IEEE comparisons.
 but lies between adjacent binary32 values. A range bound alone cannot prove
 that the cast preserves the value, so the checker must reject it.
 
-The checker cites the live widening equation when proving the source-only
-round-trip equation. It checks every cited premise and keeps its assumption
-and semantic-axiom dependencies. The conversion law is a provisional trusted
-rule under [kernel rule admission](../../../../../../../../wiki/spec/proofs/foundation.md#admitting-an-arithmetic-rule),
-not a mathematical-core derivation. Meaning equality distinguishes zero signs
-and treats NaN reflexively; it implies neither IEEE equality nor raw-bit
-identity.
+The checker cites the equation that says `wide` came from widening `value`.
+The kernel then applies its theorem that narrowing a widened binary32 value
+recovers the original meaning. The proof keeps the dependencies of the cited
+equation. Float meaning distinguishes positive and negative zero and treats
+NaN as equal to itself. IEEE comparison and raw bit equality have different
+rules. [Kernel rule admission](../../../../../../../../wiki/spec/proofs/foundation.md#admitting-an-arithmetic-rule)
 
-The Build files bind all four hosted targets. Runtime observations cover only
-the host actually executed; they do not establish the other transport places
-or integer/float casts.
+Both Build files bind Linux and macOS on x86-64 and ARM64, and Windows on
+x86-64. Each runtime observation covers the host on which the program ran.

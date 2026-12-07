@@ -2,6 +2,7 @@
 //! proving used to form declaration clauses.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Segment, ContentPlaceVersion as Version, MachineId,
@@ -59,6 +60,12 @@ pub(super) struct Facts {
     pub(super) values: Vec<Value>,
     pub(super) premises: Vec<Proposition>,
     pub(super) equations: Vec<Proposition>,
+    /// Goals already proved and kernel-verified under an active prefix of this
+    /// scope's append-only values, premises, and equations. Each entry records
+    /// `premises.len()` when proved so `pop_implication_premise` discards any
+    /// goal that could have depended on popped temporary premises.
+    pub(super) proved_goals: BTreeSet<Proposition>,
+    pub(super) proved_log: Vec<(usize, Proposition)>,
 }
 
 impl crate::known::ProofValues for Facts {
@@ -280,6 +287,9 @@ impl Scope<'_, '_> {
         goal: &Proposition,
         requirement: &'static str,
     ) -> Result<(), BindingError> {
+        if self.facts.proved_goals.contains(goal) {
+            return Ok(());
+        }
         let unproved = |error| BindingError::Unproved { error, requirement };
         let context =
             PropositionContext::from_value_types_and_places(
@@ -328,6 +338,11 @@ impl Scope<'_, '_> {
             &certificate,
         )
         .map_err(unproved)?;
+        if self.facts.proved_goals.insert(goal.clone()) {
+            self.facts
+                .proved_log
+                .push((self.facts.premises.len(), goal.clone()));
+        }
         Ok(())
     }
 
@@ -407,10 +422,21 @@ impl Scope<'_, '_> {
         clauses: impl IntoIterator<Item = &'clause Proposition>,
         owner: &str,
     ) -> Checked<()> {
+        self.clauses_complete(clauses, owner).map(|_| ())
+    }
+
+    /// Forms `clauses` into this scope and reports whether every conjunct
+    /// bound without skipping an unserved non-owing clause.
+    pub(super) fn clauses_complete<'clause>(
+        &mut self,
+        clauses: impl IntoIterator<Item = &'clause Proposition>,
+        owner: &str,
+    ) -> Checked<bool> {
         let mut pending = Vec::new();
         for clause in clauses {
             conjuncts(clause, &mut pending);
         }
+        let mut complete = true;
         while !pending.is_empty() {
             let mut rest = Vec::new();
             let mut failure = None;
@@ -428,6 +454,8 @@ impl Scope<'_, '_> {
                         if owes([clause]) {
                             failure = Some(self.error(error, owner));
                             rest.push(clause);
+                        } else {
+                            complete = false;
                         }
                     }
                 }
@@ -437,7 +465,7 @@ impl Scope<'_, '_> {
             }
             pending = rest;
         }
-        Ok(())
+        Ok(complete)
     }
 
     pub(super) fn remap_integer_type(

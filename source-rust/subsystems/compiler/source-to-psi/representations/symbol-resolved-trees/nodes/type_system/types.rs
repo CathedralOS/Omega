@@ -24,6 +24,12 @@ pub struct GenericApplicationOrigin {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, record_storage::Record)]
+pub struct AliasUseProvenance {
+    pub declaration_source: source_text::SourceSpan,
+    pub definition_references: Vec<source_text::SourceSpan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, record_storage::Record)]
 pub enum TypeReference {
     Reference(ReferenceTypeReference),
     Constrained(ConstrainedTypeReference),
@@ -45,8 +51,7 @@ pub enum TypeReference {
     AliasUse {
         expansion: Box<TypeReference>,
         application: Box<TypeReference>,
-        declaration_source: source_text::SourceSpan,
-        definition_references: Vec<source_text::SourceSpan>,
+        provenance: Box<AliasUseProvenance>,
         supplied_operand_owner: OperandLifetimeOwnerHandle,
     },
 }
@@ -98,7 +103,15 @@ deref_to_storage!(ConstrainedTypeReference => ConstrainedTypeReferenceStorage);
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct FixedArrayTypeReference {
-    pub storage: FixedArrayTypeReferenceStorage,
+    pub storage: Box<FixedArrayTypeReferenceStorage>,
+}
+
+impl FixedArrayTypeReference {
+    pub fn new(storage: FixedArrayTypeReferenceStorage) -> Self {
+        Self {
+            storage: Box::new(storage),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, record_storage::Record)]
@@ -162,7 +175,7 @@ deref_to_storage!(SliceTypeReference => SliceTypeReferenceStorage);
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct GenericTypeReference {
-    pub storage: GenericTypeReferenceStorage,
+    pub storage: Box<GenericTypeReferenceStorage>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
@@ -189,6 +202,12 @@ pub struct PackageOpening {
 deref_to_storage!(GenericTypeReference => GenericTypeReferenceStorage);
 
 impl GenericTypeReference {
+    pub fn new(storage: GenericTypeReferenceStorage) -> Self {
+        Self {
+            storage: Box::new(storage),
+        }
+    }
+
     /// Opening a hidden slot contributes no argument to the public type.
     pub fn opens_bare_package(&self) -> bool {
         !self.openings.is_empty() && self.arguments.is_empty() && self.lifetime_arguments.is_empty()
@@ -295,6 +314,14 @@ impl TypeReferenceTable {
             },
             supplied_operand_owners: Arena::new(),
         }
+    }
+
+    pub fn reserve(&mut self, type_references: usize, constraints: usize) {
+        self.nodes.type_references.reserve(type_references);
+        self.spans
+            .type_reference_handles
+            .reserve(type_references / 2);
+        self.spans.constraints.reserve(constraints);
     }
 
     pub fn insert(&mut self, type_reference: TypeReferenceNode) -> TypeReferenceHandle {
@@ -585,8 +612,7 @@ impl TypeReferenceTable {
             TypeReference::AliasUse {
                 expansion,
                 application,
-                declaration_source,
-                definition_references,
+                provenance,
                 ..
             } => {
                 let expansion = self.insert_tree_from_source(
@@ -606,8 +632,8 @@ impl TypeReferenceTable {
                 self.insert(TypeReferenceNode::AliasUse {
                     expansion,
                     application,
-                    declaration_source: *declaration_source,
-                    definition_references: definition_references.clone(),
+                    declaration_source: provenance.declaration_source,
+                    definition_references: provenance.definition_references.clone(),
                 })
             }
         };

@@ -185,16 +185,18 @@ fn revision_distinguishes_page_contents_from_selected_generation() {
     let generation = u32::try_from(replacement_revision - original_revision + 1)
         .expect("this test's two queries fit one generation gap");
     original.begin_page(generation);
-    let index = crate::OwnedIndex::<Vec<u64>>::default();
-    let query = |rows: &PagedArenaSet<u64>| {
-        index.with(
-            rows.revision(),
-            || rows.iter().map(|(_, value)| *value).collect(),
-            Clone::clone,
-        )
-    };
-    assert_eq!(query(&replacement), [20]);
-    assert_eq!(query(&original), [10]);
+    assert_ne!(original.revision(), replacement.revision());
+    assert_eq!(
+        replacement
+            .iter()
+            .map(|(_, value)| *value)
+            .collect::<Vec<_>>(),
+        [20]
+    );
+    assert_eq!(
+        original.iter().map(|(_, value)| *value).collect::<Vec<_>>(),
+        [10]
+    );
 }
 
 #[test]

@@ -107,6 +107,7 @@ fn asm_intrinsic_call(
             target_is_static: false,
             receiver: ExpressionHandle::invalid(),
             target: Identifier::new(intrinsic_name, mnemonic.source_span()),
+            lifetime_arguments: Box::default(),
             machine_arguments: Box::default(),
             arguments,
             evidence_arguments: Box::default(),
@@ -134,6 +135,7 @@ fn asm_intrinsic_result_assignment(
             target_is_static: false,
             receiver: ExpressionHandle::invalid(),
             target: Identifier::new(intrinsic_name, mnemonic.source_span()),
+            lifetime_arguments: Box::default(),
             machine_arguments: Box::default(),
             arguments,
             evidence_arguments: Box::default(),
@@ -319,13 +321,26 @@ pub(super) fn prepare_instruction(
                 )?;
             }
             if contract.shape == AsmInstructionShape::RegisterMove {
+                let dst_is_cr2 = is_bare_identifier(syntax_trees, destination, "cr2");
+                let src_is_cr2 = is_bare_identifier(syntax_trees, source, "cr2");
                 let dst_is_cr3 = is_bare_identifier(syntax_trees, destination, "cr3");
                 let src_is_cr3 = is_bare_identifier(syntax_trees, source, "cr3");
-                if dst_is_cr3 && src_is_cr3 {
+                if dst_is_cr2 {
                     return Err(error(
                         mnemonic_site,
                         ResolutionRefusalKind::InvalidAssemblyOperand,
-                        "asm instruction `mov` cannot transfer `cr3` directly to `cr3`",
+                        "asm instruction `mov` cannot write read-only control register `cr2`",
+                    ));
+                }
+                if dst_is_cr3 && (src_is_cr3 || src_is_cr2) {
+                    return Err(error(
+                        mnemonic_site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
+                        if src_is_cr3 {
+                            "asm instruction `mov` cannot transfer `cr3` directly to `cr3`"
+                        } else {
+                            "asm instruction `mov` cannot transfer `cr2` directly to `cr3`"
+                        },
                     ));
                 }
                 if dst_is_cr3 {
@@ -350,6 +365,33 @@ pub(super) fn prepare_instruction(
                     return Ok(PreparedInstruction::new(
                         asm_intrinsic_call(syntax_trees, mnemonic, "asm#write_cr3", arguments),
                         cr3_contract,
+                    ));
+                }
+                if src_is_cr2 {
+                    let Some(AsmCatalogEntry::Contract(cr2_contract)) =
+                        asm_catalog_entry("read_cr2")
+                    else {
+                        unreachable!("read_cr2 contract must exist");
+                    };
+                    if operands.next().is_some() {
+                        return Err(error(
+                            mnemonic_site,
+                            ResolutionRefusalKind::InvalidAssemblyOperand,
+                            format!(
+                                "assembly instruction `{}` has extra operands",
+                                mnemonic.as_str(syntax_trees)
+                            ),
+                        ));
+                    }
+                    return Ok(PreparedInstruction::new(
+                        asm_intrinsic_result_assignment(
+                            syntax_trees,
+                            mnemonic,
+                            "asm#read_cr2",
+                            HandleSpan::empty(),
+                            destination,
+                        ),
+                        cr2_contract,
                     ));
                 }
                 if src_is_cr3 {
@@ -628,6 +670,10 @@ pub(super) fn prepare_instruction(
             asm_intrinsic_call(syntax_trees, mnemonic, "asm#hlt", HandleSpan::empty()),
             contract,
         )),
+        AsmInstructionShape::SwapGsBase => Ok(PreparedInstruction::new(
+            asm_intrinsic_call(syntax_trees, mnemonic, "asm#swapgs", HandleSpan::empty()),
+            contract,
+        )),
         AsmInstructionShape::PortOut => {
             let port = next_operand()?;
 
@@ -875,21 +921,23 @@ pub(super) fn prepare_instruction(
                 )?;
             }
             match kind {
-                AsmPrivilegeExitKind::InterruptReturn => {
-                    if collected.len() != 5 && collected.len() != 1 {
+                AsmPrivilegeExitKind::InterruptReturn
+                | AsmPrivilegeExitKind::InterruptReturnFullContext => {
+                    if !matches!(collected.len(), 1 | 2 | 5 | 6) {
                         return Err(error(
                             mnemonic_site,
                             ResolutionRefusalKind::InvalidAssemblyOperand,
-                            "asm instruction `iretq` requires a 5-qword hardware frame (`rip, cs, rflags, rsp, ss` or `@frame` of `[u64; 5]`)",
+                            "asm instruction `iretq` requires a 5-qword hardware frame (`rip, cs, rflags, rsp, ss` or `@frame` of `[u64; 5]`), optionally followed by `@regs` of `[u64; 15]`",
                         ));
                     }
                 }
-                AsmPrivilegeExitKind::SystemReturn => {
-                    if collected.len() != 2 {
+                AsmPrivilegeExitKind::SystemReturn
+                | AsmPrivilegeExitKind::SystemReturnFullContext => {
+                    if !matches!(collected.len(), 2 | 4) {
                         return Err(error(
                             mnemonic_site,
                             ResolutionRefusalKind::InvalidAssemblyOperand,
-                            "asm instruction `sysret`/`sysretq` requires two operands (`rip` for `rcx` and `rflags` for `r11`)",
+                            "asm instruction `sysret`/`sysretq` requires either `rip, rflags` or full-context `rip, rflags, user_rsp, @regs`",
                         ));
                     }
                 }
@@ -973,6 +1021,7 @@ pub(super) fn prepare_instruction(
                         target_is_static: true,
                         receiver: ExpressionHandle::invalid(),
                         target,
+                        lifetime_arguments: Box::default(),
                         machine_arguments: machine_arguments.into_boxed_slice(),
                         arguments,
                         evidence_arguments: Box::default(),

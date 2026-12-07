@@ -3,27 +3,42 @@
 //! so a write copies its group instead of the entire machine's map.
 
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, btree_map};
-use std::ops::Bound::{Included, Unbounded};
+use std::cmp::Ordering;
 use std::sync::Arc;
+
+use semantic_vocabulary::PlaceId;
 
 use crate::descriptors::descriptor_lifetimes::DescriptorLocation;
 
 // A step that changes one root's row copies that root's whole page, and the
 // saved state that later drops the copy frees all of it. Replay changes a
 // few roots per step, so small pages keep both cheap; the page list stays
-// short because it holds only pages that have rows. In two alternating
-// release checks of popcount (2026-11-25), four roots per page used about 4%
-// less CPU than 64.
+// short because it holds only pages that have rows. Each page holds a flat
+// sorted Vec instead of a BTreeMap so 1–6 entry pages avoid B-tree node
+// allocation, pointer chasing, and tree-rebuilding on copy-on-write.
 const ROOTS_PER_PAGE: u64 = 4;
-type Page<Value> = (u64, Arc<BTreeMap<DescriptorLocation, Value>>);
+type PageRows<Value> = Vec<(DescriptorLocation, Value)>;
+type Page<Value> = (u64, Arc<PageRows<Value>>);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct LocationMap<Value> {
     // Sorted page coordinates preserve ordinary location ordering. Keeping
     // only actual pages also bounds storage for sparse, untrusted root IDs.
     pages: Vec<Page<Value>>,
 }
+
+impl<Value: PartialEq> PartialEq for LocationMap<Value> {
+    fn eq(&self, other: &Self) -> bool {
+        self.pages.len() == other.pages.len()
+            && self
+                .pages
+                .iter()
+                .zip(&other.pages)
+                .all(|((ln, lp), (rn, rp))| ln == rn && (Arc::ptr_eq(lp, rp) || lp == rp))
+    }
+}
+
+impl<Value: Eq> Eq for LocationMap<Value> {}
 
 impl<Value> Default for LocationMap<Value> {
     fn default() -> Self {
@@ -36,17 +51,50 @@ impl<Value> LocationMap<Value> {
         Self::default()
     }
 
-    fn page(&self, location: &DescriptorLocation) -> Result<usize, usize> {
-        let page = (location.root.get() - 1) / ROOTS_PER_PAGE;
+    fn page_for_root(&self, root: PlaceId) -> Result<usize, usize> {
+        let page = (root.get() - 1) / ROOTS_PER_PAGE;
         self.pages.binary_search_by_key(&page, |(page, _)| *page)
     }
 
+    fn page(&self, location: &DescriptorLocation) -> Result<usize, usize> {
+        self.page_for_root(location.root)
+    }
+
     pub(super) fn get(&self, location: &DescriptorLocation) -> Option<&Value> {
-        self.pages.get(self.page(location).ok()?)?.1.get(location)
+        let rows = &self.pages.get(self.page(location).ok()?)?.1;
+        let idx = rows.binary_search_by(|(key, _)| key.cmp(location)).ok()?;
+        Some(&rows[idx].1)
+    }
+
+    /// Look up `DescriptorLocation::whole(root)` without constructing a
+    /// `DescriptorLocation` value. Empty paths sort before non-empty paths for
+    /// the same root, so `(root, false)` uniquely identifies the whole root.
+    pub(super) fn get_whole(&self, root: PlaceId) -> Option<&Value> {
+        let rows = &self.pages.get(self.page_for_root(root).ok()?)?.1;
+        let idx = rows
+            .binary_search_by(|(key, _)| (key.root, !key.path.is_empty()).cmp(&(root, false)))
+            .ok()?;
+        Some(&rows[idx].1)
     }
 
     pub(super) fn contains_key(&self, location: &DescriptorLocation) -> bool {
         self.get(location).is_some()
+    }
+
+    /// Borrow all non-empty projected rows stored under `root` in path order.
+    pub(super) fn projected_rows(&self, root: PlaceId) -> &[(DescriptorLocation, Value)] {
+        let Ok(index) = self.page_for_root(root) else {
+            return &[];
+        };
+        let rows = self.pages[index].1.as_slice();
+        let start = rows.partition_point(|(key, _)| {
+            key.root < root || (key.root == root && key.path.is_empty())
+        });
+        let mut end = start;
+        while end < rows.len() && rows[end].0.root == root {
+            end += 1;
+        }
+        &rows[start..end]
     }
 
     /// All descendants are consecutive in the page ordered by (root, path).
@@ -55,19 +103,25 @@ impl<Value> LocationMap<Value> {
         prefix: impl Borrow<DescriptorLocation> + 'a,
     ) -> impl Iterator<Item = (&'a DescriptorLocation, &'a Value)> {
         let start = prefix.borrow();
-        let rows = self
+        let slice = self
             .page(start)
             .ok()
-            .map(|index| self.pages[index].1.range((Included(start), Unbounded)));
-        rows.into_iter()
-            .flatten()
+            .map(|index| {
+                let rows = self.pages[index].1.as_slice();
+                let pos = rows.partition_point(|(key, _)| key < start);
+                &rows[pos..]
+            })
+            .unwrap_or(&[]);
+        slice
+            .iter()
+            .map(|(location, value)| (location, value))
             .take_while(move |(location, _)| prefix.borrow().contains(location))
     }
 
     pub(super) fn iter(&self) -> Iter<'_, Value> {
         Iter {
             pages: self.pages.iter(),
-            current: None,
+            current: [].iter(),
         }
     }
 
@@ -84,11 +138,15 @@ impl<Value> LocationMap<Value> {
         visit_ordered_pairs(left, right, |_, a, b| match (a, b) {
             (Some(a), Some(b)) if Arc::ptr_eq(a, b) => {}
             (Some(a), Some(b)) => {
-                visit_ordered_pairs(a.iter(), b.iter(), |key, left, right| {
-                    if left != right {
-                        visit(key, left, right);
-                    }
-                });
+                visit_ordered_pairs(
+                    a.iter().map(|(k, v)| (k, v)),
+                    b.iter().map(|(k, v)| (k, v)),
+                    |key, left, right| {
+                        if left != right {
+                            visit(key, left, right);
+                        }
+                    },
+                );
             }
             (Some(page), None) => {
                 for (key, value) in page.iter() {
@@ -107,6 +165,72 @@ impl<Value> LocationMap<Value> {
     pub(super) fn keys(&self) -> impl Iterator<Item = &DescriptorLocation> {
         self.iter().map(|(location, _)| location)
     }
+
+    /// Construct a `LocationMap` directly from per-root entries, sorting once
+    /// and packing consecutive roots into pages without per-slot `Vec::insert`.
+    pub(super) fn from_root_entries(
+        mut roots: Vec<(PlaceId, Option<Value>, Vec<(DescriptorLocation, Value)>)>,
+    ) -> Self {
+        roots.sort_by_key(|(root, _, _)| *root);
+        let mut pages: Vec<Page<Value>> =
+            Vec::with_capacity(roots.len().div_ceil(ROOTS_PER_PAGE as usize));
+        for (root, whole, mut projected) in roots {
+            if !projected.is_empty() {
+                projected.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
+                let mut deduped: Vec<(DescriptorLocation, Value)> =
+                    Vec::with_capacity(projected.len());
+                for entry in projected {
+                    if let Some(last) = deduped.last_mut()
+                        && last.0.path == entry.0.path
+                    {
+                        *last = entry;
+                    } else {
+                        deduped.push(entry);
+                    }
+                }
+                projected = deduped;
+            }
+            let page_num = (root.get() - 1) / ROOTS_PER_PAGE;
+            let total = usize::from(whole.is_some()) + projected.len();
+            if total == 0 {
+                continue;
+            }
+            let target_rows: &mut PageRows<Value> = if let Some((last_num, last_page)) =
+                pages.last_mut()
+                && *last_num == page_num
+            {
+                Arc::get_mut(last_page).expect("newly constructed page has unique ownership")
+            } else {
+                pages.push((page_num, Arc::new(Vec::with_capacity(total))));
+                Arc::get_mut(&mut pages.last_mut().unwrap().1)
+                    .expect("newly constructed page has unique ownership")
+            };
+            let duplicate_root = target_rows
+                .last()
+                .is_some_and(|(last_loc, _)| last_loc.root >= root);
+            if !duplicate_root {
+                if let Some(val) = whole {
+                    target_rows.push((DescriptorLocation::whole(root), val));
+                }
+                target_rows.extend(projected);
+            } else {
+                if let Some(val) = whole {
+                    let loc = DescriptorLocation::whole(root);
+                    match target_rows.binary_search_by(|(k, _)| k.cmp(&loc)) {
+                        Ok(pos) => target_rows[pos].1 = val,
+                        Err(pos) => target_rows.insert(pos, (loc, val)),
+                    }
+                }
+                for (loc, val) in projected {
+                    match target_rows.binary_search_by(|(k, _)| k.cmp(&loc)) {
+                        Ok(pos) => target_rows[pos].1 = val,
+                        Err(pos) => target_rows.insert(pos, (loc, val)),
+                    }
+                }
+            }
+        }
+        Self { pages }
+    }
 }
 
 /// Walk two ordered maps once, pairing entries with the same key.
@@ -119,15 +243,15 @@ fn visit_ordered_pairs<'a, K: 'a + Ord, V: 'a>(
     let mut b = right.next();
     while let (Some((left_key, left_value)), Some((right_key, right_value))) = (a, b) {
         match left_key.cmp(right_key) {
-            std::cmp::Ordering::Less => {
+            Ordering::Less => {
                 visit(left_key, Some(left_value), None);
                 a = left.next();
             }
-            std::cmp::Ordering::Greater => {
+            Ordering::Greater => {
                 visit(right_key, None, Some(right_value));
                 b = right.next();
             }
-            std::cmp::Ordering::Equal => {
+            Ordering::Equal => {
                 visit(left_key, Some(left_value), Some(right_value));
                 a = left.next();
                 b = right.next();
@@ -145,53 +269,117 @@ fn visit_ordered_pairs<'a, K: 'a + Ord, V: 'a>(
 impl<Value: Clone + PartialEq> LocationMap<Value> {
     pub(super) fn remove(&mut self, location: &DescriptorLocation) -> Option<Value> {
         let index = self.page(location).ok()?;
+        let pos = self.pages[index]
+            .1
+            .binary_search_by(|(key, _)| key.cmp(location))
+            .ok()?;
         let page = Arc::make_mut(&mut self.pages[index].1);
-        let removed = page.remove(location);
+        let (_, removed) = page.remove(pos);
         if page.is_empty() {
             self.pages.remove(index);
         }
-        removed
+        Some(removed)
     }
 
     pub(super) fn get_mut(&mut self, location: &DescriptorLocation) -> Option<&mut Value> {
         let index = self.page(location).ok()?;
-        let page = &mut self.pages.get_mut(index)?.1;
-        if !page.contains_key(location) {
-            return None;
-        }
-        Arc::make_mut(page).get_mut(location)
+        let pos = self.pages[index]
+            .1
+            .binary_search_by(|(key, _)| key.cmp(location))
+            .ok()?;
+        Some(&mut Arc::make_mut(&mut self.pages[index].1)[pos].1)
     }
 
     pub(super) fn insert(&mut self, location: DescriptorLocation, value: Value) -> Option<Value> {
+        self.insert_tracking_new(location, value, |_| {})
+    }
+
+    /// Insert or update `location`, invoking `on_new` only when the key was
+    /// not previously present. Avoids a separate `contains_key` lookup.
+    pub(super) fn insert_tracking_new(
+        &mut self,
+        location: DescriptorLocation,
+        value: Value,
+        on_new: impl FnOnce(&DescriptorLocation),
+    ) -> Option<Value> {
         let index = match self.page(&location) {
             Ok(index) => index,
             Err(index) => {
-                self.pages.insert(
-                    index,
-                    (
-                        (location.root.get() - 1) / ROOTS_PER_PAGE,
-                        Arc::new(BTreeMap::new()),
-                    ),
-                );
-                index
+                on_new(&location);
+                let page_num = (location.root.get() - 1) / ROOTS_PER_PAGE;
+                self.pages
+                    .insert(index, (page_num, Arc::new(vec![(location, value)])));
+                return None;
             }
         };
         let page = &mut self.pages[index].1;
-        // A saved state shares this page. Rewriting a value it already holds
-        // leaves the map unchanged, so keep sharing instead of copying the page.
-        if Arc::get_mut(page).is_none()
-            && let Some(existing) = page.get(&location)
-            && *existing == value
-        {
-            return Some(value);
+        match page.binary_search_by(|(key, _)| key.cmp(&location)) {
+            Ok(pos) => {
+                // A saved state shares this page. Rewriting a value it already holds
+                // leaves the map unchanged, so keep sharing instead of copying the page.
+                if Arc::get_mut(page).is_none() && page[pos].1 == value {
+                    return Some(value);
+                }
+                Some(std::mem::replace(&mut Arc::make_mut(page)[pos].1, value))
+            }
+            Err(pos) => {
+                on_new(&location);
+                Arc::make_mut(page).insert(pos, (location, value));
+                None
+            }
         }
-        Arc::make_mut(page).insert(location, value)
+    }
+
+    /// Replace `root` with `value` and remove all strict descendants of `root`
+    /// in a single contiguous drain. Returns `true` if any strict descendants
+    /// were removed.
+    pub(super) fn replace_subtree(
+        &mut self,
+        root: DescriptorLocation,
+        value: Value,
+        on_new_root: impl FnOnce(&DescriptorLocation),
+    ) -> bool {
+        let index = match self.page(&root) {
+            Ok(index) => index,
+            Err(index) => {
+                on_new_root(&root);
+                let page_num = (root.root.get() - 1) / ROOTS_PER_PAGE;
+                self.pages
+                    .insert(index, (page_num, Arc::new(vec![(root, value)])));
+                return false;
+            }
+        };
+        let page = &mut self.pages[index].1;
+        let start = page.partition_point(|(key, _)| key < &root);
+        let has_exact = page.get(start).is_some_and(|(key, _)| key == &root);
+        let desc_start = start + usize::from(has_exact);
+        let mut desc_end = desc_start;
+        while desc_end < page.len() && root.contains(&page[desc_end].0) {
+            desc_end += 1;
+        }
+        let had_descendants = desc_end > desc_start;
+        if !had_descendants && has_exact && Arc::get_mut(page).is_none() && page[start].1 == value {
+            return false;
+        }
+        if !has_exact {
+            on_new_root(&root);
+        }
+        let mutable = Arc::make_mut(page);
+        if had_descendants {
+            mutable.drain(desc_start..desc_end);
+        }
+        if has_exact {
+            mutable[start].1 = value;
+        } else {
+            mutable.insert(start, (root, value));
+        }
+        had_descendants
     }
 
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&DescriptorLocation, &Value) -> bool) {
         self.pages.retain_mut(|(_, page)| {
             if let Some(page) = Arc::get_mut(page) {
-                page.retain(|location, value| keep(location, value));
+                page.retain(|(location, value)| keep(location, value));
                 return !page.is_empty();
             }
             // A saved state shares this page. Copy only the rows that stay,
@@ -206,11 +394,12 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
             if removed.is_none() {
                 return true;
             }
-            let mut copy = page
-                .iter()
-                .take(kept)
-                .map(|(location, value)| (location.clone(), value.clone()))
-                .collect::<Vec<_>>();
+            let mut copy = Vec::with_capacity(page.len() - 1);
+            copy.extend(
+                page.iter()
+                    .take(kept)
+                    .map(|(location, value)| (location.clone(), value.clone())),
+            );
             copy.extend(
                 rows.filter(|(location, value)| keep(location, value))
                     .map(|(location, value)| (location.clone(), value.clone())),
@@ -218,7 +407,7 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
             if copy.is_empty() {
                 return false;
             }
-            *page = Arc::new(copy.into_iter().collect());
+            *page = Arc::new(copy);
             true
         });
     }
@@ -231,23 +420,33 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
         other: &Self,
         mut merge: impl FnMut(&Value, &Value) -> Value,
     ) -> Self {
-        let mut pages = Vec::new();
+        let mut pages = Vec::with_capacity(self.pages.len().min(other.pages.len()));
         let mut left_index = 0;
         let mut right_index = 0;
         while left_index < self.pages.len() && right_index < other.pages.len() {
             let (left_num, left_page) = &self.pages[left_index];
             let (right_num, right_page) = &other.pages[right_index];
             match left_num.cmp(right_num) {
-                std::cmp::Ordering::Less => left_index += 1,
-                std::cmp::Ordering::Greater => right_index += 1,
-                std::cmp::Ordering::Equal => {
+                Ordering::Less => left_index += 1,
+                Ordering::Greater => right_index += 1,
+                Ordering::Equal => {
                     if Arc::ptr_eq(left_page, right_page) {
                         pages.push((*left_num, Arc::clone(left_page)));
                     } else {
-                        let mut merged = BTreeMap::new();
-                        for (location, left_value) in left_page.iter() {
-                            if let Some(right_value) = right_page.get(location) {
-                                merged.insert(location.clone(), merge(left_value, right_value));
+                        let mut merged = Vec::with_capacity(left_page.len().min(right_page.len()));
+                        let (mut li, mut ri) = (0, 0);
+                        while li < left_page.len() && ri < right_page.len() {
+                            match left_page[li].0.cmp(&right_page[ri].0) {
+                                Ordering::Less => li += 1,
+                                Ordering::Greater => ri += 1,
+                                Ordering::Equal => {
+                                    merged.push((
+                                        left_page[li].0.clone(),
+                                        merge(&left_page[li].1, &right_page[ri].1),
+                                    ));
+                                    li += 1;
+                                    ri += 1;
+                                }
                             }
                         }
                         if !merged.is_empty() {
@@ -289,7 +488,7 @@ impl<Value: Clone + PartialEq, const COUNT: usize> From<[(DescriptorLocation, Va
 
 pub(crate) struct Iter<'map, Value> {
     pages: std::slice::Iter<'map, Page<Value>>,
-    current: Option<btree_map::Iter<'map, DescriptorLocation, Value>>,
+    current: std::slice::Iter<'map, (DescriptorLocation, Value)>,
 }
 
 impl<'map, Value> Iterator for Iter<'map, Value> {
@@ -297,10 +496,10 @@ impl<'map, Value> Iterator for Iter<'map, Value> {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            if let Some(value) = self.current.as_mut().and_then(Iterator::next) {
-                return Some(value);
+            if let Some((location, value)) = self.current.next() {
+                return Some((location, value));
             }
-            self.current = Some(self.pages.next()?.1.iter());
+            self.current = self.pages.next()?.1.iter();
         }
     }
 }
@@ -316,7 +515,7 @@ impl<'map, Value> IntoIterator for &'map LocationMap<Value> {
 
 pub(crate) struct IntoIter<Value> {
     pages: std::vec::IntoIter<Page<Value>>,
-    current: Option<btree_map::IntoIter<DescriptorLocation, Value>>,
+    current: Option<std::vec::IntoIter<(DescriptorLocation, Value)>>,
 }
 
 impl<Value: Clone> Iterator for IntoIter<Value> {
@@ -357,6 +556,14 @@ mod tests {
         DescriptorLocation::whole(PlaceId::new(id).unwrap())
     }
 
+    fn field(id: u64, f: u64) -> DescriptorLocation {
+        let mut loc = root(id);
+        loc.path.push(DescriptorPathSegment::Field(
+            StructuralFieldId::new(f).unwrap(),
+        ));
+        loc
+    }
+
     #[test]
     fn whole_root_finds_projected_rows_without_a_whole_root_entry() {
         let child = |id| {
@@ -376,7 +583,16 @@ mod tests {
         }
         for missing in [4, 6, 9] {
             assert!(rows.descendants(root(missing)).next().is_none());
+            assert_eq!(rows.get_whole(PlaceId::new(missing).unwrap()), None);
         }
+        assert_eq!(rows.get_whole(PlaceId::new(1).unwrap()), None);
+        let mut with_whole = rows.clone();
+        with_whole.insert(root(1), 100);
+        with_whole.insert(root(5), 500);
+        assert_eq!(with_whole.get_whole(PlaceId::new(1).unwrap()), Some(&100));
+        assert_eq!(with_whole.get_whole(PlaceId::new(5).unwrap()), Some(&500));
+        assert_eq!(with_whole.get_whole(PlaceId::new(2).unwrap()), None);
+        assert_eq!(with_whole.get(&child(1)), Some(&1));
     }
 
     #[derive(Debug)]
@@ -533,6 +749,38 @@ mod tests {
         assert!(after.get(&projected).is_none());
         assert_eq!(last.get(&projected).unwrap().value, 9);
         assert_eq!(last.get(&root(65)).unwrap().value, 700);
+    }
+
+    #[test]
+    fn replace_subtree_drains_strict_descendants_and_keeps_siblings() {
+        let mut deep = field(1, 1);
+        deep.path.push(DescriptorPathSegment::FixedIndex(0));
+        let mut deeper = field(1, 1);
+        deeper.path.push(DescriptorPathSegment::FixedIndex(1));
+        let sibling = field(1, 2);
+
+        let mut map = LocationMap::from([
+            (root(1), 10),
+            (field(1, 1), 11),
+            (deep.clone(), 110),
+            (deeper.clone(), 111),
+            (sibling.clone(), 12),
+        ]);
+        let before = map.clone();
+        let mut newly_added = false;
+        assert!(map.replace_subtree(field(1, 1), 99, |_| newly_added = true));
+        assert!(!newly_added);
+        assert_eq!(map.get(&root(1)), Some(&10));
+        assert_eq!(map.get(&field(1, 1)), Some(&99));
+        assert_eq!(map.get(&deep), None);
+        assert_eq!(map.get(&deeper), None);
+        assert_eq!(map.get(&sibling), Some(&12));
+        assert!(map.replace_subtree(root(1), 77, |_| newly_added = true));
+        assert!(!newly_added);
+        assert_eq!(map.get_whole(PlaceId::new(1).unwrap()), Some(&77));
+        assert!(map.projected_rows(PlaceId::new(1).unwrap()).is_empty());
+        assert_eq!(before.get(&deep), Some(&110));
+        assert_eq!(before.get(&sibling), Some(&12));
     }
 
     #[test]

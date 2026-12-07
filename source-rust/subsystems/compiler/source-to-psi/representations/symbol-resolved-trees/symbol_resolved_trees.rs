@@ -41,8 +41,8 @@ mod selections;
 pub mod tables;
 
 pub use nodes::{
-    callable_values, calls, control_flow, declarations, evidence, machine_declarations, names,
-    type_system, values,
+    callable_values, calls, control_flow, data_definitions, declarations, evidence,
+    machine_declarations, names, type_system, values,
 };
 pub use roots::SymbolResolvedRoots;
 /// The statement spans of block values inside resolved statements.
@@ -80,7 +80,6 @@ pub struct SymbolResolvedTrees {
     pub evidence_forwardings: Vec<statement::EvidenceForwarding>,
     pub generic_binding_overlaps: Vec<GenericBindingOverlap>,
     pub pending_token_shape_comparisons: Vec<PendingTokenShapeComparison>,
-    pub resolution_indexes: lookup_indexes::ResolvedIndexes,
 }
 
 /// Typing decides whether this visible generic's bound denotes a value or a type.
@@ -124,8 +123,52 @@ impl SymbolResolvedTrees {
             evidence_forwardings: Vec::new(),
             generic_binding_overlaps: Vec::new(),
             pending_token_shape_comparisons: Vec::new(),
-            resolution_indexes: lookup_indexes::ResolvedIndexes::default(),
         }
+    }
+
+    /// Pre-size hot declaration, type, expression, and statement arenas from
+    /// parsed syntax counts before fresh resolution populates this forest.
+    pub fn reserve_for_syntax_counts(
+        &mut self,
+        root_items: usize,
+        expressions: usize,
+        statements: usize,
+        transition_targets: usize,
+        type_references: usize,
+        constraints: usize,
+    ) {
+        self.tables.declarations.machine_states.reserve(root_items);
+        self.tables
+            .declarations
+            .machine_state_handles
+            .reserve(root_items);
+        self.tables
+            .declarations
+            .state_parameters
+            .reserve(root_items * 2);
+        self.tables.declarations.data_members.reserve(root_items);
+        self.tables
+            .declarations
+            .data_type_parameters
+            .reserve(root_items);
+        self.tables
+            .declarations
+            .signature_contracts
+            .reserve(root_items);
+        self.tables
+            .declarations
+            .child_type_references
+            .reserve(type_references);
+        self.tables.types.constraints.reserve(constraints);
+        self.tables
+            .types
+            .references
+            .reserve(type_references, constraints);
+        self.tables.bodies.expressions.reserve(expressions);
+        self.tables
+            .bodies
+            .statements
+            .reserve(statements, transition_targets);
     }
 }
 

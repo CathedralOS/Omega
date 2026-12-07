@@ -24,6 +24,7 @@ pub use terminal_psi::IntegerAffineWitness;
 pub use truth_bounds::integer_affine_truth_bounds;
 pub use witness_checking::{
     CheckedIntegerAffineForm, IntegerAffineWitnessError, check_integer_affine_witness,
+    check_integer_affine_witness_with_premise,
 };
 
 #[cfg(test)]

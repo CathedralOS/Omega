@@ -21,6 +21,9 @@ impl Program<'_> {
         let typed = self.typed;
         let table = &typed.expression_table;
         let identity = |what: &'static str| crate::publication::identity(id, what);
+        let invalid = |at: ExpressionHandle, rule: &'static str| {
+            crate::reject(id, crate::SourceOrigin::of(table.source_span(at)), rule)
+        };
         let unsupported = || {
             refuse_at(
                 id,
@@ -47,22 +50,34 @@ impl Program<'_> {
                     .ok_or_else(|| identity("proof natural lost its data declaration"))?;
                 if !typed.data_members(data).iter().any(|member| matches!(member, DataMember::Variant(case)
                     if case.symbol == variant && case.name.as_str() == "Zero" && case.payload.is_empty())) {
-                    return Err(unsupported());
+                    return Err(invalid(
+                        expression,
+                        "proof natural constructor requires its payload field",
+                    ));
                 }
                 Ok(ContentProjectionScalar::Natural("0".to_owned()))
             }
             ExpressionNode::StructLiteral(literal) => {
-                if literal.zero_omitted_fields
-                    || typed.core_vocabulary(literal.type_symbol)
-                        != Some(CoreVocabulary::ProofNatural)
+                if literal.zero_omitted_fields {
+                    return Err(invalid(
+                        expression,
+                        "content natural literal cannot omit fields with `..`",
+                    ));
+                }
+                if typed.core_vocabulary(literal.type_symbol) != Some(CoreVocabulary::ProofNatural)
                 {
-                    return Err(unsupported());
+                    return Err(invalid(
+                        expression,
+                        "content natural literal must construct core Nat",
+                    ));
                 }
                 if literal.application_type.is_valid()
                     && !matches!(typed.type_reference_table.type_reference(literal.application_type),
                         TypeReferenceNode::Named{symbol,..} if *symbol == literal.type_symbol)
                 {
-                    return Err(unsupported());
+                    return Err(identity(
+                        "proof natural literal application type disagrees with its type symbol",
+                    ));
                 }
                 let data = typed
                     .unique_data_definition_by_symbol(literal.type_symbol)
@@ -103,7 +118,9 @@ impl Program<'_> {
                             self.content_natural(id, written.value, subject, entry, carrier)?,
                         )))
                     }
-                    _ => Err(unsupported()),
+                    _ => Err(identity(
+                        "proof natural literal names an unknown Nat variant",
+                    )),
                 }
             }
             ExpressionNode::Cast(cast) => {
@@ -122,7 +139,10 @@ impl Program<'_> {
                     || cast.semantic_domain_symbol.is_valid()
                     || cast.semantic_domain_id != semantic_vocabulary::SemanticDomainId::NULL
                 {
-                    return Err(unsupported());
+                    return Err(invalid(
+                        expression,
+                        "content natural cast must be an exact value cast to core Nat",
+                    ));
                 }
                 // Clause reading also judges ordinary pure helper calls. A content
                 // projection only permits an explicit embed of a subject field.
@@ -138,18 +158,30 @@ impl Program<'_> {
                                 == Some(symbols::BuiltinFunction::IntegerEmbed) =>
                         {
                             let [operand] = table.expression_handles(call.arguments) else {
-                                return Err(unsupported());
+                                return Err(invalid(term, "embed requires exactly one operand"));
                             };
                             let mut operand = *operand;
                             while let ExpressionNode::Member(member) = table.expression(operand) {
                                 operand = member.receiver;
                             }
                             let ExpressionNode::Name(root) = table.expression(operand) else {
-                                return Err(unsupported());
+                                return Err(invalid(
+                                    term,
+                                    "content projection embed requires a subject field",
+                                ));
                             };
                             if root.head_symbol != subject || root.static_application.is_valid() {
-                                return Err(unsupported());
+                                return Err(invalid(
+                                    term,
+                                    "content projection embed requires a field of the projection subject",
+                                ));
                             }
+                        }
+                        ExpressionNode::Call(_) => {
+                            return Err(invalid(
+                                term,
+                                "content projection cannot call arbitrary helpers",
+                            ));
                         }
                         _ => return Err(unsupported()),
                     }
@@ -188,6 +220,7 @@ impl Program<'_> {
                     &term,
                     carrier,
                     crate::read::contracts::formal_place(id, &slots, 0)?,
+                    crate::SourceOrigin::of(table.source_span(expression)),
                 )
             }
             _ => Err(unsupported()),
@@ -200,6 +233,7 @@ impl Program<'_> {
         term: &semantic_vocabulary::IntegerMathTerm,
         carrier: crate::body::ValueType,
         subject: semantic_vocabulary::PlaceId,
+        origin: crate::SourceOrigin,
     ) -> Checked<ContentProjectionScalar> {
         use crate::body::ValueType;
         use semantic_vocabulary::{
@@ -214,11 +248,18 @@ impl Program<'_> {
             )
         };
         let sub = |term| {
-            self.nonnegative_content_term(id, term, carrier, subject)
+            self.nonnegative_content_term(id, term, carrier, subject, origin)
                 .map(Box::new)
         };
         Ok(match term {
-            IntegerMathTerm::IntegerLiteral(literal) if !literal.negative() => {
+            IntegerMathTerm::IntegerLiteral(literal) => {
+                if literal.negative() {
+                    return Err(crate::reject(
+                        id,
+                        origin,
+                        "content natural magnitude cannot be negative",
+                    ));
+                }
                 ContentProjectionScalar::Natural(literal.magnitude().to_string())
             }
             IntegerMathTerm::Add(a, b) => ContentProjectionScalar::Add(sub(a)?, sub(b)?),
@@ -242,13 +283,22 @@ impl Program<'_> {
                     ),
                     _ => return Err(missing()),
                 };
-                if root != subject
-                    || steps.is_empty()
-                    || !integer.is_address()
-                        && (integer.sign() != semantic_vocabulary::IntegerSign::Unsigned
-                            || !matches!(integer.bits(), Some(8 | 16 | 32 | 64)))
+                if root != subject || steps.is_empty() {
+                    return Err(crate::reject(
+                        id,
+                        origin,
+                        "content projection embed requires a field of the projection subject",
+                    ));
+                }
+                if !integer.is_address()
+                    && (integer.sign() != semantic_vocabulary::IntegerSign::Unsigned
+                        || !matches!(integer.bits(), Some(8 | 16 | 32 | 64)))
                 {
-                    return Err(missing());
+                    return Err(crate::reject(
+                        id,
+                        origin,
+                        "content projection embed accepts only u8, u16, u32, u64, or address fields",
+                    ));
                 }
                 let mut value = carrier;
                 let mut names = Vec::new();

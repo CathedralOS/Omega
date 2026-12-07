@@ -38,7 +38,7 @@ pub(crate) use locations::resolved_path;
 pub use locations::{
     StructuralTypeIndex, canonical_descriptor_location, descriptor_location,
     descriptor_location_type, descriptor_path, fixed_runtime_index_alternatives,
-    view_element_descriptor_prefix,
+    resolved_view_element_descriptor_prefix, view_element_descriptor_prefix,
 };
 pub(crate) use residences::{DescriptorResidenceRules, descriptor_residence_live_positions};
 use transport::transport_authority;

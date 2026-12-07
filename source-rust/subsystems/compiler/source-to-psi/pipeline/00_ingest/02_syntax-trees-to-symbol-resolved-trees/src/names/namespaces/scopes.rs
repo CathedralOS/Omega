@@ -1,6 +1,6 @@
 use crate::source_resolved::SymbolResolvedTrees;
-use crate::source_resolved::data::{DataDefinition, DataMember, TypeParameter};
-use crate::source_resolved::lookup_indexes::ResolvedIndexes;
+use crate::source_resolved::data::{DataMember, TypeParameter};
+use crate::source_resolved::data_definitions::DataDefinitions;
 use crate::source_resolved::trait_definition::ConformanceRowSource;
 use crate::source_resolved::type_aliases::TypeAliasDefinition;
 use crate::source_resolved::types::TypeReference;
@@ -847,7 +847,6 @@ pub(in crate::names) struct MachineScope<'program> {
     pub(in crate::names) attached_machines: &'program AttachedMachines,
     /* Each callee's binder roles, which decide how a static argument reads. */
     pub(in crate::names) binder_roles: &'program BinderRoles,
-    pub(in crate::names) resolution_indexes: &'program ResolvedIndexes,
     pub(in crate::names) type_parameters: &'program [crate::source_resolved::data::TypeParameter],
     pub(in crate::names) attached_data_symbol: SymbolHandle,
     pub(in crate::names) inherited_data_members:
@@ -870,7 +869,7 @@ pub(in crate::names) struct MachineScope<'program> {
         body resolution (field-initializer resolution), where nested method
         receivers do not occur.
     */
-    pub(in crate::names) data_definitions: &'program OrderedRootArena<DataDefinition>,
+    pub(in crate::names) data_definitions: &'program DataDefinitions,
     /* Alias headers supply argument roles, never runtime receiver members. */
     pub(in crate::names) type_aliases: &'program OrderedRootArena<TypeAliasDefinition>,
     pub(in crate::names) conformances:
@@ -895,8 +894,7 @@ pub(in crate::names) struct MachineScope<'program> {
 pub(in crate::names) struct ContractScopeContext<'program> {
     pub(in crate::names) attached_machines: &'program AttachedMachines,
     pub(in crate::names) binder_roles: &'program BinderRoles,
-    pub(in crate::names) resolution_indexes: &'program ResolvedIndexes,
-    pub(in crate::names) data_definitions: &'program OrderedRootArena<DataDefinition>,
+    pub(in crate::names) data_definitions: &'program DataDefinitions,
     pub(in crate::names) type_aliases: &'program OrderedRootArena<TypeAliasDefinition>,
     pub(in crate::names) conformances:
         &'program OrderedRootArena<crate::source_resolved::trait_definition::Conformance>,
@@ -927,7 +925,6 @@ impl<'program> ContractScopeContext<'program> {
             lexical_requirements,
             attached_machines: self.attached_machines,
             binder_roles: self.binder_roles,
-            resolution_indexes: self.resolution_indexes,
             type_parameters,
             attached_data_symbol,
             inherited_data_members,
@@ -1132,10 +1129,7 @@ impl MachineScope<'_> {
             return None;
         }
         for hop in hops {
-            let definition = &self.data_definitions[self
-                .resolution_indexes
-                .data_definition_position(self.data_definitions, current_symbol)?
-                as usize];
+            let definition = self.data_definitions.by_symbol(current_symbol)?;
             let field = self
                 .data_members
                 .span_or_empty(definition.storage.members)

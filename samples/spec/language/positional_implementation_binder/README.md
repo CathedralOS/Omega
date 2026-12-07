@@ -7,8 +7,7 @@ the implementation called by the trait's default `floor` method.
 guarantees a result of at least seven. The caller subtracts seven and
 checks that the difference is zero.
 
-This sample covers positional implementation arguments in
-[STATIC-MACHINE-MIGRATION](../../../../../TASKS.md).
+This sample covers positional implementation arguments under static-machine conformances.
 
 The witnesses are [local](local/main.omg), [field](field/main.omg),
 [parameter](parameter/main.omg), [call result](call_result/main.omg),

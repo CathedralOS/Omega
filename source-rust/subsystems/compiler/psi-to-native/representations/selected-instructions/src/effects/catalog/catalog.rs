@@ -371,6 +371,7 @@ machine_semantic_kinds! {
     { fixed ModelSpecificRead },
     { fixed ModelSpecificWrite },
     { fixed ProcessorHalt },
+    { fixed SwapGsBase },
     { fixed InterruptControl },
     { fixed MemoryFence },
     { fixed ControlRegisterRead },
@@ -380,7 +381,9 @@ machine_semantic_kinds! {
     { fixed FxStateSave },
     { fixed FxStateRestore },
     { fixed PrivilegeInterruptReturn },
+    { fixed PrivilegeInterruptReturnFullContext },
     { fixed PrivilegeSystemReturn },
+    { fixed PrivilegeSystemReturnFullContext },
 
     { fixed AtomicFence },
     { fixed InvokeNoNormal },
@@ -470,7 +473,9 @@ pub enum MachineAlternativeFamily {
     FxStateSave,
     FxStateRestore,
     PrivilegeInterruptReturn,
+    PrivilegeInterruptReturnFullContext,
     PrivilegeSystemReturn,
+    PrivilegeSystemReturnFullContext,
     TaskRegisterActivate,
     TaskRegisterRead,
     InstalledInterruptCpuCheck,
@@ -490,6 +495,7 @@ pub enum MachineAlternativeFamily {
     ModelSpecificRead,
     ModelSpecificWrite,
     ProcessorHalt,
+    SwapGsBase,
     InterruptControl,
     MemoryFence,
 
@@ -749,7 +755,13 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::FxStateSave => Self::FxStateSave,
             MachineSemanticKind::FxStateRestore => Self::FxStateRestore,
             MachineSemanticKind::PrivilegeInterruptReturn => Self::PrivilegeInterruptReturn,
+            MachineSemanticKind::PrivilegeInterruptReturnFullContext => {
+                Self::PrivilegeInterruptReturnFullContext
+            }
             MachineSemanticKind::PrivilegeSystemReturn => Self::PrivilegeSystemReturn,
+            MachineSemanticKind::PrivilegeSystemReturnFullContext => {
+                Self::PrivilegeSystemReturnFullContext
+            }
             MachineSemanticKind::TaskRegisterActivate => Self::TaskRegisterActivate,
             MachineSemanticKind::TaskRegisterRead => Self::TaskRegisterRead,
             MachineSemanticKind::InstalledInterruptCpuCheck => Self::InstalledInterruptCpuCheck,
@@ -768,6 +780,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::ModelSpecificRead => Self::ModelSpecificRead,
             MachineSemanticKind::ModelSpecificWrite => Self::ModelSpecificWrite,
             MachineSemanticKind::ProcessorHalt => Self::ProcessorHalt,
+            MachineSemanticKind::SwapGsBase => Self::SwapGsBase,
             MachineSemanticKind::InterruptControl => Self::InterruptControl,
             MachineSemanticKind::MemoryFence => Self::MemoryFence,
 

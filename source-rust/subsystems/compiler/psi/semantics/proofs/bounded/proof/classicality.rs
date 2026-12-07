@@ -63,18 +63,11 @@ impl AcceptedProofRule {
 
     /// Whether the kernel trusts this rule's arithmetic statement without
     /// the mathematical core deriving it (`wiki/spec/proofs/foundation.md`,
-    /// "Admitting an arithmetic rule"). A provisional row was tested against
-    /// computed arithmetic and is to be replaced by a checked proof; none may
-    /// remain when the kernel is claimed verified. Only rows admitted under
-    /// that decision are marked: `false` on an older row does not say the
-    /// core derives it.
+    /// "Admitting an arithmetic rule"). Every previously provisional rule is
+    /// now derived inside the mathematical core, so none remain.
     pub const fn is_provisional(self) -> bool {
-        matches!(
-            self,
-            Self::IeeeFloatOrderChain
-                | Self::FloatMeaningNormalization
-                | Self::FloatIntegerConversion
-        )
+        let _ = self;
+        false
     }
 
     pub const fn cites_semantic_axioms(self) -> bool {

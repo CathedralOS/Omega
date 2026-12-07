@@ -209,10 +209,12 @@ impl TypedTrees {
         if applications.is_empty() {
             return Ok(());
         }
-        let exact_sources = source_admission::source_identity::toolchain_source_identities(
-            self.symbols.source_files(),
-        )
-        .map_err(|reason| format!("recovered callback toolchain source identities: {reason}"))?;
+        let exact_sources = self
+            .symbols
+            .toolchain_source_identities()
+            .map_err(|reason| {
+                format!("recovered callback toolchain source identities: {reason}")
+            })?;
         for application in applications {
             let contracts = self.static_callback_requirements(application)?;
             let invocation = self.static_machine_application(application);
@@ -275,7 +277,7 @@ impl TypedTrees {
                     resolved_lifetimes: &regions,
                     structural_callable_identity: true,
                     qualification: TypeIdentityQualification::PackageQualified,
-                    exact_toolchain_sources: &exact_sources,
+                    exact_toolchain_sources: exact_sources,
                     invalid_application: Some(&invalid),
                     invalid_index_argument: Some(&invalid),
                     missing_exact_nominal_owner: Some(&invalid),
@@ -479,7 +481,7 @@ mod callback_contract_recovery_tests {
                 symbol: callback,
                 name: Identifier::from("Step"),
                 kind: TypeParameterKind::Machine {
-                    contract: MachineParameterContract::Structural(required),
+                    contract: MachineParameterContract::Structural(Box::new(required)),
                 },
                 ..Default::default()
             },

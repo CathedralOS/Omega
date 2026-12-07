@@ -27,8 +27,8 @@ mod builtins;
 mod child_batches;
 mod indices;
 use indices::{
-    BindingSourceIndexCache, ModuleChildRoster, ModulePathIndex, ModulePathIndexCache,
-    ModuleScopeIndex, ModuleScopeIndexCache, RootNameIndexCache, RootNameRows,
+    BindingSourceIndex, MODULE_ORDER_BIT, ModuleChildRoster, ModulePathIndex, ModuleScopeIndex,
+    RootNameRows,
 };
 mod lookup;
 mod modules;
@@ -44,7 +44,7 @@ use super::{
 };
 use child_batches::{SupplementalChildHandles, SupplementalChildren};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+#[derive(Clone, Default)]
 pub struct SymbolTable {
     symbols: SymbolHierarchy,
     names: SymbolRows<SymbolName>,
@@ -65,27 +65,93 @@ pub struct SymbolTable {
         an older declaration that already left its predecessor's view.
     */
     inherited_symbols: Arc<Vec<bool>>,
-    root_names: RootNameIndexCache,
-    /*
-        `source_scoped_top_level_bindings` bucketed by reference source,
-        because three lookup paths scanned the whole binding list per query.
-        Cleared wherever bindings are appended after `finish`.
-    */
-    binding_source_index: BindingSourceIndexCache,
-    /*
-        `display_path("::")` snapshot for the top-level and module roster,
-        because module-qualified lookups walked every candidate's parent
-        chain -- allocating a `String` per candidate per reference. Cleared
-        alongside the other roster indexes.
-    */
-    module_path_index: ModulePathIndexCache,
-    /*
-        The top-level + module roster bucketed by full name, display path,
-        and (for Domain kinds) declared leaf, so `find_module_qualified_reference`
-        consults only name- or path-bearing candidates instead of walking the
-        roster per reference. Cleared alongside `module_path_index`.
-    */
-    module_scope_index: ModuleScopeIndexCache,
+    root_names: Arc<RootNameRows>,
+    module_children: Arc<ModuleChildRoster>,
+    binding_source_index: Arc<BindingSourceIndex>,
+    module_path_index: Arc<ModulePathIndex>,
+    module_scope_index: Arc<ModuleScopeIndex>,
+}
+
+impl std::fmt::Debug for SymbolTable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SymbolTable")
+            .field("symbols", &self.symbols)
+            .field("names", &self.names)
+            .field("sources", &self.sources)
+            .field(
+                "source_scoped_top_level_bindings",
+                &self.source_scoped_top_level_bindings,
+            )
+            .field("root", &self.root)
+            .field("supplemental_children", &self.supplemental_children)
+            .field("module_symbols", &self.module_symbols)
+            .field("source_module_index", &self.source_module_index)
+            .field("inherited_symbols", &self.inherited_symbols)
+            .finish()
+    }
+}
+
+impl PartialEq for SymbolTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.symbols.nodes().eq_shared(other.symbols.nodes())
+            && self.names.eq_shared(&other.names)
+            && self.sources == other.sources
+            && self.source_scoped_top_level_bindings == other.source_scoped_top_level_bindings
+            && self.root == other.root
+            && self.supplemental_children == other.supplemental_children
+            && self.module_symbols.eq_shared(&other.module_symbols)
+            && self.source_module_index == other.source_module_index
+            && self.inherited_symbols == other.inherited_symbols
+    }
+}
+
+impl Eq for SymbolTable {}
+
+impl record_storage::Record for SymbolTable {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.symbols.write(output)?;
+            self.names.write(output)?;
+            self.sources.write(output)?;
+            self.source_scoped_top_level_bindings.write(output)?;
+            self.root.write(output)?;
+            self.supplemental_children.write(output)?;
+            self.module_symbols.write(output)?;
+            self.source_module_index.write(output)?;
+            self.inherited_symbols.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let mut table = Self {
+                symbols: SymbolHierarchy::read(input)?,
+                names: SymbolRows::<SymbolName>::read(input)?,
+                sources: Option::<Arc<SourceMap>>::read(input)?,
+                source_scoped_top_level_bindings: Arc::<Vec<SourceScopedTopLevelBinding>>::read(
+                    input,
+                )?,
+                root: SymbolHandle::read(input)?,
+                supplemental_children: SupplementalChildren::read(input)?,
+                module_symbols: SymbolRows::<SymbolHandle>::read(input)?,
+                source_module_index: Arc::<Vec<SymbolHandle>>::read(input)?,
+                inherited_symbols: Arc::<Vec<bool>>::read(input)?,
+                root_names: Arc::default(),
+                module_children: Arc::default(),
+                binding_source_index: Arc::default(),
+                module_path_index: Arc::default(),
+                module_scope_index: Arc::default(),
+            };
+            table.rebuild_all_indexes();
+            Ok(table)
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -358,7 +424,7 @@ impl SymbolTableBuilder {
     }
 
     pub fn finish(self) -> SymbolTable {
-        SymbolTable {
+        let mut table = SymbolTable {
             symbols: self.symbols,
             names: self.names,
             sources: self.sources,
@@ -368,11 +434,14 @@ impl SymbolTableBuilder {
             module_symbols: SymbolRows::new(),
             source_module_index: Arc::default(),
             inherited_symbols: Arc::default(),
-            root_names: RootNameIndexCache::default(),
-            binding_source_index: BindingSourceIndexCache::default(),
-            module_path_index: ModulePathIndexCache::default(),
-            module_scope_index: ModuleScopeIndexCache::default(),
-        }
+            root_names: Arc::default(),
+            module_children: Arc::default(),
+            binding_source_index: Arc::default(),
+            module_path_index: Arc::default(),
+            module_scope_index: Arc::default(),
+        };
+        table.rebuild_all_indexes();
+        table
     }
 
     fn symbol_from_parts(
@@ -450,6 +519,16 @@ impl Iterator for SymbolChildHandles<'_> {
             .or_else(|| self.supplemental.next())
     }
 
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let base =
+            self.contiguous.as_ref().map_or(0, ExactSizeIterator::len) + self.namespace.len();
+        let (extra_low, extra_high) = self.supplemental.size_hint();
+        (
+            base.saturating_add(extra_low),
+            extra_high.and_then(|high| base.checked_add(high)),
+        )
+    }
+
     /*
         Skip whole parts by length: builtin lookups index the root's children
         by ordinal, and stepping through them one at a time was measurable.
@@ -482,8 +561,16 @@ impl SymbolTableExtension {
         &mut self,
         declarations: impl IntoIterator<Item = (SymbolKind, SymbolNameRef<'name>)>,
     ) -> Vec<SymbolHandle> {
-        SymbolTableBuilder::child_handles(self.table.append_children(self.table.root, declarations))
-            .collect()
+        let root = self.table.root;
+        SymbolTableBuilder::child_handles(
+            self.table.append_children_raw(
+                root,
+                declarations
+                    .into_iter()
+                    .map(|(kind, name)| (SymbolHandle::invalid(), kind, name)),
+            ),
+        )
+        .collect()
     }
 
     /* Append beneath an existing declaration while retaining its exact node. */
@@ -492,7 +579,12 @@ impl SymbolTableExtension {
         parent: SymbolHandle,
         children: impl IntoIterator<Item = (SymbolKind, SymbolNameRef<'name>)>,
     ) -> HandleSpan<Symbol> {
-        self.table.append_children(parent, children)
+        self.table.append_children_raw(
+            parent,
+            children
+                .into_iter()
+                .map(|(kind, name)| (SymbolHandle::invalid(), kind, name)),
+        )
     }
 
     pub fn insert_children<'name>(
@@ -516,9 +608,7 @@ impl SymbolTableExtension {
     }
 
     pub fn finish(mut self) -> SymbolTable {
-        self.table.root_names.clear();
-        self.table.module_path_index.clear();
-        self.table.module_scope_index.clear();
+        self.table.rebuild_all_indexes();
         self.table
     }
 }

@@ -6,6 +6,7 @@ data Mark [copy] { kept: bool; }
 
 machine project(mark: Mark) -> bool
 requires mark.kept
+ensures result == true
 {
     mark.kept
 }

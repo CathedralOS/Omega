@@ -26,7 +26,7 @@ pub(in crate::read) fn source_view(
     let Some(slice) = source
         .scope
         .slice_application(typed, source.reference)
-        .map_err(|reason| crate::read::refuse_at(machine, crate::Unserved::Type(reason)))?
+        .map_err(|reason| crate::publication::identity(machine, reason))?
     else {
         return Ok(None);
     };
@@ -45,4 +45,27 @@ pub(in crate::read) fn source_view(
         slice,
         kind,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::types::TypeReferenceHandle;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn missing_slice_reference_reports_foreign_identity() {
+        let typed = TypedTrees::default();
+        let machine = MachineId::new(1).unwrap();
+        let source = SourceTypeApplication {
+            reference: TypeReferenceHandle::invalid(),
+            substitutions: Vec::new(),
+            scope: Default::default(),
+        };
+        let refusal = match source_view(&typed, source, SymbolHandle::invalid(), machine) {
+            Err(refusal) => refusal,
+            Ok(_) => panic!("missing type reference must refuse"),
+        };
+        assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
+    }
 }

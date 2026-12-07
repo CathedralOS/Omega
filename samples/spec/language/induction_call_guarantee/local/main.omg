@@ -22,6 +22,7 @@ ensures result * 2 == n * (n + 1)
 
 machine observe(total: u64 in |numeric_policy|::Wrapping, n: u64 in |numeric_policy|::Wrapping) -> bool
 requires total * 2 == n * (n + 1)
+ensures result == true
 {
     true
 }

@@ -9,6 +9,27 @@ struct DispatchPayloads<'a> {
 impl crate::Bindings for DispatchPayloads<'_> {
     type Error = crate::Unbound;
 
+    fn whole_input(&mut self, _root: PlaceId) -> Result<PlaceId, Self::Error> {
+        Err(crate::Unbound::Unproved(
+            "the dispatch does not bind whole-value identity",
+        ))
+    }
+
+    fn projected_identity(
+        &mut self,
+        _subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        Err(crate::Unbound::Unproved(
+            "the dispatch does not bind projected identity",
+        ))
+    }
+
+    fn validate_float_meaning_source(&mut self, _source: &ScalarTerm) -> Result<(), Self::Error> {
+        Err(crate::Unbound::Unproved(
+            "the dispatch does not bind float meaning sources",
+        ))
+    }
+
     fn value(&mut self, _: ValueId, _: ScalarType) -> Result<ScalarTerm, Self::Error> {
         Err(crate::Unbound::Unproved(
             "the dispatch does not observe this value",
@@ -39,6 +60,28 @@ impl crate::Bindings for DispatchPayloads<'_> {
         }
         Err(crate::Unbound::Unproved(
             "the dispatch does not bind this payload field",
+        ))
+    }
+
+    fn extent(
+        &mut self,
+        _root: PlaceId,
+        _path: &[CanonicalStructuralPathSegment],
+        _scalar_type: semantic_vocabulary::IntegerType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        Err(crate::Unbound::Unproved(
+            "the dispatch does not observe this descriptor extent",
+        ))
+    }
+
+    fn byte_predicate(
+        &mut self,
+        _predicate: semantic_vocabulary::ByteSequencePredicate,
+        _root: PlaceId,
+        _path: &[CanonicalStructuralPathSegment],
+    ) -> Result<ScalarTerm, Self::Error> {
+        Err(crate::Unbound::Unproved(
+            "the dispatch does not observe this byte predicate",
         ))
     }
 

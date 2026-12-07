@@ -634,9 +634,9 @@ fn a_returned_worker_slice_keeps_the_length_its_caller_supplied() {
     judge_authored_product(source, "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
 
-    let shorter = source.replace("stack[1u64..65537u64]", "stack[2u64..65537u64]");
-    let Err(rows) = judge_authored_product(&shorter, "main") else {
-        panic!("the helper indexed beyond the supplied worker slice");
+    let unguarded_helper = source.replace(" requires bytes.length >= 65536u64", "");
+    let Err(rows) = judge_authored_product(&unguarded_helper, "main") else {
+        panic!("write_back indexed without a length contract");
     };
     let reason = diagnostics::join_messages(&rows);
     assert!(

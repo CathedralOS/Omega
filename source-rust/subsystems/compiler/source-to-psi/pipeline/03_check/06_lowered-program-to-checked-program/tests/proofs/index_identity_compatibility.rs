@@ -142,35 +142,49 @@ machine main() -> i64 {{
     lowered.judged(|_| {}).accepted();
 
     // Keeping the obligation in the same machine and row cannot license a
-    // different scalar argument or a different operation in the closed goal.
+    // different scalar argument or a different operation in the goal.
+    // Specialized const evaluation folds `Canonical`'s concrete indices to `3u64`,
+    // so the open algebraic obligation lives on `rearrange_record`'s generic form.
     for change_operation in [false, true] {
         use semantic_vocabulary::{ClauseOperand, Proposition};
-        let verdict = lowered.judged(|closure| {
+        let verdict = lowered.judged_lowered(|program| {
             let mut changed = false;
-            for (_, machine) in closure.tables.machines.iter_mut() {
-                for equality in &mut machine.record_index_equalities {
-                    let Proposition::DeclarationIdentity(goal) = equality else {
-                        continue;
-                    };
-                    let ClauseOperand::Application {
-                        declaration: sum, ..
-                    } = goal.values[goal.right as usize].operand
-                    else {
-                        panic!("expected the expanded sum")
-                    };
-                    let ClauseOperand::Application {
-                        declaration,
-                        arguments,
-                    } = &mut goal.values[goal.left as usize].operand
-                    else {
-                        panic!("expected the product")
-                    };
-                    if change_operation {
-                        *declaration = sum;
-                    } else {
-                        arguments.swap(0, 1);
+            let mut mutate = |elaboration: &mut terminal_check_tables::program::Elaboration| {
+                for (_, machine) in elaboration.tables.machines.iter_mut() {
+                    for equality in &mut machine.record_index_equalities {
+                        let Proposition::DeclarationIdentity(goal) = equality else {
+                            continue;
+                        };
+                        let ClauseOperand::Application {
+                            declaration: sum, ..
+                        } = goal.values[goal.right as usize].operand
+                        else {
+                            panic!("expected the expanded sum")
+                        };
+                        let ClauseOperand::Application {
+                            declaration,
+                            arguments,
+                        } = &mut goal.values[goal.left as usize].operand
+                        else {
+                            panic!("expected the product")
+                        };
+                        if change_operation {
+                            *declaration = sum;
+                        } else {
+                            arguments.swap(0, 1);
+                        }
+                        changed = true;
                     }
-                    changed = true;
+                }
+            };
+            if let Ok(closure) = program.closure.as_mut() {
+                mutate(closure);
+            }
+            for form in &mut program.forms {
+                if let Ok(elaborations) = form.forms.as_mut() {
+                    for elaboration in elaborations {
+                        mutate(elaboration);
+                    }
                 }
             }
             assert!(changed);

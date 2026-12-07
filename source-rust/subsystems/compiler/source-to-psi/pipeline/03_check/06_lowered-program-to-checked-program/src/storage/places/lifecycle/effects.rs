@@ -378,13 +378,23 @@ impl<'a> Storage<'a> {
                     transfer(argument, Construct::Edge(*edge))?;
                 }
             }
+            Terminator::PrivilegeExit {
+                edge,
+                restored_registers: Some(argument),
+                ..
+            } => {
+                transfer(argument, Construct::Edge(*edge))?;
+            }
             Terminator::Jump { .. }
             | Terminator::Conditional { .. }
             | Terminator::StructuralCase { .. }
             | Terminator::Return { .. }
             | Terminator::ReturnUnit { .. }
             | Terminator::Crash { .. }
-            | Terminator::PrivilegeExit { .. } => {}
+            | Terminator::PrivilegeExit {
+                restored_registers: None,
+                ..
+            } => {}
         }
         Ok((reads, changes))
     }

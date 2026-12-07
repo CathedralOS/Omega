@@ -3,12 +3,12 @@
 mod scalar_graph;
 pub use scalar_graph::{
     LegalizedCasePointerSlot, LegalizedDescriptorOrigin, LegalizedNormalizedForeignCall,
-    LegalizedRuntimeIndexOperand, LegalizedSaturatingOperator, LegalizedScalarArgument,
-    LegalizedScalarBlock, LegalizedScalarCall, LegalizedScalarComparison, LegalizedScalarFunction,
-    LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarParameter,
-    LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarSuccessor,
-    LegalizedScalarTerminator, LegalizedStructuralBinding, LegalizedStructuralCaseSource,
-    LegalizedValueDefinition,
+    LegalizedPrivilegeExitRegisters, LegalizedRuntimeIndexOperand, LegalizedSaturatingOperator,
+    LegalizedScalarArgument, LegalizedScalarBlock, LegalizedScalarCall, LegalizedScalarComparison,
+    LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+    LegalizedScalarParameter, LegalizedScalarReturn, LegalizedScalarReturnValue,
+    LegalizedScalarSuccessor, LegalizedScalarTerminator, LegalizedStructuralBinding,
+    LegalizedStructuralCaseSource, LegalizedValueDefinition,
 };
 
 use operation_evidence::provenance::WorkSettlement;

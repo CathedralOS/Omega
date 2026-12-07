@@ -243,6 +243,20 @@ impl<'t> Program<'t> {
         let mut routes = Vec::new();
         let mut crash_clauses = false;
         let mut must_crash = false;
+        // Read parameter and result domain predicates first so clause calls
+        // inside authored `requires` and `ensures` see parameter domain
+        // predicates in their `enclosing_requires` premises.
+        let domains = self.signature_predicates(
+            id,
+            &required,
+            &exit,
+            result.map(|result| (result, result_value)),
+        )?;
+        let mut entry_premises: Vec<_> = domains
+            .requires
+            .iter()
+            .map(|(clause, _)| clause.clone())
+            .collect();
         for contract in contracts {
             if contract.binding.is_some() {
                 return Err(foreign(id, "contract has an unexpected result binding"));
@@ -265,7 +279,7 @@ impl<'t> Program<'t> {
                         // Later `requires` clauses may assume earlier ones so
                         // calls inside clauses see established preconditions.
                         let saved_requires =
-                            std::mem::replace(&mut self.enclosing_requires, requires.clone());
+                            std::mem::replace(&mut self.enclosing_requires, entry_premises.clone());
                         let read =
                             if let crate::source_state::domain::ProofFact::Membership(membership) =
                                 fact
@@ -288,6 +302,9 @@ impl<'t> Program<'t> {
                             };
                         self.enclosing_requires = saved_requires;
                         if let Some((clause, text)) = read? {
+                            if !entry_premises.contains(&clause) {
+                                entry_premises.push(clause.clone());
+                            }
                             requires.push(clause);
                             requires_text.push(text);
                         }
@@ -295,7 +312,7 @@ impl<'t> Program<'t> {
                 }
                 SignatureContractKind::Ensures => {
                     let saved_requires =
-                        std::mem::replace(&mut self.enclosing_requires, requires.clone());
+                        std::mem::replace(&mut self.enclosing_requires, entry_premises.clone());
                     let outer_phase = std::mem::replace(&mut self.clause_at_completion, true);
                     let read_ensures = (|| -> Checked<()> {
                         for fact in facts {
@@ -403,7 +420,7 @@ impl<'t> Program<'t> {
                         case: self.data_type(id, record.record())?.cases()[case].id,
                     };
                     let saved_requires =
-                        std::mem::replace(&mut self.enclosing_requires, requires.clone());
+                        std::mem::replace(&mut self.enclosing_requires, entry_premises.clone());
                     let outer_phase = std::mem::replace(&mut self.clause_at_completion, true);
                     let read_ensures = (|| -> Checked<()> {
                         for fact in facts {
@@ -443,14 +460,8 @@ impl<'t> Program<'t> {
                 }
             }
         }
-        // Add domain predicates from parameters and result (`predicates`),
+        // Append domain predicates from parameters and result (`predicates`),
         // deduplicating clauses already written on the callable.
-        let domains = self.signature_predicates(
-            id,
-            &required,
-            &exit,
-            result.map(|result| (result, result_value)),
-        )?;
         for (clause, text) in domains.requires {
             if !requires.contains(&clause) {
                 requires.push(clause);
@@ -973,23 +984,15 @@ impl<'t> Program<'t> {
         // Borrowed inputs arrive initialized; stores through mutable borrows
         // still owe data invariants and restore them on normal return.
         let home = match value_type {
-            ValueType::Rigid(_) => None,
-            ValueType::Scalar(_, qualification) if qualification.policy.is_some() => {
-                return unserved("reference to a policy-qualified integer");
-            }
-            ValueType::Record(_, _, _) => None,
+            ValueType::Rigid(_) | ValueType::Record(_, _, _) => None,
             ValueType::Scalar(scalar, _) => Some(
-                Some(self.typed.normalized_type_identity_text(match scalar {
-                    semantic_vocabulary::ScalarType::Integer(integer)
-                        if matches!(
-                            integer.width(),
-                            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
-                        ) =>
-                    {
-                        carrier
-                    }
-                    _ => self.plain_scalar_reference(id, scalar)?,
-                }))
+                Some(self.typed.normalized_type_identity_text(
+                    if Self::has_builtin_scalar_storage(scalar) {
+                        self.plain_scalar_reference(id, scalar)?
+                    } else {
+                        self.unqualified_type_reference(id, carrier)?
+                    },
+                ))
                 .filter(|identity| !identity.is_empty())
                 .ok_or_else(|| foreign(id, "referent type without an identity"))?,
             ),
@@ -1014,5 +1017,63 @@ impl<'t> Program<'t> {
                 home,
             }),
         ))
+    }
+
+    /// Whether `scalar` has a registered builtin atom storage identity in the
+    /// typed trees. Callables and width-parameterized integers have no builtin
+    /// atom and instead use their declared or constructed source type reference.
+    pub(in crate::read) fn has_builtin_scalar_storage(
+        scalar: semantic_vocabulary::ScalarType,
+    ) -> bool {
+        !matches!(scalar, semantic_vocabulary::ScalarType::Callable(_))
+            && !matches!(
+                scalar,
+                semantic_vocabulary::ScalarType::Integer(integer)
+                    if matches!(
+                        integer.width(),
+                        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+                    )
+            )
+    }
+
+    /// Strips outer domain/policy constraints to reach the underlying carrier
+    /// reference without altering the reader's `TypePurpose`.
+    pub(in crate::read) fn unqualified_type_reference(
+        &self,
+        id: MachineId,
+        mut handle: TypeReferenceHandle,
+    ) -> Checked<TypeReferenceHandle> {
+        let mut visiting = Vec::new();
+        loop {
+            if !self
+                .typed
+                .type_reference_table
+                .contains_type_reference(handle)
+                || visiting.contains(&handle)
+            {
+                return Err(foreign(id, "invalid constrained storage carrier"));
+            }
+            visiting.push(handle);
+            match self.typed.type_reference_table.type_reference(handle) {
+                TypeReferenceNode::Constrained { base_type, .. } => handle = *base_type,
+                _ => return Ok(handle),
+            }
+        }
+    }
+
+    /// Resolves a plain scalar home storage type for a lender that has no
+    /// builtin scalar atom (a callable or parameter-width integer), using its
+    /// source type reference when present.
+    pub(in crate::read) fn scalar_storage_for_reference(
+        &mut self,
+        id: MachineId,
+        scalar: semantic_vocabulary::ScalarType,
+        reference: Option<TypeReferenceHandle>,
+    ) -> Checked<semantic_vocabulary::StructuralTypeId> {
+        if let Some(reference) = reference {
+            let plain = self.unqualified_type_reference(id, reference)?;
+            return self.storage_type(id, plain, ValueType::plain(scalar));
+        }
+        self.plain_scalar_storage(id, scalar)
     }
 }

@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": [
+    "hosted `ProgramEntry` exposes no arrival parameters",
+    "`start` declares 1 visible parameters"
+  ]
+}

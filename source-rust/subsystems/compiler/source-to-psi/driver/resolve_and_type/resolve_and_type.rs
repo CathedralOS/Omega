@@ -390,7 +390,7 @@ struct CompletedRoots {
 }
 
 impl CompletedRoots {
-    fn insert(&mut self, symbol: symbols::SymbolHandle) {
+    fn insert(&mut self, symbol: symbols::SymbolHandle) -> bool {
         if symbol.is_valid() {
             let slot = symbol.arena_index() as usize;
             if self.by_slot.len() <= slot {
@@ -399,18 +399,21 @@ impl CompletedRoots {
             }
             let recorded = self.by_slot[slot];
             if recorded == symbol {
-                return;
+                return false;
             }
             if !recorded.is_valid() {
                 self.by_slot[slot] = symbol;
                 self.order.push(symbol);
-                return;
+                return true;
             }
         }
         // The invalid handle, or another generation of an occupied slot,
         // keeps the exact handle comparison of the ordered roster.
         if !self.order.contains(&symbol) {
             self.order.push(symbol);
+            true
+        } else {
+            false
         }
     }
 }
@@ -514,8 +517,12 @@ fn next_demand_batch_for_request(
             .collect();
         files.sort_unstable_by_key(|id| id.0);
         files.dedup();
+        let mut in_batch = CompletedRoots::default();
+        for &symbol in &batch {
+            in_batch.insert(symbol);
+        }
         for symbol in frontier.pending_machines_in_sources(&files) {
-            if !batch.contains(&symbol) {
+            if in_batch.insert(symbol) {
                 batch.push(symbol);
             }
         }
@@ -797,20 +804,29 @@ impl SourceTypingCheckpoint {
                 pending_bodies.with_prepared_allocations(typing.prepare_allocations()?)?;
             let symbols = &pending_bodies.trees().symbols;
             let mut provider_conformances = Vec::new();
+            let mut extra_files = Vec::new();
             for symbol in selected_providers {
-                if let Some(span) = symbols.symbol_source_span(symbol)
-                    && let Some(file) = symbols.source_file(span)
-                {
-                    let entry = (file.path.clone(), span.span);
-                    if !provider_conformances.contains(&entry) {
-                        provider_conformances.push(entry);
+                if symbols.get(symbol).kind == symbols::SymbolKind::Conformance {
+                    if let Some(span) = symbols.symbol_source_span(symbol)
+                        && let Some(file) = symbols.source_file(span)
+                    {
+                        let entry = (file.path.clone(), span.span);
+                        if !provider_conformances.contains(&entry) {
+                            provider_conformances.push(entry);
+                        }
                     }
+                } else if let Some(span) = symbols
+                    .symbol_provenance_source_span(symbol)
+                    .or_else(|| symbols.symbol_source_span(symbol))
+                    && !extra_files.contains(&span.source_id)
+                {
+                    extra_files.push(span.source_id);
                 }
             }
-            if !provider_conformances.is_empty() {
+            if !provider_conformances.is_empty() || !extra_files.is_empty() {
                 let request = BodyDemandRequest::ProductDemand {
                     subject_files: Vec::new(),
-                    extra_files: Vec::new(),
+                    extra_files,
                     provider_conformances,
                 };
                 (typing, pending_bodies, _) =

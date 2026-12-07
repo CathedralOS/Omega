@@ -278,6 +278,9 @@ fn pending_argument(
         }
     };
     if program.pending_const_range_endpoints.contains(&expression)
+        || program
+            .constant_recipe_for_const_application(argument)
+            .is_valid()
         || jobs.iter().any(|known| known.argument == argument)
     {
         return;
@@ -623,6 +626,51 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
             crate::source_state::expression::ExpressionNode::MachineValue(value) => {
                 queue_static_arg(&value.selected, &mut pending_static_apps);
             }
+            crate::source_state::expression::ExpressionNode::Cast(cast)
+                if !cast.semantic_domain_arguments.is_empty()
+                    && cast.semantic_domain_symbol.is_valid() =>
+            {
+                let arguments = program
+                    .type_reference_table
+                    .type_reference_handles(cast.semantic_domain_arguments);
+                if has_expression(arguments)
+                    && let Some(definition) = program.domain_definition(cast.semantic_domain_symbol)
+                {
+                    let all_params = program.domain_type_parameters(definition);
+                    let index_params =
+                        crate::source_state::domain::index_parameters(program, definition);
+                    let mut extra = Vec::new();
+                    if all_params.len() == index_params.len() + 1 {
+                        let carrier = program
+                            .domain_arguments_for_instance(
+                                cast.semantic_domain_symbol,
+                                cast.semantic_domain_id,
+                            )
+                            .and_then(|retained| retained.first().copied())
+                            .or_else(|| {
+                                let base = if cast.operand_type.is_valid() {
+                                    cast.operand_type
+                                } else {
+                                    cast.result_type
+                                };
+                                base.is_valid().then(|| {
+                                    program
+                                        .type_reference_table
+                                        .unconstrained_type_reference(base)
+                                })
+                            });
+                        if let Some(carrier) = carrier {
+                            extra.push((all_params[0].symbol, CarrierBinding::TypeRef(carrier)));
+                        }
+                    }
+                    collect_with_extra(
+                        cast.semantic_domain_symbol,
+                        index_params,
+                        arguments,
+                        &extra,
+                    );
+                }
+            }
             _ => {}
         }
     }
@@ -739,7 +787,8 @@ fn entry(probe: &mut TypedTrees, job: &Job) -> Result<SymbolHandle, String> {
             probe.symbols.display_path(*applied, "::"),
         ),
         None => format!(
-            "@array-extent<{}>",
+            "@array-extent<{}::{}>",
+            probe.symbols.display_path(job.owner, "::"),
             probe
                 .expression_table
                 .source_span(job.expression)

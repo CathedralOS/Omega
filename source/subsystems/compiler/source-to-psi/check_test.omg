@@ -4,10 +4,10 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use index.omg as index;
-use mono.omg as mono;
-use lower.omg as lower;
-use check.omg as chk;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
+use representations/mono.omg as mono;
+use pipeline/02_lower/00_prepared-program-to-lowered-psi/lower.omg as lower;
+use pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use case_copies_test.omg as case_copies;
 
@@ -2282,6 +2282,159 @@ machine test_check_bitnot_wrap_trap_rel_bounds(
     ok_p1 && ok_n1 && ok_p2 && ok_n2 && ok_p3 && ok_n3 && ok_p4 && ok_n4 && ok_p5 && ok_n5 && ok_p6 && ok_n6
 }
 
+machine test_check_write_only_standing_invariants(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    let direct: [u8; 165] = "data Counter [copy] requires self.value <= 60 && self.peer <= 60 { value: i32; peer: i32; } machine fill(c: @write Counter, r: i32) requires r <= 60 { c.value = r; }";
+    let ok_direct: bool = check_decl_id(@direct[..], 2, ts, prog, mono, ir, cs) && cs.ok;
+
+    let rel_win: [u8; 185] = "data Counter [copy] requires self.value <= 60 && self.value == self.peer { value: i32; peer: i32; } machine fill(c: @write Counter, r: i32) requires r <= 60 { c.value = r; c.peer = r; }";
+    let ok_rel_win: bool = check_decl_id(@rel_win[..], 2, ts, prog, mono, ir, cs) && cs.ok;
+
+    let inv_st: [u8; 165] = "data Counter [copy] requires self.value <= 60 && self.peer <= 60 { value: i32; peer: i32; } machine fill(c: @write Counter, r: i32) requires r <= 61 { c.value = r; }";
+    let ok_inv_st: bool = !check_decl_id(@inv_st[..], 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DATA_INVARIANT_UNPROVED;
+
+    let rel_debt: [u8; 173] = "data Counter [copy] requires self.value <= 60 && self.value == self.peer { value: i32; peer: i32; } machine fill(c: @write Counter, r: i32) requires r <= 60 { c.value = r; }";
+    let ok_rel_debt: bool = !check_decl_id(@rel_debt[..], 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DATA_INVARIANT_UNPROVED;
+
+    let forbid: [u8; 186] = "data Counter [copy] requires self.value <= 60 && self.peer <= 60 { value: i32; peer: i32; } machine fill(c: @write Counter, r: i32) requires r <= 60 { let p: i32 = c.peer; c.value = r; }";
+    let ok_forbid: bool = !check_decl_id(@forbid[..], 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_WRITE_ONLY_READ;
+
+    let win_ok: [u8; 179] = "data Counter [copy] requires self.value <= 60 && self.peer <= 60 { value: i32; peer: i32; } machine fill(c: @write Counter, r: i32) requires r <= 60 { c.value = 61; c.value = r; }";
+    let ok_win_ok: bool = check_decl_id(@win_ok[..], 2, ts, prog, mono, ir, cs) && cs.ok;
+
+    let read_wr: [u8; 187] = "data Counter [copy] requires self.value <= 60 && self.peer <= 60 { value: i32; peer: i32; } machine fill(c: @write Counter, r: i32) requires r <= 60 { c.value = r; let x: i32 = c.value; }";
+    let ok_read_wr: bool = !check_decl_id(@read_wr[..], 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_WRITE_ONLY_READ;
+
+    let prem_reb: [u8; 249] = "data Counter [copy] requires self.value <= 60 && self.peer <= 60 { value: i32; peer: i32; } machine helper(c: @write Counter) { c.value = 0; } machine fill(c: @write Counter, r: i32) requires r <= 60 { c.value = 61; helper(@write $c); c.value = r; }";
+    let ok_prem_reb: bool = !check_decl_id(@prem_reb[..], 3, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DATA_INVARIANT_UNPROVED;
+
+    ok_direct && ok_rel_win && ok_inv_st && ok_rel_debt && ok_forbid && ok_win_ok && ok_read_wr && ok_prem_reb
+}
+
+machine test_check_math_app_forwarding_core(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    // Positive 1: proof-only `let` predicate forwarded unchanged from caller to callee.
+    let pos_direct: [u8; 271] = "let no_wrap(base: address, length: u64): Prop = embed(base) + embed(length) <= address::Bound; machine callee(base: address, length: u64) requires no_wrap(base, length) {} machine caller(base: address, length: u64) requires no_wrap(base, length) { callee(base, length); }";
+    let ok_p1: bool = check_decl_id(@pos_direct[..], 3, ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 2: forwarding preserved through local copy bindings.
+    let pos_copy: [u8; 311] = "let no_wrap(base: address, length: u64): Prop = embed(base) + embed(length) <= address::Bound; machine callee(base: address, length: u64) requires no_wrap(base, length) {} machine caller(base: address, length: u64) requires no_wrap(base, length) { let b2: address = base; let l2: u64 = length; callee(b2, l2); }";
+    let ok_p2: bool = check_decl_id(@pos_copy[..], 3, ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 3: conjunction with numeric facts forwards both the math predicate and range fact.
+    let pos_conj: [u8; 207] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine callee(a: u64, b: u64) requires ordered(a, b) && a < 100 {} machine caller(a: u64, b: u64) requires ordered(a, b) && a < 50 { callee(a, b); }";
+    let ok_p3: bool = check_decl_id(@pos_conj[..], 3, ts, prog, mono, ir, cs) && cs.ok;
+
+    // Negative 1: missing caller premise refused with CHK_CALL_PRECOND.
+    let neg_missing: [u8; 240] = "let no_wrap(base: address, length: u64): Prop = embed(base) + embed(length) <= address::Bound; machine callee(base: address, length: u64) requires no_wrap(base, length) {} machine caller(base: address, length: u64) { callee(base, length); }";
+    let ok_n1: bool = !check_decl_id(@neg_missing[..], 3, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 2: swapped/reordered arguments refused with CHK_CALL_PRECOND.
+    let neg_swapped: [u8; 186] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine callee(a: u64, b: u64) requires ordered(a, b) {} machine caller(a: u64, b: u64) requires ordered(a, b) { callee(b, a); }";
+    let ok_n2: bool = !check_decl_id(@neg_swapped[..], 3, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 3: different mathematical declaration refused with CHK_CALL_PRECOND.
+    let neg_mismatch: [u8; 224] = "let p(a: u64, b: u64): Prop = embed(a) <= embed(b); let q(a: u64, b: u64): Prop = embed(a) <= embed(b) + 1; machine callee(a: u64, b: u64) requires p(a, b) {} machine caller(a: u64, b: u64) requires q(a, b) { callee(a, b); }";
+    let ok_n3: bool = !check_decl_id(@neg_mismatch[..], 4, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 4: executable-position call to mathematical let refused.
+    let neg_exec: [u8; 111] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine bad(a: u64, b: u64) -> bool { ordered(a, b) }";
+    let ok_n4: bool = !check_decl_id(@neg_exec[..], 2, ts, prog, mono, ir, cs);
+
+    ok_p1 && ok_p2 && ok_p3 && ok_n1 && ok_n2 && ok_n3 && ok_n4
+}
+
+machine test_check_math_app_forwarding_mutations(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    // Positive 4: mutating an unrelated record field preserves predicate on untouched fields.
+    let pos_field_other: [u8; 304] = "data Span [copy] { base: address; length: u64; tag: u64; } let ok(b: address, l: u64): Prop = embed(b) + embed(l) <= address::Bound; machine callee(b: address, l: u64) requires ok(b, l) {} machine caller(s: Span) requires ok(s.base, s.length) { mutable m: Span = s; m.tag = 9; callee(m.base, m.length); }";
+    let ok_p4: bool = check_decl_id(@pos_field_other[..], 4, ts, prog, mono, ir, cs) && cs.ok;
+
+    // Negative 5: mutating an argument field invalidates the forwarded predicate.
+    let neg_field_mut: [u8; 307] = "data Span [copy] { base: address; length: u64; tag: u64; } let ok(b: address, l: u64): Prop = embed(b) + embed(l) <= address::Bound; machine callee(b: address, l: u64) requires ok(b, l) {} machine caller(s: Span) requires ok(s.base, s.length) { mutable m: Span = s; m.length = 2; callee(m.base, m.length); }";
+    let ok_n5: bool = !check_decl_id(@neg_field_mut[..], 4, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 6: local overwrite invalidates the forwarded predicate.
+    let neg_local_mut: [u8; 228] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine callee(a: u64, b: u64) requires ordered(a, b) {} machine caller(a: u64, b: u64) requires ordered(a, b) && a < 100 { mutable x: u64 = a; x = x + 1; callee(x, b); }";
+    let ok_n6: bool = !check_decl_id(@neg_local_mut[..], 3, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 7: mutation through `@mutable` borrow invalidates the forwarded predicate.
+    let neg_borrow_mut: [u8; 268] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine bump(p: @mutable u64) { $p = 999; } machine callee(a: u64, b: u64) requires ordered(a, b) {} machine caller(a: u64, b: u64) requires ordered(a, b) { mutable x: u64 = a; bump(@mutable x); callee(x, b); }";
+    let ok_n7: bool = !check_decl_id(@neg_borrow_mut[..], 4, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 8: one-branch CFG overwrite invalidates the forwarded predicate at join.
+    let neg_cfg_mut: [u8; 268] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine callee(a: u64, b: u64) requires ordered(a, b) {} machine caller(a: u64, b: u64, flag: bool) requires ordered(a, b) { mutable x: u64 = a; match flag { true -> { x = 999; }, false -> {} }; callee(x, b); }";
+    let ok_n8: bool = !check_decl_id(@neg_cfg_mut[..], 3, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    ok_p4 && ok_n5 && ok_n6 && ok_n7 && ok_n8
+}
+
+machine test_check_byte_obs_clauses_views(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    // Positive 1: guarded valid_utf8(v) discharges call on local alias copy and vice versa.
+    let p_alias: [u8; 234] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) { let a: @[u8] = v; transition |bytes|::valid_utf8(v) { true -> c(a), false -> {} } }";
+    let ok_p1: bool = compile_and_check_mono(@p_alias[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let p_alias_rev: [u8; 234] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) { let a: @[u8] = v; transition |bytes|::valid_utf8(a) { true -> c(v), false -> {} } }";
+    let ok_p2: bool = compile_and_check_mono(@p_alias_rev[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 2: ascii_only implies valid_utf8 directly and across nested subslices; no_nul survives subslicing.
+    let p_ascii_utf8: [u8; 190] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) requires |bytes|::ascii_only(v) { c(v); }";
+    let ok_p3: bool = compile_and_check_mono(@p_ascii_utf8[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let p_sub_ascii_utf8: [u8; 261] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) requires |bytes|::ascii_only(v) && v.length >= 4 { let s1: @[u8] = @v[1..4]; let s2: @[u8] = @s1[0..2]; c(s2); }";
+    let ok_p4: bool = compile_and_check_mono(@p_sub_ascii_utf8[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let p_sub_nonul: [u8; 224] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::no_nul(v) {} machine f(v: @[u8]) requires |bytes|::no_nul(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
+    let ok_p5: bool = compile_and_check_mono(@p_sub_nonul[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 3: valid UTF-8 literal discharges domain predicate.
+    let p_lit_utf8: [u8; 199] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]); machine c(t: @[u8] in Utf8) {} machine f() { c(\"quit\" as +Utf8); }";
+    let ok_p6: bool = compile_and_check_mono(@p_lit_utf8[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Negatives: unguarded view, valid_utf8 -/-> ascii_only, non-hereditary subslices, invalid UTF-8 literal.
+    let n_unguarded: [u8; 158] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) { c(v); }";
+    let ok_n1: bool = !compile_and_check_mono(@n_unguarded[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    let n_utf8_ascii: [u8; 190] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::ascii_only(v) {} machine f(v: @[u8]) requires |bytes|::valid_utf8(v) { c(v); }";
+    let ok_n2: bool = !compile_and_check_mono(@n_utf8_ascii[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    let n_sub_utf8: [u8; 232] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) requires |bytes|::valid_utf8(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
+    let ok_n3: bool = !compile_and_check_mono(@n_sub_utf8[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    let n_sub_nonempty: [u8; 230] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::non_empty(v) {} machine f(v: @[u8]) requires |bytes|::non_empty(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
+    let ok_n4: bool = !compile_and_check_mono(@n_sub_nonempty[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    let n_lit_bad_utf8: [u8; 199] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]); machine c(t: @[u8] in Utf8) {} machine f() { c(\"\\xFF\" as +Utf8); }";
+    let ok_n5: bool = !compile_and_check_mono(@n_lit_bad_utf8[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE;
+
+    ok_p1 && ok_p2 && ok_p3 && ok_p4 && ok_p5 && ok_p6 && ok_n1 && ok_n2 && ok_n3 && ok_n4 && ok_n5
+}
+
+machine test_check_byte_obs_clauses_mutations(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    // Positive 1: saved ascii_only verdict on @mutable [u8] survives a disjoint array write.
+    let p_saved_disjoint: [u8; 376] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) -> u8 requires |bytes|::ascii_only(v) && v.length >= 1 { v[0] } machine f() -> u8 { mutable b: [u8; 1] = [65u8]; mutable o: [u8; 1] = [65u8]; let v: @mutable [u8] = @mutable b[0..1]; let ok: bool = |bytes|::ascii_only(v); o[0] = 255u8; transition ok { true -> c(v), false -> 0u8 } }";
+    let ok_p1: bool = compile_and_check_mono(@p_saved_disjoint[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 2: subslice of qualified @mutable [u8; 4] in Ascii retains Ascii before mutation.
+    let p_mut_sub_ascii: [u8; 344] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; domain [u8; 4]::Ascii requires |bytes|::ascii_only(@self[..]); domain [u8]::Ascii requires |bytes|::ascii_only(@self[..]); machine c(s: @[u8] in Ascii) {} machine f(b: @mutable [u8; 4] in Ascii) ensures b in Ascii { let p: @[u8] = @(b as -Ascii)[0..2]; c(p as +Ascii); }";
+    let ok_p2: bool = compile_and_check_mono(@p_mut_sub_ascii[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Negative 1: overlapping write through view retires saved ascii_only verdict.
+    let n_saved_write: [u8; 347] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) -> u8 requires |bytes|::ascii_only(v) && v.length >= 1 { v[0] } machine f() -> u8 { mutable b: [u8; 1] = [65u8]; let v: @mutable [u8] = @mutable b[0..1]; let ok: bool = |bytes|::ascii_only(v); v[0] = 255u8; transition ok { true -> c(v), false -> 0u8 } }";
+    let ok_n1: bool = !compile_and_check_mono(@n_saved_write[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 2: mutable call on view retires saved ascii_only verdict.
+    let n_saved_call: [u8; 408] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine w(v: @mutable [u8]) requires v.length >= 1 { v[0] = 255u8; } machine c(v: @[u8]) -> u8 requires |bytes|::ascii_only(v) && v.length >= 1 { v[0] } machine f() -> u8 { mutable b: [u8; 1] = [65u8]; let v: @mutable [u8] = @mutable b[0..1]; let ok: bool = |bytes|::ascii_only(v); w(v); transition ok { true -> c(v), false -> 0u8 } }";
+    let ok_n2: bool = !compile_and_check_mono(@n_saved_call[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 3: reassigning mutable slice alias drops premise from prior view.
+    let n_alias_reassign: [u8; 229] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(a: @[u8], b: @[u8]) requires |bytes|::valid_utf8(a) { mutable x: @[u8] = a; x = b; c(x); }";
+    let ok_n3: bool = !compile_and_check_mono(@n_alias_reassign[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 4: non-ASCII byte write into qualified @mutable [u8; 4] in Ascii invalidates subslice Ascii.
+    let n_mut_bad_write: [u8; 351] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; domain [u8; 4]::Ascii requires |bytes|::ascii_only(@self[..]); domain [u8]::Ascii requires |bytes|::ascii_only(@self[..]); machine c(s: @[u8] in Ascii) {} machine f(b: @mutable [u8; 4] in Ascii) { (b as -Ascii)[0] = 255u8; let p: @[u8] = @(b as -Ascii)[0..2]; c(p as +Ascii); }";
+    let ok_n4: bool = !compile_and_check_mono(@n_mut_bad_write[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE;
+
+    ok_p1 && ok_p2 && ok_n1 && ok_n2 && ok_n3 && ok_n4
+}
+
 public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     transition {
         !|chk|::lifecycle_example() -> 1,
@@ -2291,6 +2444,11 @@ public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable 
         !test_check_divmod_remainder_bounds(ts, prog, mono, ir, cs) -> 102,
         !test_check_shift_and_bitwise_bounds(ts, prog, mono, ir, cs) -> 103,
         !test_check_bitnot_wrap_trap_rel_bounds(ts, prog, mono, ir, cs) -> 104,
+        !test_check_write_only_standing_invariants(ts, prog, mono, ir, cs) -> 105,
+        !test_check_math_app_forwarding_core(ts, prog, mono, ir, cs) -> 106,
+        !test_check_math_app_forwarding_mutations(ts, prog, mono, ir, cs) -> 107,
+        !test_check_byte_obs_clauses_views(ts, prog, mono, ir, cs) -> 108,
+        !test_check_byte_obs_clauses_mutations(ts, prog, mono, ir, cs) -> 109,
         !test_check_pos_const_add(ts, prog, mono, ir, cs) -> 2,
         !test_check_pos_mutable_flow(ts, prog, mono, ir, cs) -> 3,
         !test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs) -> 4,

@@ -222,47 +222,73 @@ impl Program<'_> {
                     numerics::integer_carrier::IntegerSign::Signed => IntegerSign::Signed,
                     numerics::integer_carrier::IntegerSign::Unsigned => IntegerSign::Unsigned,
                 };
-                if let TypeReferenceNode::Named { symbol, .. } =
-                    typed.type_reference_table.type_reference(*argument)
-                {
-                    let key = (symbol.arena_index(), symbol.generation());
-                    let Ok(position) = self.const_scope.binary_search_by_key(&key, |binding| {
-                        (binding.symbol.arena_index(), binding.symbol.generation())
-                    }) else {
-                        return unserved("integer width without an owned const u64 binder");
-                    };
-                    if self.const_scope[position].scalar_type
-                        != ScalarType::Integer(IntegerType::width_binder())
-                    {
-                        return Err(crate::reject(
-                            id,
-                            no_span,
-                            "an integer width family requires a `const u64` width parameter",
-                        ));
+                match typed.type_reference_table.type_reference(*argument) {
+                    TypeReferenceNode::Named { symbol, .. } => {
+                        if !symbol.is_valid() {
+                            return Err(foreign_at(id, "integer width argument without a symbol"));
+                        }
+                        let key = (symbol.arena_index(), symbol.generation());
+                        let Ok(position) = self.const_scope.binary_search_by_key(&key, |binding| {
+                            (binding.symbol.arena_index(), binding.symbol.generation())
+                        }) else {
+                            if matches!(
+                                typed.symbols.get(*symbol).kind,
+                                symbols::SymbolKind::TypeParameter | symbols::SymbolKind::Const
+                            ) {
+                                return unserved("integer width without an owned const u64 binder");
+                            }
+                            return Err(crate::reject(
+                                id,
+                                no_span,
+                                "an integer width family requires a `const u64` width parameter",
+                            ));
+                        };
+                        if self.const_scope[position].scalar_type
+                            != ScalarType::Integer(IntegerType::width_binder())
+                        {
+                            return Err(crate::reject(
+                                id,
+                                no_span,
+                                "an integer width family requires a `const u64` width parameter",
+                            ));
+                        }
+                        Ok(ScalarType::Integer(IntegerType::parameterized(
+                            sign,
+                            semantic_vocabulary::WidthParameter {
+                                owner: self.const_scope[position].owner,
+                                value: self.const_scope[position].value,
+                            },
+                        )))
                     }
-                    return Ok(ScalarType::Integer(IntegerType::parameterized(
-                        sign,
-                        semantic_vocabulary::WidthParameter {
-                            owner: self.const_scope[position].owner,
-                            value: self.const_scope[position].value,
-                        },
-                    )));
+                    TypeReferenceNode::ConstExpression(_) => {
+                        let identity = typed.normalized_type_identity_text(*argument);
+                        if let Some(open) = self
+                            .open_widths
+                            .iter()
+                            .find(|open| open.identity == identity)
+                        {
+                            return Ok(ScalarType::Integer(IntegerType::parameterized(
+                                sign,
+                                semantic_vocabulary::WidthParameter {
+                                    owner: open.owner,
+                                    value: open.value,
+                                },
+                            )));
+                        }
+                        unserved("integer width without an owned const binder")
+                    }
+                    TypeReferenceNode::Reference { .. }
+                    | TypeReferenceNode::Constrained { .. }
+                    | TypeReferenceNode::FixedArray { .. }
+                    | TypeReferenceNode::Generic { .. }
+                    | TypeReferenceNode::Slice { .. }
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::Unit => Err(crate::reject(
+                        id,
+                        no_span,
+                        "an integer width family requires a `const u64` width argument",
+                    )),
                 }
-                let identity = typed.normalized_type_identity_text(*argument);
-                if let Some(open) = self
-                    .open_widths
-                    .iter()
-                    .find(|open| open.identity == identity)
-                {
-                    return Ok(ScalarType::Integer(IntegerType::parameterized(
-                        sign,
-                        semantic_vocabulary::WidthParameter {
-                            owner: open.owner,
-                            value: open.value,
-                        },
-                    )));
-                }
-                unserved("integer width without an owned const binder")
             }
             TypeReferenceNode::ConstExpression(_) => Err(crate::reject(
                 id,

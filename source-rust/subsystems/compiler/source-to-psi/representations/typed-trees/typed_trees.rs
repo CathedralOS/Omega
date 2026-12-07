@@ -57,7 +57,7 @@ pub struct TypedTrees {
     pub access_policy_invocations: arena::RootedArena<source_text::SourceSpan>,
     pub access_borrow_factories: arena::RetainedRows<expression::AccessBorrowOperationRequest>,
     pub machine_specializations: MachineSpecializations,
-    pub captured_machine_applications: arena::RootedArena<CapturedMachineApplication>,
+    pub captured_machine_applications: CapturedMachineApplicationTable,
     pub captured_machine_states: arena::RootedArena<CapturedMachineState>,
     pub trait_implementation_applications: arena::RootedArena<TraitImplementationApplication>,
     pub data_implementation_applications: arena::RootedArena<DataImplementationApplication>,
@@ -66,7 +66,6 @@ pub struct TypedTrees {
     pub deferred_refusals: arena::RetainedRows<deferred_refusals::DeferredRefusal>,
     pub evidence_forwardings: Vec<EvidenceForwarding>,
     pub proof_output_calls: Vec<ProofOutputCall>,
-    pub declaration_indexes: declaration_index::DeclarationIndexes,
     pub ranking_expression_custody: source_symbol_table::owner_rows::OwnerSortedRows<
         crate::source_state::ranking::RankingExpressionCustody,
     >,

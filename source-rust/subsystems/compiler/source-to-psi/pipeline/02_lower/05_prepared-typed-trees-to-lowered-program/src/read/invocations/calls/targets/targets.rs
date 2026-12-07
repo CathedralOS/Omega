@@ -747,7 +747,7 @@ impl<'t> Program<'t> {
                     return foreign("selection resolved to another declaration");
                 }
                 AuthoredDeclarationSelectionTarget::Intrinsic(_) => {
-                    return Err(refuse_at(id, Unserved::Call("intrinsic selection")));
+                    return foreign("direct call carries an intrinsic selection");
                 }
                 AuthoredDeclarationSelectionTarget::LateBound(_) => {
                     let mut refusal = refuse_at(id, Unserved::Call("late-bound selection"));
@@ -937,5 +937,336 @@ mod tests {
             )
             .expect_err("unspent static machine arguments remain Unsupported");
         assert_eq!(unspent.reason, RefusalReason::Unsupported);
+    }
+
+    #[test]
+    fn provider_readiness_allows_applied_boundaries_and_intrinsic_or_conflicting_metadata_is_foreign()
+     {
+        use crate::declaration_selection::{
+            AuthoredDeclarationSelectionExposure, AuthoredDeclarationSelectionIntrinsic,
+            AuthoredDeclarationSelectionKind, AuthoredDeclarationSelectionLateBinding,
+            ProviderReadinessRequest,
+        };
+        use crate::source_inputs::SourceMap;
+        use crate::source_state::StaticRequirementDispatch;
+        use crate::source_state::data::{TypeParameter, TypeParameterKind};
+        use crate::source_state::expression::{
+            BuildSelectionCall, BuildSelectionRequest, TableCallExpression,
+        };
+        use crate::source_state::machine::Machine;
+        use crate::source_state::name::Identifier;
+        use crate::source_state::signature::StateSignature;
+        use crate::source_state::state::State;
+        use crate::source_state::statement::{ReflectedFieldCallOrigin, TableCall};
+        use crate::source_state::trait_definition::TraitDefinition;
+        use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+        use crate::source_symbols::builtin_type_symbols;
+        use language_core::build_protocol::{SELECTION_PROTOCOL, SelectionProtocolOperation};
+        use source_text::{SourceSpan, Span};
+        use symbols::BuiltinTypeAtom;
+
+        let mut sources = SourceMap::default();
+        let prelude = sources
+            .add_with_metadata(
+                "<build-prelude>".into(),
+                SELECTION_PROTOCOL.into(),
+                "build-prelude".into(),
+                semantic_vocabulary::PackageKeyIdentity::from_digest([7; 32]),
+                source_admission::SourceOrigin::Toolchain,
+            )
+            .source_id;
+        let user = sources
+            .add_with_metadata(
+                "app/main.omg".into(),
+                "AppliedBoundary OrdinaryTrait".into(),
+                "app".into(),
+                semantic_vocabulary::PackageKeyIdentity::from_digest([8; 32]),
+                source_admission::SourceOrigin::User,
+            )
+            .source_id;
+        let protocol_span = SourceSpan::new(prelude, Span::new(0, SELECTION_PROTOCOL.len()));
+        let applied_span = SourceSpan::new(user, Span::new(0, 15));
+        let ordinary_span = SourceSpan::new(user, Span::new(16, 29));
+        let mut builder = SymbolTableBuilder::with_sources(Some(std::sync::Arc::new(sources)));
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Machine, SymbolNameRef::Static("build_entry")),
+                (SymbolKind::Trait, SymbolNameRef::Source(protocol_span)),
+                (SymbolKind::Trait, SymbolNameRef::Source(applied_span)),
+                (SymbolKind::Trait, SymbolNameRef::Source(ordinary_span)),
+            ]),
+        );
+        let u8_sym = children
+            .handles()
+            .nth(BuiltinTypeAtom::U8.ordinal())
+            .unwrap();
+        let build_entry = children.handles().nth(symbols::BUILTIN_TYPE_COUNT).unwrap();
+        let protocol_trait = children
+            .handles()
+            .nth(symbols::BUILTIN_TYPE_COUNT + 1)
+            .unwrap();
+        let applied_boundary = children
+            .handles()
+            .nth(symbols::BUILTIN_TYPE_COUNT + 2)
+            .unwrap();
+        let ordinary_trait = children
+            .handles()
+            .nth(symbols::BUILTIN_TYPE_COUNT + 3)
+            .unwrap();
+        let build_entry_state = builder
+            .insert_children(
+                build_entry,
+                [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+            )
+            .handle_at(0);
+        let protocol_op = builder
+            .insert_children(
+                protocol_trait,
+                [(SymbolKind::State, SymbolNameRef::Static("await_provider"))],
+            )
+            .handle_at(0);
+        let t_param = builder
+            .insert_children(
+                applied_boundary,
+                [(SymbolKind::TypeParameter, SymbolNameRef::Static("T"))],
+            )
+            .handle_at(0);
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let entry_states = typed.machine_states.insert_many([State {
+            symbol: build_entry_state,
+            ..Default::default()
+        }]);
+        typed.push_machine(Machine {
+            symbol: build_entry,
+            states: entry_states,
+            ..Default::default()
+        });
+        let protocol_machines = typed.trait_machine_signatures.insert_many([StateSignature {
+            symbol: protocol_op,
+            name: Identifier::from("await_provider"),
+            ..Default::default()
+        }]);
+        typed.push_trait_definition(TraitDefinition {
+            symbol: protocol_trait,
+            name: Identifier::from(SELECTION_PROTOCOL),
+            is_boundary: true,
+            machines: protocol_machines,
+            ..Default::default()
+        });
+        let type_parameters = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: t_param,
+            name: Identifier::from("T"),
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        }]);
+        typed.push_trait_definition(TraitDefinition {
+            symbol: applied_boundary,
+            name: Identifier::from("AppliedBoundary"),
+            is_boundary: true,
+            type_parameters,
+            ..Default::default()
+        });
+        typed.push_trait_definition(TraitDefinition {
+            symbol: ordinary_trait,
+            name: Identifier::from("OrdinaryTrait"),
+            is_boundary: false,
+            ..Default::default()
+        });
+
+        let u8_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u8_sym,
+            name: Identifier::from("u8"),
+        });
+        let args = typed
+            .type_reference_table
+            .insert_type_reference_handles([u8_ref]);
+        let applied_req = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: applied_boundary,
+                base_name: Identifier::from("AppliedBoundary"),
+                arguments: args,
+                lifetime_arguments: Default::default(),
+            });
+        let ordinary_req = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: ordinary_trait,
+            name: Identifier::from("OrdinaryTrait"),
+        });
+        let applied_selection =
+            typed
+                .expression_table
+                .insert_build_selection_call(BuildSelectionCall {
+                    operation: SelectionProtocolOperation::AwaitProvider,
+                    request: BuildSelectionRequest::ProviderReadiness(ProviderReadinessRequest {
+                        source_span: SourceSpan::default(),
+                        requirement: applied_req,
+                        backing: Default::default(),
+                    }),
+                });
+        let ordinary_selection =
+            typed
+                .expression_table
+                .insert_build_selection_call(BuildSelectionCall {
+                    operation: SelectionProtocolOperation::AwaitProvider,
+                    request: BuildSelectionRequest::ProviderReadiness(ProviderReadinessRequest {
+                        source_span: SourceSpan::default(),
+                        requirement: ordinary_req,
+                        backing: Default::default(),
+                    }),
+                });
+        let intrinsic_occ = typed
+            .record_late_bound_authored_declaration_selection(
+                SourceSpan::default(),
+                AuthoredDeclarationSelectionExposure::PrivateImplementation,
+                AuthoredDeclarationSelectionKind::Call,
+                AuthoredDeclarationSelectionLateBinding::CheckedOperator,
+            )
+            .expect("late-bound occurrence recorded");
+        typed
+            .finalize_authored_intrinsic_selection(
+                intrinsic_occ,
+                AuthoredDeclarationSelectionLateBinding::CheckedOperator,
+                AuthoredDeclarationSelectionIntrinsic::BuiltinOperator,
+            )
+            .expect("intrinsic occurrence rebound");
+
+        let mut program = Program::new(&typed, false);
+        let id = machine_id(1);
+        program.symbols =
+            arena::IdTable::from_rows([(id, build_entry)]).expect("dense symbols table");
+        let boundary_id =
+            program
+                .boundaries
+                .rows
+                .push(crate::declare::boundaries::BoundarySource {
+                    source: protocol_op,
+                    kind: semantic_vocabulary::BoundaryRequirementKind::Trait,
+                    owner: protocol_trait,
+                    signature: Signature::unread(),
+                    envelope: crate::publication::reach::SourceEnvelope {
+                        service_reach: Vec::new(),
+                        invocations: Vec::new(),
+                        suspends: false,
+                        blocks: false,
+                        termination: terminal_psi::TerminalCallableTermination::Terminates {
+                            premises: Vec::new(),
+                        },
+                    },
+                    completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                    owning_service: None,
+                    declaration: Default::default(),
+                    accessor: None,
+                    names: Default::default(),
+                });
+        let make_boundary_call = || Expression {
+            call_context: None,
+            kind: ExpressionKind::Call {
+                callee: CallTarget::Boundary {
+                    boundary: boundary_id,
+                    installed_interrupt: None,
+                },
+                required_contract: None,
+                static_reach_binding: None,
+                static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
+                proof_arguments: Vec::new(),
+                arguments: Vec::new(),
+                designated: None,
+            },
+            result: None,
+            source: unpositioned(),
+        };
+
+        // Positive: Build::await_provider for an applied boundary trait designates and awaits its service.
+        let mut applied_call = make_boundary_call();
+        program
+            .designate(id, applied_selection, &mut applied_call)
+            .expect("applied boundary ProviderReadiness must succeed");
+        let ExpressionKind::Call {
+            designated: Some(designated),
+            ..
+        } = applied_call.kind
+        else {
+            panic!("designated operands must be attached");
+        };
+        assert!(designated.readiness.is_some());
+
+        // Negative: non-boundary ProviderReadiness is refused as ForeignIdentity.
+        let mut ordinary_call = make_boundary_call();
+        let bad_readiness = program
+            .designate(id, ordinary_selection, &mut ordinary_call)
+            .expect_err("non-boundary ProviderReadiness must be refused");
+        assert_eq!(bad_readiness.reason, RefusalReason::ForeignIdentity);
+
+        // Intrinsic selection on a direct call -> ForeignIdentity.
+        let intrinsic_err = program
+            .direct_selection(id, build_entry, Some(intrinsic_occ), None)
+            .expect_err("intrinsic selection on direct call must be ForeignIdentity");
+        assert_eq!(intrinsic_err.reason, RefusalReason::ForeignIdentity);
+
+        // Requirement dispatch: conflicting metadata -> ForeignIdentity, evidence -> Unsupported.
+        let dispatch = StaticRequirementDispatch {
+            evidence_parameter: SymbolHandle::invalid(),
+            declaring_trait: ordinary_trait,
+            requirement: protocol_op,
+            realization_machine: build_entry,
+            realization_state: build_entry,
+        };
+        let conflicting_expr = TableCallExpression {
+            target_symbol: build_entry,
+            exact_coercion_target: TypeReferenceHandle::from_parts(1, 1),
+            ..Default::default()
+        };
+        let conflict_err = program
+            .requirement_call(
+                id,
+                &[],
+                StaticArgumentCall::Expression(ExpressionHandle::invalid(), &conflicting_expr),
+                &dispatch,
+                unpositioned(),
+            )
+            .expect_err("conflicting requirement dispatch metadata must be ForeignIdentity");
+        assert_eq!(conflict_err.reason, RefusalReason::ForeignIdentity);
+
+        let reflected_stmt = TableCall {
+            target_symbol: build_entry,
+            reflected_field_origin: Some(Box::new(ReflectedFieldCallOrigin {
+                query: Default::default(),
+                callback: StaticMachineArgument::default(),
+            })),
+            ..Default::default()
+        };
+        let stmt_conflict_err = program
+            .requirement_call(
+                id,
+                &[],
+                StaticArgumentCall::Statement(&reflected_stmt),
+                &dispatch,
+                unpositioned(),
+            )
+            .expect_err("reflected_field_origin on requirement dispatch must be ForeignIdentity");
+        assert_eq!(stmt_conflict_err.reason, RefusalReason::ForeignIdentity);
+
+        let evidence_expr = TableCallExpression {
+            target_symbol: build_entry,
+            evidence_arguments: Box::new([Identifier::from("proof")]),
+            ..Default::default()
+        };
+        let evidence_err = program
+            .requirement_call(
+                id,
+                &[],
+                StaticArgumentCall::Expression(ExpressionHandle::invalid(), &evidence_expr),
+                &dispatch,
+                unpositioned(),
+            )
+            .expect_err("evidence arguments on requirement dispatch remain Unsupported");
+        assert_eq!(evidence_err.reason, RefusalReason::Unsupported);
     }
 }

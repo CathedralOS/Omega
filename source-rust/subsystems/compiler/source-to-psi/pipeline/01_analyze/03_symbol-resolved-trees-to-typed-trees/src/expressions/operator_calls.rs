@@ -673,6 +673,41 @@ fn core_application(
         .then_some(SelectedMeaning::Builtin)
 }
 
+fn core_unary_application(
+    program: &TypedTrees,
+    types: &mut crate::types::typing_queries::DeclaredExpressionTypes,
+    owner: symbols::SymbolHandle,
+    unary: crate::source_state::expression::TableUnaryExpression,
+) -> Option<SelectedMeaning> {
+    use crate::source_state::expression::UnaryOperator;
+    use language_core::operator_spelling::OperatorSpelling;
+    use numerics::arithmetic::ArithmeticDomain;
+    let reference = types.get(program, owner, unary.operand)?;
+    match unary.operator {
+        UnaryOperator::LogicalNot => (program.primitive_type_reference(reference)
+            == Some(crate::source_state::types::PrimitiveType::Bool)
+            && crate::source_state::operator::operator_operand_is_qualified(program, reference)
+                == Some(false))
+        .then_some(SelectedMeaning::Builtin),
+        UnaryOperator::BitwiseNot => {
+            let (_, symbols::BuiltinTypeAtom::Integer(_), policy) =
+                crate::source_state::operator::core_integer_operand(program, reference)?
+            else {
+                return None;
+            };
+            (policy == ArithmeticDomain::Exact
+                && !crate::source_state::operator::has_scoped_operator_meaning(
+                    program,
+                    owner,
+                    OperatorSpelling::BitNot,
+                    &[Some(reference)],
+                ))
+            .then_some(SelectedMeaning::Builtin)
+        }
+        UnaryOperator::Dereference => None,
+    }
+}
+
 fn retain_intrinsic_application(
     program: &mut TypedTrees,
     handle: crate::source_state::expression::ExpressionHandle,
@@ -760,13 +795,21 @@ pub(crate) fn prepare_site(
         ExpressionNode::Binary(binary) => Some(*binary),
         _ => None,
     };
+    let unary = match program.expression_table.expression(handle) {
+        ExpressionNode::Unary(unary) => Some(*unary),
+        _ => None,
+    };
     let mut answer = None;
     let mut caller = symbols::SymbolHandle::invalid();
     for owner in owners.expression_owners(handle) {
         let selected =
             match selection_in_scope(program, types, Some(visible_operators), owner, handle)? {
                 Some(selected) => Some(SelectedMeaning::Declaration(selected)),
-                None => binary.and_then(|binary| core_application(program, types, owner, binary)),
+                None => binary
+                    .and_then(|binary| core_application(program, types, owner, binary))
+                    .or_else(|| {
+                        unary.and_then(|unary| core_unary_application(program, types, owner, unary))
+                    }),
             };
         if answer
             .as_ref()

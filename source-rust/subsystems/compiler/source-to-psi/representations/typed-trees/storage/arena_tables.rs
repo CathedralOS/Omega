@@ -17,15 +17,15 @@ pub struct TypedTreeTables {
     pub product_operand_applications: arena::RootedArena<ProductOperandApplication>,
     pub(crate) authored_declaration_selections:
         crate::source_selections::AuthoredDeclarationSelections,
-    pub const_declarations: arena::RootedArena<crate::source_state::constant::ConstDeclaration>,
+    pub const_declarations: ConstDeclarationTable,
     pub data_definitions: DataDefinitionTable,
     pub type_aliases: arena::RootedArena<crate::source_state::type_aliases::TypeAliasDefinition>,
     pub data_application_definitions: arena::RootedArena<DataApplicationView>,
     pub data_type_parameters: TypeParameterTable,
     pub declared_type_equations: arena::RootedArena<machine::DeclaredTypeEquation>,
-    pub data_members: arena::RootedArena<data::DataMember>,
-    pub data_payload_fields: arena::RootedArena<data::DataField>,
-    pub domain_definitions: SpelledDeclarationTable<domain::DomainDefinition>,
+    pub data_members: DataMemberTable,
+    pub data_payload_fields: DataPayloadFieldTable,
+    pub domain_definitions: DomainDeclarationTable,
     pub proof_facts: arena::RootedArena<domain::ProofFact>,
     pub(crate) proof_fact_source_spans: arena::RetainedRows<Option<source_text::SourceSpan>>,
     pub propositions: arena::RootedArena<proposition::PropositionDefinition>,
@@ -38,15 +38,15 @@ pub struct TypedTreeTables {
     pub machines: MachineDeclarationTable,
     pub measures: arena::RootedArena<measure::MeasureDefinition>,
     pub measure_path_members: arena::RootedArena<crate::source_state::name::Identifier>,
-    pub operators: SpelledDeclarationTable<crate::source_state::operator::OperatorDefinition>,
+    pub operators: OperatorDeclarationTable,
     pub machine_owned_data: arena::RootedArena<machine::OwnedData>,
     pub machine_trait_conformances: arena::RootedArena<machine::TraitConformance>,
-    pub machine_states: arena::RootedArena<crate::source_state::state::State>,
-    pub state_parameters: arena::RootedArena<signature::StateParameter>,
-    pub traits: arena::RootedArena<trait_definition::TraitDefinition>,
+    pub machine_states: MachineStateTable,
+    pub state_parameters: StateParameterTable,
+    pub traits: TraitDeclarationTable,
     pub conformances: arena::RootedArena<trait_definition::Conformance>,
     pub trait_requirements: arena::RootedArena<trait_definition::TraitRequirement>,
-    pub trait_machine_signatures: arena::RootedArena<signature::StateSignature>,
+    pub trait_machine_signatures: TraitSignatureTable,
     pub trait_fields: arena::RootedArena<data::DataField>,
     pub(crate) applied_callable_signatures: callable_applications::AppliedCallableTable,
     pub(crate) callable_substitutions:
@@ -68,7 +68,72 @@ pub struct TypedTreeTables {
     pub wire_members: arena::RootedArena<wire::WireMember>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TypedTreeTableCapacity {
+    pub const_declarations: usize,
+    pub data_definitions: usize,
+    pub data_members: usize,
+    pub data_payload_fields: usize,
+    pub data_type_parameters: usize,
+    pub domain_definitions: usize,
+    pub proof_facts: usize,
+    pub propositions: usize,
+    pub mathematical_definitions: usize,
+    pub machines: usize,
+    pub machine_states: usize,
+    pub state_parameters: usize,
+    pub traits: usize,
+    pub trait_requirements: usize,
+    pub trait_machine_signatures: usize,
+    pub signature_contracts: usize,
+    pub signature_invokes: usize,
+    pub expressions: usize,
+    pub statements: usize,
+    pub transition_targets: usize,
+    pub type_references: usize,
+    pub type_constraints: usize,
+}
+
 impl TypedTreeTables {
+    /// Pre-size typed declaration, type, expression, and statement arenas from
+    /// resolved forest counts before initial typing populates this forest.
+    pub fn reserve_for_counts(&mut self, capacity: TypedTreeTableCapacity) {
+        self.const_declarations.reserve(capacity.const_declarations);
+        self.data_definitions.reserve(capacity.data_definitions);
+        self.data_members.reserve(capacity.data_members);
+        self.data_payload_fields
+            .reserve(capacity.data_payload_fields);
+        self.data_type_parameters
+            .reserve(capacity.data_type_parameters);
+        self.domain_definitions.reserve(capacity.domain_definitions);
+        self.proof_facts.reserve(capacity.proof_facts);
+        self.propositions.reserve(capacity.propositions);
+        self.mathematical_definitions
+            .reserve(capacity.mathematical_definitions);
+        self.machines.reserve(capacity.machines);
+        self.machine_states.reserve(capacity.machine_states);
+        self.state_parameters.reserve(capacity.state_parameters);
+        self.traits.reserve(capacity.traits);
+        self.trait_requirements.reserve(capacity.trait_requirements);
+        self.trait_machine_signatures
+            .reserve(capacity.trait_machine_signatures);
+        self.signature_contracts
+            .reserve(capacity.signature_contracts);
+        self.signature_invokes.reserve(capacity.signature_invokes);
+        self.expression_table
+            .reserve(expression::ExpressionTableCapacity {
+                expressions: capacity.expressions,
+                expression_handles: capacity.expressions / 2,
+                name_path_members: capacity.expressions / 2,
+                name_path_member_symbols: capacity.expressions / 2,
+                ..expression::ExpressionTableCapacity::default()
+            });
+        self.statement_table
+            .reserve(capacity.statements, capacity.transition_targets);
+        self.type_reference_table
+            .reserve(capacity.type_references, capacity.type_constraints);
+    }
+
     /// Keep one declaration or completed body's expressions and statements
     /// together. A later source-application update may rewrite that owner,
     /// but must not detach unrelated bodies from the earlier completion batch.

@@ -47,14 +47,92 @@ pub fn lower_symbol_resolved_trees(
     symbol_resolved_trees: &SymbolResolvedTrees,
 ) -> Result<TypedTrees, Diagnostic> {
     validate_resolved_semantics(symbol_resolved_trees)?;
+    let mut typed_trees = TypedTrees {
+        symbols: symbol_resolved_trees.symbols.clone(),
+        ..TypedTrees::default()
+    };
+    typed_trees
+        .tables
+        .reserve_for_counts(crate::source_state::TypedTreeTableCapacity {
+            const_declarations: symbol_resolved_trees.const_declarations.len(),
+            data_definitions: symbol_resolved_trees.data_definitions.len(),
+            data_members: symbol_resolved_trees.tables.declarations.data_members.len(),
+            data_payload_fields: symbol_resolved_trees
+                .tables
+                .declarations
+                .data_payload_fields
+                .len(),
+            data_type_parameters: symbol_resolved_trees
+                .tables
+                .declarations
+                .data_type_parameters
+                .len(),
+            domain_definitions: symbol_resolved_trees.domain_definitions.len(),
+            proof_facts: symbol_resolved_trees.tables.declarations.proof_facts.len(),
+            propositions: symbol_resolved_trees.propositions.len(),
+            mathematical_definitions: symbol_resolved_trees.mathematical_definitions.len(),
+            machines: symbol_resolved_trees.machines.len(),
+            machine_states: symbol_resolved_trees
+                .tables
+                .declarations
+                .machine_states
+                .len(),
+            state_parameters: symbol_resolved_trees
+                .tables
+                .declarations
+                .state_parameters
+                .len(),
+            traits: symbol_resolved_trees.traits.len(),
+            trait_requirements: symbol_resolved_trees
+                .tables
+                .declarations
+                .trait_requirements
+                .len(),
+            trait_machine_signatures: symbol_resolved_trees
+                .tables
+                .declarations
+                .trait_machine_signatures
+                .len(),
+            signature_contracts: symbol_resolved_trees
+                .tables
+                .declarations
+                .signature_contracts
+                .len(),
+            signature_invokes: symbol_resolved_trees
+                .tables
+                .declarations
+                .signature_invokes
+                .len(),
+            expressions: symbol_resolved_trees
+                .tables
+                .bodies
+                .expressions
+                .expression_count(),
+            statements: symbol_resolved_trees
+                .tables
+                .bodies
+                .statements
+                .statement_count(),
+            transition_targets: symbol_resolved_trees
+                .tables
+                .bodies
+                .statements
+                .transition_target_count(),
+            type_references: symbol_resolved_trees
+                .tables
+                .types
+                .references
+                .type_reference_count(),
+            type_constraints: symbol_resolved_trees.tables.types.constraints.len(),
+        });
     let mut lowerer = Lowerer {
         // Type arguments are classified while expressions are lowered, so the
         // initial pass needs the resolved symbols from the start.
-        typed_trees: TypedTrees {
-            symbols: symbol_resolved_trees.symbols.clone(),
-            ..TypedTrees::default()
-        },
+        typed_trees,
         source_trees: symbol_resolved_trees,
+        generic_origins: crate::types::type_reference::generic_origins::GenericOriginIndex::build(
+            symbol_resolved_trees,
+        ),
         source_owner: SymbolHandle::invalid(),
         type_reference_exposure:
             Some(crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation),
@@ -984,6 +1062,7 @@ pub(crate) fn declaration_exposure(
 pub(crate) struct Lowerer<'source> {
     pub(crate) typed_trees: TypedTrees,
     pub(crate) source_trees: &'source SymbolResolvedTrees,
+    pub(crate) generic_origins: crate::types::type_reference::generic_origins::GenericOriginIndex,
     pub(crate) source_owner: SymbolHandle,
     pub(crate) type_reference_exposure:
         Option<crate::declaration_selection::AuthoredDeclarationSelectionExposure>,
@@ -1133,7 +1212,7 @@ impl Lowerer<'_> {
                 continue;
             }
             let authored_initializer = lower_expression_handle(self, original)?;
-            let declaration = self.typed_trees.tables.const_declarations.get_mut(handle);
+            let mut declaration = self.typed_trees.tables.const_declarations.get_mut(handle);
             declaration.authored_initializer = authored_initializer;
             initializers.push(handle);
         }
@@ -1225,7 +1304,6 @@ fn rebuild_fresh_typed_trees(typed: TypedTrees, source: &SymbolResolvedTrees) ->
         deferred_refusals,
         evidence_forwardings: _,
         proof_output_calls,
-        declaration_indexes: _,
         callable_identities: _,
         ranking_expression_custody,
         pending_const_range_endpoints: _,

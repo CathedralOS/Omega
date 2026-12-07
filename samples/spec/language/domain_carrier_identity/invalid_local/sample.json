@@ -3,5 +3,10 @@
   "rejection_contains": [
     "this value has carrier `u8` but the domain classifies `u16` values",
     "while reading the body of `main`"
-  ]
+  ],
+  "rejection_at": {
+    "file": "main.omg",
+    "line": 10,
+    "column": 16
+  }
 }

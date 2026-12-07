@@ -93,7 +93,6 @@ pub(in crate::names) fn assign_contract_reference_symbols(
     let scope_context = crate::names::scopes::ContractScopeContext {
         attached_machines,
         binder_roles,
-        resolution_indexes: &program.resolution_indexes,
         data_definitions,
         type_aliases: &roots.type_aliases,
         conformances: &roots.conformances,
@@ -107,10 +106,7 @@ pub(in crate::names) fn assign_contract_reference_symbols(
 
     if assign_all_declarations {
         for machine in roots.machines.iter() {
-            let data_definition = program
-                .resolution_indexes
-                .data_definition_position(data_definitions, machine.attached_data_symbol)
-                .map(|position| &data_definitions[position as usize]);
+            let data_definition = data_definitions.by_symbol(machine.attached_data_symbol);
             let invocation_scope = crate::names::scopes::declaration_type_scope(
                 data_type_parameters.span_or_empty(machine.type_parameters),
                 conformance_scopes.parameters(machine.symbol),

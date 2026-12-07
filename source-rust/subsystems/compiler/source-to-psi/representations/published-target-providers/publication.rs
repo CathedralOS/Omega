@@ -10,19 +10,21 @@ use terminal_codec::{CanonicalTerminalArtifact, TerminalArtifactIdentity};
 pub type SourceNativeBinding = Result<NativeBindingMaterialization, String>;
 
 /// Includes declarations outside the executable entry's reachable requirements.
+#[derive(Clone)]
 pub struct SourcePackageReviewRequirements {
     pub admitted_paths: Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>,
     pub numeric: Result<Vec<BoundaryMachineId>, Vec<Diagnostic>>,
     pub bindings: Result<SourceNativeBindingInventory, Vec<Diagnostic>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SourceNativeBindingInventory {
     pub applications: Vec<(BoundaryMachineId, NativeBindingMaterialization)>,
     /// These checked import declarations have no concrete boundary in this publication.
     pub unused_generic_imports: Vec<NativeBindingMaterialization>,
 }
 
+#[derive(Clone)]
 pub enum SourceProviderDemand {
     Unscoped {
         roots: Vec<MachineId>,
@@ -36,6 +38,7 @@ pub enum SourceProviderDemand {
 }
 
 /// One publication's selected deployment. Receiving it requires the same program and target.
+#[derive(Clone)]
 pub struct PublishedTargetProviders {
     manifest: TerminalArtifactIdentity,
     target: String,

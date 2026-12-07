@@ -43,6 +43,8 @@ pub(crate) fn prepare_in_cohort(
     for (handle, node) in program.expression_table.iter_expressions_from(frontier + 1) {
         if matches!(node, crate::source_state::expression::ExpressionNode::Binary(binary)
             if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact)
+            || matches!(node, crate::source_state::expression::ExpressionNode::Unary(unary)
+                if unary.operator == crate::source_state::expression::UnaryOperator::LogicalNot)
             || crate::expressions::operator_calls::forms(program, handle)[0].is_some()
         {
             operator_sites.push(handle);
@@ -244,12 +246,15 @@ pub(crate) fn prepare_in_cohort(
                 // Publish that result on an inferred local before later operands
                 // read it. A real declared receiving type is never replaced.
                 if let Some(reference) = types.get(program, owner, handle) {
-                    let crate::source_state::statement::StatementNode::LocalData(local) =
-                        program.statement_table.statement_mut(statement)
-                    else {
-                        unreachable!("prepared local statement retains its kind")
-                    };
-                    local.type_reference = reference;
+                    {
+                        let mut stmt = program.statement_table.statement_mut(statement);
+                        let crate::source_state::statement::StatementNode::LocalData(local) =
+                            &mut *stmt
+                        else {
+                            unreachable!("prepared local statement retains its kind")
+                        };
+                        local.type_reference = reference;
+                    }
                     owners.propagate_type_under(program, owner, reference);
                 }
             }

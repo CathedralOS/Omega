@@ -55,8 +55,9 @@ use std::sync::Arc;
 use proof_admission::{
     CheckedIntegerAffineForm, IntegerAffineBoundConversionError, IntegerAffineWitness,
     IntegerCastChainWitness, PrimitiveJudgment, ProofRule, check_integer_affine_bound_conversion,
-    check_integer_affine_witness, check_integer_cast_bound_conversion,
-    check_integer_cast_chain_witness, integer_affine_wrapping_evidence, map_integer_affine_bound,
+    check_integer_affine_witness, check_integer_affine_witness_with_premise,
+    check_integer_cast_bound_conversion, check_integer_cast_chain_witness,
+    integer_affine_wrapping_evidence, map_integer_affine_bound,
 };
 use semantic_vocabulary::{
     IntegerMathTerm, IntegerSign, IntegerType, Proposition, ScalarTerm, ScalarType,
@@ -836,7 +837,6 @@ impl Prover<'_> {
         for room in self.offset_rooms(sum) {
             if output != &room.end && matches!(room.end, ScalarTerm::Value { .. }) {
                 if self.interior_sum_search {
-                    self.subgoal_landing_truncated = true;
                     return edges;
                 }
                 let goal = Proposition::LessThan(output.clone(), room.end.clone());
@@ -1296,40 +1296,183 @@ impl Prover<'_> {
         {
             definition_axioms.push(index);
         }
-        let mut pending = vec![(dividend, upper_axiom)];
-        while let Some((term, limit)) = pending.pop() {
+        fn is_expandable_scalar(term: &ScalarTerm) -> bool {
             match term {
-                ScalarTerm::Value { .. } => {
-                    let Some(index) = self.find_axiom_before(term, limit) else {
+                ScalarTerm::Value {
+                    scalar_type: ScalarType::Integer(ty),
+                    ..
+                }
+                | ScalarTerm::Integer {
+                    scalar_type: ty, ..
+                } => ty.is_computational(),
+                ScalarTerm::IntegerWiden {
+                    source_type,
+                    target_type,
+                    operand,
+                } => {
+                    source_type.is_computational()
+                        && target_type.is_computational()
+                        && is_expandable_scalar(operand)
+                }
+                ScalarTerm::IntegerExactCast {
+                    source_type,
+                    target_type,
+                    operand,
+                } => {
+                    source_type.is_computational()
+                        && target_type.is_computational()
+                        && is_expandable_scalar(operand)
+                }
+                ScalarTerm::ExactIntegerAdd {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::ExactIntegerSubtract {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::ExactIntegerMultiply {
+                    scalar_type,
+                    left,
+                    right,
+                } => {
+                    scalar_type.is_computational()
+                        && is_expandable_scalar(left)
+                        && is_expandable_scalar(right)
+                }
+                _ => false,
+            }
+        }
+
+        fn is_polynomial_math(term: &IntegerMathTerm) -> bool {
+            match term {
+                IntegerMathTerm::MathValue { source_type, .. } => source_type.is_computational(),
+                IntegerMathTerm::IntegerLiteral(_) => true,
+                IntegerMathTerm::Embed(scalar) => is_expandable_scalar(scalar),
+                IntegerMathTerm::Add(left, right)
+                | IntegerMathTerm::Subtract(left, right)
+                | IntegerMathTerm::Multiply(left, right) => {
+                    is_polynomial_math(left) && is_polynomial_math(right)
+                }
+                _ => false,
+            }
+        }
+
+        enum PendingTerm<'a> {
+            Scalar(&'a ScalarTerm, usize),
+            Math(&'a IntegerMathTerm, usize),
+        }
+
+        let mut seen_math_vars: Vec<(IntegerType, semantic_vocabulary::ValueId)> = Vec::new();
+        let mut seen_math_facts = vec![false; self.facts.len()];
+        let mut math_equalities: Vec<Proposition> = Vec::new();
+        let mut pending = vec![PendingTerm::Scalar(dividend, upper_axiom)];
+        while let Some(item) = pending.pop() {
+            match item {
+                PendingTerm::Scalar(
+                    ScalarTerm::Value {
+                        id,
+                        scalar_type: ScalarType::Integer(ty),
+                    },
+                    limit,
+                )
+                | PendingTerm::Math(
+                    IntegerMathTerm::MathValue {
+                        source_type: ty,
+                        value: id,
+                    },
+                    limit,
+                ) if ty.is_computational() => {
+                    let scalar = ScalarTerm::value(*id, ScalarType::Integer(*ty));
+                    if let Some(index) = self.find_axiom_before(&scalar, limit)
+                        && let Some(Proposition::Equal(_, rhs)) = self.axioms.get(index)
+                    {
+                        let expandable = matches!(
+                            rhs,
+                            ScalarTerm::Value { .. }
+                                | semantic_vocabulary::scalar_integer_literal!()
+                                | ScalarTerm::IntegerWiden { .. }
+                                | ScalarTerm::IntegerExactCast { .. }
+                                | ScalarTerm::ExactIntegerAdd { .. }
+                                | ScalarTerm::ExactIntegerSubtract { .. }
+                                | ScalarTerm::ExactIntegerMultiply { .. }
+                        );
+                        if expandable && !std::mem::replace(&mut seen[index], true) {
+                            definition_axioms.push(index);
+                            pending.push(PendingTerm::Scalar(rhs, index));
+                        }
                         continue;
-                    };
-                    let Some(Proposition::Equal(_, rhs)) = self.axioms.get(index) else {
+                    }
+                    let var = (*ty, *id);
+                    if seen_math_vars.contains(&var) || math_equalities.len() >= 16 {
                         continue;
+                    }
+                    let math_value = IntegerMathTerm::MathValue {
+                        source_type: *ty,
+                        value: *id,
                     };
-                    let expandable = matches!(
-                        rhs,
-                        ScalarTerm::Value { .. }
-                            | semantic_vocabulary::scalar_integer_literal!()
-                            | ScalarTerm::IntegerWiden { .. }
-                            | ScalarTerm::IntegerExactCast { .. }
-                            | ScalarTerm::ExactIntegerAdd { .. }
-                            | ScalarTerm::ExactIntegerSubtract { .. }
-                            | ScalarTerm::ExactIntegerMultiply { .. }
-                    );
-                    if expandable && !std::mem::replace(&mut seen[index], true) {
-                        definition_axioms.push(index);
-                        pending.push((rhs, index));
+                    let mut best: Option<(usize, &IntegerMathTerm, bool)> = None;
+                    for (fact_index, fact) in self.facts.iter().enumerate() {
+                        if seen_math_facts[fact_index] {
+                            continue;
+                        }
+                        let Proposition::IntegerMathEqual(left, right) = fact.proposition() else {
+                            continue;
+                        };
+                        let other = if left == &math_value && right != &math_value {
+                            right
+                        } else if right == &math_value && left != &math_value {
+                            left
+                        } else {
+                            continue;
+                        };
+                        if !is_polynomial_math(other) {
+                            continue;
+                        }
+                        let is_compound = !matches!(other, IntegerMathTerm::MathValue { .. });
+                        if best.is_none() || (is_compound && !best.expect("best").2) {
+                            best = Some((fact_index, other, is_compound));
+                            if is_compound {
+                                break;
+                            }
+                        }
+                    }
+                    if let Some((fact_index, other, _)) = best {
+                        seen_math_vars.push(var);
+                        seen_math_facts[fact_index] = true;
+                        math_equalities.push(self.facts[fact_index].proposition().clone());
+                        pending.push(PendingTerm::Math(other, limit));
                     }
                 }
-                ScalarTerm::IntegerWiden { operand, .. }
-                | ScalarTerm::IntegerExactCast { operand, .. } => {
-                    pending.push((operand, limit));
+                PendingTerm::Scalar(
+                    ScalarTerm::IntegerWiden { operand, .. }
+                    | ScalarTerm::IntegerExactCast { operand, .. },
+                    limit,
+                ) => {
+                    pending.push(PendingTerm::Scalar(operand, limit));
                 }
-                ScalarTerm::ExactIntegerAdd { left, right, .. }
-                | ScalarTerm::ExactIntegerSubtract { left, right, .. }
-                | ScalarTerm::ExactIntegerMultiply { left, right, .. } => {
-                    pending.push((left, limit));
-                    pending.push((right, limit));
+                PendingTerm::Scalar(
+                    ScalarTerm::ExactIntegerAdd { left, right, .. }
+                    | ScalarTerm::ExactIntegerSubtract { left, right, .. }
+                    | ScalarTerm::ExactIntegerMultiply { left, right, .. },
+                    limit,
+                ) => {
+                    pending.push(PendingTerm::Scalar(left, limit));
+                    pending.push(PendingTerm::Scalar(right, limit));
+                }
+                PendingTerm::Math(IntegerMathTerm::Embed(scalar), limit) => {
+                    pending.push(PendingTerm::Scalar(scalar, limit));
+                }
+                PendingTerm::Math(
+                    IntegerMathTerm::Add(left, right)
+                    | IntegerMathTerm::Subtract(left, right)
+                    | IntegerMathTerm::Multiply(left, right),
+                    limit,
+                ) => {
+                    pending.push(PendingTerm::Math(left, limit));
+                    pending.push(PendingTerm::Math(right, limit));
                 }
                 _ => {}
             }
@@ -1342,7 +1485,18 @@ impl Prover<'_> {
             definition_axioms,
             literal_axioms,
         };
-        let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
+        let math_premise = match math_equalities.as_slice() {
+            [] => None,
+            [single] => Some(single.clone()),
+            many => Some(Proposition::Conjunction(many.to_vec())),
+        };
+        let form = check_integer_affine_witness_with_premise(
+            self.context,
+            self.axioms,
+            &witness,
+            math_premise.as_ref(),
+        )
+        .ok()?;
         let required = form.multiple_remainder_bounds()?.to_vec();
         let root_bound = match required.as_slice() {
             [] => primitive(Proposition::Truth, PrimitiveJudgment::Truth),

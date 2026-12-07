@@ -82,14 +82,17 @@ pub enum Terminator {
     /// Privileged x86-64 non-local trap/privilege-transition block exit (`iretq`
     /// or `sysret`/`sysretq`) with no fall-through. Requires `MachineControl`
     /// and `InterruptControl` authority and carries its checked architectural
-    /// operands (`[rip, cs, rflags, rsp, ss]` for `InterruptReturn`;
-    /// `[rip, rflags]` for `SystemReturn`).
+    /// operands (`[rip, cs, rflags, rsp, ss]` for `InterruptReturn*`;
+    /// `[rip, rflags]` for `SystemReturn`; `[rip, rflags, user_rsp]` for
+    /// `SystemReturnFullContext`), plus an optional borrowed `[u64; 15]`
+    /// register block (`restored_registers`) for `*FullContext` exits.
     PrivilegeExit {
         edge: EdgeId,
         machine_control: ServiceId,
         interrupt_control: ServiceId,
         kind: language_core::inline_assembly::AsmPrivilegeExitKind,
         operands: Vec<ValueId>,
+        restored_registers: Option<StructuralArgument>,
     },
 }
 
@@ -153,10 +156,21 @@ impl Terminator {
                     path: &[],
                 });
             }
+            Self::PrivilegeExit {
+                restored_registers: Some(arg),
+                ..
+            } => {
+                if include(arg) {
+                    projections.push(argument(arg));
+                }
+            }
             Self::Return { .. }
             | Self::ReturnUnit { .. }
             | Self::Crash { .. }
-            | Self::PrivilegeExit { .. } => {}
+            | Self::PrivilegeExit {
+                restored_registers: None,
+                ..
+            } => {}
         }
         for edge in self.successors() {
             projections.extend(
@@ -228,10 +242,19 @@ impl Terminator {
             Self::ReturnStructural { source, .. } | Self::EliminateEmpty { source, .. } => {
                 *source = map(*source);
             }
+            Self::PrivilegeExit {
+                restored_registers: Some(argument),
+                ..
+            } => {
+                argument.place = map(argument.place);
+            }
             Self::Return { .. }
             | Self::ReturnUnit { .. }
             | Self::Crash { .. }
-            | Self::PrivilegeExit { .. } => {}
+            | Self::PrivilegeExit {
+                restored_registers: None,
+                ..
+            } => {}
         }
     }
 
@@ -369,13 +392,25 @@ impl Terminator {
         match self {
             Self::Jump { arguments, .. }
             | Self::ExternalCompletion { arguments, .. }
-            | Self::InvokeNoNormal { arguments, .. }
-            | Self::PrivilegeExit {
-                operands: arguments,
-                ..
-            } => {
+            | Self::InvokeNoNormal { arguments, .. } => {
                 for argument in arguments {
                     *argument = map(*argument);
+                }
+            }
+            Self::PrivilegeExit {
+                operands,
+                restored_registers,
+                ..
+            } => {
+                for argument in operands {
+                    *argument = map(*argument);
+                }
+                if let Some(argument) = restored_registers {
+                    for segment in &mut argument.path {
+                        if let crate::StructuralPathSegment::RuntimeIndex { index, .. } = segment {
+                            *index = map(*index);
+                        }
+                    }
                 }
             }
             Self::Conditional {

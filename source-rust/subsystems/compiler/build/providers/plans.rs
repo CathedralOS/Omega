@@ -106,34 +106,6 @@ pub struct ProviderPlan {
     pub rows: Vec<ProviderPlanRow>,
     pub origin_package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub origin_package: String,
-    pub digest_memo: ProviderPlanDigestMemo,
-}
-
-#[derive(Default)]
-pub struct ProviderPlanDigestMemo {
-    digest: std::sync::OnceLock<ProviderPlanDigest>,
-    report_fingerprint: std::sync::OnceLock<u64>,
-    schema_digest: std::sync::OnceLock<ServiceSchemaDigest>,
-}
-
-impl Clone for ProviderPlanDigestMemo {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl PartialEq for ProviderPlanDigestMemo {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for ProviderPlanDigestMemo {}
-
-impl std::fmt::Debug for ProviderPlanDigestMemo {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("ProviderPlanDigestMemo")
-    }
 }
 
 fn push_package_identity(
@@ -233,17 +205,11 @@ impl ProviderPlan {
     }
 
     pub fn identity_digest(&self) -> ProviderPlanDigest {
-        *self
-            .digest_memo
-            .digest
-            .get_or_init(|| self.encode_identity_digest())
+        self.encode_identity_digest()
     }
 
     pub fn schema_identity_digest(&self) -> ServiceSchemaDigest {
-        *self
-            .digest_memo
-            .schema_digest
-            .get_or_init(|| self.schema.identity_digest())
+        self.schema.identity_digest()
     }
 
     fn encode_identity_digest(&self) -> ProviderPlanDigest {
@@ -305,10 +271,7 @@ impl ProviderPlan {
     }
 
     pub fn report_fingerprint(&self) -> u64 {
-        *self
-            .digest_memo
-            .report_fingerprint
-            .get_or_init(|| self.compute_report_fingerprint())
+        self.compute_report_fingerprint()
     }
 
     fn compute_report_fingerprint(&self) -> u64 {
@@ -1036,5 +999,30 @@ impl ProviderPlan {
             }
         }
         errors
+    }
+}
+
+#[cfg(test)]
+mod digest_tests {
+    use super::ProviderPlan;
+
+    #[test]
+    fn digests_reflect_field_mutations_immediately() {
+        let mut plan = ProviderPlan {
+            name: "alpha".to_string(),
+            target: "linux_x86_64".to_string(),
+            ..ProviderPlan::default()
+        };
+        let initial_digest = plan.identity_digest();
+        let initial_fingerprint = plan.report_fingerprint();
+        let initial_schema = plan.schema_identity_digest();
+
+        plan.name = "beta".to_string();
+        assert_ne!(plan.identity_digest(), initial_digest);
+        assert_ne!(plan.report_fingerprint(), initial_fingerprint);
+
+        let declaration = std::sync::Arc::make_mut(&mut plan.schema.declaration);
+        declaration.trait_name = declaration.identities.intern("UpdatedService");
+        assert_ne!(plan.schema_identity_digest(), initial_schema);
     }
 }

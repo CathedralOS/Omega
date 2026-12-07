@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::fmt;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -11,24 +10,75 @@ pub struct DiagnosticName {
     source_span: SourceSpan,
 }
 
-#[derive(Clone, Default, PartialEq, Eq, record_storage::Record)]
+#[derive(Clone, Default, PartialEq, Eq)]
 enum DiagnosticNameText {
     #[default]
     Missing,
-    Static(Cow<'static, str>),
+    Static(&'static str),
     Generated(Arc<str>),
+}
+
+impl record_storage::Record for DiagnosticNameText {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        match self {
+            Self::Missing => 0u8.write(output),
+            Self::Static(text) => {
+                1u8.write(output)?;
+                output.sequence(text.len())?;
+                output.extend(text.as_bytes())
+            }
+            Self::Generated(text) => {
+                2u8.write(output)?;
+                text.write(output)
+            }
+        }
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        match u8::read(input)? {
+            0 => Ok(Self::Missing),
+            1 => {
+                let text = String::read(input)?;
+                if text.is_empty() {
+                    Ok(Self::Missing)
+                } else {
+                    let layout = std::alloc::Layout::array::<u8>(text.len())
+                        .ok()
+                        .and_then(record_storage::shared_allocation_bytes)
+                        .ok_or_else(|| input.error("shared text allocation layout overflow"))?;
+                    input.allocate(layout)?;
+                    Ok(Self::Generated(Arc::from(text)))
+                }
+            }
+            2 => Ok(Self::Generated(Arc::<str>::read(input)?)),
+            tag => Err(input.error(format!("invalid diagnostic name text tag {tag}"))),
+        }
+    }
 }
 
 impl DiagnosticName {
     pub fn new(text: impl Into<String>, source_span: SourceSpan) -> Self {
-        Self::from_str(&text.into(), source_span)
+        let text = text.into();
+        let text = if text.is_empty() {
+            DiagnosticNameText::Missing
+        } else {
+            DiagnosticNameText::Generated(Arc::from(text))
+        };
+        Self { text, source_span }
     }
 
     pub fn from_str(text: &str, source_span: SourceSpan) -> Self {
-        Self {
-            text: DiagnosticNameText::Generated(Arc::from(text)),
-            source_span,
-        }
+        let text = if text.is_empty() {
+            DiagnosticNameText::Missing
+        } else {
+            DiagnosticNameText::Generated(Arc::from(text))
+        };
+        Self { text, source_span }
     }
 
     pub fn generated(text: impl Into<String>) -> Self {
@@ -36,8 +86,13 @@ impl DiagnosticName {
     }
 
     pub fn generated_static(text: &'static str) -> Self {
+        let text = if text.is_empty() {
+            DiagnosticNameText::Missing
+        } else {
+            DiagnosticNameText::Static(text)
+        };
         Self {
-            text: DiagnosticNameText::Static(Cow::Borrowed(text)),
+            text,
             source_span: SourceSpan::default(),
         }
     }
@@ -136,5 +191,25 @@ mod tests {
         assert_eq!(name.to_string(), "naïve::name");
         assert_eq!(format!("{name:?}"), "\"naïve::name\"");
         assert_eq!(DiagnosticName::from(""), DiagnosticName::default());
+    }
+
+    #[test]
+    fn record_round_trip_preserves_missing_static_and_generated_names() {
+        let span = SourceSpan::new(Default::default(), Span::new(2, 9));
+        let samples = [
+            DiagnosticName::default(),
+            DiagnosticName::generated_static(""),
+            DiagnosticName::generated_static("static_name"),
+            DiagnosticName::from_str("source_name", span),
+            DiagnosticName::generated("generated_name"),
+        ];
+        for sample in samples {
+            let encoded =
+                record_storage::encode(&sample, record_storage::RecordLimits::default()).unwrap();
+            let decoded: DiagnosticName =
+                record_storage::decode(&encoded, record_storage::RecordLimits::default()).unwrap();
+            assert_eq!(decoded, sample);
+            assert_eq!(decoded.source_span(), sample.source_span());
+        }
     }
 }

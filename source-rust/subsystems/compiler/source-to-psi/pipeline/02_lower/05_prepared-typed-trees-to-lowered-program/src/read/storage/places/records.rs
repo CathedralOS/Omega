@@ -582,7 +582,7 @@ impl Program<'_> {
                     if let Some(application) = &application {
                         self.admit_record_argument_types(id, symbol, application)?;
                     }
-                    self.elision = crate::read::regions::Elision::Members;
+                    self.elision = crate::read::regions::Elision::Members(symbol);
                     self.declared_members(id, typed.data_members(data))
                 })();
                 self.elided_member_regions = prev_elided;
@@ -718,7 +718,7 @@ impl Program<'_> {
                 self.admit_record_argument_types(id, symbol, application)?;
             }
             // Arguments are checked above; read fields using member lifetime elision.
-            self.elision = crate::read::regions::Elision::Members;
+            self.elision = crate::read::regions::Elision::Members(symbol);
             self.declared_members(id, members)
         })();
         self.elided_member_regions = prev_elided;
@@ -986,6 +986,9 @@ impl Program<'_> {
         }
         // Read declaration `requires` clauses once fields and cases have IDs.
         let root = crate::body::self_place().ok_or_else(|| fault("self place identity"))?;
+        let own_regions = self.record_region_parameters(id, record)?;
+        let subject_type =
+            with_regions(ValueType::record(record), self.intern_regions(own_regions));
         let scope = ClauseScope {
             slots: &[],
             values: &[],
@@ -995,7 +998,7 @@ impl Program<'_> {
             formal_fields: false,
             logical: None,
             subject: Some(DataSubject {
-                value_type: ValueType::record(record),
+                value_type: subject_type,
                 symbol: data.predicate_subject_symbol,
                 root,
                 path: &[],
@@ -1018,7 +1021,7 @@ impl Program<'_> {
         });
         let outer_frame =
             clause_frame.map(|frame| std::mem::replace(&mut self.source_scope, frame));
-        let read = self.with_subject_clause_calls(id, vec![ValueType::record(record)], |program| {
+        let read = self.with_subject_clause_calls(id, vec![subject_type], |program| {
             let mut requires = Vec::with_capacity(facts.len());
             for fact in facts.iter() {
                 let clause = program.data_requirement(id, &scope, fact)?;
@@ -1054,7 +1057,7 @@ impl Program<'_> {
                 )
             })
             .collect();
-        self.with_subject_clause_calls(id, vec![ValueType::record(record)], |program| {
+        self.with_subject_clause_calls(id, vec![subject_type], |program| {
             for (field, value_type) in fields {
                 let path = [semantic_vocabulary::CanonicalStructuralPathSegment::Field(
                     field,
@@ -1098,7 +1101,7 @@ impl Program<'_> {
         }
         // Case payload predicates hold only in that case (`data_and_literals.md`),
         // emitted as `(in_case && payload_predicates) || other_cases` for construction and tests.
-        self.with_subject_clause_calls(id, vec![ValueType::record(record)], |program| {
+        self.with_subject_clause_calls(id, vec![subject_type], |program| {
             let in_case = |case| semantic_vocabulary::Proposition::StructuralCaseMembership {
                 subject: semantic_vocabulary::StructuralCaseSubject::new(root, Vec::new()),
                 case,

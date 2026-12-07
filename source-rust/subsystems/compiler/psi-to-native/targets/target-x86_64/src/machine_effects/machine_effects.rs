@@ -403,6 +403,7 @@ fn encoded_effects(
         | Semantic::ModelSpecificRead
         | Semantic::ModelSpecificWrite
         | Semantic::ProcessorHalt
+        | Semantic::SwapGsBase
         | Semantic::InterruptControl
         | Semantic::ControlRegisterRead
         | Semantic::ControlRegisterWrite
@@ -416,7 +417,9 @@ fn encoded_effects(
         | Semantic::FxStateSave
         | Semantic::FxStateRestore
         | Semantic::PrivilegeInterruptReturn
+        | Semantic::PrivilegeInterruptReturnFullContext
         | Semantic::PrivilegeSystemReturn
+        | Semantic::PrivilegeSystemReturnFullContext
         | Semantic::SystemRegisterRead
         | Semantic::SystemRegisterWrite => {
             let operation = crate::form_effects::register_access::operation(semantic)
@@ -689,6 +692,8 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PrivilegeInterruptReturn
         | Semantic::PrivilegeSystemReturn
         | Semantic::ControlRegisterWrite => crate::encoder_resolved(1, Some(40)),
+        Semantic::PrivilegeInterruptReturnFullContext
+        | Semantic::PrivilegeSystemReturnFullContext => crate::encoder_resolved(1, Some(128)),
         Semantic::TaskRegisterActivate => crate::encoder_resolved(1, Some(512)),
         Semantic::TaskRegisterRead => crate::encoder_resolved(1, Some(8)),
         Semantic::InstalledInterruptCpuCheck
@@ -701,7 +706,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PortWrite => {
             Size::ExactBytes(crate::form_effects::port_write::IMMEDIATE_PORT_WRITE_WIDTH as u16)
         }
-        Semantic::AtomicFence | Semantic::MemoryFence => Size::ExactBytes(3),
+        Semantic::AtomicFence | Semantic::MemoryFence | Semantic::SwapGsBase => Size::ExactBytes(3),
         Semantic::ProcessorHalt | Semantic::InterruptControl => Size::ExactBytes(1),
         Semantic::FloatResultPolicy(form) => crate::form_effects::float_result_policy::size(form),
         Semantic::AtomicAccess(_) => crate::encoder_resolved(1, None),

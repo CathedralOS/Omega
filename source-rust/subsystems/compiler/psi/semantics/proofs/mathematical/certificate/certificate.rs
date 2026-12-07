@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 
 use super::conversion::Budget;
 use super::signature::{
-    Declaration, declaration_assumption_closure, declaration_assumption_closure_count,
+    Declaration, Signature, declaration_assumption_closure, declaration_assumption_closure_count,
 };
 use super::term::{TermArena, TermHandle};
-use super::typing::{Context, CoreError};
+use super::typing::{Context, CoreError, InferredTypes};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MathematicalCertificate {
@@ -47,12 +47,51 @@ impl MathematicalCertificate {
     }
 }
 
-fn verify_shared_certificate(
+pub(crate) fn verify_certificate_judgment_with_signature(
+    arena: &mut TermArena,
+    signature: &Signature,
+    inferred: &mut InferredTypes,
+    level_arity: u32,
+    context_bindings: &[TermHandle],
+    term: TermHandle,
+    expected: TermHandle,
+    budget: &mut Budget,
+) -> Result<(), CoreError> {
+    for &binding in context_bindings {
+        arena.try_node(binding).ok_or(CoreError::DummyTerm)?;
+    }
+    arena.try_node(term).ok_or(CoreError::DummyTerm)?;
+    arena.try_node(expected).ok_or(CoreError::DummyTerm)?;
+    let context = Context::with_level_arity(level_arity).with_signature(signature.clone());
+    if level_arity == 0 {
+        inferred.clear_scoped();
+        crate::typing::check_certificate_context_with_cache(
+            arena,
+            context,
+            context_bindings,
+            term,
+            expected,
+            budget,
+            inferred,
+        )
+    } else {
+        crate::typing::check_certificate_context(
+            arena,
+            context,
+            context_bindings,
+            term,
+            expected,
+            budget,
+        )
+    }
+}
+
+fn verify_shared_certificate_returning_signature(
     arena: &mut TermArena,
     certificate: &MathematicalCertificate,
     budget: &mut Budget,
-) -> Result<(), CoreError> {
-    let mut inferred = crate::typing::InferredTypes::new();
+) -> Result<(Signature, InferredTypes), CoreError> {
+    let mut inferred = InferredTypes::new();
     let signature = crate::signature::check_signature_with_cache(
         arena,
         &certificate.signature,
@@ -60,35 +99,24 @@ fn verify_shared_certificate(
         &mut inferred,
     )
     .map_err(|failure| failure.error)?;
-    let context = Context::with_level_arity(certificate.level_arity).with_signature(signature);
-    if certificate.level_arity == 0 {
-        inferred.clear_scoped();
-        crate::typing::check_certificate_context_with_cache(
-            arena,
-            context,
-            &certificate.context,
-            certificate.term,
-            certificate.expected,
-            budget,
-            &mut inferred,
-        )
-    } else {
-        crate::typing::check_certificate_context(
-            arena,
-            context,
-            &certificate.context,
-            certificate.term,
-            certificate.expected,
-            budget,
-        )
-    }
+    verify_certificate_judgment_with_signature(
+        arena,
+        &signature,
+        &mut inferred,
+        certificate.level_arity,
+        &certificate.context,
+        certificate.term,
+        certificate.expected,
+        budget,
+    )?;
+    Ok((signature, inferred))
 }
 
-pub fn verify_mathematical_certificate(
+pub(crate) fn verify_mathematical_certificate_returning_signature(
     arena: &mut TermArena,
     certificate: &MathematicalCertificate,
     budget: &mut Budget,
-) -> Result<(), CoreError> {
+) -> Result<Option<(Signature, InferredTypes)>, CoreError> {
     if arena.is_all_valid_and_interned() {
         // Every handle already in the arena is acyclic, non-dummy, and
         // canonically hash-consed; authenticating each certificate root handle
@@ -108,11 +136,20 @@ pub fn verify_mathematical_certificate(
         arena
             .try_node(certificate.expected)
             .ok_or(CoreError::DummyTerm)?;
-        return verify_shared_certificate(arena, certificate, budget);
+        return verify_shared_certificate_returning_signature(arena, certificate, budget).map(Some);
     }
     // Keep shared syntax and inferred error terms in the caller's arena.
     let shared = batch::share_certificate_in_place(arena, certificate)?;
-    verify_shared_certificate(arena, &shared, budget)
+    verify_shared_certificate_returning_signature(arena, &shared, budget)?;
+    Ok(None)
+}
+
+pub fn verify_mathematical_certificate(
+    arena: &mut TermArena,
+    certificate: &MathematicalCertificate,
+    budget: &mut Budget,
+) -> Result<(), CoreError> {
+    verify_mathematical_certificate_returning_signature(arena, certificate, budget).map(|_| ())
 }
 
 pub fn certificate_assumption_closure(

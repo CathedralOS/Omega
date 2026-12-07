@@ -58,7 +58,7 @@ fn an_owned_package_retains_the_resident_theory_of_its_own_hidden_type() {
     ));
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("the returned value exposes a witness outside its package opening"),
+        report.contains("returned value exposes a hidden type outside its package opening"),
         "{report}"
     );
 }
@@ -329,7 +329,7 @@ fn merge_evaluates_its_first_nonreturning_operand_in_psi_and_native_code() {
         r#"{DOMAINS}
 use {{omega}}/language/core/process_exit.omg as process;
 data Cells = |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>;
-machine stop(status: i32) -> Cells reaches |process|::ProcessExit {{
+machine stop(status: i32) -> Cells reaches |process|::ProcessExit ensures false {{
     |process|::ProcessExit::exit_process(status);
 }}
 machine main() reaches |process|::ProcessExit crashes? Trap {{
@@ -419,7 +419,7 @@ machine carry(left: Cells, right: Cells) -> Cells {
 fn merge_moves_the_left_owner_before_evaluating_the_right_operand() {
     let source = r#"
 data Cells = |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>;
-machine consume(value: Cells) -> Cells crashes? Trap { crash Trap; }
+machine consume(value: Cells) -> Cells ensures false crashes Trap { crash Trap; }
 machine carry(parts: |run|::RunParts<WordPlacement, Word>) -> Cells crashes? Trap {
     |run|::merge::<WordPlacement, Word>(parts.left, consume(parts.right))
 }"#;
@@ -440,7 +440,7 @@ machine carry(parts: |run|::RunParts<WordPlacement, Word>) -> Cells crashes? Tra
 fn split_requires_an_owned_run_before_evaluating_the_cut() {
     let source = r#"
 data Cells = |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>;
-machine cut() -> u64 crashes? Trap { crash Trap; }
+machine cut() -> u64 ensures false crashes Trap { crash Trap; }
 machine carry(input: Cells) -> |run|::RunParts<WordPlacement, Word> crashes? Trap {
     |run|::split::<WordPlacement, Word>(input, cut())
 }"#;
@@ -452,7 +452,7 @@ machine carry(input: Cells) -> |run|::RunParts<WordPlacement, Word> crashes? Tra
     let (output, report) = inspect(&source.replace("input: Cells", "input: @Cells"));
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("owned extraction from borrowed storage"),
+        report.contains("cannot move a non-copyable value out of non-mutable borrowed storage"),
         "{report}"
     );
 }
@@ -544,15 +544,40 @@ fn an_unqualified_placement_is_invalid_even_when_the_element_is_still_open() {
 
 #[test]
 fn a_count_write_cannot_populate_an_empty_live_run() {
-    let source = EMPTY_RUN.replace(
-        "|run|::empty::<WordPlacement, Word>(storage)\n}",
-        "mutable r: |run|::Run<WordPlacement,Word> in |run|::Run::Live<WordPlacement,Word> = |run|::empty::<WordPlacement,Word>(storage);\n    r.count = 1;\n    r\n}",
-    );
-    let (output, report) = inspect(&source);
+    let source = r#"
+machine carry(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    -> |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>
+requires storage.length == 0
+{
+    mutable r: |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word> =
+        |run|::empty::<WordPlacement, Word>(storage);
+    r.count = 1;
+    r
+}
+"#;
+    let (output, report) = inspect(source);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("part of a value that carries `Run::Live`")
-            && report.contains("not one of the domain's establishment routes"),
+        report.contains("this function is not allowed to write this value"),
+        "{report}"
+    );
+
+    let via_loan = r#"
+machine bump(count: @mutable u64) { $count = 1; }
+machine carry(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    -> |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>
+requires storage.length == 0
+{
+    mutable r: |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word> =
+        |run|::empty::<WordPlacement, Word>(storage);
+    bump(@mutable r.count);
+    r
+}
+"#;
+    let (output, report) = inspect(via_loan);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("this function is not allowed to write this value"),
         "{report}"
     );
 }

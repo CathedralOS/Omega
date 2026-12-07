@@ -34,9 +34,8 @@ impl SymbolResolvedTrees {
             return None;
         }
         let declarations = self.construction_statements(state.storage.construction_statements);
-        if let Some(position) = self
-            .resolution_indexes
-            .local_statement_position(declarations, symbol)
+        if let Some(position) =
+            crate::lookup_indexes::local_statement_position(declarations, symbol)
         {
             let (local, declared_type) = declared_local(
                 self.state_body(state).get(position as usize)?,

@@ -105,11 +105,11 @@ pub(crate) mod tests {
             name: Identifier::from(name),
             kind: blocking.map_or(TypeParameterKind::Type, |blocks| {
                 TypeParameterKind::Machine {
-                    contract: MachineParameterContract::Structural(StateSignature {
+                    contract: MachineParameterContract::Structural(Box::new(StateSignature {
                         symbol,
                         blocks,
                         ..StateSignature::default()
-                    }),
+                    })),
                 }
             }),
             ..TypeParameter::default()
@@ -407,9 +407,13 @@ pub(crate) mod tests {
             assert_eq!(queries.get(callback).unwrap().0.symbol, second);
         }
         let later = program.machines()[1].type_parameters.start();
-        program.data_type_parameters.get_mut(later).kind = TypeParameterKind::Machine {
-            contract: MachineParameterContract::RequirementIdentity,
-        };
+        program
+            .data_type_parameters
+            .mutate_handle(later, |parameter| {
+                parameter.kind = TypeParameterKind::Machine {
+                    contract: MachineParameterContract::RequirementIdentity,
+                };
+            });
         assert!(program.retained_static_machine_contract(callback).is_none());
         let mut queries = program.machine_parameter_signature_queries();
         same(&program, &mut queries, callback);
@@ -457,9 +461,13 @@ pub(crate) mod tests {
             same(&program, &mut queries, original);
             assert!(queries.get(original).unwrap().1.blocks);
         }
-        program.data_type_parameters.get_mut(later).kind = TypeParameterKind::Machine {
-            contract: MachineParameterContract::RequirementIdentity,
-        };
+        program
+            .data_type_parameters
+            .mutate_handle(later, |parameter| {
+                parameter.kind = TypeParameterKind::Machine {
+                    contract: MachineParameterContract::RequirementIdentity,
+                };
+            });
         assert_eq!(program.lifetime_declaration_owner(derived), derived);
         let mut queries = program.machine_parameter_signature_queries();
         same(&program, &mut queries, original);

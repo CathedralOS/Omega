@@ -158,7 +158,17 @@ fn cyclic_birth_operation(
 }
 
 pub fn candidates(module: &TerminalModule) -> Result<IdTable<MachineId, Candidates>, Error> {
-    candidates_with(&DescriptorRowSource::new(module))
+    candidates_with(&DescriptorRowSource::new(module), None)
+}
+
+/// `candidates`, restricted to the machines named in `only_machines` when
+/// `Some`. Unselected machines receive empty `Candidates` in the returned
+/// dense `IdTable`.
+pub fn candidates_for_machines(
+    module: &TerminalModule,
+    only_machines: Option<&[MachineId]>,
+) -> Result<IdTable<MachineId, Candidates>, Error> {
+    candidates_with(&DescriptorRowSource::new(module), only_machines)
 }
 
 /// `candidates`, reading the borrowed-storage rows from the module's shared
@@ -169,13 +179,31 @@ pub fn candidates(module: &TerminalModule) -> Result<IdTable<MachineId, Candidat
 pub fn candidates_in(
     analyses: &crate::ModuleAnalyses<'_>,
 ) -> Result<IdTable<MachineId, Candidates>, Error> {
-    candidates_with(&DescriptorRowSource::of(analyses))
+    candidates_with(&DescriptorRowSource::of(analyses), None)
+}
+
+/// `candidates_in`, restricted to the machines named in `only_machines` when
+/// `Some`. Unselected machines receive empty `Candidates` in the returned
+/// dense `IdTable`, avoiding redundant descriptor-flow and liveness walks on
+/// machines whose bodies and callees have not changed since an earlier pass.
+pub fn candidates_for_machines_in(
+    analyses: &crate::ModuleAnalyses<'_>,
+    only_machines: Option<&[MachineId]>,
+) -> Result<IdTable<MachineId, Candidates>, Error> {
+    candidates_with(&DescriptorRowSource::of(analyses), only_machines)
 }
 
 fn candidates_with(
     rows: &DescriptorRowSource<'_, '_>,
+    only_machines: Option<&[MachineId]>,
 ) -> Result<IdTable<MachineId, Candidates>, Error> {
     let module = rows.module();
+    let selected_filter: Option<Vec<MachineId>> = only_machines.map(|machines| {
+        let mut sorted = machines.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        sorted
+    });
     let has_borrowed_storage = |machine: &terminal_psi::TerminalMachine| {
         machine
             .structural_parameters
@@ -203,8 +231,31 @@ fn candidates_with(
     let needs_analysis: Vec<bool> = module
         .machines
         .iter()
-        .map(|machine| !machine.blocks.is_empty() && has_borrowed_storage(machine))
+        .map(|machine| {
+            selected_filter
+                .as_ref()
+                .is_none_or(|allowed| allowed.binary_search(&machine.id).is_ok())
+                && !machine.blocks.is_empty()
+                && has_borrowed_storage(machine)
+        })
         .collect();
+    let active_count = needs_analysis.iter().filter(|active| **active).count();
+    if active_count == 0 {
+        let mut result = IdTable::default();
+        for machine in &module.machines {
+            let owner = result.push(Candidates::new());
+            if owner != machine.id {
+                return Err(Error {
+                    machine: machine.id,
+                    operation: None,
+                    edge: None,
+                    block: None,
+                    detail: "reference disposition machines are not dense".into(),
+                });
+            }
+        }
+        return Ok(result);
+    }
     let mut graph = rows
         .closure(
             DescriptorSlotKind::BorrowedStorage,
@@ -228,7 +279,6 @@ fn candidates_with(
         .map_err(|error| Error::from_graph(module, error))?;
     let type_index = analyses.types();
     let fresh_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-    let active_count = needs_analysis.iter().filter(|active| **active).count();
     let compute_machine = |machine: &terminal_psi::TerminalMachine,
                            analysis: &mut DescriptorAnalysis<'_>|
      -> Result<Candidates, Error> {
@@ -2174,5 +2224,56 @@ mod tests {
         assert_eq!(op_error.block, Some(BlockId::new(6).unwrap()));
         assert_eq!(op_error.operation, Some(OperationId::new(4).unwrap()));
         assert_eq!(op_error.edge, None);
+    }
+
+    #[test]
+    fn candidates_for_machines_in_scopes_work_and_falls_back_when_cold() {
+        let mut two_machine = cyclic_ancestry_module(false, false);
+        let m1 = MachineId::new(1).unwrap();
+        let m2 = MachineId::new(2).unwrap();
+        let mut second = two_machine.machines[0].clone();
+        second.id = m2;
+        two_machine.machines.push(second);
+
+        // Cold analyses fail closed to full scan when summary-changed edits
+        // exist and another borrowed-storage machine has no warm row yet.
+        let cold = crate::ModuleAnalyses::new(&two_machine).unwrap();
+        assert_eq!(cold.reference_end_affected_machines(&[], &[m1]), None);
+        assert_eq!(
+            cold.reference_end_affected_machines(&[m1], &[]),
+            Some(vec![m1])
+        );
+
+        // After warming via a full pass, summary-changed edits with no callers
+        // scope strictly to the edited machine.
+        let full = candidates_in(&cold)
+            .ok()
+            .expect("full pass must succeed on acyclic module");
+        assert_eq!(
+            cold.reference_end_affected_machines(&[], &[m1]),
+            Some(vec![m1])
+        );
+        let scoped = candidates_for_machines_in(&cold, Some(&[m1]))
+            .ok()
+            .expect("scoped pass must succeed on acyclic module");
+        assert_eq!(scoped.get(m1), full.get(m1));
+        assert!(scoped.get(m2).unwrap().is_empty());
+
+        // Negative control: excluding a cyclic machine skips its walk while
+        // selecting it reports the exact cyclic-ancestry error.
+        let cyclic = cyclic_ancestry_module(true, false);
+        let cyclic_analyses = crate::ModuleAnalyses::new(&cyclic).unwrap();
+        let skipped = candidates_for_machines_in(&cyclic_analyses, Some(&[]))
+            .ok()
+            .expect("skipping cyclic machine must succeed");
+        assert!(skipped.get(m1).unwrap().is_empty());
+        let Err(selected_err) = candidates_for_machines_in(&cyclic_analyses, Some(&[m1])) else {
+            panic!("selecting cyclic machine must still report its error");
+        };
+        assert!(
+            selected_err
+                .detail
+                .contains("cyclic descriptor-storage ancestry")
+        );
     }
 }

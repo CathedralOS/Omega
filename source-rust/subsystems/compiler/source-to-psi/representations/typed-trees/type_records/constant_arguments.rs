@@ -231,6 +231,7 @@ fn settle_domain_indices(
             let previous = domain.semantic_id;
             program.rebind_domain_constraint(carrier, domain)?;
             domain_changes.push((
+                site,
                 domain.symbol,
                 previous,
                 domain.arguments.clone(),
@@ -248,7 +249,7 @@ fn settle_domain_indices(
         let updated = |symbol, previous, arguments: &[TypeReferenceHandle]| {
             domain_changes
                 .iter()
-                .find_map(|(declaration, old, original, next)| {
+                .find_map(|(_, declaration, old, original, next)| {
                     (*declaration == symbol && *old == previous && original == arguments)
                         .then_some(*next)
                 })
@@ -286,20 +287,80 @@ fn settle_domain_indices(
                 let arguments = program
                     .type_reference_table
                     .type_reference_handles(cast.semantic_domain_arguments);
-                updated(
-                    cast.semantic_domain_symbol,
-                    cast.semantic_domain_id,
-                    arguments,
-                )
-                .map(|identity| (handle, identity))
+                domain_changes
+                    .iter()
+                    .find_map(|(site, declaration, old, original, next)| {
+                        (*declaration == cast.semantic_domain_symbol
+                            && *old == cast.semantic_domain_id
+                            && (original == arguments
+                                || *site == cast.result_type
+                                || *site == cast.operand_type
+                                || *site == cast.target_type))
+                            .then(|| (handle, *next, original.clone()))
+                    })
             })
             .collect::<Vec<_>>();
-        for (handle, identity) in casts {
+        for (handle, identity, settled_arguments) in casts {
+            let settled_span = program
+                .type_reference_table
+                .insert_type_reference_handles(settled_arguments);
             if let crate::source_state::expression::ExpressionNode::Cast(cast) =
                 program.expression_table.expression_mut(handle)
             {
                 cast.semantic_domain_id = identity;
+                cast.semantic_domain_arguments = settled_span;
             }
+        }
+    }
+    // A domain cast (especially a removal like `-Indexed<expr>`) can own its
+    // own `semantic_domain_arguments` handle outside any `Constrained` site.
+    // Rebind its `semantic_domain_id` directly when one of its arguments settles.
+    let direct_casts = program
+        .expression_table
+        .expression_entries()
+        .filter_map(|(handle, expression)| {
+            let crate::source_state::expression::ExpressionNode::Cast(cast) = expression else {
+                return None;
+            };
+            if !cast.semantic_domain_symbol.is_valid() || cast.semantic_domain_arguments.is_empty()
+            {
+                return None;
+            }
+            let arguments = program
+                .type_reference_table
+                .type_reference_handles(cast.semantic_domain_arguments);
+            arguments.contains(&argument).then(|| {
+                (
+                    handle,
+                    cast.semantic_domain_symbol,
+                    cast.semantic_domain_id,
+                    arguments.to_vec(),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    for (handle, declaration, previous, arguments) in direct_casts {
+        let Some(definition) = program.domain_definition(declaration) else {
+            continue;
+        };
+        let carrier = if !crate::source_state::domain::has_carrier_parameter(program, definition) {
+            definition.target_type
+        } else {
+            let Some(carrier) = program
+                .domain_arguments_for_instance(declaration, previous)
+                .and_then(|retained| retained.first().copied())
+            else {
+                continue;
+            };
+            carrier
+        };
+        let next = program
+            .retain_domain_application(declaration, carrier, &arguments)
+            .map_err(|error| error.message)?;
+        if let crate::source_state::expression::ExpressionNode::Cast(cast) =
+            program.expression_table.expression_mut(handle)
+        {
+            cast.semantic_domain_id = next;
         }
     }
     Ok(())

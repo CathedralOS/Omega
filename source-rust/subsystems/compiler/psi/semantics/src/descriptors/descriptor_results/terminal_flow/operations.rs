@@ -1,7 +1,7 @@
 use super::storage_and_writes::record_owned_consumption;
 use super::*;
 use crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge;
-use terminal_psi::{RecordFieldValue, element_view_establish_pair_pattern, find_structural_type};
+use terminal_psi::{RecordFieldValue, element_view_establish_pair_pattern};
 
 impl FlowAdapter<'_> {
     pub(super) fn adapt_operation(
@@ -143,8 +143,8 @@ impl FlowAdapter<'_> {
                     self.machine,
                     *address,
                 );
-                self.graph.native_address_borrow(
-                    &self.module.types.structural_types,
+                self.graph.native_address_borrow_indexed(
+                    self.zeroed_cases.types(),
                     position,
                     &mut step,
                     operation.id,
@@ -156,8 +156,8 @@ impl FlowAdapter<'_> {
                 )?;
             }
             OperationKind::UpgradeMutability { source } => {
-                self.graph.mutability_upgrade(
-                    &self.module.types.structural_types,
+                self.graph.mutability_upgrade_indexed(
+                    self.zeroed_cases.types(),
                     position,
                     &mut step,
                     source,
@@ -171,11 +171,11 @@ impl FlowAdapter<'_> {
                 let result = result?;
                 let StructuralTypeShape::Reference {
                     referent: carrier, ..
-                } = find_structural_type(
-                    &self.module.types.structural_types,
-                    result.structural_type,
-                )?
-                .shape
+                } = self
+                    .zeroed_cases
+                    .types()
+                    .find(result.structural_type)?
+                    .shape
                 else {
                     return None;
                 };
@@ -238,8 +238,11 @@ impl FlowAdapter<'_> {
                 let source = query.observation();
                 step.replace_value_inputs([source.clone()]);
                 let result = result?;
-                let StructuralTypeShape::Reference { referent, .. } =
-                    self.module.structural_type(result.structural_type)?.shape
+                let StructuralTypeShape::Reference { referent, .. } = self
+                    .zeroed_cases
+                    .types()
+                    .find(result.structural_type)?
+                    .shape
                 else {
                     return None;
                 };
@@ -388,14 +391,14 @@ impl FlowAdapter<'_> {
             OperationKind::EstablishScalarArray { elements } => {
                 let result = result?;
                 if crate::scalar_array_application_leaf(
-                    self.module.types.structural_types.iter(),
+                    self.zeroed_cases.types(),
                     result.structural_type,
                 )
                 .is_none()
                 {
                     for (ordinal, value) in elements.iter().enumerate() {
-                        let path = crate::scalar_array_leaf_path(
-                            self.module.types.structural_types.iter(),
+                        let path = crate::scalars::scalar_array::scalar_array_leaf_path_indexed(
+                            self.zeroed_cases.types(),
                             result.structural_type,
                             u64::try_from(ordinal).ok()?,
                         )?;
@@ -515,7 +518,14 @@ impl FlowAdapter<'_> {
         if needs_invocation_summary && !self.graph.calls.contains_key(&position) {
             self.graph.calls.insert(position, None);
         }
-        record_owned_consumption(self.module, self.machine, operation, &mut step)?;
+        record_owned_consumption(
+            self.module,
+            self.zeroed_cases.types(),
+            &self.graph.place_types,
+            &self.owned_place_retained,
+            operation,
+            &mut step,
+        )?;
         // Borrowing a carrier slot makes a child resource, not
         // another spelling of the parent's permission. Payload
         // and residence still follow the captured address.
@@ -574,12 +584,11 @@ impl FlowAdapter<'_> {
         }
         step.definitions
             .push(DescriptorLocation::whole(result.place));
-        if !is_descriptor(
-            self.module.types.structural_types.iter(),
-            result.structural_type,
-        ) && !self
-            .slot_kind
-            .is_slot(&self.module.types.structural_types, result.structural_type)
+        let types = self.zeroed_cases.types();
+        if !types.is_descriptor(result.structural_type)
+            && !self
+                .slot_kind
+                .is_slot_indexed(types, result.structural_type)
         {
             self.graph.originations.entry(position).or_default().push((
                 DescriptorLocation::whole(result.place),
@@ -605,7 +614,8 @@ impl FlowAdapter<'_> {
                 case: result_case,
             }],
         );
-        let shape = &self.module.structural_type(result.structural_type)?.shape;
+        let types = self.zeroed_cases.types();
+        let shape = &types.find(result.structural_type)?.shape;
         let cases = match shape {
             terminal_psi::sum_or_mixed_shape_pattern!(cases) => cases,
             _ => return None,
@@ -613,11 +623,7 @@ impl FlowAdapter<'_> {
         terminal_psi::find_structural_case(cases, result_case)?;
         for slot in self
             .slot_kind
-            .inventory_indexed(
-                self.zeroed_cases.types(),
-                result.place,
-                result.structural_type,
-            )?
+            .inventory_indexed(types, result.place, result.structural_type)?
             .slots
         {
             if matches!(
@@ -643,9 +649,10 @@ impl FlowAdapter<'_> {
         result: &terminal_psi::StructuralOperationResult,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
+        let types = self.zeroed_cases.types();
         let destination = DescriptorLocation::whole(result.place);
-        let (source_location, mut backing_projection, capture) = captured_storage_source(
-            &self.module.types.structural_types,
+        let (source_location, mut backing_projection, capture) = captured_storage_source_indexed(
+            types,
             source.place,
             &source.path,
             *self.graph.place_types.get(&source.place)?,
@@ -657,8 +664,7 @@ impl FlowAdapter<'_> {
         } = &operation.kind
         {
             let StructuralTypeShape::Reference { referent, .. } =
-                find_structural_type(&self.module.types.structural_types, result.structural_type)?
-                    .shape
+                types.find(result.structural_type)?.shape
             else {
                 return None;
             };
@@ -677,9 +683,7 @@ impl FlowAdapter<'_> {
             }
             let view = Projection::new(&[StructuralPathSegment::RepresentationView {
                 structural_type: referent,
-                stored_scalar: storage.projection_scalar(
-                    &find_structural_type(&self.module.types.structural_types, referent)?.shape,
-                ),
+                stored_scalar: storage.projection_scalar(&types.find(referent)?.shape),
             }]);
             backing_projection = Some(match backing_projection {
                 Some(prefix) => prefix.then(&view),
@@ -713,19 +717,16 @@ impl FlowAdapter<'_> {
                 } else {
                     StructuralAccess::MutableBorrow
                 };
-                let is_borrowed_view = crate::descriptor_results::is_borrowed_view_source(
-                    self.machine,
-                    self.module.types.structural_types.iter(),
-                    source,
-                );
+                let is_borrowed_view =
+                    crate::descriptor_results::is_borrowed_view_source(self.machine, types, source);
                 crate::runtime_structural_path_tip(
-                    self.zeroed_cases.types(),
+                    types,
                     *self.graph.place_types.get(&source.place)?,
                     &source.path,
                 )
                 .and_then(|collection| {
-                    crate::collection_backing(
-                        self.module.types.structural_types.iter(),
+                    crate::storage::collection_backing::collection_backing_indexed(
+                        types,
                         collection.id,
                         *element,
                     )
@@ -751,13 +752,13 @@ impl FlowAdapter<'_> {
         let preserves_coordinates = match &operation.kind {
             element_view_establish_pair_pattern!(source, element, region, ..) => {
                 crate::runtime_structural_path_tip(
-                    self.zeroed_cases.types(),
+                    types,
                     *self.graph.place_types.get(&source.place)?,
                     &source.path,
                 )
                 .is_some_and(|collection| {
-                    crate::collection_view_preserves_coordinates(
-                        self.module.types.structural_types.iter(),
+                    crate::storage::collection_backing::collection_view_preserves_coordinates_indexed(
+                        types,
                         collection.id,
                         *element,
                         *region,
@@ -789,6 +790,7 @@ impl FlowAdapter<'_> {
         result: &terminal_psi::StructuralOperationResult,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
+        let types = self.zeroed_cases.types();
         let destination = DescriptorLocation::whole(result.place);
         let source = match &operation.kind {
             OperationKind::StructuralLeafCopy { source, path } => {
@@ -798,14 +800,8 @@ impl FlowAdapter<'_> {
             | OperationKind::TransformContent { source, .. } => {
                 self.location(source.place, &source.path, None)
             }
-            OperationKind::StructuralCaseLeafCopy { source, path } => {
-                crate::descriptors::descriptor_lifetimes::canonical_descriptor_location(
-                    &self.module.types.structural_types,
-                    *source,
-                    *self.graph.place_types.get(source)?,
-                    path,
-                )
-            }
+            OperationKind::StructuralCaseLeafCopy { source, path } => types
+                .canonical_descriptor_location(*source, *self.graph.place_types.get(source)?, path),
             _ => unreachable!("selected structural value transport"),
         };
         if let Some(source) = source {
@@ -824,7 +820,7 @@ impl FlowAdapter<'_> {
                 })
             };
             let query = super::super::contents::descriptor_contents_query_with_indexed(
-                self.zeroed_cases.types(),
+                types,
                 *source,
                 *self.graph.place_types.get(source)?,
                 path,
@@ -832,7 +828,7 @@ impl FlowAdapter<'_> {
                 selector,
             );
             step.record_selected_copy_indexed(
-                self.zeroed_cases.types(),
+                types,
                 self.slot_kind,
                 position,
                 &mut self.graph.contents_queries,
@@ -842,13 +838,8 @@ impl FlowAdapter<'_> {
         } else {
             step.may_escape = true;
         }
-        if (is_descriptor(
-            self.module.types.structural_types.iter(),
-            result.structural_type,
-        ) || self
-            .zeroed_cases
-            .types()
-            .any_with_id(result.structural_type, |ty| {
+        if (types.is_descriptor(result.structural_type)
+            || types.any_with_id(result.structural_type, |ty| {
                 matches!(ty.shape, StructuralTypeShape::Reference { .. })
             }))
             && let Some(origins) = self.graph.originations.get_mut(&position)
@@ -867,8 +858,9 @@ impl FlowAdapter<'_> {
         value: &StructuralArgument,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
+        let types = self.zeroed_cases.types();
         let value_type = crate::runtime_structural_path_tip(
-            self.zeroed_cases.types(),
+            types,
             *self.graph.place_types.get(&value.place)?,
             &value.path,
         )?
@@ -883,7 +875,7 @@ impl FlowAdapter<'_> {
         self.graph.contents_transfers.insert(
             position,
             super::super::contents::descriptor_contents_transfers_indexed(
-                self.zeroed_cases.types(),
+                types,
                 self.slot_kind,
                 DescriptorContentsOperand {
                     root: value.place,
@@ -908,15 +900,10 @@ impl FlowAdapter<'_> {
         ) {
             step.definitions.push(destination.clone());
             step.copy_value(source, destination.clone());
+            let destination_type = *self.graph.place_types.get(&destination.root)?;
             if destination.path.is_empty()
-                && !is_descriptor(
-                    self.module.types.structural_types.iter(),
-                    *self.graph.place_types.get(&destination.root)?,
-                )
-                && !self.slot_kind.is_slot(
-                    &self.module.types.structural_types,
-                    *self.graph.place_types.get(&destination.root)?,
-                )
+                && !types.is_descriptor(destination_type)
+                && !self.slot_kind.is_slot_indexed(types, destination_type)
             {
                 self.graph.originations.entry(position).or_default().push((
                     destination.clone(),
@@ -929,7 +916,7 @@ impl FlowAdapter<'_> {
         } else {
             step.definitions
                 .extend(self.slot_kind.overwritten_slots_indexed(
-                    self.zeroed_cases.types(),
+                    types,
                     destination,
                     *self.graph.place_types.get(&destination)?,
                     path,
@@ -948,7 +935,8 @@ impl FlowAdapter<'_> {
         result: &terminal_psi::StructuralOperationResult,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
-        let (element, stored) = match self.module.structural_type(result.structural_type)?.shape {
+        let types = self.zeroed_cases.types();
+        let (element, stored) = match types.find(result.structural_type)?.shape {
             StructuralTypeShape::ElementView {
                 element,
                 access: None | Some(StructuralAccess::SharedBorrow),
@@ -979,7 +967,7 @@ impl FlowAdapter<'_> {
             if source.access != StructuralAccess::Owned
                 || source.place == result.place
                 || crate::runtime_structural_path_tip(
-                    self.zeroed_cases.types(),
+                    types,
                     *self.graph.place_types.get(&source.place)?,
                     &source.path,
                 )?
@@ -1020,7 +1008,11 @@ impl FlowAdapter<'_> {
         for (field_ordinal, field) in fields.iter().enumerate() {
             let destination = match &operation.kind {
                 OperationKind::EstablishStructuralCase { result_case, .. } => {
-                    let shape = &self.module.structural_type(result?.structural_type)?.shape;
+                    let shape = &self
+                        .zeroed_cases
+                        .types()
+                        .find(result?.structural_type)?
+                        .shape;
                     let path = terminal_psi::structural_case_initializer_path(
                         shape,
                         *result_case,

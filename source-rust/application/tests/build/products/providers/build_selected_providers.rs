@@ -286,7 +286,7 @@ machine build(builder: @mutable BuildPlan) {{
         &build,
     );
     assert!(
-        !status.success() && report.contains("does not identify one exact inherited overload"),
+        !status.success() && report.contains("does not match a unique inherited overload"),
         "{report}"
     );
     let partial_program = format!(
@@ -523,7 +523,10 @@ machine build(builder: @mutable BuildPlan) {{
             run_fixture(invocation, "qualified", program, &build),
         );
 
-        let wrong_provider = build.replace("Tag::Right>, Second", "Tag::Right>, First");
+        let wrong_provider = build.replace(
+            "|app|::Tag::Right>, |app|::Second",
+            "|app|::Tag::Right>, |app|::First",
+        );
         let (status, report) = run_fixture(
             invocation,
             "wrong_qualified_provider",
@@ -535,7 +538,10 @@ machine build(builder: @mutable BuildPlan) {{
             "{report}"
         );
 
-        let wrong_carrier = build.replace("Tag in Tag::Right", "Other in Tag::Right");
+        let wrong_carrier = build.replace(
+            "|app|::Tag in |app|::Tag::Right",
+            "|app|::Other in |app|::Tag::Right",
+        );
         let (status, report) = run_fixture(
             invocation,
             "wrong_qualified_carrier",
@@ -685,14 +691,14 @@ machine storage_probe() {}
                 "Word",
                 "Word",
                 "WordStorage",
-                "must name a domain-qualified type",
+                "resident placement index P must carry an evaluated observation-backed access policy",
             ),
             (
                 "wrong_resident_index_carrier",
                 "OtherPlacement",
                 "Word",
                 "WordStorage",
-                "does not qualify the supplied value type",
+                "resident placement index P must qualify the semantic type T",
             ),
         ] {
             let build = format!(

@@ -311,6 +311,43 @@ mod tests {
                 lifetime_arguments: Vec::new(),
                 arguments: arena::HandleSpan::empty(),
             });
+        let unit_ref = typed.type_reference_table.insert(TypeReferenceNode::Unit);
+        let mut width_u32_args = arena::HandleSpan::empty();
+        typed
+            .type_reference_table
+            .push_type_reference_handle(&mut width_u32_args, u32_ref);
+        let width_named_type = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: u_family,
+                base_name: Identifier::generated("u"),
+                lifetime_arguments: Vec::new(),
+                arguments: width_u32_args,
+            });
+        let mut width_unit_args = arena::HandleSpan::empty();
+        typed
+            .type_reference_table
+            .push_type_reference_handle(&mut width_unit_args, unit_ref);
+        let width_unit = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: u_family,
+                base_name: Identifier::generated("u"),
+                lifetime_arguments: Vec::new(),
+                arguments: width_unit_args,
+            });
+        let mut width_invalid_args = arena::HandleSpan::empty();
+        typed
+            .type_reference_table
+            .push_type_reference_handle(&mut width_invalid_args, invalid_symbol_ref);
+        let width_invalid_symbol = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: u_family,
+                base_name: Identifier::generated("u"),
+                lifetime_arguments: Vec::new(),
+                arguments: width_invalid_args,
+            });
         let mut wrapping_span = arena::HandleSpan::empty();
         typed.type_reference_table.push_constraint(
             &mut wrapping_span,
@@ -396,10 +433,22 @@ mod tests {
         );
 
         // Language-rule violations on integer width families reject as Violation.
-        for handle in [width_with_lifetime, width_wrong_arity] {
+        for handle in [
+            width_with_lifetime,
+            width_wrong_arity,
+            width_named_type,
+            width_unit,
+        ] {
             let refusal = program.scalar_type(machine, handle).unwrap_err();
             assert_eq!(refusal.reason, Violation);
         }
+        assert_eq!(
+            program
+                .scalar_type(machine, width_invalid_symbol)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
     }
 
     #[test]

@@ -1,1 +1,2 @@
-scalar range condition 1: bounds [18446744073709551623, 18446744073709551623] lie outside [0, 18446744073709551615]
+constant checking: constant invocation prerequisite: scalar range condition 1
+lie outside [0, 18446744073709551615]

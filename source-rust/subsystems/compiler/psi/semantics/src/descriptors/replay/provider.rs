@@ -1,4 +1,4 @@
-use super::engine::{DescriptorReadDepth, Origin, State, Value};
+use super::engine::{DescriptorReadDepth, Origin, OriginSet, State, Value};
 use super::*;
 
 impl<Dependency> DescriptorProviderOrigin<Dependency> {
@@ -114,7 +114,7 @@ impl Replay<'_> {
             owner: call.owner,
         }];
         invocations.extend_from_slice(&provider.invocations);
-        Some(BTreeSet::from([Origin::Provider(
+        Some(OriginSet::singleton(Origin::Provider(
             DescriptorProviderOrigin {
                 boundary: provider.boundary,
                 output: provider.output.clone(),
@@ -123,7 +123,7 @@ impl Replay<'_> {
                 lifetime_dependencies,
                 is_access_view: provider.is_access_view,
             },
-        )]))
+        )))
     }
 
     pub(crate) fn source_origin(origin: &DescriptorSourceOrigin) -> Option<Origin> {

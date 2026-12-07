@@ -3,6 +3,7 @@
 
 machine compute_shift(val: u8) -> u8
     requires val >= 160 && val <= 160
+    ensures result >= 40 && result <= 40
 {
     val >> 2u32
 }

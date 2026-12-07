@@ -650,11 +650,13 @@ fn qualified_operator_labels_do_not_hide_actual_attachment_obligations() {
             .iter()
             .position(|machine| machine.symbol == relay.machine)
             .unwrap();
-        let machine = program.machine_mut(position);
-        machine.spelling = Some(language_core::operator_spelling::OperatorSpelling::Add);
-        machine.attached_data = Some(Identifier::generated("Distance"));
-        if attached {
-            machine.attached_data_application = attachment;
+        {
+            let mut machine = program.machine_mut(position);
+            machine.spelling = Some(language_core::operator_spelling::OperatorSpelling::Add);
+            machine.attached_data = Some(Identifier::generated("Distance"));
+            if attached {
+                machine.attached_data_application = attachment;
+            }
         }
         prepare(&mut program).unwrap();
         assert_eq!(program.deferred_refusal(main).is_some(), attached);
@@ -722,10 +724,11 @@ fn a_retained_type_parameter_stays_open_and_keeps_its_selected_declaration() {
     let carrier = named(&mut program, boolean, "bool");
     program
         .data_type_parameters
-        .get_mut(parameters.start())
-        .kind = TypeParameterKind::Const {
-        type_reference: carrier,
-    };
+        .mutate_handle(parameters.start(), |parameter| {
+            parameter.kind = TypeParameterKind::Const {
+                type_reference: carrier,
+            };
+        });
     assert!(
         typed_trees::static_operand_binding::named_type(&mut program, &selected, relay.machine)
             .is_err(),
@@ -1122,7 +1125,7 @@ fn counted_at(value: i64) -> Source {
     let program = &mut source.program;
     let statements = only_state(program, source.counted).statement_nodes;
     let handle = statements.handles().next().expect("one call");
-    let StatementNode::Call(call) = program.statement_table.statement_mut(handle) else {
+    let Some(call) = program.statement_table.call_mut(handle) else {
         panic!("one call");
     };
     call.machine_arguments = Box::new([literal.clone()]);
@@ -1508,9 +1511,13 @@ fn an_unserved_child_telescope_leaves_the_whole_specialization_unwritten() {
     let child = program.machine_by_symbol(nested.machine).unwrap();
     let own = child.type_parameters.handles().last().unwrap();
     let child_state = child.states.start();
-    program.data_type_parameters.get_mut(own).kind = TypeParameterKind::Const {
-        type_reference: wide_type,
-    };
+    program
+        .data_type_parameters
+        .mutate_handle(own, |parameter| {
+            parameter.kind = TypeParameterKind::Const {
+                type_reference: wide_type,
+            };
+        });
     let enclosing = named(&mut program, relay.parameter, "T");
     let item = program.machine_states.get(child_state).parameters.start();
     program.state_parameters.get_mut(item).type_reference = enclosing;
@@ -1803,19 +1810,21 @@ fn copied_progress_keeps_its_promise_and_rebinds_private_witnesses() {
             .iter()
             .position(|machine| machine.symbol == relay.machine)
             .unwrap();
-        let original = program.machine_mut(position);
-        original.termination_plan.interface =
-            TerminationInterface::Published(TerminationGuarantee::Terminates {
-                premises: vec![ProgressPremise {
-                    profile: SemanticDomainId::default(),
-                    subject: ProgressSubject {
-                        root: relay.item,
-                        projections: Vec::new(),
-                    },
-                }],
-            });
-        original.termination_plan.implementation_witness = Some(witness.clone());
-        let original_plan = original.termination_plan.clone();
+        let original_plan = {
+            let mut original = program.machine_mut(position);
+            original.termination_plan.interface =
+                TerminationInterface::Published(TerminationGuarantee::Terminates {
+                    premises: vec![ProgressPremise {
+                        profile: SemanticDomainId::default(),
+                        subject: ProgressSubject {
+                            root: relay.item,
+                            projections: Vec::new(),
+                        },
+                    }],
+                });
+            original.termination_plan.implementation_witness = Some(witness.clone());
+            original.termination_plan.clone()
+        };
         if !missing_custody {
             program.ranking_expression_custody.push(
                 crate::source_state::ranking::RankingExpressionCustody {
@@ -2036,12 +2045,12 @@ fn callback_consumer(source: &mut Source) -> CallbackConsumer {
             symbol: callback,
             name: Identifier::from("Visit"),
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(StateSignature {
+                contract: MachineParameterContract::Structural(Box::new(StateSignature {
                     symbol: callback,
                     parameters,
                     return_type: reference,
                     ..Default::default()
-                }),
+                })),
             },
             ..Default::default()
         },
@@ -2827,7 +2836,7 @@ fn copied_statement_applications_rewrite_structural_type_operands() {
     let source_statement = only_state(program, source.relay.machine)
         .statement_nodes
         .start();
-    let StatementNode::Call(call) = program.statement_table.statement_mut(source_statement) else {
+    let Some(call) = program.statement_table.call_mut(source_statement) else {
         panic!("call")
     };
     call.machine_arguments[0] = StaticMachineArgument {
@@ -2928,7 +2937,7 @@ fn an_open_consumer_keeps_its_call_arguments_and_application_in_agreement() {
     let statement = only_state(&source.program, source.relay.machine)
         .statement_nodes
         .start();
-    let StatementNode::Call(call) = source.program.statement_table.statement_mut(statement) else {
+    let Some(call) = source.program.statement_table.call_mut(statement) else {
         panic!("call")
     };
     call.machine_arguments[1]
@@ -2973,14 +2982,19 @@ fn nested_const_callback_applications_keep_their_values_in_the_selected_tuple() 
         .program
         .data_type_parameter_handle_by_symbol(consumer.callback)
         .unwrap();
-    let TypeParameterKind::Machine {
-        contract: MachineParameterContract::Structural(signature),
-    } = &mut source.program.data_type_parameters.get_mut(binder).kind
-    else {
-        panic!("binder")
-    };
-    signature.parameters = HandleSpan::empty();
-    signature.return_type = unit;
+    source
+        .program
+        .data_type_parameters
+        .mutate_handle(binder, |parameter| {
+            let TypeParameterKind::Machine {
+                contract: MachineParameterContract::Structural(signature),
+            } = &mut parameter.kind
+            else {
+                panic!("binder")
+            };
+            signature.parameters = HandleSpan::empty();
+            signature.return_type = unit;
+        });
     let state = source
         .program
         .machine_by_symbol(consumer.machine)

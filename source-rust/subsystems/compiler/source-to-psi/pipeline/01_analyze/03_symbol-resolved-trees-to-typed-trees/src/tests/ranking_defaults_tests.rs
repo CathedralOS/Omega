@@ -113,14 +113,16 @@ fn ranking_defaults_preserve_exact_binders_and_bound_shell_traversal() {
         .get_mut(entry.parameters.handle_at(0))
         .type_reference = reference;
     let settle = |program: &mut TypedTrees| {
-        let witness = program
-            .machine_mut(0)
-            .termination_plan
-            .implementation_witness
-            .as_mut()
-            .unwrap();
-        witness.ranking_view = RankingViewId::NULL;
-        witness.view_path.clear();
+        {
+            let mut machine = program.machine_mut(0);
+            let witness = machine
+                .termination_plan
+                .implementation_witness
+                .as_mut()
+                .unwrap();
+            witness.ranking_view = RankingViewId::NULL;
+            witness.view_path.clear();
+        }
         program.ranking_expression_custody[0].view =
             source_declarations::RankingViewSelection::Unresolved;
         crate::lowerer::progress::settle_machine_ranking_defaults(program, &Default::default());

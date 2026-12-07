@@ -51,6 +51,64 @@ pub fn weak_head_normalize(
     weak_head_normalize_retaining(arena, signature, term, budget, &|_| false)
 }
 
+const INLINE_FRAMES: usize = 16;
+
+struct FrameStack {
+    inline: [(TermHandle, usize); INLINE_FRAMES],
+    len: usize,
+    spill: Vec<(TermHandle, usize)>,
+}
+
+impl Default for FrameStack {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            inline: [(TermHandle::invalid(), 0); INLINE_FRAMES],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
+}
+
+impl FrameStack {
+    #[inline]
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    fn push(&mut self, frame: (TermHandle, usize)) {
+        if self.len < INLINE_FRAMES {
+            self.inline[self.len] = frame;
+        } else {
+            self.spill.push(frame);
+        }
+        self.len += 1;
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<(TermHandle, usize)> {
+        if self.len == 0 {
+            return None;
+        }
+        self.len -= 1;
+        if self.len < INLINE_FRAMES {
+            Some(self.inline[self.len])
+        } else {
+            self.spill.pop()
+        }
+    }
+
+    #[inline]
+    fn get(&self, index: usize) -> (TermHandle, usize) {
+        if index < INLINE_FRAMES {
+            self.inline[index]
+        } else {
+            self.spill[index - INLINE_FRAMES]
+        }
+    }
+}
+
 pub fn weak_head_normalize_retaining(
     arena: &mut TermArena,
     signature: &Signature,
@@ -63,14 +121,14 @@ pub fn weak_head_normalize_retaining(
         return Ok(term);
     }
     struct PendingMajor {
-        frames: Vec<(TermHandle, usize)>,
+        frames: FrameStack,
         recursor_term: TermHandle,
         recursor_index: u32,
         levels: Vec<super::term::Level>,
         needed: usize,
     }
     let mut current = term;
-    let mut frames = Vec::new();
+    let mut frames = FrameStack::default();
     let mut pending_majors: Vec<PendingMajor> = Vec::new();
     let mut focus = true;
     'normalize: loop {
@@ -109,17 +167,15 @@ pub fn weak_head_normalize_retaining(
                             let needed = recursor.total_args();
                             if frames.len() >= needed
                                 && levels.len() == recursor.inductive_level_arity as usize + 1
-                                && frames[frames.len() - needed..]
-                                    .iter()
-                                    .all(|&(parent, slot)| {
-                                        slot == 0
-                                            && matches!(arena.node(parent), Term::Apply { .. })
-                                    })
+                                && (frames.len() - needed..frames.len()).all(|i| {
+                                    let (parent, slot) = frames.get(i);
+                                    slot == 0 && matches!(arena.node(parent), Term::Apply { .. })
+                                })
                             {
                                 let levels = levels.clone();
                                 let Term::Apply {
                                     argument: major, ..
-                                } = *arena.node(frames[frames.len() - needed].0)
+                                } = *arena.node(frames.get(frames.len() - needed).0)
                                 else {
                                     unreachable!()
                                 };
@@ -224,16 +280,16 @@ pub fn weak_head_normalize_retaining(
                     let mut expected_fn = current;
                     let mut chain_ok = true;
                     for i in (start..frames.len()).rev() {
-                        if let Term::Apply { function, .. } = *arena.node(frames[i].0)
+                        if let Term::Apply { function, .. } = *arena.node(frames.get(i).0)
                             && function == expected_fn
                         {
-                            expected_fn = frames[i].0;
+                            expected_fn = frames.get(i).0;
                         } else {
                             chain_ok = false;
                             break;
                         }
                     }
-                    chain_ok.then_some(frames[start].0)
+                    chain_ok.then_some(frames.get(start).0)
                 };
                 let mut rec_args = Vec::with_capacity(needed);
                 for _ in 0..needed {

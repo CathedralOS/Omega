@@ -402,12 +402,16 @@ fn assignment_places_keep_applied_fields_and_refuse_foreign_or_duplicate_binders
         .expect("retained actual application")
         .members
         .start();
-    let DataMember::Field(field) = program.data_members.get_mut(applied_field) else {
-        panic!("field")
+    let original = {
+        let mut member = program.data_members.get_mut(applied_field);
+        let DataMember::Field(field) = &mut *member else {
+            panic!("field")
+        };
+        let original = field.type_reference;
+        field.type_reference =
+            TypeReferenceHandle::from_parts(original.arena_index(), original.generation() + 1);
+        original
     };
-    let original = field.type_reference;
-    field.type_reference =
-        TypeReferenceHandle::from_parts(original.arena_index(), original.generation() + 1);
     let error = declared_place_type(
         &program,
         &program.machine_states(&program.machines()[0])[0],
@@ -418,10 +422,13 @@ fn assignment_places_keep_applied_fields_and_refuse_foreign_or_duplicate_binders
         error.message,
         "typing could not complete the check (assignment field identity)"
     );
-    let DataMember::Field(field) = program.data_members.get_mut(applied_field) else {
-        panic!("field")
-    };
-    field.type_reference = original;
+    {
+        let mut member = program.data_members.get_mut(applied_field);
+        let DataMember::Field(field) = &mut *member else {
+            panic!("field")
+        };
+        field.type_reference = original;
+    }
     let array = program
         .type_reference_table
         .type_reference(original)

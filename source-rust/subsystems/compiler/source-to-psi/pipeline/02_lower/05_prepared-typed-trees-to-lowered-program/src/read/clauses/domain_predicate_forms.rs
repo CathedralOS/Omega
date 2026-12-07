@@ -231,17 +231,47 @@ impl Program<'_> {
                     program.with_subject_clause_calls(id, parameters.clone(), |program| {
                         let mut clauses = Vec::new();
                         for fact in typed.proof_facts.span_or_empty(domain.facts) {
-                            let expression = program.fact(id, fact)?;
-                            let clause =
-                                program.clause(id, &scope, expression).map_err(|refusal| {
-                                    program.read_failure_at(
-                                        refusal,
-                                        domain.symbol,
-                                        "the domain predicate",
-                                    )
-                                })?;
+                            let (clause, text) = match fact {
+                                crate::source_state::domain::ProofFact::Membership(membership) => {
+                                    match program
+                                        .runtime_membership_clause(id, &scope, membership)
+                                        .map_err(|refusal| {
+                                            program.read_failure_at(
+                                                refusal,
+                                                domain.symbol,
+                                                "the domain predicate",
+                                            )
+                                        })? {
+                                        Some(pair) => pair,
+                                        None => continue,
+                                    }
+                                }
+                                crate::source_state::domain::ProofFact::Proposition(
+                                    application,
+                                ) => program.named_proposition(id, &scope, application).map_err(
+                                    |refusal| {
+                                        program.read_failure_at(
+                                            refusal,
+                                            domain.symbol,
+                                            "the domain predicate",
+                                        )
+                                    },
+                                )?,
+                                crate::source_state::domain::ProofFact::Expression(expression) => {
+                                    let clause = program.clause(id, &scope, *expression).map_err(
+                                        |refusal| {
+                                            program.read_failure_at(
+                                                refusal,
+                                                domain.symbol,
+                                                "the domain predicate",
+                                            )
+                                        },
+                                    )?;
+                                    (clause, program.clause_text(&slots, *expression))
+                                }
+                            };
                             program.enclosing_requires.push(clause.clone());
-                            requires_text.push(program.clause_text(&slots, expression));
+                            requires_text.push(text);
                             clauses.push(clause);
                         }
                         Ok(clauses)
@@ -496,9 +526,14 @@ impl Program<'_> {
                             program.read_failure_at(refusal, domain.symbol, "the domain predicate")
                         })?
                         .map_or(Proposition::Truth, |(clause, _)| clause),
-                    _ => {
-                        let expression = program.fact(id, fact)?;
-                        program.clause(id, &scope, expression).map_err(|refusal| {
+                    crate::source_state::domain::ProofFact::Proposition(application) => program
+                        .named_proposition(id, &scope, application)
+                        .map(|(clause, _)| clause)
+                        .map_err(|refusal| {
+                            program.read_failure_at(refusal, domain.symbol, "the domain predicate")
+                        })?,
+                    crate::source_state::domain::ProofFact::Expression(expression) => {
+                        program.clause(id, &scope, *expression).map_err(|refusal| {
                             program.read_failure_at(refusal, domain.symbol, "the domain predicate")
                         })?
                     }

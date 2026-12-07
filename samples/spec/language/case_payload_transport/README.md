@@ -54,7 +54,7 @@ done
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `conservation contract` / `STATIC-MACHINE-MIGRATION` (`TASKS.md`).
+- **Parent outcome:** conservation contract under static-machine semantics.
 - **Ticket:** `7eb79955174c45268e495b9239a45bd5` (previous `f665f940b5224387926cac45f2b04b8d`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for tagged `case` variant payload bounds across value transport. Specifically, constructing or matching a `case` variant carrying a payload (`Outcome::Ready(value: u64) where value <= 50`) preserves the payload's static bound without dropping path-bound facts or requiring caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

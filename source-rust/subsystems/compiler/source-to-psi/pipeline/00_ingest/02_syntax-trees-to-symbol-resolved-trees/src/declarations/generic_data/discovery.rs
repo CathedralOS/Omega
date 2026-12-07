@@ -16,7 +16,7 @@ pub(super) struct GenericData {
     pub(super) lifetime_parameters: Vec<Identifier>,
     pub(super) parameter_names: Vec<String>,
     pub(super) const_parameter_types: Vec<Option<TypeReferenceHandle>>,
-    pub(super) cleanup_selection: Option<syntax_trees::expression::StaticMachineArgument>,
+    pub(super) cleanup_selection: Option<Box<syntax_trees::expression::StaticMachineArgument>>,
     pub(super) requires_facts: HandleSpan<ProofFact>,
     /*
         The `requires` facts that equate a type binder with known structure.
@@ -28,7 +28,7 @@ pub(super) struct GenericData {
     pub(super) supply_mode: language_core::DataSupplyMode,
     /// A generic quotient's carrier, relation and selected conformance,
     /// each applied at the template's parameters.
-    pub(super) quotient: Option<syntax_trees::item::QuotientDefinition>,
+    pub(super) quotient: Option<Box<syntax_trees::item::QuotientDefinition>>,
 }
 
 pub(super) struct PendingRewrite {

@@ -50,10 +50,16 @@ impl Program<'_> {
                 "core indexing declaration schema differs from its primitive",
             ));
         }
-        if call.unsupported {
-            return Err(refuse_at(
+        if call.has_evidence_arguments {
+            return Err(crate::reject(
                 id,
-                Unserved::Call("core indexing call has unsupported call operands"),
+                source,
+                "core indexing call does not accept evidence arguments",
+            ));
+        }
+        if call.conflicting_metadata {
+            return Err(foreign(
+                "core indexing call carries conflicting call metadata",
             ));
         }
         if call.runtime_receiver {

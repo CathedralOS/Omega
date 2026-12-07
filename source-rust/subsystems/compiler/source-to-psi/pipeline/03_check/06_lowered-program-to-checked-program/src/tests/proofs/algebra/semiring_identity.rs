@@ -70,6 +70,13 @@ fn generic_with_tables(
     source: &str,
     change: impl FnOnce(&mut Vec<terminal_check_tables::mathematics::IdentityTable>),
 ) -> RouteVerdict {
+    generic_with_tables_result(source, change).unwrap()
+}
+
+fn generic_with_tables_result(
+    source: &str,
+    change: impl FnOnce(&mut Vec<terminal_check_tables::mathematics::IdentityTable>),
+) -> Result<RouteVerdict, crate::CompilationRefusal> {
     let typed = crate::tests::build_purpose::frontier_with_core(
         source,
         "machine build_entry() {}",
@@ -111,7 +118,7 @@ fn generic_with_tables(
     let mut parts = crate::judge_compilation(program).into_iter();
     let closure = parts.next().expect("package judgment").unwrap();
     assert!(matches!(closure, RouteVerdict::Accepted(_)), "{closure:?}");
-    let form = parts.next().expect("generic machine judgment").unwrap();
+    let form = parts.next().expect("generic machine judgment");
     for other in parts {
         assert!(matches!(other, Ok(RouteVerdict::Accepted(_))), "{other:?}");
     }
@@ -183,9 +190,9 @@ fn semiring_identity_starts_from_the_forms_identity_table() {
 /// table. The obligation does not declare the law itself; it is refused.
 #[test]
 fn a_cited_law_missing_from_the_identity_table_is_refused() {
-    let verdict = generic_with_tables(CITED, |tables| tables[0].laws.clear());
-    assert_refused_for(
-        verdict,
+    let result = generic_with_tables_result(CITED, |tables| tables[0].laws.clear());
+    assert_foreign_defect_for(
+        result,
         "a cited law that is not in the form's Identity table",
     );
 }
@@ -194,12 +201,12 @@ fn a_cited_law_missing_from_the_identity_table_is_refused() {
 /// goal that applies it is refused rather than given a declaration of its own.
 #[test]
 fn a_trait_operation_missing_from_the_identity_table_is_refused() {
-    let verdict = generic_with_tables(CITED, |tables| {
+    let result = generic_with_tables_result(CITED, |tables| {
         tables[0].operations.clear();
         tables[0].laws.clear();
     });
-    assert_refused_for(
-        verdict,
+    assert_foreign_defect_for(
+        result,
         "a trait operation that is not in the form's Identity table",
     );
 }
@@ -209,23 +216,32 @@ fn a_trait_operation_missing_from_the_identity_table_is_refused() {
 /// form, with the reason.
 #[test]
 fn an_identity_table_the_kernel_refuses_refuses_the_forms_identities() {
-    let verdict = generic_with_tables(CITED, |tables| {
+    let result = generic_with_tables_result(CITED, |tables| {
         let table = &mut tables[0];
         let mut twice = table.operations[0].clone();
         twice.result =
             semantic_vocabulary::ClauseCarrier::Scalar(semantic_vocabulary::ScalarType::Boolean);
         table.operations.push(twice);
     });
-    assert_refused_for(verdict, "the machine's Identity table cannot be declared");
+    assert_foreign_defect_for(result, "the machine's Identity table cannot be declared");
 }
 
-fn assert_refused_for(verdict: RouteVerdict, reason: &str) {
-    let text = format!("{verdict:?}");
-    assert!(
-        !matches!(verdict, RouteVerdict::Accepted(_)),
-        "the guarantee must not be judged: {text}"
+fn assert_foreign_defect_for(
+    result: Result<RouteVerdict, crate::CompilationRefusal>,
+    reason: &str,
+) {
+    let Err(crate::CompilationRefusal::Elaboration(refusal)) = result else {
+        panic!("corrupted Identity table must refuse as an elaboration defect: {result:?}");
+    };
+    assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity,
+        "{refusal:?}"
     );
-    assert!(text.contains(reason), "expected `{reason}`: {text}");
+    assert!(
+        refusal.detail.contains(reason),
+        "expected `{reason}`: {refusal:?}"
+    );
 }
 
 fn assert_cited_semiring_identity(verdict: RouteVerdict) {

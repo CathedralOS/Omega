@@ -5,6 +5,7 @@
 
 machine compute(counter: @mutable u64) -> u64
 requires $counter == 0
+ensures result == 0
 {
     $counter = $counter + 1;
     0

@@ -50,11 +50,11 @@ impl Fixture {
             symbol: binder,
             name: Identifier::from("Visit"),
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(StateSignature {
+                contract: MachineParameterContract::Structural(Box::new(StateSignature {
                     symbol: binder,
                     return_type: unit,
                     ..Default::default()
-                }),
+                })),
             },
             ..Default::default()
         }]);

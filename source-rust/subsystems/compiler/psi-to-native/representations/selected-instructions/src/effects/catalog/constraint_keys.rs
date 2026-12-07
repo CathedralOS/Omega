@@ -49,6 +49,7 @@ impl SelectedConstraintKeys {
             self.model_specific_read,
             self.model_specific_write,
             self.processor_halt,
+            self.swap_gs_base,
             self.privileged_crash,
             self.interrupt_control,
             self.memory_fence,
@@ -208,8 +209,14 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PrivilegeInterruptReturn => {
                 return self.rows.privilege_interrupt_return;
             }
+            MachineSemanticKind::PrivilegeInterruptReturnFullContext => {
+                return self.rows.privilege_interrupt_return_full_context;
+            }
             MachineSemanticKind::PrivilegeSystemReturn => {
                 return self.rows.privilege_system_return;
+            }
+            MachineSemanticKind::PrivilegeSystemReturnFullContext => {
+                return self.rows.privilege_system_return_full_context;
             }
             MachineSemanticKind::ControlRegisterRead => return self.rows.control_register_read,
             MachineSemanticKind::ControlRegisterWrite => {
@@ -220,6 +227,7 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::ModelSpecificRead => return self.rows.model_specific_read,
             MachineSemanticKind::ModelSpecificWrite => return self.rows.model_specific_write,
             MachineSemanticKind::ProcessorHalt => return self.rows.processor_halt,
+            MachineSemanticKind::SwapGsBase => return self.rows.swap_gs_base,
             MachineSemanticKind::InterruptControl => return self.rows.interrupt_control,
             MachineSemanticKind::MemoryFence => return self.rows.memory_fence,
             MachineSemanticKind::AtomicFence => return self.rows.atomic_fence,

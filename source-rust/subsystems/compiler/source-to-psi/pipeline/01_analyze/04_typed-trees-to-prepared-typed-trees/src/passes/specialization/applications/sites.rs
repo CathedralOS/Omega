@@ -127,10 +127,7 @@ impl Site {
                 })
             }
             Self::Statement(handle) => {
-                let StatementNode::Call(call) = program.statement_table.statement_mut(handle)
-                else {
-                    return None;
-                };
+                let call = program.statement_table.call_mut(handle)?;
                 Some(StaticCallFields {
                     target: &mut call.target_symbol,
                     parameter: &mut call.static_machine_parameter,
@@ -240,7 +237,7 @@ impl Site {
                 let arguments = program
                     .statement_table
                     .insert_expression_handles(prefix.into_iter().chain(existing));
-                if let StatementNode::Call(call) = program.statement_table.statement_mut(handle) {
+                if let Some(call) = program.statement_table.call_mut(handle) {
                     call.target_symbol = target;
                     call.machine_arguments = Box::new([]);
                     call.arguments = arguments;

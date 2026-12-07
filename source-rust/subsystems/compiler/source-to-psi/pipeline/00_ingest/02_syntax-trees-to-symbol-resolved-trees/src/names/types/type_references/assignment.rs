@@ -1035,7 +1035,7 @@ pub(in crate::names) fn assign_type_reference_with_definitions(
         crate::source_resolved::types::TypeReference::AliasUse {
             expansion,
             application,
-            definition_references: own_references,
+            provenance,
             ..
         } => {
             assign_type_reference_with_definitions(
@@ -1047,7 +1047,7 @@ pub(in crate::names) fn assign_type_reference_with_definitions(
                 definition_references,
             );
             let mut references = definition_references.to_vec();
-            references.extend_from_slice(own_references);
+            references.extend_from_slice(&provenance.definition_references);
             assign_type_reference_with_definitions(
                 symbols,
                 child_type_references,
@@ -1232,7 +1232,6 @@ pub(crate) fn bind_service_application_arguments(
         let context = scopes::ContractScopeContext {
             attached_machines: &attached,
             binder_roles: &roles,
-            resolution_indexes: &program.resolution_indexes,
             data_definitions: &program.roots.data_definitions,
             type_aliases: &program.roots.type_aliases,
             conformances: &program.roots.conformances,

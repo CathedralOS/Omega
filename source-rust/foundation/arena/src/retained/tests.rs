@@ -419,6 +419,42 @@ fn equality_keeps_the_generation_used_by_the_next_append() {
 }
 
 #[test]
+fn eq_shared_agrees_with_partial_eq_across_shared_pages_and_splits() {
+    let mut original = RetainedArena::<u32>::new();
+    let first = original.append(10);
+    original.finish_append_page();
+    let second = original.append(20);
+    original.finish_append_page();
+    original.append(30);
+
+    let fork = original.clone();
+    assert!(original.eq_shared(&fork));
+
+    let mut same_values_different_splits = RetainedArena::<u32>::new();
+    same_values_different_splits.append(10);
+    same_values_different_splits.append(20);
+    same_values_different_splits.finish_append_page();
+    same_values_different_splits.append(30);
+    assert!(original.eq_shared(&same_values_different_splits));
+    assert_eq!(original, same_values_different_splits);
+
+    let mut edited = original.clone();
+    *edited.get_mut(first) = 11;
+    assert!(!original.eq_shared(&edited));
+    assert_ne!(original, edited);
+
+    let mut edited_same = original.clone();
+    *edited_same.get_mut(second) = 20;
+    assert!(original.eq_shared(&edited_same));
+    assert_eq!(original, edited_same);
+
+    let mut extended = original.clone();
+    extended.append(40);
+    assert!(!original.eq_shared(&extended));
+    assert_ne!(original, extended);
+}
+
+#[test]
 #[should_panic(expected = "get_mut")]
 fn unresolved_mutation_never_changes_the_default_row() {
     RetainedArena::<u32>::new().get_mut(Handle::invalid());

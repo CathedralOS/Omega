@@ -28,16 +28,17 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/index.omg as index;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/driver/declaration_proofs.omg as proofs;
-use {compiler_source_to_psi}/mono.omg as mono;
-use {compiler_source_to_psi}/lower.omg as lower;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/pipeline/02_lower/00_prepared-program-to-lowered-psi/lower.omg as lower;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_source_to_psi}/psi_opt.omg as popt;
-use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_arm64.omg as arm64;
-use {compiler_psi_to_native}/regalloc.omg as ra;
+use {compiler_source_to_psi}/pipeline/03_check/01_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use {compiler_source_to_psi}/driver/driver.omg as s2p_drv;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit_arm64.omg as arm64;
+use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use cli.omg as cli;
 use stream_code.omg as stream_code;
@@ -5927,7 +5928,7 @@ public machine materialize_stream_stubs_for_file_ex(
             with_fields: bool
         ) requires prog.decl_count < 511, fid < 64 terminates? {
             let clean_flags: u8 = e.flags & (~|arena|::FLAG_HAS_BODY);
-            let bsz: u64 = match e.kind == |arena|::DECL_MACHINE || e.kind == |arena|::DECL_CONST {
+            let bsz: u64 = match e.kind == |arena|::DECL_MACHINE || e.kind == |arena|::DECL_CONST || e.kind == |arena|::DECL_MATH_DEF {
                 true -> (e.ret_ty as u64),
                 _ -> e.const_val
             };
@@ -5949,7 +5950,7 @@ public machine materialize_stream_stubs_for_file_ex(
             let cas_l: u64 = match is_arr_c { true -> (e.const_val & 16777215), _ -> 0 };
             let is_rec: bool = with_fields && e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) == 0 && e.sub_count > 0;
             let is_sum: bool = e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) != 0 && e.sub_count > 0;
-            let is_mach: bool = e.kind == |arena|::DECL_MACHINE && e.sub_count > 0;
+            let is_mach: bool = (e.kind == |arena|::DECL_MACHINE || e.kind == |arena|::DECL_MATH_DEF) && e.sub_count > 0;
             let fm: u64 = match is_rec && prog.member_count < 511 {
                 true -> prog.member_count + 1,
                 _ -> match is_sum && prog.variant_count < 127 { true -> prog.variant_count + 1, _ -> 0 }
@@ -5960,7 +5961,7 @@ public machine materialize_stream_stubs_for_file_ex(
             };
             let fp: u64 = match is_mach && prog.param_count < 1023 { true -> prog.param_count + 1, _ -> 0 };
             let pc_mat: u64 = match is_mach { true -> push_stub_params(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0), _ -> 0 };
-            let pcnt: u64 = match e.kind == |arena|::DECL_MACHINE {
+            let pcnt: u64 = match e.kind == |arena|::DECL_MACHINE || e.kind == |arena|::DECL_MATH_DEF {
                 true -> match pc_mat > 0 { true -> pc_mat, _ -> (e.param_count as u64) },
                 _ -> 0
             };
@@ -8097,7 +8098,7 @@ reaches |fsauth|::FilesystemContentRead
     blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         let do_emit: bool = mode == STREAM_MODE_BUILD || mode == STREAM_MODE_SCAN;
         let chk_ok: bool = match do_emit && ir.block_count < 256 {
-            true -> |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_opt).ok,
+            true -> |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_opt).ok,
             _ -> |chk|::check_machine(prog, ir, cs)
         };
         transition !chk_ok {

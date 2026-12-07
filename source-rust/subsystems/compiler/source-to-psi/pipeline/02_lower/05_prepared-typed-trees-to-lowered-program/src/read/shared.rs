@@ -99,9 +99,10 @@ impl SharedProgram {
     ) -> Result<&[(source_text::SourceId, [u8; 32])], &str> {
         self.exact_toolchain_sources
             .get_or_init(|| {
-                source_admission::source_identity::toolchain_source_identities(
-                    typed.symbols.source_files(),
-                )
+                typed
+                    .symbols
+                    .toolchain_source_identities()
+                    .map(<[(source_text::SourceId, [u8; 32])]>::to_vec)
             })
             .as_deref()
             .map_err(String::as_str)

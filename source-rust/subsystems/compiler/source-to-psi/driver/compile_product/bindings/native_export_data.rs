@@ -131,16 +131,16 @@ pub(crate) fn partition_root_and_callback_bindings(
     if callback_requests.is_empty() {
         return Ok((program_entries, Vec::new()));
     }
-    let exact_sources = source_admission::source_identity::toolchain_source_identities(
-        typed.symbols.source_files(),
-    )
-    .map_err(|reason| {
+    let exact_sources = typed
+        .symbols
+        .toolchain_source_identities()
+        .map_err(|reason| {
         vec![Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)]
     })?;
     let mut bindings: Vec<PrivateCallbackSlotBinding> = Vec::with_capacity(callback_requests.len());
     let mut diagnostics = Vec::new();
     for request in callback_requests {
-        match resolve_private_callback_binding(typed, request, &exact_sources) {
+        match resolve_private_callback_binding(typed, request, exact_sources) {
             Ok(binding) => {
                 if let Some(existing) = bindings
                     .iter()

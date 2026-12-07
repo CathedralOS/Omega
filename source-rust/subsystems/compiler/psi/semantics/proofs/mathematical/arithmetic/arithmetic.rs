@@ -15,15 +15,23 @@ use std::cell::RefCell;
 
 use crate::PlainData;
 use crate::plain_data::PlainField;
-use crate::signature::Declaration;
+use crate::signature::{Declaration, Signature};
 use crate::substitution::shift;
 use crate::term::{Level, Sort, Term, TermArena, TermHandle};
 
+mod binary;
 mod bitwise;
+pub use binary::{
+    BinaryArithOps, BinaryDivSqrtOps, BinaryIntBridge, BinaryOps, BinaryOrderLaws, bin_int_literal,
+    bin_pos_literal,
+};
 mod clamp;
 mod compare;
 mod core;
 mod div;
+mod ieee;
+mod ieee_arith;
+pub use ieee_arith::{IeeeArithOps, IeeeBasicOps, IeeeDivSqrtOps, IeeeNarrowWidenLaw};
 mod mul;
 mod order;
 mod pow2;
@@ -181,6 +189,7 @@ pub struct IntegerClampLaws {
     pub int_clamp_nonneg_lt_of_lt: u32,
     pub int_clamp_range: u32,
     pub int_clamp_range_def_eq: u32,
+    pub int_clamp_range_id: u32,
     pub int_clamp_range_mono: u32,
     pub int_sub_def_eq: u32,
     pub int_sub_lt_monotone_antitone_left: u32,
@@ -365,6 +374,54 @@ pub struct IntegerBinaryAddLaws {
     pub int_add_oo: u32,
 }
 
+/// Declaration indices of checked IEEE-754 meaning carrier, order-key
+/// projection, and `Two`-valued comparison operators over [`IntegerCompareOps`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IeeeOps {
+    pub ieee_meaning: u32,
+    pub ieee_nan: u32,
+    pub ieee_neg_inf: u32,
+    pub ieee_pos_inf: u32,
+    pub ieee_neg_zero: u32,
+    pub ieee_finite: u32,
+    pub ieee_meaning_rec: u32,
+    pub ord_val: u32,
+    pub ieee_to_ord: u32,
+    pub ord_eq: u32,
+    pub ord_lt: u32,
+    pub ord_le: u32,
+    pub ieee_eq: u32,
+    pub ieee_lt: u32,
+    pub ieee_le: u32,
+}
+
+/// Declaration indices of checked IEEE-754 meaning carrier, `Two`-valued
+/// comparison relations, symmetry, transitivity, weakening, and finite-nonzero
+/// identity theorems over [`IntegerCompareLaws`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IeeeOrderLaws {
+    pub ieee_meaning: u32,
+    pub ieee_nan: u32,
+    pub ieee_neg_inf: u32,
+    pub ieee_pos_inf: u32,
+    pub ieee_neg_zero: u32,
+    pub ieee_finite: u32,
+    pub ieee_meaning_rec: u32,
+    pub ieee_eq: u32,
+    pub ieee_lt: u32,
+    pub ieee_le: u32,
+    pub ieee_eq_sym_eq: u32,
+    pub ieee_eq_sym: u32,
+    pub ieee_eq_trans: u32,
+    pub ieee_eq_to_le: u32,
+    pub ieee_lt_to_le: u32,
+    pub ieee_le_trans: u32,
+    pub ieee_lt_trans: u32,
+    pub ieee_lt_le_trans: u32,
+    pub ieee_le_lt_trans: u32,
+    pub ieee_eq_nonzero_finite_to_id: u32,
+}
+
 /// Lazily-emitted checked integer theory in a caller's `(TermArena, Vec<Declaration>)`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IntegerTheory {
@@ -372,6 +429,16 @@ pub struct IntegerTheory {
     compare_ops: Option<IntegerCompareOps>,
     div_ops: Option<IntegerDivOps>,
     bitwise_ops: Option<IntegerBitwiseOps>,
+    binary_ops: Option<BinaryOps>,
+    binary_order: Option<BinaryOrderLaws>,
+    binary_arith: Option<BinaryArithOps>,
+    binary_bridge: Option<BinaryIntBridge>,
+    binary_div_sqrt: Option<BinaryDivSqrtOps>,
+    ieee_ops: Option<IeeeOps>,
+    ieee_basic: Option<IeeeBasicOps>,
+    ieee_narrow_widen: Option<IeeeNarrowWidenLaw>,
+    ieee_arith: Option<IeeeArithOps>,
+    ieee_div_sqrt: Option<IeeeDivSqrtOps>,
     order: Option<IntegerOrderLaws>,
     binary_add: Option<IntegerBinaryAddLaws>,
     clamp: Option<IntegerClampLaws>,
@@ -382,6 +449,7 @@ pub struct IntegerTheory {
     floor_div: Option<IntegerFloorDivLaws>,
     pow2: Option<IntegerPow2Laws>,
     bitwise: Option<IntegerBitwiseLaws>,
+    ieee_order: Option<IeeeOrderLaws>,
 }
 
 impl IntegerTheory {
@@ -649,6 +717,503 @@ impl IntegerTheory {
         self.bitwise = Some(laws);
         Some((c, o, m, p, ops, laws))
     }
+
+    pub fn binary_ops(&self) -> Option<BinaryOps> {
+        self.binary_ops
+    }
+
+    pub fn ensure_binary_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<BinaryOps> {
+        if let Some(ops) = self.binary_ops {
+            return Some(ops);
+        }
+        let ops = binary::emit_binary_ops(arena, declarations)?;
+        self.binary_ops = Some(ops);
+        Some(ops)
+    }
+
+    pub fn ensure_binary_order_laws(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(BinaryOps, BinaryOrderLaws)> {
+        let ops = self.ensure_binary_ops(arena, declarations)?;
+        if let Some(laws) = self.binary_order {
+            return Some((ops, laws));
+        }
+        let laws = binary::emit_binary_order_laws(arena, declarations, ops)?;
+        self.binary_order = Some(laws);
+        Some((ops, laws))
+    }
+
+    pub fn ensure_binary_arith_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(BinaryOps, BinaryArithOps)> {
+        let ops = self.ensure_binary_ops(arena, declarations)?;
+        if let Some(arith) = self.binary_arith {
+            return Some((ops, arith));
+        }
+        let arith = binary::emit_binary_arith_ops(arena, declarations, ops)?;
+        self.binary_arith = Some(arith);
+        Some((ops, arith))
+    }
+
+    pub fn ensure_binary_int_bridge(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(IntegerCore, BinaryOps, BinaryArithOps, BinaryIntBridge)> {
+        let c = self.ensure_core(arena, declarations)?;
+        let (ops, arith) = self.ensure_binary_arith_ops(arena, declarations)?;
+        if let Some(bridge) = self.binary_bridge {
+            return Some((c, ops, arith, bridge));
+        }
+        let bridge = binary::emit_binary_int_bridge(arena, declarations, c, ops, arith)?;
+        self.binary_bridge = Some(bridge);
+        Some((c, ops, arith, bridge))
+    }
+
+    pub fn ensure_binary_div_sqrt_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(BinaryOps, BinaryArithOps, BinaryIntBridge, BinaryDivSqrtOps)> {
+        let (c, o, m) = self.ensure_mul_laws(arena, declarations)?;
+        let (_, cmp) = self.ensure_compare_ops(arena, declarations)?;
+        let (_, _, ba) = self.ensure_binary_add_laws(arena, declarations)?;
+        let (_, ops, arith, bridge) = self.ensure_binary_int_bridge(arena, declarations)?;
+        if let Some(bds) = self.binary_div_sqrt {
+            return Some((ops, arith, bridge, bds));
+        }
+        let bds = binary::emit_binary_div_sqrt_ops(
+            arena,
+            declarations,
+            c,
+            o,
+            m,
+            cmp,
+            ba,
+            ops,
+            arith,
+            bridge,
+        )?;
+        self.binary_div_sqrt = Some(bds);
+        Some((ops, arith, bridge, bds))
+    }
+
+    pub fn ieee_ops(&self) -> Option<IeeeOps> {
+        self.ieee_ops
+    }
+
+    pub fn ensure_ieee_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(BinaryOps, IeeeOps)> {
+        let bin = self.ensure_binary_ops(arena, declarations)?;
+        if let Some(ops) = self.ieee_ops {
+            return Some((bin, ops));
+        }
+        let ops = ieee::emit_ieee_ops(arena, declarations, bin)?;
+        self.ieee_ops = Some(ops);
+        Some((bin, ops))
+    }
+
+    pub fn ieee_order_laws(&self) -> Option<IeeeOrderLaws> {
+        self.ieee_order
+    }
+
+    pub fn ensure_ieee_order_laws(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(BinaryOps, BinaryOrderLaws, IeeeOrderLaws)> {
+        let (bin, ops) = self.ensure_ieee_ops(arena, declarations)?;
+        let (_, bl) = self.ensure_binary_order_laws(arena, declarations)?;
+        if let Some(laws) = self.ieee_order {
+            return Some((bin, bl, laws));
+        }
+        let laws = ieee::emit_ieee_order_laws(arena, declarations, bin, bl, ops)?;
+        self.ieee_order = Some(laws);
+        Some((bin, bl, laws))
+    }
+
+    pub fn ieee_basic_ops(&self) -> Option<IeeeBasicOps> {
+        self.ieee_basic
+    }
+
+    pub fn ensure_ieee_basic_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(BinaryOps, BinaryArithOps, IeeeOps, IeeeBasicOps)> {
+        let (bin, ops) = self.ensure_ieee_ops(arena, declarations)?;
+        let (_, arith) = self.ensure_binary_arith_ops(arena, declarations)?;
+        if let Some(basic) = self.ieee_basic {
+            return Some((bin, arith, ops, basic));
+        }
+        let basic = ieee_arith::emit_ieee_basic_ops(arena, declarations, bin, arith, ops)?;
+        self.ieee_basic = Some(basic);
+        Some((bin, arith, ops, basic))
+    }
+
+    pub fn ensure_ieee_narrow_widen_law(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(
+        BinaryOps,
+        BinaryArithOps,
+        IeeeOps,
+        IeeeBasicOps,
+        IeeeNarrowWidenLaw,
+    )> {
+        let (bin, arith, ops, basic) = self.ensure_ieee_basic_ops(arena, declarations)?;
+        if let Some(law) = self.ieee_narrow_widen {
+            return Some((bin, arith, ops, basic, law));
+        }
+        let law =
+            ieee_arith::emit_ieee_narrow_widen_law(arena, declarations, bin, arith, ops, basic)?;
+        self.ieee_narrow_widen = Some(law);
+        Some((bin, arith, ops, basic, law))
+    }
+
+    pub fn ensure_ieee_arith_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(
+        BinaryOps,
+        BinaryArithOps,
+        IeeeOps,
+        IeeeBasicOps,
+        IeeeArithOps,
+    )> {
+        let (bin, arith, ops, basic) = self.ensure_ieee_basic_ops(arena, declarations)?;
+        if let Some(ia) = self.ieee_arith {
+            return Some((bin, arith, ops, basic, ia));
+        }
+        let ia = ieee_arith::emit_ieee_arith_ops(arena, declarations, bin, arith, ops, basic)?;
+        self.ieee_arith = Some(ia);
+        Some((bin, arith, ops, basic, ia))
+    }
+
+    pub fn ensure_ieee_div_sqrt_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(
+        BinaryOps,
+        BinaryArithOps,
+        BinaryDivSqrtOps,
+        IeeeOps,
+        IeeeBasicOps,
+        IeeeArithOps,
+        IeeeDivSqrtOps,
+    )> {
+        let (bin, arith, _, bds) = self.ensure_binary_div_sqrt_ops(arena, declarations)?;
+        let (_, _, ops, basic, ia) = self.ensure_ieee_arith_ops(arena, declarations)?;
+        if let Some(ids) = self.ieee_div_sqrt {
+            return Some((bin, arith, bds, ops, basic, ia, ids));
+        }
+        let ids = ieee_arith::emit_ieee_div_sqrt_ops(
+            arena,
+            declarations,
+            bin,
+            arith,
+            bds,
+            ops,
+            basic,
+            ia,
+        )?;
+        self.ieee_div_sqrt = Some(ids);
+        Some((bin, arith, bds, ops, basic, ia, ids))
+    }
+}
+
+/// Pre-checked slices of the zero-assumption integer arithmetic theory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum IntegerTheoryTier {
+    /// Base `Nat`, `Int`, arithmetic operators, numerals, and `<`/`<=`.
+    Core,
+    /// `Core` plus additive group, subtraction, order, and discreteness theorems.
+    Order,
+    /// `Order` plus comparison, clamping, and multiplication theorems.
+    Standard,
+    /// `Standard` plus division, remainder, wrapping, and floor-division theorems.
+    Div,
+    /// `Standard` plus power-of-two, binary-addition, and bitwise theorems.
+    Bitwise,
+    /// `Core` plus the binary integer bridge, checked IEEE-754 arithmetic, and
+    /// the widening-narrowing roundtrip theorem.
+    IeeeArith,
+    /// `Bitwise` plus checked binary and IEEE-754 division, square root, and
+    /// the widening-narrowing roundtrip theorem.
+    IeeeDivSqrt,
+}
+
+/// A kernel-verified prefix of [`IntegerTheory`] sealed to its own append-only
+/// [`TermArena`] identity.
+///
+/// Only this module can construct a `CheckedIntegerPrefix`, and every
+/// declaration in it is verified by `check_signature` or `extend_signature`
+/// with zero assumptions. Callers start a certificate from [`Self::instantiate`]
+/// and verify the completed certificate with [`Self::verify_certificate`],
+/// which checks only the declarations after the verified prefix plus the
+/// certificate's own judgment (falling back to full verification if the arena
+/// or prefix signature differs in any way).
+pub struct CheckedIntegerPrefix {
+    frozen: std::sync::Arc<crate::term::FrozenTermPrefix>,
+    prefix_id: u64,
+    signature: Signature,
+    theory: IntegerTheory,
+}
+
+impl CheckedIntegerPrefix {
+    /// Returns the kernel-verified static prefix for `tier`, built and checked
+    /// once per process on first demand.
+    pub fn get(tier: IntegerTheoryTier) -> &'static Self {
+        match tier {
+            IntegerTheoryTier::Core => checked_core_prefix(),
+            IntegerTheoryTier::Order => checked_order_prefix(),
+            IntegerTheoryTier::Standard => checked_standard_prefix(),
+            IntegerTheoryTier::Div => checked_div_prefix(),
+            IntegerTheoryTier::Bitwise => checked_bitwise_prefix(),
+            IntegerTheoryTier::IeeeArith => checked_ieee_arith_prefix(),
+            IntegerTheoryTier::IeeeDivSqrt => checked_ieee_div_sqrt_prefix(),
+        }
+    }
+
+    /// Instantiates a fresh delta `TermArena` backed by the immutable verified
+    /// prefix (O(1) shared base without cloning the prefix's term or intern
+    /// tables), along with the prefix declaration list and theory index map.
+    pub fn instantiate(&self) -> (TermArena, Vec<Declaration>, IntegerTheory) {
+        let mut declarations = Vec::with_capacity(self.signature.len() + 8);
+        declarations.extend_from_slice(self.signature.declarations());
+        (
+            TermArena::from_frozen_prefix(std::sync::Arc::clone(&self.frozen)),
+            declarations,
+            self.theory,
+        )
+    }
+
+    /// Verifies `certificate` in `arena`, skipping re-verification of the
+    /// already-checked prefix declarations when `arena` still carries this
+    /// prefix's append-only identity and `certificate.signature` begins with
+    /// the exact verified prefix declarations. Any mismatch falls back to full
+    /// `verify_mathematical_certificate`.
+    pub fn verify_certificate(
+        &self,
+        arena: &mut TermArena,
+        certificate: &crate::MathematicalCertificate,
+        budget: &mut crate::Budget,
+    ) -> Result<(), crate::CoreError> {
+        let prefix_len = self.signature.len();
+        if self.prefix_id == 0
+            || arena.prefix_id() != self.prefix_id
+            || !arena.is_all_valid_and_interned()
+            || certificate.signature.len() < prefix_len
+            || certificate.signature[..prefix_len] != *self.signature.declarations()
+        {
+            return crate::verify_mathematical_certificate(arena, certificate, budget);
+        }
+        for declaration in &certificate.signature[prefix_len..] {
+            arena
+                .try_node(declaration.ty)
+                .ok_or(crate::CoreError::DummyTerm)?;
+            if let Some(body) = declaration.body {
+                arena.try_node(body).ok_or(crate::CoreError::DummyTerm)?;
+            }
+        }
+        let mut inferred = crate::typing::InferredTypes::new();
+        let signature = crate::signature::check_signature_extension_with_cache(
+            arena,
+            self.signature.clone(),
+            &certificate.signature,
+            prefix_len,
+            budget,
+            &mut inferred,
+        )
+        .map_err(|failure| failure.error)?;
+        crate::certificate::verify_certificate_judgment_with_signature(
+            arena,
+            &signature,
+            &mut inferred,
+            certificate.level_arity,
+            &certificate.context,
+            certificate.term,
+            certificate.expected,
+            budget,
+        )
+    }
+
+    fn extend_from(
+        base: &Self,
+        emit: impl FnOnce(&mut IntegerTheory, &mut TermArena, &mut Vec<Declaration>),
+    ) -> Self {
+        let (mut arena, mut declarations, mut theory) = base.instantiate();
+        let start = declarations.len();
+        emit(&mut theory, &mut arena, &mut declarations);
+        let mut budget = crate::Budget::new(crate::DEFAULT_CONVERSION_STEPS);
+        let signature = crate::signature::extend_signature(
+            &mut arena,
+            &base.signature,
+            &declarations[start..],
+            &mut budget,
+        )
+        .expect("static integer arithmetic theory extension must check in kernel");
+        let frozen = arena.seal_frozen_prefix();
+        let prefix_id = frozen.prefix_id();
+        Self {
+            frozen,
+            prefix_id,
+            signature,
+            theory,
+        }
+    }
+}
+
+fn checked_core_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        let mut arena = TermArena::new();
+        let mut declarations = Vec::new();
+        let mut theory = IntegerTheory::default();
+        theory
+            .ensure_core(&mut arena, &mut declarations)
+            .expect("emit integer core theory");
+        let mut budget = crate::Budget::new(crate::DEFAULT_CONVERSION_STEPS);
+        let signature = crate::signature::check_signature(&mut arena, &declarations, &mut budget)
+            .expect("static integer core theory must check in kernel");
+        let frozen = arena.seal_frozen_prefix();
+        let prefix_id = frozen.prefix_id();
+        CheckedIntegerPrefix {
+            frozen,
+            prefix_id,
+            signature,
+            theory,
+        }
+    })
+}
+
+fn checked_order_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        CheckedIntegerPrefix::extend_from(checked_core_prefix(), |theory, arena, declarations| {
+            theory
+                .ensure_order_laws(arena, declarations)
+                .expect("emit integer order laws");
+        })
+    })
+}
+
+fn checked_standard_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        CheckedIntegerPrefix::extend_from(checked_order_prefix(), |theory, arena, declarations| {
+            theory
+                .ensure_compare_laws(arena, declarations)
+                .expect("emit integer compare laws");
+            theory
+                .ensure_clamp_laws(arena, declarations)
+                .expect("emit integer clamp laws");
+            theory
+                .ensure_mul_laws(arena, declarations)
+                .expect("emit integer mul laws");
+            theory
+                .ensure_pow2_laws(arena, declarations)
+                .expect("emit integer pow2 laws");
+        })
+    })
+}
+
+fn checked_div_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        CheckedIntegerPrefix::extend_from(
+            checked_standard_prefix(),
+            |theory, arena, declarations| {
+                theory
+                    .ensure_div_laws(arena, declarations)
+                    .expect("emit integer div laws");
+                theory
+                    .ensure_wrap_laws(arena, declarations)
+                    .expect("emit integer wrap laws");
+                theory
+                    .ensure_floor_div_laws(arena, declarations)
+                    .expect("emit integer floor div laws");
+            },
+        )
+    })
+}
+
+fn checked_bitwise_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        CheckedIntegerPrefix::extend_from(
+            checked_standard_prefix(),
+            |theory, arena, declarations| {
+                theory
+                    .ensure_bitwise_laws(arena, declarations)
+                    .expect("emit integer bitwise laws");
+            },
+        )
+    })
+}
+
+fn checked_ieee_arith_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        let with_bridge = CheckedIntegerPrefix::extend_from(
+            checked_core_prefix(),
+            |theory, arena, declarations| {
+                theory
+                    .ensure_binary_int_bridge(arena, declarations)
+                    .expect("emit binary int bridge");
+                theory
+                    .ensure_ieee_arith_ops(arena, declarations)
+                    .expect("emit ieee arith ops");
+            },
+        );
+        CheckedIntegerPrefix::extend_from(&with_bridge, |theory, arena, declarations| {
+            theory
+                .ensure_ieee_narrow_widen_law(arena, declarations)
+                .expect("emit ieee narrow widen law");
+        })
+    })
+}
+
+fn checked_ieee_div_sqrt_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        let with_bds = CheckedIntegerPrefix::extend_from(
+            checked_bitwise_prefix(),
+            |theory, arena, declarations| {
+                theory
+                    .ensure_binary_div_sqrt_ops(arena, declarations)
+                    .expect("emit binary div/sqrt ops");
+            },
+        );
+        let with_arith =
+            CheckedIntegerPrefix::extend_from(&with_bds, |theory, arena, declarations| {
+                theory
+                    .ensure_ieee_arith_ops(arena, declarations)
+                    .expect("emit ieee arith ops");
+                theory
+                    .ensure_ieee_narrow_widen_law(arena, declarations)
+                    .expect("emit ieee narrow widen law");
+            });
+        CheckedIntegerPrefix::extend_from(&with_arith, |theory, arena, declarations| {
+            theory
+                .ensure_ieee_div_sqrt_ops(arena, declarations)
+                .expect("emit ieee div/sqrt ops");
+        })
+    })
 }
 
 /// Named-binder term builder over `TermArena` for readable, de-Bruijn-safe proof construction.

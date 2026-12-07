@@ -16,7 +16,7 @@
 //! 1-step iota-reduction during weak-head normalization.
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::conversion::{Budget, weak_head_normalize};
 use super::signature::{Declaration, DeclarationKind, Signature, SignatureCheckError};
@@ -60,7 +60,7 @@ pub(crate) struct RecursorInfo {
     pub num_params: usize,
     pub num_indices: usize,
     pub num_minors: usize,
-    pub rules: Rc<Vec<RecursorRule>>,
+    pub rules: Arc<Vec<RecursorRule>>,
 }
 
 impl RecursorInfo {
@@ -496,7 +496,7 @@ pub(crate) fn check_inductive_block(
             recursive_fields: parsed.recursive_fields,
         });
     }
-    let shared_rules = Rc::new(rules);
+    let shared_rules = Arc::new(rules);
     for (m, &ni) in index_counts.iter().enumerate() {
         let rec_idx = base + num_mutual + num_constructors + m as u32;
         signature.push(declarations[position + nm + nc + m].clone());
@@ -510,7 +510,7 @@ pub(crate) fn check_inductive_block(
                 num_params: np,
                 num_indices: ni,
                 num_minors: nc,
-                rules: Rc::clone(&shared_rules),
+                rules: Arc::clone(&shared_rules),
             },
         );
     }

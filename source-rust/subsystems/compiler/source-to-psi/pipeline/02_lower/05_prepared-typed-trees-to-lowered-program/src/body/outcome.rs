@@ -494,7 +494,10 @@ impl<'b> Walk<'b> {
                     }
                 }
                 Statement::PrivilegeExit {
-                    operands, frame, ..
+                    operands,
+                    frame,
+                    restored_registers,
+                    ..
                 } => {
                     for operand in operands {
                         if !self.expression(machine, operand)? {
@@ -503,6 +506,11 @@ impl<'b> Walk<'b> {
                     }
                     if let Some((frame_expr, _)) = frame
                         && !self.expression(machine, frame_expr)?
+                    {
+                        return Ok(normal);
+                    }
+                    if let Some((regs_expr, _)) = restored_registers
+                        && !self.expression(machine, regs_expr)?
                     {
                         return Ok(normal);
                     }

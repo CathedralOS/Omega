@@ -102,6 +102,7 @@ impl CompilerIntrinsicExecutionIdentity {
             O::SegmentReload(kind) => return Some(Self::SegmentReload(kind)),
             O::SegmentRead(register) => return Some(Self::SegmentRead(register)),
             O::ProcessorHalt => B::AsmHlt,
+            O::SwapGsBase => B::AsmSwapGs,
             O::MemoryFence(kind) => match kind {
                 terminal_psi::MemoryFenceKind::Load => B::AsmLoadFence,
                 terminal_psi::MemoryFenceKind::Store => B::AsmStoreFence,
@@ -124,14 +125,18 @@ impl CompilerIntrinsicExecutionIdentity {
             }
             O::FxState(terminal_psi::FxStateOperation::Save) => B::AsmFxSave64,
             O::FxState(terminal_psi::FxStateOperation::Restore) => B::AsmFxRstor64,
-            O::PrivilegeExit(terminal_psi::PrivilegeExitKind::InterruptReturn) => {
-                B::AsmInterruptReturn
-            }
-            O::PrivilegeExit(terminal_psi::PrivilegeExitKind::SystemReturn) => B::AsmSystemReturn,
+            O::PrivilegeExit(
+                terminal_psi::PrivilegeExitKind::InterruptReturn
+                | terminal_psi::PrivilegeExitKind::InterruptReturnFullContext,
+            ) => B::AsmInterruptReturn,
+            O::PrivilegeExit(
+                terminal_psi::PrivilegeExitKind::SystemReturn
+                | terminal_psi::PrivilegeExitKind::SystemReturnFullContext,
+            ) => B::AsmSystemReturn,
             O::PortRead => B::AsmPortIn,
             O::PortWrite => B::AsmPortOut,
             O::ModelSpecificRead => B::AsmReadMsr,
-            O::ModelSpecificWrite => B::AsmWriteMsr,
+            O::ModelSpecificWrite | O::ModelSpecificEntryWrite => B::AsmWriteMsr,
             O::SystemRead(register) => match register {
                 R::Control(C::Cr0) => B::AsmReadCr0,
                 R::Control(C::Cr2) => B::AsmReadCr2,

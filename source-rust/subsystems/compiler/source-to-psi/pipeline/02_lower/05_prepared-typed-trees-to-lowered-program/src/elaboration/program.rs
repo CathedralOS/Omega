@@ -846,9 +846,29 @@ pub(super) fn lower_program_with_parallel<'source>(
                     .iter()
                     .filter(|applied| applied.owner == lowered_id || applied.everywhere)
                     .filter_map(|applied| {
-                        let callee = source.symbols.iter().find_map(|(id, symbol)| {
-                            (*symbol == applied.realization).then_some(id)
-                        })?;
+                        let callee = if applied.realization == applied.requirement {
+                            source
+                                .static_contracts
+                                .record_binding(applied.supplier)
+                                .and_then(|binding| {
+                                    binding.account.members.iter().find_map(|member| {
+                                        member.instances.iter().find_map(|instance| {
+                                            (source.symbols.get(instance.machine)
+                                                == Some(&applied.requirement))
+                                            .then_some(instance.machine)
+                                        })
+                                    })
+                                })
+                                .or_else(|| {
+                                    source.symbols.iter().find_map(|(id, symbol)| {
+                                        (*symbol == applied.realization).then_some(id)
+                                    })
+                                })?
+                        } else {
+                            source.symbols.iter().find_map(|(id, symbol)| {
+                                (*symbol == applied.realization).then_some(id)
+                            })?
+                        };
                         Some(terminal_check_tables::AppliedOperation {
                             callee,
                             site: None,
@@ -1074,6 +1094,7 @@ pub(super) fn lower_program_with_parallel<'source>(
             calling_relationship_spans: Vec::new(),
             machines: IdTable::default(),
             private_inputs: Vec::new(),
+            private_helpers: Vec::new(),
             requirements: requirements.to_vec(),
             root_witness_callees: Vec::new(),
             requirement_ceilings,

@@ -356,14 +356,14 @@ impl CallableApplication {
                 type_reference: self.type_reference(program, type_reference)?,
             },
             data::TypeParameterKind::Proof { contract } => data::TypeParameterKind::Proof {
-                contract: self.signature(program, &contract)?,
+                contract: Box::new(self.signature(program, &contract)?),
             },
             data::TypeParameterKind::Machine { contract } => {
                 let contract = match contract {
                     data::MachineParameterContract::Structural(declared) => {
-                        data::MachineParameterContract::Structural(
+                        data::MachineParameterContract::Structural(Box::new(
                             self.signature(program, &declared)?,
-                        )
+                        ))
                     }
                     data::MachineParameterContract::Nominal {
                         receiving_trait,

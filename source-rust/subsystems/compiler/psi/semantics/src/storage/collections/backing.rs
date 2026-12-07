@@ -76,10 +76,48 @@ pub fn collection_backing<'types>(
     collection_shape_backing(types, &declaration.shape, element)
 }
 
+pub(crate) fn collection_backing_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    collection: StructuralTypeId,
+    element: StructuralTypeId,
+) -> Option<CollectionBacking> {
+    let declaration = types.unique(collection)?;
+    collection_shape_backing_with(&declaration.shape, element, |id| {
+        types.any_with_id(id, |declaration| {
+            matches!(
+                declaration.shape,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
+                    if integer.sign() == IntegerSign::Unsigned
+                        && integer.bits() == Some(8)
+                        && !integer.is_address()
+            )
+        })
+    })
+}
+
 fn collection_shape_backing<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     shape: &StructuralTypeShape,
     element: StructuralTypeId,
+) -> Option<CollectionBacking> {
+    collection_shape_backing_with(shape, element, |id| {
+        types.clone().any(|declaration| {
+            declaration.id == id
+                && matches!(
+                    declaration.shape,
+                    StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
+                        if integer.sign() == IntegerSign::Unsigned
+                            && integer.bits() == Some(8)
+                            && !integer.is_address()
+                )
+        })
+    })
+}
+
+fn collection_shape_backing_with(
+    shape: &StructuralTypeShape,
+    element: StructuralTypeId,
+    is_unsigned_byte_scalar: impl FnOnce(StructuralTypeId) -> bool,
 ) -> Option<CollectionBacking> {
     match *shape {
         StructuralTypeShape::ElementView {
@@ -109,15 +147,7 @@ fn collection_shape_backing<'types>(
             extent: CollectionExtent::Application(application),
             storage: CollectionStorage::Inline,
         }),
-        StructuralTypeShape::ByteSequence(carrier)
-            if types.clone().any(|declaration| {
-                declaration.id == element
-                    && matches!(declaration.shape,
-                            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
-                                if integer.sign() == IntegerSign::Unsigned
-                                    && integer.bits() == Some(8) && !integer.is_address())
-            }) =>
-        {
+        StructuralTypeShape::ByteSequence(carrier) if is_unsigned_byte_scalar(element) => {
             Some(CollectionBacking {
                 extent: match carrier {
                     ByteSequenceCarrier::BoundedOwned { capacity } => {
@@ -169,4 +199,14 @@ pub fn collection_view_preserves_coordinates<'a>(
 ) -> bool {
     matches!(region, terminal_psi::ElementViewRegion::WholeCollection)
         && collection_backing(types, collection, element).is_some()
+}
+
+pub(crate) fn collection_view_preserves_coordinates_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    collection: StructuralTypeId,
+    element: StructuralTypeId,
+    region: terminal_psi::ElementViewRegion,
+) -> bool {
+    matches!(region, terminal_psi::ElementViewRegion::WholeCollection)
+        && collection_backing_indexed(types, collection, element).is_some()
 }

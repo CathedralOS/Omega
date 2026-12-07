@@ -1085,8 +1085,9 @@ machine main() {}
 
 #[test]
 fn only_the_checked_issuer_can_make_a_pair_of_funded_reply_handles() {
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("pipeline/06_lowered-program-to-checked-program/tests/fixtures/owned_activation");
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "pipeline/03_check/06_lowered-program-to-checked-program/tests/fixtures/owned_activation",
+    );
     for (fixture, refusal) in [
         ("positive/issue_pair", None),
         (
@@ -1096,7 +1097,7 @@ fn only_the_checked_issuer_can_make_a_pair_of_funded_reply_handles() {
         ("negative/reissue_live_slot", Some("conflicting loans")),
         (
             "negative/take_from_protected_record",
-            Some("this function is not allowed to write this value"),
+            Some("component cleanup cannot settle qualifications or independent content custody"),
         ),
     ] {
         let source = std::fs::read_to_string(directory.join(fixture).join("main.omg")).unwrap();
@@ -1914,10 +1915,11 @@ fn a_selected_trait_reader_uses_only_its_authorized_ticket() {
 #[test]
 fn actual_governed_reads_and_delegated_writes_execute_and_refuse_denied_axes() {
     let original = include_str!("selected_access_plan_family.omg");
-    // change lends write access. Its helper also needs issuance authority to
-    // keep Stamped on the Ticket after changing its number.
+    // change lends write access for partial field mutation (`ticket.number = 41`).
+    // Partial field mutations keep the same issued value and are governed by
+    // the domain's writer policy (`allow_writers`), not `Issuance::Only`.
     let plan = r#"mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema,
-            |layout|::Issuance::Only { routes: [|reflect|::callable(stamp), |reflect|::callable(write_number)] });
+            |layout|::Issuance::Only { routes: [|reflect|::callable(stamp)] });
         |access|::allow_readers(@mutable plan,
             |layout|::AccessRegion::Subject { schema: schema },
             [|reflect|::callable(number)]);
@@ -1944,13 +1946,6 @@ machine write_number(ticket: @mutable Ticket in Stamped) { ticket.number = 41; }
     );
     for (source, denied) in [
         (source.clone(), None),
-        (
-            source.replacen(", |reflect|::callable(write_number)", "", 1),
-            Some((
-                "not one of the domain's establishment routes",
-                "write_number",
-            )),
-        ),
         (
             source.replace("[|reflect|::callable(number)]", "[]"),
             Some(denied_read),

@@ -4,9 +4,10 @@ mod planning;
 pub use planning::native_entry::NativeEntryLimits;
 pub use planning::observations;
 pub use planning::package_review::{
-    CheckedPackagePolicy, ReviewedNativeExecution, ReviewedNativeExecutionOperation,
-    ReviewedPreparation, ReviewedUnsafeAdmission, ReviewedUnsafeAuthority,
-    ReviewedUnsafeDependency, ReviewedUnsafeOrigin, ReviewedUnsafePath, ReviewedUnsafeUse,
+    CheckedPackagePolicy, RetainedPackageSourceReview, ReviewedNativeExecution,
+    ReviewedNativeExecutionOperation, ReviewedPreparation, ReviewedUnsafeAdmission,
+    ReviewedUnsafeAuthority, ReviewedUnsafeDependency, ReviewedUnsafeOrigin, ReviewedUnsafePath,
+    ReviewedUnsafeUse,
 };
 pub use planning::product::{
     CheckedEntry, CheckedEntryOutgoingOperations, CheckedProduct, CoverageGap,

@@ -6,6 +6,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from spec_parity import (
+    RUST_ERROR_LOCATION_RE, SOURCE_COMPILER_ERR_RE, detect_host_target, first_error_line, unjudged_refusal,
+)
+
 
 FIXTURE = Path(__file__).resolve().parent / "byte_observation"
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -17,31 +21,39 @@ def scratch_dir():
     return tempfile.TemporaryDirectory(prefix="byte-obs-", dir=base)
 
 
-def host_target():
-    if os.name == "nt":
-        return "windows_x86_64"
-    return "linux_x86_64"
-
-
-def run_psi(compiler, directory, entry, expect_ok=True):
+def run_psi(compiler, directory, entry, *options, expected_exit=0):
     result = subprocess.run(
-        [str(compiler), "run", "--target", "linux_x86_64", entry],
+        [str(compiler), "run", "--target", "linux_x86_64", *options, entry],
         cwd=directory,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         timeout=120,
     )
-    if expect_ok and result.returncode != 0:
+    if result.returncode != expected_exit:
         raise AssertionError(
-            f"Psi {entry} ({compiler}): expected exit 0, got {result.returncode}\n"
+            f"Psi {entry} ({compiler}): expected exit {expected_exit}, got {result.returncode}\n"
             f"{result.stdout}{result.stderr}"
         )
-    if not expect_ok and result.returncode == 0:
-        raise AssertionError(
-            f"Psi {entry} ({compiler}): expected trap/non-zero exit, got 0\n"
-            f"{result.stdout}{result.stderr}"
-        )
+    return result
+
+
+def check_flipped_witness(rust, omega, directory):
+    # Recording a completed Rust Psi run returns success even when the guest traps.
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        outputs = Path(tmp) / "outputs"
+        run_psi(rust, directory, "build.omg", "--outputs", str(outputs))
+        termination = outputs / "termination.tsv"
+        rows = termination.read_text().splitlines() if termination.is_file() else []
+        if rows != ["psi\tcrash\tTrap"]:
+            raise AssertionError(f"flipped UTF-8 witness ({rust}): expected crash Trap, got {rows!r}")
+
+    # The Omega-written interpreter reports a guest crash as an interpreter fault.
+    result = run_psi(omega, directory, "build.omg", expected_exit=1)
+    errors = [line.strip() for line in result.stderr.splitlines() if line.lstrip().startswith("error:")]
+    diagnostics = result.stderr + "\n" + result.stdout
+    if errors != ["error: run build.omg: psi interpreter faulted"] or unjudged_refusal(diagnostics):
+        raise AssertionError(f"flipped UTF-8 witness ({omega}): expected a Psi runtime fault\n{diagnostics}")
 
 
 def run_psi_roundtrip(omega, directory):
@@ -58,12 +70,12 @@ def run_psi_roundtrip(omega, directory):
         raise AssertionError(
             f"emit-psi ({omega}): exit {build.returncode}\n{build.stdout}{build.stderr}"
         )
-    run_psi(omega, directory, artifact.name, expect_ok=True)
+    run_psi(omega, directory, artifact.name)
 
 
 def run_native(compiler, directory, target, expected_exit=0):
-    build_dir = directory / f"native-{compiler.stem}"
-    build_dir.mkdir(exist_ok=True)
+    # Both compiler binaries can be named omega. Give each build its own output directory.
+    build_dir = Path(tempfile.mkdtemp(prefix="native-", dir=directory))
     build = subprocess.run(
         [str(compiler), "build", "--target", target, "--build-dir", str(build_dir), "build.omg"],
         cwd=directory,
@@ -103,18 +115,96 @@ def run_native(compiler, directory, target, expected_exit=0):
         )
 
 
-def check_rejected(compilers, directory, entry, label):
-    for compiler in compilers:
-        result = subprocess.run(
-            [str(compiler), "--check", "--target", "linux_x86_64", entry],
-            cwd=directory,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if result.returncode == 0:
-            raise AssertionError(f"{label} ({compiler}): unexpectedly accepted")
+SCALAR_ARGUMENT_RULE = "argument for a borrowed formal that is not a borrow"
+SCALAR_ARGUMENT_LIMIT = "not supported yet: call " + SCALAR_ARGUMENT_RULE
+
+
+def byte_call_outcome(result, rust_reason, lowering_code):
+    primary = first_error_line(result.stderr)
+    if result.returncode != 1 or not primary:
+        return None
+    diagnostics = result.stderr + "\n" + result.stdout
+    if "Traceback (most recent call last):" in diagnostics:
+        return None
+
+    message = RUST_ERROR_LOCATION_RE.sub("", primary).removeprefix("error:").lstrip()
+    if rust_reason == SCALAR_ARGUMENT_RULE and message.startswith(SCALAR_ARGUMENT_LIMIT):
+        # Older Rust compilers explicitly declined to judge this argument. Report
+        # that limitation only if the compiler reported no other failure.
+        rest = diagnostics.replace(primary, "", 1)
+        if not first_error_line(rest) and not unjudged_refusal(rest):
+            return "checker limitation"
+        return None
+    if unjudged_refusal(diagnostics):
+        return None
+    if source := SOURCE_COMPILER_ERR_RE.fullmatch(primary):
+        if (source["cmd"], source["path"], source["stage"], int(source["code"])) == (
+            "check", "main.omg", "lower", lowering_code
+        ):
+            return "refused"
+    elif message.startswith(rust_reason):
+        return "refused"
+    return None
+
+
+def check_rejection_pair(compilers, directory, label, invalid, repaired, rust_reason, lowering_code):
+    entry = directory / "main.omg"
+    for source, should_pass in ((invalid, False), (repaired, True)):
+        entry.write_text(source)
+        for compiler in compilers:
+            result = subprocess.run(
+                [str(compiler), "--check", "--target", "linux_x86_64", entry.name],
+                cwd=directory, stdin=subprocess.DEVNULL, capture_output=True,
+                text=True, timeout=120,
+            )
+            output = result.stderr + "\n" + result.stdout
+            if should_pass:
+                if result.returncode == 0:
+                    continue
+                expected = "the repaired program to check"
+            else:
+                outcome = byte_call_outcome(result, rust_reason, lowering_code)
+                if outcome == "checker limitation":
+                    print(f"{label} ({compiler}): {outcome}: {SCALAR_ARGUMENT_LIMIT}", flush=True)
+                if outcome:
+                    continue
+                expected = f"the byte-call refusal ({rust_reason} or lower {lowering_code})"
+            raise AssertionError(f"{label} ({compiler}): expected {expected}, exit {result.returncode}\n{output}")
+
+
+def check_lookup_and_argument_pairs(compilers, root):
+    (root / "other.omg").write_text("public machine unrelated() -> bool { true }\n")
+    byte_import = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
+    view = "machine main() { let a: [u8; 1] = [65]; let _x: bool = "
+
+    def call(alias, member):
+        return f"{view}|{alias}|::{member}(@a[..]); }}\n"
+
+    unknown_call = "this call has no visible declaration in its source scope"
+    good_utf8 = byte_import + call("bytes", "valid_utf8")
+    cases = [
+        (
+            "unknown core byte_observation name", byte_import + call("bytes", "bogus"),
+            good_utf8, unknown_call, 142,
+        ),
+        (
+            "unknown module alias for valid_utf8", call("missing", "valid_utf8"),
+            byte_import.replace("as bytes", "as missing") + call("missing", "valid_utf8"),
+            unknown_call, 142,
+        ),
+    ]
+    for member in ("valid_utf8", "no_nul"):
+        cases.append((
+            f"unrelated module alias for {member}", "use other.omg as bytes;\n" + call("bytes", member),
+            byte_import + call("bytes", member), unknown_call, 142,
+        ))
+    scalar = byte_import + "machine main() { let x: u64 = 65; let _b: bool = |bytes|::valid_utf8(x); }\n"
+    cases.append((
+        "non-slice argument to valid_utf8", scalar, scalar.replace("valid_utf8(x)", 'valid_utf8("A")'),
+        SCALAR_ARGUMENT_RULE, 165,
+    ))
+    for label, invalid, repaired, rust_reason, lowering_code in cases:
+        check_rejection_pair(compilers, root, label, invalid, repaired, rust_reason, lowering_code)
 
 
 def check_literal_proofs(compiler, directory, cases):
@@ -384,22 +474,21 @@ def main():
     rust = args.rust.resolve(strict=True)
     omega = args.omega.resolve(strict=True)
     compilers = [rust, omega]
-    native_tgt = host_target()
+    native_tgt = detect_host_target()
     check_qualified_prefixes(compilers)
     check_qualified_storage(compilers)
     check_contracts(compilers)
 
     # 1. Existing UTF-8 witness fixture must exit 0 under both CLIs (Psi + .psi replay).
     for compiler in compilers:
-        run_psi(compiler, FIXTURE, "build.omg", expect_ok=True)
+        run_psi(compiler, FIXTURE, "build.omg")
     with scratch_dir() as tmp:
         copy = shutil.copytree(FIXTURE, Path(tmp) / "witness")
         run_psi_roundtrip(omega, copy)
         # Deliberately flip the negative assertion: must trap in Psi under both CLIs.
         main_p = copy / "main.omg"
         main_p.write_text(main_p.read_text().replace("!|bytes|::valid_utf8(b)", "|bytes|::valid_utf8(b)"))
-        for compiler in compilers:
-            run_psi(compiler, copy, "build.omg", expect_ok=False)
+        check_flipped_witness(rust, omega, copy)
 
     # 2. Comprehensive positive/negative runtime checks for all 4 primitives in Psi and native.
     with scratch_dir() as tmp:
@@ -409,7 +498,7 @@ def main():
 
         write_build(root, "linux_x86_64")
         for compiler in compilers:
-            run_psi(compiler, root, "build.omg", expect_ok=True)
+            run_psi(compiler, root, "build.omg")
         run_psi_roundtrip(omega, root)
 
         write_build(root, native_tgt)
@@ -459,39 +548,9 @@ def main():
         for compiler in compilers:
             run_native(compiler, root, native_tgt)
 
-    # 3. Compile-time rejections: unknown member, unknown alias, unrelated module, wrong arg type.
     with scratch_dir() as tmp:
-        root = Path(tmp)
-        (root / "other.omg").write_text("public machine unrelated() -> bool { true }\n")
-        negatives = [
-            (
-                "unknown core byte_observation name",
-                "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
-                "machine main() { let a: [u8; 1] = [65]; let _x: bool = |bytes|::bogus(@a[..]); }\n",
-            ),
-            (
-                "unknown module alias for valid_utf8",
-                "machine main() { let a: [u8; 1] = [65]; let _x: bool = |missing|::valid_utf8(@a[..]); }\n",
-            ),
-            (
-                "unrelated module alias for valid_utf8",
-                "use other.omg as bytes;\n"
-                "machine main() { let a: [u8; 1] = [65]; let _x: bool = |bytes|::valid_utf8(@a[..]); }\n",
-            ),
-            (
-                "unrelated module alias for no_nul",
-                "use other.omg as bytes;\n"
-                "machine main() { let a: [u8; 1] = [65]; let _x: bool = |bytes|::no_nul(@a[..]); }\n",
-            ),
-            (
-                "non-slice argument to valid_utf8",
-                "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
-                "machine main() { let x: u64 = 65; let _b: bool = |bytes|::valid_utf8(x); }\n",
-            ),
-        ]
-        for label, src in negatives:
-            (root / "main.omg").write_text(src)
-            check_rejected(compilers, root, "main.omg", label)
+        check_lookup_and_argument_pairs(compilers, Path(tmp))
+
 
 
 if __name__ == "__main__":

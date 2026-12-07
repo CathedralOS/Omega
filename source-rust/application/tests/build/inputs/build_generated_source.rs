@@ -193,7 +193,7 @@ fn a_build_cannot_import_its_own_future_product_file() {
     assert!(!entered.status.success());
     let message = report(&entered);
     assert!(
-        message.contains("Build path is not a canonical relative path"),
+        message.contains("Build path must be a normalized relative path"),
         "{message}"
     );
 }
@@ -210,7 +210,7 @@ public machine choose(value: bool) -> u32 { |future|::read() }"#,
     .unwrap();
     for (argument, reason) in [
         ("true", "no admitted logical file `future.omg`"),
-        ("1u8", "Build path is not a canonical relative path"),
+        ("1u8", "Build path must be a normalized relative path"),
     ] {
         fs::write(
             project.path().join("build.omg"),
@@ -269,7 +269,7 @@ fn a_consumer_runs_its_nested_dependency_from_the_returned_directory() {
     let result = run(root, "run", &["build.omg", "main.omg"]);
     assert!(!result.status.success());
     assert!(
-        report(&result).contains("Build path is not a canonical relative path"),
+        report(&result).contains("Build path must be a normalized relative path"),
         "{}",
         report(&result)
     );

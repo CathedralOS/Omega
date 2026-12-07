@@ -1264,7 +1264,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 116 | WriteOnlyPrimitiveStore | destination place id + structural path + value id + receiving obligation id; restricted-endpoint form |
 | 119 | AtomicFence | `u8` ordering (1 Receive, 2 Publish, 3 ReceivePublish; others reject) |
 | 120 | EstablishAccessReference | structural argument + `u8` resident flag (1 + base field id + length field id + granted domain id + resident domain id; 0 interprets the source's own declared RAM) |
-| 121 | RegisterAccess | service id + `u16` catalog identity + declared scalar input IDs |
+| 121 | RegisterAccess | service id + `u16` catalog identity + declared scalar input IDs (plus target machine id for `0x302` `ModelSpecificEntryWrite`) |
 | 122 | EstablishNativeCodeLayout | machine id |
 | 123 | StorageAddress | structural argument |
 | 124 | MoveStructuralValue | structural argument (owned source) |
@@ -1433,7 +1433,7 @@ A terminator row is a `u8` tag followed by its fields.
 | 18 | ReturnStructural | edge id + source place id + counted bindings (claim id + structural path relative to the returned value) + counted affine cleanup actions |
 | 19 | InvokeNoNormal | edge id + `bool` static-reach presence (when present `u32` binder) + `bool` required-contract presence (when present contract id) + callee machine id + counted scalar value ids + scalar term list + proof term list + counted structural arguments + counted claim transfers + obligation id list + crash routes |
 | 20 | EliminateEmpty | edge id + source place id + structural observation path (a final case segment selects its payload namespace) |
-| 21 | PrivilegeExit | edge id + machine-control service id + interrupt-control service id + `u8` kind (0 InterruptReturn, 1 SystemReturn) + counted value ids |
+| 21 | PrivilegeExit | edge id + machine-control service id + interrupt-control service id + `u8` kind (0 InterruptReturn, 1 SystemReturn, 2 InterruptReturnFullContext, 3 SystemReturnFullContext) + counted value ids + optional structural argument (`restored_registers`, present iff kind is full-context) |
 
 Jumps, returns and successor edges all carry one counted list of affine cleanup
 actions; there is no separate residual-discard form. A `DiscardResidual`

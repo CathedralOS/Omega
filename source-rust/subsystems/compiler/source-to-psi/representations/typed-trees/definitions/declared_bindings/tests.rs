@@ -1,5 +1,6 @@
 use super::*;
 use crate::source_state::data::{DataDefinition, DataField, DataMember, DataVariant};
+use crate::source_state::machine::Machine;
 use crate::source_state::signature::StateParameter;
 use crate::source_state::statement::TableLocalData;
 use crate::source_state::types::TypeReferenceNode;
@@ -122,11 +123,14 @@ fn binding_owner_controls(extra: usize) {
         None
     );
     let local = state.statement_nodes.start();
-    let StatementNode::LocalData(local) = program.statement_table.statement_mut(local) else {
-        panic!("local")
-    };
-    local.type_reference =
-        TypeReferenceHandle::from_parts(reference.arena_index(), reference.generation() + 1);
+    {
+        let mut statement = program.statement_table.statement_mut(local);
+        let StatementNode::LocalData(local) = &mut *statement else {
+            panic!("local")
+        };
+        local.type_reference =
+            TypeReferenceHandle::from_parts(reference.arena_index(), reference.generation() + 1);
+    }
     matches_scan(&program, &state, &binders);
     assert_eq!(
         program.declared_binding_type_by_symbol(&state, binders[1]),
@@ -244,36 +248,8 @@ fn binding_snapshot_controls(extra: usize) {
 }
 
 #[test]
-fn expression_edits_retain_the_selected_body_preparation() {
+fn expression_edits_and_alternating_body_scopes_keep_binding_lookups_exact() {
     let (mut program, state, binders, _) = graph(64);
-    matches_scan(&program, &state, &binders);
-    let scope = BindingScope {
-        parameters: program.state_parameters.revision(),
-        statements: program.statement_table.binding_storage_identity(),
-    };
-    let preparation = || {
-        program.declaration_indexes.state_declarations.with(
-            scope.clone(),
-            || panic!("prepared body"),
-            |index| index.bodies[0].1.preparation.clone(),
-        )
-    };
-    let prepared = preparation();
-    program
-        .expression_table
-        .insert(ExpressionNode::Boolean(true));
-    matches_scan(&program, &state, &binders);
-    let after = program.declaration_indexes.state_declarations.with(
-        scope,
-        || panic!("retained body"),
-        |index| index.bodies[0].1.preparation.clone(),
-    );
-    assert!(std::sync::Arc::ptr_eq(&prepared, &after));
-}
-
-#[test]
-fn alternating_body_scopes_retain_both_preparations() {
-    let (program, state, binders, _) = graph(64);
     let other = State {
         parameters: Default::default(),
         ..state.clone()
@@ -282,33 +258,11 @@ fn alternating_body_scopes_retain_both_preparations() {
         matches_scan(&program, &state, &binders);
         matches_scan(&program, &other, &binders);
     }
-    let scope = BindingScope {
-        parameters: program.state_parameters.revision(),
-        statements: program.statement_table.binding_storage_identity(),
-    };
-    let prepared = program.declaration_indexes.state_declarations.with(
-        scope.clone(),
-        || panic!("prepared scopes"),
-        |index| {
-            index
-                .bodies
-                .iter()
-                .map(|(_, body)| body.preparation.clone())
-                .collect::<Vec<_>>()
-        },
-    );
+    program
+        .expression_table
+        .insert(ExpressionNode::Boolean(true));
     matches_scan(&program, &state, &binders);
     matches_scan(&program, &other, &binders);
-    program.declaration_indexes.state_declarations.with(
-        scope,
-        || panic!("retained scopes"),
-        |index| {
-            assert_eq!(index.bodies.len(), 2);
-            for (before, (_, after)) in prepared.iter().zip(&index.bodies) {
-                assert!(std::sync::Arc::ptr_eq(before, &after.preparation));
-            }
-        },
-    );
 }
 
 fn matches_global_roster(program: &TypedTrees, symbols: &[SymbolHandle]) {
@@ -366,23 +320,6 @@ fn matches_global_roster(program: &TypedTrees, symbols: &[SymbolHandle]) {
     }
 }
 
-fn prepared_body(program: &TypedTrees, state: &State) -> std::sync::Arc<()> {
-    program.declaration_indexes.state_declarations.with(
-        program.binding_scope(),
-        || panic!("prepared owner"),
-        |index| {
-            index
-                .bodies
-                .iter()
-                .find(|(scope, _)| *scope == body_scope(state))
-                .unwrap()
-                .1
-                .preparation
-                .clone()
-        },
-    )
-}
-
 #[test]
 fn published_and_detached_queries_share_rows_and_preserve_root_multiplicity() {
     let (mut program, state, binders, _) = graph(64);
@@ -399,7 +336,6 @@ fn published_and_detached_queries_share_rows_and_preserve_root_multiplicity() {
         ..Default::default()
     };
     matches_scan(&program, &state, &binders);
-    let prepared = prepared_body(&program, &state);
     matches_global_roster(&program, &binders);
     assert!(program.unique_local_data_for_symbol(binders[1]).is_none());
     let states = program.machine_states.insert_many([state.clone()]);
@@ -416,8 +352,6 @@ fn published_and_detached_queries_share_rows_and_preserve_root_multiplicity() {
             .symbol,
         binders[1]
     );
-    // This body sorts before the published one but has a different first local.
-    // Published coordinates must not refer to movable family-vector positions.
     matches_scan(&program, &detached, &binders);
     matches_global_roster(&program, &binders);
     assert_eq!(
@@ -431,10 +365,6 @@ fn published_and_detached_queries_share_rows_and_preserve_root_multiplicity() {
         .expression_table
         .insert(ExpressionNode::Boolean(true));
     matches_global_roster(&program, &binders);
-    assert!(std::sync::Arc::ptr_eq(
-        &prepared,
-        &prepared_body(&program, &state)
-    ));
     program.push_machine(Machine {
         states,
         ..Default::default()
@@ -445,10 +375,6 @@ fn published_and_detached_queries_share_rows_and_preserve_root_multiplicity() {
     matches_global_roster(&program, &binders);
     program.roots.machines = roots;
     matches_global_roster(&program, &binders);
-    assert!(std::sync::Arc::ptr_eq(
-        &prepared,
-        &prepared_body(&program, &state)
-    ));
     program.roots.machines = HandleSpan::from_parts(
         arena::Handle::from_parts(roots.start().arena_index(), roots.start().generation() + 1),
         roots.count(),
@@ -488,7 +414,6 @@ fn published_rows_refresh_same_shape_storage_and_state_span_edits() {
     matches_scan(&program, &state, &binders);
     matches_global_roster(&program, &binders);
     let snapshot = program.clone();
-    let prepared = prepared_body(&program, &state);
     let mut incoming = arena::Arena::default();
     incoming.insert_many([other.clone(), state.clone()]);
     assert_ne!(incoming.revision(), program.machine_states.revision());
@@ -520,14 +445,10 @@ fn published_rows_refresh_same_shape_storage_and_state_span_edits() {
         },
     );
     assert_ne!(incoming.revision(), program.machines.revision());
-    *program.tables.machines = incoming.into();
+    program.tables.machines.replace_arena(incoming);
     matches_global_roster(&program, &binders);
     assert_eq!(program.unique_local_data_for_symbol(binders[1]), None);
     assert!(program.unique_local_data_for_symbol(binders[3]).is_some());
-    assert!(std::sync::Arc::ptr_eq(
-        &prepared,
-        &prepared_body(&program, &state)
-    ));
     matches_global_roster(
         &crate::source_state::FrozenTypedTrees::from(snapshot),
         &binders,
@@ -535,7 +456,7 @@ fn published_rows_refresh_same_shape_storage_and_state_span_edits() {
 }
 
 #[test]
-fn frozen_published_reads_do_not_take_the_mutable_owner_lock() {
+fn frozen_published_reads_are_concurrent_and_lock_free() {
     let (mut program, state, binders, reference) = graph(64);
     let states = program.machine_states.insert_many([state.clone()]);
     program.push_machine(Machine {
@@ -543,38 +464,19 @@ fn frozen_published_reads_do_not_take_the_mutable_owner_lock() {
         ..Default::default()
     });
     let program = crate::source_state::FrozenTypedTrees::from(program);
-    let index = &program.declaration_indexes.state_declarations;
-    index.with(
-        program.binding_scope(),
-        || panic!("sealed owner"),
-        |index| {
-            assert!(
-                index.bodies.is_empty(),
-                "publishing must not materialize every body index"
-            );
-        },
-    );
-    let observed = std::thread::scope(|threads| {
-        index.with_mut(
-            program.binding_scope(),
-            StateDeclarationIndex::default,
-            |_| {
-                let (send, receive) = std::sync::mpsc::channel();
-                let program = &program;
-                let state = &state;
-                threads.spawn(move || {
-                    let scoped = program.declared_binding_type_by_symbol(state, binders[1]);
-                    let global = program
-                        .unique_local_data_for_symbol(binders[1])
-                        .map(|local| local.symbol);
-                    send.send((scoped, global)).unwrap();
-                });
-                receive.recv_timeout(std::time::Duration::from_secs(2))
-            },
-        )
-    })
-    .expect("sealed reads must finish while the mutable slot is locked");
-    assert_eq!(observed, (Some(reference), Some(binders[1])));
+    std::thread::scope(|threads| {
+        for _ in 0..4 {
+            let program = &program;
+            let state = &state;
+            threads.spawn(move || {
+                let scoped = program.declared_binding_type_by_symbol(state, binders[1]);
+                let global = program
+                    .unique_local_data_for_symbol(binders[1])
+                    .map(|local| local.symbol);
+                assert_eq!((scoped, global), (Some(reference), Some(binders[1])));
+            });
+        }
+    });
 }
 
 #[test]
@@ -613,7 +515,7 @@ fn legacy_named_value_and_signature_queries_keep_source_order() {
 }
 
 #[test]
-fn call_annotations_retain_rows_but_statement_replacement_invalidates() {
+fn call_annotations_and_statement_replacement_keep_local_index_exact() {
     let (mut program, mut state, binders, _) = graph(64);
     let mut statements = program
         .statement_table
@@ -625,7 +527,6 @@ fn call_annotations_retain_rows_but_statement_replacement_invalidates() {
         .statement_nodes
         .handle_at(state.statement_nodes.count() - 1);
     matches_scan(&program, &state, &binders);
-    let prepared = prepared_body(&program, &state);
     let revision = program.statement_table.declaration_revision();
     for _ in 0..128 {
         program
@@ -634,10 +535,6 @@ fn call_annotations_retain_rows_but_statement_replacement_invalidates() {
             .unwrap()
             .authored_machine_application = Default::default();
         matches_scan(&program, &state, &binders);
-        assert!(std::sync::Arc::ptr_eq(
-            &prepared,
-            &prepared_body(&program, &state)
-        ));
     }
     assert!(program.statement_table.declaration_revision() > revision);
     assert!(
@@ -654,10 +551,6 @@ fn call_annotations_retain_rows_but_statement_replacement_invalidates() {
         .clone();
     *program.statement_table.statement_mut(call) = local;
     matches_scan(&program, &state, &binders);
-    assert!(!std::sync::Arc::ptr_eq(
-        &prepared,
-        &prepared_body(&program, &state)
-    ));
     assert!(
         program
             .declared_binding_type_by_symbol(&state, binders[1])
@@ -666,32 +559,19 @@ fn call_annotations_retain_rows_but_statement_replacement_invalidates() {
 }
 
 #[test]
-fn statement_binding_identity_is_not_logical_or_recorded_data() {
-    let (mut program, state, binders, _) = graph(64);
-    matches_scan(&program, &state, &binders);
-    let key = program.binding_scope();
+fn statement_table_record_round_trip_rebuilds_eager_local_index() {
+    let (mut program, state, binders, reference) = graph(64);
     let original = program.statement_table.clone();
     let bytes = record_storage::encode(&original, record_storage::RecordLimits::default()).unwrap();
-    program
-        .statement_table
-        .statement_mut(state.statement_nodes.start());
-    assert!(key != program.binding_scope());
-    assert_eq!(original, program.statement_table);
-    assert_eq!(
-        bytes,
-        record_storage::encode(
-            &program.statement_table,
-            record_storage::RecordLimits::default()
-        )
-        .unwrap()
-    );
     let restored: crate::source_state::statement::StatementTable =
         record_storage::decode(&bytes, record_storage::RecordLimits::default()).unwrap();
     assert_eq!(original, restored);
-    assert!(!std::sync::Arc::ptr_eq(
-        &original.binding_storage_identity(),
-        &restored.binding_storage_identity()
-    ));
+    program.statement_table = restored;
+    assert_eq!(
+        program.declared_binding_type_by_symbol(&state, binders[1]),
+        Some(reference)
+    );
+    matches_scan(&program, &state, &binders);
 }
 
 fn scan_field(program: &TypedTrees, symbol: SymbolHandle) -> Option<&DataField> {
@@ -854,16 +734,19 @@ fn incomplete_field_relation_refuses_every_prefix_and_refreshes() {
     });
     assert!(program.unique_declared_field_by_symbol(fields[0]).is_some());
     let snapshot = crate::source_state::FrozenTypedTrees::from(program.clone());
-    let DataMember::Variant(variant) = program.tables.data_members.get_mut(second.start()) else {
-        panic!("variant")
-    };
-    variant.payload = HandleSpan::from_parts(
-        arena::Handle::from_parts(
-            payload.start().arena_index(),
-            payload.start().generation() + 1,
-        ),
-        payload.count(),
-    );
+    {
+        let mut member = program.tables.data_members.get_mut(second.start());
+        let DataMember::Variant(variant) = &mut *member else {
+            panic!("variant")
+        };
+        variant.payload = HandleSpan::from_parts(
+            arena::Handle::from_parts(
+                payload.start().arena_index(),
+                payload.start().generation() + 1,
+            ),
+            payload.count(),
+        );
+    }
     assert_eq!(program.unique_declared_field_by_symbol(fields[0]), None);
     assert_eq!(program.unique_declared_field_by_symbol(fields[1]), None);
     assert!(
@@ -871,21 +754,32 @@ fn incomplete_field_relation_refuses_every_prefix_and_refreshes() {
             .data_field_positions_for_symbol(fields[0])
             .is_empty()
     );
-    let DataMember::Variant(variant) = program.tables.data_members.get_mut(second.start()) else {
-        panic!("variant")
-    };
-    variant.payload = payload;
+    {
+        let mut member = program.tables.data_members.get_mut(second.start());
+        let DataMember::Variant(variant) = &mut *member else {
+            panic!("variant")
+        };
+        variant.payload = payload;
+    }
     assert!(program.unique_declared_field_by_symbol(fields[0]).is_some());
     let definition = program.roots.data_definitions.handle_at(1);
-    program.tables.data_definitions.get_mut(definition).members = HandleSpan::from_parts(
-        arena::Handle::from_parts(
-            second.start().arena_index(),
-            second.start().generation() + 1,
-        ),
-        second.count(),
-    );
+    program
+        .tables
+        .data_definitions
+        .mutate_handle(definition, |row| {
+            row.members = HandleSpan::from_parts(
+                arena::Handle::from_parts(
+                    second.start().arena_index(),
+                    second.start().generation() + 1,
+                ),
+                second.count(),
+            );
+        });
     assert_eq!(program.unique_declared_field_by_symbol(fields[0]), None);
-    program.tables.data_definitions.get_mut(definition).members = second;
+    program
+        .tables
+        .data_definitions
+        .mutate_handle(definition, |row| row.members = second);
     assert!(program.unique_declared_field_by_symbol(fields[0]).is_some());
     assert!(
         snapshot

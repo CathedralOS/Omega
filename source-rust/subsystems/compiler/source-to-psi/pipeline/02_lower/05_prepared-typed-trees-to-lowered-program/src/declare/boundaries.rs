@@ -185,6 +185,7 @@ impl BoundaryNamespace {
                 &header.proof,
                 &envelope,
                 services,
+                &module.types.structural_types,
                 &mut qualifications.identities,
             )
             .map_err(foreign)?;
@@ -375,6 +376,7 @@ impl BoundaryNamespace {
                             reach: &reach,
                             entries: &entries,
                         },
+                        &module.types.structural_types,
                         &mut qualifications.identities,
                     )
                     .map_err(|error| refusal(&error.message))?

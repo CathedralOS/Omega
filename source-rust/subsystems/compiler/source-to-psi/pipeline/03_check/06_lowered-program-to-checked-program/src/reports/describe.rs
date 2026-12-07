@@ -92,11 +92,17 @@ pub(crate) fn unproved(
                 Check::SysretCanonicalUserRip => {
                     "cannot prove sysret user RIP (RCX) is a canonical lower-half user address"
                 }
+                Check::SysretCanonicalUserRsp => {
+                    "cannot prove sysret user RSP is a canonical lower-half user address"
+                }
                 Check::SysretStarConfiguration => {
                     "cannot prove IA32_STAR (MSR 0xC0000081) holds a valid privilege-transition selector configuration before sysret"
                 }
                 Check::SysretLstarConfiguration => {
                     "cannot prove IA32_LSTAR (MSR 0xC0000082) holds a non-zero canonical entry address before sysret"
+                }
+                Check::MsrSealedEntryIndex => {
+                    "cannot prove wrmsr with a sealed entry-stub identity targets IA32_LSTAR (MSR 0xC0000082)"
                 }
                 Check::FxStateBufferAlignment => {
                     "cannot prove fxsave64/fxrstor64 512-byte buffer is at least 16-byte aligned"

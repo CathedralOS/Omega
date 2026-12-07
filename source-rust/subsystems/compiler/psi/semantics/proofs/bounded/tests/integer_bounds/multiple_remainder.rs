@@ -587,3 +587,158 @@ fn a_product_can_use_either_divisible_factor() {
         assert!(accept_certificate(&context, &goal, &[], &definitions, &proof).is_err());
     }
 }
+
+#[test]
+fn mathematical_equality_premises_certify_zero_remainder_and_refuse_odd_and_unused_twins() {
+    let u64_ty = carrier(IntegerSign::Unsigned, 64);
+    let u16_ty = carrier(IntegerSign::Unsigned, 16);
+    let context = PropositionContext::from_value_types([
+        (ValueId::new(COUNT).unwrap(), ScalarType::Integer(u64_ty)),
+        (ValueId::new(PRODUCT).unwrap(), ScalarType::Integer(u16_ty)),
+        (ValueId::new(SUM).unwrap(), ScalarType::Integer(u16_ty)),
+    ])
+    .unwrap();
+    let count_math = IntegerMathTerm::MathValue {
+        source_type: u64_ty,
+        value: ValueId::new(COUNT).unwrap(),
+    };
+    let length_math = IntegerMathTerm::MathValue {
+        source_type: u16_ty,
+        value: ValueId::new(PRODUCT).unwrap(),
+    };
+    let unused_math = IntegerMathTerm::MathValue {
+        source_type: u16_ty,
+        value: ValueId::new(SUM).unwrap(),
+    };
+    let even_rhs = IntegerMathTerm::Add(
+        Box::new(IntegerMathTerm::Multiply(
+            Box::new(count_math.clone()),
+            Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(2))),
+        )),
+        Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(0))),
+    );
+    let odd_rhs = IntegerMathTerm::Add(
+        Box::new(IntegerMathTerm::Multiply(
+            Box::new(count_math),
+            Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(2))),
+        )),
+        Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
+    );
+    let target =
+        ScalarTerm::exact_integer_remainder(u16_ty, value(PRODUCT, u16_ty), literal(u16_ty, 2))
+            .unwrap();
+    let witness = IntegerAffineWitness {
+        root: target.clone(),
+        target: target.clone(),
+        definition_axioms: Vec::new(),
+        literal_axioms: Vec::new(),
+    };
+
+    let canonical_eq = |left: IntegerMathTerm, right: IntegerMathTerm| {
+        if left <= right {
+            Proposition::IntegerMathEqual(left, right)
+        } else {
+            Proposition::IntegerMathEqual(right, left)
+        }
+    };
+
+    // Direct cross-width mathematical equality (`u16 == u64 * 2 + 0`) certifies both
+    // `length % 2 <= 0` and `0 <= length % 2` in the mathematical kernel.
+    let direct_premise = canonical_eq(length_math.clone(), even_rhs.clone());
+    for goal in [
+        Proposition::LessOrEqual(target.clone(), literal(u16_ty, 0)),
+        Proposition::LessOrEqual(literal(u16_ty, 0), target.clone()),
+    ] {
+        let proof = ProofNode {
+            conclusion: goal.clone(),
+            rule: ProofRule::IntegerAffineBound {
+                root_bound: Box::new(assumption(direct_premise.clone(), 0)),
+                witness: witness.clone(),
+            },
+        };
+        let accepted = accept_certificate(
+            &context,
+            &goal,
+            std::slice::from_ref(&direct_premise),
+            &[],
+            &proof,
+        )
+        .unwrap();
+        assert!(
+            accepted
+                .rules
+                .contains(&AcceptedProofRule::IntegerMultipleRemainder)
+        );
+    }
+
+    // Chained mathematical equalities (with the dividend on the right side of the
+    // canonical `MathValue == MathValue` equality) also certify zero remainder.
+    let chain = [
+        canonical_eq(unused_math.clone(), length_math.clone()),
+        canonical_eq(unused_math.clone(), even_rhs.clone()),
+    ];
+    let chain_goal = Proposition::LessOrEqual(target.clone(), literal(u16_ty, 0));
+    let chain_proof = ProofNode {
+        conclusion: chain_goal.clone(),
+        rule: ProofRule::IntegerAffineBound {
+            root_bound: Box::new(ProofNode {
+                conclusion: Proposition::Conjunction(chain.to_vec()),
+                rule: ProofRule::ConjunctionIntroduction(vec![
+                    assumption(chain[0].clone(), 0),
+                    assumption(chain[1].clone(), 1),
+                ]),
+            }),
+            witness: witness.clone(),
+        },
+    };
+    let accepted_chain =
+        accept_certificate(&context, &chain_goal, &chain, &[], &chain_proof).unwrap();
+    assert!(
+        accepted_chain
+            .rules
+            .contains(&AcceptedProofRule::IntegerMultipleRemainder)
+    );
+
+    // Odd twin (`length == count * 2 + 1`) is refused.
+    let odd_premise = canonical_eq(length_math.clone(), odd_rhs);
+    let goal = Proposition::LessOrEqual(target, literal(u16_ty, 0));
+    let odd_proof = ProofNode {
+        conclusion: goal.clone(),
+        rule: ProofRule::IntegerAffineBound {
+            root_bound: Box::new(assumption(odd_premise.clone(), 0)),
+            witness: witness.clone(),
+        },
+    };
+    assert!(
+        accept_certificate(
+            &context,
+            &goal,
+            std::slice::from_ref(&odd_premise),
+            &[],
+            &odd_proof
+        )
+        .is_err()
+    );
+
+    // Extra unused mathematical equality premise is refused.
+    let used_premise = canonical_eq(length_math, even_rhs);
+    let unused_premise = canonical_eq(
+        unused_math,
+        IntegerMathTerm::literal(IntegerValue::Unsigned(4)),
+    );
+    let both = [used_premise, unused_premise];
+    let unused_proof = ProofNode {
+        conclusion: goal.clone(),
+        rule: ProofRule::IntegerAffineBound {
+            root_bound: Box::new(ProofNode {
+                conclusion: Proposition::Conjunction(both.to_vec()),
+                rule: ProofRule::ConjunctionIntroduction(vec![
+                    assumption(both[0].clone(), 0),
+                    assumption(both[1].clone(), 1),
+                ]),
+            }),
+            witness,
+        },
+    };
+    assert!(accept_certificate(&context, &goal, &both, &[], &unused_proof).is_err());
+}

@@ -183,14 +183,12 @@ impl Program<'_> {
         let subject = self.expression(id, slots, pattern.subject, None)?;
         let domain = self.names_domain(&pattern.pattern);
         let Some(record) = self.opened(id, subject.result, Access::Read)? else {
-            return Err(if domain {
-                refuse_at(
-                    id,
-                    Unserved::Transition("domain pattern on a scalar subject"),
-                )
+            return if domain {
+                self.scalar_domain_arm(id, slots, subject.result, &pattern.pattern, source)
+                    .map(Some)
             } else {
-                crate::reject(id, source, "destructuring pattern")
-            });
+                Err(crate::reject(id, source, "destructuring pattern"))
+            };
         };
         if !domain && self.names_case(pattern) {
             let selector =
@@ -281,10 +279,10 @@ impl Program<'_> {
     /// one follows, the unguarded arm that is the dispatch's `_`. Returns
     /// the dispatch and how many statements it took.
     ///
-    /// Every arm completes the machine. Field-value tests and repeated cases
-    /// retain their order for the common decision lowerer; separate guards and
-    /// crash arms remain unavailable. Lowering checks both tag coverage and
-    /// the fallback required when a field test fails.
+    /// Every arm completes the machine. Field-value tests, separate row guards,
+    /// repeated cases, and crash arms retain their order for the common
+    /// decision lowerer. Lowering checks tag coverage, the fallback required
+    /// when a guard or field test fails, and crash coverage.
     pub(in crate::read) fn dispatch(
         &mut self,
         id: MachineId,
@@ -370,7 +368,7 @@ impl Program<'_> {
                     if full_cases.is_empty() {
                         full_cases.resize(self.data_type(id, record.record())?.cases().len(), None);
                     }
-                    let case = self.case_selector(
+                    let mut case = self.case_selector(
                         id,
                         slots,
                         record,
@@ -380,23 +378,57 @@ impl Program<'_> {
                     )?;
                     // The arm's test is stored twice, as the transition
                     // guard and as the pattern's condition `test && true`.
-                    // Both must read to this arm's own case test.
+                    // A separate row guard wraps the pattern test as the left
+                    // operand of a short-circuit conjunction; verify that left
+                    // operand against the case selector and attach the row
+                    // guard to `case.condition` so failed guards fall through.
                     let guard = self.expression(
                         id,
                         slots,
                         guard,
                         Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
                     )?;
-                    if !same_computation(&guard, &case_test_of(&read, case.case, guard.source))
-                        && !case
+                    let matches_pattern = |candidate: &Expression| {
+                        same_computation(
+                            candidate,
+                            &case_test_of(&read, case.case, candidate.source),
+                        ) || case
                             .condition
                             .as_deref()
-                            .is_some_and(|condition| same_computation(&guard, condition))
-                    {
+                            .is_some_and(|condition| same_computation(candidate, condition))
+                    };
+                    if !matches_pattern(&guard) {
                         if transition.has_row_guard {
-                            return Err(unserved("separate guard in a case arm"));
+                            let ExpressionKind::ShortCircuit {
+                                conjunction: true,
+                                left,
+                                right,
+                            } = guard.kind
+                            else {
+                                return Err(foreign(id, "missing pattern tests before row guard"));
+                            };
+                            if !matches_pattern(left.as_ref()) {
+                                return Err(foreign(
+                                    id,
+                                    "case arm guard and pattern condition differ",
+                                ));
+                            }
+                            case.condition = Some(match case.condition {
+                                Some(existing) => Box::new(Expression {
+                                    call_context: None,
+                                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                                    source: guard.source,
+                                    kind: ExpressionKind::ShortCircuit {
+                                        conjunction: true,
+                                        left: existing,
+                                        right,
+                                    },
+                                }),
+                                None => right,
+                            });
+                        } else {
+                            return Err(foreign(id, "case arm guard and pattern condition differ"));
                         }
-                        return Err(foreign(id, "case arm guard and pattern condition differ"));
                     }
                     // Skip arms whose case is proved empty by the subject's
                     // default domain (or reflected coverage) before reading
@@ -458,12 +490,12 @@ impl Program<'_> {
             if !transition.proof_selectors.is_empty() {
                 return Err(unserved("proof selectors"));
             }
-            // A crash site's guard is the exact conjunction of the branch
-            // decisions before it, over values. Which case a dispatch
-            // selected is not a value, so the guard could not state it.
             let target = match transition.exit {
                 TransitionExit::Ordinary => self.target(id, slots, statement, result)?,
-                TransitionExit::Crash(_) => return Err(unserved("crash in a case arm")),
+                TransitionExit::Crash(cause) => {
+                    self.crash_target(id, transition.target)?;
+                    Target::Crash(crash_cause(cause))
+                }
             };
             self.completed_operators.record_transition(
                 owner,

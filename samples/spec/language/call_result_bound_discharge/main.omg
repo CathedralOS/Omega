@@ -15,7 +15,7 @@ requires scale <= 5
     scale
 }
 
-machine opaque() -> u64 { 4u64 }
+machine opaque() -> u64 ensures result == 4 { 4u64 }
 
 data Main { hits: i32 in |numeric_policy|::Wrapping; }
 

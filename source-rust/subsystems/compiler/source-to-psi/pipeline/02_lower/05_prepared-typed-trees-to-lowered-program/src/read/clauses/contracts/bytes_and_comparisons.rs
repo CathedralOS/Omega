@@ -438,6 +438,22 @@ impl Program<'_> {
                     text.push_text(" }");
                 }
             }
+            ExpressionNode::Block(block) if block.tail.is_valid() => {
+                text.push_text("{ ");
+                for statement in self.typed.statement_table.statements(block.statements) {
+                    if let crate::source_state::statement::StatementNode::LocalData(local) =
+                        statement
+                    {
+                        text.push_text("let ");
+                        text.push_text(local.name.as_str());
+                        text.push_text(" = ");
+                        self.write_clause_text(slots, local.initial_value, text);
+                        text.push_text("; ");
+                    }
+                }
+                self.write_clause_text(slots, block.tail, text);
+                text.push_text(" }");
+            }
             _ => text.push_text(&table.display_name(expression)),
         }
     }
@@ -520,9 +536,9 @@ impl Program<'_> {
         false
     }
 
-    /// A comparison between mathematical integers or rationals, distributing
-    /// over guarded value `match` expressions so each arm's condition and
-    /// earlier arm failures guard its pattern and body terms during formation.
+    /// A comparison between mathematical integers or rationals. Match
+    /// distribution runs earlier in `read_comparison_clause` for all contract
+    /// comparisons.
     pub(super) fn mathematical_comparison(
         &mut self,
         id: MachineId,
@@ -531,19 +547,6 @@ impl Program<'_> {
         left: ExpressionHandle,
         right: ExpressionHandle,
     ) -> Checked<Proposition> {
-        if left.is_valid()
-            && let ExpressionNode::Match(matched) = self.typed.expression_table.expression(left)
-        {
-            return self
-                .mathematical_match_comparison(id, scope, comparison, left, *matched, right, true);
-        }
-        if right.is_valid()
-            && let ExpressionNode::Match(matched) = self.typed.expression_table.expression(right)
-        {
-            return self.mathematical_match_comparison(
-                id, scope, comparison, right, *matched, left, false,
-            );
-        }
         if self.is_rational_expression(left) || self.is_rational_expression(right) {
             return self.rational_comparison(id, scope, comparison, left, right);
         }
@@ -554,196 +557,6 @@ impl Program<'_> {
             .clause_term(id, scope, right, ClauseUse::Integer)?
             .integer(id)?;
         mathematical_relation(comparison, left, right, id)
-    }
-
-    fn mathematical_match_comparison(
-        &mut self,
-        id: MachineId,
-        scope: &ClauseScope<'_>,
-        comparison: BinaryOperator,
-        match_expr: ExpressionHandle,
-        matched: crate::source_state::expression::TableMatchExpression,
-        other: ExpressionHandle,
-        match_on_left: bool,
-    ) -> Checked<Proposition> {
-        use crate::source_state::expression::{MatchPattern, ValueCaptureOwner};
-        let unserved = |what| refuse_at(id, Unserved::Contract(what));
-        let table = &self.typed.expression_table;
-        let &[subject_capture] = table.match_captures(matched) else {
-            return Err(unserved("mathematical match requires a single subject"));
-        };
-        if !table.contains_value_capture(subject_capture) {
-            return Err(crate::publication::identity(
-                id,
-                "mathematical match without its subject",
-            ));
-        }
-        let capture = table.value_capture(subject_capture);
-        if capture.owner != ValueCaptureOwner::Match || capture.definition != match_expr {
-            return Err(crate::publication::identity(
-                id,
-                "mathematical match without its subject",
-            ));
-        }
-        let subject = capture.subject;
-        let arms = table.match_arms(matched.arms);
-        let match_source = crate::SourceOrigin::of(table.source_span(match_expr));
-        if arms.is_empty() {
-            return Err(crate::reject(id, match_source, "empty mathematical match"));
-        }
-        let mut prior_failures: Vec<Proposition> = Vec::new();
-        let mut arm_clauses: Vec<Proposition> = Vec::with_capacity(arms.len());
-        let mut exhaustive = false;
-        let mut covered_true = false;
-        let mut covered_false = false;
-        for arm in arms {
-            let pattern = match table.match_patterns(arm.patterns) {
-                [] => MatchPattern::Wildcard,
-                [pattern] => *pattern,
-                _ => {
-                    return Err(unserved("mathematical match arm requires a single pattern"));
-                }
-            };
-            let (mut arm_cond, mut arm_failure) = match pattern {
-                MatchPattern::Wildcard => (Proposition::Truth, Proposition::Falsehood),
-                MatchPattern::Value(pattern_expr) => {
-                    if let ExpressionNode::Boolean(expected) = table.expression(pattern_expr) {
-                        let subject_clause = self.clause(id, scope, subject)?;
-                        if *expected {
-                            covered_true = true;
-                            let fail = negated(subject_clause.clone());
-                            (subject_clause, fail)
-                        } else {
-                            covered_false = true;
-                            let cond = negated(subject_clause.clone());
-                            (cond, subject_clause)
-                        }
-                    } else {
-                        let cond = self.match_value_equality(id, scope, subject, pattern_expr)?;
-                        let fail = negated(cond.clone());
-                        (cond, fail)
-                    }
-                }
-                MatchPattern::Destructure(_) => {
-                    return Err(unserved(
-                        "mathematical match does not support destructuring patterns",
-                    ));
-                }
-            };
-            if arm.guard.is_valid() {
-                let guard = self.clause(id, scope, arm.guard)?;
-                arm_cond = if arm_cond == Proposition::Truth {
-                    guard
-                } else {
-                    canonical::conjunction(vec![arm_cond, guard], id)?
-                };
-                arm_failure = negated(arm_cond.clone());
-            } else if matches!(pattern, MatchPattern::Wildcard) || (covered_true && covered_false) {
-                exhaustive = true;
-            }
-            let body = if match_on_left {
-                self.mathematical_comparison(id, scope, comparison, arm.value, other)?
-            } else {
-                self.mathematical_comparison(id, scope, comparison, other, arm.value)?
-            };
-            let mut guarded = if arm_cond == Proposition::Truth {
-                body
-            } else {
-                Proposition::Implication {
-                    premise: Box::new(arm_cond),
-                    conclusion: Box::new(body),
-                }
-            };
-            for failure in prior_failures.iter().rev() {
-                guarded = Proposition::Implication {
-                    premise: Box::new(failure.clone()),
-                    conclusion: Box::new(guarded),
-                };
-            }
-            arm_clauses.push(guarded);
-            if arm_failure == Proposition::Falsehood {
-                break;
-            }
-            prior_failures.push(arm_failure);
-        }
-        if !exhaustive {
-            return Err(crate::reject(
-                id,
-                match_source,
-                "mathematical match must be exhaustive",
-            ));
-        }
-        canonical::conjunction(arm_clauses, id)
-    }
-
-    fn match_value_equality(
-        &mut self,
-        id: MachineId,
-        scope: &ClauseScope<'_>,
-        subject: ExpressionHandle,
-        pattern: ExpressionHandle,
-    ) -> Checked<Proposition> {
-        if self.mathematical(subject)
-            || self.mathematical(pattern)
-            || (self.wholly_anonymous(subject) && self.wholly_anonymous(pattern))
-        {
-            return self.mathematical_comparison(
-                id,
-                scope,
-                BinaryOperator::Equal,
-                subject,
-                pattern,
-            );
-        }
-        let ((left, left_type), (right, right_type)) = if self.wholly_anonymous(subject) {
-            let right = self
-                .clause_term(id, scope, pattern, ClauseUse::Scalar(None))?
-                .scalar(id)?;
-            (
-                self.clause_term(id, scope, subject, ClauseUse::Scalar(right.1.scalar()))?
-                    .scalar(id)?,
-                right,
-            )
-        } else {
-            let left = self
-                .clause_term(id, scope, subject, ClauseUse::Scalar(None))?
-                .scalar(id)?;
-            let expected = if self.wholly_anonymous(pattern) {
-                left.1.scalar()
-            } else {
-                None
-            };
-            let right = self
-                .clause_term(id, scope, pattern, ClauseUse::Scalar(expected))?
-                .scalar(id)?;
-            (left, right)
-        };
-        let left_type = self.clause_operand_type(id, left_type)?;
-        let right_type = self.clause_operand_type(id, right_type)?;
-        if left_type != right_type
-            && let (Some(_), Some(_)) = (left_type.as_integer(), right_type.as_integer())
-        {
-            let embedded = |term| {
-                IntegerMathTerm::embed(term).ok_or_else(|| {
-                    crate::publication::identity(id, "embed of a value that is not an integer")
-                })
-            };
-            return mathematical_relation(
-                BinaryOperator::Equal,
-                embedded(left)?,
-                embedded(right)?,
-                id,
-            );
-        }
-        if left_type != right_type {
-            let source = crate::SourceOrigin::of(self.typed.expression_table.source_span(pattern));
-            return Err(crate::reject(
-                id,
-                source,
-                "match pattern type differs from subject",
-            ));
-        }
-        canonical::equal(left, right, id)
     }
 
     /// Whether `expression` contains mathematical rational division `/` or an

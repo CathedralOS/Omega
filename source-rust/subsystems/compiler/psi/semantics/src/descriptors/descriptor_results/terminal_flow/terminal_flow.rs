@@ -13,10 +13,11 @@ mod storage_and_writes;
 mod terminators;
 
 use super::*;
-use crate::descriptors::descriptor_lifetimes::descriptor_location;
 use semantic_vocabulary::{ScalarTerm, StructuralFieldId};
 
-pub(crate) use native_borrows::{CapturedBacking, captured_storage_source, residence_rules};
+pub(crate) use native_borrows::{
+    CapturedBacking, captured_storage_source, captured_storage_source_indexed, residence_rules,
+};
 
 #[derive(Clone, Copy)]
 pub(crate) enum RowPurpose {
@@ -81,6 +82,7 @@ struct FlowAdapter<'a> {
         std::cell::OnceCell<super::payload_predicates::TerminalScalarExpressions<'a>>,
     scalar_value_types: std::cell::OnceCell<super::scalar_contracts::MachineScalarValueTypes>,
     scalar_formals: Vec<ValueId>,
+    owned_place_retained: FlatIdMap<PlaceId, bool>,
     graph: DescriptorMachine,
     local_homes: super::private_parameters::PrivateLocations,
     private_tags: super::private_parameters::PrivateLocations,
@@ -158,8 +160,8 @@ fn adapt_flow(
             .result
             .structural()
             .filter(|result| {
-                slot_kind.tracks_returned_value(
-                    &module.types.structural_types,
+                slot_kind.tracks_returned_value_indexed(
+                    zeroed_cases.types(),
                     result.place,
                     result.structural_type,
                 )
@@ -242,7 +244,7 @@ fn adapt_flow(
                         .is_some_and(|row| reach.binary_search(&row.id).is_ok())
                 })
     };
-    let declarations = definitions::adapt_places(machine, &mut graph)?;
+    let (declarations, owned_place_retained) = definitions::adapt_places(machine, &mut graph)?;
     let local_homes = super::private_parameters::PrivateLocations::new(
         machine
             .operations()
@@ -267,8 +269,7 @@ fn adapt_flow(
                 ) {
                     return None;
                 }
-                descriptor_location(
-                    &module.types.structural_types,
+                zeroed_cases.types().descriptor_location(
                     *source,
                     *graph.place_types.get(source)?,
                     path,
@@ -291,6 +292,7 @@ fn adapt_flow(
         scalar_expressions: std::cell::OnceCell::new(),
         scalar_value_types: std::cell::OnceCell::new(),
         scalar_formals,
+        owned_place_retained,
         graph,
         local_homes,
         private_tags,

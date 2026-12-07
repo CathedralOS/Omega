@@ -1,12 +1,20 @@
-// Emit each checked body with the target's calling convention. Once the bodies
-// have addresses, patch their calls in the completed output buffer.
+// Emit each checked body with the target's calling convention through the
+// four backend pipeline phases (`00_admit`, `01_select`, `02_allocate`,
+// `03_emit`). Both x86-64 and ARM64 route through caller-owned `RegAllocPlan`.
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
 use {compiler_foundation}/pipeline_ir.omg as pir;
-use emit.omg as x64;
-use emit_arm64.omg as arm64;
-use regalloc.omg as ra;
+use representations/target_program.omg as tp;
+use pipeline/00_admit/00_published-psi-to-target-program/admit.omg as admit00;
+use pipeline/01_select/00_target-program-to-target-operations/select.omg as sel00;
+use pipeline/01_select/01_target-operations-to-target-operations/opt.omg as sel01;
+use representations/regalloc_plan.omg as ra;
+use pipeline/02_allocate/00_target-operations-to-machine-program/frame.omg as alloc00;
+use pipeline/02_allocate/01_machine-program-to-machine-program/opt.omg as alloc01;
+use pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as x64;
+use pipeline/03_emit/00_machine-program-to-verified-image/emit_arm64.omg as arm64;
 
 public machine emit_body_with_plan(
     target: u8,
@@ -18,10 +26,10 @@ public machine emit_body_with_plan(
 ) -> bool terminates? {
     transition target {
         1 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
-        2 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_AAPCS64, out),
-        3 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, out),
+        2 -> |arm64|::emit_arm64_append_plan(prog, ir, cs, |arm64|::ABI_AAPCS64, plan, out),
+        3 -> |arm64|::emit_arm64_append_plan(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, plan, out),
         4 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_WIN64, plan, out),
-        5 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_WIN_ARM64, out),
+        5 -> |arm64|::emit_arm64_append_plan(prog, ir, cs, |arm64|::ABI_WIN_ARM64, plan, out),
         6 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
         _ -> false
     }
@@ -46,6 +54,63 @@ public machine emit_body_with_plan_stats(
     ok
 }
 
+// Full orchestrated backend pipeline for one body:
+//   00_admit/00 -> 01_select/00 -> [01_select/01] -> 02_allocate/00 -> [02_allocate/01] -> emit
+public machine emit_body_pipeline_with_stats(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    disable_opt: bool,
+    plan: @mutable |ra|::RegAllocPlan,
+    out: @mutable |x64|::OutputBuffer,
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
+    transition hdr.ok {
+        true -> run_select(hdr, target, prog, ir, cs, disable_opt, plan, out, stats),
+        _ -> false
+    }
+
+    machine run_select(
+        hdr: |tp|::TargetProgramHeader,
+        target: u8,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|chk|::CheckState,
+        disable_opt: bool,
+        plan: @mutable |ra|::RegAllocPlan,
+        out: @mutable |x64|::OutputBuffer,
+        stats: @mutable |pir|::PipelineStats
+    ) -> bool terminates? {
+        let s0: |tp|::TargetOpSummary = |sel00|::select_target_operations(hdr, ir);
+        let s1: |tp|::TargetOpSummary = |sel01|::optimize_target_operations(s0, disable_opt);
+        transition s1.ok && s1.corresp_ok {
+            true -> run_alloc(hdr, target, prog, ir, cs, disable_opt, plan, out, stats),
+            _ -> false
+        }
+    }
+
+    machine run_alloc(
+        hdr: |tp|::TargetProgramHeader,
+        target: u8,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|chk|::CheckState,
+        disable_opt: bool,
+        plan: @mutable |ra|::RegAllocPlan,
+        out: @mutable |x64|::OutputBuffer,
+        stats: @mutable |pir|::PipelineStats
+    ) -> bool terminates? {
+        let m0: |tp|::MachineBodySummary = |alloc00|::allocate_machine_body(hdr, prog, ir, plan);
+        let m1: |tp|::MachineBodySummary = |alloc01|::optimize_machine_body(m0, disable_opt);
+        transition m1.ok && m1.fixed_frame_ok {
+            true -> emit_body_with_plan_stats(target, prog, ir, cs, plan, out, stats),
+            _ -> false
+        }
+    }
+}
+
 public machine emit_body(
     target: u8,
     prog: @|arena|::ProgramArena,
@@ -53,16 +118,8 @@ public machine emit_body(
     cs: @|chk|::CheckState,
     out: @mutable |x64|::OutputBuffer
 ) -> bool terminates? {
-    // These are the target IDs in the hosted CLI's BuildConfig.
-    transition target {
-        1 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_SYSV64, out),
-        2 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_AAPCS64, out),
-        3 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, out),
-        4 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_WIN64, out),
-        5 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_WIN_ARM64, out),
-        6 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_SYSV64, out),
-        _ -> false
-    }
+    mutable plan: |ra|::RegAllocPlan;
+    emit_body_with_plan(target, prog, ir, cs, @mutable plan, out)
 }
 
 public machine emit_body_with_stats(
@@ -95,5 +152,26 @@ public machine patch_calls(target: u8, out: @mutable |x64|::OutputBuffer) -> boo
     transition target == 1 || target == 4 || target == 6 {
         true -> |x64|::patch_call_fixups(out),
         _ -> |arm64|::patch_arm64_fixups(out)
+    }
+}
+
+// Stream emitted machine code from fixed `OutputBuffer` into a growable
+// `arena_slab::OutputView` (>64 KiB code) and record allocated/peak bytes.
+public machine copy_output_to_slab_view(
+    out: @|x64|::OutputBuffer,
+    view: @mutable |slab|::OutputView,
+    bytes: @mutable [u8],
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    transition !out.ok || !view.ok || out.len > 65536 {
+        true -> false,
+        _ -> {
+            let ok: bool = |slab|::out_view_append_slice(view, bytes, @out.bytes[..], out.len);
+            match ok {
+                true -> |pir|::pipeline_stats_record_alloc(stats, out.len, view.len),
+                _ -> {}
+            };
+            ok
+        }
     }
 }

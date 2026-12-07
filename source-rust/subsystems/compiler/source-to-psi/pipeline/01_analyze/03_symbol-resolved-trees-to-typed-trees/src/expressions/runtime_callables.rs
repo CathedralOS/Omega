@@ -1800,9 +1800,7 @@ pub(crate) fn bind_calls_in_cohort(
                 }
             }
             CallUse::Statement(statement) => {
-                let typed::statement::StatementNode::Call(call) =
-                    program.statement_table.statement_mut(statement)
-                else {
+                let Some(call) = program.statement_table.call_mut(statement) else {
                     return Err(
                         Diagnostic::error("runtime statement call changed while binding")
                             .with_refusal_kind(TypingRefusalKind::TypingStateDefect),

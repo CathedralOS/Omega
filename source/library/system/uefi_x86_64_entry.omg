@@ -234,9 +234,11 @@ machine uefi_x86_64_plan(
         output.state.permitted_transitive_use.flags = true;
         output.state.permitted_transitive_use.instruction_pointer = true;
         output.state.permitted_transitive_use.stack_pointer = true;
-        // Firmware entry may establish descriptor tables and kernel segments.
+        // Firmware entry may establish descriptor tables, kernel segments, and
+        // legacy x87/SSE FX state (`fxsave64`/`fxrstor64`).
         output.state.permitted_transitive_use.control_state = true;
         output.state.permitted_transitive_use.segment_state = true;
+        output.state.permitted_transitive_use.extended_state = true;
         output.state.stack = |abi|::EntryStack::ProviderSelected;
         output.state.preemption = |abi|::Preemption::NotApplicable;
         |abi|::BoundaryPlanResult::Accepted { plan: output }
@@ -314,9 +316,11 @@ machine uefi_x86_64_plan(
         output.state.permitted_transitive_use.flags = true;
         output.state.permitted_transitive_use.instruction_pointer = true;
         output.state.permitted_transitive_use.stack_pointer = true;
-        // Firmware entry may establish descriptor tables and kernel segments.
+        // Firmware entry may establish descriptor tables, kernel segments, and
+        // legacy x87/SSE FX state (`fxsave64`/`fxrstor64`).
         output.state.permitted_transitive_use.control_state = true;
         output.state.permitted_transitive_use.segment_state = true;
+        output.state.permitted_transitive_use.extended_state = true;
         output.state.stack = |abi|::EntryStack::ProviderSelected;
         output.state.preemption = |abi|::Preemption::NotApplicable;
         |abi|::BoundaryPlanResult::Accepted { plan: output }

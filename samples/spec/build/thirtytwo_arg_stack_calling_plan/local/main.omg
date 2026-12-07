@@ -96,7 +96,7 @@ ensures result == 0i32
         true -> ok(),
         _ -> bad()
     }
-    machine ok() -> i32 {
+    machine ok() -> i32 ensures result == 0i32 {
         0i32
     }
     machine bad() -> i32 crashes Trap {

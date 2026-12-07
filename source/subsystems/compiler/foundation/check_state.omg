@@ -218,6 +218,7 @@ public const CHK_PROVIDER_CORRESP: u8          = 229;
 public const CHK_BUILD_EDIT_UNSUPPORTED: u8    = 230;
 public const CHK_TXN_JOURNAL_INVALID: u8       = 231;
 public const CHK_SNAPSHOT_DRIFT: u8            = 232;
+public const CHK_DATA_INVARIANT_UNPROVED: u8   = 238;
 
 // M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
 public const FLT_KNOWN_FINITE: u8  = 1;
@@ -318,6 +319,11 @@ public data CfgStates {
     cg_lo: [u64; 512];              // slot * 32 + k
     cg_hi: [u64; 512];              // slot * 32 + k
     cg_cnt: [u8; 16];               // slot
+    param_field_written: [u64; 512]; // slot * 32 + pid (written leaf-field mask on borrowed data param pid)
+    place_key: [u16; 2048];         // slot * 128 + p (versioned scalar/field value identity key)
+    place_agg_key: [u16; 2048];     // slot * 128 + pid (versioned whole-aggregate value identity key)
+    math_app_active: [u32; 16];     // slot -> active bitmask of assumed math-app entries
+    bobs_active: [u32; 16];         // slot -> active bitmask of proved byte-observation entries
 }
 
 public data CheckState {
@@ -423,6 +429,33 @@ public data CheckState {
     assumed_props: [u16; 64];      // Active PropIds assumed along the current path
     assumed_prop_count: u8;        // <= 64
     is_theorem: u8;                // 1 if active machine has FLAG_IS_THEOREM
+    // Versioned value identity keys & assumed proof-only math-app forwarding table:
+    next_val_key: u16;             // Monotonic fresh key allocator (reset to 128; 1..127 reserved for entry params)
+    place_key: [u16; 128];         // Current value identity key for scalar/field slot 1..=127
+    place_agg_key: [u16; 128];     // Current value identity key for whole aggregate PlaceId 1..=127
+    val_key: [u16; 1024];          // Value identity key for ValId 1..=1023 (0 => default 32768 + v)
+    math_app_active: u32;          // Active bitmask of assumed math-app entries (bits 0..31)
+    math_app_count: u8;            // Append-only count of recorded math-app entries (0..=32)
+    math_app_decl: [u16; 32];      // DECL_MATH_DEF DeclId for entry e
+    math_app_argc: [u8; 32];       // Ordered argument count (0..=8) for entry e
+    math_app_args_key: [u16; 256]; // e * 8 + k -> canonical val_key of arg k
+    math_app_args_val: [u16; 256]; // e * 8 + k -> ValId of arg k (for exact singleton constant matching)
+    tb_save_math_app: u32;         // Saved math_app_active across commit_branch / restore_branch_undo
+    // Versioned byte-observation fact table (view key + backing version + hereditary subslice parents):
+    bobs_active: u32;              // Active bitmask of proved byte-observation entries (bits 0..31)
+    bobs_count: u8;                // Append-only count of recorded byte-observation entries (0..=32)
+    bobs_key: [u16; 32];           // Canonical val_key of observed byte view
+    bobs_bit: [u8; 32];            // Predicate bit: 1(no_nul) | 2(valid_utf8) | 4(ascii_only) | 8(non_empty)
+    bobs_val: [u8; 32];            // Proved Boolean value (0 or 1)
+    bobs_root: [u8; 32];           // Mutable backing PlaceId (0 = immutable, 1..127 = tracked root, 255 = unknown)
+    bobs_rver: [u16; 32];          // Snapshot of place_agg_key[root] at observation time
+    tb_save_bobs: u32;             // Saved bobs_active across commit_branch / restore_branch_undo
+    val_bobs_key: [u16; 1024];     // Observed view val_key for OP_BYTE_OBS result ValId
+    val_bobs_root: [u8; 1024];     // Observed backing root for OP_BYTE_OBS result ValId
+    val_bobs_rver: [u16; 1024];    // Snapshot of place_agg_key[root] for OP_BYTE_OBS result ValId
+    sub_link_count: u8;            // Append-only count of immutable subslice parent links (0..=32)
+    sub_child_key: [u16; 32];      // Subslice result val_key
+    sub_parent_key: [u16; 32];     // Parent immutable slice val_key
 
     // M12 Build unsafe permissions and Extent split/merge results (not in CfgStates):
     admitted_unsafe_mask: u64;
@@ -445,6 +478,9 @@ public data CheckState {
     opening_count: u8;             // <= 31
     witness_loan_count: u8;        // <= 31
     param_write_mask: u64;         // Published per-param field write bitmask for this machine
+    param_field_written: [u64; 32]; // Written leaf-field mask on borrowed data param pid (1..=31)
+    param_write_pos: [u64; 32];     // Source byte offset of write leaving param pid's standing invariant unproved
+    has_param_data_write: u8;       // 1 if any borrowed data param had a field write (O(1) clean skip)
 
     // M17 per-machine tracking (< 2.5 KiB, O(1) dirty-gated reset; 0 bytes added to CfgStates!):
     act_claim_place: [u16; 16];    // LIFO stack of active activation claim PlaceIds

@@ -12,8 +12,12 @@ impl PackageReviewRound<'_> {
         inputs: PackageCompilationInputs,
         build_snapshot: BuildSnapshotRequest,
         product: project_build::PlannedProduct,
+        reusable_source: Option<(project_build::RetainedPackageSourceReview, bool)>,
     ) -> Result<(), CompileResolvedPackageReviewsError> {
-        let checked = self.compile_occurrence(&occurrence, &product)?;
+        let mut checked = self.compile_occurrence(&occurrence, &product, reusable_source)?;
+        if self.retain_source_reviews {
+            checked.retained_product = Some(product);
+        }
         self.retain_occurrence(&occurrence, &inputs, &build_snapshot, checked)
     }
 
@@ -21,6 +25,7 @@ impl PackageReviewRound<'_> {
         &mut self,
         occurrence: &PackageReviewOccurrence<'_>,
         product: &project_build::PlannedProduct,
+        reusable_source: Option<(project_build::RetainedPackageSourceReview, bool)>,
     ) -> Result<CompletedOccurrence, CompileResolvedPackageReviewsError> {
         let key = occurrence.key;
         let profile = occurrence.checked_target;
@@ -36,7 +41,21 @@ impl PackageReviewRound<'_> {
         let stage = product
             .product_stage(&[profile])
             .map_err(|diagnostics| compilation_error(diagnostics.into()))?;
-        let checked = stage.review_policy(profile).map_err(compilation_error)?;
+        let (checked, retained_source) = if let Some((source, reuse_providers)) = reusable_source {
+            let checked = stage
+                .review_policy_from_source(profile, source, reuse_providers)
+                .map_err(compilation_error)?;
+            self.reused_source_occurrences += 1;
+            (checked, None)
+        } else if self.retain_source_reviews {
+            let (checked, retained) = stage
+                .review_policy_retaining_source(profile)
+                .map_err(compilation_error)?;
+            (checked, Some(retained))
+        } else {
+            let checked = stage.review_policy(profile).map_err(compilation_error)?;
+            (checked, None)
+        };
         self.accounting.append(checked.source_completion_accounting);
         let subject = checked.sources.package_subject().ok_or_else(invalid)?;
         let handoff_subject = product.handoff_subject().map_err(compilation_error)?;
@@ -107,6 +126,8 @@ impl PackageReviewRound<'_> {
             review,
             facts: std::sync::Arc::new(facts),
             policy_bytes,
+            retained_source,
+            retained_product: None,
         })
     }
 }

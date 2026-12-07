@@ -84,6 +84,16 @@ fn close_type_reference(
                 ..
             } => {
                 let base_symbol = *base_symbol;
+                // Only close direct or nested applied conformances. Rewriting a
+                // conformance argument inside a data type such as
+                // `LayoutStorage<Pair, CAbiPolicy<Pair>>` here would split that
+                // data type's identity from occurrences outside trait headers.
+                if !base_symbol.is_valid()
+                    || !program.symbols.symbols().nodes().is_valid(base_symbol)
+                    || program.conformance_by_symbol(base_symbol).is_none()
+                {
+                    return Ok(());
+                }
                 let lifetime_arguments_empty = lifetime_arguments.is_empty();
                 let arg_handles = program
                     .type_reference_table

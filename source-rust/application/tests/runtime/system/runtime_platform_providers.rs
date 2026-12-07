@@ -112,7 +112,8 @@ public machine hosted_entry() reaches |assembly|::MachineControl + |assembly|::I
         String::from_utf8_lossy(&hosted_bad.stdout),
     );
     assert!(
-        hosted_bad_stderr.contains("interrupt-mask control outside a privileged firmware target"),
+        hosted_bad_stderr
+            .contains("privileged machine/interrupt control outside a privileged firmware target"),
         "expected privileged firmware diagnostic, got:\n{hosted_bad_stderr}",
     );
 

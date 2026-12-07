@@ -631,7 +631,7 @@ fn branch_on_conjunction_subjects(body: &mut Vec<Statement>, slot_names: &[Strin
 /// binder.
 fn bindings(statement: &Statement, slot_names: &[String], out: &mut Vec<(SourceSpan, Binder)>) {
     match statement {
-        Statement::Observe { slot, value } | Statement::Bind { slot, value } => {
+        Statement::Observe { slot, value, .. } | Statement::Bind { slot, value } => {
             if let Some(name) = slot_names.get(*slot) {
                 spans(value, &Binder::Local(name.clone()), out);
             }

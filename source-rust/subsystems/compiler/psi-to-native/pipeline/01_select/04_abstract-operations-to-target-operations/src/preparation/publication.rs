@@ -22,6 +22,7 @@ pub fn capture_source_publication(
     plan: &AbstractOperationPlan,
 ) -> Result<NativePublicationFacts, String> {
     let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
+    let shared_borrow_can_escape = plan_can_escape_shared_borrow(plan);
     let mut functions = Vec::with_capacity(plan.functions.len());
     for function in &plan.functions {
         let constants = scalar_constant_definitions(function);
@@ -77,6 +78,7 @@ pub fn capture_source_publication(
                 function,
                 layouts.as_ref(),
                 constants.as_ref(),
+                shared_borrow_can_escape,
                 operation,
             ) {
                 byte_literals.push(literal);
@@ -120,6 +122,7 @@ pub(crate) fn verify_source_publication(
         return Err("publication function roster differs from its source");
     }
     let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
+    let shared_borrow_can_escape = plan_can_escape_shared_borrow(plan);
     for (source, current) in plan.functions.iter().zip(facts.functions()) {
         let constants = scalar_constant_definitions(source);
         let operations = source.operations().collect::<Vec<_>>();
@@ -205,6 +208,7 @@ pub(crate) fn verify_source_publication(
                 source,
                 layouts.as_ref(),
                 constants.as_ref(),
+                shared_borrow_can_escape,
                 operation,
             ) {
                 let row = current
@@ -250,11 +254,23 @@ fn scalar_constant_definitions(
     Some(definitions)
 }
 
+fn plan_can_escape_shared_borrow(plan: &AbstractOperationPlan) -> bool {
+    plan.functions.iter().any(|function| {
+        function.operations().any(|operation| {
+            matches!(
+                operation,
+                Operation::ObserveStorageLocation { .. } | Operation::UpgradeMutability { .. }
+            )
+        })
+    })
+}
+
 fn constant_scalar_array_literal(
     plan: &AbstractOperationPlan,
     function: &AbstractFunction,
     layouts: Option<&StructuralLayouts<'_>>,
     constants: Option<&DenseIdMap<ValueId, &Operation>>,
+    shared_borrow_can_escape: bool,
     operation: &Operation,
 ) -> Option<NativeByteLiteral> {
     let Operation::EstablishScalarArray {
@@ -291,7 +307,13 @@ fn constant_scalar_array_literal(
         }
         bytes[offset..end].copy_from_slice(&encoded[..width]);
     }
-    if !scalar_array_is_read_only(plan, function, *psi_operation, result.place) {
+    if !scalar_array_is_read_only(
+        plan,
+        function,
+        *psi_operation,
+        result.place,
+        shared_borrow_can_escape,
+    ) {
         return None;
     }
     Some(NativeByteLiteral {
@@ -401,6 +423,7 @@ fn scalar_array_is_read_only(
     function: &AbstractFunction,
     owner_operation: OperationId,
     root_place: PlaceId,
+    shared_borrow_can_escape: bool,
 ) -> bool {
     if function.arrival_parameter(root_place).is_some() {
         return false;
@@ -458,10 +481,16 @@ fn scalar_array_is_read_only(
                 | Operation::StructuralScalarFieldRead { .. }
                 | Operation::StructuralByteSequenceFieldLength { .. }
                 | Operation::StructuralByteSequenceFieldRead { .. }
-                | Operation::ObserveStorageLocation { .. }
                 | Operation::ReleaseReference { .. }
                 | Operation::EliminateEmpty { .. }
                 | Operation::StructuralCase { .. } => {}
+                // Exposing a storage address lets raw-memory writes mutate the
+                // backing bytes, so the array must stay in writable storage.
+                Operation::ObserveStorageLocation { source, .. } => {
+                    if aliases.contains(source) {
+                        return false;
+                    }
+                }
                 Operation::IntegerConstant { observed, .. } => {
                     if let Some(arg) = observed
                         && !check_shared(&aliases, arg)
@@ -550,10 +579,10 @@ fn scalar_array_is_read_only(
                     result,
                     ..
                 } => {
-                    if !structural_arguments
-                        .iter()
-                        .all(|arg| check_shared(&aliases, arg))
-                    {
+                    if !structural_arguments.iter().all(|arg| {
+                        check_shared(&aliases, arg)
+                            && !(shared_borrow_can_escape && aliases.contains(&arg.place))
+                    }) {
                         return false;
                     }
                     if let abstract_operations::AbstractStructuralCallResult::Structural {
@@ -570,10 +599,10 @@ fn scalar_array_is_read_only(
                     result,
                     ..
                 } => {
-                    if !structural_arguments
-                        .iter()
-                        .all(|arg| check_shared(&aliases, arg))
-                    {
+                    if !structural_arguments.iter().all(|arg| {
+                        check_shared(&aliases, arg)
+                            && !(shared_borrow_can_escape && aliases.contains(&arg.place))
+                    }) {
                         return false;
                     }
                     if let abstract_operations::AbstractBoundaryResult::Structural(result) = result
@@ -590,10 +619,10 @@ fn scalar_array_is_read_only(
                     structural_arguments,
                     ..
                 } => {
-                    if !structural_arguments
-                        .iter()
-                        .all(|arg| check_shared(&aliases, arg))
-                    {
+                    if !structural_arguments.iter().all(|arg| {
+                        check_shared(&aliases, arg)
+                            && !(shared_borrow_can_escape && aliases.contains(&arg.place))
+                    }) {
                         return false;
                     }
                 }
@@ -707,6 +736,10 @@ fn scalar_array_is_read_only(
                 Operation::ReleaseActivationClaim { source, .. }
                 | Operation::GlobalDescriptorTable { source, .. }
                 | Operation::FxState { source, .. }
+                | Operation::PrivilegeExit {
+                    restored_registers: Some(source),
+                    ..
+                }
                 | Operation::ByteSequenceWrite {
                     destination: source,
                     ..
@@ -865,7 +898,10 @@ fn scalar_array_is_read_only(
                 | Operation::IntegerArithmetic { .. }
                 | Operation::TrappingInteger { .. }
                 | Operation::Crash { .. }
-                | Operation::PrivilegeExit { .. } => {}
+                | Operation::PrivilegeExit {
+                    restored_registers: None,
+                    ..
+                } => {}
             }
         }
         if !changed {
@@ -1239,6 +1275,35 @@ mod tests {
     #[test]
     fn mutably_borrowed_constant_scalar_array_stays_off_literal_pool() {
         let (plan, operation) = scalar_array_plan(true);
+        let facts = capture_source_publication(&plan).unwrap();
+        verify_source_publication(&plan, &facts).unwrap();
+        assert!(facts.functions()[0].byte_literal(operation).is_none());
+    }
+
+    #[test]
+    fn address_observed_constant_scalar_array_stays_off_literal_pool() {
+        let (mut plan, operation) = scalar_array_plan(false);
+        let ref_place = PlaceId::new(2).unwrap();
+        let address_op = Operation::ObserveStorageLocation {
+            query: terminal_psi::StorageLocationQuery::Address,
+            psi_operation: OperationId::new(6).unwrap(),
+            result: abstract_operations::AbstractResult {
+                value: ValueId::new(4).unwrap(),
+                scalar_type: semantic_vocabulary::ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        64,
+                    )
+                    .unwrap(),
+                ),
+            },
+            source: ref_place,
+            path: Vec::new(),
+        };
+        let ops = &mut plan.functions[0].blocks[0].operations;
+        let ret = ops.pop().unwrap();
+        ops.push(address_op);
+        ops.push(ret);
         let facts = capture_source_publication(&plan).unwrap();
         verify_source_publication(&plan, &facts).unwrap();
         assert!(facts.functions()[0].byte_literal(operation).is_none());

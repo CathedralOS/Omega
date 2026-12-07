@@ -416,77 +416,11 @@ pub(super) fn bind_constraints(
 }
 
 /// Check a directed constraint graph for self-loops (`Deadlock`) or multi-node
-/// cycles (`LockOrderCycle`) in O(V + E) time.
+/// cycles (`LockOrderCycle`) via the unified synchronization kernel.
 pub fn find_cycle<R: Ord + ConflictCheck>(
     edges: &[LockOrderEdge<R>],
 ) -> Option<PrivateWaitFailure> {
-    // Check self-loops first: reacquiring a nonrecursive (or overlapping) lock
-    // is an immediate deadlock.
-    for edge in edges {
-        if edge.before.conflicts_with(&edge.after) {
-            return Some(PrivateWaitFailure {
-                machine: edge.machine,
-                operation: edge.operation,
-                cause: ProgressFailure::Deadlock,
-            });
-        }
-    }
-    if edges.len() < 2 {
-        return None;
-    }
-
-    // Collect dense node table (sorted unique resources).
-    let mut nodes: Vec<&R> = Vec::with_capacity(edges.len() * 2);
-    for edge in edges {
-        nodes.push(&edge.before);
-        nodes.push(&edge.after);
-    }
-    nodes.sort_unstable();
-    nodes.dedup();
-
-    let node_index = |r: &R| nodes.binary_search(&r).expect("node indexed");
-    let mut adj: Vec<Vec<(usize, MachineId, OperationId)>> = vec![Vec::new(); nodes.len()];
-    for edge in edges {
-        let u = node_index(&edge.before);
-        let v = node_index(&edge.after);
-        for (w, node) in nodes.iter().enumerate() {
-            if w == v || nodes[v].conflicts_with(node) {
-                adj[u].push((w, edge.machine, edge.operation));
-            }
-        }
-    }
-
-    // Iterative 3-color DFS: 0 = unvisited, 1 = on stack, 2 = done.
-    let mut color = vec![0u8; nodes.len()];
-    for start in 0..nodes.len() {
-        if color[start] != 0 {
-            continue;
-        }
-        color[start] = 1;
-        let mut stack = vec![(start, 0usize)];
-        while let Some((u, next_idx)) = stack.last_mut() {
-            let u = *u;
-            if *next_idx < adj[u].len() {
-                let (v, machine, operation) = adj[u][*next_idx];
-                *next_idx += 1;
-                if color[v] == 1 {
-                    return Some(PrivateWaitFailure {
-                        machine,
-                        operation,
-                        cause: ProgressFailure::LockOrderCycle,
-                    });
-                }
-                if color[v] == 0 {
-                    color[v] = 1;
-                    stack.push((v, 0));
-                }
-            } else {
-                color[u] = 2;
-                stack.pop();
-            }
-        }
-    }
-    None
+    crate::storage::synchronization::sync_model::check_lock_order_acyclic(edges)
 }
 
 pub(super) fn insert_edge<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>, edge: LockOrderEdge<R>) {

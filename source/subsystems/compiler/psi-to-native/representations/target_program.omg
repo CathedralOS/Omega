@@ -1,0 +1,109 @@
+/*
+Shared backend stage representations for `psi-to-native/pipeline/`
+(`00_admit`, `01_select`, `02_allocate`, `03_emit`).
+Stages exchange these copy-value headers and summaries without importing
+one another directly; `driver/driver.omg` orchestrates the pipeline.
+*/
+
+// Hosted target IDs matching `source/application/cli.omg` BuildConfig:
+public const TARGET_LINUX_X86_64: u8   = 1;
+public const TARGET_LINUX_ARM64: u8    = 2;
+public const TARGET_MACOS_ARM64: u8    = 3;
+public const TARGET_WINDOWS_X86_64: u8 = 4;
+public const TARGET_WINDOWS_ARM64: u8  = 5;
+public const TARGET_MACOS_X86_64: u8   = 6;
+
+// Architecture families:
+public const ARCH_NONE: u8    = 0;
+public const ARCH_X86_64: u8  = 1;
+public const ARCH_AARCH64: u8 = 2;
+
+// ABI identifiers matching `emit.omg` and `emit_arm64.omg`:
+public const ABI_NONE: u8        = 0;
+public const ABI_WIN64: u8       = 1;
+public const ABI_SYSV64: u8      = 2;
+public const ABI_AAPCS64: u8     = 3;
+public const ABI_WIN_ARM64: u8   = 4;
+public const ABI_MACOS_ARM64: u8 = 5;
+
+// Container formats:
+public const IMG_FMT_NONE: u8    = 0;
+public const IMG_FMT_ELF64: u8   = 1;
+public const IMG_FMT_PE64: u8    = 2;
+public const IMG_FMT_MACHO64: u8 = 3;
+
+// Stage error codes (0 = OK):
+public const NATIVE_OK: u8                    = 0;
+public const NATIVE_ERR_UNCHECKED: u8         = 1;
+public const NATIVE_ERR_INVALID_TARGET: u8    = 2;
+public const NATIVE_ERR_EMPTY_BODY: u8        = 3;
+public const NATIVE_ERR_OP_CORRESP: u8        = 4;
+public const NATIVE_ERR_FRAME_LIMIT: u8       = 5;
+public const NATIVE_ERR_IMAGE_HEADER: u8      = 6;
+
+// Output of 00_admit/00_published-psi-to-target-program:
+public data TargetProgramHeader [copy] {
+    ok: bool;
+    err_code: u8;
+    target_id: u8;
+    arch: u8;
+    abi: u8;
+    image_format: u8;
+    regalloc_arch: u8;
+    decl_id: u32;
+    place_count: u32;
+    val_count: u32;
+    block_count: u32;
+    inst_count: u32;
+}
+
+// Output of 01_select/00 (and 01_select/01 X->X target opt):
+public data TargetOpSummary [copy] {
+    ok: bool;
+    err_code: u8;
+    target_id: u8;
+    arch: u8;
+    decl_id: u32;
+    total_ops: u32;
+    call_ops: u32;
+    branch_ops: u32;
+    simd_ops: u32;
+    erased_ops: u32;
+    corresp_ok: bool;
+    opt_applied: bool;
+}
+
+// Output of 02_allocate/00 (and 02_allocate/01 X->X machine opt):
+public data MachineBodySummary [copy] {
+    ok: bool;
+    err_code: u8;
+    target_id: u8;
+    arch: u8;
+    decl_id: u32;
+    frame_bytes: u32;
+    callee_saved_count: u8;
+    is_leaf_frameless: bool;
+    has_call: bool;
+    fixed_frame_ok: bool;
+    opt_applied: bool;
+}
+
+// Output of 03_emit/00 image header verification:
+public data VerifiedImageSummary [copy] {
+    ok: bool;
+    err_code: u8;
+    image_format: u8;
+    image_bytes: u64;
+}
+
+public machine target_is_arm64(target_id: u8) -> bool terminates? {
+    target_id == TARGET_LINUX_ARM64
+        || target_id == TARGET_MACOS_ARM64
+        || target_id == TARGET_WINDOWS_ARM64
+}
+
+public machine target_is_x64(target_id: u8) -> bool terminates? {
+    target_id == TARGET_LINUX_X86_64
+        || target_id == TARGET_WINDOWS_X86_64
+        || target_id == TARGET_MACOS_X86_64
+}

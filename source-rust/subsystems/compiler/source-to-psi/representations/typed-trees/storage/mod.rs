@@ -11,5 +11,5 @@ pub mod handle_set;
 pub(crate) mod selection_exclusions;
 pub(crate) mod source_review;
 pub(crate) mod symbol_rebinding;
-pub use arena_tables::{TypedTreeRoots, TypedTreeTables};
+pub use arena_tables::{TypedTreeRoots, TypedTreeTableCapacity, TypedTreeTables};
 pub use handle_set::HandleSet;

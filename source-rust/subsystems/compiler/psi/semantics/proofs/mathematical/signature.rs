@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::conversion::Budget;
 use super::inductive::{ConstructorInfo, RecursorInfo, check_inductive_block};
@@ -115,9 +115,9 @@ impl Declaration {
 
 #[derive(Clone, Debug, Default)]
 pub struct Signature {
-    declarations: Rc<Vec<Declaration>>,
-    constructors: Rc<HashMap<u32, ConstructorInfo>>,
-    recursors: Rc<HashMap<u32, RecursorInfo>>,
+    declarations: Arc<Vec<Declaration>>,
+    constructors: Arc<HashMap<u32, ConstructorInfo>>,
+    recursors: Arc<HashMap<u32, RecursorInfo>>,
 }
 
 impl Signature {
@@ -127,9 +127,9 @@ impl Signature {
 
     pub fn from_declarations(declarations: Vec<Declaration>) -> Self {
         Self {
-            declarations: Rc::new(declarations),
-            constructors: Rc::new(HashMap::new()),
-            recursors: Rc::new(HashMap::new()),
+            declarations: Arc::new(declarations),
+            constructors: Arc::new(HashMap::new()),
+            recursors: Arc::new(HashMap::new()),
         }
     }
 
@@ -151,9 +151,9 @@ impl Signature {
             .map(|(&k, v)| (k, v.clone()))
             .collect();
         Self {
-            declarations: Rc::new(self.declarations[..len].to_vec()),
-            constructors: Rc::new(constructors),
-            recursors: Rc::new(recursors),
+            declarations: Arc::new(self.declarations[..len].to_vec()),
+            constructors: Arc::new(constructors),
+            recursors: Arc::new(recursors),
         }
     }
 
@@ -182,15 +182,15 @@ impl Signature {
     }
 
     pub(crate) fn push(&mut self, declaration: Declaration) {
-        Rc::make_mut(&mut self.declarations).push(declaration);
+        Arc::make_mut(&mut self.declarations).push(declaration);
     }
 
     pub(crate) fn register_constructor(&mut self, index: u32, info: ConstructorInfo) {
-        Rc::make_mut(&mut self.constructors).insert(index, info);
+        Arc::make_mut(&mut self.constructors).insert(index, info);
     }
 
     pub(crate) fn register_recursor(&mut self, index: u32, info: RecursorInfo) {
-        Rc::make_mut(&mut self.recursors).insert(index, info);
+        Arc::make_mut(&mut self.recursors).insert(index, info);
     }
 }
 
@@ -231,6 +231,17 @@ pub(crate) fn check_signature_with_cache(
     inferred: &mut crate::typing::InferredTypes,
 ) -> Result<Signature, SignatureCheckError> {
     check_from(arena, Signature::new(), declarations, 0, budget, inferred)
+}
+
+pub(crate) fn check_signature_extension_with_cache(
+    arena: &mut TermArena,
+    checked: Signature,
+    declarations: &[Declaration],
+    start: usize,
+    budget: &mut Budget,
+    inferred: &mut crate::typing::InferredTypes,
+) -> Result<Signature, SignatureCheckError> {
+    check_from(arena, checked, declarations, start, budget, inferred)
 }
 
 /// Checks `added` after `checked`, a signature this kernel already checked,

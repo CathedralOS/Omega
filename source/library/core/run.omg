@@ -1,3 +1,4 @@
+use {omega}/language/core/access/access.omg as access;
 use extent.omg;
 use layout.omg;
 use {omega}/language/core/reflect/reflect.omg as reflect;
@@ -12,18 +13,29 @@ public data Run<P, T> [linear] {
     count: u64;
 }
 
+public RunLiveAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema,
+            |layout|::Issuance::Only {
+                routes: [
+                    |reflect|::callable(empty),
+                    |reflect|::callable(Run::initialize_from_profile),
+                    |reflect|::callable(Run::relocate_from_profiles),
+                    |reflect|::callable(split),
+                    |reflect|::callable(merge),
+                    |reflect|::callable(Run::initialize_zeroed_bytes)
+                ]
+            }
+        );
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
 public domain<P, T> Run<P, T>::Live<P, T>
-access |layout|::IssuedByAny<
-    6,
-    [
-        |reflect|::callable(empty),
-        |reflect|::callable(Run::initialize_from_profile),
-        |reflect|::callable(Run::relocate_from_profiles),
-        |reflect|::callable(split),
-        |reflect|::callable(merge),
-        |reflect|::callable(Run::initialize_zeroed_bytes)
-    ]
->;
+access RunLiveAccess;
 
 // Creates an empty `Live` run over a zero-length `Granted & Vacant` extent.
 public machine empty<P, T>(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)

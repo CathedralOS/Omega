@@ -118,7 +118,10 @@ pub(super) fn validate_declaration_header(
         _ if callback_writes => crate::MachineMemoryEffect::PrivateCallbackMaterializationV1,
         _ if table_call => crate::MachineMemoryEffect::ReadPointerV1,
         _ if temporary_stack => crate::MachineMemoryEffect::TemporaryStackStorageV1,
-        MachineSemanticKind::GlobalDescriptorTableLoad | MachineSemanticKind::FxStateRestore => {
+        MachineSemanticKind::GlobalDescriptorTableLoad
+        | MachineSemanticKind::FxStateRestore
+        | MachineSemanticKind::PrivilegeInterruptReturnFullContext
+        | MachineSemanticKind::PrivilegeSystemReturnFullContext => {
             crate::MachineMemoryEffect::ReadPointerV1
         }
         MachineSemanticKind::GlobalDescriptorTableStore | MachineSemanticKind::FxStateSave => {
@@ -284,7 +287,9 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::FxStateSave
         | MachineSemanticKind::FxStateRestore
         | MachineSemanticKind::PrivilegeInterruptReturn
+        | MachineSemanticKind::PrivilegeInterruptReturnFullContext
         | MachineSemanticKind::PrivilegeSystemReturn
+        | MachineSemanticKind::PrivilegeSystemReturnFullContext
         | MachineSemanticKind::TaskRegisterActivate
         | MachineSemanticKind::InstalledInterruptCpuCheck
         | MachineSemanticKind::InstalledInterruptTaskCommit
@@ -300,6 +305,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::ModelSpecificRead
         | MachineSemanticKind::ModelSpecificWrite
         | MachineSemanticKind::ProcessorHalt
+        | MachineSemanticKind::SwapGsBase
         | MachineSemanticKind::InterruptControl
         | MachineSemanticKind::AtomicAccess(_)
         | MachineSemanticKind::AccessorScalarAccess(_) => MayArchitecturalFaultV1,

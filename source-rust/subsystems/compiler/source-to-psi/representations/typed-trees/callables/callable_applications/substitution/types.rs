@@ -615,15 +615,19 @@ impl TypedTrees {
             // A lexical helper captures the supplying declaration's binder. Its
             // requirement is the same application only for the same receiver
             // and argument tuple. Find that row before changing the indexed table.
-            let earlier = self.with_type_parameter_declarations(parameter.symbol, |rows| {
-                rows.iter().copied().take_while(|&row| row != handle).find(|&row| {
+            let earlier = self
+                .data_type_parameters
+                .handles_for_symbol(parameter.symbol)
+                .iter()
+                .copied()
+                .take_while(|&row| row != handle)
+                .find(|&row| {
                     matches!(&self.data_type_parameters.get(row).kind, Machine {
                         contract: Nominal {
                             receiving_trait: receiver, requirement: member, receiving_arguments: arguments, ..
                         },
                     } if receiver == receiving_trait && member == requirement && arguments == receiving_arguments)
-                })
-            });
+                });
             pending.push((
                 handle,
                 earlier,
@@ -654,7 +658,8 @@ impl TypedTrees {
                 .nominal_contract(self, receiver, requirement, arguments)?;
                 Machine { contract }
             };
-            self.data_type_parameters.get_mut(handle).kind = kind;
+            self.data_type_parameters
+                .mutate_handle(handle, |parameter| parameter.kind = kind);
         }
         Ok(())
     }

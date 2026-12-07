@@ -62,20 +62,41 @@ pub(super) fn validate_encoded_effects(
     }
     if matches!(
         declaration.semantic,
-        MachineSemanticKind::PrivilegeInterruptReturn | MachineSemanticKind::PrivilegeSystemReturn
+        MachineSemanticKind::PrivilegeInterruptReturn
+            | MachineSemanticKind::PrivilegeInterruptReturnFullContext
+            | MachineSemanticKind::PrivilegeSystemReturn
+            | MachineSemanticKind::PrivilegeSystemReturnFullContext
     ) {
-        let expected_reads: &[u16] =
-            if declaration.semantic == MachineSemanticKind::PrivilegeInterruptReturn {
-                &[0, 1, 2, 3, 4]
-            } else {
-                &[0, 1]
+        let (expected_reads, expected_memory): (&[u16], MachineEncodedMemoryEffect) =
+            match declaration.semantic {
+                MachineSemanticKind::PrivilegeInterruptReturn => {
+                    (&[0, 1, 2, 3, 4], MachineEncodedMemoryEffect::NoneV1)
+                }
+                MachineSemanticKind::PrivilegeInterruptReturnFullContext => (
+                    &[0, 1, 2, 3, 4, 5],
+                    MachineEncodedMemoryEffect::ReadPointerV1 {
+                        pointer_operand: 5,
+                        byte_count: 120,
+                    },
+                ),
+                MachineSemanticKind::PrivilegeSystemReturn => {
+                    (&[0, 1], MachineEncodedMemoryEffect::NoneV1)
+                }
+                MachineSemanticKind::PrivilegeSystemReturnFullContext => (
+                    &[0, 1, 2, 3],
+                    MachineEncodedMemoryEffect::ReadPointerV1 {
+                        pointer_operand: 3,
+                        byte_count: 120,
+                    },
+                ),
+                _ => unreachable!(),
             };
         return if encoded.external_operand_reads == expected_reads
             && encoded.external_operand_writes.is_empty()
             && encoded.implicit_unit_uses == constraint.implicit_uses
             && encoded.implicit_unit_defs == constraint.implicit_defs
             && encoded.implicit_unit_clobbers == constraint.clobbers
-            && encoded.memory == MachineEncodedMemoryEffect::NoneV1
+            && encoded.memory == expected_memory
             && encoded.stack == MachineEncodedStackEffect::UnchangedV1
             && encoded.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::PrivilegedStopV1

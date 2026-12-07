@@ -700,6 +700,8 @@ impl<'a> Storage<'a> {
                         | OperationKind::CallMachine { .. }
                         | OperationKind::BoundaryCall { .. }
                         | OperationKind::ByteSequenceSubslice { .. }
+                        | OperationKind::StructuralLeafCopy { .. }
+                        | OperationKind::MoveStructuralValue { .. }
                 ) {
                     if establishes_predicate() {
                         ScalarTerm::Boolean(true)

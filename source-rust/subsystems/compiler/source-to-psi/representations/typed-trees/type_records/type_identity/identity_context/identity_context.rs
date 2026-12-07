@@ -663,7 +663,10 @@ impl TypeIdentityContext<'_> {
             .or_else(|| {
                 self.missing_exact_nominal_owner?;
                 let file = program.symbols.source_file(span?)?;
-                source_admission::source_identity::toolchain_source_identity_digest(file).ok()
+                program
+                    .symbols
+                    .toolchain_source_identity_digest(file.source_id)
+                    .ok()
             })
             .map(PackageQualifiedNominalOwner::ToolchainSource)
             .unwrap_or_else(|| {

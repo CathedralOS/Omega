@@ -64,8 +64,9 @@ fn doubling_results_and_literals_doubles_the_definition_scan() {
         OPERATION_VISITS.set(0);
         let definitions = Definitions::new(&machine);
         for row in &machine.structural_places {
-            let (definition, ty) = definitions.resolve(row).unwrap();
+            let (definition, ty, owned_retained) = definitions.resolve(row).unwrap();
             assert_eq!(ty, machine.structural_place_type(row.id));
+            assert_eq!(owned_retained, Some(false));
             assert!(matches!(
                 (row.kind, definition),
                 (
@@ -152,8 +153,9 @@ fn parameter_types_follow_declaration_order_and_definitions_follow_the_owner() {
         id: place,
         kind: StructuralPlaceKind::Parameter { position: 7 },
     };
-    let (definition, ty) = Definitions::new(&body).resolve(&row).unwrap();
+    let (definition, ty, owned_retained) = Definitions::new(&body).resolve(&row).unwrap();
     assert_eq!(ty, Some(first.structural_type));
+    assert_eq!(owned_retained, None);
     assert!(
         matches!(definition, DescriptorDefinition::Parameter { position: 1, access: StructuralAccess::SharedBorrow, structural_type } if structural_type == second.structural_type)
     );
@@ -167,7 +169,7 @@ fn parameter_types_follow_declaration_order_and_definitions_follow_the_owner() {
     };
     body.structural_places[0] = row;
     body.blocks[0].structural_parameters.push(second);
-    let (arrival, ty) = Definitions::new(&body).resolve(&row).unwrap();
+    let (arrival, ty, owned_retained) = Definitions::new(&body).resolve(&row).unwrap();
     assert!(matches!(
         arrival,
         DescriptorDefinition::Arrival {
@@ -175,6 +177,7 @@ fn parameter_types_follow_declaration_order_and_definitions_follow_the_owner() {
         }
     ));
     assert_eq!(ty, body.structural_place_type(place));
+    assert_eq!(owned_retained, None);
     let mut ambiguous = body.clone();
     ambiguous.blocks.push(ambiguous.blocks[0].clone());
     assert_setup_refusal(ambiguous);

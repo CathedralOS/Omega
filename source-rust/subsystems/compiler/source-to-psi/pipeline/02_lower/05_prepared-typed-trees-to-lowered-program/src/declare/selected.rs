@@ -111,6 +111,9 @@ pub(super) fn publish(
         }
     }
     for operation in &program.applied_operations {
+        if operation.realization == operation.requirement {
+            continue;
+        }
         let Some(body) = program
             .symbols
             .iter()

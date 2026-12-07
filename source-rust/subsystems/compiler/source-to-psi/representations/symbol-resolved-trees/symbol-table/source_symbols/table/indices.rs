@@ -1,35 +1,34 @@
 /*
-    Deferred lookup indices: root-name, binding-source, module-path and
-    module-scope maps built on first lookup and cleared by mutation. The
-    caches ignore themselves for equality so a warmed table still compares
-    equal to a cold one.
+    Eager lookup indices: root-name, module-child, binding-source, module-path,
+    and module-scope maps maintained directly by `SymbolTable` on construction,
+    decode, and root/module/binding mutations. Equality and wire encoding ignore
+    them because they are derived from the logical symbol and binding tables.
 */
 
 use super::{SourceScopedTopLevelBinding, SymbolHandle};
 use source_text::SourceId;
 use std::sync::Arc;
 
-/*
-    Two views of the root roster, each built on its first use and both
-    cleared together: name lookups need not build the module rosters,
-    and a module member lookup need not hash every root name.
-*/
-#[derive(Clone, Default)]
-pub(super) struct RootNameIndex {
-    pub(super) names: std::sync::OnceLock<RootNameRows>,
-    /*
-        The members of every module namespace, before source selection.
-        A member lookup through a module used to rescan every root child.
-    */
-    pub(super) module_children: std::sync::OnceLock<ModuleChildRoster>,
-}
+pub(super) const MODULE_ORDER_BIT: u32 = 1 << 31;
 
 #[derive(Clone, Default)]
 pub(super) struct RootNameRows {
-    pub(super) by_name: arena::HandleKeyMap<Box<str>, Vec<(u32, SymbolHandle)>>,
-    pub(super) by_leaf: arena::HandleKeyMap<Box<str>, Vec<(u32, SymbolHandle)>>,
+    pub(super) root_count: u32,
+    pub(super) by_name: arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
+    pub(super) by_leaf: arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
     /* Root children of kind `Domain`, in root roster order. */
     pub(super) domains: Vec<SymbolHandle>,
+}
+
+impl RootNameRows {
+    pub(super) fn with_capacity(root_count: usize) -> Self {
+        Self {
+            root_count: 0,
+            by_name: arena::HandleKeyMap::with_capacity_and_hasher(root_count, Default::default()),
+            by_leaf: arena::HandleKeyMap::default(),
+            domains: Vec::new(),
+        }
+    }
 }
 
 /*
@@ -122,113 +121,54 @@ pub(super) struct ModulePathIndex {
 
 /*
     Candidates for a module-qualified lookup, keyed by how the match arms
-    select them. `order` is the position in the original roster walk —
-    root children then module symbols — so gathering buckets and sorting
-    reproduces the scan's candidate order exactly, including a handle that
-    appears in both halves (its two positions stay distinct).
+    select them. Root children use ordinal `0..MODULE_ORDER_BIT` and module
+    symbols use `MODULE_ORDER_BIT | module_position`, so gathering buckets
+    and sorting reproduces the original root-then-module walk order exactly,
+    even as new root children are appended incrementally.
 */
 #[derive(Clone, Default)]
 pub(super) struct ModuleScopeIndex {
     /* `name` → (order, handle). */
-    pub(super) by_name: arena::HandleKeyMap<Box<str>, Vec<(u32, SymbolHandle)>>,
+    pub(super) by_name: arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
     /* `display_path("::")` → (order, handle). */
-    pub(super) by_path: arena::HandleKeyMap<Box<str>, Vec<(u32, SymbolHandle)>>,
+    pub(super) by_path: arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
     /*
         Declared leaf name → (order, handle), for Domain-kind candidates
         only: the carrier-qualified arm is the sole leaf-shaped selector.
     */
-    pub(super) domain_leaves: arena::HandleKeyMap<Box<str>, Vec<(u32, SymbolHandle)>>,
+    pub(super) domain_leaves: arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
 }
 
-/*
-    Clones share one immutable lookup frontier, including its deferred work.
-    A mutation detaches a shared cell; clearing a unique cell needs no new
-    allocation. The cache is invisible to semantic equality and debug output.
-*/
-macro_rules! index_cache {
-    ($(#[$cache_meta:meta])* $cache:ident, $index:ty, $label:literal) => {
-        $(#[$cache_meta])*
-        #[derive(Clone, Default)]
-        pub(super) struct $cache(pub(super) Arc<std::sync::OnceLock<$index>>);
-
-        /*
-            Lookup is derived from the owning symbol/source tables, including
-            inactive selection. A restored graph starts with a cold local index.
-        */
-        impl record_storage::Record for $cache {
-            fn write(&self, _: &mut record_storage::RecordWriter) -> Result<(), record_storage::RecordError> { Ok(()) }
-            fn read<Context>(_: &mut record_storage::RecordReader<'_, Context>) -> Result<Self, record_storage::RecordError> { Ok(Self::default()) }
+impl ModuleScopeIndex {
+    pub(super) fn with_capacity(entry_count: usize) -> Self {
+        Self {
+            by_name: arena::HandleKeyMap::with_capacity_and_hasher(entry_count, Default::default()),
+            by_path: arena::HandleKeyMap::with_capacity_and_hasher(entry_count, Default::default()),
+            domain_leaves: arena::HandleKeyMap::default(),
         }
-
-
-        impl $cache {
-            pub(super) fn clear(&mut self) {
-                if let Some(cell) = Arc::get_mut(&mut self.0) {
-                    cell.take();
-                } else {
-                    self.0 = Arc::default();
-                }
-            }
-        }
-
-        impl PartialEq for $cache {
-            fn eq(&self, _: &Self) -> bool {
-                true
-            }
-        }
-
-        impl Eq for $cache {}
-
-        impl std::fmt::Debug for $cache {
-            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str($label)
-            }
-        }
-    };
+    }
 }
 
-index_cache!(
-    /*
-        The table's root children bucketed by full name and by leaf, built on the
-        first top-level lookup. Every mutation that can change the root roster
-        clears it, so it always describes this table; equality ignores it.
-    */
-    RootNameIndexCache,
-    RootNameIndex,
-    "RootNameIndexCache"
-);
+pub(super) fn push_str_entry(
+    map: &mut arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
+    key: &str,
+    entry: (u32, SymbolHandle),
+) {
+    if let Some(entries) = map.get_mut(key) {
+        entries.push(entry);
+    } else {
+        map.insert(Arc::<str>::from(key), vec![entry]);
+    }
+}
 
-index_cache!(
-    /*
-        `source_scoped_top_level_bindings` bucketed by `reference_source`, built on
-        the first scoped lookup. A finished table still gains bindings when an
-        extension begins or a syntax-only import is registered, and both clear
-        the index; equality ignores it.
-    */
-    BindingSourceIndexCache,
-    BindingSourceIndex,
-    "BindingSourceIndexCache"
-);
-
-index_cache!(
-    /*
-        `display_path("::")` per root child and module symbol, snapshotted on the
-        first module-qualified or imported-path lookup. Handles minted after the
-        snapshot miss the map and fall back to a walk. Every roster mutation
-        clears it alongside `root_names`; equality ignores it.
-    */
-    ModulePathIndexCache,
-    ModulePathIndex,
-    "ModulePathIndexCache"
-);
-
-index_cache!(
-    /*
-        The module-qualified roster index is built on the first
-        `find_module_qualified_reference` and cleared wherever `module_path_index`
-        or `root_names` clears; equality ignores it.
-    */
-    ModuleScopeIndexCache,
-    ModuleScopeIndex,
-    "ModuleScopeIndexCache"
-);
+pub(super) fn push_arc_entry(
+    map: &mut arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
+    key: &Arc<str>,
+    entry: (u32, SymbolHandle),
+) {
+    if let Some(entries) = map.get_mut(key.as_ref()) {
+        entries.push(entry);
+    } else {
+        map.insert(Arc::clone(key), vec![entry]);
+    }
+}

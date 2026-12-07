@@ -811,6 +811,7 @@ define_abstract_operations! {
         interrupt_control: ServiceId,
         kind: terminal_psi::PrivilegeExitKind,
         operands: Vec<ValueId>,
+        restored_registers: Option<StructuralArgument>,
     },
 }
 
@@ -854,6 +855,7 @@ macro_rules! structural_paths_of {
             AbstractOperation::IntegerConstant { observed: Some(source), .. }
             | AbstractOperation::GlobalDescriptorTable { source, .. }
             | AbstractOperation::FxState { source, .. }
+            | AbstractOperation::PrivilegeExit { restored_registers: Some(source), .. }
             | AbstractOperation::PackedIntegerUnary { source, .. }
             | AbstractOperation::PackedFloatUnary { source, .. } => vec![source.path.$as()],
             AbstractOperation::PackedIntegerBinary { left, right, .. }

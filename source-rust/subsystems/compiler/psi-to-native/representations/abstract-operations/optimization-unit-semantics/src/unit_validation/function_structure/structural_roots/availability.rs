@@ -175,7 +175,14 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         | O::ReturnUnit { .. }
         | O::EliminateEmpty { .. }
         | O::Crash { .. }
-        | O::PrivilegeExit { .. } => Vec::new(),
+        | O::PrivilegeExit {
+            restored_registers: None,
+            ..
+        } => Vec::new(),
+        O::PrivilegeExit {
+            restored_registers: Some(source),
+            ..
+        } => vec![source.place],
     }
 }
 

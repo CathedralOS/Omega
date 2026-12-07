@@ -55,7 +55,7 @@ data Crossed<'back, 'work, 'permit> {
 }
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap {
+machine expect(ok: bool) reaches none crashes? Trap ensures ok {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }
@@ -89,8 +89,14 @@ machine until_return<'back, 'slot>(ready: Ready<'back, 'slot>, mark: u8) -> u32 
         |activation|::ActivationStep::Returned { value, retained } -> mark_backing(retained, value, mark)
     }
     machine mark_backing(retained: @mutable [u8], value: u32, mark: u8) -> u32 crashes? Trap {
-        retained[0] = mark;
-        value
+        transition retained.length >= 1u64 {
+            true -> write(retained, value, mark),
+            false -> failed()
+        }
+        machine write(retained: @mutable [u8], value: u32, mark: u8) -> u32 requires retained.length >= 1u64 {
+            retained[0] = mark;
+            value
+        }
     }
 }
 machine pending<'slot>(waiting: |generator|::Receiver<'slot, Mailbox, u32, MailboxOps>)

@@ -402,24 +402,36 @@ transfers and hardware hardening (CET, PAC, shadow stacks) live under
 
 ### Privilege and trap-frame instructions
 
-Freestanding kernels enter Ring 3, switch address spaces, and save or restore
-trap frames in checked x86-64 `asm` through catalog-modeled instructions rather
-than a compiler-hardcoded OS trap-frame layout:
+Freestanding kernels capture Ring-3 trap, fault, interrupt, and `SYSCALL`
+frames, switch address spaces, and switch contexts using exact-control
+`asm machine` entries and catalog-modeled x86/x86-64 machine-control
+instructions rather than a compiler-hardcoded OS `TrapFrame`, `FXSAVE64`, or
+`CR3`-switch protocol in `core`:
 
 | Instruction(s) | Required reach | Checked obligations |
 | --- | --- | --- |
 | `mov cr3, reg` / `mov reg, cr3` | `MachineControl` | Page-aligned canonical physical page-table root address; accounts for the active address-space switch. |
-| `iretq` | `MachineControl + InterruptControl` | Non-local block exit (no fall-through); valid 5-qword hardware frame on stack (`RIP`, `CS`, `RFLAGS`, `RSP`, `SS`), canonical `RIP` and `RSP`, valid Ring-0 or Ring-3 segment selectors, and safe `RFLAGS` mask, honoring any enclosing interrupt-entry acknowledgement obligation. |
-| `sysret` (`sysretq`) | `MachineControl + InterruptControl` | Non-local block exit (no fall-through); canonical user `RCX` (`RIP`), safe `R11` (`RFLAGS`), and valid `STAR`/`LSTAR` privilege-transition configuration. |
+| `mov reg, cr2` | `MachineControl` | Reads the faulting linear address (`CR2`) without granting memory authority over that address. |
+| `swapgs` | `MachineControl` | Exchanges active and kernel `GS.base` on privilege-boundary transitions, tracked as persistent machine-state regime so ordinary code never runs with user `GS.base`. |
+| `wrmsr` | `MachineControl` | Admitted target MSR and value constraints; for `IA32_LSTAR`, accepts a compiler-sealed symbolic entry-stub identity without exposing numeric code addresses. |
+| `iretq` | `MachineControl + InterruptControl` | Non-local block exit (no fall-through); valid 5-qword hardware frame (`RIP`, `CS`, `RFLAGS`, `RSP`, `SS`) and restored register state, canonical `RIP` and `RSP`, valid Ring-0 or Ring-3 segment selectors, and safe `RFLAGS` mask, discharging or honoring any enclosing interrupt-entry and acknowledgement linear obligations. |
+| `sysret` (`sysretq`) | `MachineControl + InterruptControl` | Non-local block exit (no fall-through); canonical user `RCX` (`RIP`), safe `R11` (`RFLAGS`), valid `STAR`/`LSTAR` privilege-transition configuration, and restored register/GS state, honoring any enclosing linear obligations. |
 | `fxsave64` / `fxrstor64` | `none` | Authorized 16-byte-aligned 512-byte buffer (`@mutable` for `fxsave64`, `@` for `fxrstor64`) and FPU/SSE/MXCSR `StatePlan` accounting; restoring arbitrary MXCSR/x87 control state must re-establish canonical controls before ordinary checked code resumes. |
 
-`iretq`, `sysret`, and `mov cr3` require the target to admit `MachineControl`
-(and `InterruptControl` where `RFLAGS.IF` is restored) and reject on hosted
-targets lacking that authority. `fxsave64` and `fxrstor64` are unprivileged
-instructions and add no hardware service reach. The compiler enforces each
-instruction's architectural obligations; the kernel or target package owns its
-trap-frame layout, `TSS.RSP0`, user-`CR3` trampoline mapping, and scheduler
-policy.
+Every x86/x86-64 machine-control instruction is modeled in checked `asm` with
+both its service reach (gating which code may use it) and its operand, state,
+and linear obligations (including discharging innate interrupt-entry or
+acknowledgement obligations). `iretq`, `sysret`, `mov cr3`, `mov cr2`,
+`swapgs`, and `wrmsr` require the target to admit `MachineControl` (and
+`InterruptControl` where `RFLAGS.IF` is restored) and reject on hosted targets
+lacking that authority. `fxsave64` and `fxrstor64` are unprivileged
+instructions and add no hardware service reach. Exact-control `asm machine`
+hardware entries emit no uncontracted prologue or epilogue and account for the
+hardware arrival frame (5/6-qword IDT frame or `SYSCALL` `RCX`/`R11` and user
+`RSP`), register/FPU preservation, and non-returning context exit directly. The
+compiler enforces each instruction's architectural and linear obligations; the
+kernel or target package owns its trap-frame layout, `TSS.RSP0`, user-`CR3`
+trampoline mapping, IDT `DPL`/IST policy, and scheduler policy.
 
 ## Hardware memory
 

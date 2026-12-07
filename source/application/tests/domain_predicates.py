@@ -87,6 +87,10 @@ def guarded_contracts(compilers, directory):
         ("v != 0 && 10u16 / v > 0", 2, True),
         ("v != 0 && 10u16 / v > 0", 0, False),
         ("v != 0 && 10u16 / v > 0", 11, False),
+        ("10u16 / v > 0 && v != 0", 2, True),
+        ("10u16 / v > 0 && v != 0", 0, False),
+        ("10u16 / v > 0 && v != 0", 11, False),
+        ("(10u16 / v > 0 && (v < 10 && v != 0))", 2, True),
         ("(v != 0 && (10u16 / v > 0 && v < 10))", 2, True),
         ("v == 0 && v == 1 || v == 2", 2, True),
         ("!(v == 0 && v == 1)", 0, True),
@@ -98,7 +102,12 @@ def guarded_contracts(compilers, directory):
         check(compilers, directory, "main.omg", f"{condition} at {value}", accepted,
               ("cannot prove requires contract for call inspect", "callee requires precondition not proved"))
 
-    for condition in ("10u16 / v > 0", "v == 0 && 10u16 / v > 0"):
+    for condition in (
+        "10u16 / v > 0",
+        "v == 0 && 10u16 / v > 0",
+        "10u16 / v > 0 && 10u16 / v != 0",
+        "10u16 / v > 0 && (v != 0 || v == 0)",
+    ):
         (directory / "main.omg").write_text(
             f"machine inspect(v: u16) requires {condition} {{}} machine main() {{ inspect(0u16); }}"
         )

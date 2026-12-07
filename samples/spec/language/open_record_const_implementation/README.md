@@ -1,6 +1,6 @@
 # Open record const implementation
 
-Parent: `NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION`.
+Scope: named implementation conformances.
 
 Fact: **Selected<Configuration { minimum: Base + 4 }> at Base = 3 supplies at least seven before exact value - 7.**
 

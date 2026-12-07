@@ -77,7 +77,7 @@ fn private_stack_prefix_copies_abi_stack_arguments_and_preserves_return() {
         .unwrap();
         let switch = entry_planning::test_support::physical_stack_switch::plan(physical).unwrap();
         let (bridge, wrapper) =
-            native_encoding::test_support::encode_physical_stack_switch(switch).unwrap();
+            placement::encoding::test_support::encode_physical_stack_switch(switch).unwrap();
         crate::published_entry_bytes::verify_stack_switch_bytes(&wrapper, &wrapper.bytes).unwrap();
         let mut relocated = wrapper.bytes.clone();
         let field = wrapper.fixups.iter().next().unwrap().1.field;

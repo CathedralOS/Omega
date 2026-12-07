@@ -407,6 +407,147 @@ public machine prog_view_lookup_hash(
     }
 }
 
+public machine prog_view_grow_copy(
+    view: @mutable ProgramView,
+    src_kinds: @[u8],
+    src_hashes: @[u64],
+    dst_kinds: @mutable [u8],
+    dst_hashes: @mutable [u64],
+    dst_buckets: @mutable [u32],
+    new_decl_cap: u32,
+    new_bucket_cap: u32,
+    new_extent_id: u32
+) -> bool terminates? {
+    let dc: u64 = view.decl_count as u64;
+    let ndc: u64 = new_decl_cap as u64;
+    let nbc: u64 = new_bucket_cap as u64;
+    let pow2: bool = new_bucket_cap >= 2 && ((new_bucket_cap & (new_bucket_cap - 1)) == 0);
+    transition view.ok && new_decl_cap > view.decl_cap && new_bucket_cap >= view.bucket_cap && pow2
+        && dc < ndc && dc < src_kinds.length && dc < src_hashes.length
+        && ndc <= dst_kinds.length && ndc <= dst_hashes.length && nbc <= dst_buckets.length {
+        true -> zero_buckets(view, src_kinds, src_hashes, dst_kinds, dst_hashes, dst_buckets, dc, new_decl_cap, new_bucket_cap, new_extent_id, 0, nbc),
+        _ -> fail_grow(view)
+    }
+
+    machine zero_buckets(
+        view: @mutable ProgramView,
+        src_kinds: @[u8],
+        src_hashes: @[u64],
+        dst_kinds: @mutable [u8],
+        dst_hashes: @mutable [u64],
+        dst_buckets: @mutable [u32],
+        dc: u64,
+        new_decl_cap: u32,
+        new_bucket_cap: u32,
+        new_extent_id: u32,
+        bi: u64,
+        nbc: u64
+    ) -> bool
+    requires dc < src_kinds.length, dc < src_hashes.length, dc < dst_kinds.length, dc < dst_hashes.length, nbc > 0, nbc <= 4294967295, nbc <= dst_buckets.length terminates? {
+        transition bi < nbc {
+            true -> step_zb(view, src_kinds, src_hashes, dst_kinds, dst_hashes, dst_buckets, dc, new_decl_cap, new_bucket_cap, new_extent_id, bi, nbc),
+            _ -> copy_and_rehash(view, src_kinds, src_hashes, dst_kinds, dst_hashes, dst_buckets, 1, dc, new_decl_cap, new_bucket_cap, new_extent_id, nbc)
+        }
+    }
+
+    machine step_zb(
+        view: @mutable ProgramView,
+        src_kinds: @[u8],
+        src_hashes: @[u64],
+        dst_kinds: @mutable [u8],
+        dst_hashes: @mutable [u64],
+        dst_buckets: @mutable [u32],
+        dc: u64,
+        new_decl_cap: u32,
+        new_bucket_cap: u32,
+        new_extent_id: u32,
+        bi: u64,
+        nbc: u64
+    ) -> bool
+    requires dc < src_kinds.length, dc < src_hashes.length, dc < dst_kinds.length, dc < dst_hashes.length, bi < nbc, nbc <= 4294967295, nbc <= dst_buckets.length terminates? {
+        dst_buckets[bi] = 0;
+        zero_buckets(view, src_kinds, src_hashes, dst_kinds, dst_hashes, dst_buckets, dc, new_decl_cap, new_bucket_cap, new_extent_id, bi + 1, nbc)
+    }
+
+    machine copy_and_rehash(
+        view: @mutable ProgramView,
+        src_kinds: @[u8],
+        src_hashes: @[u64],
+        dst_kinds: @mutable [u8],
+        dst_hashes: @mutable [u64],
+        dst_buckets: @mutable [u32],
+        i: u64,
+        dc: u64,
+        new_decl_cap: u32,
+        new_bucket_cap: u32,
+        new_extent_id: u32,
+        nbc: u64
+    ) -> bool
+    requires dc < src_kinds.length, dc < src_hashes.length, dc < dst_kinds.length, dc < dst_hashes.length, nbc > 0, nbc <= 4294967295, nbc <= dst_buckets.length terminates? {
+        transition i <= dc && i <= 4294967295 {
+            true -> step_cr(view, src_kinds, src_hashes, dst_kinds, dst_hashes, dst_buckets, i, dc, new_decl_cap, new_bucket_cap, new_extent_id, nbc),
+            _ -> finish_grow(view, new_decl_cap, new_bucket_cap, new_extent_id)
+        }
+    }
+
+    machine step_cr(
+        view: @mutable ProgramView,
+        src_kinds: @[u8],
+        src_hashes: @[u64],
+        dst_kinds: @mutable [u8],
+        dst_hashes: @mutable [u64],
+        dst_buckets: @mutable [u32],
+        i: u64,
+        dc: u64,
+        new_decl_cap: u32,
+        new_bucket_cap: u32,
+        new_extent_id: u32,
+        nbc: u64
+    ) -> bool
+    requires i <= dc, i <= 4294967295, dc < src_kinds.length, dc < src_hashes.length, dc < dst_kinds.length, dc < dst_hashes.length, nbc > 0, nbc <= 4294967295, nbc <= dst_buckets.length terminates? {
+        let h: u64 = src_hashes[i];
+        dst_kinds[i] = src_kinds[i];
+        dst_hashes[i] = h;
+        let mask: u64 = nbc - 1;
+        let ok_ins: bool = insert_bucket(dst_buckets, i as u32, h & mask, mask, 0, nbc);
+        transition ok_ins {
+            true -> copy_and_rehash(view, src_kinds, src_hashes, dst_kinds, dst_hashes, dst_buckets, i + 1, dc, new_decl_cap, new_bucket_cap, new_extent_id, nbc),
+            _ -> fail_grow(view)
+        }
+    }
+
+    machine insert_bucket(dst_buckets: @mutable [u32], did: u32, slot: u64, mask: u64, steps: u64, nbc: u64) -> bool
+    requires nbc <= 4294967295, nbc <= dst_buckets.length terminates? {
+        transition steps < nbc && slot < nbc {
+            true -> probe_slot(dst_buckets, did, slot, mask, steps, nbc),
+            _ -> false
+        }
+    }
+
+    machine probe_slot(dst_buckets: @mutable [u32], did: u32, slot: u64, mask: u64, steps: u64, nbc: u64) -> bool
+    requires steps < nbc, slot < nbc, nbc <= 4294967295, nbc <= dst_buckets.length terminates? {
+        transition dst_buckets[slot] == 0 {
+            true -> { dst_buckets[slot] = did; true },
+            _ -> insert_bucket(dst_buckets, did, (slot + 1) & mask, mask, steps + 1, nbc)
+        }
+    }
+
+    machine finish_grow(view: @mutable ProgramView, new_decl_cap: u32, new_bucket_cap: u32, new_extent_id: u32) -> bool terminates? {
+        view.mode = SLAB_MODE_EXTENT;
+        view.decl_cap = new_decl_cap;
+        view.bucket_cap = new_bucket_cap;
+        view.extent_id = new_extent_id;
+        view.growth_count = match view.growth_count < 4294967295 { true -> view.growth_count + 1, _ -> view.growth_count };
+        true
+    }
+
+    machine fail_grow(view: @mutable ProgramView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = SLAB_ERR_INVALID_GROW;
+        false
+    }
+}
+
 // --- Dual-Mode Growable `OutputView` (widened `u32` fixup target IDs, >64 KiB code) ---
 
 public data OutputView [copy] {
@@ -505,9 +646,10 @@ public machine out_view_append_slice(
     }
     machine walk(view: @mutable OutputView, bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64) -> bool
     requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos terminates? {
+        let d: u64 = match i < src_len { true -> dst_pos + i, _ -> bytes.length };
         transition {
-            src_len >= 8 && i <= src_len - 8 && bytes.length >= 8 && dst_pos + i <= bytes.length - 8 -> step8(view, bytes, dst_pos, src, src_len, i, dst_pos + i),
-            i < src_len -> step(view, bytes, dst_pos, src, src_len, i),
+            src_len >= 8 && i <= src_len - 8 && bytes.length >= 8 && d <= bytes.length - 8 && d <= 536870912 -> step8(view, bytes, dst_pos, src, src_len, i, d),
+            i < src_len && d < bytes.length -> step(view, bytes, dst_pos, src, src_len, i, d),
             _ -> finish(view, dst_pos + src_len)
         }
     }
@@ -520,9 +662,9 @@ public machine out_view_append_slice(
             _ -> walk(view, bytes, dst_pos, src, src_len, i + 8)
         }
     }
-    machine step(view: @mutable OutputView, bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64) -> bool
-    requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, i < src_len, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos terminates? {
-        bytes[dst_pos + i] = src[i];
+    machine step(view: @mutable OutputView, bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64, d: u64) -> bool
+    requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, i < src_len, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos, d < bytes.length terminates? {
+        bytes[d] = src[i];
         transition { _ -> walk(view, bytes, dst_pos, src, src_len, i + 1) }
     }
     machine finish(view: @mutable OutputView, new_len: u64) -> bool terminates? {
@@ -758,9 +900,10 @@ public machine img_view_copy_slice(view: @mutable ImageView, bytes: @mutable [u8
     }
     machine walk(bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64) -> bool
     requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos terminates? {
+        let d: u64 = match i < src_len { true -> dst_pos + i, _ -> bytes.length };
         transition {
-            src_len >= 8 && i <= src_len - 8 && bytes.length >= 8 && dst_pos + i <= bytes.length - 8 -> step8(bytes, dst_pos, src, src_len, i, dst_pos + i),
-            i < src_len -> step(bytes, dst_pos, src, src_len, i),
+            src_len >= 8 && i <= src_len - 8 && bytes.length >= 8 && d <= bytes.length - 8 && d <= 536870912 -> step8(bytes, dst_pos, src, src_len, i, d),
+            i < src_len && d < bytes.length -> step(bytes, dst_pos, src, src_len, i, d),
             _ -> true
         }
     }
@@ -773,9 +916,9 @@ public machine img_view_copy_slice(view: @mutable ImageView, bytes: @mutable [u8
             _ -> walk(bytes, dst_pos, src, src_len, i + 8)
         }
     }
-    machine step(bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64) -> bool
-    requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, i < src_len, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos terminates? {
-        bytes[dst_pos + i] = src[i];
+    machine step(bytes: @mutable [u8], dst_pos: u64, src: @[u8], src_len: u64, i: u64, d: u64) -> bool
+    requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, i < src_len, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos, d < bytes.length terminates? {
+        bytes[d] = src[i];
         transition { _ -> walk(bytes, dst_pos, src, src_len, i + 1) }
     }
     machine fail_cp(view: @mutable ImageView) -> bool terminates? {

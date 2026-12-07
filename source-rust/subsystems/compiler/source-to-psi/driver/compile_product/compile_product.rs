@@ -261,35 +261,63 @@ pub(crate) fn prepare_lower_and_check(
             accounting: initial_source_charges,
         },
         (activation, admitted),
-    ) = continuation.admit_and_complete(timings, |typed, timings| {
-        let (activation, mut admitted) = timings.record_scope(stages::ADMIT_POLICY, |_| {
-            inputs.policy.admit(typed, inputs.subject, test)
+    ) =
+        continuation.admit_and_complete(timings, |typed, timings| {
+            let (activation, mut admitted) = timings.record_scope(stages::ADMIT_POLICY, |_| {
+                inputs.policy.admit(typed, inputs.subject, test)
+            })?;
+            // Interpreter providers are already checked; drop them before native prep.
+            admitted.providers.retain(|choice| {
+                choice.target
+                    != Some(semantic_vocabulary::source_selections::ProductTarget::Interpreter)
+            });
+            let mut selected_providers: Vec<_> = admitted
+                .providers
+                .iter()
+                .chain(admitted.exports.iter())
+                .map(|choice| choice.provider_type.symbol)
+                .chain(
+                    admitted
+                        .native_export_machines
+                        .iter()
+                        .map(|export| export.symbol),
+                )
+                .chain(
+                    admitted
+                        .native_export_constants
+                        .iter()
+                        .map(|export| export.symbol),
+                )
+                .collect();
+            if !matches!(entry, ProductEntry::RegisteredTest { .. }) {
+                let allow_private_callback_slots = !admitted.native_export_machines.is_empty()
+                    || !admitted.native_export_constants.is_empty();
+                if let Ok((program_entry_requests, callback_bindings)) =
+                    bindings::native_export_data::partition_root_and_callback_bindings(
+                        typed,
+                        inputs.root_binding_requests,
+                        inputs.targets,
+                        allow_private_callback_slots,
+                    )
+                {
+                    selected_providers.extend(
+                        callback_bindings
+                            .iter()
+                            .map(|binding| binding.implementation_symbol),
+                    );
+                    if let Ok(roots) =
+                        crate::compile_product::declaration_lookup::collect_root_bindings(
+                            typed,
+                            &program_entry_requests,
+                        )
+                    {
+                        selected_providers
+                            .extend(roots.iter().map(|binding| binding.implementation_symbol));
+                    }
+                }
+            }
+            Ok(((activation, admitted), selected_providers))
         })?;
-        // Interpreter providers are already checked; drop them before native prep.
-        admitted.providers.retain(|choice| {
-            choice.target
-                != Some(semantic_vocabulary::source_selections::ProductTarget::Interpreter)
-        });
-        let selected_providers = admitted
-            .providers
-            .iter()
-            .chain(admitted.exports.iter())
-            .map(|choice| choice.provider_type.symbol)
-            .chain(
-                admitted
-                    .native_export_machines
-                    .iter()
-                    .map(|export| export.symbol),
-            )
-            .chain(
-                admitted
-                    .native_export_constants
-                    .iter()
-                    .map(|export| export.symbol),
-            )
-            .collect();
-        Ok(((activation, admitted), selected_providers))
-    })?;
     let native_supplies = timings.record_scope(stages::RESOLVE_NATIVE, |_| {
         inputs
             .native_bindings

@@ -345,13 +345,10 @@ impl TypedTreeTables {
                     {
                         self.expression_table.remap_symbols_in(argument, symbols);
                     }
-                    let StatementNode::Call(current) = self
+                    let current = self
                         .statement_table
-                        .binding_statements_mut()
-                        .get_mut(handle)
-                    else {
-                        unreachable!();
-                    };
+                        .call_mut(handle)
+                        .expect("validated call statement");
                     current.receiver_symbol = remapped(current.receiver_symbol, symbols);
                     current.receiver_root_symbol = remapped(current.receiver_root_symbol, symbols);
                     current.target_symbol = remapped(current.target_symbol, symbols);
@@ -368,18 +365,21 @@ impl TypedTreeTables {
                             symbols.execution(),
                         );
                     }
-                    let mut arguments = std::mem::take(&mut current.machine_arguments);
+                    let mut arguments = std::mem::take(
+                        &mut self
+                            .statement_table
+                            .call_mut(handle)
+                            .expect("validated call statement")
+                            .machine_arguments,
+                    );
                     for argument in &mut arguments {
                         self.expression_table
                             .remap_static_argument_symbols(argument, symbols.execution());
                     }
-                    let StatementNode::Call(current) = self
+                    let current = self
                         .statement_table
-                        .binding_statements_mut()
-                        .get_mut(handle)
-                    else {
-                        unreachable!();
-                    };
+                        .call_mut(handle)
+                        .expect("validated call statement");
                     current.machine_arguments = arguments;
                     current.installed_interrupt_operation = request;
                     current.reflected_field_origin = reflected_field_origin;
@@ -403,11 +403,8 @@ impl TypedTreeTables {
                             row.field_symbol = remapped(row.field_symbol, symbols);
                         }
                     }
-                    let StatementNode::LocalData(current) = self
-                        .statement_table
-                        .binding_statements_mut()
-                        .get_mut(handle)
-                    else {
+                    let mut statement = self.statement_table.statement_mut(handle);
+                    let StatementNode::LocalData(current) = &mut *statement else {
                         unreachable!();
                     };
                     current.symbol = remapped(current.symbol, symbols);

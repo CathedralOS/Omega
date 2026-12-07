@@ -29,7 +29,7 @@ impl PartialEq for ProductSourceIdentity {
 
 impl Eq for ProductSourceIdentity {}
 
-/// An immutable representation snapshot with sealed declaration indexes.
+/// An immutable representation snapshot.
 /// Stage 04 retains its completed output in a separate prepared source owner.
 #[derive(Clone, Default)]
 pub struct FrozenTypedTrees(TypedTrees, OnceLock<Arc<PreparedBoundarySignatures>>);
@@ -40,15 +40,13 @@ impl FrozenTypedTrees {
             .get_or_init(|| Arc::new(PreparedBoundarySignatures::prepare(&self.0)))
     }
 
-    pub fn into_inner(mut self) -> TypedTrees {
-        self.0.unseal_declaration_indexes();
+    pub fn into_inner(self) -> TypedTrees {
         self.0
     }
 }
 
 impl From<TypedTrees> for FrozenTypedTrees {
-    fn from(mut program: TypedTrees) -> Self {
-        program.seal_declaration_indexes();
+    fn from(program: TypedTrees) -> Self {
         Self(program, OnceLock::new())
     }
 }

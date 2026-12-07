@@ -461,15 +461,13 @@ pub(super) fn record_witness_boundary_conformance(
     else {
         return;
     };
-    let Ok(sources) = source_admission::source_identity::toolchain_source_identities(
-        typed.symbols.source_files(),
-    ) else {
+    let Ok(sources) = typed.symbols.toolchain_source_identities() else {
         return;
     };
     let mut identities = std::mem::take(&mut program.module.identities).into_builder();
     let req_id = identities.intern(callable_text);
     let requirement_declaration =
-        crate::declare::nominal(typed, &sources, requirement, &mut identities);
+        crate::declare::nominal(typed, sources, requirement, &mut identities);
     program.module.identities = identities.build();
     let Ok(requirement_declaration) = requirement_declaration else {
         return;

@@ -288,6 +288,15 @@ impl Lowering<'_> {
                 self.erased_applications.push(term);
                 Ok(Witness::Application(index))
             }
+            (
+                ExpressionKind::Float(value),
+                Some(ValueType::Scalar(ScalarType::IeeeFloat(_), _)),
+            ) => {
+                let index = self.erased_applications.len();
+                self.erased_applications
+                    .push(semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(*value));
+                Ok(Witness::Application(index))
+            }
             (ExpressionKind::Boolean(value), _) => Ok(Witness::Boolean(*value)),
             (ExpressionKind::ErasedApplication(term), _) => {
                 use semantic_vocabulary::ScalarTerm;
@@ -593,11 +602,14 @@ impl Lowering<'_> {
                     .map(|reached| reached.map(Value::Record));
             }
             Some(ValueType::Scalar(scalar_type, _)) => Some(scalar_type),
-            // Slots and calls may pass opaque rigid values without exposing operations on them.
+            // Slots, calls, blocks, and matches may pass opaque rigid values without exposing operations on them.
             Some(ValueType::Rigid(_)) => {
                 if !matches!(
                     expression.kind,
-                    ExpressionKind::Slot(_) | ExpressionKind::Call { .. }
+                    ExpressionKind::Slot(_)
+                        | ExpressionKind::Call { .. }
+                        | ExpressionKind::Match { .. }
+                        | ExpressionKind::Block { .. }
                 ) {
                     return Err(self.internal("an operation over a value of a rigid type"));
                 }
@@ -910,9 +922,10 @@ impl Lowering<'_> {
                 match bound {
                     Some(Bound::Scalar(value)) => Ok(Reached::Value(Value::Scalar(value))),
                     Some(Bound::Home(home)) => self.read_home(home, expression).map(Reached::Value),
-                    Some(Bound::Record(_) | Bound::Observed(_)) => {
-                        Err(self.internal("a record slot has a scalar type"))
-                    }
+                    Some(Bound::Observed(index)) => self
+                        .read_observed_scalar(index, expression)
+                        .map(Reached::Value),
+                    Some(Bound::Record(_)) => Err(self.internal("a record slot has a scalar type")),
                     // The reader rejects runtime reads of erased bindings, so this indicates a malformed body.
                     Some(Bound::Erased(_) | Bound::ErasedFormal(_) | Bound::ErasedRecord(_)) => {
                         Err(self.internal("an erased binding is read as a runtime value"))
@@ -1472,9 +1485,11 @@ impl Lowering<'_> {
             Strict::Equal | Strict::NotEqual => match operand_type {
                 ScalarType::Boolean => OperationKind::BooleanEqual { left, right },
                 ScalarType::Integer(_) => OperationKind::IntegerEqual { left, right },
-                ScalarType::IeeeFloat(_) => {
-                    return Err(self.internal("a float equality reached lowering"));
-                }
+                ScalarType::IeeeFloat(_) => OperationKind::IeeeFloatCompare {
+                    comparison: semantic_vocabulary::IeeeFloatComparisonOperation::Equal,
+                    left,
+                    right,
+                },
                 ScalarType::Callable(_) => {
                     return Err(crate::publication::identity(
                         self.id,

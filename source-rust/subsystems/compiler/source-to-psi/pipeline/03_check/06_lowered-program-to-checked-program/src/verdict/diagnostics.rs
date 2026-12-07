@@ -3,7 +3,7 @@
 use diagnostics::{CheckingRefusalKind, Diagnostic};
 use semantic_vocabulary::{MachineId, ObligationId};
 use terminal_check_tables::obligations::ObligationKind;
-use terminal_check_tables::program::{Elaboration, SourceOrigin};
+use terminal_check_tables::program::{Elaboration, SourceOrigin, Unpositioned};
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, UnprovedCause};
 
 use super::RouteVerdict;
@@ -125,13 +125,21 @@ impl UnprovedObligation {
                 self.cause.describe(),
                 self.detail
             ),
-            Some(_) => format!(
-                "{} inside an open default-domain invariant window: a prior write left the clause \
-                 unproved and this use consumes the value before it is proved again ({}: {})",
-                self.statement,
-                self.cause.describe(),
-                self.detail
-            ),
+            Some(consumption) => {
+                let subject = match consumption.site {
+                    SourceOrigin::Unpositioned(Unpositioned::ImplicitReturn) => {
+                        "the implicit return"
+                    }
+                    _ => "this use",
+                };
+                format!(
+                    "{} inside an open default-domain invariant window: a prior write left the clause \
+                     unproved and {subject} consumes the value before it is proved again ({}: {})",
+                    self.statement,
+                    self.cause.describe(),
+                    self.detail
+                )
+            }
         }
     }
 
@@ -330,20 +338,27 @@ pub(super) fn exceeded_reach(
             .filter(|name| !name.is_empty())
             .unwrap_or("a machine")
     };
-    let callee = match excess.callee {
-        terminal_check_tables::edges::Callee::Declared(
-            semantic_vocabulary::TargetMachineCallable::Machine(callee),
-        ) => machine_name(callee).to_owned(),
-        terminal_check_tables::edges::Callee::Declared(
-            semantic_vocabulary::TargetMachineCallable::Boundary(callee),
-        ) => module
-            .boundary_machine(callee)
-            .and_then(|declaration| module.identities.text(declaration.identity))
-            .unwrap_or("a boundary requirement")
-            .to_owned(),
-        terminal_check_tables::edges::Callee::Selected { callable } => {
-            format!("evaluated callable value {}", callable.get())
+    use crate::ceilings::Contributor;
+    use terminal_check_tables::edges::Callee;
+    let contribution = match excess.contributor {
+        Contributor::Call(Callee::Declared(
+            semantic_vocabulary::TargetMachineCallable::Machine(id),
+        )) => {
+            format!("its call of `{}`", machine_name(id))
         }
+        Contributor::Call(Callee::Declared(
+            semantic_vocabulary::TargetMachineCallable::Boundary(id),
+        )) => {
+            let name = module
+                .boundary_machine(id)
+                .and_then(|declaration| module.identities.text(declaration.identity))
+                .unwrap_or("a boundary requirement");
+            format!("its call of `{name}`")
+        }
+        Contributor::Call(Callee::Selected { callable }) => {
+            format!("its call of `evaluated callable value {}`", callable.get())
+        }
+        Contributor::Operation(name) => format!("its operation `{name}`"),
     };
     let ceiling_description = match excess.axis {
         crate::ceilings::Axis::Reach => {
@@ -366,7 +381,7 @@ pub(super) fn exceeded_reach(
         at: excess.at,
         site,
         statement: format!(
-            "machine `{}` {ceiling_description} but its call of `{callee}` contributes `{}`, which adds `{}`",
+            "machine `{}` {ceiling_description} but {contribution} contributes `{}`, which adds `{}`",
             machine_name(excess.machine),
             permissions(&excess.contributes),
             permissions(&excess.outside),
@@ -576,11 +591,17 @@ pub(super) fn describe_kind(kind: ObligationKind) -> String {
             terminal_check_tables::obligations::AssemblyInstructionCheck::SysretCanonicalUserRip => {
                 String::from("sysret canonical user RIP")
             }
+            terminal_check_tables::obligations::AssemblyInstructionCheck::SysretCanonicalUserRsp => {
+                String::from("sysret canonical user RSP")
+            }
             terminal_check_tables::obligations::AssemblyInstructionCheck::SysretStarConfiguration => {
                 String::from("sysret IA32_STAR configuration")
             }
             terminal_check_tables::obligations::AssemblyInstructionCheck::SysretLstarConfiguration => {
                 String::from("sysret IA32_LSTAR configuration")
+            }
+            terminal_check_tables::obligations::AssemblyInstructionCheck::MsrSealedEntryIndex => {
+                String::from("wrmsr sealed entry-stub target MSR")
             }
             terminal_check_tables::obligations::AssemblyInstructionCheck::FxStateBufferAlignment => {
                 String::from("fxsave64/fxrstor64 16-byte buffer alignment")

@@ -4,6 +4,7 @@ mod atomic_outcomes;
 mod fields;
 mod home_layout;
 mod patterns;
+pub mod portable_propositions;
 mod queries;
 #[cfg(test)]
 mod tests;
@@ -13,6 +14,10 @@ pub use fields::{ByteSequenceCarrier, StructuralFieldType};
 pub use home_layout::{
     ZeroSentinelSumInfo, sum_uses_zero_sentinel, sum_zero_sentinel_info,
     sum_zero_sentinel_total_integer,
+};
+pub use portable_propositions::{
+    hash_proposition_for_commitment, hash_structural_path_for_commitment,
+    portable_proposition_digest,
 };
 pub use queries::*;
 

@@ -158,6 +158,22 @@ machine test_lex_neg_bad_int_literals(ts: @mutable |lex|::TokenStream) -> bool t
     r1 && r2 && r3 && r4 && r5
 }
 
+machine test_lex_use_digit_components(ts: @mutable |lex|::TokenStream) -> bool terminates? {
+    // Digit-prefixed directory/file components inside `use` paths must lex cleanly,
+    // while identical tokens outside `use` paths must still fail as malformed integer literals.
+    let ok_src: [u8; 69] = "use pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;";
+    let bad_src: [u8; 17] = "let x = 03_check;";
+    let r1: bool = |lex|::lex_slice(@ok_src[..], ts)
+        && ts.ok
+        && ts.tokens[1].kind == |lex|::TOK_USE
+        && ts.tokens[4].kind == |lex|::TOK_IDENT
+        && ts.tokens[4].len == 8
+        && ts.tokens[6].kind == |lex|::TOK_IDENT
+        && ts.tokens[6].len == 10;
+    let r2: bool = !|lex|::lex_slice(@bad_src[..], ts) && !ts.ok && ts.err_pos == 8;
+    r1 && r2
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     |lex|::lifecycle_example()
         && test_lex_empty(ts)
@@ -172,4 +188,5 @@ public machine run_all(ts: @mutable |lex|::TokenStream) -> bool terminates? {
         && test_lex_neg_unterminated(ts)
         && test_lex_int_radix_and_suffixes(ts)
         && test_lex_neg_bad_int_literals(ts)
+        && test_lex_use_digit_components(ts)
 }

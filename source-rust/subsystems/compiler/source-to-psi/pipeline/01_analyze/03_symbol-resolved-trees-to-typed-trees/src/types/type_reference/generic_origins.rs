@@ -130,129 +130,118 @@ fn use_key(name: &DiagnosticName, symbol: SymbolHandle) -> ((u32, u32), usize, u
     )
 }
 
-use crate::source_resolved::lookup_indexes::GenericOriginIndex;
+#[derive(Clone, Default)]
+pub(crate) struct GenericOriginIndex {
+    origins_by_symbol:
+        arena::HandleKeyMap<SymbolHandle, Vec<Handle<resolved::types::GenericApplicationOrigin>>>,
+    malformed: bool,
+}
 
-fn with_generic_origin_index<R>(
-    source: &resolved::SymbolResolvedTrees,
-    run: impl FnOnce(&GenericOriginIndex) -> R,
-) -> R {
-    source.with_generic_origin_index(
-        |index| {
-            let origins = &source.tables.types.generic_application_origins;
-            let references = &source.tables.declarations.child_type_references;
-            for (handle, origin) in origins.iter() {
-                let instance_symbol = if references.is_valid(origin.instance)
-                    && references.is_valid(origin.application)
-                {
-                    match references.get(origin.instance) {
-                        TypeReference::Named { symbol, .. } => *symbol,
-                        TypeReference::Generic(value) => value.base_symbol,
-                        _ => {
-                            index.malformed = true;
-                            break;
-                        }
+impl GenericOriginIndex {
+    pub(crate) fn build(source: &resolved::SymbolResolvedTrees) -> Self {
+        let mut index = Self::default();
+        let origins = &source.tables.types.generic_application_origins;
+        let references = &source.tables.declarations.child_type_references;
+        for (handle, origin) in origins.iter() {
+            let instance_symbol = if references.is_valid(origin.instance)
+                && references.is_valid(origin.application)
+            {
+                match references.get(origin.instance) {
+                    TypeReference::Named { symbol, .. } => *symbol,
+                    TypeReference::Generic(value) => value.base_symbol,
+                    _ => {
+                        index.malformed = true;
+                        break;
                     }
-                } else {
-                    index.malformed = true;
-                    break;
-                };
-                index
-                    .origins_by_symbol
-                    .entry(instance_symbol)
-                    .or_default()
-                    .push(handle);
-            }
-            for (position, definition) in source.data_definitions.iter().enumerate() {
-                index
-                    .definitions_by_symbol
-                    .entry(definition.symbol)
-                    .or_default()
-                    .push(position);
-            }
-        },
-        run,
-    )
+                }
+            } else {
+                index.malformed = true;
+                break;
+            };
+            index
+                .origins_by_symbol
+                .entry(instance_symbol)
+                .or_default()
+                .push(handle);
+        }
+        index
+    }
 }
 
 pub(crate) fn application<'source>(
     source: &'source resolved::SymbolResolvedTrees,
+    origins: Option<&GenericOriginIndex>,
     name: &DiagnosticName,
     symbol: SymbolHandle,
 ) -> Result<Option<&'source TypeReference>, Diagnostic> {
-    if with_generic_origin_index(source, |index| index.malformed) {
+    let Some(index) = origins else {
+        return application_scanned(source, name, symbol);
+    };
+    if index.malformed {
         return application_scanned(source, name, symbol);
     }
     let mut selected = None;
     let mut selected_definition = None;
-    for handle in with_generic_origin_index(source, |index| {
-        index
-            .origins_by_symbol
-            .get(&symbol)
-            .cloned()
-            .unwrap_or_default()
-    }) {
-        let origin = source.tables.types.generic_application_origins.get(handle);
-        let references = &source.tables.declarations.child_type_references;
-        let instance = references.get(origin.instance);
-        if !instance_identity_matches(instance, symbol, name)? {
-            continue;
-        }
-        let definition = match selected_definition {
-            Some(definition) => definition,
-            None => {
-                let bucket = with_generic_origin_index(source, |index| {
-                    index
-                        .definitions_by_symbol
-                        .get(&symbol)
-                        .cloned()
-                        .unwrap_or_default()
-                });
-                let definition = bucket
-                    .first()
-                    .map(|position| &source.data_definitions[*position])
-                    .ok_or_else(|| mismatch(name))?;
-                if bucket.len() > 1 {
-                    return Err(mismatch(name));
-                }
-                definition
+    if let Some(handles) = index.origins_by_symbol.get(&symbol) {
+        for &handle in handles {
+            let origin = source.tables.types.generic_application_origins.get(handle);
+            let references = &source.tables.declarations.child_type_references;
+            let instance = references.get(origin.instance);
+            if !instance_identity_matches(instance, symbol, name)? {
+                continue;
             }
-        };
-        selected = Some(validate_origin(
-            source,
-            EqualityPhase::Declaration,
-            name,
-            origin,
-            definition,
-            selected,
-        )?);
-        selected_definition = Some(definition);
+            let definition = match selected_definition {
+                Some(definition) => definition,
+                None => {
+                    let Some((position, duplicate)) =
+                        source.data_definitions.symbol_position(symbol)
+                    else {
+                        return Err(mismatch(name));
+                    };
+                    if duplicate {
+                        return Err(mismatch(name));
+                    }
+                    &source.data_definitions[position as usize]
+                }
+            };
+            selected = Some(validate_origin(
+                source,
+                EqualityPhase::Declaration,
+                name,
+                origin,
+                definition,
+                selected,
+            )?);
+            selected_definition = Some(definition);
+        }
     }
     if selected.is_none()
-        && with_generic_origin_index(source, |index| {
-            index
-                .definitions_by_symbol
-                .get(&symbol)
-                .is_some_and(|bucket| {
-                    bucket.iter().any(|position| {
-                        source.data_definitions[*position]
-                            .generic_instance
-                            .is_some()
-                    })
-                })
-        })
+        && let Some((position, duplicate)) = source.data_definitions.symbol_position(symbol)
     {
-        return Err(mismatch(name));
+        let has_generic_instance = if duplicate {
+            source.data_definitions.iter().any(|definition| {
+                definition.symbol == symbol && definition.generic_instance.is_some()
+            })
+        } else {
+            source.data_definitions[position as usize]
+                .generic_instance
+                .is_some()
+        };
+        if has_generic_instance {
+            return Err(mismatch(name));
+        }
     }
     Ok(selected)
 }
 
 pub(crate) fn region_application<'source>(
     source: &'source resolved::SymbolResolvedTrees,
+    origins: Option<&GenericOriginIndex>,
     name: &DiagnosticName,
     symbol: SymbolHandle,
     lifetimes: &[DiagnosticName],
 ) -> Result<Option<&'source TypeReference>, Diagnostic> {
-    let Some(application) = application(source, name, symbol)? else {
+    let Some(application) = application(source, origins, name, symbol)? else {
         return Ok(None);
     };
     let TypeReference::Generic(original) = application else {

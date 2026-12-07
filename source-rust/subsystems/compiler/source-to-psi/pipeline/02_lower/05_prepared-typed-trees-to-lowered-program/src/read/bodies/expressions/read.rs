@@ -1,6 +1,6 @@
 //! Core typed-expression translation into Stage 05 lowered expression trees.
 
-use semantic_vocabulary::{IntegerType, MachineId, ScalarType};
+use semantic_vocabulary::{MachineId, ScalarType};
 use terminal_check_tables::Checked;
 
 use super::binary::{arithmetic_operand_hint, binary_expression};
@@ -215,9 +215,9 @@ impl<'t> Program<'t> {
             ExpressionNode::Block(block) => {
                 return self.block_value(id, slots, block, expected, source);
             }
-            // For a parameter-width integer, form the literal at 64 bits of the same
-            // sign and cast it so the checker proves it fits (`<= 2^N - 1`, or
-            // `<= 2^(N-1) - 1` signed; see `numeric_values.md`, "Width-indexed integers").
+            // For a parameter-width integer, form the literal at a concrete width
+            // of the same sign and cast it so the checker proves it fits (`<= 2^N - 1`,
+            // or `<= 2^(N-1) - 1` signed; see `numeric_values.md`, "Width-indexed integers").
             ExpressionNode::Integer(literal)
                 if expected_scalar
                     .and_then(|scalar| scalar.as_integer())
@@ -228,26 +228,19 @@ impl<'t> Program<'t> {
                         )
                     }) =>
             {
-                let Some(ScalarType::Integer(integer)) = expected_scalar else {
-                    unreachable!("matched a parameter-width integer");
-                };
-                let formed =
-                    IntegerType::new(integer.sign(), 64).map_err(|_| foreign(id, "literal"))?;
-                let (value, formed) =
-                    self.literal(id, literal, Some(ScalarType::Integer(formed)), source)?;
-                let operand = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Integer(value),
-                    result: Some(ValueType::Scalar(
-                        ScalarType::Integer(formed),
-                        Qualification::NONE,
-                    )),
+                Self::require_exact_integer_literal(id, literal)?;
+                let integer = self.literal_carrier(id, literal, expected_scalar, source)?;
+                let exact = literal
+                    .value_bignum()
+                    .ok_or_else(|| foreign(id, "integer literal has an unparseable value"))?;
+                let kind = self.parametric_integer_expression(
+                    id,
+                    &exact,
+                    integer,
                     source,
-                };
-                (
-                    ExpressionKind::Cast(Box::new(operand)),
-                    ScalarType::Integer(integer),
-                )
+                    "this integer literal has value",
+                )?;
+                (kind, ScalarType::Integer(integer))
             }
             ExpressionNode::Integer(literal)
                 if literal.landing().is_none()
@@ -718,7 +711,13 @@ impl<'t> Program<'t> {
                 };
                 return self.borrow_value(id, slots, handle, expected, source);
             }
-            ExpressionNode::Range(_) => return unserved("range"),
+            ExpressionNode::Range(_) => {
+                return Err(reject(
+                    id,
+                    source,
+                    "range expression cannot be evaluated as a standalone value",
+                ));
+            }
             ExpressionNode::StructLiteral(literal) => {
                 self.expected = expected;
                 return self.record_literal(
@@ -731,7 +730,13 @@ impl<'t> Program<'t> {
                 );
             }
             ExpressionNode::String(bytes) => return self.byte_literal(id, bytes, expected, source),
-            ExpressionNode::ZeroValue(_) => return unserved("zero value"),
+            ExpressionNode::ZeroValue(type_reference) => {
+                if !typed.contains_type_reference(*type_reference) {
+                    return Err(foreign(id, "zero value without a type reference"));
+                }
+                let value_type = self.local_type(id, *type_reference)?;
+                return self.zero_value(id, value_type, None, source);
+            }
         };
         Ok(Expression {
             call_context: None,

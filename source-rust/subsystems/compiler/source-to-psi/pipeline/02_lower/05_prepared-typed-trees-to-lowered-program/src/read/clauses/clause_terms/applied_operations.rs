@@ -162,16 +162,29 @@ impl Program<'_> {
         member: SymbolHandle,
     ) -> Checked<()> {
         let typed = self.typed;
-        let Some((conformance, row)) = typed.owned_conformance_realization(member) else {
-            return Ok(());
-        };
-        let (supplier, requirement) = (conformance.symbol, row.requirement);
+        let (supplier, requirement, direct_machine) =
+            match typed.owned_conformance_realization(member) {
+                Some((conformance, row)) => (conformance.symbol, row.requirement, false),
+                None => (member, member, true),
+            };
         if self.applied_operations.iter().any(|known| {
-            known.owner == id && known.realization == member && known.supplier == supplier
+            known.realization == member
+                && known.supplier == supplier
+                && (known.owner == id || known.everywhere)
         }) {
             return Ok(());
         }
         let (declaration, state) = self.declaration(id, member)?;
+        if direct_machine
+            && (!declaration.body_is_present
+                || !declaration.type_parameters.is_empty()
+                || !declaration.lifetime_parameters.is_empty()
+                || declaration.lexical_region_origin.is_some()
+                || declaration.suspends
+                || declaration.blocks)
+        {
+            return Ok(());
+        }
         let Some(body) = state.returned_expression(typed) else {
             return Ok(());
         };
@@ -252,7 +265,11 @@ impl Program<'_> {
             },
         );
         self.reading_clause_calls = calls;
-        let (holds, _) = read?;
+        let holds = match read {
+            Ok((holds, _)) => holds,
+            Err(_) if direct_machine => return Ok(()),
+            Err(error) => return Err(error),
+        };
         // A false result states the complement directly, as a guard's false
         // arm needs it (`!FirstValidity::valid(frame)` is `frame.tag < 165 ||
         // 165 < frame.tag`).
@@ -260,21 +277,32 @@ impl Program<'_> {
             ScalarTerm::value(result, ScalarType::Boolean),
             ScalarTerm::Boolean(false),
         );
-        let statement = Proposition::Conjunction(vec![
-            Proposition::Implication {
-                premise: Box::new(holds.clone()),
-                conclusion: Box::new(returned.clone()),
-            },
-            Proposition::Implication {
-                premise: Box::new(returned),
-                conclusion: Box::new(holds.clone()),
-            },
-            Proposition::Implication {
-                premise: Box::new(refuted),
-                conclusion: Box::new(crate::read::clauses::contracts::negated(holds)),
-            },
-        ]);
-        let declaration = self.selected_clause_declaration(id, supplier, requirement, member)?;
+        let statement = match holds {
+            Proposition::Truth => returned,
+            Proposition::Falsehood => refuted,
+            holds => Proposition::Conjunction(vec![
+                Proposition::Implication {
+                    premise: Box::new(holds.clone()),
+                    conclusion: Box::new(returned.clone()),
+                },
+                Proposition::Implication {
+                    premise: Box::new(returned),
+                    conclusion: Box::new(holds.clone()),
+                },
+                Proposition::Implication {
+                    premise: Box::new(refuted),
+                    conclusion: Box::new(crate::read::clauses::contracts::negated(holds)),
+                },
+            ]),
+        };
+        let declaration = if direct_machine {
+            ClauseDeclaration::Source {
+                supplier: None,
+                member: (member.arena_index(), member.generation()),
+            }
+        } else {
+            self.selected_clause_declaration(id, supplier, requirement, member)?
+        };
         self.applied_operations.push(crate::read::AppliedOperation {
             owner: id,
             supplier,
@@ -552,7 +580,10 @@ impl Program<'_> {
         let implementation = table
             .name_path_node(call.receiver)
             .map(|name| name.symbol)
-            .filter(|&receiver| typed.conformance_by_symbol(receiver).is_some());
+            .filter(|&receiver| {
+                typed.conformance_by_symbol(receiver).is_some()
+                    || self.record_parameter(receiver).is_some()
+            });
         if !call.receiver.is_valid() || implementation.is_none() {
             let Ok(literal) = other else {
                 return Ok(None);
@@ -570,20 +601,33 @@ impl Program<'_> {
             }));
         }
         let mut term = self.clause_term(id, scope, applied, ClauseUse::Proposition)?;
-        let ClauseTerm::Proposition(Proposition::DeclarationIdentity(identity)) = &mut term else {
-            return Err(refuse_at(
-                id,
-                Unserved::Contract("applied comparison is not a Boolean result"),
-            ));
-        };
-        let mut identity = std::mem::replace(
-            identity,
-            semantic_vocabulary::ClauseIdentity {
-                values: Vec::new(),
-                left: 0,
-                right: 0,
-            },
-        );
+        if !matches!(term, ClauseTerm::Proposition(_)) {
+            return match (&term, other) {
+                // Ordinary scalar comparison (`U64Add::add(a, b) == 5u64` or
+                // `BoolOp::check(x) == true`): let `binary_comparison` take it.
+                (ClauseTerm::Scalar(scalar, _), Ok(_))
+                    if scalar.scalar_type() == ScalarType::Boolean =>
+                {
+                    Ok(None)
+                }
+                (_, Err(_)) => Ok(None),
+                (
+                    ClauseTerm::Scalar(_, _)
+                    | ClauseTerm::Place(_, _)
+                    | ClauseTerm::Constructed(_, _)
+                    | ClauseTerm::Integer(_),
+                    Ok(_),
+                ) => Err(crate::reject(
+                    id,
+                    crate::SourceOrigin::of(table.source_span(applied)),
+                    "applied comparison is not a Boolean result",
+                )),
+                (_, Ok(_)) => Err(refuse_at(
+                    id,
+                    Unserved::Contract("applied comparison is not a Boolean result"),
+                )),
+            };
+        }
         let stated_term = match other {
             Ok(literal) => ScalarTerm::Boolean(literal == (comparison == BinaryOperator::Equal)),
             Err(other) => match self.clause_term(
@@ -593,6 +637,16 @@ impl Program<'_> {
                 ClauseUse::Scalar(Some(ScalarType::Boolean)),
             )? {
                 ClauseTerm::Scalar(term, _) if term.scalar_type() == ScalarType::Boolean => term,
+                ClauseTerm::Scalar(_, _)
+                | ClauseTerm::Place(_, _)
+                | ClauseTerm::Constructed(_, _)
+                | ClauseTerm::Integer(_) => {
+                    return Err(crate::reject(
+                        id,
+                        crate::SourceOrigin::of(table.source_span(other)),
+                        "applied comparison equals no truth value",
+                    ));
+                }
                 _ => {
                     return Err(refuse_at(
                         id,
@@ -601,14 +655,60 @@ impl Program<'_> {
                 }
             },
         };
-        let stated = identity
-            .values
-            .get_mut(identity.right as usize)
-            .ok_or_else(|| {
-                crate::publication::identity(id, "applied comparison lost its result")
-            })?;
-        stated.operand = ClauseOperand::Scalar(stated_term);
-        Ok(Some(Proposition::DeclarationIdentity(identity)))
+        match &mut term {
+            ClauseTerm::Proposition(Proposition::DeclarationIdentity(identity)) => {
+                let mut identity = std::mem::replace(
+                    identity,
+                    semantic_vocabulary::ClauseIdentity {
+                        values: Vec::new(),
+                        left: 0,
+                        right: 0,
+                    },
+                );
+                let stated = identity
+                    .values
+                    .get_mut(identity.right as usize)
+                    .ok_or_else(|| {
+                        crate::publication::identity(id, "applied comparison lost its result")
+                    })?;
+                stated.operand = ClauseOperand::Scalar(stated_term);
+                Ok(Some(Proposition::DeclarationIdentity(identity)))
+            }
+            ClauseTerm::Proposition(Proposition::Truth) => Ok(Some(Proposition::Equal(
+                stated_term,
+                ScalarTerm::Boolean(comparison == BinaryOperator::Equal),
+            ))),
+            ClauseTerm::Proposition(Proposition::Falsehood) => Ok(Some(Proposition::Equal(
+                stated_term,
+                ScalarTerm::Boolean(comparison != BinaryOperator::Equal),
+            ))),
+            ClauseTerm::Proposition(predicate) => {
+                let predicate = std::mem::replace(predicate, Proposition::Truth);
+                let positive = Proposition::Equal(
+                    stated_term.clone(),
+                    ScalarTerm::Boolean(comparison == BinaryOperator::Equal),
+                );
+                let negative = Proposition::Equal(
+                    stated_term,
+                    ScalarTerm::Boolean(comparison != BinaryOperator::Equal),
+                );
+                Ok(Some(Proposition::Conjunction(vec![
+                    Proposition::Implication {
+                        premise: Box::new(predicate.clone()),
+                        conclusion: Box::new(positive.clone()),
+                    },
+                    Proposition::Implication {
+                        premise: Box::new(positive),
+                        conclusion: Box::new(predicate.clone()),
+                    },
+                    Proposition::Implication {
+                        premise: Box::new(negative),
+                        conclusion: Box::new(crate::read::clauses::contracts::negated(predicate)),
+                    },
+                ])))
+            }
+            _ => unreachable!("non-proposition terms returned above"),
+        }
     }
 
     pub(super) fn selected_clause_declaration(
@@ -661,21 +761,16 @@ impl Program<'_> {
         id: MachineId,
         (supplier, requirement, member): (SymbolHandle, SymbolHandle, SymbolHandle),
         declaration: ClauseDeclaration,
+        parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
         carriers: &[ClauseCarrier],
         result: ValueType,
     ) -> Checked<()> {
         let identity = |what: &'static str| crate::publication::identity(id, what);
-        let typed = self.typed;
         let result_carrier = match result {
             ValueType::Scalar(ty, _) => ClauseCarrier::Scalar(ty),
             ValueType::Record(record, _, _) => ClauseCarrier::Structural(record),
             ValueType::Rigid(_) => return Ok(()),
         };
-        let entry = typed
-            .machine_by_symbol(member)
-            .and_then(|machine| typed.machine_states(machine).first())
-            .ok_or_else(|| identity("clause application lost its member's entry"))?;
-        let parameters = typed.state_parameters(entry);
         if parameters.len() != carriers.len() {
             return Err(identity("clause application arity differs from its member"));
         }
@@ -969,6 +1064,8 @@ impl Program<'_> {
             }
             match ty {
                 ValueType::Scalar(scalar_type, _) => {
+                    let actual_origin =
+                        crate::SourceOrigin::of(self.typed.expression_table.source_span(actual));
                     let term = match self.clause_term(
                         id,
                         scope,
@@ -976,6 +1073,28 @@ impl Program<'_> {
                         ClauseUse::Scalar(Some(scalar_type)),
                     )? {
                         ClauseTerm::Scalar(term, _) if term.scalar_type() == scalar_type => term,
+                        ClauseTerm::Scalar(_, found)
+                        | ClauseTerm::Place(_, found)
+                        | ClauseTerm::Constructed(found, _) => {
+                            return Err(self.mistyped(
+                                id,
+                                actual_origin,
+                                crate::read::rejections::Destination::Parameter,
+                                Some(ty),
+                                Some(found),
+                                "callback result relation argument differs from its scalar type",
+                            ));
+                        }
+                        ClauseTerm::Proposition(_) if scalar_type != ScalarType::Boolean => {
+                            return Err(self.mistyped(
+                                id,
+                                actual_origin,
+                                crate::read::rejections::Destination::Parameter,
+                                Some(ty),
+                                Some(ValueType::plain(ScalarType::Boolean)),
+                                "callback result relation argument differs from its scalar type",
+                            ));
+                        }
                         _ => {
                             return Err(unavailable(
                                 "callback result relation argument differs from its scalar type",
@@ -985,15 +1104,48 @@ impl Program<'_> {
                     scalar_values.push(term);
                 }
                 ValueType::Record(..) => {
-                    let place =
-                        match self.clause_term(id, scope, actual, ClauseUse::Value(Some(ty)))? {
-                            ClauseTerm::Place(subject, _) => subject,
-                            _ => {
-                                return Err(unavailable(
-                                    "callback result relation structural argument has no place",
+                    let actual_origin =
+                        crate::SourceOrigin::of(self.typed.expression_table.source_span(actual));
+                    let place = match self.clause_term(
+                        id,
+                        scope,
+                        actual,
+                        ClauseUse::Value(Some(ty)),
+                    )? {
+                        ClauseTerm::Place(subject, _) => subject,
+                        ClauseTerm::Scalar(_, found) => {
+                            return Err(self.mistyped(
+                                    id,
+                                    actual_origin,
+                                    crate::read::rejections::Destination::Parameter,
+                                    Some(ty),
+                                    Some(found),
+                                    "callback result relation structural argument differs from its parameter type",
                                 ));
-                            }
-                        };
+                        }
+                        ClauseTerm::Proposition(_) => {
+                            return Err(self.mistyped(
+                                    id,
+                                    actual_origin,
+                                    crate::read::rejections::Destination::Parameter,
+                                    Some(ty),
+                                    Some(ValueType::plain(ScalarType::Boolean)),
+                                    "callback result relation structural argument differs from its parameter type",
+                                ));
+                        }
+                        ClauseTerm::Integer(_) => {
+                            return Err(crate::reject(
+                                id,
+                                actual_origin,
+                                "callback result relation structural argument differs from its parameter type",
+                            ));
+                        }
+                        _ => {
+                            return Err(unavailable(
+                                "callback result relation structural argument has no place",
+                            ));
+                        }
+                    };
                     structural_values.push(place.into());
                 }
                 ValueType::Rigid(_) => {
@@ -1042,5 +1194,166 @@ mod tests {
             refusal.detail,
             "clause dispatch names no implementation row"
         );
+    }
+
+    #[test]
+    fn callback_result_relation_and_applied_boolean_comparison_reject_mismatched_types() {
+        use crate::source_state::TypedTrees;
+        use crate::source_state::expression::{ExpressionNode, NamePath, TableCallExpression};
+        use crate::source_state::machine::Machine;
+        use crate::source_state::name::Identifier;
+        use crate::source_state::signature::StateParameter;
+        use crate::source_state::state::State;
+        use crate::source_state::trait_definition::Conformance;
+        use crate::source_state::types::TypeReferenceNode;
+        use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+        use numeric_literals::IntegerLiteral;
+        use numerics::integer_carrier::FixedInteger;
+        use symbols::{BuiltinTypeAtom, SymbolKind, SymbolNameRef};
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Machine, SymbolNameRef::Static("cb")),
+                (SymbolKind::State, SymbolNameRef::Static("cb")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("x")),
+                (SymbolKind::Conformance, SymbolNameRef::Static("C")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let base = symbols::BUILTIN_TYPE_COUNT;
+        let cb_sym = handles[base];
+        let cb_state = handles[base + 1];
+        let cb_param = handles[base + 2];
+        let conf_sym = handles[base + 3];
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let u64_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(64)))
+            .expect("u64 builtin");
+        let bool_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Bool)
+            .expect("bool builtin");
+        let u64_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u64_sym,
+            name: Identifier::generated("u64"),
+        });
+        let bool_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: bool_sym,
+            name: Identifier::generated("bool"),
+        });
+        let params = typed.state_parameters.insert_many([StateParameter {
+            symbol: cb_param,
+            name: Identifier::generated("x"),
+            type_reference: u64_ref,
+            ..Default::default()
+        }]);
+        let states = typed.machine_states.insert_many([State {
+            symbol: cb_state,
+            name: Identifier::generated("cb"),
+            parameters: params,
+            return_type: bool_ref,
+            ..Default::default()
+        }]);
+        typed.push_machine(Machine {
+            symbol: cb_sym,
+            name: Identifier::generated("cb"),
+            states,
+            ..Default::default()
+        });
+        typed.push_conformance(Conformance {
+            symbol: conf_sym,
+            ..Default::default()
+        });
+
+        let lit_one = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+        let lit_true = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let x_expr = typed.expression_table.insert_name_path(&NamePath::resolved(
+            vec![Identifier::generated("x")],
+            cb_param,
+            cb_param,
+        ));
+        let conf_receiver = typed.expression_table.insert_name_path(&NamePath::resolved(
+            vec![Identifier::generated("C")],
+            conf_sym,
+            conf_sym,
+        ));
+        let good_args = typed
+            .expression_table
+            .insert_expression_handles([lit_one, lit_true]);
+        let bad_args = typed
+            .expression_table
+            .insert_expression_handles([lit_true, lit_true]);
+        let good_call = TableCallExpression {
+            receiver: conf_receiver,
+            callback_result_relation: cb_sym,
+            arguments: good_args,
+            ..Default::default()
+        };
+        let bad_call = TableCallExpression {
+            callback_result_relation: cb_sym,
+            arguments: bad_args,
+            ..Default::default()
+        };
+        let good_call_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Call(Box::new(good_call.clone())));
+
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("nonzero machine id");
+        let u64_ty =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64 integer type");
+        let bound = [(
+            cb_param,
+            ScalarTerm::Value {
+                id: semantic_vocabulary::ValueId::new(1).expect("nonzero value id"),
+                scalar_type: ScalarType::Integer(u64_ty),
+            },
+        )];
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &bound,
+            owner: cb_state,
+            result: ResultTerm::Absent("test"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+
+        // Positive: matching `(u64, bool)` arguments succeed.
+        let ok = program
+            .callback_result_relation_proposition(id, &scope, &good_call)
+            .expect("matching callback result relation arguments must succeed");
+        assert_eq!(ok, Proposition::Truth);
+
+        // Negative: passing `bool` where `u64` is expected rejects as a Violation.
+        let err = program
+            .callback_result_relation_proposition(id, &scope, &bad_call)
+            .expect_err("mismatched scalar type must refuse");
+        assert_eq!(err.reason, RefusalReason::Violation, "{err:?}");
+
+        // Positive: comparing a proposition-valued call against `true` succeeds.
+        let ok_cmp = program
+            .applied_boolean_comparison(id, &scope, BinaryOperator::Equal, good_call_expr, lit_true)
+            .expect("proposition compared with true must succeed");
+        assert!(ok_cmp.is_some());
+
+        // Negative: comparing a proposition-valued call against a u64 scalar rejects as a Violation.
+        let bad_cmp = program
+            .applied_boolean_comparison(id, &scope, BinaryOperator::Equal, good_call_expr, x_expr)
+            .expect_err("proposition compared with non-Boolean must refuse");
+        assert_eq!(bad_cmp.reason, RefusalReason::Violation, "{bad_cmp:?}");
+        assert_eq!(bad_cmp.detail, "applied comparison equals no truth value");
     }
 }

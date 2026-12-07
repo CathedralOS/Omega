@@ -39,8 +39,14 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
         Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturn) => {
             Semantic::PrivilegeInterruptReturn
         }
+        Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnFullContext) => {
+            Semantic::PrivilegeInterruptReturnFullContext
+        }
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
             Semantic::PrivilegeSystemReturn
+        }
+        Operation::PrivilegeExit(PrivilegeExitKind::SystemReturnFullContext) => {
+            Semantic::PrivilegeSystemReturnFullContext
         }
         Operation::TaskRegisterActivate => Semantic::TaskRegisterActivate,
         Operation::TaskRegisterRead => Semantic::TaskRegisterRead,
@@ -55,6 +61,7 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
             Semantic::MemoryFence
         }
         Operation::ProcessorHalt => Semantic::ProcessorHalt,
+        Operation::SwapGsBase => Semantic::SwapGsBase,
         Operation::InterruptControl(_) => Semantic::InterruptControl,
         Operation::SystemRead(SystemRegister::Rflags) => Semantic::SystemRegisterRead,
         Operation::SystemWrite(SystemRegister::Rflags) => Semantic::SystemRegisterWrite,
@@ -81,8 +88,14 @@ pub fn operation(semantic: Semantic) -> Option<Operation> {
         Semantic::PrivilegeInterruptReturn => {
             Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturn)
         }
+        Semantic::PrivilegeInterruptReturnFullContext => {
+            Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnFullContext)
+        }
         Semantic::PrivilegeSystemReturn => {
             Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn)
+        }
+        Semantic::PrivilegeSystemReturnFullContext => {
+            Operation::PrivilegeExit(PrivilegeExitKind::SystemReturnFullContext)
         }
         Semantic::TaskRegisterActivate => Operation::TaskRegisterActivate,
         Semantic::TaskRegisterRead => Operation::TaskRegisterRead,
@@ -95,6 +108,7 @@ pub fn operation(semantic: Semantic) -> Option<Operation> {
         Semantic::ModelSpecificWrite => Operation::ModelSpecificWrite,
         Semantic::MemoryFence => Operation::MemoryFence(MemoryFenceKind::Full),
         Semantic::ProcessorHalt => Operation::ProcessorHalt,
+        Semantic::SwapGsBase => Operation::SwapGsBase,
         Semantic::InterruptControl => Operation::InterruptControl(InterruptControlKind::Disable),
         Semantic::SystemRegisterRead => Operation::SystemRead(SystemRegister::Rflags),
         Semantic::SystemRegisterWrite => Operation::SystemWrite(SystemRegister::Rflags),
@@ -118,6 +132,13 @@ pub fn scratch(operation: Operation) -> &'static [&'static str] {
             "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
         ],
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => &["rcx", "r10", "r11"],
+        Operation::PrivilegeExit(
+            PrivilegeExitKind::InterruptReturnFullContext
+            | PrivilegeExitKind::SystemReturnFullContext,
+        ) => &[
+            "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "r8", "r9", "r10", "r11", "r12",
+            "r13", "r14", "r15",
+        ],
         Operation::TaskRegisterActivate => &["r9", "r10", "r11", "condition_flags"],
         Operation::SegmentReload(SegmentReload::Code) => &["r9", "r10", "condition_flags"],
         Operation::SegmentReload(SegmentReload::Data) => {
@@ -255,8 +276,26 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
             encoded.implicit_unit_defs = units_of(&["rflags", "rsp"]);
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
         }
+        Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnFullContext) => {
+            encoded.implicit_unit_uses = units_of(&["rsp"]);
+            encoded.implicit_unit_defs = units_of(&["rflags", "rsp"]);
+            encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 5,
+                byte_count: 120,
+            };
+            encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
+        }
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
             encoded.implicit_unit_defs = units_of(&["rflags"]);
+            encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
+        }
+        Operation::PrivilegeExit(PrivilegeExitKind::SystemReturnFullContext) => {
+            encoded.implicit_unit_uses = units_of(&["rsp"]);
+            encoded.implicit_unit_defs = units_of(&["rflags", "rsp"]);
+            encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 3,
+                byte_count: 120,
+            };
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
         }
         _ => {}
@@ -293,6 +332,13 @@ pub fn declaration(
             MachineMemoryEffect::TaskRegisterActivationV1
         } else if operation == Operation::GlobalDescriptorTable(DescriptorOperation::Load)
             || operation == Operation::FxState(FxStateOperation::Restore)
+            || matches!(
+                operation,
+                Operation::PrivilegeExit(
+                    PrivilegeExitKind::InterruptReturnFullContext
+                        | PrivilegeExitKind::SystemReturnFullContext
+                )
+            )
         {
             MachineMemoryEffect::ReadPointerV1
         } else if operation == Operation::GlobalDescriptorTable(DescriptorOperation::Store)
@@ -307,7 +353,7 @@ pub fn declaration(
         family(operation).expect("x86 register family"),
         if matches!(
             operation,
-            Operation::ProcessorHalt | Operation::InterruptControl(_)
+            Operation::ProcessorHalt | Operation::SwapGsBase | Operation::InterruptControl(_)
         ) {
             MachineSizeKnowledge::ExactBytes(1)
         } else {
@@ -319,6 +365,14 @@ pub fn declaration(
                         Operation::TaskRegisterActivate | Operation::SegmentReload(_)
                     ) {
                         512
+                    } else if matches!(
+                        operation,
+                        Operation::PrivilegeExit(
+                            PrivilegeExitKind::InterruptReturnFullContext
+                                | PrivilegeExitKind::SystemReturnFullContext
+                        )
+                    ) {
+                        128
                     } else {
                         40
                     },

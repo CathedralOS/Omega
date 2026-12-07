@@ -739,6 +739,21 @@ impl crate::Bindings for Observed<'_, '_> {
         self.held.validate_float_meaning_source(source)
     }
 
+    fn whole_input(&mut self, _root: PlaceId) -> Result<PlaceId, Self::Error> {
+        Err(crate::Unbound::Unproved(
+            "a scalar read provides no whole-value identity premise",
+        ))
+    }
+
+    fn projected_identity(
+        &mut self,
+        _subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        Err(crate::Unbound::Unproved(
+            "a scalar read provides no projected identity premise",
+        ))
+    }
+
     fn value(
         &mut self,
         id: ValueId,
@@ -781,15 +796,40 @@ impl crate::Bindings for Observed<'_, '_> {
         ty: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         self.held.beneath(root, &[])?;
-        match terminal_semantics::substitution::clauses::bind_fixed_read(self, root, path, ty) {
-            Ok(term) => Ok(term),
-            Err(crate::Unbound::Refused(refused)) => Err(crate::Unbound::Refused(refused)),
-            Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {
-                Err(crate::Unbound::Unproved(
-                    "a scalar read provides no non-fixed structural projection premise",
-                ))
-            }
-        }
+        let Some(fixed) = super::fixed_read_segments(path) else {
+            return Err(crate::Unbound::Unproved(
+                "a scalar read provides no non-fixed structural projection premise",
+            ));
+        };
+        crate::Bindings::field(
+            self,
+            semantic_vocabulary::ContentPlaceVersion::Current,
+            root,
+            &fixed,
+            ty,
+        )
+    }
+
+    fn extent(
+        &mut self,
+        _root: PlaceId,
+        _path: &[CanonicalStructuralPathSegment],
+        _scalar_type: semantic_vocabulary::IntegerType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        Err(crate::Unbound::Unproved(
+            "a scalar read provides no descriptor extent premise",
+        ))
+    }
+
+    fn byte_predicate(
+        &mut self,
+        _predicate: semantic_vocabulary::ByteSequencePredicate,
+        _root: PlaceId,
+        _path: &[CanonicalStructuralPathSegment],
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        Err(crate::Unbound::Unproved(
+            "a scalar read provides no byte predicate premise",
+        ))
     }
 
     fn case(
@@ -940,5 +980,159 @@ mod tests {
             )),
             "violating the sibling count invariant must reject at DataDomain: {sibling_bad:?}"
         );
+    }
+
+    fn judge_with_byte_observation(source: &str) -> Vec<crate::RouteVerdict> {
+        use std::sync::Arc;
+        let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../../../../source/library/core");
+        let full =
+            format!("use {{omega}}/language/core/byte_observation/byte_observation.omg;\n{source}");
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let user = sources
+            .add_checked_instance(
+                "held/source.omg".into(),
+                full.as_str(),
+                "held".into(),
+                Some(semantic_vocabulary::PackageKeyIdentity::from_digest([0x74; 32]).unwrap()),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let byte_obs_text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+        ));
+        let byte_obs = sources
+            .add_checked_instance(
+                core_root.join("byte_observation/byte_observation.omg"),
+                byte_obs_text,
+                core_root.clone(),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let indexing_text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../../source/library/core/indexing/indexing.omg"
+        ));
+        let indexing = sources
+            .add_checked_instance(
+                core_root.join("indexing/indexing.omg"),
+                indexing_text,
+                core_root.clone(),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(&full)
+            .tokenize()
+            .unwrap();
+        let mut syntax =
+            crate::frontend_fixture::parse_syntax_trees_with_id(user, &tokens).unwrap();
+        for (id, text) in [(byte_obs, byte_obs_text), (indexing, indexing_text)] {
+            let tokens = crate::frontend_fixture::Lexer::new(text)
+                .tokenize()
+                .unwrap();
+            crate::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
+        }
+        let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
+            &syntax, &sources, &core_root,
+        );
+        let resolved = crate::resolution::test_support::resolve_complete(
+            crate::resolution::ResolutionRequest {
+                syntax,
+                sources: Some(Arc::new(sources)),
+                top_level_bindings: bindings,
+                retained_base: None,
+            },
+        )
+        .expect("resolve held byte observation fixture");
+        let typed = crate::typing::lower_symbol_resolved_trees(&resolved)
+            .expect("type held byte observation fixture");
+        let typed = crate::prepare_fixture(typed);
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("lower held byte observation fixture")
+        .program;
+        crate::judge_compilation(prepared)
+            .into_iter()
+            .map(|result| result.expect("judge held byte observation fixture"))
+            .collect()
+    }
+
+    #[test]
+    fn scalar_read_from_data_with_view_extent_and_byte_predicate_requires_keeps_scalar_conjunct() {
+        let with_extent = r#"
+            public data Packet<'a>
+            requires self.bytes.length > 0u64 && self.count > 0u64 {
+                bytes: @'a [u8];
+                count: u64;
+            }
+            public machine read_count<'a>(p: @Packet<'a>) -> u64
+            ensures result > BOUND {
+                p.count
+            }
+        "#;
+        let with_predicate = r#"
+            public data TextPacket<'a>
+            requires |byte_observation|::ascii_only(self.bytes) && self.count > 0u64 {
+                bytes: @'a [u8];
+                count: u64;
+            }
+            public machine read_count<'a>(p: @TextPacket<'a>) -> u64
+            ensures result > BOUND {
+                p.count
+            }
+        "#;
+        for (label, template, run_judge) in [
+            (
+                "extent",
+                with_extent,
+                judge as fn(&str) -> Vec<crate::RouteVerdict>,
+            ),
+            (
+                "byte_predicate",
+                with_predicate,
+                judge_with_byte_observation as fn(&str) -> Vec<crate::RouteVerdict>,
+            ),
+        ] {
+            let positive = run_judge(&template.replace("BOUND", "0u64"));
+            assert!(
+                positive
+                    .iter()
+                    .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+                "{label} positive must learn scalar conjunct instead of refusing Unsupported: {positive:?}"
+            );
+            let negative = run_judge(&template.replace("BOUND", "1u64"));
+            assert!(
+                negative.iter().any(|verdict| matches!(
+                    verdict,
+                    crate::RouteVerdict::Rejected { unproved, .. }
+                        if unproved
+                            .iter()
+                            .any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+                )),
+                "{label} negative must reject at NormalGuarantee: {negative:?}"
+            );
+        }
     }
 }

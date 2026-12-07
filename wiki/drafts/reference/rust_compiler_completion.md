@@ -15,8 +15,8 @@ ledger, or second task board.
 The compiler builds `.omg` source through the lowered-form checker and Psi
 publication to native executables on Linux x86-64, Linux AArch64, macOS
 AArch64, macOS x86-64, Windows x86-64, and Windows AArch64. The owner added
-Windows AArch64 (`windows_arm64`) on 2026-11-23 (`TASKS.md`
-**WINDOWS-ARM64-TARGET**) and macOS x86-64 (`macos_x86_64`) on 2026-12-01.
+Windows AArch64 (`windows_arm64`) on 2026-11-23 and macOS x86-64
+(`macos_x86_64`) on 2026-12-01.
 
 The [specification and guide](../../README.md) define the required language,
 not whatever the compiler happens to accept today. Returning an unsupported
@@ -158,16 +158,44 @@ Platform-specific tests may skip where inapplicable, but missing runners,
 unavailable engines, unexpected ignores, timeouts, and OOMs leave gates open.
 List expected exclusions beside results rather than hiding them in pass rates.
 
+## Pending host-qualification runs
+
+These checks wait only on execution on the named target host, not on missing
+compiler code. Keep them here rather than in `TASKS.md`; if a host run fails,
+open a concrete bug in `TASKS.md` for that failure.
+
+- **Windows AArch64 (`windows_arm64`):** run native/Psi comparisons on a real
+  Windows ARM64 host for the six static-machine families
+  (`positional_implementation_binder`, `open_const_implementation`,
+  `open_record_const_implementation`, `named_conformance_dispatch`,
+  `generic_calling_policy`, `domain_selected_cleanup`), the locked
+  positioned-I/O fixture
+  (`source-rust/application/tests/fixtures/filesystem/run/locked_position/build.omg`),
+  and lossless argv (`prism_runtime_io.rs` and `runtime_program_launch.rs`).
+- **macOS x86-64 (`macos_x86_64`):** run the remaining 21 of 33
+  `generic_calling_policy` cases ([previous run #7893](https://github.com/CathedralOS/Omega/pull/7893)),
+  `macos_indexed_arguments_agree_between_psi_and_native`, and the launcher
+  round trip.
+- **Linux AArch64 (`linux_arm64`):** run
+  `linux_cli_entry_receives_kernel_argument_bytes` with the Build launcher
+  (`source-rust/application/tests/fixtures/arguments/run/launcher_round_trip/build_launcher/build.omg`).
+- **Desktop GUI programs (for example [Hollow](../../../samples/programs/gui/dungeon_crawler/README.md)):**
+  verify movement and rendering via an automated input/framebuffer test harness
+  rather than manual window-focus checks.
+
 ## Closure rule
 
 All six gates close only on one clean commit with all six hosted runs recorded
 (commit, pinned toolchain, OS/arch, commands, test sets, results, elapsed time,
-and exclusions). Keep results tied to their exact revision and host; Git history
-holds older runs.
+and exclusions). When an unfiltered six-host run fails, group failures by the
+first stage that loses the required fact (including callback-result borrow
+relations and placed linear-field take/refill/swap) and open concrete repair
+items in [TASKS.md](../../../TASKS.md). Keep results tied to their exact
+revision and host; Git history holds older runs.
 
 Any regression reopens its gate, and chronically slow, flaky, or OOMing gates
 stay open until fixed or replaced with equal or stronger deterministic tests.
 Never narrow scope, weaken checks, or mark skipped checks as passed.
 
-Track open work in [TASKS.md](../../../TASKS.md) and delete this plan once the
-release gates close.
+Open concrete bugs discovered by these gates in [TASKS.md](../../../TASKS.md)
+and delete this plan once the release gates close.

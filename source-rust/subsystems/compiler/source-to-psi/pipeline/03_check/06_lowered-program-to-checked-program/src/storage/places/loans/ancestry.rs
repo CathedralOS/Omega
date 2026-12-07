@@ -633,7 +633,7 @@ impl<'a> super::super::Storage<'a> {
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
         flow: &mut BTreeMap<DescriptorPosition, DescriptorFlowStep>,
-        prove_index: &mut IndexProof<'_>,
+        prove_index: &mut dyn IndexOracle,
     ) -> Checked<()> {
         use terminal_psi::OperationKind;
         use terminal_semantics::descriptor_lifetimes::descriptor_location;
@@ -829,13 +829,11 @@ impl<'a> super::super::Storage<'a> {
         root: PlaceId,
         path: &[terminal_psi::StructuralPathSegment],
         point: ProgramPoint,
-        flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
-        prove_index: &mut IndexProof<'_>,
+        _flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+        prove_index: &mut dyn IndexOracle,
         concerns: Construct,
     ) -> Checked<Option<Vec<terminal_psi::StructuralPathSegment>>> {
         use terminal_psi::{ArrayExtent, StructuralPathSegment, StructuralTypeShape};
-        const LINEAR_PROBE_LIMIT: u64 = 64;
-        const EXTRA_SLOT_PROBE_LIMIT: usize = 64;
 
         let root_type = self.root_type(root, concerns)?;
         let mut resolved = Vec::with_capacity(path.len());
@@ -861,53 +859,7 @@ impl<'a> super::super::Storage<'a> {
             if extent == 0 {
                 return Ok(None);
             }
-            let mut matched = None;
-            let linear_end = extent.min(LINEAR_PROBE_LIMIT);
-            for candidate in 0..linear_end {
-                if prove_index(
-                    point,
-                    IndexRelation::Equal,
-                    IndexSelector::Runtime(*index),
-                    IndexSelector::Fixed(candidate),
-                )? {
-                    matched = Some(candidate);
-                    break;
-                }
-            }
-            if matched.is_none() && extent > LINEAR_PROBE_LIMIT {
-                let depth = resolved.len();
-                let mut extras = Vec::new();
-                for step in flow.values() {
-                    for location in step
-                        .definitions
-                        .iter()
-                        .chain(step.derivations.iter().map(|(_, dst)| dst))
-                    {
-                        if location.root == root
-                            && let Some(DescriptorPathSegment::FixedIndex(k)) =
-                                location.path.get(depth)
-                            && *k >= LINEAR_PROBE_LIMIT
-                            && *k < extent
-                        {
-                            extras.push(*k);
-                        }
-                    }
-                }
-                extras.sort_unstable();
-                extras.dedup();
-                for candidate in extras.into_iter().take(EXTRA_SLOT_PROBE_LIMIT) {
-                    if prove_index(
-                        point,
-                        IndexRelation::Equal,
-                        IndexSelector::Runtime(*index),
-                        IndexSelector::Fixed(candidate),
-                    )? {
-                        matched = Some(candidate);
-                        break;
-                    }
-                }
-            }
-            let Some(fixed) = matched else {
+            let Some(fixed) = prove_index.prove_fixed_index(point, *index, extent)? else {
                 return Ok(None);
             };
             resolved.push(StructuralPathSegment::FixedIndex(fixed));
@@ -944,7 +896,7 @@ impl<'a> super::super::Storage<'a> {
         analyses: &terminal_semantics::ModuleAnalyses<'_>,
         tables: &MachineTables,
         borrow_ends: Option<&[(EdgeId, PlaceId)]>,
-        prove_index: &mut IndexProof<'_>,
+        prove_index: &mut dyn IndexOracle,
     ) -> Checked<FormedLoans> {
         let module = analyses.module();
         let sites = crate::call_contracts::MachineCalls::new(self.lowered, tables)?;

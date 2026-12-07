@@ -184,7 +184,7 @@ impl<'t> Program<'t> {
                     .and_then(|parameter| match &parameter.kind {
                         TypeParameterKind::Machine {
                             contract: MachineParameterContract::Structural(signature),
-                        } => Some(signature),
+                        } => Some(signature.as_ref()),
                         _ => None,
                     });
             }
@@ -203,7 +203,7 @@ impl<'t> Program<'t> {
                 .and_then(|parameter| match &parameter.kind {
                     TypeParameterKind::Machine {
                         contract: MachineParameterContract::Structural(signature),
-                    } => Some(signature),
+                    } => Some(signature.as_ref()),
                     _ => None,
                 })
         })
@@ -997,7 +997,7 @@ mod tests {
             name: "F".into(),
             symbol: fn_param,
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(fn_sig),
+                contract: MachineParameterContract::Structural(Box::new(fn_sig)),
             },
             bounds: Default::default(),
         }]);
@@ -1054,7 +1054,7 @@ mod tests {
             name: "L".into(),
             symbol: unit_fn_param,
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(StateSignature::default()),
+                contract: MachineParameterContract::Structural(Box::default()),
             },
             bounds: Default::default(),
         }]);

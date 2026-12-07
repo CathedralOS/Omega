@@ -92,17 +92,42 @@ impl<'m> ModuleWalks<'m> {
 
     /// The reference-end candidates of every machine. Finding them replays
     /// callees into the round's summaries, which the walks then reuse.
+    #[cfg(test)]
     pub(crate) fn reference_end_candidates(
         &self,
     ) -> Result<
         arena::IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
         terminal_semantics::reference_ends::Error,
     > {
-        use terminal_semantics::reference_ends::{candidates, candidates_in};
+        self.reference_end_candidates_for(None)
+    }
+
+    /// The reference-end candidates of every machine, or only those listed in
+    /// `only_machines` when `Some`.
+    pub(crate) fn reference_end_candidates_for(
+        &self,
+        only_machines: Option<&[MachineId]>,
+    ) -> Result<
+        arena::IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
+        terminal_semantics::reference_ends::Error,
+    > {
+        use terminal_semantics::reference_ends::{
+            candidates_for_machines, candidates_for_machines_in,
+        };
         match &self.analyses {
-            Some(analyses) => candidates_in(analyses),
-            None => candidates(self.module),
+            Some(analyses) => candidates_for_machines_in(analyses, only_machines),
+            None => candidates_for_machines(self.module, only_machines),
         }
+    }
+
+    pub(crate) fn reference_end_affected_machines(
+        &self,
+        local_only: &[MachineId],
+        summary_changed: &[MachineId],
+    ) -> Option<Vec<MachineId>> {
+        self.analyses
+            .as_ref()?
+            .reference_end_affected_machines(local_only, summary_changed)
     }
 }
 

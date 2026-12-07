@@ -867,6 +867,7 @@ fn changes_configuration(operation: RegisterOperation) -> bool {
             | RegisterOperation::SegmentReload(_)
             | RegisterOperation::SystemWrite(_)
             | RegisterOperation::ModelSpecificWrite
+            | RegisterOperation::ModelSpecificEntryWrite
             | RegisterOperation::PrivilegeExit(_)
     )
 }

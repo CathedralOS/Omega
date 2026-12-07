@@ -202,11 +202,13 @@ fn a_generic_call_states_its_contract_over_the_forwarded_binders() {
     program(FORWARDED).judged(|_| ()).accepted();
 }
 
-/// Without `decode_covers`, nothing states that decoding the frame succeeds,
-/// so `covered`'s second `requires` is unproved at its call.
+/// Without `decode_covers` or `round_trip`, nothing states that decoding the
+/// frame succeeds, so `covered`'s second `requires` is unproved at its call.
 #[test]
 fn a_forwarded_requires_needs_the_callers_fact() {
-    let uncited = FORWARDED.replace("    Agreement::decode_covers(frame);\n", "");
+    let uncited = FORWARDED
+        .replace("    Agreement::decode_covers(frame);\n", "")
+        .replace("    Agreement::round_trip(value, frame);\n", "");
     assert_ne!(uncited, FORWARDED);
     let rejection = program(&uncited).judged(|_| ()).rejected();
     assert_eq!(rejection.unproved.len(), 1, "{rejection:?}");

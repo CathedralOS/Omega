@@ -19,14 +19,22 @@ impl<'a> Analysis<'a> {
             .as_mut()
             .ok_or(Error::malformed("a residence has no reference analysis"))?
             .residence_flow(body.id, &mut rules)
-            .map_err(|failure| Error::Unsupported {
-                detail: failure
+            .map_err(|failure| {
+                let detail = failure
                     .detail()
-                    .unwrap_or("captured storage has no complete residence flow"),
-                site: (failure.machine() == body.id)
+                    .unwrap_or("captured storage has no complete residence flow");
+                let site = (failure.machine() == body.id)
                     .then(|| failure.operation(module))
                     .flatten()
-                    .map(Site::Operation),
+                    .map(Site::Operation);
+                if matches!(
+                    failure,
+                    crate::descriptor_results::DescriptorGraphError::MissingOrAmbiguousMachine(_)
+                ) {
+                    Error::Malformed { detail, site }
+                } else {
+                    Error::Unsupported { detail, site }
+                }
             })?;
         let mut births = vec![None; self.roots.len()];
         let mut dispositions = std::collections::BTreeSet::new();
@@ -95,7 +103,7 @@ impl<'a> Analysis<'a> {
                 continue;
             }
             let raw = index(source.root.get())?;
-            let (birth, at_entry) = births[raw].ok_or(Error::unsupported(
+            let (birth, at_entry) = births[raw].ok_or(Error::malformed(
                 "a captured home has no exact establishment",
             ))?;
             let path = crate::descriptor_lifetimes::descriptor_path(
@@ -614,12 +622,29 @@ impl<'a> Analysis<'a> {
                     self.argument(&mut state, argument, site, true)?;
                 }
             }
+            Terminator::PrivilegeExit {
+                restored_registers: Some(argument),
+                ..
+            } => {
+                self.resident_call_argument(&mut state, argument, site)?;
+                self.restore_reference_leaves(
+                    &state,
+                    argument.place,
+                    &argument.path,
+                    site,
+                    ReferenceExit::Handed,
+                )?;
+                self.argument(&mut state, argument, site, true)?;
+            }
             Terminator::Jump { .. }
             | Terminator::Conditional { .. }
             | Terminator::Return { .. }
             | Terminator::ReturnUnit { .. }
             | Terminator::Crash { .. }
-            | Terminator::PrivilegeExit { .. } => {}
+            | Terminator::PrivilegeExit {
+                restored_registers: None,
+                ..
+            } => {}
         }
         if let Terminator::PrivilegeExit { edge, .. } = block.terminator {
             // Non-local trap/privilege exits (`iretq`, `sysretq`) do not run

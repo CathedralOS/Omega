@@ -1,11 +1,5 @@
 use super::*;
 
-/// The mathematical integer `magnitude`, negated when `negative`; zero has
-/// no sign (`IntegerMathLiteral::new` refuses a negative zero).
-pub(super) fn mathematical_literal(negative: bool, magnitude: u64) -> Option<IntegerMathLiteral> {
-    IntegerMathLiteral::new(negative && magnitude != 0, u128::from(magnitude)).ok()
-}
-
 impl Program<'_> {
     /// The machine a direct call with value arguments only names, when it has
     /// a result and is over data that contains itself. A call names the

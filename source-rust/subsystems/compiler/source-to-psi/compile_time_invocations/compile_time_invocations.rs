@@ -74,6 +74,38 @@ fn specialized_scopes(
             }
         }
     }
+    for scope in &mut scopes {
+        for selection in &scope.provider_declarations {
+            if !selection.provider_type.applied {
+                continue;
+            }
+            let handle =
+                provider_choice_inputs::source_application(selection.provider_type.application);
+            if !program.product_operand_applications.is_valid(handle) {
+                continue;
+            }
+            let operand = program.product_operand_applications.get(handle);
+            let Some(record) = operand.implementation.as_ref() else {
+                continue;
+            };
+            for (_, capture) in program.captured_machine_applications.iter() {
+                if capture.conformance_application.declaration == record.declaration
+                    && capture.conformance_application.identity_encoding == record.identity_encoding
+                    && program
+                        .expression_table
+                        .static_machine_application(capture.binding_application())
+                        .lexical_owner
+                        == operand.owner
+                {
+                    for declaration in &capture.declarations {
+                        if !scope.entry_declarations.contains(&declaration.instance) {
+                            scope.entry_declarations.push(declaration.instance);
+                        }
+                    }
+                }
+            }
+        }
+    }
     Ok(scopes)
 }
 

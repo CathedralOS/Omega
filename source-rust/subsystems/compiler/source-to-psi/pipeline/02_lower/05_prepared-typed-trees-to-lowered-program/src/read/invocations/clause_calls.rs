@@ -42,6 +42,15 @@ use crate::read::clause_terms::ClauseUse;
 use crate::read::contracts::{ClauseScope, ResultTerm};
 use crate::{StorageShape, Unserved};
 
+/// A structural local (such as a `DispatchSubject` for `transition r { ... }`)
+/// aliased to a storage path while unfolding a called machine in a clause.
+pub(in crate::read) struct ClauseDispatchSubject {
+    pub(in crate::read) symbol: SymbolHandle,
+    pub(in crate::read) root: PlaceId,
+    pub(in crate::read) path: Vec<CanonicalStructuralPathSegment>,
+    pub(in crate::read) value_type: ValueType,
+}
+
 /// A called machine prepared for unfolding: its parameter bindings, its body
 /// expression and its declared result.
 pub(in crate::read) struct Unfolded<R> {
@@ -79,7 +88,7 @@ pub(in crate::read) struct UnfoldedCall {
     pub(in crate::read) callee_slots: Vec<crate::read::Slot>,
     pub(in crate::read) actual_places: Vec<(PlaceId, Vec<CanonicalStructuralPathSegment>)>,
     pub(in crate::read) formal_fields: bool,
-    pub(in crate::read) requires: Vec<crate::source_state::expression::ExpressionHandle>,
+    pub(in crate::read) requires: Vec<crate::source_state::domain::ProofFact>,
     pub(in crate::read) ensures: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) crash_guards: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) body: Option<crate::source_state::expression::ExpressionHandle>,
@@ -111,6 +120,27 @@ impl Unfolding {
             reading_dispatch: false,
             closed_arguments: Vec::new(),
         }
+    }
+    pub(in crate::read) fn checkpoint(&self) -> (usize, usize) {
+        (self.used.len(), self.qualifications.len())
+    }
+
+    pub(in crate::read) fn restore(&mut self, (used_len, qual_len): (usize, usize)) {
+        self.used.truncate(used_len);
+        self.qualifications.truncate(qual_len);
+    }
+
+    pub(in crate::read) fn matches_owner(
+        &self,
+        typed: &crate::source_state::TypedTrees,
+        owner: SymbolHandle,
+    ) -> bool {
+        // Contracts name their machine, while its body names its entry state.
+        self.machine == owner
+            || typed
+                .machine_by_symbol(self.machine)
+                .and_then(|machine| typed.machine_states(machine).first())
+                .is_some_and(|entry| entry.symbol == owner)
     }
 }
 
@@ -192,15 +222,12 @@ impl Program<'_> {
         owner: SymbolHandle,
         position: usize,
     ) -> Checked<Qualification> {
-        if let Some(unfolding) = self.unfolding_calls.last_mut().filter(|frame| {
-            // Contracts name their machine, while its body names its entry state.
-            frame.machine == owner
-                || self
-                    .typed
-                    .machine_by_symbol(frame.machine)
-                    .and_then(|machine| self.typed.machine_states(machine).first())
-                    .is_some_and(|entry| entry.symbol == owner)
-        }) {
+        let typed = self.typed;
+        if let Some(unfolding) = self
+            .unfolding_calls
+            .last_mut()
+            .filter(|frame| frame.matches_owner(typed, owner))
+        {
             let used = unfolding.used.get_mut(position).ok_or_else(|| {
                 identity(id, "called machine argument is outside its unfolding scope")
             })?;
@@ -211,6 +238,11 @@ impl Program<'_> {
             {
                 return Ok(unfolding.qualifications[i].1);
             }
+        }
+        if let Some((_, _, qualification)) = self.clause_bound_qualifications.iter().rev().find(
+            |(bound_owner, bound_position, _)| *bound_owner == owner && *bound_position == position,
+        ) {
+            return Ok(*qualification);
         }
         Ok(Qualification::NONE)
     }
@@ -471,11 +503,7 @@ impl Program<'_> {
                 && !erased
                 && !parameter.is_mutable
                 && borrowed.access == language_core::ReferenceAccess::Shared
-                && matches!(
-                    value_type,
-                    ValueType::Scalar(_, Qualification::NONE)
-                        | ValueType::Record(_, Qualification::NONE, _)
-                )
+                && matches!(value_type, ValueType::Scalar(..) | ValueType::Record(..))
             {
                 let (slot, actual_place) = self.bind_shared_borrowed_clause_argument(
                     id,
@@ -522,10 +550,7 @@ impl Program<'_> {
                     }
                     bound.push((parameter.symbol, actual));
                 }
-                ValueType::Record(_, qualification, regions)
-                    if qualification == Qualification::NONE
-                        && regions == crate::body::Regions::NONE =>
-                {
+                ValueType::Record(formal_row, formal_qual, _) => {
                     let Some((actual_root, actual_path, actual_type)) =
                         self.projected(id, scope, argument)?
                     else {
@@ -533,7 +558,12 @@ impl Program<'_> {
                             "record argument in a clause call must name a formal or domain subject",
                         );
                     };
-                    if actual_type != value_type {
+                    let same_record = matches!(
+                        actual_type,
+                        ValueType::Record(actual_row, actual_qual, _)
+                            if actual_row == formal_row && actual_qual == formal_qual
+                    );
+                    if !same_record {
                         return Err(self.mistyped(
                             id,
                             crate::SourceOrigin::of(typed.expression_table.source_span(argument)),
@@ -642,34 +672,56 @@ impl Program<'_> {
                 if let crate::source_state::domain::ProofFact::Membership(member) = fact
                     && member.value.is_valid()
                     && member.semantic_domain != semantic_vocabulary::SemanticDomainId::NULL
-                    && let crate::source_state::expression::ExpressionNode::Name(path) =
-                        typed.expression_table.expression(member.value)
-                    && typed.expression_table.name_path_members(path.members).len() == 1
-                    && let Some((_, qualification)) = qualifications
-                        .iter()
-                        .find(|(position, _)| bound[*position].0 == path.symbol)
-                    && qualification
-                        .domains
-                        .contains(self.supplied_domain_instance_in_scope(
-                            id,
-                            crate::body::DomainInstance {
-                                declaration: member.domain_symbol,
-                                identity: member.semantic_domain,
-                            },
-                            &callee_source_scope,
-                        )?)
                 {
-                    continue;
+                    let formal_qualification = match typed.expression_table.expression(member.value)
+                    {
+                        crate::source_state::expression::ExpressionNode::Name(path)
+                            if typed.expression_table.name_path_members(path.members).len()
+                                == 1 =>
+                        {
+                            qualifications
+                                .iter()
+                                .find(|(position, _)| bound[*position].0 == path.symbol)
+                                .map(|(_, qualification)| *qualification)
+                                .or_else(|| {
+                                    callee_slots
+                                        .iter()
+                                        .find(|slot| slot.symbol == path.symbol)
+                                        .map(|slot| slot.value_type.qualification())
+                                })
+                        }
+                        crate::source_state::expression::ExpressionNode::Unary(unary)
+                            if unary.operator
+                                == crate::source_state::expression::UnaryOperator::Dereference
+                                && let crate::source_state::expression::ExpressionNode::Name(
+                                    path,
+                                ) = typed.expression_table.expression(unary.operand)
+                                && typed.expression_table.name_path_members(path.members).len()
+                                    == 1 =>
+                        {
+                            callee_slots
+                                .iter()
+                                .find(|slot| slot.symbol == path.symbol && slot.borrowed.is_some())
+                                .map(|slot| slot.value_type.qualification())
+                        }
+                        _ => None,
+                    };
+                    if let Some(qualification) = formal_qualification
+                        && qualification
+                            .domains
+                            .contains(self.supplied_domain_instance_in_scope(
+                                id,
+                                crate::body::DomainInstance {
+                                    declaration: member.domain_symbol,
+                                    identity: member.semantic_domain,
+                                },
+                                &callee_source_scope,
+                            )?)
+                    {
+                        continue;
+                    }
                 }
-                let expr = fact.as_expression().copied().ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Contract(
-                            "called machine in a clause has a non-expression precondition",
-                        ),
-                    )
-                })?;
-                requires.push(expr);
+                requires.push(fact.clone());
             }
         }
         let has_place_param = !callee_slots.is_empty();
@@ -767,33 +819,60 @@ impl Program<'_> {
                 .position(|slot| slot.symbol == path.symbol)
         {
             let slot = &scope.slots[slot_index];
-            let same_type = match (slot.value_type, formal_type) {
-                (
-                    ValueType::Record(lent, lent_qualification, _),
-                    ValueType::Record(formal, formal_qualification, _),
-                ) => {
-                    lent_qualification == formal_qualification
-                        && (lent == formal
-                            || (is_shared_byte_view
-                                && self.is_fixed_u8_array_slot(id, slot.value_type)?)
-                            || shared_element_view.is_some_and(|(elem, qual)| {
-                                self.is_fixed_array_of_element(id, lent, elem, qual)
-                                    .unwrap_or(false)
-                            }))
+            let stored_shared_ref = matches!(
+                slot.value_type,
+                ValueType::Record(row, _, _)
+                    if matches!(
+                        self.data_type(id, row)?.shape,
+                        StorageShape::Reference {
+                            access: terminal_psi::StructuralAccess::SharedBorrow,
+                            ..
+                        }
+                    )
+            );
+            if slot.borrowed.is_some() || !stored_shared_ref {
+                let same_type = match (slot.value_type, formal_type) {
+                    (
+                        ValueType::Record(lent, lent_qualification, _),
+                        ValueType::Record(formal, formal_qualification, _),
+                    ) => {
+                        lent_qualification == formal_qualification
+                            && (lent == formal
+                                || (is_shared_byte_view
+                                    && self.is_fixed_u8_array_slot(id, slot.value_type)?)
+                                || shared_element_view.is_some_and(|(elem, qual)| {
+                                    self.is_fixed_array_of_element(id, lent, elem, qual)
+                                        .unwrap_or(false)
+                                }))
+                    }
+                    (lent, formal) => lent == formal,
+                };
+                if slot.erased {
+                    return Err(crate::reject(
+                        id,
+                        arg_source,
+                        "erased binding cannot supply a borrowed argument in a clause call",
+                    ));
                 }
-                (lent, formal) => lent == formal,
-            };
-            if slot.borrowed.is_none() || slot.erased || !same_type {
-                return Err(arg_mismatch(self, Some(slot.value_type)));
+                if slot.borrowed.is_none() {
+                    return Err(crate::reject(
+                        id,
+                        arg_source,
+                        "borrowed argument in a clause call requires a shared borrow `@...`",
+                    ));
+                }
+                if !same_type {
+                    return Err(arg_mismatch(self, Some(slot.value_type)));
+                }
+                let place = crate::read::contracts::formal_place(id, scope.slots, slot_index)?;
+                return Ok((
+                    crate::read::Slot {
+                        symbol,
+                        ..slot.clone()
+                    },
+                    (place, Vec::new()),
+                ));
             }
-            let place = crate::read::contracts::formal_place(id, scope.slots, slot_index)?;
-            return Ok((
-                crate::read::Slot {
-                    symbol,
-                    ..slot.clone()
-                },
-                (place, Vec::new()),
-            ));
         }
         // Shared byte view `@[u8]` or shared element slice `@[T]` argument:
         // accepts a whole shared slice loan (`@self[..]`, `@arr[..]`, `@view[..]`)
@@ -888,22 +967,37 @@ impl Program<'_> {
                 (actual_root, actual_path),
             ));
         }
-        // Explicit shared borrow `@target` of a structural subject (`@self`,
-        // `@formal`, `@self.field`) matching a shared borrowed parameter.
-        // A field that stores a shared reference (`source.value` of type
-        // `@'value Pair`) lends its referent, as the reference itself does.
-        if let ExpressionNode::Member(_) = typed.expression_table.expression(argument)
-            && let Some((root, mut path, stored)) =
-                self.read_projection(id, scope, argument, None)?
-            && let ValueType::Record(row, _, regions) = stored
-            && matches!(
-                self.data_type(id, row)?.shape,
-                StorageShape::Reference {
-                    access: terminal_psi::StructuralAccess::SharedBorrow,
-                    ..
-                }
-            )
+        // A readable projection whose stored type is a shared reference
+        // (such as a domain subject `self`, a field `source.value`, or an
+        // element `refs[i]` of type `@'value Pair`) lends its referent directly.
+        if !matches!(
+            typed.expression_table.expression(argument),
+            ExpressionNode::Borrow(_)
+        ) && let Some((root, mut path, stored)) =
+            self.read_projection(id, scope, argument, None)?
         {
+            let is_shared_ref = matches!(
+                stored,
+                ValueType::Record(row, _, _)
+                    if matches!(
+                        self.data_type(id, row)?.shape,
+                        StorageShape::Reference {
+                            access: terminal_psi::StructuralAccess::SharedBorrow,
+                            ..
+                        }
+                    )
+            );
+            if !is_shared_ref {
+                return Err(crate::reject(
+                    id,
+                    arg_source,
+                    "borrowed argument in a clause call requires a shared borrow `@...` or a \
+                     stored shared reference",
+                ));
+            }
+            let ValueType::Record(_, _, regions) = stored else {
+                unreachable!("shared reference checked above");
+            };
             let opened = self
                 .opened(id, Some(stored), Access::Read)?
                 .ok_or_else(|| arg_mismatch(self, Some(stored)))?;
@@ -1038,7 +1132,6 @@ impl Program<'_> {
         call: &TableCallExpression,
         machine: SymbolHandle,
     ) -> Checked<semantic_vocabulary::Proposition> {
-        use crate::source_state::expression::ExpressionNode;
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
         if self
@@ -1072,46 +1165,15 @@ impl Program<'_> {
                     "synthesized comparison lost its shared operands",
                 ));
             }
-            let (named, lent) = match typed.expression_table.expression(argument) {
-                ExpressionNode::Borrow(borrow)
-                    if borrow.access == language_core::ReferenceAccess::Shared =>
-                {
-                    (borrow.target, false)
-                }
-                _ => (argument, true),
-            };
-            let ExpressionNode::Name(path) = typed.expression_table.expression(named) else {
-                return Err(unserved(
-                    "operand of a synthesized comparison in a clause must name a formal",
-                ));
-            };
-            let slot_index = self.slot_of(id, scope.slots, path)?;
-            let slot = &scope.slots[slot_index];
-            let same_type = match (slot.value_type, value_type) {
-                (
-                    ValueType::Record(lent, lent_qualification, _),
-                    ValueType::Record(formal, formal_qualification, _),
-                ) => lent == formal && lent_qualification == formal_qualification,
-                _ => false,
-            };
-            if slot.erased
-                || slot.borrowed != lent.then_some(language_core::ReferenceAccess::Shared)
-                || !same_type
-            {
-                return Err(crate::reject(
-                    id,
-                    crate::SourceOrigin::of(typed.expression_table.source_span(argument)),
-                    "operand of a synthesized comparison differs from its parameter type",
-                ));
-            }
-            callee_slots.push(crate::read::Slot {
-                symbol: parameter.symbol,
-                ..slot.clone()
-            });
-            actual_places.push((
-                crate::read::contracts::formal_place(id, scope.slots, slot_index)?,
-                Vec::new(),
-            ));
+            let (slot, actual_place) = self.bind_shared_borrowed_clause_argument(
+                id,
+                scope,
+                parameter.symbol,
+                value_type,
+                argument,
+            )?;
+            callee_slots.push(slot);
+            actual_places.push(actual_place);
         }
         let formal_fields = scope.formal_fields;
         let frame = Unfolding::new(machine, 0, Vec::new());
@@ -1205,52 +1267,81 @@ impl Program<'_> {
                 }
                 continue;
             }
-            let TypeParameterKind::Const { type_reference } = parameter.kind else {
-                return Err(unavailable(
-                    "a clause helper requires a type or scalar static parameter",
-                ));
+            let (is_value_param, type_reference) = match parameter.kind {
+                TypeParameterKind::Const { type_reference } => (false, type_reference),
+                TypeParameterKind::Value { type_reference } => (true, type_reference),
+                _ => {
+                    return Err(unavailable(
+                        "a clause helper requires a type or scalar static parameter",
+                    ));
+                }
             };
             let binding = applied
                 .bindings
                 .get(&parameter.symbol)
                 .ok_or_else(|| foreign("a clause helper lost a static binding"))?;
-            let StaticMachineBindingValue::Const(reference) = binding.value else {
-                return Err(foreign("a clause helper expected a static scalar argument"));
-            };
             let scalar = self.scalar_type(id, type_reference)?;
-            let operand = typed
-                .static_operand_from_type_reference(reference)
-                .map_err(foreign)?;
-            let static_formal = operand.is_bare_declaration()
-                && typed
-                    .declaration_type_parameters(caller)
-                    .iter()
-                    .any(|formal| {
-                        formal.symbol == operand.symbol
-                            && matches!(formal.kind, TypeParameterKind::Const { .. })
-                    });
-            let supplied = if static_formal
-                && let Some((position, (_, value))) = scope
-                    .bound
-                    .iter()
-                    .enumerate()
-                    .find(|(_, (symbol, _))| *symbol == operand.symbol)
-            {
-                let qualification = self.use_unfolded_argument(id, scope.owner, position)?;
-                let actual = ValueType::Scalar(value.scalar_type(), qualification);
-                if actual != ValueType::plain(scalar) {
-                    return Err(self.mistyped(
-                        id,
-                        self.declared_at(operand.symbol),
-                        crate::read::rejections::Destination::Parameter,
-                        Some(ValueType::plain(scalar)),
-                        Some(actual),
-                        "static argument in a clause call differs from its parameter type",
-                    ));
+            let supplied = match binding.value {
+                StaticMachineBindingValue::Const(reference) => {
+                    let operand = typed
+                        .static_operand_from_type_reference(reference)
+                        .map_err(foreign)?;
+                    let static_formal = operand.is_bare_declaration()
+                        && typed
+                            .declaration_type_parameters(caller)
+                            .iter()
+                            .any(|formal| {
+                                formal.symbol == operand.symbol
+                                    && matches!(
+                                        formal.kind,
+                                        TypeParameterKind::Const { .. }
+                                            | TypeParameterKind::Value { .. }
+                                    )
+                            });
+                    if static_formal
+                        && let Some((position, (_, value))) = scope
+                            .bound
+                            .iter()
+                            .enumerate()
+                            .find(|(_, (symbol, _))| *symbol == operand.symbol)
+                    {
+                        let qualification =
+                            self.use_unfolded_argument(id, scope.owner, position)?;
+                        let actual = ValueType::Scalar(value.scalar_type(), qualification);
+                        if actual != ValueType::plain(scalar) {
+                            return Err(self.mistyped(
+                                id,
+                                self.declared_at(operand.symbol),
+                                crate::read::rejections::Destination::Parameter,
+                                Some(ValueType::plain(scalar)),
+                                Some(actual),
+                                "static argument in a clause call differs from its parameter type",
+                            ));
+                        }
+                        value.clone()
+                    } else {
+                        self.bound_scalar_value(id, scalar, &operand, static_formal)?
+                    }
                 }
-                value.clone()
-            } else {
-                self.bound_scalar_value(id, scalar, &operand, static_formal)?
+                StaticMachineBindingValue::RuntimeValue { expression, .. } if is_value_param => {
+                    let (actual, supplied) = self
+                        .clause_term(id, scope, expression, ClauseUse::Scalar(Some(scalar)))?
+                        .scalar(id)?;
+                    if supplied != ValueType::plain(scalar) {
+                        return Err(self.mistyped(
+                            id,
+                            crate::SourceOrigin::of(typed.expression_table.source_span(expression)),
+                            crate::read::rejections::Destination::Parameter,
+                            Some(ValueType::plain(scalar)),
+                            Some(supplied),
+                            "value argument in a clause call differs from its parameter type",
+                        ));
+                    }
+                    actual
+                }
+                _ => {
+                    return Err(foreign("a clause helper expected a static scalar argument"));
+                }
             };
             bound.push((parameter.symbol, supplied));
         }
@@ -1385,19 +1476,31 @@ impl Program<'_> {
                 "call in a clause cannot acknowledge suspend or block",
             ));
         }
+        if call.exact_coercion_target.is_valid() {
+            return Err(identity(
+                id,
+                "clause call carries a retired exact coercion target",
+            ));
+        }
+        if call.build_selection.is_valid()
+            || call.private_layout_operation.is_some()
+            || call.installed_interrupt_operation.is_some()
+            || call.native_code_layout.is_some()
+        {
+            return Err(crate::reject(
+                id,
+                origin,
+                "this compiler or Build operation has no value denotation in a contract clause",
+            ));
+        }
         let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
         if call.receiver.is_valid()
             || call.runtime_call.is_some()
             || !call.evidence_arguments.is_empty()
             || call.requirement_application.is_valid()
-            || call.exact_coercion_target.is_valid()
-            || call.build_selection.is_valid()
             || call.static_requirement_dispatch.is_some()
             || call.quotient_operation.is_some()
-            || call.private_layout_operation.is_some()
-            || call.installed_interrupt_operation.is_some()
             || call.layout_query.is_some()
-            || call.native_code_layout.is_some()
         {
             return unserved("call in a clause with a receiver, evidence or another selection");
         }
@@ -1634,17 +1737,19 @@ impl Program<'_> {
             .collect()
     }
 
-    /// Interpret a total Boolean dispatch under the clause's actual arguments.
+    /// Interpret a pure predicate body under the clause's actual arguments.
+    /// Accepts immutable scalar locals followed by a single expression, an
+    /// unconditional transition, an exhaustive two-arm Boolean pattern
+    /// dispatch, or an exhaustive guarded/scalar-pattern transition chain.
     /// The executable machine still owes its ordinary body, progress, coverage,
-    /// and operation-selection checks. Only immutable scalar bindings are read.
+    /// and operation-selection checks.
     pub(in crate::read) fn dispatch_proposition(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
         machine: SymbolHandle,
     ) -> Checked<semantic_vocabulary::Proposition> {
-        use crate::source_state::expression::ExpressionNode;
-        use crate::source_state::statement::{StatementNode, TransitionExit, TransitionTargetNode};
+        use crate::source_state::statement::TransitionTargetNode;
         use semantic_vocabulary::Proposition;
 
         let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
@@ -1663,269 +1768,152 @@ impl Program<'_> {
             ));
         }
         let statements = typed.statement_table.statements(state.statement_nodes);
-        let [
-            locals @ ..,
-            StatementNode::Transition(first),
-            StatementNode::Transition(second),
-        ] = statements
-        else {
-            return Err(unsupported(
-                "predicate body is not an exhaustive Boolean dispatch",
-            ));
-        };
-        let pattern = |arm: &crate::source_state::statement::TableTransition| {
-            let [p] = typed.statement_table.transition_patterns(arm.patterns) else {
-                return None;
-            };
-            if arm.exit != TransitionExit::Ordinary
-                || arm.has_row_guard
-                || arm.continuation.is_valid()
-                || !arm.proof_selectors.is_empty()
-                || p.is_structural
-                || !p.pattern.fields.is_empty()
-                || p.pattern.guard.is_valid()
-                || !p.pattern.proof_selectors.is_empty()
-            {
-                return None;
-            }
-            if p.pattern.head.is_valid()
-                || !p.pattern.condition.is_valid()
-                || p.pattern.application_type.is_valid()
-            {
-                return None;
-            }
-            let ExpressionNode::Binary(binary) =
-                typed.expression_table.expression(p.pattern.condition)
-            else {
-                return None;
-            };
-            let crate::source_state::statement::TransitionGuardNode::When(guard) = arm.guard else {
-                return None;
-            };
-            if binary.operator != crate::source_state::expression::BinaryOperator::Equal
-                || !typed
-                    .expression_table
-                    .expressions_structurally_equal(binary.left, p.subject)
-                || !typed
-                    .expression_table
-                    .expressions_structurally_equal(guard, p.pattern.condition)
-            {
-                return None;
-            }
-            match typed.expression_table.expression(binary.right) {
-                ExpressionNode::Boolean(b) => Some((p.subject, *b)),
-                _ => None,
-            }
-        };
-        let (subject, positive) =
-            pattern(first).ok_or_else(|| unsupported("non-Boolean predicate dispatch arm"))?;
-        let (other, negative) =
-            pattern(second).ok_or_else(|| unsupported("non-Boolean predicate dispatch arm"))?;
-        if positive == negative
-            || !typed
-                .expression_table
-                .expressions_structurally_equal(subject, other)
-        {
-            return Err(unsupported(
-                "predicate dispatch arms do not cover one Boolean subject",
-            ));
-        }
-        let boolean = self
-            .operator_operand_reference(ValueType::plain(semantic_vocabulary::ScalarType::Boolean));
-        for arm in [first, second] {
-            let [pattern] = typed.statement_table.transition_patterns(arm.patterns) else {
-                unreachable!("checked above")
-            };
-            let crate::source_state::statement::TransitionGuardNode::When(guard) = arm.guard else {
-                unreachable!("checked above")
-            };
-            self.complete_contract_operator(id, scope, guard, [boolean; 2])?;
-            self.complete_contract_operator(id, scope, pattern.pattern.condition, [boolean; 2])?;
-        }
-        let mut bindings = scope.bound.to_vec();
-        let mut subject = subject;
-        for statement in locals {
-            let StatementNode::LocalData(local) = statement else {
-                return Err(unsupported("effect in predicate dispatch"));
-            };
-            if local.is_mutable {
-                return Err(crate::reject(
-                    id,
-                    self.declared_at(machine),
-                    "mutable local in a clause predicate dispatch",
-                ));
-            }
-            if !local.role.has_ordinary_initializer() || !local.initial_value.is_valid() {
-                return Err(unsupported("non-value binding in predicate dispatch"));
-            }
-            if local.role == language_core::LocalBindingRole::DispatchSubject
-                && matches!(typed.expression_table.expression(subject), ExpressionNode::Name(path) if path.symbol == local.symbol)
-            {
-                subject = local.initial_value;
-                continue;
-            }
-            let expected = self.value_type(id, local.type_reference)?;
+        let (locals, tail) = classify_dispatch_tail(typed, statements).ok_or_else(|| {
+            unsupported("predicate body is not an exhaustive Boolean or guarded dispatch")
+        })?;
+        let saved_frame = self
+            .unfolding_calls
+            .last()
+            .map(|frame| (frame.used.len(), frame.qualifications.len()));
+        let saved_enclosing = self.enclosing_requires.len();
+        let saved_dispatch_subjects = self.clause_dispatch_subjects.len();
+        let saved_bound_qualifications = self.clause_bound_qualifications.len();
+        let outcome = (|| -> Checked<Proposition> {
+            let mut bindings = scope.bound.to_vec();
+            let boolean_subjects =
+                self.bind_dispatch_locals(id, scope, machine, locals, &mut bindings, true)?;
             let local_scope = ClauseScope {
                 bound: &bindings,
                 ..*scope
             };
-            let (value, ty) = self
-                .clause_term(
-                    id,
-                    &local_scope,
-                    local.initial_value,
-                    ClauseUse::Scalar(expected.scalar()),
-                )?
-                .scalar(id)?;
-            if ty != expected {
-                return Err(crate::reject(
-                    id,
-                    crate::SourceOrigin::of(
-                        typed.expression_table.source_span(local.initial_value),
-                    ),
-                    "predicate local differs from its declared scalar type",
-                ));
-            }
-            if ty.qualification() != Qualification::NONE {
-                return Err(unsupported(
-                    "predicate local carries a domain or arithmetic policy",
-                ));
-            }
-            self.retain_term_formation(id, [value.clone()])?;
-            bindings.push((local.symbol, value));
-            self.unfolding_calls
-                .last_mut()
-                .expect("dispatch unfolds its owner")
-                .used
-                .push(false);
-        }
-        let local_scope = ClauseScope {
-            bound: &bindings,
-            ..*scope
-        };
-        let condition = self.clause(id, &local_scope, subject)?;
-        let decided = proof_admission::closed_guard(&condition, &mut Default::default())
-            .map_err(|_| unsupported("closed predicate guard exceeded the evaluation budget"))?;
-        let negation = |condition: Proposition| Proposition::Implication {
-            premise: Box::new(condition),
-            conclusion: Box::new(Proposition::Falsehood),
-        };
-        let mut alternatives = Vec::new();
-        for (arm, selected) in [(first, positive), (second, negative)] {
-            if decided.is_some_and(|value| value != selected) {
-                continue;
-            }
-            let premise = if selected {
-                condition.clone()
-            } else {
-                negation(condition.clone())
-            };
-            self.enclosing_requires.push(premise.clone());
-            self.unfolding_calls
-                .last_mut()
-                .expect("dispatch unfolds its owner")
-                .reading_dispatch = true;
-            let result = match typed.statement_table.transition_target(arm.target) {
-                TransitionTargetNode::Value(expr) => self.clause(id, &local_scope, *expr)?,
-                TransitionTargetNode::Named {
-                    path,
-                    arguments,
-                    static_machine_parameter,
-                    operational_acknowledgement,
-                    authored_call_selection,
-                    source_span,
-                    evidence_arguments,
-                } if !path.receiver_symbol.is_valid()
-                    && !static_machine_parameter.is_valid()
-                    && evidence_arguments.is_empty() =>
-                {
-                    let call = TableCallExpression {
-                        target_symbol: path.symbol,
-                        operational_acknowledgement: *operational_acknowledgement,
-                        authored_call_selection: *authored_call_selection,
-                        ..Default::default()
-                    };
-                    let args = typed.statement_table.expression_handles(*arguments);
-                    let unfolded = self.unfold(id, &local_scope, *source_span, args, &call)?;
-                    self.within_clause_call(
-                        id,
-                        *source_span,
-                        unfolded,
-                        true,
-                        |program, callee, body, result, places| {
-                            let value = program.predicate_body(id, callee, body, result)?;
-                            Self::rebind_clause_proposition(id, &value, places)
-                                .map(|value| (value, false))
-                        },
-                    )?
+            let arms = self.collect_dispatch_arms(
+                id,
+                &local_scope,
+                tail,
+                &boolean_subjects,
+                false,
+                "closed predicate guard exceeded the evaluation budget",
+            )?;
+            let mut alternatives = Vec::with_capacity(arms.len());
+            for (target, premise) in arms {
+                let single_unconditional = premise.is_none();
+                if let Some(premise) = &premise {
+                    self.enclosing_requires.push(premise.clone());
                 }
-                _ => {
-                    return Err(unsupported(
-                        "predicate dispatch target has no value denotation",
-                    ));
+                if let Some(frame) = self.unfolding_calls.last_mut() {
+                    frame.reading_dispatch = true;
                 }
-            };
-            self.unfolding_calls
-                .last_mut()
-                .expect("dispatch unfolds its owner")
-                .reading_dispatch = false;
-            self.enclosing_requires.pop();
-            if decided.is_some() {
-                return Ok(result);
+                let read = match target {
+                    DispatchTarget::Expression(expr) => self.clause(id, &local_scope, expr),
+                    DispatchTarget::Transition(target_handle) => {
+                        match typed.statement_table.transition_target(target_handle) {
+                            TransitionTargetNode::Value(expr) => {
+                                self.clause(id, &local_scope, *expr)
+                            }
+                            TransitionTargetNode::Named {
+                                path,
+                                arguments,
+                                static_machine_parameter,
+                                operational_acknowledgement,
+                                authored_call_selection,
+                                source_span,
+                                evidence_arguments,
+                            } if !path.receiver_symbol.is_valid()
+                                && !static_machine_parameter.is_valid()
+                                && evidence_arguments.is_empty() =>
+                            {
+                                let call = TableCallExpression {
+                                    target_symbol: path.symbol,
+                                    operational_acknowledgement: *operational_acknowledgement,
+                                    authored_call_selection: *authored_call_selection,
+                                    ..Default::default()
+                                };
+                                let args = typed.statement_table.expression_handles(*arguments);
+                                let unfolded =
+                                    self.unfold(id, &local_scope, *source_span, args, &call)?;
+                                self.within_clause_call(
+                                    id,
+                                    *source_span,
+                                    unfolded,
+                                    true,
+                                    |program, callee, body, result, places| {
+                                        let value =
+                                            program.predicate_body(id, callee, body, result)?;
+                                        Self::rebind_clause_proposition(id, &value, places)
+                                            .map(|value| (value, false))
+                                    },
+                                )
+                            }
+                            TransitionTargetNode::Terminal => Err(crate::reject(
+                                id,
+                                self.declared_at(machine),
+                                "predicate dispatch in a clause cannot terminate without returning a value",
+                            )),
+                            _ => Err(unsupported(
+                                "predicate dispatch target has no value denotation",
+                            )),
+                        }
+                    }
+                };
+                if let Some(frame) = self.unfolding_calls.last_mut() {
+                    frame.reading_dispatch = false;
+                }
+                if premise.is_some() {
+                    self.enclosing_requires.pop();
+                }
+                let result = read?;
+                if single_unconditional {
+                    return Ok(result);
+                }
+                let premise = premise.expect("guarded arm carries its premise");
+                match result {
+                    Proposition::Truth => alternatives.push(premise),
+                    Proposition::Falsehood => (),
+                    _ => {
+                        alternatives.push(crate::canonical::conjunction(vec![premise, result], id)?)
+                    }
+                }
             }
-            match result {
-                Proposition::Truth => alternatives.push(premise),
-                Proposition::Falsehood => (),
-                _ => alternatives.push(crate::canonical::conjunction(vec![premise, result], id)?),
-            }
+            crate::canonical::disjunction(alternatives, id)
+        })();
+        self.clause_dispatch_subjects
+            .truncate(saved_dispatch_subjects);
+        self.clause_bound_qualifications
+            .truncate(saved_bound_qualifications);
+        self.enclosing_requires.truncate(saved_enclosing);
+        if let (Some(frame), Some((used_len, qual_len))) =
+            (self.unfolding_calls.last_mut(), saved_frame)
+        {
+            frame.reading_dispatch = false;
+            frame.used.truncate(used_len);
+            frame.qualifications.truncate(qual_len);
         }
-        crate::canonical::disjunction(alternatives, id)
+        outcome
     }
 
-    /// Inspect a value-returning machine whose body is an exhaustive two-arm
-    /// Boolean transition. When the branch condition decides to a closed
-    /// Boolean under the caller's actual arguments, return the taken arm's
-    /// value expression and its branch premise.
-    pub(in crate::read) fn closed_value_dispatch(
-        &mut self,
-        id: MachineId,
-        scope: &ClauseScope<'_>,
-        machine: SymbolHandle,
-    ) -> Checked<
-        Option<(
-            crate::source_state::expression::ExpressionHandle,
-            semantic_vocabulary::Proposition,
-        )>,
-    > {
-        Ok(match self.value_dispatch_arms(id, scope, machine, true)? {
-            Some(mut arms) if arms.len() == 1 => arms.pop(),
-            _ => None,
-        })
-    }
-
-    /// The arms of a value-returning machine whose body is an exhaustive
-    /// two-arm Boolean transition: each arm's value expression with its
-    /// branch premise. An arm the caller's actual arguments decide against
-    /// is left out. With `closed_only`, an undecided condition has no arms.
-    pub(in crate::read) fn value_dispatch_arms(
+    /// Read a value-returning machine whose body is immutable scalar or
+    /// projected structural locals followed by a single expression, an
+    /// exhaustive two-arm Boolean pattern dispatch, a guarded/scalar-pattern
+    /// transition chain, or an exhaustive sum/record structural dispatch.
+    /// Invokes `read_arm` on each reachable arm in the local-extended scope
+    /// with its branch premise already pushed onto `enclosing_requires`.
+    /// With `closed_only`, returns `Ok(None)` if more than one arm remains
+    /// reachable under the caller's actual arguments.
+    pub(in crate::read) fn with_value_dispatch<R>(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
         machine: SymbolHandle,
         closed_only: bool,
-    ) -> Checked<
-        Option<
-            Vec<(
-                crate::source_state::expression::ExpressionHandle,
-                semantic_vocabulary::Proposition,
-            )>,
-        >,
-    > {
-        use crate::source_state::expression::ExpressionNode;
-        use crate::source_state::statement::{StatementNode, TransitionExit, TransitionTargetNode};
-        use semantic_vocabulary::Proposition;
+        mut read_arm: impl FnMut(
+            &mut Self,
+            &ClauseScope<'_>,
+            crate::source_state::expression::ExpressionHandle,
+            Option<semantic_vocabulary::Proposition>,
+        ) -> Checked<R>,
+    ) -> Checked<Option<Vec<R>>> {
+        use crate::source_state::statement::TransitionTargetNode;
 
-        let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
         let typed = self.typed;
         let (decl, state) = self.declaration(id, machine)?;
         if decl
@@ -1937,129 +1925,962 @@ impl Program<'_> {
             return Ok(None);
         }
         let statements = typed.statement_table.statements(state.statement_nodes);
-        let [
-            locals @ ..,
-            StatementNode::Transition(first),
-            StatementNode::Transition(second),
-        ] = statements
-        else {
+        let Some((locals, tail)) = classify_dispatch_tail(typed, statements) else {
             return Ok(None);
         };
-        let pattern = |arm: &crate::source_state::statement::TableTransition| {
-            let [p] = typed.statement_table.transition_patterns(arm.patterns) else {
-                return None;
+        let saved_frame = self
+            .unfolding_calls
+            .last()
+            .map(|frame| (frame.used.len(), frame.qualifications.len()));
+        let saved_enclosing = self.enclosing_requires.len();
+        let saved_dispatch_subjects = self.clause_dispatch_subjects.len();
+        let saved_bound_qualifications = self.clause_bound_qualifications.len();
+        let outcome = (|| -> Checked<Option<Vec<R>>> {
+            let mut bindings = scope.bound.to_vec();
+            let boolean_subjects =
+                match self.bind_dispatch_locals(id, scope, machine, locals, &mut bindings, false) {
+                    Ok(subjects) => subjects,
+                    Err(err)
+                        if matches!(
+                            err.reason,
+                            terminal_check_tables::RefusalReason::Unsupported
+                        ) =>
+                    {
+                        return Ok(None);
+                    }
+                    Err(err) => return Err(err),
+                };
+            let local_scope = ClauseScope {
+                bound: &bindings,
+                ..*scope
             };
-            if arm.exit != TransitionExit::Ordinary
-                || arm.has_row_guard
-                || arm.continuation.is_valid()
-                || !arm.proof_selectors.is_empty()
-                || p.is_structural
-                || !p.pattern.fields.is_empty()
-                || p.pattern.guard.is_valid()
-                || !p.pattern.proof_selectors.is_empty()
-                || p.pattern.head.is_valid()
-                || !p.pattern.condition.is_valid()
-                || p.pattern.application_type.is_valid()
-            {
-                return None;
+            let arms = self.collect_dispatch_arms(
+                id,
+                &local_scope,
+                tail,
+                &boolean_subjects,
+                closed_only,
+                "closed value guard exceeded the evaluation budget",
+            )?;
+            if closed_only && arms.len() != 1 {
+                return Ok(None);
             }
-            let ExpressionNode::Binary(binary) =
-                typed.expression_table.expression(p.pattern.condition)
+            let mut value_arms = Vec::with_capacity(arms.len());
+            for (target, premise) in arms {
+                let expr = match target {
+                    DispatchTarget::Expression(expr) => expr,
+                    DispatchTarget::Transition(target_handle) => {
+                        match typed.statement_table.transition_target(target_handle) {
+                            TransitionTargetNode::Value(expr) => *expr,
+                            _ => return Ok(None),
+                        }
+                    }
+                };
+                value_arms.push((expr, premise));
+            }
+            let mut results = Vec::with_capacity(value_arms.len());
+            for (expr, premise) in value_arms {
+                let dispatching = premise.is_some();
+                if let Some(premise) = &premise {
+                    self.enclosing_requires.push(premise.clone());
+                    if let Some(frame) = self.unfolding_calls.last_mut() {
+                        frame.reading_dispatch = true;
+                    }
+                }
+                let read = read_arm(self, &local_scope, expr, premise);
+                if dispatching {
+                    if let Some(frame) = self.unfolding_calls.last_mut() {
+                        frame.reading_dispatch = false;
+                    }
+                    self.enclosing_requires.pop();
+                }
+                results.push(read?);
+            }
+            Ok(Some(results))
+        })();
+        self.clause_dispatch_subjects
+            .truncate(saved_dispatch_subjects);
+        self.clause_bound_qualifications
+            .truncate(saved_bound_qualifications);
+        self.enclosing_requires.truncate(saved_enclosing);
+        if let (Some(frame), Some((used_len, qual_len))) =
+            (self.unfolding_calls.last_mut(), saved_frame)
+        {
+            frame.reading_dispatch = false;
+            frame.used.truncate(used_len);
+            frame.qualifications.truncate(qual_len);
+        }
+        outcome
+    }
+
+    fn bind_dispatch_locals(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        machine: SymbolHandle,
+        locals: &[crate::source_state::statement::StatementNode],
+        bindings: &mut Vec<(SymbolHandle, ScalarTerm)>,
+        strict_predicate: bool,
+    ) -> Checked<
+        Vec<(
+            SymbolHandle,
+            crate::source_state::expression::ExpressionHandle,
+        )>,
+    > {
+        use crate::source_state::statement::StatementNode;
+
+        let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
+        let mut boolean_subjects = Vec::new();
+        for statement in locals {
+            let StatementNode::LocalData(local) = statement else {
+                unreachable!("classify_dispatch_tail returns only LocalData prefix statements");
+            };
+            if local.is_mutable {
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(machine),
+                    "mutable local in a clause predicate dispatch",
+                ));
+            }
+            if !local.role.has_ordinary_initializer() || !local.initial_value.is_valid() {
+                return Err(unsupported("non-value binding in predicate dispatch"));
+            }
+            let expected = self.value_type(id, local.type_reference)?;
+            if local.role == language_core::LocalBindingRole::DispatchSubject
+                && expected == ValueType::plain(semantic_vocabulary::ScalarType::Boolean)
+            {
+                boolean_subjects.push((local.symbol, local.initial_value));
+                continue;
+            }
+            self.bind_clause_local(id, scope, local, expected, bindings, strict_predicate)?;
+        }
+        Ok(boolean_subjects)
+    }
+
+    pub(in crate::read) fn bind_clause_local(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        local: &crate::source_state::statement::TableLocalData,
+        expected: ValueType,
+        bindings: &mut Vec<(SymbolHandle, ScalarTerm)>,
+        strict_predicate: bool,
+    ) -> Checked<()> {
+        let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
+        let typed = self.typed;
+        if matches!(expected, ValueType::Record(..)) {
+            let local_scope = ClauseScope {
+                bound: bindings,
+                ..*scope
+            };
+            let Some((root, path, ty)) = self.projected(id, &local_scope, local.initial_value)?
             else {
-                return None;
+                return Err(unsupported(
+                    "record local in predicate dispatch has no storage path",
+                ));
             };
-            let crate::source_state::statement::TransitionGuardNode::When(guard) = arm.guard else {
-                return None;
-            };
-            if binary.operator != crate::source_state::expression::BinaryOperator::Equal
-                || !typed
+            if ty != expected {
+                return Err(if strict_predicate {
+                    crate::reject(
+                        id,
+                        crate::SourceOrigin::of(
+                            typed.expression_table.source_span(local.initial_value),
+                        ),
+                        "predicate local differs from its declared record type",
+                    )
+                } else {
+                    unsupported("value dispatch local differs from its declared record type")
+                });
+            }
+            self.clause_dispatch_subjects.push(ClauseDispatchSubject {
+                symbol: local.symbol,
+                root,
+                path,
+                value_type: ty,
+            });
+            return Ok(());
+        }
+        let local_scope = ClauseScope {
+            bound: bindings,
+            ..*scope
+        };
+        let (value, ty) = self
+            .clause_term(
+                id,
+                &local_scope,
+                local.initial_value,
+                ClauseUse::Scalar(expected.scalar()),
+            )?
+            .scalar(id)?;
+        if ty != expected {
+            return Err(if strict_predicate {
+                crate::reject(
+                    id,
+                    crate::SourceOrigin::of(
+                        typed.expression_table.source_span(local.initial_value),
+                    ),
+                    "predicate local differs from its declared scalar type",
+                )
+            } else {
+                unsupported("value dispatch local differs from its declared scalar type")
+            });
+        }
+        self.retain_term_formation(id, [value.clone()])?;
+        let position = bindings.len();
+        if ty.qualification() != Qualification::NONE {
+            if let Some(frame) = self.unfolding_calls.last_mut().filter(|frame| {
+                frame.matches_owner(typed, scope.owner) && frame.used.len() == position
+            }) {
+                frame.qualifications.push((position, ty.qualification()));
+            } else {
+                self.clause_bound_qualifications
+                    .push((scope.owner, position, ty.qualification()));
+            }
+        }
+        bindings.push((local.symbol, value));
+        if let Some(frame) = self
+            .unfolding_calls
+            .last_mut()
+            .filter(|frame| frame.matches_owner(typed, scope.owner))
+        {
+            frame.used.push(false);
+        }
+        Ok(())
+    }
+
+    fn collect_dispatch_arms<'a>(
+        &mut self,
+        id: MachineId,
+        local_scope: &ClauseScope<'_>,
+        tail: DispatchTail<'a>,
+        boolean_subjects: &[(
+            SymbolHandle,
+            crate::source_state::expression::ExpressionHandle,
+        )],
+        closed_only: bool,
+        budget_reason: &'static str,
+    ) -> Checked<Vec<(DispatchTarget, Option<semantic_vocabulary::Proposition>)>> {
+        use crate::source_state::expression::ExpressionNode;
+        use semantic_vocabulary::Proposition;
+
+        let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
+        let typed = self.typed;
+        let negation = crate::read::clauses::contracts::negated;
+        match tail {
+            DispatchTail::Expression(expr) => Ok(vec![(DispatchTarget::Expression(expr), None)]),
+            DispatchTail::SingleTransition(arm) => {
+                Ok(vec![(DispatchTarget::Transition(arm.target), None)])
+            }
+            DispatchTail::BooleanPair {
+                first,
+                first_value,
+                second,
+                second_value,
+                mut subject,
+            } => {
+                let boolean = self.operator_operand_reference(ValueType::plain(
+                    semantic_vocabulary::ScalarType::Boolean,
+                ));
+                for arm in [first, second] {
+                    let [pattern] = typed.statement_table.transition_patterns(arm.patterns) else {
+                        unreachable!("checked by classify_dispatch_tail")
+                    };
+                    let crate::source_state::statement::TransitionGuardNode::When(guard) =
+                        arm.guard
+                    else {
+                        unreachable!("checked by classify_dispatch_tail")
+                    };
+                    self.complete_contract_operator(id, local_scope, guard, [boolean; 2])?;
+                    self.complete_contract_operator(
+                        id,
+                        local_scope,
+                        pattern.pattern.condition,
+                        [boolean; 2],
+                    )?;
+                }
+                if let ExpressionNode::Name(path) = typed.expression_table.expression(subject)
+                    && let Some((_, init)) = boolean_subjects
+                        .iter()
+                        .rev()
+                        .find(|(symbol, _)| *symbol == path.symbol)
+                {
+                    subject = *init;
+                }
+                let condition = self.clause(id, local_scope, subject)?;
+                let decided = proof_admission::closed_guard(&condition, &mut Default::default())
+                    .map_err(|_| unsupported(budget_reason))?;
+                if closed_only && decided.is_none() {
+                    return Ok(Vec::new());
+                }
+                let mut arms = Vec::with_capacity(2);
+                for (arm, selected) in [(first, first_value), (second, second_value)] {
+                    if decided.is_some_and(|value| value != selected) {
+                        continue;
+                    }
+                    let premise = if decided.is_some() {
+                        None
+                    } else if selected {
+                        Some(condition.clone())
+                    } else {
+                        Some(negation(condition.clone()))
+                    };
+                    arms.push((DispatchTarget::Transition(arm.target), premise));
+                }
+                Ok(arms)
+            }
+            DispatchTail::GuardedChain { guarded, fallback } => {
+                let mut prior_negations: Vec<Proposition> = Vec::new();
+                let mut arms = Vec::with_capacity(guarded.len() + 1);
+                let mut definitely_taken = false;
+                for (arm, guard_expr, extra_pattern_cond) in guarded {
+                    let saved_enclosing = self.enclosing_requires.len();
+                    self.enclosing_requires
+                        .extend(prior_negations.iter().cloned());
+                    let cond_result = (|| -> Checked<Proposition> {
+                        if let Some((subject, expected_bool)) = boolean_pattern(typed, arm)
+                            && let ExpressionNode::Name(path) =
+                                typed.expression_table.expression(subject)
+                            && let Some((_, init)) = boolean_subjects
+                                .iter()
+                                .rev()
+                                .find(|(symbol, _)| *symbol == path.symbol)
+                        {
+                            let boolean = self.operator_operand_reference(ValueType::plain(
+                                semantic_vocabulary::ScalarType::Boolean,
+                            ));
+                            self.complete_contract_operator(
+                                id,
+                                local_scope,
+                                guard_expr,
+                                [boolean; 2],
+                            )?;
+                            if let Some(extra) = extra_pattern_cond {
+                                self.complete_contract_operator(
+                                    id,
+                                    local_scope,
+                                    extra,
+                                    [boolean; 2],
+                                )?;
+                            }
+                            let inner = self.clause(id, local_scope, *init)?;
+                            return Ok(if expected_bool {
+                                inner
+                            } else {
+                                negation(inner)
+                            });
+                        }
+                        let cond = self.clause(id, local_scope, guard_expr)?;
+                        if let Some(extra) = extra_pattern_cond {
+                            let _ = self.clause(id, local_scope, extra)?;
+                        }
+                        Ok(cond)
+                    })();
+                    self.enclosing_requires.truncate(saved_enclosing);
+                    let cond = cond_result?;
+                    let decided = proof_admission::closed_guard(&cond, &mut Default::default())
+                        .map_err(|_| unsupported(budget_reason))?;
+                    match decided {
+                        Some(false) => continue,
+                        Some(true) => {
+                            let premise = if prior_negations.is_empty() {
+                                None
+                            } else {
+                                Some(crate::canonical::conjunction(prior_negations.clone(), id)?)
+                            };
+                            arms.push((DispatchTarget::Transition(arm.target), premise));
+                            definitely_taken = true;
+                            break;
+                        }
+                        None => {
+                            if closed_only {
+                                return Ok(Vec::new());
+                            }
+                            let mut clauses = prior_negations.clone();
+                            clauses.push(cond.clone());
+                            let premise = crate::canonical::conjunction(clauses, id)?;
+                            arms.push((DispatchTarget::Transition(arm.target), Some(premise)));
+                            prior_negations.push(negate_proposition_flat(cond, id)?);
+                        }
+                    }
+                }
+                if !definitely_taken {
+                    let premise = if prior_negations.is_empty() {
+                        None
+                    } else {
+                        Some(crate::canonical::conjunction(prior_negations, id)?)
+                    };
+                    arms.push((DispatchTarget::Transition(fallback.target), premise));
+                }
+                Ok(arms)
+            }
+            DispatchTail::StructuralChain(transitions) => self.collect_structural_dispatch_arms(
+                id,
+                local_scope,
+                &transitions,
+                closed_only,
+                budget_reason,
+            ),
+        }
+    }
+
+    fn collect_structural_dispatch_arms(
+        &mut self,
+        id: MachineId,
+        local_scope: &ClauseScope<'_>,
+        transitions: &[&crate::source_state::statement::TableTransition],
+        closed_only: bool,
+        budget_reason: &'static str,
+    ) -> Checked<Vec<(DispatchTarget, Option<semantic_vocabulary::Proposition>)>> {
+        use crate::source_state::expression::{BinaryOperator, ExpressionNode};
+        use crate::source_state::statement::TransitionGuardNode;
+        use semantic_vocabulary::{Proposition, StructuralCaseSubject};
+
+        let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
+        let typed = self.typed;
+        let subject_expr = transitions
+            .iter()
+            .find_map(
+                |arm| match typed.statement_table.transition_patterns(arm.patterns) {
+                    [p] if p.subject.is_valid() => Some(p.subject),
+                    _ => None,
+                },
+            )
+            .ok_or_else(|| {
+                unsupported("predicate body is not an exhaustive Boolean or guarded dispatch")
+            })?;
+        for arm in transitions {
+            if let [p] = typed.statement_table.transition_patterns(arm.patterns)
+                && p.subject.is_valid()
+                && !typed
                     .expression_table
-                    .expressions_structurally_equal(binary.left, p.subject)
-                || !typed
+                    .expressions_structurally_equal(p.subject, subject_expr)
+            {
+                return Err(unsupported(
+                    "predicate body is not an exhaustive Boolean or guarded dispatch",
+                ));
+            }
+        }
+        let Some((root, path, value_type)) = self.projected(id, local_scope, subject_expr)? else {
+            return Err(unsupported(
+                "predicate body is not an exhaustive Boolean or guarded dispatch",
+            ));
+        };
+        let Some(record) = self.opened(id, Some(value_type), Access::Read)? else {
+            return Err(unsupported(
+                "predicate body is not an exhaustive Boolean or guarded dispatch",
+            ));
+        };
+        let dispatch_origin = crate::SourceOrigin::of(transitions[0].source_span);
+        match self.data_type(id, record.record())?.shape {
+            StorageShape::Sum(ref cases) if !cases.is_empty() => {
+                let case_count = cases.len();
+                let mut covered = vec![false; case_count];
+                let mut case_failures: Vec<Vec<Proposition>> = vec![Vec::new(); case_count];
+                let mut arms = Vec::with_capacity(transitions.len());
+
+                for arm in transitions {
+                    let arm_origin = crate::SourceOrigin::of(arm.source_span);
+                    let named_case_from_pattern = |program: &mut Self| -> Checked<Option<usize>> {
+                        match typed.statement_table.transition_patterns(arm.patterns) {
+                            [p] if p.is_structural
+                                || (p.pattern.head.is_valid()
+                                    && !program.names_domain(&p.pattern)) =>
+                            {
+                                program
+                                    .case_pattern(id, record, &p.pattern, arm_origin)
+                                    .map(Some)
+                            }
+                            [p] if !p.is_structural && p.pattern.condition.is_valid() => {
+                                if let ExpressionNode::Binary(bin) =
+                                    typed.expression_table.expression(p.pattern.condition)
+                                    && bin.operator == BinaryOperator::Equal
+                                    && let Some(case_sym) = program
+                                        .named_case(bin.right)
+                                        .or_else(|| program.named_case(bin.left))
+                                {
+                                    let case = program.case_position(id, record, case_sym)?;
+                                    if !program.source(id, record.record())?.cases[case]
+                                        .1
+                                        .is_empty()
+                                    {
+                                        return Err(crate::reject(
+                                            id,
+                                            arm_origin,
+                                            "case pattern requires its payload fields",
+                                        ));
+                                    }
+                                    return Ok(Some(case));
+                                }
+                                Ok(None)
+                            }
+                            _ => Ok(None),
+                        }
+                    };
+                    if let Some(case) = named_case_from_pattern(self)? {
+                        if covered[case] {
+                            continue;
+                        }
+                        let membership = Proposition::StructuralCaseMembership {
+                            subject: StructuralCaseSubject::new(root, path.clone()),
+                            case: self.data_type(id, record.record())?.cases()[case].id,
+                        };
+                        let TransitionGuardNode::When(guard_expr) = arm.guard else {
+                            return Err(unsupported(
+                                "predicate body is not an exhaustive Boolean or guarded dispatch",
+                            ));
+                        };
+                        let saved = self.enclosing_requires.len();
+                        self.enclosing_requires
+                            .extend(case_failures[case].iter().cloned());
+                        let full_cond = self.clause(id, local_scope, guard_expr);
+                        self.enclosing_requires.truncate(saved);
+                        let full_cond = full_cond?;
+
+                        let mut extra_parts = Vec::new();
+                        match &full_cond {
+                            Proposition::Conjunction(parts) => {
+                                for part in parts {
+                                    if *part != membership && *part != Proposition::Truth {
+                                        extra_parts.push(part.clone());
+                                    }
+                                }
+                            }
+                            other if *other != membership && *other != Proposition::Truth => {
+                                extra_parts.push(other.clone());
+                            }
+                            _ => {}
+                        }
+                        if !extra_parts.is_empty() {
+                            let extra_prop =
+                                crate::canonical::conjunction(extra_parts.clone(), id)?;
+                            let decided =
+                                proof_admission::closed_guard(&extra_prop, &mut Default::default())
+                                    .map_err(|_| unsupported(budget_reason))?;
+                            if decided == Some(false) {
+                                continue;
+                            }
+                            if decided == Some(true) {
+                                extra_parts.clear();
+                            }
+                        }
+                        if closed_only {
+                            return Ok(Vec::new());
+                        }
+                        let mut premise_parts = vec![membership];
+                        premise_parts.extend(case_failures[case].iter().cloned());
+                        premise_parts.extend(extra_parts.iter().cloned());
+                        let premise = crate::canonical::conjunction(premise_parts, id)?;
+                        arms.push((DispatchTarget::Transition(arm.target), Some(premise)));
+                        if extra_parts.is_empty() {
+                            covered[case] = true;
+                        } else {
+                            let extra_prop = crate::canonical::conjunction(extra_parts, id)?;
+                            case_failures[case].push(negate_proposition_flat(extra_prop, id)?);
+                        }
+                    } else if is_ordinary_fallback_arm(typed, arm)
+                        || matches!(
+                            typed.statement_table.transition_patterns(arm.patterns),
+                            [] | [_] if matches!(arm.guard, TransitionGuardNode::When(_))
+                        )
+                    {
+                        for case in 0..case_count {
+                            if covered[case] {
+                                continue;
+                            }
+                            let membership = Proposition::StructuralCaseMembership {
+                                subject: StructuralCaseSubject::new(root, path.clone()),
+                                case: self.data_type(id, record.record())?.cases()[case].id,
+                            };
+                            let mut premise_parts = vec![membership];
+                            premise_parts.extend(case_failures[case].iter().cloned());
+                            if let TransitionGuardNode::When(guard_expr) = arm.guard {
+                                let saved = self.enclosing_requires.len();
+                                self.enclosing_requires
+                                    .extend(premise_parts.iter().cloned());
+                                let guard = self.clause(id, local_scope, guard_expr);
+                                self.enclosing_requires.truncate(saved);
+                                let guard = guard?;
+                                let decided =
+                                    proof_admission::closed_guard(&guard, &mut Default::default())
+                                        .map_err(|_| unsupported(budget_reason))?;
+                                match decided {
+                                    Some(false) => continue,
+                                    Some(true) => covered[case] = true,
+                                    None => {
+                                        if guard != Proposition::Truth {
+                                            premise_parts.push(guard.clone());
+                                            case_failures[case]
+                                                .push(negate_proposition_flat(guard, id)?);
+                                        } else {
+                                            covered[case] = true;
+                                        }
+                                    }
+                                }
+                            } else {
+                                covered[case] = true;
+                            }
+                            if closed_only {
+                                return Ok(Vec::new());
+                            }
+                            let premise = crate::canonical::conjunction(premise_parts, id)?;
+                            arms.push((DispatchTarget::Transition(arm.target), Some(premise)));
+                        }
+                    } else {
+                        return Err(unsupported(
+                            "predicate body is not an exhaustive Boolean or guarded dispatch",
+                        ));
+                    }
+                }
+                if covered.contains(&false) {
+                    return Err(crate::reject(
+                        id,
+                        dispatch_origin,
+                        "predicate dispatch must be exhaustive",
+                    ));
+                }
+                Ok(arms)
+            }
+            StorageShape::Record(_) => {
+                let mut prior_negations: Vec<Proposition> = Vec::new();
+                let mut arms = Vec::with_capacity(transitions.len());
+                let mut exhaustive = false;
+
+                for arm in transitions {
+                    let arm_origin = crate::SourceOrigin::of(arm.source_span);
+                    let unconditional = match typed
+                        .statement_table
+                        .transition_patterns(arm.patterns)
+                    {
+                        [p] if p.is_structural
+                            || (p.pattern.head.is_valid() && !self.names_domain(&p.pattern)) =>
+                        {
+                            self.check_record_pattern(id, record, &p.pattern, arm_origin)?;
+                            !arm.has_row_guard && !self.has_pattern_predicate(&p.pattern)
+                        }
+                        _ if is_ordinary_fallback_arm(typed, arm) => true,
+                        [] | [_] if matches!(arm.guard, TransitionGuardNode::When(_)) => false,
+                        _ => {
+                            return Err(unsupported(
+                                "predicate body is not an exhaustive Boolean or guarded dispatch",
+                            ));
+                        }
+                    };
+                    if unconditional {
+                        let premise = if prior_negations.is_empty() {
+                            None
+                        } else {
+                            Some(crate::canonical::conjunction(prior_negations, id)?)
+                        };
+                        arms.push((DispatchTarget::Transition(arm.target), premise));
+                        exhaustive = true;
+                        break;
+                    }
+                    let TransitionGuardNode::When(guard_expr) = arm.guard else {
+                        return Err(unsupported(
+                            "predicate body is not an exhaustive Boolean or guarded dispatch",
+                        ));
+                    };
+                    let saved = self.enclosing_requires.len();
+                    self.enclosing_requires
+                        .extend(prior_negations.iter().cloned());
+                    let cond = self.clause(id, local_scope, guard_expr);
+                    self.enclosing_requires.truncate(saved);
+                    let cond = cond?;
+                    let decided = proof_admission::closed_guard(&cond, &mut Default::default())
+                        .map_err(|_| unsupported(budget_reason))?;
+                    match decided {
+                        Some(false) => continue,
+                        Some(true) => {
+                            let premise = if prior_negations.is_empty() {
+                                None
+                            } else {
+                                Some(crate::canonical::conjunction(prior_negations, id)?)
+                            };
+                            arms.push((DispatchTarget::Transition(arm.target), premise));
+                            exhaustive = true;
+                            break;
+                        }
+                        None => {
+                            if closed_only {
+                                return Ok(Vec::new());
+                            }
+                            let mut clauses = prior_negations.clone();
+                            clauses.push(cond.clone());
+                            let premise = crate::canonical::conjunction(clauses, id)?;
+                            arms.push((DispatchTarget::Transition(arm.target), Some(premise)));
+                            prior_negations.push(negate_proposition_flat(cond, id)?);
+                        }
+                    }
+                }
+                if !exhaustive {
+                    return Err(crate::reject(
+                        id,
+                        dispatch_origin,
+                        "predicate dispatch must be exhaustive",
+                    ));
+                }
+                Ok(arms)
+            }
+            _ => Err(unsupported(
+                "predicate body is not an exhaustive Boolean or guarded dispatch",
+            )),
+        }
+    }
+}
+
+fn negate_proposition_flat(
+    mut prop: semantic_vocabulary::Proposition,
+    id: MachineId,
+) -> Checked<semantic_vocabulary::Proposition> {
+    use semantic_vocabulary::Proposition;
+    let negation = crate::read::clauses::contracts::negated;
+    let Proposition::Conjunction(parts) = &mut prop else {
+        return Ok(negation(prop));
+    };
+    let parts = std::mem::take(parts);
+    let mut flattened = Vec::new();
+    for part in parts {
+        let mut neg = negation(part);
+        if let Proposition::Disjunction(inner) = &mut neg {
+            flattened.extend(std::mem::take(inner));
+        } else {
+            flattened.push(neg);
+        }
+    }
+    crate::canonical::disjunction(flattened, id)
+}
+
+enum DispatchTarget {
+    Expression(crate::source_state::expression::ExpressionHandle),
+    Transition(crate::source_state::statement::TransitionTargetHandle),
+}
+
+enum DispatchTail<'a> {
+    Expression(crate::source_state::expression::ExpressionHandle),
+    SingleTransition(&'a crate::source_state::statement::TableTransition),
+    BooleanPair {
+        first: &'a crate::source_state::statement::TableTransition,
+        first_value: bool,
+        second: &'a crate::source_state::statement::TableTransition,
+        second_value: bool,
+        subject: crate::source_state::expression::ExpressionHandle,
+    },
+    GuardedChain {
+        guarded: Vec<(
+            &'a crate::source_state::statement::TableTransition,
+            crate::source_state::expression::ExpressionHandle,
+            Option<crate::source_state::expression::ExpressionHandle>,
+        )>,
+        fallback: &'a crate::source_state::statement::TableTransition,
+    },
+    StructuralChain(Vec<&'a crate::source_state::statement::TableTransition>),
+}
+
+fn boolean_pattern(
+    typed: &crate::source_state::TypedTrees,
+    arm: &crate::source_state::statement::TableTransition,
+) -> Option<(crate::source_state::expression::ExpressionHandle, bool)> {
+    use crate::source_state::expression::{BinaryOperator, ExpressionNode};
+    use crate::source_state::statement::{TransitionExit, TransitionGuardNode};
+
+    let [p] = typed.statement_table.transition_patterns(arm.patterns) else {
+        return None;
+    };
+    if arm.exit != TransitionExit::Ordinary
+        || arm.has_row_guard
+        || arm.continuation.is_valid()
+        || !arm.proof_selectors.is_empty()
+        || p.is_structural
+        || !p.pattern.fields.is_empty()
+        || p.pattern.guard.is_valid()
+        || !p.pattern.proof_selectors.is_empty()
+        || p.pattern.head.is_valid()
+        || !p.pattern.condition.is_valid()
+        || p.pattern.application_type.is_valid()
+    {
+        return None;
+    }
+    let ExpressionNode::Binary(binary) = typed.expression_table.expression(p.pattern.condition)
+    else {
+        return None;
+    };
+    let TransitionGuardNode::When(guard) = arm.guard else {
+        return None;
+    };
+    if binary.operator != BinaryOperator::Equal
+        || !typed
+            .expression_table
+            .expressions_structurally_equal(binary.left, p.subject)
+        || !typed
+            .expression_table
+            .expressions_structurally_equal(guard, p.pattern.condition)
+    {
+        return None;
+    }
+    match typed.expression_table.expression(binary.right) {
+        ExpressionNode::Boolean(b) => Some((p.subject, *b)),
+        _ => None,
+    }
+}
+
+fn is_ordinary_fallback_arm(
+    typed: &crate::source_state::TypedTrees,
+    arm: &crate::source_state::statement::TableTransition,
+) -> bool {
+    use crate::source_state::statement::{TransitionExit, TransitionGuardNode};
+
+    if arm.exit != TransitionExit::Ordinary
+        || arm.has_row_guard
+        || arm.continuation.is_valid()
+        || !arm.proof_selectors.is_empty()
+        || arm.guard != TransitionGuardNode::Always
+        || !arm.target.is_valid()
+    {
+        return false;
+    }
+    match typed.statement_table.transition_patterns(arm.patterns) {
+        [] => true,
+        [p] => {
+            !p.is_structural
+                && p.pattern.fields.is_empty()
+                && !p.pattern.guard.is_valid()
+                && p.pattern.proof_selectors.is_empty()
+                && !p.pattern.head.is_valid()
+                && !p.pattern.condition.is_valid()
+                && !p.pattern.application_type.is_valid()
+        }
+        _ => false,
+    }
+}
+
+fn ordinary_when_arm(
+    typed: &crate::source_state::TypedTrees,
+    arm: &crate::source_state::statement::TableTransition,
+) -> Option<(
+    crate::source_state::expression::ExpressionHandle,
+    Option<crate::source_state::expression::ExpressionHandle>,
+)> {
+    use crate::source_state::statement::{TransitionExit, TransitionGuardNode};
+
+    if arm.exit != TransitionExit::Ordinary
+        || arm.continuation.is_valid()
+        || !arm.proof_selectors.is_empty()
+        || !arm.target.is_valid()
+    {
+        return None;
+    }
+    let TransitionGuardNode::When(guard) = arm.guard else {
+        return None;
+    };
+    match typed.statement_table.transition_patterns(arm.patterns) {
+        [] => Some((guard, None)),
+        [p] if !p.is_structural
+            && p.pattern.fields.is_empty()
+            && !p.pattern.guard.is_valid()
+            && p.pattern.proof_selectors.is_empty()
+            && !p.pattern.head.is_valid()
+            && !p.pattern.application_type.is_valid() =>
+        {
+            if arm.has_row_guard {
+                return Some((guard, None));
+            }
+            if p.pattern.condition.is_valid()
+                && typed
                     .expression_table
                     .expressions_structurally_equal(guard, p.pattern.condition)
             {
-                return None;
-            }
-            match typed.expression_table.expression(binary.right) {
-                ExpressionNode::Boolean(b) => Some((p.subject, *b)),
-                _ => None,
-            }
-        };
-        let (Some((subject, positive)), Some((other, negative))) =
-            (pattern(first), pattern(second))
-        else {
-            return Ok(None);
-        };
-        if positive == negative
-            || !typed
-                .expression_table
-                .expressions_structurally_equal(subject, other)
-        {
-            return Ok(None);
-        }
-        let boolean = self
-            .operator_operand_reference(ValueType::plain(semantic_vocabulary::ScalarType::Boolean));
-        for arm in [first, second] {
-            let [pattern] = typed.statement_table.transition_patterns(arm.patterns) else {
-                unreachable!("checked above")
-            };
-            let crate::source_state::statement::TransitionGuardNode::When(guard) = arm.guard else {
-                unreachable!("checked above")
-            };
-            self.complete_contract_operator(id, scope, guard, [boolean; 2])?;
-            self.complete_contract_operator(id, scope, pattern.pattern.condition, [boolean; 2])?;
-        }
-        let mut subject = subject;
-        for statement in locals {
-            let StatementNode::LocalData(local) = statement else {
-                return Ok(None);
-            };
-            if local.is_mutable
-                || !local.role.has_ordinary_initializer()
-                || !local.initial_value.is_valid()
-            {
-                return Ok(None);
-            }
-            let expected_local = self.value_type(id, local.type_reference)?;
-            if matches!(
-                typed.expression_table.expression(subject),
-                ExpressionNode::Name(name) if name.symbol == local.symbol
-            ) && expected_local == ValueType::plain(semantic_vocabulary::ScalarType::Boolean)
-            {
-                subject = local.initial_value;
-                continue;
-            }
-            return Ok(None);
-        }
-        let condition = self.clause(id, scope, subject)?;
-        let decided = proof_admission::closed_guard(&condition, &mut Default::default())
-            .map_err(|_| unsupported("closed value guard exceeded the evaluation budget"))?;
-        if closed_only && decided.is_none() {
-            return Ok(None);
-        }
-        let mut arms = Vec::with_capacity(2);
-        for (arm, selected) in [(first, positive), (second, negative)] {
-            if decided.is_some_and(|taken| taken != selected) {
-                continue;
-            }
-            let premise = if selected {
-                condition.clone()
+                let extra = (p.pattern.condition != guard).then_some(p.pattern.condition);
+                Some((guard, extra))
             } else {
-                Proposition::Implication {
-                    premise: Box::new(condition.clone()),
-                    conclusion: Box::new(Proposition::Falsehood),
-                }
-            };
-            let TransitionTargetNode::Value(expr) =
-                typed.statement_table.transition_target(arm.target)
-            else {
-                return Ok(None);
-            };
-            arms.push((*expr, premise));
+                None
+            }
         }
-        Ok(Some(arms))
+        _ => None,
     }
+}
+
+fn classify_dispatch_tail<'a>(
+    typed: &crate::source_state::TypedTrees,
+    statements: &'a [crate::source_state::statement::StatementNode],
+) -> Option<(
+    &'a [crate::source_state::statement::StatementNode],
+    DispatchTail<'a>,
+)> {
+    use crate::source_state::statement::{StatementNode, TransitionExit};
+
+    let split = statements
+        .iter()
+        .position(|statement| !matches!(statement, StatementNode::LocalData(_)))?;
+    let (locals, tail) = statements.split_at(split);
+    let kind = match tail {
+        [StatementNode::Expression(expr)] => DispatchTail::Expression(*expr),
+        [StatementNode::Transition(arm)] if is_ordinary_fallback_arm(typed, arm) => {
+            DispatchTail::SingleTransition(arm)
+        }
+        [
+            StatementNode::Transition(first),
+            StatementNode::Transition(second),
+        ] if boolean_pattern(typed, first)
+            .zip(boolean_pattern(typed, second))
+            .is_some_and(|((s1, b1), (s2, b2))| {
+                b1 != b2
+                    && typed
+                        .expression_table
+                        .expressions_structurally_equal(s1, s2)
+            }) =>
+        {
+            let (subject, first_value) = boolean_pattern(typed, first).expect("checked above");
+            let (_, second_value) = boolean_pattern(typed, second).expect("checked above");
+            DispatchTail::BooleanPair {
+                first,
+                first_value,
+                second,
+                second_value,
+                subject,
+            }
+        }
+        [rest @ .., StatementNode::Transition(fallback)]
+            if !rest.is_empty()
+                && is_ordinary_fallback_arm(typed, fallback)
+                && rest.iter().all(|statement| {
+                    matches!(statement, StatementNode::Transition(arm) if ordinary_when_arm(typed, arm).is_some())
+                }) =>
+        {
+            let mut guarded = Vec::with_capacity(rest.len());
+            for statement in rest {
+                let StatementNode::Transition(arm) = statement else {
+                    unreachable!("checked above");
+                };
+                let (guard, extra) = ordinary_when_arm(typed, arm).expect("checked above");
+                guarded.push((arm, guard, extra));
+            }
+            DispatchTail::GuardedChain { guarded, fallback }
+        }
+        arms if !arms.is_empty()
+            && arms.iter().all(|statement| {
+                matches!(
+                    statement,
+                    StatementNode::Transition(arm)
+                        if arm.exit == TransitionExit::Ordinary
+                            && !arm.continuation.is_valid()
+                            && arm.proof_selectors.is_empty()
+                            && arm.target.is_valid()
+                            && typed.statement_table.transition_patterns(arm.patterns).len() <= 1
+                )
+            }) =>
+        {
+            let transitions = arms
+                .iter()
+                .map(|statement| match statement {
+                    StatementNode::Transition(arm) => arm,
+                    _ => unreachable!("checked above"),
+                })
+                .collect();
+            DispatchTail::StructuralChain(transitions)
+        }
+        _ => return None,
+    };
+    Some((locals, kind))
 }
 
 #[cfg(test)]
@@ -2180,5 +3001,989 @@ mod tests {
             .expect("bodyless machine in unfold_definition must reject as Violation");
         assert_eq!(def_err.reason, RefusalReason::Violation);
         assert!(def_err.detail.contains("no body to unfold"));
+    }
+
+    #[test]
+    fn clause_calls_classify_retired_coercion_compiler_ops_and_terminal_dispatch() {
+        use crate::source_state::statement::{
+            StatementNode, TableTransition, TransitionExit, TransitionGuardNode,
+            TransitionTargetNode,
+        };
+        use crate::source_state::types::TypeReferenceHandle;
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (
+                    SymbolKind::Machine,
+                    SymbolNameRef::Static("terminating_pred"),
+                ),
+                (SymbolKind::State, SymbolNameRef::Static("entry")),
+            ],
+        );
+        let pred_sym = children.handle_at(0);
+        let pred_state_sym = children.handle_at(1);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let terminal_target = typed
+            .statement_table
+            .insert_transition_target(TransitionTargetNode::Terminal);
+        let stmts = typed
+            .statement_table
+            .insert_statements([StatementNode::Transition(TableTransition {
+                exit: TransitionExit::Ordinary,
+                guard: TransitionGuardNode::Always,
+                target: terminal_target,
+                ..Default::default()
+            })]);
+        let states = typed.machine_states.insert_many([State {
+            symbol: pred_state_sym,
+            statement_nodes: stmts,
+            ..Default::default()
+        }]);
+        typed.push_machine(Machine {
+            symbol: pred_sym,
+            states,
+            body_is_present: true,
+            ..Default::default()
+        });
+
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("1 is nonzero");
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: SymbolHandle::invalid(),
+            result: ResultTerm::Absent("no result"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+
+        // Retired exact_coercion_target in a clause call -> ForeignIdentity.
+        let coercion_call = TableCallExpression {
+            exact_coercion_target: TypeReferenceHandle::from_parts(1, 1),
+            ..Default::default()
+        };
+        let coercion_err = program
+            .selected_clause_machine(id, None, &coercion_call)
+            .expect_err("retired exact_coercion_target must refuse as ForeignIdentity");
+        assert_eq!(coercion_err.reason, RefusalReason::ForeignIdentity);
+
+        // Build selection in a clause call -> Violation.
+        let build_call = TableCallExpression {
+            build_selection: arena::Handle::from_parts(1, 1),
+            ..Default::default()
+        };
+        let build_err = program
+            .selected_clause_machine(id, None, &build_call)
+            .expect_err("Build operation in a clause must reject as Violation");
+        assert_eq!(build_err.reason, RefusalReason::Violation);
+
+        // Terminal transition target in predicate dispatch -> Violation.
+        let term_err = program
+            .dispatch_proposition(id, &scope, pred_sym)
+            .expect_err(
+                "terminal transition target in predicate dispatch must reject as Violation",
+            );
+        assert_eq!(term_err.reason, RefusalReason::Violation);
+        assert!(
+            term_err
+                .detail
+                .contains("cannot terminate without returning a value"),
+            "{term_err:?}"
+        );
+    }
+
+    #[test]
+    fn qualified_local_in_predicate_dispatch_preserves_and_restores_unfolding_qualification() {
+        use crate::source_state::expression::{
+            BinaryOperator, ExpressionNode, NamePath, TableBinaryExpression,
+        };
+        use crate::source_state::name::Identifier;
+        use crate::source_state::statement::{StatementNode, TableLocalData};
+        use crate::source_state::types::{TypeConstraintNode, TypeReferenceNode};
+        use crate::source_symbols::builtin_type_symbols;
+        use numerics::arithmetic::ArithmeticDomain;
+        use numerics::integer_carrier::FixedInteger;
+        use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+        use symbols::BuiltinTypeAtom;
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Machine, SymbolNameRef::Static("check_wrap")),
+                (SymbolKind::State, SymbolNameRef::Static("entry")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("x")),
+                (SymbolKind::Local, SymbolNameRef::Static("y")),
+                (SymbolKind::Machine, SymbolNameRef::Static("bad_wrap")),
+                (SymbolKind::State, SymbolNameRef::Static("entry")),
+                (SymbolKind::Local, SymbolNameRef::Static("z")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let base = symbols::BUILTIN_TYPE_COUNT;
+        let check_sym = handles[base];
+        let check_state = handles[base + 1];
+        let param_x = handles[base + 2];
+        let local_y = handles[base + 3];
+        let bad_sym = handles[base + 4];
+        let bad_state = handles[base + 5];
+        let local_z = handles[base + 6];
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .unwrap();
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let mut wrap_constraints = arena::HandleSpan::empty();
+        typed.type_reference_table.push_constraint(
+            &mut wrap_constraints,
+            TypeConstraintNode::ArithmeticDomain(ArithmeticDomain::Wrapping),
+        );
+        let wrap_u32_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Constrained {
+                base_type: u32_ref,
+                constraints: wrap_constraints,
+            });
+
+        let name_expr = |typed: &mut TypedTrees, symbol, text: &str| {
+            let path = NamePath::resolved(vec![Identifier::generated(text)], symbol, symbol);
+            typed.expression_table.insert_name_path(&path)
+        };
+        let x_init = name_expr(&mut typed, param_x, "x");
+        let y_read = name_expr(&mut typed, local_y, "y");
+        let x_read = name_expr(&mut typed, param_x, "x");
+        let eq_expr =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::Equal,
+                    left: y_read,
+                    right: x_read,
+                    policy: ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+        let check_stmts = typed.statement_table.insert_statements([
+            StatementNode::LocalData(TableLocalData {
+                role: language_core::LocalBindingRole::Value,
+                symbol: local_y,
+                name: Identifier::generated("y"),
+                type_reference: wrap_u32_ref,
+                initial_value: x_init,
+                is_mutable: false,
+                ..Default::default()
+            }),
+            StatementNode::Expression(eq_expr),
+        ]);
+        let check_states = typed.machine_states.insert_many([State {
+            symbol: check_state,
+            statement_nodes: check_stmts,
+            ..Default::default()
+        }]);
+        typed.push_machine(Machine {
+            symbol: check_sym,
+            states: check_states,
+            body_is_present: true,
+            ..Default::default()
+        });
+
+        // Negative twin: declares plain `u32` local initialized from `u32 wrapping` formal.
+        let bad_x_init = name_expr(&mut typed, param_x, "x");
+        let z_read = name_expr(&mut typed, local_z, "z");
+        let bad_x_read = name_expr(&mut typed, param_x, "x");
+        let bad_eq = typed
+            .expression_table
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                operator: BinaryOperator::Equal,
+                left: z_read,
+                right: bad_x_read,
+                policy: ArithmeticDomain::Exact,
+                policy_operands: None,
+                negation: false,
+            }));
+        let bad_stmts = typed.statement_table.insert_statements([
+            StatementNode::LocalData(TableLocalData {
+                role: language_core::LocalBindingRole::Value,
+                symbol: local_z,
+                name: Identifier::generated("z"),
+                type_reference: u32_ref,
+                initial_value: bad_x_init,
+                is_mutable: false,
+                ..Default::default()
+            }),
+            StatementNode::Expression(bad_eq),
+        ]);
+        let bad_states = typed.machine_states.insert_many([State {
+            symbol: bad_state,
+            statement_nodes: bad_stmts,
+            ..Default::default()
+        }]);
+        typed.push_machine(Machine {
+            symbol: bad_sym,
+            states: bad_states,
+            body_is_present: true,
+            ..Default::default()
+        });
+
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let wrap_qual = Qualification {
+            policy: Some(crate::body::Policy::Wrapping),
+            ..Qualification::NONE
+        };
+        let bound = [(
+            param_x,
+            ScalarTerm::value(ValueId::new(1).unwrap(), u32_scalar),
+        )];
+        let id = MachineId::new(1).unwrap();
+        let mut program = Program::new(&typed, false);
+
+        // Positive twin: qualified local unfolds cleanly inside an active unfolding frame and
+        // truncates its temporary entry from `frame.qualifications` on exit.
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &bound,
+            owner: check_sym,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+        let (prop, used) = program
+            .within_unfolding(
+                id,
+                Unfolding::new(check_sym, 1, vec![(0, wrap_qual)]),
+                |p| p.dispatch_proposition(id, &scope, check_sym),
+            )
+            .expect("qualified local in predicate dispatch must unfold cleanly");
+        assert_eq!(used, vec![true]);
+        assert!(matches!(
+            prop,
+            semantic_vocabulary::Proposition::Equal(_, _)
+        ));
+
+        // Negative twin: mismatching local qualification rejects with Violation.
+        let bad_scope = ClauseScope {
+            owner: bad_sym,
+            ..scope
+        };
+        let err = program
+            .within_unfolding(id, Unfolding::new(bad_sym, 1, vec![(0, wrap_qual)]), |p| {
+                p.dispatch_proposition(id, &bad_scope, bad_sym)
+            })
+            .expect_err("mistyped qualified local in predicate dispatch must reject");
+        assert_eq!(err.reason, RefusalReason::Violation);
+    }
+
+    #[test]
+    fn synthesized_comparison_and_shared_reference_projection_accept_nested_fields() {
+        use crate::source_state::data::{DataDefinition, DataField, DataMember};
+        use crate::source_state::expression::{
+            BinaryOperator, ExpressionNode, MemberSelection, NamePath, TableBinaryExpression,
+            TableBorrowExpression, TableMemberExpression,
+        };
+        use crate::source_state::name::Identifier;
+        use crate::source_state::signature::StateParameter;
+        use crate::source_state::statement::StatementNode;
+        use crate::source_state::types::TypeReferenceNode;
+        use crate::source_symbols::builtin_type_symbols;
+        use numerics::integer_carrier::FixedInteger;
+        use symbols::BuiltinTypeAtom;
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Data, SymbolNameRef::Static("Pair")),
+                (SymbolKind::Field, SymbolNameRef::Static("x")),
+                (SymbolKind::Data, SymbolNameRef::Static("Outer")),
+                (SymbolKind::Field, SymbolNameRef::Static("left")),
+                (SymbolKind::Field, SymbolNameRef::Static("right")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("outer")),
+                (SymbolKind::Machine, SymbolNameRef::Static("pair_eq")),
+                (SymbolKind::State, SymbolNameRef::Static("entry")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("a")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("b")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("self_ref")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let base = symbols::BUILTIN_TYPE_COUNT;
+        let pair_sym = handles[base];
+        let pair_x = handles[base + 1];
+        let outer_sym = handles[base + 2];
+        let outer_left = handles[base + 3];
+        let outer_right = handles[base + 4];
+        let param_outer = handles[base + 5];
+        let eq_sym = handles[base + 6];
+        let eq_state = handles[base + 7];
+        let param_a = handles[base + 8];
+        let param_b = handles[base + 9];
+        let self_ref_sym = handles[base + 10];
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .unwrap();
+        let bool_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Bool)
+            .unwrap();
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let bool_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: bool_symbol,
+            name: Identifier::generated("bool"),
+        });
+        let pair_members = typed
+            .data_members
+            .insert_many([DataMember::Field(DataField {
+                symbol: pair_x,
+                name: Identifier::generated("x"),
+                type_reference: u32_ref,
+                relevance: language_core::BindingRelevance::Relevant,
+                ..Default::default()
+            })]);
+        typed.push_data_definition(DataDefinition {
+            symbol: pair_sym,
+            name: Identifier::generated("Pair"),
+            members: pair_members,
+            ..Default::default()
+        });
+        let pair_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: pair_sym,
+            name: Identifier::generated("Pair"),
+        });
+        let outer_members = typed.data_members.insert_many([
+            DataMember::Field(DataField {
+                symbol: outer_left,
+                name: Identifier::generated("left"),
+                type_reference: pair_ref,
+                relevance: language_core::BindingRelevance::Relevant,
+                ..Default::default()
+            }),
+            DataMember::Field(DataField {
+                symbol: outer_right,
+                name: Identifier::generated("right"),
+                type_reference: pair_ref,
+                relevance: language_core::BindingRelevance::Relevant,
+                ..Default::default()
+            }),
+        ]);
+        typed.push_data_definition(DataDefinition {
+            symbol: outer_sym,
+            name: Identifier::generated("Outer"),
+            members: outer_members,
+            ..Default::default()
+        });
+        let outer_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: outer_sym,
+            name: Identifier::generated("Outer"),
+        });
+        let shared_pair_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: pair_ref,
+                access: language_core::ReferenceAccess::Shared,
+                lifetime: None,
+            });
+
+        let name_expr = |typed: &mut TypedTrees, symbol, text: &str| {
+            let path = NamePath::resolved(vec![Identifier::generated(text)], symbol, symbol);
+            typed.expression_table.insert_name_path(&path)
+        };
+        let member_expr = |typed: &mut TypedTrees, receiver, field_sym, text: &str| {
+            typed
+                .expression_table
+                .insert(ExpressionNode::Member(TableMemberExpression {
+                    receiver,
+                    selection: MemberSelection::Field(field_sym),
+                    member: Identifier::generated(text),
+                    case_variant: None,
+                }))
+        };
+        // Synthesized comparison body: `a.x == b.x`
+        let a_name = name_expr(&mut typed, param_a, "a");
+        let b_name = name_expr(&mut typed, param_b, "b");
+        let a_x = member_expr(&mut typed, a_name, pair_x, "x");
+        let b_x = member_expr(&mut typed, b_name, pair_x, "x");
+        let body_eq =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::Equal,
+                    left: a_x,
+                    right: b_x,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+        let eq_params = typed.state_parameters.insert_many([
+            StateParameter {
+                symbol: param_a,
+                name: Identifier::generated("a"),
+                type_reference: shared_pair_ref,
+                is_const: false,
+                is_mutable: false,
+                relevance: language_core::BindingRelevance::Relevant,
+            },
+            StateParameter {
+                symbol: param_b,
+                name: Identifier::generated("b"),
+                type_reference: shared_pair_ref,
+                is_const: false,
+                is_mutable: false,
+                relevance: language_core::BindingRelevance::Relevant,
+            },
+        ]);
+        let eq_stmts = typed
+            .statement_table
+            .insert_statements([StatementNode::Expression(body_eq)]);
+        let eq_states = typed.machine_states.insert_many([State {
+            symbol: eq_state,
+            parameters: eq_params,
+            return_type: bool_ref,
+            statement_nodes: eq_stmts,
+            ..Default::default()
+        }]);
+        typed.push_machine(Machine {
+            symbol: eq_sym,
+            states: eq_states,
+            body_is_present: true,
+            ..Default::default()
+        });
+
+        let outer_name1 = name_expr(&mut typed, param_outer, "outer");
+        let outer_name2 = name_expr(&mut typed, param_outer, "outer");
+        let left_field = member_expr(&mut typed, outer_name1, outer_left, "left");
+        let right_field = member_expr(&mut typed, outer_name2, outer_right, "right");
+        let borrow_left =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                    target: left_field,
+                    access: language_core::ReferenceAccess::Shared,
+                }));
+        let borrow_right =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                    target: right_field,
+                    access: language_core::ReferenceAccess::Shared,
+                }));
+        let pos_args = typed
+            .expression_table
+            .insert_expression_handles([borrow_left, borrow_right]);
+        let neg_args = typed
+            .expression_table
+            .insert_expression_handles([left_field, right_field]);
+        let self_expr = name_expr(&mut typed, self_ref_sym, "self");
+
+        let id = MachineId::new(1).unwrap();
+        let mut program = Program::new(&typed, false);
+        let outer_ty = program.value_type(id, outer_ref).unwrap();
+        let pair_ty = program.value_type(id, pair_ref).unwrap();
+        let stored_shared_pair = program.value_type(id, shared_pair_ref).unwrap();
+        let slots = [crate::read::Slot {
+            symbol: param_outer,
+            value_type: outer_ty,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        }];
+        let scope = ClauseScope {
+            slots: &slots,
+            values: &[],
+            bound: &[],
+            owner: root,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+
+        // Positive twin: `@outer.left == @outer.right` unfolds with nested field paths.
+        let pos_call = TableCallExpression {
+            target_symbol: eq_sym,
+            arguments: pos_args,
+            ..Default::default()
+        };
+        let prop = program
+            .unfold_synthesized_comparison(id, &scope, &pos_call, eq_sym)
+            .expect("synthesized comparison on nested record fields must unfold cleanly");
+        assert!(matches!(
+            prop,
+            semantic_vocabulary::Proposition::Equal(_, _)
+        ));
+
+        // Negative twin: passing by-value `outer.left` without `@` rejects as Violation.
+        let neg_call = TableCallExpression {
+            target_symbol: eq_sym,
+            arguments: neg_args,
+            ..Default::default()
+        };
+        let neg_err = program
+            .unfold_synthesized_comparison(id, &scope, &neg_call, eq_sym)
+            .expect_err("by-value field passed to shared synthesized comparison must reject");
+        assert_eq!(neg_err.reason, RefusalReason::Violation);
+
+        // Domain subject `self` storing `@Pair` lends its referent directly through
+        // `shared_borrowed_clause_projection`, while a plain `Pair` subject rejects as Violation.
+        let ref_subject_scope = ClauseScope {
+            slots: &[],
+            subject: Some(crate::read::clauses::contracts::DataSubject {
+                value_type: stored_shared_pair,
+                symbol: self_ref_sym,
+                root: PlaceId::new(1).unwrap(),
+                path: &[],
+                bare_fields: false,
+            }),
+            ..scope
+        };
+        let (_, (root_place, path)) = program
+            .shared_borrowed_clause_projection(id, &ref_subject_scope, param_a, pair_ty, self_expr)
+            .expect("domain subject storing a shared reference must lend its referent");
+        assert_eq!(root_place, PlaceId::new(1).unwrap());
+        assert_eq!(path.len(), 1);
+
+        let plain_subject_scope = ClauseScope {
+            slots: &[],
+            subject: Some(crate::read::clauses::contracts::DataSubject {
+                value_type: pair_ty,
+                symbol: self_ref_sym,
+                root: PlaceId::new(1).unwrap(),
+                path: &[],
+                bare_fields: false,
+            }),
+            ..scope
+        };
+        let Err(plain_err) = program.shared_borrowed_clause_projection(
+            id,
+            &plain_subject_scope,
+            param_a,
+            pair_ty,
+            self_expr,
+        ) else {
+            panic!("plain non-reference domain subject without `@` must reject as Violation");
+        };
+        assert_eq!(plain_err.reason, RefusalReason::Violation);
+    }
+
+    #[test]
+    fn value_static_parameter_and_lifetime_record_unfold_in_clause_calls() {
+        use crate::source_state::data::{
+            DataDefinition, DataField, DataMember, TypeParameter, TypeParameterKind,
+        };
+        use crate::source_state::expression::{
+            BinaryOperator, ExpressionNode, NamePath, TableBinaryExpression,
+        };
+        use crate::source_state::name::Identifier;
+        use crate::source_state::signature::StateParameter;
+        use crate::source_state::statement::StatementNode;
+        use crate::source_state::static_applications::{
+            StaticMachineBinding, StaticMachineBindingValue,
+        };
+        use crate::source_state::types::TypeReferenceNode;
+        use crate::source_symbols::builtin_type_symbols;
+        use numerics::integer_carrier::FixedInteger;
+        use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+        use symbols::BuiltinTypeAtom;
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Data, SymbolNameRef::Static("View")),
+                (SymbolKind::Field, SymbolNameRef::Static("ptr")),
+                (SymbolKind::Data, SymbolNameRef::Static("Other")),
+                (SymbolKind::Field, SymbolNameRef::Static("val")),
+                (SymbolKind::Machine, SymbolNameRef::Static("check_view")),
+                (SymbolKind::State, SymbolNameRef::Static("entry")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("limit")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("v")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("caller_v")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("caller_other")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("caller_n")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("caller_bad")),
+                (SymbolKind::Machine, SymbolNameRef::Static("caller_machine")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let base = symbols::BUILTIN_TYPE_COUNT;
+        let view_sym = handles[base];
+        let view_ptr = handles[base + 1];
+        let other_sym = handles[base + 2];
+        let other_val = handles[base + 3];
+        let helper_sym = handles[base + 4];
+        let helper_state = handles[base + 5];
+        let limit_param = handles[base + 6];
+        let param_v = handles[base + 7];
+        let caller_v = handles[base + 8];
+        let caller_other = handles[base + 9];
+        let caller_n = handles[base + 10];
+        let caller_bad = handles[base + 11];
+        let caller_sym = handles[base + 12];
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .unwrap();
+        let i32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::signed(32)))
+            .unwrap();
+        let bool_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Bool)
+            .unwrap();
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let i32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: i32_symbol,
+            name: Identifier::generated("i32"),
+        });
+        let bool_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: bool_symbol,
+            name: Identifier::generated("bool"),
+        });
+
+        let shared_u32_a = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: u32_ref,
+                access: language_core::ReferenceAccess::Shared,
+                lifetime: Some(Identifier::generated("a")),
+            });
+        let view_lifetimes = vec![Identifier::generated("a")];
+        let view_members = typed
+            .data_members
+            .insert_many([DataMember::Field(DataField {
+                symbol: view_ptr,
+                name: Identifier::generated("ptr"),
+                type_reference: shared_u32_a,
+                relevance: language_core::BindingRelevance::Relevant,
+                ..Default::default()
+            })]);
+        typed.push_data_definition(DataDefinition {
+            symbol: view_sym,
+            name: Identifier::generated("View"),
+            lifetime_parameters: view_lifetimes,
+            members: view_members,
+            ..Default::default()
+        });
+        let other_members = typed
+            .data_members
+            .insert_many([DataMember::Field(DataField {
+                symbol: other_val,
+                name: Identifier::generated("val"),
+                type_reference: u32_ref,
+                relevance: language_core::BindingRelevance::Relevant,
+                ..Default::default()
+            })]);
+        typed.push_data_definition(DataDefinition {
+            symbol: other_sym,
+            name: Identifier::generated("Other"),
+            members: other_members,
+            ..Default::default()
+        });
+
+        let callee_view_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: view_sym,
+                base_name: Identifier::generated("View"),
+                lifetime_arguments: vec![Identifier::generated("a")],
+                arguments: arena::HandleSpan::empty(),
+            });
+        let caller_view_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: view_sym,
+                base_name: Identifier::generated("View"),
+                lifetime_arguments: vec![Identifier::generated("caller")],
+                arguments: arena::HandleSpan::empty(),
+            });
+        let other_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: other_sym,
+            name: Identifier::generated("Other"),
+        });
+
+        let name_expr = |typed: &mut TypedTrees, symbol, text: &str| {
+            let path = NamePath::resolved(vec![Identifier::generated(text)], symbol, symbol);
+            typed.expression_table.insert_name_path(&path)
+        };
+        let limit_read1 = name_expr(&mut typed, limit_param, "limit");
+        let limit_read2 = name_expr(&mut typed, limit_param, "limit");
+        let helper_body =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::Equal,
+                    left: limit_read1,
+                    right: limit_read2,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+        let helper_tparams = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: limit_param,
+            name: Identifier::generated("limit"),
+            kind: TypeParameterKind::Value {
+                type_reference: u32_ref,
+            },
+            ..Default::default()
+        }]);
+        let helper_params = typed.state_parameters.insert_many([StateParameter {
+            symbol: param_v,
+            name: Identifier::generated("v"),
+            type_reference: callee_view_ref,
+            is_const: false,
+            is_mutable: false,
+            relevance: language_core::BindingRelevance::Relevant,
+        }]);
+        let helper_stmts = typed
+            .statement_table
+            .insert_statements([StatementNode::Expression(helper_body)]);
+        let helper_states = typed.machine_states.insert_many([State {
+            symbol: helper_state,
+            parameters: helper_params,
+            return_type: bool_ref,
+            statement_nodes: helper_stmts,
+            ..Default::default()
+        }]);
+        typed.push_machine(Machine {
+            symbol: helper_sym,
+            lifetime_parameters: vec![Identifier::generated("a")],
+            type_parameters: helper_tparams,
+            states: helper_states,
+            body_is_present: true,
+            ..Default::default()
+        });
+        typed.push_machine(Machine {
+            symbol: caller_sym,
+            lifetime_parameters: vec![Identifier::generated("caller")],
+            ..Default::default()
+        });
+
+        let caller_v_expr = name_expr(&mut typed, caller_v, "caller_v");
+        let caller_other_expr = name_expr(&mut typed, caller_other, "caller_other");
+        let caller_n_expr = name_expr(&mut typed, caller_n, "caller_n");
+        let caller_bad_expr = name_expr(&mut typed, caller_bad, "caller_bad");
+        let pos_args = typed
+            .expression_table
+            .insert_expression_handles([caller_v_expr]);
+        let bad_rec_args = typed
+            .expression_table
+            .insert_expression_handles([caller_other_expr]);
+
+        let good_arg = crate::source_state::expression::StaticMachineArgument {
+            symbol: caller_n,
+            ..Default::default()
+        };
+        let bad_arg = crate::source_state::expression::StaticMachineArgument {
+            symbol: caller_bad,
+            ..Default::default()
+        };
+        let good_app = typed.expression_table.retain_static_machine_application(
+            helper_sym,
+            Identifier::generated("check_view"),
+            std::slice::from_ref(&good_arg),
+        );
+        {
+            let app = typed
+                .expression_table
+                .static_machine_application_mut(good_app);
+            app.lexical_owner = caller_sym;
+            app.binding_declaration = helper_sym;
+        }
+        typed
+            .expression_table
+            .set_static_machine_application_bindings(
+                good_app,
+                &[StaticMachineBinding {
+                    parameter: limit_param,
+                    value: StaticMachineBindingValue::RuntimeValue {
+                        type_reference: u32_ref,
+                        subject: caller_n,
+                        expression: caller_n_expr,
+                    },
+                }],
+            );
+        let bad_val_app = typed.expression_table.retain_static_machine_application(
+            helper_sym,
+            Identifier::generated("check_view"),
+            std::slice::from_ref(&bad_arg),
+        );
+        {
+            let app = typed
+                .expression_table
+                .static_machine_application_mut(bad_val_app);
+            app.lexical_owner = caller_sym;
+            app.binding_declaration = helper_sym;
+        }
+        typed
+            .expression_table
+            .set_static_machine_application_bindings(
+                bad_val_app,
+                &[StaticMachineBinding {
+                    parameter: limit_param,
+                    value: StaticMachineBindingValue::RuntimeValue {
+                        type_reference: i32_ref,
+                        subject: caller_bad,
+                        expression: caller_bad_expr,
+                    },
+                }],
+            );
+
+        let id = MachineId::new(1).unwrap();
+        let mut program = Program::new(&typed, false);
+        program.lifetime_owner = caller_sym;
+        let caller_view_ty = program.value_type(id, caller_view_ref).unwrap();
+        let other_ty = program.value_type(id, other_ref).unwrap();
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let i32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+        let slots = [
+            crate::read::Slot {
+                symbol: caller_v,
+                value_type: caller_view_ty,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+            crate::read::Slot {
+                symbol: caller_other,
+                value_type: other_ty,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+        ];
+        let bound = [
+            (
+                caller_n,
+                ScalarTerm::value(ValueId::new(1).unwrap(), u32_scalar),
+            ),
+            (
+                caller_bad,
+                ScalarTerm::value(ValueId::new(2).unwrap(), i32_scalar),
+            ),
+        ];
+        let scope = ClauseScope {
+            slots: &slots,
+            values: &[],
+            bound: &bound,
+            owner: caller_sym,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+
+        // Positive twin: `TypeParameterKind::Value` runtime value + lifetime-bearing `View<'caller>`
+        // record unfold cleanly and keep the caller's region on `callee_slots`.
+        let pos_call = TableCallExpression {
+            target_symbol: helper_sym,
+            arguments: pos_args,
+            machine_arguments: Box::new([good_arg.clone()]),
+            authored_machine_application: good_app,
+            ..Default::default()
+        };
+        let unfolded = match program.unfold_machine(
+            id,
+            &scope,
+            source_text::SourceSpan::default(),
+            &[caller_v_expr],
+            &pos_call,
+            helper_sym,
+        ) {
+            Ok(unfolded) => unfolded,
+            Err(err) => panic!(
+                "value static parameter and lifetime-bearing record must unfold cleanly: {err:?}"
+            ),
+        };
+        assert_eq!(unfolded.callee_slots.len(), 1);
+        assert_eq!(unfolded.callee_slots[0].value_type, caller_view_ty);
+        assert_eq!(unfolded.bound.len(), 1);
+        assert_eq!(unfolded.bound[0].0, limit_param);
+
+        // Negative twin 1: mistyped runtime value for `TypeParameterKind::Value` rejects as Violation.
+        let bad_val_call = TableCallExpression {
+            target_symbol: helper_sym,
+            arguments: pos_args,
+            machine_arguments: Box::new([bad_arg]),
+            authored_machine_application: bad_val_app,
+            ..Default::default()
+        };
+        let bad_val_err = program
+            .unfold_machine(
+                id,
+                &scope,
+                source_text::SourceSpan::default(),
+                &[caller_v_expr],
+                &bad_val_call,
+                helper_sym,
+            )
+            .err()
+            .expect("mistyped value static argument must reject");
+        assert_eq!(bad_val_err.reason, RefusalReason::Violation);
+
+        // Negative twin 2: different record type passed for `View<'a>` rejects.
+        let bad_rec_call = TableCallExpression {
+            target_symbol: helper_sym,
+            arguments: bad_rec_args,
+            machine_arguments: Box::new([good_arg]),
+            authored_machine_application: good_app,
+            ..Default::default()
+        };
+        assert!(
+            program
+                .unfold_machine(
+                    id,
+                    &scope,
+                    source_text::SourceSpan::default(),
+                    &[caller_other_expr],
+                    &bad_rec_call,
+                    helper_sym,
+                )
+                .is_err()
+        );
     }
 }

@@ -1,5 +1,4 @@
 use super::*;
-use crate::descriptors::descriptor_lifetimes::{descriptor_location, descriptor_location_type};
 
 impl FlowAdapter<'_> {
     pub(super) fn resolve_direct_call<'op>(
@@ -74,9 +73,9 @@ impl FlowAdapter<'_> {
         // When the module provides a closed finite roster of realized
         // descriptors for this contract, replay joins their summaries instead
         // of retiring every writable argument slot.
-        let call = public_invocation(
+        let call = public_invocation_indexed(
             operation.id,
-            &self.module.types.structural_types,
+            self.zeroed_cases.types(),
             self.slot_kind,
             &contract,
             realizations.clone(),
@@ -91,8 +90,8 @@ impl FlowAdapter<'_> {
                 .iter()
                 .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
             {
-                step.definitions.extend(writable_descriptor_slots(
-                    &self.module.types.structural_types,
+                step.definitions.extend(writable_descriptor_slots_indexed(
+                    self.zeroed_cases.types(),
                     &self.graph.place_types,
                     actual,
                     self.slot_kind,
@@ -125,7 +124,7 @@ impl FlowAdapter<'_> {
     ) -> Option<()> {
         let returns_reference = result.is_some_and(|result| {
             terminal_psi::structural_type_contains_reference_by(
-                |id| self.module.structural_type(id),
+                |id| self.zeroed_cases.types().find(id),
                 result.structural_type,
             )
         });
@@ -165,8 +164,8 @@ impl FlowAdapter<'_> {
                                 && formal.access != StructuralAccess::Owned
                                 && formal.access == actual.access
                                 && actual.path.is_empty()
-                                && self.slot_kind.borrows_inline_storage(
-                                    &self.module.types.structural_types,
+                                && self.slot_kind.borrows_inline_storage_indexed(
+                                    self.zeroed_cases.types(),
                                     actual.place,
                                     formal.structural_type,
                                 )
@@ -179,9 +178,9 @@ impl FlowAdapter<'_> {
                     );
                 }
             }
-            let mut call = public_invocation(
+            let mut call = public_invocation_indexed(
                 operation.id,
-                &self.module.types.structural_types,
+                self.zeroed_cases.types(),
                 self.slot_kind,
                 &public,
                 if implemented {
@@ -202,6 +201,7 @@ impl FlowAdapter<'_> {
                     self.tracks_native_addresses,
                     &mut call,
                     self.module,
+                    self.zeroed_cases.types(),
                     self.machine,
                     terminal_graph_machine(self.machines, callee)?,
                     position,
@@ -264,7 +264,7 @@ impl FlowAdapter<'_> {
                                 && self.graph.place_types.get(&actual.place).is_some_and(
                                     |root_ty| {
                                         !super::super::external_backing(
-                                            &self.module.types.structural_types,
+                                            self.zeroed_cases.types(),
                                             *root_ty,
                                             &actual.path,
                                         )
@@ -277,11 +277,10 @@ impl FlowAdapter<'_> {
                         if *last != DescriptorPathSegment::UnknownContents {
                             return None;
                         }
-                        let structural_type = descriptor_location_type(
-                            &self.module.types.structural_types,
-                            result.structural_type,
-                            prefix,
-                        )?;
+                        let structural_type = self
+                            .zeroed_cases
+                            .types()
+                            .descriptor_location_type(result.structural_type, prefix)?;
                         // A rigid TypeParameter of the caller is instantiated before
                         // this activation begins, so its concrete lifetimes outlive
                         // the caller's own stack slots. Borrows of caller-local stack
@@ -289,8 +288,9 @@ impl FlowAdapter<'_> {
                         // references carried inside those locals (IncomingSlot /
                         // IncomingContents) and all BorrowingOpaque debts remain live.
                         let is_type_parameter = self
-                            .module
-                            .structural_type(structural_type)
+                            .zeroed_cases
+                            .types()
+                            .find(structural_type)
                             .is_some_and(|decl| {
                                 matches!(decl.shape, StructuralTypeShape::TypeParameter)
                             });
@@ -369,6 +369,7 @@ impl FlowAdapter<'_> {
                 self.machine,
                 position,
                 self.module,
+                self.zeroed_cases.types(),
                 callee_body,
                 self.slot_kind,
                 semantic_vocabulary::InvocationSite::Operation(operation.id),
@@ -417,7 +418,11 @@ impl FlowAdapter<'_> {
                 return None;
             };
             let result = result?;
-            let shape = &self.module.structural_type(result.structural_type)?.shape;
+            let shape = &self
+                .zeroed_cases
+                .types()
+                .find(result.structural_type)?
+                .shape;
             let path = terminal_psi::structural_case_initializer_path(
                 shape,
                 ready.id,
@@ -560,13 +565,7 @@ impl FlowAdapter<'_> {
                 let [request, ..] = structural_arguments else {
                     return None;
                 };
-                let mut anchor = descriptor_location(
-                    &self.module.types.structural_types,
-                    request.place,
-                    *self.graph.place_types.get(&request.place)?,
-                    &request.path,
-                    None,
-                )?;
+                let mut anchor = self.location(request.place, &request.path, None)?;
                 anchor.path.push(DescriptorPathSegment::Field(shape.anchor));
                 step.inputs.push((
                     Some(anchor.clone()),
@@ -591,8 +590,9 @@ impl FlowAdapter<'_> {
                         referent: carrier,
                         ..
                     }) = self
-                        .module
-                        .structural_type(result.structural_type)
+                        .zeroed_cases
+                        .types()
+                        .find(result.structural_type)
                         .map(|ty| &ty.shape)
                 {
                     self.graph.originations.entry(position).or_default().push((
@@ -610,9 +610,9 @@ impl FlowAdapter<'_> {
                 // executes no helper body and writes no protected field.
                 *needs_invocation_summary = false;
             } else if self.slot_kind != DescriptorSlotKind::AccessOrigins {
-                let call = provider_invocation_with_write_effect(
+                let call = provider_invocation_with_write_effect_indexed(
                     operation.id,
-                    &self.module.types.structural_types,
+                    self.zeroed_cases.types(),
                     self.slot_kind,
                     declaration,
                     structural_arguments,
@@ -657,7 +657,7 @@ impl FlowAdapter<'_> {
         formals: &[terminal_psi::StructuralParameterDeclaration],
     ) {
         use super::super::private_parameters::RestoredMutableArgument;
-        let types = &self.module.types.structural_types;
+        let types = self.zeroed_cases.types();
         let mut rows = Vec::new();
         for (actual, formal) in actuals.iter().zip(formals) {
             if actual.access != StructuralAccess::MutableBorrow
@@ -694,7 +694,7 @@ impl FlowAdapter<'_> {
                     matches!(segment, StructuralPathSegment::RuntimeIndex { .. })
                 }) =>
                 {
-                    crate::runtime_structural_path_tip(types.iter(), root_type, prefix)
+                    crate::runtime_structural_path_tip(types, root_type, prefix)
                         .is_some_and(|tip| {
                             matches!(tip.shape, StructuralTypeShape::FixedArray { .. })
                         })
@@ -730,16 +730,17 @@ impl FlowAdapter<'_> {
         actuals: &[StructuralArgument],
     ) -> bool {
         let types = &self.module.types.structural_types;
+        let indexed = self.zeroed_cases.types();
         !declaration.reference_outputs.is_empty()
             // A result holds caller loans only in descriptor slots. When the
             // declared result lifetimes name every such slot, the provider
             // invocation gives each one debts that retain the inputs its
             // group names, so the result carries no loan undeclared.
             && result.is_none_or(|result| {
-                plain_owned_shape_indexed(self.zeroed_cases.types(), result.structural_type)
+                plain_owned_shape_indexed(indexed, result.structural_type)
                     || self
                         .slot_kind
-                        .slots(types, result.place, result.structural_type)
+                        .slots_indexed(indexed, result.place, result.structural_type)
                         .is_some_and(|slots| {
                             slots.is_empty()
                                 || crate::boundary_result_slots(
@@ -751,25 +752,19 @@ impl FlowAdapter<'_> {
                                 .is_ok_and(|declared| declared.len() == slots.len())
                         })
             })
-            && super::super::provider_outputs_cover_writable_slots(types, declaration)
+            && super::super::provider_outputs_cover_writable_slots_indexed(indexed, declaration)
             && actuals.iter().all(|actual| {
                 let Some(root_type) = self.graph.place_types.get(&actual.place) else {
                     return false;
                 };
                 // A moved value can stay in provider custody with its loans.
                 if actual.access == StructuralAccess::Owned {
-                    return crate::runtime_structural_path_tip(
-                        types.iter(),
-                        *root_type,
-                        &actual.path,
-                    )
-                    .is_some_and(|selected| {
-                        plain_owned_shape_indexed(self.zeroed_cases.types(), selected.id)
-                    });
+                    return crate::runtime_structural_path_tip(indexed, *root_type, &actual.path)
+                        .is_some_and(|selected| plain_owned_shape_indexed(indexed, selected.id));
                 }
                 !self
                     .slot_kind
-                    .may_write_indirect_contents(types, *root_type, actual)
+                    .may_write_indirect_contents_indexed(indexed, *root_type, actual)
             })
     }
 
@@ -779,7 +774,7 @@ impl FlowAdapter<'_> {
         position: DescriptorPosition,
         actuals: &[StructuralArgument],
     ) -> Option<()> {
-        let types = &self.module.types.structural_types;
+        let indexed = self.zeroed_cases.types();
         step.may_escape = true;
         if actuals.iter().any(|actual| {
             self.graph
@@ -787,7 +782,7 @@ impl FlowAdapter<'_> {
                 .get(&actual.place)
                 .is_none_or(|root_type| {
                     self.slot_kind
-                        .may_write_indirect_contents(types, *root_type, actual)
+                        .may_write_indirect_contents_indexed(indexed, *root_type, actual)
                 })
         }) {
             self.graph.unresolved_contents_writes.insert(position);
@@ -796,8 +791,8 @@ impl FlowAdapter<'_> {
             .iter()
             .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
         {
-            let slots = self.slot_kind.slots(
-                types,
+            let slots = self.slot_kind.slots_indexed(
+                indexed,
                 actual.place,
                 *self.graph.place_types.get(&actual.place)?,
             )?;

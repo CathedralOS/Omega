@@ -160,11 +160,11 @@ impl PreparedBuildMachineProgram {
     ) -> Result<Self, Vec<Diagnostic>> {
         // Retaining source is preparation, not acceptance. Each actual job is
         // checked with its materialized arguments before any execution starts.
-        let exact_toolchain_sources =
-            source_admission::source_identity::toolchain_source_identities(
-                source.symbols.source_files(),
-            )
+        let exact_toolchain_sources = source
+            .symbols
+            .toolchain_source_identities()
             .map_err(invocation_error)?
+            .to_vec()
             .into_boxed_slice();
         Ok(Self {
             source,

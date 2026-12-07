@@ -554,11 +554,13 @@ fn an_assigned_literal_lands_on_its_binding_or_refuses_its_own_machine() {
     for place in [target, name(&mut program, borrowed, &["borrowed"])] {
         let mut landed = program.clone();
         let handle = statement_nodes.handles().last().unwrap();
-        let StatementNode::Assignment(assignment) = landed.statement_table.statement_mut(handle)
-        else {
-            panic!("assignment")
-        };
-        assignment.target = place;
+        {
+            let mut stmt = landed.statement_table.statement_mut(handle);
+            let StatementNode::Assignment(assignment) = &mut *stmt else {
+                panic!("assignment")
+            };
+            assignment.target = place;
+        }
         prepare(
             &crate::source_resolved::SymbolResolvedTrees::default(),
             &mut landed,
@@ -600,11 +602,13 @@ fn an_assigned_literal_lands_on_its_binding_or_refuses_its_own_machine() {
     let place = name(&mut program, owned, &["owned", "field"]);
     let mut unlanded = program.clone();
     let handle = statement_nodes.handles().last().unwrap();
-    let StatementNode::Assignment(assignment) = unlanded.statement_table.statement_mut(handle)
-    else {
-        panic!("assignment")
-    };
-    assignment.target = place;
+    {
+        let mut stmt = unlanded.statement_table.statement_mut(handle);
+        let StatementNode::Assignment(assignment) = &mut *stmt else {
+            panic!("assignment")
+        };
+        assignment.target = place;
+    }
     prepare(
         &crate::source_resolved::SymbolResolvedTrees::default(),
         &mut unlanded,

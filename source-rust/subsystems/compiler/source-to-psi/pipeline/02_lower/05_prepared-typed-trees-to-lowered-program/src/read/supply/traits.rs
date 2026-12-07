@@ -21,6 +21,39 @@ fn key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
 
+fn declaration_origin(
+    typed: &crate::source_state::TypedTrees,
+    symbol: SymbolHandle,
+) -> crate::SourceOrigin {
+    typed
+        .symbols
+        .symbol_provenance_source_span(symbol)
+        .or_else(|| typed.symbols.symbol_source_span(symbol))
+        .map_or(
+            crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            crate::SourceOrigin::of,
+        )
+}
+
+fn inherited_scopes_refusal(
+    context: MachineId,
+    diagnostic: diagnostics::Diagnostic,
+) -> crate::Refusal {
+    if diagnostic.message.contains("inherited declaration cycle")
+        || diagnostic
+            .message
+            .contains("inherited with different applications")
+    {
+        let origin = diagnostic.source_span.map_or(
+            crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            crate::SourceOrigin::of,
+        );
+        crate::reject(context, origin, diagnostic.message)
+    } else {
+        foreign(context, diagnostic.message)
+    }
+}
+
 /// The same requirement arguments as lowered values and as written source
 /// types. A record application needs the latter to retain its exact identity.
 #[derive(Clone)]
@@ -44,7 +77,7 @@ fn implementation_members<'program, 'row>(
 ) -> Checked<Vec<ImplementationMember<'program, 'row>>> {
     let receivers =
         crate::source_state::service_declarations::projection::inherited_scopes(typed, application)
-            .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?;
+            .map_err(|diagnostic| inherited_scopes_refusal(context, diagnostic))?;
     let mut requirements = std::collections::HashMap::new();
     for receiver in &receivers {
         for signature in typed.trait_machine_signatures(receiver.declaration) {
@@ -235,8 +268,9 @@ impl<'program> Program<'program> {
             crate::publication::reach::has_authored_ceiling(self.typed, context, signature.symbol)?;
         let service_reach = if written {
             if signature.service_reach_is_installation_bound && !boundary {
-                return Err(crate::read::unavailable(
+                return Err(crate::reject(
                     context,
+                    declaration_origin(self.typed, signature.symbol),
                     "static service ceiling is bound to an unresolved installation",
                 ));
             }
@@ -249,8 +283,9 @@ impl<'program> Program<'program> {
                 signature.service_reach_row,
             )?)
         } else if boundary {
-            return Err(crate::read::unavailable(
+            return Err(crate::reject(
                 context,
+                declaration_origin(self.typed, signature.symbol),
                 "boundary requirement has no authored finite service ceiling",
             ));
         } else {
@@ -621,7 +656,7 @@ impl<'program> Program<'program> {
             typed,
             scope.clone(),
         )
-        .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?;
+        .map_err(|diagnostic| inherited_scopes_refusal(context, diagnostic))?;
         let mut needs_contract_owner = false;
         for view in &scopes {
             if !view.declaration.is_boundary {
@@ -693,7 +728,7 @@ impl<'program> Program<'program> {
             typed,
             root.clone(),
         )
-        .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?;
+        .map_err(|diagnostic| inherited_scopes_refusal(context, diagnostic))?;
         for parent in scopes.iter().skip(1) {
             let declaration = parent.declaration;
             if declaration.is_boundary {
@@ -829,32 +864,44 @@ impl<'program> Program<'program> {
         let typed = self.typed;
         let unserved = |what| crate::read::unavailable(context, what);
         let parameters = typed.conformance_type_parameters(declaration);
-        let plain = parameters.len() == declaration.type_parameters.len()
-            && parameters.iter().all(|parameter| {
-                crate::read::type_parameters::can_check_implementation_parameter(typed, parameter)
-            });
-        let Some(application) = plain
-            .then(|| AppliedTraitScope::from_conformance(typed, declaration))
-            .flatten()
-            .filter(|application| {
-                crate::read::subjects::served_trait_header(typed, application.declaration).is_ok()
-                    && typed
-                        .trait_type_parameters(application.declaration)
-                        .iter()
-                        .all(|parameter| {
-                            crate::read::type_parameters::can_check_implementation_parameter(
-                                typed, parameter,
-                            ) || matches!(
-                                parameter.kind,
-                                crate::source_state::data::TypeParameterKind::Proposition { .. }
-                            ) || record_binder(typed, application.declaration.symbol, parameter)
-                        })
-            })
-        else {
+        if parameters.len() != declaration.type_parameters.len() {
+            return Err(foreign(
+                context,
+                "implementation lost its parameter telescope",
+            ));
+        }
+        let plain = parameters.iter().all(|parameter| {
+            crate::read::type_parameters::can_check_implementation_parameter(typed, parameter)
+        });
+        if !plain {
             return Err(unserved(
                 "static implementation family needs its general binder or region proof",
             ));
-        };
+        }
+        let application =
+            AppliedTraitScope::from_conformance(typed, declaration).ok_or_else(|| {
+                foreign(
+                    context,
+                    "implementation has no complete exact trait application",
+                )
+            })?;
+        if crate::read::subjects::served_trait_header(typed, application.declaration).is_err()
+            || !typed
+                .trait_type_parameters(application.declaration)
+                .iter()
+                .all(|parameter| {
+                    crate::read::type_parameters::can_check_implementation_parameter(
+                        typed, parameter,
+                    ) || matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Proposition { .. }
+                    ) || record_binder(typed, application.declaration.symbol, parameter)
+                })
+        {
+            return Err(unserved(
+                "static implementation family needs its general binder or region proof",
+            ));
+        }
         // The header's trait arguments are open under this implementation's
         // own binders: a type such as `Padded<Count>` with its computed
         // length `Count + Bias`, or a static value such as `Value` in
@@ -923,7 +970,11 @@ impl<'program> Program<'program> {
                     && (owner != row.declaring_trait
                         || !self.applies_requirement(supplied.symbol, row.requirement))
                 {
-                    return Err(unserved("selection row cannot rebind a declared conformer"));
+                    return Err(crate::reject(
+                        context,
+                        declaration_origin(typed, declaration.symbol),
+                        "selection row cannot rebind a declared conformer",
+                    ));
                 }
             }
             if !self.generic_templates.contains(&row.realization_machine)
@@ -962,8 +1013,9 @@ impl<'program> Program<'program> {
         use crate::source_state::types::TypeReferenceNode;
         let typed = self.typed;
         let mismatch = || {
-            crate::read::unavailable(
+            crate::reject(
                 context,
+                declaration_origin(typed, declaration.symbol),
                 "implementation's proposition argument must match its declared carrier and binders",
             )
         };
@@ -995,7 +1047,10 @@ impl<'program> Program<'program> {
         let mut substitutions = Vec::with_capacity(arguments.len());
         for (parameter, &actual) in parameters.iter().zip(arguments) {
             if parameter.kind != TypeParameterKind::Type {
-                return Err(mismatch());
+                return Err(crate::read::unavailable(
+                    context,
+                    "implementation's proposition argument uses an unsupported binder kind",
+                ));
             }
             self.template_type(
                 context,
@@ -1015,8 +1070,13 @@ impl<'program> Program<'program> {
                 return Err(mismatch());
             };
             let required_type = application.type_identity(typed, expected.type_reference);
+            if !required_type.is_valid() {
+                return Err(foreign(
+                    context,
+                    "proposition parameter lost its required carrier identity",
+                ));
+            }
             if expected.relevance != supplied.relevance
-                || !required_type.is_valid()
                 || required_type
                     != typed.type_identity_with_simultaneous_substitutions(TypeIdentityRequest {
                         substitutions: &substitutions,
@@ -1221,10 +1281,16 @@ impl<'program> Program<'program> {
             };
             let sources = self
                 .exact_toolchain_sources()
-                .map_err(|reason| crate::read::unavailable(context, reason))?;
+                .map_err(|reason| foreign(context, reason))?;
             typed
                 .check_private_callback_slot_declaration(&selected, symbol, sources)
-                .map_err(|reason| crate::read::unavailable(context, reason))?;
+                .map_err(|reason| {
+                    crate::reject(
+                        context,
+                        declaration_origin(typed, declaration.symbol),
+                        reason,
+                    )
+                })?;
             if !schema.machines.is_empty()
                 || !schema.requires.is_empty()
                 || schema.refines.is_some()
@@ -1322,10 +1388,16 @@ impl<'program> Program<'program> {
                     };
                     (selected_impl, true)
                 }
-                _ => {
+                crate::source_state::types::TypeReferenceNode::ConstExpression(_) => {
                     return Err(crate::read::unavailable(
                         context,
                         "applied implementation argument needs closed source preparation",
+                    ));
+                }
+                _ => {
+                    return Err(foreign(
+                        context,
+                        "implementation argument does not name an exact operation record",
                     ));
                 }
             };
@@ -1451,7 +1523,7 @@ impl<'program> Program<'program> {
                 typed,
                 conformance_root.clone(),
             )
-            .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?
+            .map_err(|diagnostic| inherited_scopes_refusal(context, diagnostic))?
             .into_iter()
             .filter(|scope| scope.declaration.is_boundary)
             .collect::<Vec<_>>()
@@ -1529,8 +1601,9 @@ impl<'program> Program<'program> {
                             }
                         }));
                 if !compatible_application {
-                    return Err(crate::read::unavailable(
+                    return Err(crate::reject(
                         context,
+                        declaration_origin(typed, declaration.symbol),
                         "selection row cannot rebind a declared conformer",
                     ));
                 }
@@ -1611,7 +1684,7 @@ impl<'program> Program<'program> {
                     .any(|value| matches!(value, ValueType::Rigid(_)))
                     || matches!(signature.result, Some(ValueType::Rigid(_)))
                 {
-                    return Err(crate::read::unavailable(
+                    return Err(foreign(
                         context,
                         "conformance requirement retains an unapplied abstract carrier",
                     ));
@@ -1808,20 +1881,22 @@ fn schema_local_shape(
     context: MachineId,
     schema: &TraitDefinition,
 ) -> Checked<()> {
+    if !typed.symbols.symbols().nodes().is_valid(schema.symbol) {
+        return Err(foreign(
+            context,
+            format!(
+                "trait `{}` has a stale declaration symbol",
+                schema.name.as_str()
+            ),
+        ));
+    }
     crate::read::subjects::served_trait_header(typed, schema)
         .map_err(|reason| crate::read::unavailable(context, reason))?;
-    if !typed.symbols.symbols().nodes().is_valid(schema.symbol)
-        || (schema.is_boundary && !schema.lifetime_parameters.is_empty())
-    {
-        let resolved = typed.symbols.symbols().nodes().is_valid(schema.symbol);
-        let declaration = if resolved {
-            typed.symbols.display_path(schema.symbol, "::")
-        } else {
-            schema.name.as_str().to_owned()
-        };
-        let source = resolved
-            .then(|| typed.symbols.symbol_provenance_source_span(schema.symbol))
-            .flatten()
+    if schema.is_boundary && !schema.lifetime_parameters.is_empty() {
+        let declaration = typed.symbols.display_path(schema.symbol, "::");
+        let source = typed
+            .symbols
+            .symbol_provenance_source_span(schema.symbol)
             .and_then(|span| {
                 typed
                     .symbols
@@ -1831,7 +1906,7 @@ fn schema_local_shape(
         return Err(crate::read::unavailable(
             context,
             format!(
-                "trait `{declaration}` cannot be lowered: resolved declaration={resolved}, lifetime parameters={}, conformance bounds={}, required traits={}, inheritance={}, refinements={}; source {source:?}",
+                "trait `{declaration}` cannot be lowered: resolved declaration=true, lifetime parameters={}, conformance bounds={}, required traits={}, inheritance={}, refinements={}; source {source:?}",
                 schema.lifetime_parameters.len(),
                 schema.conformance_bounds.len(),
                 schema.requires.len(),
@@ -2082,9 +2157,11 @@ mod parent_contract_tests {
                 installation_bound: false,
             },
         );
-        let signature = typed.trait_machine_signatures.get_mut(machines.start());
-        signature.service_reach_row = no_services;
-        signature.contract_axes = language_core::CallableContractAxes::CLOSED_NONE;
+        {
+            let mut signature = typed.trait_machine_signatures.get_mut(machines.start());
+            signature.service_reach_row = no_services;
+            signature.contract_axes = language_core::CallableContractAxes::CLOSED_NONE;
+        }
         let mut program = Program::new(&typed, false);
         program.selected_declarations(context, &[boundary]).unwrap();
         assert_eq!(program.services.len(), 1);
@@ -2117,5 +2194,224 @@ mod parent_contract_tests {
             terminal_check_tables::RefusalReason::ForeignIdentity
         );
         assert_eq!(refusal.detail, "boundary schema names an ordinary trait");
+    }
+
+    #[test]
+    fn static_envelope_rejects_missing_boundary_ceiling_and_ordinary_installation_bound() {
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let owner = symbols
+            .insert_children(
+                root,
+                [(SymbolKind::Trait, SymbolNameRef::Static("Service"))],
+            )
+            .handle_at(0);
+        let method = symbols
+            .insert_children(
+                owner,
+                [(SymbolKind::State, SymbolNameRef::Static("perform"))],
+            )
+            .handle_at(0);
+        let mut typed = crate::source_state::TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let unit = typed
+            .type_reference_table
+            .insert(crate::source_state::types::TypeReferenceNode::Unit);
+        let empty_reach = typed.service_reach_rows.intern(Vec::new());
+        let open_signature = StateSignature {
+            symbol: method,
+            name: crate::source_state::name::Identifier::generated("perform"),
+            return_type: unit,
+            service_reach_row: empty_reach,
+            ..Default::default()
+        };
+        let context = MachineId::new(1).unwrap();
+
+        // Positive: an ordinary requirement may omit its reach ceiling (open).
+        let program = Program::new(&typed, false);
+        let open_envelope = program
+            .static_envelope(context, &open_signature, false)
+            .expect("ordinary requirement may leave reach open");
+        assert!(matches!(
+            open_envelope.service_reach,
+            SourceServiceCeiling::Open
+        ));
+
+        // Negative: a boundary requirement without an authored reach ceiling is a violation.
+        let missing = program
+            .static_envelope(context, &open_signature, true)
+            .unwrap_err();
+        assert_eq!(
+            missing.reason,
+            terminal_check_tables::RefusalReason::Violation
+        );
+        assert_eq!(
+            missing.detail,
+            "boundary requirement has no authored finite service ceiling"
+        );
+
+        // Author the reach ceiling and mark it installation-bound.
+        typed.authored_service_reach_rows.push(
+            crate::source_state::signature::AuthoredServiceReachRow {
+                owner: method,
+                keyword_source_spans: Vec::new(),
+                targets: Vec::new(),
+                installation_bound: true,
+            },
+        );
+        let installation_bound = StateSignature {
+            service_reach_is_installation_bound: true,
+            ..open_signature
+        };
+        let program = Program::new(&typed, false);
+
+        // Positive: a boundary requirement admits an authored installation-bound ceiling.
+        let closed_envelope = program
+            .static_envelope(context, &installation_bound, true)
+            .expect("boundary requirement may carry an installation-bound ceiling");
+        assert!(matches!(
+            closed_envelope.service_reach,
+            SourceServiceCeiling::Closed(_)
+        ));
+
+        // Negative: an ordinary requirement cannot carry an unresolved installation-bound ceiling.
+        let ordinary_bound = program
+            .static_envelope(context, &installation_bound, false)
+            .unwrap_err();
+        assert_eq!(
+            ordinary_bound.reason,
+            terminal_check_tables::RefusalReason::Violation
+        );
+        assert_eq!(
+            ordinary_bound.detail,
+            "static service ceiling is bound to an unresolved installation"
+        );
+    }
+
+    #[test]
+    fn schema_local_shape_classifies_stale_symbol_as_foreign_identity() {
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let valid_trait = symbols
+            .insert_children(root, [(SymbolKind::Trait, SymbolNameRef::Static("Valid"))])
+            .handle_at(0);
+        let typed = crate::source_state::TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let context = MachineId::new(1).unwrap();
+
+        // Positive: a valid trait declaration passes local shape checks.
+        let valid = TraitDefinition {
+            symbol: valid_trait,
+            name: crate::source_state::name::Identifier::generated("Valid"),
+            ..Default::default()
+        };
+        schema_local_shape(&typed, context, &valid).expect("valid trait symbol must pass");
+
+        // Negative: a stale/invalid trait symbol is a ForeignIdentity defect.
+        let stale = TraitDefinition {
+            symbol: SymbolHandle::default(),
+            name: crate::source_state::name::Identifier::generated("Stale"),
+            ..Default::default()
+        };
+        let refusal = schema_local_shape(&typed, context, &stale).unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
+        assert!(refusal.detail.contains("stale declaration symbol"));
+    }
+
+    #[test]
+    fn inherited_scopes_refusal_separates_language_violations_from_foreign_defects() {
+        let context = MachineId::new(1).unwrap();
+        let cycle = inherited_scopes_refusal(
+            context,
+            diagnostics::Diagnostic::error(
+                "cannot read service contract for `A`: applied trait traversal has an inherited declaration cycle",
+            ),
+        );
+        assert_eq!(
+            cycle.reason,
+            terminal_check_tables::RefusalReason::Violation
+        );
+
+        let conflict = inherited_scopes_refusal(
+            context,
+            diagnostics::Diagnostic::error(
+                "cannot read service contract for `A`: the receiver is inherited with different applications",
+            ),
+        );
+        assert_eq!(
+            conflict.reason,
+            terminal_check_tables::RefusalReason::Violation
+        );
+
+        let missing_parent = inherited_scopes_refusal(
+            context,
+            diagnostics::Diagnostic::error(
+                "cannot read service contract for `A`: applied trait parent has no exact declaration",
+            ),
+        );
+        assert_eq!(
+            missing_parent.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
+    }
+
+    #[test]
+    fn generic_proposition_argument_rejects_non_proposition_argument_as_violation() {
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let decls = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Trait, SymbolNameRef::Static("Checked")),
+                (SymbolKind::Conformance, SymbolNameRef::Static("Impl")),
+            ],
+        );
+        let trait_symbol = decls.handle_at(0);
+        let conformance_symbol = decls.handle_at(1);
+        let mut typed = crate::source_state::TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let unit = typed
+            .type_reference_table
+            .insert(crate::source_state::types::TypeReferenceNode::Unit);
+        typed.push_trait_definition(TraitDefinition {
+            symbol: trait_symbol,
+            name: crate::source_state::name::Identifier::generated("Checked"),
+            ..Default::default()
+        });
+        let trait_def = typed.trait_definition_by_symbol(trait_symbol).unwrap();
+        let scope = AppliedTraitScope::abstract_scope(trait_def);
+        let declaration = Conformance {
+            symbol: conformance_symbol,
+            trait_symbol,
+            ..Default::default()
+        };
+        let contract = crate::source_state::data::PropositionParameterSignature::default();
+        let mut program = Program::new(&typed, false);
+        let refusal = program
+            .generic_proposition_argument(
+                MachineId::new(1).unwrap(),
+                &declaration,
+                &scope,
+                &contract,
+                unit,
+            )
+            .unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::Violation
+        );
+        assert_eq!(
+            refusal.detail,
+            "implementation's proposition argument must match its declared carrier and binders"
+        );
     }
 }

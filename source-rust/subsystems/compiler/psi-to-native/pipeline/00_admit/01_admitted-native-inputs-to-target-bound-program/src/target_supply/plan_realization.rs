@@ -238,7 +238,6 @@ fn checked_plan(
         rows,
         origin_package_identity: logical.origin_package,
         origin_package: owner.to_owned(),
-        ..ProviderPlan::default()
     };
     Ok(ProviderPlanRealizationInput {
         component: None,

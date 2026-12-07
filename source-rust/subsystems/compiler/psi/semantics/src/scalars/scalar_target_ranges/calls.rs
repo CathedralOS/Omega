@@ -39,29 +39,106 @@ fn layout_call_conditions_from(
     let mut conditions = Vec::new();
     for block in &machine.blocks {
         let paths = OnceCell::new();
+        let terminator_cut = (block.id, block.operations.len());
         let calls = block
-            .module_invocations()
-            .map(|call| {
-                let inputs = call.inputs.declared();
-                (
+            .operations
+            .iter()
+            .enumerate()
+            .filter_map(|(op_index, operation)| {
+                let inputs = operation.module_invocation()?.declared();
+                Some((
+                    (block.id, op_index),
                     inputs.callee,
                     inputs.required_contract,
+                    inputs.arguments,
+                    inputs.requirement_obligations,
+                ))
+            })
+            .chain(block.terminator.module_invocation().map(|inputs| {
+                let inputs = inputs.declared();
+                (
+                    terminator_cut,
+                    inputs.callee,
+                    inputs.required_contract,
+                    inputs.arguments,
                     inputs.requirement_obligations,
                 )
-            })
+            }))
+            .chain(block.terminator.cleanup_rosters().flat_map(|(_, actions)| {
+                actions.iter().filter_map(move |action| {
+                    let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action
+                    else {
+                        return None;
+                    };
+                    let inputs = cleanup.module_invocation().declared();
+                    Some((
+                        terminator_cut,
+                        inputs.callee,
+                        inputs.required_contract,
+                        inputs.arguments,
+                        inputs.requirement_obligations,
+                    ))
+                })
+            }))
             .chain(block.boundary_invocations().map(|call| {
                 (
+                    terminator_cut,
                     TargetMachineCallable::Boundary(call.boundary),
                     None,
+                    &[][..],
                     call.requirement_obligations,
                 )
             }));
-        for (callee, required, obligations) in calls {
+        for (cut, callee, required, arguments, obligations) in calls {
             let Some(clauses) = module.invocation_requires(callee, required) else {
                 continue;
             };
+            let substitutions: Vec<(ValueId, ScalarTerm)> =
+                if let TargetMachineCallable::Machine(callee_id) = callee
+                    && !arguments.is_empty()
+                    && let Some(contract) = module.invocation_machine_contract(callee_id, required)
+                    && contract.parameters.len() == arguments.len()
+                {
+                    let mut trace = GroundRange {
+                        module,
+                        rows,
+                        index: index.get_or_init(|| MachineScalarIndex::new(machine)),
+                        storage: &storage,
+                        dominators: &dominators,
+                        branches: &branches,
+                        allow_interval_bounds: false,
+                        boundary_results: BoundaryResults::Available,
+                        active: Vec::new(),
+                        steps: Vec::new(),
+                        remaining: 4096,
+                    };
+                    contract
+                        .parameters
+                        .iter()
+                        .zip(arguments)
+                        .filter_map(|(formal, actual)| {
+                            trace
+                                .exact_operand(*actual, cut)
+                                .map(|term| (formal.id, term))
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+            let substitution_refs: Vec<(ValueId, &ScalarTerm)> =
+                substitutions.iter().map(|(id, term)| (*id, term)).collect();
             for (clause, obligation) in clauses.iter().zip(obligations) {
-                if clause_observes_symbolic_layout(module, clause) {
+                let substituted = if !substitution_refs.is_empty() {
+                    substitute_scalar_values(clause, &substitution_refs)
+                } else {
+                    None
+                };
+                let candidate = match &substituted {
+                    Some(prop) if !is_reflexive_tautology(prop) => prop,
+                    Some(_) => continue,
+                    None => clause,
+                };
+                if clause_observes_symbolic_layout(module, candidate) {
                     continue;
                 }
                 let condition = applications.layout_predicate(
@@ -72,7 +149,7 @@ fn layout_call_conditions_from(
                             obligation.get()
                         )
                     },
-                    clause,
+                    candidate,
                     || {
                         paths
                             .get_or_init(|| {
@@ -246,39 +323,46 @@ fn substitute_scalar_value(
     target: ValueId,
     replacement: &ScalarTerm,
 ) -> Option<Proposition> {
+    substitute_scalar_values(proposition, &[(target, replacement)])
+}
+
+fn substitute_scalar_values(
+    proposition: &Proposition,
+    substitutions: &[(ValueId, &ScalarTerm)],
+) -> Option<Proposition> {
     Some(match proposition {
         Proposition::Truth => Proposition::Truth,
         Proposition::Falsehood => Proposition::Falsehood,
         Proposition::Equal(left, right) => Proposition::Equal(
-            substitute_scalar_term(left, target, replacement)?,
-            substitute_scalar_term(right, target, replacement)?,
+            substitute_scalar_term(left, substitutions)?,
+            substitute_scalar_term(right, substitutions)?,
         ),
         Proposition::LessThan(left, right) => Proposition::LessThan(
-            substitute_scalar_term(left, target, replacement)?,
-            substitute_scalar_term(right, target, replacement)?,
+            substitute_scalar_term(left, substitutions)?,
+            substitute_scalar_term(right, substitutions)?,
         ),
         Proposition::LessOrEqual(left, right) => Proposition::LessOrEqual(
-            substitute_scalar_term(left, target, replacement)?,
-            substitute_scalar_term(right, target, replacement)?,
+            substitute_scalar_term(left, substitutions)?,
+            substitute_scalar_term(right, substitutions)?,
         ),
         Proposition::Conjunction(parts) => Proposition::Conjunction(
             parts
                 .iter()
-                .map(|part| substitute_scalar_value(part, target, replacement))
+                .map(|part| substitute_scalar_values(part, substitutions))
                 .collect::<Option<Vec<_>>>()?,
         ),
         Proposition::Disjunction(parts) => Proposition::Disjunction(
             parts
                 .iter()
-                .map(|part| substitute_scalar_value(part, target, replacement))
+                .map(|part| substitute_scalar_values(part, substitutions))
                 .collect::<Option<Vec<_>>>()?,
         ),
         Proposition::Implication {
             premise,
             conclusion,
         } => Proposition::Implication {
-            premise: Box::new(substitute_scalar_value(premise, target, replacement)?),
-            conclusion: Box::new(substitute_scalar_value(conclusion, target, replacement)?),
+            premise: Box::new(substitute_scalar_values(premise, substitutions)?),
+            conclusion: Box::new(substitute_scalar_values(conclusion, substitutions)?),
         },
         _ => return None,
     })
@@ -286,11 +370,14 @@ fn substitute_scalar_value(
 
 fn substitute_scalar_term(
     term: &ScalarTerm,
-    target: ValueId,
-    replacement: &ScalarTerm,
+    substitutions: &[(ValueId, &ScalarTerm)],
 ) -> Option<ScalarTerm> {
     Some(match term {
-        ScalarTerm::Value { id, .. } if *id == target => replacement.clone(),
+        ScalarTerm::Value { id, .. } => substitutions
+            .iter()
+            .find(|(target, _)| target == id)?
+            .1
+            .clone(),
         ScalarTerm::Integer { .. } | ScalarTerm::Boolean(_) | ScalarTerm::Application { .. } => {
             term.clone()
         }

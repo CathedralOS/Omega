@@ -769,7 +769,31 @@ fn check_installed_interrupts_with_analyzer<
                                 if handler.may_diverge {
                                     return false;
                                 }
-                                if handler.guaranteed_enabling_writes.contains(subject) {
+                                let required_preds: Vec<
+                                    crate::storage::synchronization::sync_model::ValuePredicate,
+                                > = work
+                                    .summary
+                                    .interrupt_wait_predicates
+                                    .iter()
+                                    .filter(|(s, _)| s == subject)
+                                    .map(|(_, p)| *p)
+                                    .collect();
+                                if !required_preds.is_empty() {
+                                    return required_preds.iter().all(|&pred| {
+                                        handler
+                                            .guaranteed_write_effects
+                                            .iter()
+                                            .any(|(w, eff)| w == subject && eff.implies(pred))
+                                    });
+                                }
+                                if handler.guaranteed_write_effects.iter().any(|(w, eff)| {
+                                    w == subject
+                                        && !matches!(
+                                            eff,
+                                            crate::storage::synchronization::sync_model::WriteEffect::StoreConst(0)
+                                                | crate::storage::synchronization::sync_model::WriteEffect::FetchAndConst(0)
+                                        )
+                                }) {
                                     return true;
                                 }
                                 handler.protocol_events.iter().any(|ev| {

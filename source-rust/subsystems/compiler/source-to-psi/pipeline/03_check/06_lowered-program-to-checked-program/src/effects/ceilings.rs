@@ -127,12 +127,18 @@ impl<'a> Envelope<'a> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Contributor {
+    Call(Callee),
+    Operation(&'static str),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Excess {
     pub axis: Axis,
     pub machine: MachineId,
     pub at: Construct,
-    pub callee: Callee,
+    pub contributor: Contributor,
     pub ceiling: Vec<Permission>,
     pub contributes: Vec<Permission>,
     pub outside: Vec<Permission>,
@@ -414,6 +420,14 @@ impl Calls<'_> {
             detail,
         )
     }
+    fn exceeded(&self, axis: Axis, detail: &'static str) -> terminal_check_tables::Refusal {
+        refusal(
+            RefusalReason::ExceededCeiling(axis),
+            self.caller.id,
+            self.at,
+            detail,
+        )
+    }
     fn unsupported(&self, detail: &'static str) -> terminal_check_tables::Refusal {
         refusal(RefusalReason::Unsupported, self.caller.id, self.at, detail)
     }
@@ -528,7 +542,8 @@ impl Calls<'_> {
             if let Some(reach) = target_envelope.reach() {
                 union(&mut reached.reach, reach.iter().copied());
             } else if self.ceiling.reach().is_some() {
-                return Err(self.unsupported(
+                return Err(self.exceeded(
+                    Axis::Reach,
                     "open abstract service reach cannot establish a finite caller reach limit",
                 ));
             }
@@ -549,7 +564,8 @@ impl Calls<'_> {
                     }
                 }
             } else if self.ceiling.entries().is_some() {
-                return Err(self.unsupported(
+                return Err(self.exceeded(
+                    Axis::Entries,
                     "open abstract call reach limit cannot establish a finite caller reach limit",
                 ));
             }
@@ -1144,8 +1160,13 @@ fn judge_axes(
             "abstract signature ceiling rows do not cover the exact named namespace",
         ));
     }
+    let mut found = Vec::new();
     for machine in &module.machines {
+        let envelope = machine_envelope(elaboration, machine.id)?;
         for operation in machine.operations() {
+            let mut required =
+                terminal_semantics::storage::native_borrows::required_services(module, operation)
+                    .map_err(|detail| fault(machine.id, &detail))?;
             if let Some(terminal_psi::ExternalReach::InstructionService(Some(service))) =
                 operation.kind.external_reach()
                 && machine
@@ -1153,23 +1174,46 @@ fn judge_axes(
                     .binary_search(&service)
                     .is_err()
             {
-                return Err(fault(
-                    machine.id,
-                    "external instruction exceeds its published service ceiling",
-                ));
+                let declaration = module.service(service).ok_or_else(|| {
+                    fault(machine.id, "external instruction names an unknown service")
+                })?;
+                required.push(service);
+                required.extend_from_slice(&declaration.parents);
+                required.sort_unstable();
+                required.dedup();
             }
-            let required =
-                terminal_semantics::storage::native_borrows::required_services(module, operation)
-                    .map_err(|detail| fault(machine.id, &detail))?;
             if required
                 .iter()
-                .any(|id| machine.published_service_ceiling.binary_search(id).is_err())
+                .all(|id| machine.published_service_ceiling.binary_search(id).is_ok())
+            {
+                continue;
+            }
+            // Inference must publish every service used. An authored restriction
+            // instead places an obligation on the operation that uses the service.
+            if machine.declared_service_reach.is_none()
+                || envelope.reach() != Some(machine.published_service_ceiling.as_slice())
             {
                 return Err(fault(
                     machine.id,
-                    "native reference operation exceeds its published service ceiling",
+                    "operation is outside its published service projection",
                 ));
             }
+            let name =
+                terminal_semantics::storage::native_borrows::required_authority(module, operation)
+                    .map_err(|detail| fault(machine.id, detail))?
+                    .map_or("external instruction", |(name, _)| name);
+            contain(
+                envelope,
+                &Contributions {
+                    reach: required,
+                    ..Contributions::default()
+                },
+                machine.id,
+                Contributor::Operation(name),
+                Construct::Operation(operation.id),
+                &mut found,
+                &[Axis::Reach],
+            );
         }
         for block in &machine.blocks {
             if let terminal_psi::Terminator::PrivilegeExit {
@@ -1192,7 +1236,6 @@ fn judge_axes(
                 }
             }
         }
-        let envelope = machine_envelope(elaboration, machine.id)?;
         if let Some(reach) = envelope.reach() {
             well_formed_reach(module, machine.id, reach)?;
         }
@@ -1363,7 +1406,6 @@ fn judge_axes(
         .then(|| terminal_callable_values(module))
         .transpose()
         .map_err(|reason| fault(first, &reason))?;
-    let mut found = Vec::new();
     for caller in &module.machines {
         let rows = tables
             .machines
@@ -1417,7 +1459,7 @@ fn judge_axes(
                     ceiling,
                     &reached,
                     caller.id,
-                    call.inputs.callee,
+                    Contributor::Call(call.inputs.callee),
                     at,
                     &mut found,
                     axes,
@@ -1482,7 +1524,7 @@ fn contain(
     ceiling: Envelope<'_>,
     reached: &Contributions,
     machine: MachineId,
-    callee: Callee,
+    contributor: Contributor,
     at: Construct,
     found: &mut Vec<Excess>,
     axes: &[Axis],
@@ -1502,7 +1544,7 @@ fn contain(
                 axis,
                 machine,
                 at,
-                callee,
+                contributor,
                 ceiling,
                 contributes,
                 outside,
@@ -1569,7 +1611,8 @@ fn contribution(
     if let Some(applied) = applied {
         reached.reach.extend(applied.services);
         if applied.open && ceiling.reach().is_some() {
-            return Err(context.unsupported(
+            return Err(context.exceeded(
+                Axis::Reach,
                 "open abstract service reach cannot establish a finite caller reach limit",
             ));
         }
@@ -1603,7 +1646,8 @@ fn contribution(
     } else if let Some(reach) = envelope.reach() {
         reached.reach.extend_from_slice(reach);
     } else if ceiling.reach().is_some() {
-        return Err(context.unsupported(
+        return Err(context.exceeded(
+            Axis::Reach,
             "open abstract service reach cannot establish a finite caller reach limit",
         ));
     }
@@ -1619,7 +1663,8 @@ fn contribution(
             }
         }
     } else if ceiling.entries().is_some() {
-        return Err(context.unsupported(
+        return Err(context.exceeded(
+            Axis::Entries,
             "open abstract call reach limit cannot establish a finite caller reach limit",
         ));
     }
@@ -1671,7 +1716,7 @@ fn contribution(
         ceiling,
         &reached,
         caller.id,
-        callee,
+        Contributor::Call(callee),
         context.at,
         found,
         context.axes,
@@ -1920,7 +1965,8 @@ fn direct_reach_excluding_parameters(
                 if let Some(reach) = target_envelope.reach() {
                     out.extend_from_slice(reach);
                 } else {
-                    return Err(ctx.unsupported(
+                    return Err(ctx.exceeded(
+                        Axis::Reach,
                         "open abstract service reach cannot establish a finite caller reach limit",
                     ));
                 }
@@ -2314,6 +2360,87 @@ machine apply(cb: Higher) -> u32 reaches none invokes cb {
                             .contains("nested callable invocation needs its exact invocation actual mapping")
             ),
             "unknown higher-order formal must stay Unsupported: {fallback:?}"
+        );
+    }
+
+    #[test]
+    fn open_abstract_service_and_invocation_ceilings_reject_as_exceeded_ceiling() {
+        let lower_generic_entry = |source: &str| {
+            let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
+            let entry = typed
+                .machines()
+                .iter()
+                .find(|machine| machine.name.as_str() == "entry")
+                .unwrap()
+                .symbol;
+            crate::lowering::elaborate_generic(&typed, entry)
+                .unwrap_or_else(|refusal| panic!("{}", refusal.detail))
+        };
+
+        // Positive twin: a bounded static callback (`reaches none`) satisfies a
+        // finite `reaches none` caller ceiling.
+        let closed_source = r#"
+data Step = machine() -> u32 reaches none;
+machine entry<const S: Step>() -> u32 reaches none { S() }
+"#;
+        let closed_form = lower_generic_entry(closed_source);
+        let accepted = crate::judge(Ok(closed_form)).unwrap();
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "bounded callback under reaches none must accept: {accepted:?}"
+        );
+
+        // Negative twin 1: an open static callback (omitting `reaches`) cannot
+        // fit a finite `reaches none` ceiling and rejects as ExceededServiceReach.
+        let open_source = r#"
+data Step = machine() -> u32;
+machine entry<const S: Step>() -> u32 reaches none { S() }
+"#;
+        let open_form = lower_generic_entry(open_source);
+        let rejected = crate::judge(Ok(open_form)).unwrap();
+        let RouteVerdict::Rejected { exceeded, .. } = rejected else {
+            panic!("open abstract service reach must reject, got {rejected:?}");
+        };
+        assert_eq!(exceeded.len(), 1, "{exceeded:?}");
+        assert_eq!(exceeded[0].axis, Axis::Reach);
+        assert!(
+            exceeded[0].statement.contains(
+                "open abstract service reach cannot establish a finite caller reach limit"
+            ),
+            "{exceeded:?}"
+        );
+        assert_eq!(
+            exceeded[0].reject_diagnostic().refusal_kind,
+            Some(diagnostics::RefusalKind::Checking(
+                diagnostics::CheckingRefusalKind::ExceededServiceReach
+            ))
+        );
+
+        // Negative twin 2: an open abstract `invokes` bound (`Ceiling::Inferred`)
+        // under a finite caller `invokes` ceiling rejects as ExceededSynchronousInvocation.
+        let mut open_invokes = lower_generic_entry(closed_source);
+        let req = open_invokes.requirements[0];
+        open_invokes.static_schemas.clear();
+        open_invokes
+            .generic_callable_declarations
+            .retain(|row| row.machine != req);
+        let req_row = open_invokes
+            .requirement_ceilings
+            .get_mut(req)
+            .expect("requirement ceiling row");
+        req_row.envelope = None;
+        req_row.invokes = terminal_check_tables::contracts::Ceiling::Inferred;
+        let err = judge(&open_invokes).expect_err("open abstract invokes must refuse");
+        assert_eq!(
+            err.reason,
+            RefusalReason::ExceededCeiling(Axis::Entries),
+            "{err:?}"
+        );
+        assert!(
+            err.detail.contains(
+                "open abstract call reach limit cannot establish a finite caller reach limit"
+            ),
+            "{err:?}"
         );
     }
 }

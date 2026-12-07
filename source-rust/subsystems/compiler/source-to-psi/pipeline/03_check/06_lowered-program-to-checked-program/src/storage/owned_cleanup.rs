@@ -379,7 +379,7 @@ pub(crate) fn writes(
             crate::position(block.operations.len(), caller.id)?,
         );
         for (edge, actions) in block.terminator.cleanup_rosters() {
-            let foreign = |detail| {
+            let foreign = |detail: &str| {
                 crate::refusal(
                     RefusalReason::ForeignIdentity,
                     caller.id,
@@ -549,14 +549,15 @@ pub(crate) fn writes(
                     .ok_or_else(|| foreign("cleanup view write has no exact source path"))?;
                     let origins = analysis
                         .symbolic_source_origins(caller.id, point, &captured)
+                        .filter(|origins| !origins.is_empty())
                         .ok_or_else(|| {
-                            unsupported("cleanup view write has no actual owner-prestate backing")
+                            crate::refusal(
+                                RefusalReason::Unestablished,
+                                caller.id,
+                                Construct::Edge(edge),
+                                "cleanup view write has no captured backing origins",
+                            )
                         })?;
-                    if origins.is_empty() {
-                        return Err(unsupported(
-                            "cleanup view write has no actual owner-prestate backing",
-                        ));
-                    }
                     // Mark the referent behind the view descriptor so loan
                     // conflict checking recognizes writes authorized through
                     // this carried view's own descriptor cohort.
@@ -564,7 +565,8 @@ pub(crate) fn writes(
                     write_captured
                         .path
                         .push(terminal_psi::ResolvedStructuralPathSegment::Referent);
-                    for origin in origins {
+                    let mut pending = origins;
+                    while let Some(origin) = pending.pop() {
                         use terminal_semantics::descriptor_results::{
                             DescriptorCallOrigin, DescriptorSourceOrigin,
                         };
@@ -573,43 +575,16 @@ pub(crate) fn writes(
                                 source,
                                 projection,
                             }) => {
-                                let source_type =
-                                    caller.structural_place_type(source).ok_or_else(|| {
-                                        foreign("cleanup view write backing place has no type")
-                                    })?;
-                                let segments =
-                                    match projection.validate_captured_storage_address(|_| true) {
-                                        Ok(Some(path)) => path,
-                                        Ok(None) => projection
-                                            .enclosing_storage()
-                                            .map(|owner| owner.path.clone())
-                                            .unwrap_or_default(),
-                                        Err(_)
-                                            if projection
-                                                .stripped_reference_origin_path()
-                                                .is_some() =>
-                                        {
-                                            Vec::new()
-                                        }
-                                        Err(detail) => {
-                                            return Err(crate::refusal(
-                                                storage_family_refusal_reason(detail),
-                                                caller.id,
-                                                Construct::Edge(edge),
-                                                detail,
-                                            ));
-                                        }
-                                    };
-                                let backing = descriptor_location(
-                                    &module.types.structural_types,
+                                let backing = cleanup_argument_backing(
+                                    module,
+                                    caller,
+                                    edge,
                                     source,
-                                    source_type,
-                                    &segments,
-                                    None,
-                                )
-                                .ok_or_else(|| {
-                                    foreign("cleanup view write backing path is untyped")
-                                })?;
+                                    &projection,
+                                    "cleanup view write backing place has no type",
+                                    "cleanup view write backing path is untyped",
+                                    &foreign,
+                                )?;
                                 writes.push(Write {
                                     edge,
                                     action_ordinal,
@@ -627,9 +602,91 @@ pub(crate) fn writes(
                                     content: Content::Overwritten,
                                 });
                             }
-                            _ => {
-                                return Err(unsupported(
-                                    "cleanup view write has no actual owner-prestate backing",
+                            DescriptorSourceOrigin::OwnerBacking(_)
+                            | DescriptorSourceOrigin::IncomingContents { .. } => {
+                                let backing =
+                                    incoming_view_write_backing(module, caller, &origin, &foreign)?;
+                                writes.push(Write {
+                                    edge,
+                                    action_ordinal,
+                                    captured: write_captured.clone(),
+                                    backing,
+                                    content: Content::Overwritten,
+                                });
+                            }
+                            DescriptorSourceOrigin::Provider(provider) => {
+                                pending.extend(
+                                    provider
+                                        .lifetime_dependencies
+                                        .into_iter()
+                                        .map(|debt| debt.origin),
+                                );
+                            }
+                            DescriptorSourceOrigin::Backing(
+                                DescriptorCallOrigin::Empty | DescriptorCallOrigin::Literal { .. },
+                            ) => {}
+                            DescriptorSourceOrigin::Backing(
+                                DescriptorCallOrigin::AccessFormation {
+                                    machine,
+                                    operation,
+                                    place,
+                                    projection,
+                                    ..
+                                },
+                            ) => {
+                                if let Some(backing) = local_access_formation_backing(
+                                    module,
+                                    caller,
+                                    edge,
+                                    machine,
+                                    operation,
+                                    place,
+                                    &projection,
+                                    &foreign,
+                                )? {
+                                    writes.push(Write {
+                                        edge,
+                                        action_ordinal,
+                                        captured: write_captured.clone(),
+                                        backing,
+                                        content: Content::Overwritten,
+                                    });
+                                }
+                            }
+                            DescriptorSourceOrigin::Backing(
+                                DescriptorCallOrigin::NativeAddress {
+                                    machine,
+                                    place,
+                                    projection,
+                                    ..
+                                },
+                            ) => {
+                                if let Some(backing) = local_native_reference_backing(
+                                    module,
+                                    caller,
+                                    edge,
+                                    machine,
+                                    place,
+                                    &projection,
+                                    &foreign,
+                                )? {
+                                    writes.push(Write {
+                                        edge,
+                                        action_ordinal,
+                                        captured: write_captured.clone(),
+                                        backing,
+                                        content: Content::Overwritten,
+                                    });
+                                }
+                            }
+                            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Invocation {
+                                ..
+                            }) => {
+                                return Err(crate::refusal(
+                                    RefusalReason::Violation,
+                                    caller.id,
+                                    Construct::Edge(edge),
+                                    "cleanup view write refers to invocation-local storage",
                                 ));
                             }
                         }
@@ -746,47 +803,37 @@ pub(crate) fn writes(
                             content: Content::Overwritten,
                         });
                     } else {
-                        let family = analysis
+                        let family = match analysis
                             .captured_storage_family_at(caller.id, point, owner, &captured)
-                            .map_err(|detail| {
-                                crate::refusal(
-                                    storage_family_refusal_reason(detail),
-                                    caller.id,
-                                    Construct::Edge(edge),
-                                    detail,
-                                )
-                            })?;
-                        if family.is_empty() {
-                            return Err(unsupported(
-                                "cleanup reference write has no actual owner-prestate backing",
-                            ));
-                        }
-                        for origin in family {
-                            let terminal_semantics::descriptor_results::DescriptorCallOrigin::Argument {
-                                source,
-                                projection,
-                            } = origin
-                            else {
-                                return Err(unsupported(
-                                    "cleanup reference write has no actual owner-prestate backing",
-                                ));
-                            };
-                            let source_type =
-                                caller.structural_place_type(source).ok_or_else(|| {
-                                    foreign("cleanup reference write backing place has no type")
-                                })?;
-                            let segments = match projection
-                                .validate_captured_storage_address(|_| true)
-                            {
-                                Ok(Some(path)) => path,
-                                Ok(None) => projection
-                                    .enclosing_storage()
-                                    .map(|owner| owner.path.clone())
-                                    .unwrap_or_default(),
-                                Err(_) if projection.stripped_reference_origin_path().is_some() => {
-                                    Vec::new()
-                                }
-                                Err(detail) => {
+                        {
+                            Ok(family) => family,
+                            Err("captured storage family is empty") => continue,
+                            Err(detail) => {
+                                let descriptor = captured
+                                    .path
+                                    .split_last()
+                                    .filter(|(last, _)| {
+                                        **last
+                                            == terminal_psi::ResolvedStructuralPathSegment::Referent
+                                    })
+                                    .map(|(_, carrier)| {
+                                        terminal_semantics::descriptor_lifetimes::DescriptorLocation {
+                                            root: captured.root,
+                                            path: carrier.to_vec(),
+                                        }
+                                    });
+                                if let Some(descriptor) = descriptor
+                                    && let Some(provider_family) =
+                                        terminal_semantics::provider_write_footprint(
+                                            module,
+                                            caller,
+                                            analysis,
+                                            point,
+                                            &descriptor,
+                                        )
+                                {
+                                    provider_family
+                                } else {
                                     return Err(crate::refusal(
                                         storage_family_refusal_reason(detail),
                                         caller.id,
@@ -794,24 +841,91 @@ pub(crate) fn writes(
                                         detail,
                                     ));
                                 }
-                            };
-                            let backing = descriptor_location(
-                                &module.types.structural_types,
-                                source,
-                                source_type,
-                                &segments,
-                                None,
-                            )
-                            .ok_or_else(|| {
-                                foreign("cleanup reference write backing path is untyped")
-                            })?;
-                            writes.push(Write {
-                                edge,
-                                action_ordinal,
-                                captured: captured.clone(),
-                                backing,
-                                content: Content::Overwritten,
-                            });
+                            }
+                        };
+                        for origin in family {
+                            use terminal_semantics::descriptor_results::DescriptorCallOrigin;
+                            match origin {
+                                DescriptorCallOrigin::Argument { source, projection } => {
+                                    let backing = cleanup_argument_backing(
+                                        module,
+                                        caller,
+                                        edge,
+                                        source,
+                                        &projection,
+                                        "cleanup reference write backing place has no type",
+                                        "cleanup reference write backing path is untyped",
+                                        &foreign,
+                                    )?;
+                                    writes.push(Write {
+                                        edge,
+                                        action_ordinal,
+                                        captured: captured.clone(),
+                                        backing,
+                                        content: Content::Overwritten,
+                                    });
+                                }
+                                DescriptorCallOrigin::Empty
+                                | DescriptorCallOrigin::Literal { .. } => {}
+                                DescriptorCallOrigin::AccessFormation {
+                                    machine,
+                                    operation,
+                                    place,
+                                    projection,
+                                    ..
+                                } => {
+                                    if let Some(backing) = local_access_formation_backing(
+                                        module,
+                                        caller,
+                                        edge,
+                                        machine,
+                                        operation,
+                                        place,
+                                        &projection,
+                                        &foreign,
+                                    )? {
+                                        writes.push(Write {
+                                            edge,
+                                            action_ordinal,
+                                            captured: captured.clone(),
+                                            backing,
+                                            content: Content::Overwritten,
+                                        });
+                                    }
+                                }
+                                DescriptorCallOrigin::NativeAddress {
+                                    machine,
+                                    place,
+                                    projection,
+                                    ..
+                                } => {
+                                    if let Some(backing) = local_native_reference_backing(
+                                        module,
+                                        caller,
+                                        edge,
+                                        machine,
+                                        place,
+                                        &projection,
+                                        &foreign,
+                                    )? {
+                                        writes.push(Write {
+                                            edge,
+                                            action_ordinal,
+                                            captured: captured.clone(),
+                                            backing,
+                                            content: Content::Overwritten,
+                                        });
+                                    }
+                                }
+                                DescriptorCallOrigin::Invocation { .. } => {
+                                    return Err(crate::refusal(
+                                        RefusalReason::Violation,
+                                        caller.id,
+                                        Construct::Edge(edge),
+                                        "cleanup reference write refers to invocation-local storage",
+                                    ));
+                                }
+                            }
                         }
                     }
                 }
@@ -819,6 +933,187 @@ pub(crate) fn writes(
         }
     }
     Ok(writes)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cleanup_argument_backing(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    edge: EdgeId,
+    source: semantic_vocabulary::PlaceId,
+    projection: &terminal_semantics::borrowed_storage::Projection,
+    missing_type: &str,
+    untyped_path: &str,
+    foreign: &impl Fn(&str) -> terminal_check_tables::Refusal,
+) -> Checked<terminal_semantics::descriptor_lifetimes::DescriptorLocation> {
+    let source_type = caller
+        .structural_place_type(source)
+        .ok_or_else(|| foreign(missing_type))?;
+    let segments = match projection.validate_captured_storage_address(|_| true) {
+        Ok(Some(path)) => path,
+        Ok(None) => projection
+            .enclosing_storage()
+            .map(|owner| owner.path.clone())
+            .unwrap_or_default(),
+        Err(_) if projection.stripped_reference_origin_path().is_some() => Vec::new(),
+        Err(detail) => {
+            return Err(crate::refusal(
+                storage_family_refusal_reason(detail),
+                caller.id,
+                Construct::Edge(edge),
+                detail,
+            ));
+        }
+    };
+    terminal_semantics::descriptor_lifetimes::descriptor_location(
+        &module.types.structural_types,
+        source,
+        source_type,
+        &segments,
+        None,
+    )
+    .ok_or_else(|| foreign(untyped_path))
+}
+
+fn incoming_view_write_backing(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    origin: &terminal_semantics::descriptor_results::DescriptorSourceOrigin,
+    foreign: &impl Fn(&str) -> terminal_check_tables::Refusal,
+) -> Checked<terminal_semantics::descriptor_lifetimes::DescriptorLocation> {
+    use terminal_semantics::descriptor_lifetimes::{DescriptorLocation, descriptor_path};
+    use terminal_semantics::descriptor_results::{DescriptorContentsStep, DescriptorSourceOrigin};
+    match terminal_semantics::incoming_view_query(module, caller, std::slice::from_ref(origin)) {
+        Ok(original) => {
+            if let Some(location) = original.exact_location() {
+                return Ok(location);
+            }
+            let path = original
+                .steps
+                .into_iter()
+                .map_while(|step| match step {
+                    DescriptorContentsStep::Address(segment) => Some(segment),
+                    DescriptorContentsStep::Element { .. } => None,
+                })
+                .collect();
+            Ok(DescriptorLocation {
+                root: original.root,
+                path,
+            })
+        }
+        Err(detail) => {
+            if let DescriptorSourceOrigin::IncomingContents { query, .. } = origin
+                && let Some(mut location) = query.exact_location()
+                && caller.structural_parameter(location.root).is_some()
+                && let Some(root_type) = caller.structural_place_type(location.root)
+                && let Some(path) =
+                    descriptor_path(&module.types.structural_types, root_type, &location.path)
+                && terminal_semantics::runtime_structural_path_tip(
+                    module.types.structural_types.iter(),
+                    root_type,
+                    &path,
+                )
+                .is_some_and(|declaration| {
+                    matches!(
+                        declaration.shape,
+                        terminal_psi::StructuralTypeShape::Reference { .. }
+                    )
+                })
+            {
+                location
+                    .path
+                    .push(terminal_psi::ResolvedStructuralPathSegment::Referent);
+                return Ok(location);
+            }
+            Err(foreign(detail))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn local_access_formation_backing(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    edge: EdgeId,
+    machine: MachineId,
+    operation: semantic_vocabulary::OperationId,
+    place: semantic_vocabulary::PlaceId,
+    projection: &terminal_semantics::borrowed_storage::Projection,
+    foreign: &impl Fn(&str) -> terminal_check_tables::Refusal,
+) -> Checked<Option<terminal_semantics::descriptor_lifetimes::DescriptorLocation>> {
+    if machine == caller.id
+        && let Some(source) = caller.blocks.iter().find_map(|block| {
+            block.operations.iter().find_map(|op| match &op.kind {
+                terminal_psi::OperationKind::EstablishAccessReference {
+                    source,
+                    resident: None,
+                } if op.id == operation => Some(source),
+                _ => None,
+            })
+        })
+    {
+        let source_type = caller
+            .structural_place_type(source.place)
+            .ok_or_else(|| foreign("cleanup access-view source has no type"))?;
+        let backing = terminal_semantics::descriptor_lifetimes::descriptor_location(
+            &module.types.structural_types,
+            source.place,
+            source_type,
+            &source.path,
+            None,
+        )
+        .ok_or_else(|| foreign("cleanup access-view source path is untyped"))?;
+        return Ok(Some(backing));
+    }
+    local_native_reference_backing(module, caller, edge, machine, place, projection, foreign)
+}
+
+fn local_native_reference_backing(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    edge: EdgeId,
+    machine: MachineId,
+    place: semantic_vocabulary::PlaceId,
+    projection: &terminal_semantics::borrowed_storage::Projection,
+    foreign: &impl Fn(&str) -> terminal_check_tables::Refusal,
+) -> Checked<Option<terminal_semantics::descriptor_lifetimes::DescriptorLocation>> {
+    if machine != caller.id {
+        return Ok(None);
+    }
+    let Some(place_type) = caller.structural_place_type(place) else {
+        return Ok(None);
+    };
+    let is_reference = module.structural_type(place_type).is_some_and(|decl| {
+        matches!(
+            decl.shape,
+            terminal_psi::StructuralTypeShape::Reference { .. }
+        )
+    });
+    if !is_reference {
+        return Ok(None);
+    }
+    let mut path = vec![terminal_psi::StructuralPathSegment::Referent];
+    match projection.validate_captured_storage_address(|_| true) {
+        Ok(Some(segments)) => path.extend(segments),
+        Ok(None) => {}
+        Err(detail) => {
+            return Err(crate::refusal(
+                storage_family_refusal_reason(detail),
+                caller.id,
+                Construct::Edge(edge),
+                detail,
+            ));
+        }
+    }
+    let backing = terminal_semantics::descriptor_lifetimes::descriptor_location(
+        &module.types.structural_types,
+        place,
+        place_type,
+        &path,
+        None,
+    )
+    .ok_or_else(|| foreign("cleanup native reference backing path is untyped"))?;
+    Ok(Some(backing))
 }
 
 pub(crate) fn edge_entry_points(
@@ -1000,6 +1295,177 @@ mod tests {
         assert_eq!(
             storage_family_refusal_reason("captured storage address was forgotten"),
             RefusalReason::Unsupported
+        );
+    }
+
+    fn judge_source(source: &str) -> Vec<crate::RouteVerdict> {
+        let typed =
+            crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(source));
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("owned cleanup test fixture must lower")
+        .program;
+        crate::judge_compilation(prepared)
+            .into_iter()
+            .map(|result| result.expect("owned cleanup test fixture must reach checker judgment"))
+            .collect()
+    }
+
+    #[test]
+    fn dropped_by_sum_with_inactive_mutable_view_and_reference_cases_is_judged() {
+        // Inactive case of a `dropped by` value carrying a mutable byte view
+        // must compile cleanly and preserve caller backing facts, while the
+        // active case must invalidate them.
+        let view_sum = r#"
+            data MaybeBuf<'a> {
+                case Holding(bytes: @'a mutable [u8]);
+                case Empty;
+            }
+            data BufGuard<'a> dropped by release_buf {
+                inner: MaybeBuf<'a>;
+            }
+            machine release_buf<'a>(guard: BufGuard<'a>) {
+                let { inner } = move guard;
+                match move inner {
+                    MaybeBuf::Holding { bytes } -> {
+                        transition bytes.length > 0 {
+                            true -> write_first(bytes),
+                            false -> finish(),
+                        }
+                    },
+                    MaybeBuf::Empty -> {},
+                }
+                machine write_first(target: @mutable [u8]) requires target.length > 0 {
+                    target[0] = 99u8;
+                }
+                machine finish() {}
+            }
+            machine require_ten(value: u8) -> u8 requires value == 10u8 { value }
+            machine entry(flag: bool) -> u8 {
+                mutable bytes: [u8; 2] = [10u8, 20u8];
+                let _: u8 = match flag {
+                    true -> {
+                        let _guard: BufGuard = BufGuard { inner: BODY };
+                        0u8
+                    },
+                    false -> 0u8,
+                };
+                CHECK
+            }
+        "#;
+        let inactive_view = view_sum
+            .replace("BODY", "MaybeBuf::Empty")
+            .replace("CHECK", "require_ten(bytes[0])");
+        let verdicts = judge_source(&inactive_view);
+        assert!(
+            verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "dropping inactive MaybeBuf::Empty must accept and keep backing facts: {verdicts:?}"
+        );
+
+        let active_view_fresh = view_sum
+            .replace("BODY", "MaybeBuf::Holding { bytes: @mutable bytes[..] }")
+            .replace("CHECK", "bytes[0]");
+        let verdicts = judge_source(&active_view_fresh);
+        assert!(
+            verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "dropping active MaybeBuf::Holding and reading freshly must accept: {verdicts:?}"
+        );
+
+        let active_view_stale = view_sum
+            .replace("BODY", "MaybeBuf::Holding { bytes: @mutable bytes[..] }")
+            .replace("CHECK", "require_ten(bytes[0])");
+        let verdicts = judge_source(&active_view_stale);
+        assert!(
+            verdicts.iter().any(|verdict| matches!(
+                verdict,
+                crate::RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty()
+            )),
+            "dropping active MaybeBuf::Holding must reject stale pre-drop backing fact: {verdicts:?}"
+        );
+
+        // Same positive and negative twins for a `dropped by` value carrying a
+        // mutable reference in one sum case and no reference in another.
+        let ref_sum = r#"
+            data Counter { value: u64; }
+            data MaybeRef<'a> {
+                case Holding(target: @'a mutable Counter);
+                case Inert;
+            }
+            data RefGuard<'a> dropped by release_ref {
+                inner: MaybeRef<'a>;
+            }
+            machine release_ref<'a>(guard: RefGuard<'a>) {
+                let { inner } = move guard;
+                match move inner {
+                    MaybeRef::Holding { target } -> set_target(target),
+                    MaybeRef::Inert -> {},
+                }
+                machine set_target(target: @mutable Counter) {
+                    target.value = 99u64;
+                }
+            }
+            machine require_ten(value: u64) -> u64 requires value == 10u64 { value }
+            machine entry(flag: bool) -> u64 {
+                mutable counter: Counter = Counter { value: 10u64 };
+                let _: u64 = match flag {
+                    true -> {
+                        let _guard: RefGuard = RefGuard { inner: BODY };
+                        0u64
+                    },
+                    false -> 0u64,
+                };
+                CHECK
+            }
+        "#;
+        let inactive_ref = ref_sum
+            .replace("BODY", "MaybeRef::Inert")
+            .replace("CHECK", "require_ten(counter.value)");
+        let verdicts = judge_source(&inactive_ref);
+        assert!(
+            verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "dropping inactive MaybeRef::Inert must accept and keep backing facts: {verdicts:?}"
+        );
+
+        let active_ref_fresh = ref_sum
+            .replace("BODY", "MaybeRef::Holding { target: @mutable counter }")
+            .replace("CHECK", "counter.value");
+        let verdicts = judge_source(&active_ref_fresh);
+        assert!(
+            verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "dropping active MaybeRef::Holding and reading freshly must accept: {verdicts:?}"
+        );
+
+        let active_ref_stale = ref_sum
+            .replace("BODY", "MaybeRef::Holding { target: @mutable counter }")
+            .replace("CHECK", "require_ten(counter.value)");
+        let verdicts = judge_source(&active_ref_stale);
+        assert!(
+            verdicts.iter().any(|verdict| matches!(
+                verdict,
+                crate::RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty()
+            )),
+            "dropping active MaybeRef::Holding must reject stale pre-drop backing fact: {verdicts:?}"
         );
     }
 }

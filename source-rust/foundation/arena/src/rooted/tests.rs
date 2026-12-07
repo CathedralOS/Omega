@@ -526,3 +526,51 @@ fn validated_views_keep_their_rows_when_a_fork_retires_and_reuses_slots() {
     );
     assert_eq!(view.get(300), None);
 }
+
+#[test]
+fn extend_shared_shares_pages_and_detaches_only_mutated_slots() {
+    let mut rows = RootedArena::new();
+    let initial = rows.insert_many(1u32..=10);
+    rows.extend_shared(400, 77);
+    assert_eq!(rows.len(), 410);
+    // Pages 1 and 2 are complete shared pages created in one extend_shared call.
+    assert!(Arc::ptr_eq(&rows.associations[1], &rows.associations[2]));
+    for slot in 1..=10u32 {
+        assert_eq!(*rows.get(Handle::from_parts(slot, 1)), slot);
+    }
+    for slot in 11..=410u32 {
+        assert_eq!(*rows.get(Handle::from_parts(slot, 1)), 77);
+    }
+    let shared_a = Handle::from_parts(130, 1);
+    let shared_b = Handle::from_parts(260, 1);
+    let shared_c = Handle::from_parts(410, 1);
+    assert!(std::ptr::eq(rows.get(shared_a), rows.get(shared_b)));
+    assert!(std::ptr::eq(rows.get(shared_a), rows.get(shared_c)));
+
+    // Mutating one slot via `set` or `get_mut` detaches only that slot and page.
+    let fork = rows.clone();
+    rows.set(shared_a, 900);
+    *rows.get_mut(shared_c) = 901;
+    assert_eq!(*rows.get(shared_a), 900);
+    assert_eq!(*rows.get(shared_b), 77);
+    assert_eq!(*rows.get(shared_c), 901);
+    assert_eq!(*fork.get(shared_a), 77);
+    assert_eq!(*fork.get(shared_c), 77);
+    assert!(Arc::ptr_eq(&rows.associations[2], &fork.associations[2]));
+
+    // Freeing a shared slot and refilling via extend_shared preserves sibling shared rows.
+    assert!(rows.free(shared_b));
+    assert_eq!(rows.try_get(shared_b), None);
+    assert_eq!(*rows.get(Handle::from_parts(261, 1)), 77);
+    rows.extend_shared(3, 55);
+    assert_eq!(rows.len(), 412);
+    assert_eq!(*rows.get(Handle::from_parts(260, 2)), 55);
+    assert_eq!(*rows.get(Handle::from_parts(411, 1)), 55);
+    assert_eq!(*rows.get(Handle::from_parts(412, 1)), 55);
+    assert_eq!(*rows.get(initial.handle_at(0)), 1);
+
+    let limits = record_storage::RecordLimits::default();
+    let bytes = record_storage::encode(&rows, limits).unwrap();
+    let decoded: RootedArena<u32> = record_storage::decode(&bytes, limits).unwrap();
+    assert_eq!(decoded, rows);
+}

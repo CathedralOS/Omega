@@ -447,6 +447,15 @@ impl Program<'_> {
                 (Leaf::Concrete(concrete), Leaf::Parameter(rigid)) => {
                     return mismatch(rigid, concrete, false);
                 }
+                (Leaf::Parameter(expected_rigid), Leaf::Parameter(found_rigid))
+                    if expected_rigid != found_rigid && unconstrained =>
+                {
+                    return Some((
+                        self.rigid_named(expected_rigid),
+                        self.rigid_named(found_rigid),
+                        true,
+                    ));
+                }
                 _ => return None,
             }
         }

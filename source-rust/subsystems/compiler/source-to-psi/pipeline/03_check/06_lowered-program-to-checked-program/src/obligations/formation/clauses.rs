@@ -495,6 +495,16 @@ impl ClauseBindings for Scope<'_, '_> {
     fn pop_implication_premise(&mut self, count: usize) {
         let new_len = self.facts.premises.len().saturating_sub(count);
         self.facts.premises.truncate(new_len);
+        while self
+            .facts
+            .proved_log
+            .last()
+            .is_some_and(|&(premise_len, _)| premise_len > new_len)
+        {
+            if let Some((_, goal)) = self.facts.proved_log.pop() {
+                self.facts.proved_goals.remove(&goal);
+            }
+        }
     }
 
     fn connective_supplies_premises(&self) -> bool {

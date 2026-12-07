@@ -26,10 +26,10 @@ pub(crate) fn provider_candidates(
     if supplied.is_empty() {
         return Ok(Vec::new());
     }
-    let sources = source_admission::source_identity::toolchain_source_identities(
-        typed.symbols.source_files(),
-    )
-    .map_err(|_| "a provider toolchain source has no exact identity")?;
+    let sources = typed
+        .symbols
+        .toolchain_source_identities()
+        .map_err(|_| "a provider toolchain source has no exact identity")?;
     let source_key = |provider: SymbolHandle, requirement: SymbolHandle| {
         (
             provider.arena_index(),
@@ -94,7 +94,7 @@ pub(crate) fn provider_candidates(
             }
             let provider_declaration = NominalDeclarationIdentity::new(nominal(
                 typed,
-                &sources,
+                sources,
                 row.provider,
                 &mut identities,
             )?);
@@ -191,6 +191,7 @@ pub(crate) fn provider_candidates(
     Ok(rows)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn declaration(
     typed: &TypedTrees,
     sources: &[(source_text::SourceId, [u8; 32])],
@@ -199,6 +200,8 @@ pub(super) fn declaration(
     machine: &TerminalMachine,
     published: Published<'_>,
     binder_reach: &BinderReach,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    structural_identities: Option<&TerminalIdentityTableBuilder>,
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<(CheckedMachineDeclaration, Option<PreparedApplication>), &'static str> {
     let declared = typed
@@ -243,6 +246,8 @@ pub(super) fn declaration(
     let contract = declaration_contract_commitment(
         typed,
         sources,
+        structural_types,
+        structural_identities,
         identities,
         &callable,
         formals,
@@ -393,13 +398,13 @@ pub(super) fn application(
         )
     });
     let mut prepared = (parameters.iter().all(|parameter| {
-            matches!(
-                parameter.kind,
-                TypeParameterKind::Type
-                    | TypeParameterKind::Implementation
-                    | TypeParameterKind::Machine { .. }
-            ) || parameter.kind.is_const_or_value()
-        }))
+        matches!(
+            parameter.kind,
+            TypeParameterKind::Type
+                | TypeParameterKind::Implementation
+                | TypeParameterKind::Machine { .. }
+        ) || parameter.kind.is_const_or_value()
+    }))
     .then(|| PreparedApplication {
         template,
         enclosing_capture,

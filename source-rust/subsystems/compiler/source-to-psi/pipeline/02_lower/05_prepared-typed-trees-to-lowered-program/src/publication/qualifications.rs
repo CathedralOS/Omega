@@ -68,11 +68,9 @@ pub(crate) fn publish_access_plans(
     let typed = source.typed;
     let mut identities = std::mem::take(&mut module.identities).into_builder();
     let result = (|| {
-        let sources = match source_admission::source_identity::toolchain_source_identities(
-            typed.symbols.source_files(),
-        ) {
+        let sources = match typed.symbols.toolchain_source_identities() {
             Ok(sources) => sources,
-            Err(_) if identities.is_invocation_scoped() => Vec::new(),
+            Err(_) if identities.is_invocation_scoped() => &[],
             Err(_) => {
                 return Err(foreign("access rules lost their source identity"));
             }
@@ -122,7 +120,7 @@ pub(crate) fn publish_access_plans(
                 continue;
             }
             let identity =
-                domain_identity(typed, &sources, instance, &mut identities).map_err(foreign)?;
+                domain_identity(typed, sources, instance, &mut identities).map_err(foreign)?;
             let identity = if byte_domain {
                 let carrier_identity = module
                     .structural_type(carrier)
@@ -177,7 +175,7 @@ pub(crate) fn publish_access_plans(
             )?;
             let bound = bind_access_plan(
                 typed,
-                &sources,
+                sources,
                 &mut identities,
                 &checked.normalized,
                 &regions,
@@ -527,12 +525,10 @@ impl Qualifications {
             return Ok(result);
         };
         let typed = source.typed;
-        let sources = match source_admission::source_identity::toolchain_source_identities(
-            typed.symbols.source_files(),
-        ) {
+        let sources = match typed.symbols.toolchain_source_identities() {
             Ok(sources) => sources,
             // Invocation-local identities do not need portable source hashes.
-            Err(_) if result.identities.is_invocation_scoped() => Vec::new(),
+            Err(_) if result.identities.is_invocation_scoped() => &[],
             Err(detail) => {
                 return Err(identity(
                     diagnostic,
@@ -610,7 +606,7 @@ impl Qualifications {
                     result.declare_structural(
                         diagnostic,
                         source,
-                        &sources,
+                        sources,
                         declared,
                         semantic_domain,
                         required_memberships,
@@ -655,7 +651,7 @@ impl Qualifications {
                     let regions = vec![(checked.normalized.schema.root(), Some(Vec::new()))];
                     Some(bind_access_plan(
                         typed,
-                        &sources,
+                        sources,
                         builder,
                         &checked.normalized,
                         &regions,
@@ -664,7 +660,7 @@ impl Qualifications {
                 }
                 _ => None,
             };
-            let identity = domain_identity(typed, &sources, symbol, builder).map_err(foreign)?;
+            let identity = domain_identity(typed, sources, symbol, builder).map_err(foreign)?;
             let mut predicate =
                 declared
                     .predicate
@@ -674,7 +670,7 @@ impl Qualifications {
                         proposition,
                     });
             let (establishment_routes, scalar_issuers) = match establishment_routes(
-                diagnostic, typed, source, &sources, builder, definition,
+                diagnostic, typed, source, sources, builder, definition,
             )? {
                 None => (None, Vec::new()),
                 Some(EstablishmentRoutes { routes, issuers }) => {

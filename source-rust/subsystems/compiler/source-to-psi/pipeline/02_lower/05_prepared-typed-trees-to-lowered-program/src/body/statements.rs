@@ -24,6 +24,8 @@ pub enum Statement {
     RegisterAccess {
         operation: language_core::inline_assembly::AsmRegisterOperation,
         inputs: Vec<Expression>,
+        /// Compiler-sealed entry-stub machine targeted by `ModelSpecificEntryWrite` (`wrmsr` for `IA32_LSTAR`).
+        entry_target: Option<semantic_vocabulary::MachineId>,
         source_service: Option<semantic_vocabulary::ServiceReachId>,
         service: Option<semantic_vocabulary::ServiceId>,
         source: SourceOrigin,
@@ -52,6 +54,7 @@ pub enum Statement {
         kind: language_core::inline_assembly::AsmPrivilegeExitKind,
         operands: Vec<Expression>,
         frame: Option<(Expression, language_core::ReferenceAccess)>,
+        restored_registers: Option<(Expression, language_core::ReferenceAccess)>,
         source_machine_control: semantic_vocabulary::ServiceReachId,
         machine_control: semantic_vocabulary::ServiceId,
         source_interrupt_control: semantic_vocabulary::ServiceReachId,
@@ -86,8 +89,14 @@ pub enum Statement {
     /// the statements of a body lie on one spine and a slot has one binding
     /// at each of them.
     Bind { slot: usize, value: Expression },
-    /// Save the address of a borrowed dispatch subject before later operands run.
-    Observe { slot: usize, value: Expression },
+    /// Save the address of a borrowed dispatch subject or captured borrow operand
+    /// before later operands run. When borrowing a plain scalar slot directly,
+    /// `home` carries the scalar's storage identity so lowering allocates a home.
+    Observe {
+        slot: usize,
+        value: Expression,
+        home: Option<String>,
+    },
     /// Capture an existing reference binding without reading or copying its
     /// referent. Both slots retain the same storage and access authority.
     CaptureReference { slot: usize, original: usize },

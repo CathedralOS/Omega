@@ -195,10 +195,14 @@ pub enum AssemblyInstructionCheck {
     TrapSafeRflags,
     /// `sysret` / `sysretq`: canonical user (lower-half) `RCX` (`RIP`).
     SysretCanonicalUserRip,
+    /// `sysret` / `sysretq` full-context exit: canonical user (lower-half) `RSP`.
+    SysretCanonicalUserRsp,
     /// `sysret` / `sysretq`: valid `IA32_STAR` privilege-transition MSR configuration.
     SysretStarConfiguration,
     /// `sysret` / `sysretq`: valid canonical `IA32_LSTAR` entry MSR configuration.
     SysretLstarConfiguration,
+    /// `wrmsr` with a compiler-sealed entry-stub identity must target `IA32_LSTAR` (`0xC000_0082`).
+    MsrSealedEntryIndex,
     /// `fxsave64` / `fxrstor64`: 16-byte-aligned 512-byte buffer.
     FxStateBufferAlignment,
 }

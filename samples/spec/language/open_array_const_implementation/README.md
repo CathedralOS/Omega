@@ -1,7 +1,6 @@
 # Open array const implementation
 
-Parent: `STATIC-MACHINE-MIGRATION` in [TASKS.md](../../../../../TASKS.md),
-requirement "Complete const-expression closure ... outside the reference
+Scope: static-machine conformances, requirement "Complete const-expression closure ... outside the reference
 producer's qualified scalar inline member path".
 
 Fact: **Selected<[Base, Base + 4]> at Base = 3 supplies at least seven before exact value - 7.**

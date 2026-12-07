@@ -689,8 +689,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                         case_variant: None,
                     },
                 ));
-                let StatementNode::Call(call) = program.statement_table.statement_mut(stmt_handle)
-                else {
+                let Some(call) = program.statement_table.call_mut(stmt_handle) else {
                     continue;
                 };
                 if let Some(rc) = &mut call.runtime_call {
@@ -713,9 +712,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 new_args.extend(orig_arguments);
                 let args_span = program.expression_table.insert_expression_handles(new_args);
                 let selection = {
-                    let StatementNode::Call(call) =
-                        program.statement_table.statement_mut(stmt_handle)
-                    else {
+                    let Some(call) = program.statement_table.call_mut(stmt_handle) else {
                         continue;
                     };
                     call.runtime_call = None;

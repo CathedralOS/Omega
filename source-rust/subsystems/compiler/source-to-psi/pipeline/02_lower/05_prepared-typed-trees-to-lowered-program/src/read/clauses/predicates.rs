@@ -71,12 +71,13 @@ fn foreign_at(id: MachineId, detail: impl Into<String>) -> terminal_check_tables
     }
 }
 
-/// One authored domain clause: a Boolean expression or a membership test
-/// (`self.field in D`).
+/// One authored domain clause: a Boolean expression, a membership test
+/// (`self.field in D`), or a named proposition application (`P(self)`).
 #[derive(Clone, Copy)]
 enum PredicateFact<'t> {
     Expression(ExpressionHandle),
     Membership(&'t crate::source_state::domain::ProofMembershipFact),
+    Proposition(&'t crate::source_state::proposition::PropositionApplication),
 }
 
 /// One domain predicate: its domain definition and clause fact.
@@ -485,6 +486,14 @@ impl<'t> Program<'t> {
                 });
                 continue;
             }
+            if let crate::source_state::domain::ProofFact::Proposition(application) = fact {
+                predicates.push(Predicate {
+                    instance: domain,
+                    domain: definition,
+                    fact: PredicateFact::Proposition(application),
+                });
+                continue;
+            }
             let expression = self.fact(id, fact)?;
             if !self.states_nothing(id, expression, true)? {
                 predicates.push(Predicate {
@@ -608,6 +617,9 @@ impl<'t> Program<'t> {
                     result.map(|clause| clause.map(|(clause, _)| clause))
                 }
             }
+            PredicateFact::Proposition(application) => self
+                .named_proposition(id, scope, application)
+                .map(|(clause, _)| Some(clause)),
         };
         self.predicate_instance = outer;
         result.map_err(|refusal| {
@@ -632,6 +644,29 @@ impl<'t> Program<'t> {
                 }));
                 text
             }
+            PredicateFact::Proposition(application) => {
+                let arguments = self
+                    .typed
+                    .expression_table
+                    .expression_handles(application.arguments);
+                let mut text = ClauseText {
+                    source: arguments
+                        .first()
+                        .map(|&argument| self.typed.expression_table.source_span(argument)),
+                    ..Default::default()
+                };
+                text.push_text(application.name.as_str());
+                text.push_text("(");
+                for (index, &argument) in arguments.iter().enumerate() {
+                    if index != 0 {
+                        text.push_text(", ");
+                    }
+                    text.pieces
+                        .extend(self.subject_text(slots, position, argument).pieces);
+                }
+                text.push_text(")");
+                text
+            }
         }
     }
 
@@ -645,6 +680,28 @@ impl<'t> Program<'t> {
                     declaration: membership.domain_symbol,
                     identity: membership.semantic_domain,
                 }));
+                text
+            }
+            PredicateFact::Proposition(application) => {
+                let arguments = self
+                    .typed
+                    .expression_table
+                    .expression_handles(application.arguments);
+                let mut text = ClauseText {
+                    source: arguments
+                        .first()
+                        .map(|&argument| self.typed.expression_table.source_span(argument)),
+                    ..Default::default()
+                };
+                text.push_text(application.name.as_str());
+                text.push_text("(");
+                for (index, &argument) in arguments.iter().enumerate() {
+                    if index != 0 {
+                        text.push_text(", ");
+                    }
+                    text.pieces.extend(self.clause_text(&[], argument).pieces);
+                }
+                text.push_text(")");
                 text
             }
         }
@@ -747,9 +804,6 @@ impl<'t> Program<'t> {
                     let ValueType::Scalar(scalar_type, _) = slot.value_type else {
                         unreachable!("Record handled above and Rigid has Qualification::NONE");
                     };
-                    if slot.erased {
-                        return unserved("erased formal in a domain with predicates");
-                    }
                     let Some(value) = entry.values.get(position).copied().flatten() else {
                         return Err(foreign_at(
                             id,
@@ -1082,6 +1136,17 @@ impl<'t> Program<'t> {
                             identity: membership.semantic_domain,
                         }),
                     ),
+                    PredicateFact::Proposition(application) => {
+                        let arguments = self
+                            .typed
+                            .expression_table
+                            .expression_handles(application.arguments)
+                            .iter()
+                            .map(|&argument| self.typed.expression_table.display_name(argument))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("{}({arguments})", application.name.as_str())
+                    }
                 };
                 format!("domain `{domain}` requires `{requirement}`")
             })
@@ -1594,14 +1659,38 @@ mod tests {
             erased: true,
             ..missing_val_slot[0]
         }];
-        let erased_scope = ClauseScope {
+        let erased_missing_val_scope = ClauseScope {
             slots: &erased_slot,
             values: &[None],
             ..empty_scope
         };
         assert_eq!(
             program
-                .signature_predicates(id, &erased_scope, &erased_scope, None)
+                .signature_predicates(
+                    id,
+                    &erased_missing_val_scope,
+                    &erased_missing_val_scope,
+                    None
+                )
+                .err()
+                .unwrap()
+                .reason,
+            ForeignIdentity
+        );
+
+        let erased_borrowed_slot = [Slot {
+            erased: true,
+            borrowed: Some(language_core::ReferenceAccess::Shared),
+            ..missing_val_slot[0]
+        }];
+        let erased_borrowed_scope = ClauseScope {
+            slots: &erased_borrowed_slot,
+            values: &[None],
+            ..empty_scope
+        };
+        assert_eq!(
+            program
+                .signature_predicates(id, &erased_borrowed_scope, &erased_borrowed_scope, None)
                 .err()
                 .unwrap()
                 .reason,

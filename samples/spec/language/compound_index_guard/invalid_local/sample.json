@@ -2,6 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "cannot prove index is within length 200"
+    "cannot prove requires contract for call put from guarded_store",
+    "b * 20 + a >= 0 && b * 20 + a < 200"
   ]
 }

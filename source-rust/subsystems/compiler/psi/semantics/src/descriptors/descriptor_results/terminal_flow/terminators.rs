@@ -1,10 +1,9 @@
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{
-    DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource, descriptor_location_type,
+    DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource,
 };
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::ScalarTerm;
-use terminal_psi::find_structural_type;
 
 enum ScalarArrival<'a> {
     Values(&'a [semantic_vocabulary::ValueId]),
@@ -81,6 +80,13 @@ impl FlowAdapter<'_> {
                 self.adapt_return_structural(block, position, *source, &mut step)?;
             }
             Terminator::Crash { .. } | Terminator::EliminateEmpty { .. } => {}
+            Terminator::ExternalCompletion {
+                boundary,
+                kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                arguments,
+                structural_arguments,
+                ..
+            } if self.is_scalar_process_exit(*boundary, arguments, structural_arguments) => {}
             Terminator::ExternalCompletion {
                 structural_arguments,
                 ..
@@ -316,7 +322,7 @@ impl FlowAdapter<'_> {
                 if parameter.access == StructuralAccess::Owned
                     && (parameter.multiplicity != StructuralMultiplicity::Unrestricted
                         || terminal_psi::structural_type_contains_reference_by(
-                            |id| self.module.structural_type(id),
+                            |id| self.zeroed_cases.types().find(id),
                             parameter.structural_type,
                         ))
                 {
@@ -352,11 +358,11 @@ impl FlowAdapter<'_> {
                 )
                 .ok_or("descriptor arrival structural source has no exact projection authority")?;
                 if binding.source.exact_location().is_none() {
-                    let types = &self.module.types.structural_types;
+                    let types = self.zeroed_cases.types();
                     let parent_type = binding.indexed_borrow_source().and_then(|parent| {
                         let root = *self.graph.place_types.get(&parent.root)?;
-                        let view = descriptor_location_type(types, root, &parent.path)?;
-                        find_structural_type(types, view)
+                        let view = types.descriptor_location_type(root, &parent.path)?;
+                        types.find(view)
                     });
                     // The successor holds the indexed address and the
                     // element's loan observations. Moving them into a local
@@ -367,11 +373,7 @@ impl FlowAdapter<'_> {
                             if *element == parameter.structural_type
                     ) && self
                         .slot_kind
-                        .owned_inventory_indexed(
-                            self.zeroed_cases.types(),
-                            parameter.place,
-                            parameter.structural_type,
-                        )
+                        .owned_inventory_indexed(types, parameter.place, parameter.structural_type)
                         .is_some();
                     step.may_escape |= !tracked_element;
                 }
@@ -406,7 +408,7 @@ impl FlowAdapter<'_> {
         let mut uninhabited_exit = false;
         if let Some(returns) = &mut self.graph.returns {
             *self.failure_detail = Some("descriptor structural return source has no declared type");
-            let actual = self.machine.structural_place_type(source)?;
+            let actual = *self.graph.place_types.get(&source)?;
             *self.failure_detail =
                 Some("descriptor structural return has no declared structural result");
             let expected = self.machine.result.structural()?.structural_type;
@@ -447,6 +449,47 @@ impl FlowAdapter<'_> {
         Some(())
     }
 
+    /// A canonical `ProcessExit` completion with only non-address scalar
+    /// operands ends the execution domain without returning or reaching any
+    /// caller structural storage. Keep any structural operand or mismatched
+    /// boundary conservative so `adapt_terminal_invocation` marks it unresolved.
+    fn is_scalar_process_exit(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+        arguments: &[ValueId],
+        structural_arguments: &[StructuralArgument],
+    ) -> bool {
+        if !structural_arguments.is_empty() {
+            return false;
+        }
+        let Some(declaration) = exactly_one(
+            self.module.interfaces.boundary_machines.iter(),
+            |declaration| declaration.id == boundary,
+        ) else {
+            return false;
+        };
+        if declaration.completion
+            != terminal_psi::BoundaryCompletion::External(
+                semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+            )
+            || !declaration.structural_parameters.is_empty()
+            || declaration.attachment.is_some()
+            || arguments.len() != declaration.scalar_parameters.len()
+        {
+            return false;
+        }
+        let value_types = self.scalar_value_types();
+        arguments
+            .iter()
+            .zip(&declaration.scalar_parameters)
+            .all(|(actual, declared)| {
+                matches!(
+                    declared,
+                    semantic_vocabulary::ScalarType::Integer(integer) if !integer.is_address()
+                ) && value_types.unique_type(*actual) == Some(*declared)
+            })
+    }
+
     fn adapt_terminal_invocation(
         &mut self,
         block: &terminal_psi::Block,
@@ -472,6 +515,7 @@ impl FlowAdapter<'_> {
                 self.machine,
                 position,
                 self.module,
+                self.zeroed_cases.types(),
                 callee,
                 self.slot_kind,
                 semantic_vocabulary::InvocationSite::InvokeNoNormal(block.terminator.edge()),
@@ -530,7 +574,10 @@ impl FlowAdapter<'_> {
             for (action_ordinal, action) in actions.iter().enumerate() {
                 if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
                     let callee = crate::nominal_cleanup::owned_target(
-                        self.module.types.structural_types.iter(),
+                        self.zeroed_cases
+                            .types()
+                            .find(cleanup.structural_type)
+                            .into_iter(),
                         self.module.machines.iter(),
                         cleanup,
                     )
@@ -563,7 +610,7 @@ impl FlowAdapter<'_> {
                             edge,
                             action_ordinal,
                         },
-                        &self.module.types.structural_types,
+                        self.zeroed_cases.types(),
                         self.slot_kind,
                         callee,
                         std::slice::from_ref(&cleanup.subject),

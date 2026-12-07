@@ -835,7 +835,7 @@ fn a_terminating_machine_with_an_unranked_cycle_is_refused() {
         semantic_vocabulary::Termination::Terminates;
     let refusal =
         discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap_err();
-    assert_eq!(refusal.reason, RefusalReason::Unsupported);
+    assert_eq!(refusal.reason, RefusalReason::Violation);
     assert_eq!(
         refusal.detail,
         "contract termination promise over an unranked cycle"

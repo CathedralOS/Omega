@@ -57,8 +57,8 @@ for the six release gates (`repository`, `source semantics`, `build and packages
 hosted targets (`linux_x86_64`, `linux_arm64`, `macos_arm64`, `macos_x86_64`,
 `windows_x86_64`, `windows_arm64`). The owner added `windows_arm64` on 2026-11-23
 and `macos_x86_64` on 2026-12-01. Programs can bind `windows_arm64::ProgramEntry`
-and `macos_x86_64::ProgramEntry`; `TASKS.md` **WINDOWS-ARM64-TARGET** tracks
-the first run on a Windows ARM64 host.
+and `macos_x86_64::ProgramEntry`; [Rust compiler completion](wiki/drafts/reference/rust_compiler_completion.md#pending-host-qualification-runs)
+tracks native host verification runs.
 
 Omega has one specification in [wiki/spec/](wiki/spec/). Describe
 compiler-specific implementation status in the compiler's plan or layer
@@ -200,10 +200,12 @@ the feature and build what it says. Test what you changed, then merge it.
 
 The compiler used to have a second checker that worked on the earlier,
 tree-shaped form of the program. That checker has been removed. The
-lowered-form checker is now the only one. If a program needs something that
-checker cannot yet judge, add it to that checker (`TASKS.md`,
-**LOWERED-FORM-CHECKER**). Until then the program is refused. Never weaken the
-checker to make a program compile.
+lowered-form checker is now the only one. Every valid program must reach
+publication with its obligations proved, and every invalid program must be
+refused at the responsible obligation. If a program needs something that
+checker cannot yet judge, add it to [the lowered-form checker](source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/verdict/verdict.rs).
+Until then the program is refused. Never weaken the checker to make a program
+compile.
 
 An open PR is unfinished work sitting in the way of everyone else's. If you
 are the one looking at it, it is yours: finish it or close it.
@@ -308,8 +310,10 @@ beside that test.
 1. **Choose the outcome and root-cause cluster:** Honor explicit user scope
    first. Otherwise repair any unclaimed active `main` regression, then take:
    - First, unassigned items in `TASKS.md`'s `## Priority (human-set only)` section.
-   - Second, wide-blast-radius ratified surface migrations (`STATIC-MACHINE-MIGRATION`).
-   - Third, remaining `TASKS.md` items and failing `samples/` programs.
+   - Second, remaining concrete items in `TASKS.md` and failing `samples/` programs.
+   - Third, structural defects in `OWNER_CODE_CONCERNS.md` or fresh failures
+     surfaced by `mbx xtask sample-gate --source-only` or a host release-matrix
+     sweep (which open a concrete `TASKS.md` item on failure).
 2. **Keep the assigned outcome on the warm worktree:** Reproduce the failure,
    repair its cause, and test and review the change before merge. After merge,
    confirm publication with the [landing guide](wiki/development/landing.md#confirm-publication-and-continue).
@@ -487,9 +491,14 @@ Requested object verification consumes evidence from that emission.
 
 ## Scope and escalation
 
-- Keep `TASKS.md` strictly as a remaining-work board: delete finished bullets
-  in the same commit as the repair. A ratified decision may add its
-  implementation item.
+- Keep `TASKS.md` strictly as a draining queue of concrete, closable software
+  work: delete finished bullets in the same commit as the repair. Do not add
+  evergreen invariants, stale scan framing headers, or manual/missing-host
+  verification bullets to `TASKS.md`. Standing rules live in `AGENTS.md`,
+  host-qualification runs live in [Rust compiler completion](wiki/drafts/reference/rust_compiler_completion.md#pending-host-qualification-runs)
+  (and spawn a concrete `TASKS.md` item only when a run fails), and GUI checks
+  must be automated rather than left waiting on manual window focus. A ratified
+  decision may add its concrete implementation item.
 - When a ruling or design decision changes how the compiler is built or how
   work is judged, the same PR updates or deletes every instruction that
   described the old way: this file, `.agents/skills/`, `TASKS.md` and the

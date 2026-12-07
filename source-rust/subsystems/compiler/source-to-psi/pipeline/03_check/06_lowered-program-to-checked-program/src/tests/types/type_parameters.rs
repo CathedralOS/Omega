@@ -1063,13 +1063,14 @@ fn a_real_helper_cannot_supply_an_unresolved_requirements_service_reach() {
         crate::lowering::lower_generic(id(1), &bodies, &signatures, &IdTable::default(), &[id(3)])
             .unwrap();
     let verdict = judge(Ok(form)).unwrap();
-    let RouteVerdict::FallBack(refused) = verdict else {
+    let RouteVerdict::Rejected { exceeded, .. } = verdict else {
         panic!("{verdict:?}");
     };
-    assert_eq!(refused.site.in_machine().unwrap().0, id(1));
-    assert_eq!(refused.reason, RefusalReason::Unsupported);
+    assert_eq!(exceeded.len(), 1, "{exceeded:?}");
+    assert_eq!(exceeded[0].machine, id(1));
+    assert_eq!(exceeded[0].axis, crate::ceilings::Axis::Reach);
     assert_eq!(
-        refused.detail,
+        exceeded[0].statement,
         "open abstract service reach cannot establish a finite caller reach limit"
     );
 }
@@ -1799,15 +1800,16 @@ fn an_unselected_callback_cannot_prove_an_empty_reach_ceiling() {
     "#,
     ))
     .unwrap();
-    let RouteVerdict::FallBack(refusal) = verdict else {
+    let RouteVerdict::Rejected { exceeded, .. } = verdict else {
         panic!("{verdict:?}")
     };
-    assert_eq!(refusal.reason, RefusalReason::Unsupported, "{refusal:?}");
+    assert_eq!(exceeded.len(), 1, "{exceeded:?}");
+    assert_eq!(exceeded[0].axis, crate::ceilings::Axis::Reach);
     assert!(
-        refusal
-            .detail
+        exceeded[0]
+            .statement
             .contains("open abstract service reach cannot establish a finite caller reach limit"),
-        "{refusal:?}"
+        "{exceeded:?}"
     );
 }
 
@@ -1932,8 +1934,9 @@ fn a_runtime_callback_remains_finite_beside_an_open_static_requirement() {
     let finite = text.replace(" -> u64\n        {", " -> u64 reaches none\n        {");
     let verdict = judge(callback_form(&finite)).unwrap();
     assert!(
-        matches!(&verdict, RouteVerdict::FallBack(reason)
-        if reason.detail.contains("open abstract service reach cannot establish a finite caller reach limit")),
+        matches!(&verdict, RouteVerdict::Rejected { exceeded, .. }
+        if exceeded.iter().any(|entry| entry.axis == crate::ceilings::Axis::Reach
+            && entry.statement.contains("open abstract service reach cannot establish a finite caller reach limit"))),
         "the static callback still has open reach: {verdict:?}"
     );
     let omitted = text.replace("u64 reaches none;", "u64;");
@@ -4176,4 +4179,327 @@ requires Right == i32 || Right == i64
         ),
         "two independent multi-way families must stay refused: {forms:?}"
     );
+}
+
+#[test]
+fn open_const_generic_call_expressions_judge_arithmetic_bitwise_shifts_and_comparisons() {
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram, TerminalScalarValue,
+    };
+
+    let assert_runs_to = |source: &str, expected: u128| {
+        let verdicts = judge_prepared_source(source);
+        assert!(
+            !verdicts.is_empty()
+                && verdicts
+                    .iter()
+                    .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+            "all forms (generic and closed) must pass: {verdicts:?}"
+        );
+        let Ok(RouteVerdict::Accepted(accepted)) = &verdicts[0] else {
+            unreachable!();
+        };
+        let publication = accepted.publish_invocation().unwrap();
+        let program = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+        let mut instance = program.instantiate(Default::default()).unwrap();
+        let actual = instance
+            .invoke(&mut terminal_work::WorkMeter::with_budget(1_000))
+            .unwrap();
+        assert!(
+            matches!(
+                actual,
+                TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                    TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(value),
+                        ..
+                    }
+                )) if value == expected
+            ),
+            "expected unsigned {expected}, got {actual:?}"
+        );
+    };
+
+    let positive_div = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine div_const<const N: u64, const D: u64>() -> u64
+requires D > 0u64
+ensures result == N / D
+{
+    leaf::<N / D>()
+}
+machine main() -> u64 { div_const::<14u64, 3u64>() }
+"#;
+    assert_runs_to(positive_div, 4);
+
+    // Negative twin: without `requires D > 0u64`, the body's `leaf::<N / D>()`
+    // argument must fail exact-division proof checking.
+    let negative_div = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine div_const<const N: u64, const D: u64>() -> u64 {
+    leaf::<N / D>()
+}
+machine main() -> u64 { div_const::<14u64, 3u64>() }
+"#;
+    let div_verdicts = judge_prepared_source(negative_div);
+    assert!(
+        div_verdicts.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty())
+        ),
+        "open const division without nonzero divisor guard must fail proof checking: {div_verdicts:?}"
+    );
+
+    let positive_rem = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine rem_const<const N: u64, const D: u64>() -> u64
+requires D > 0u64
+ensures result == N % D
+{
+    leaf::<N % D>()
+}
+machine main() -> u64 { rem_const::<14u64, 3u64>() }
+"#;
+    assert_runs_to(positive_rem, 2);
+
+    let negative_rem = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine rem_const<const N: u64, const D: u64>() -> u64 {
+    leaf::<N % D>()
+}
+machine main() -> u64 { rem_const::<14u64, 3u64>() }
+"#;
+    let rem_verdicts = judge_prepared_source(negative_rem);
+    assert!(
+        rem_verdicts.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty())
+        ),
+        "open const remainder without nonzero divisor guard must fail proof checking: {rem_verdicts:?}"
+    );
+
+    let positive_shift = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine shr_const<const N: u64, const S: u64>() -> u64
+requires S < 64u64
+ensures result == (N >> S)
+{
+    leaf::<(N >> S)>()
+}
+machine main() -> u64 { shr_const::<20u64, 2u64>() }
+"#;
+    assert_runs_to(positive_shift, 5);
+
+    let negative_shift = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine shr_const<const N: u64, const S: u64>() -> u64 {
+    leaf::<(N >> S)>()
+}
+machine main() -> u64 { shr_const::<20u64, 2u64>() }
+"#;
+    let shift_verdicts = judge_prepared_source(negative_shift);
+    assert!(
+        shift_verdicts.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty())
+        ),
+        "open const shift without shift-count bound must fail proof checking: {shift_verdicts:?}"
+    );
+
+    let positive_bitwise_and_bool = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine leaf_flag<const Flag: bool>() -> u64
+ensures result <= 1u64
+{
+    transition { Flag -> 1u64, _ -> 0u64 }
+}
+machine require_flag<const Flag: bool>() -> u64
+requires Flag
+ensures result == 1u64
+{
+    1u64
+}
+machine combine<const N: u64, const M: u64, const B: bool>() -> u64
+requires N < M
+{
+    let masked: u64 = leaf::<(N & 15u64) | 2u64>();
+    let inverted: u64 = leaf::<(~N) & 15u64>();
+    let cmp: u64 = require_flag::<(N < M)>();
+    let flipped: u64 = leaf_flag::<!B>();
+    masked + inverted + cmp + flipped
+}
+machine main() -> u64 { combine::<21u64, 30u64, false>() }
+"#;
+    // (21 & 15) | 2 = 7; (~21) & 15 = 10; (21 < 30) = 1; !false = 1 => 19.
+    assert_runs_to(positive_bitwise_and_bool, 19);
+
+    let negative_comparison =
+        positive_bitwise_and_bool.replace("requires N < M", "requires N <= M");
+    let comparison_verdicts = judge_prepared_source(&negative_comparison);
+    assert!(
+        comparison_verdicts.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty())
+        ),
+        "open const comparison without strict ordering guard must fail proof checking: {comparison_verdicts:?}"
+    );
+}
+
+fn assert_prepared_runs_to(source: &str, expected: u128) {
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram, TerminalScalarValue,
+    };
+
+    let verdicts = judge_prepared_source(source);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "all forms (generic and closed) must pass: {verdicts:?}"
+    );
+    let Ok(RouteVerdict::Accepted(accepted)) = &verdicts[0] else {
+        unreachable!();
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let program = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = program.instantiate(Default::default()).unwrap();
+    let actual = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(1_000))
+        .unwrap();
+    assert!(
+        matches!(
+            actual,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                TerminalScalarValue::Integer {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(value),
+                    ..
+                }
+            )) if value == expected
+        ),
+        "expected unsigned {expected}, got {actual:?}"
+    );
+}
+
+#[test]
+fn match_returns_rigid_type_parameter_and_specializes() {
+    let generic_pick = r#"
+machine entry<T>(flag: bool, a: T, b: T) -> T {
+    match flag {
+        true -> a,
+        false -> b,
+    }
+}
+"#;
+    let verdict = judge(Ok(parameter_form(generic_pick))).expect("rigid match elaborates");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let specialized = r#"
+data Pair { left: u64; right: u64; }
+machine pick<T>(flag: bool, a: T, b: T) -> T {
+    match flag {
+        true -> a,
+        false -> b,
+    }
+}
+machine main() -> u64 {
+    let x: u64 = pick::<u64>(true, 10u64, 20u64);
+    let y: u64 = pick::<u64>(false, 10u64, 20u64);
+    let p: Pair = pick::<Pair>(
+        false,
+        Pair { left: 1u64, right: 2u64 },
+        Pair { left: 3u64, right: 4u64 },
+    );
+    x +% y +% p.right
+}
+"#;
+    assert_prepared_runs_to(specialized, 34);
+
+    let mismatched_arms = r#"
+machine entry<T, U>(flag: bool, a: T, b: U) -> T {
+    match flag {
+        true -> a,
+        false -> b,
+    }
+}
+"#;
+    let typed = crate::tests::boundary_calls::typed(mismatched_arms);
+    let entry = crate::tests::boundary_calls::entry(&typed);
+    let refusal = crate::lowering::elaborate_generic(&typed, entry)
+        .expect_err("mismatched rigid arm types must reject");
+    assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+}
+
+#[test]
+fn match_on_float_subject_lowers_checks_and_runs_ieee_equality() {
+    let positive = r#"
+machine classify64(x: f64) -> u64 ensures result <= 3u64 {
+    match x {
+        0.0 -> 1u64,
+        1.5 -> 2u64,
+        _ -> 3u64,
+    }
+}
+machine classify32(x: f32) -> u64 ensures result <= 7u64 {
+    match x {
+        2.5 -> 7u64,
+        _ -> 4u64,
+    }
+}
+machine guarded64(x: f64, flag: bool) -> u64 ensures result <= 10u64 {
+    match x {
+        0.0 if flag -> 10u64,
+        0.0 -> 5u64,
+        _ -> 1u64,
+    }
+}
+machine main() -> u64 {
+    classify64(0.0f64)
+        +% classify64(-0.0f64)
+        +% classify64(1.5f64)
+        +% classify64(9.0f64)
+        +% classify32(2.5f32)
+        +% classify32(-0.0f32)
+        +% guarded64(-0.0f64, true)
+        +% guarded64(-0.0f64, false)
+}
+"#;
+    // 1 + 1 + 2 + 3 + 7 + 4 + 10 + 5 = 33.
+    assert_prepared_runs_to(positive, 33);
+
+    let missing_wildcard = r#"
+machine main(x: f64) -> u64 {
+    match x {
+        0.0 -> 1u64,
+        1.5 -> 2u64,
+    }
+}
+"#;
+    let typed = crate::tests::boundary_calls::try_typed(missing_wildcard);
+    match typed {
+        Err(diagnostic) => assert!(!diagnostic.message.is_empty()),
+        Ok(typed) => {
+            let entry = crate::tests::build_purpose::symbol(&typed, "main");
+            let verdict = judge(crate::lowering::elaborate_closure(&typed, entry))
+                .expect("elaborates for coverage rejection");
+            assert!(
+                matches!(verdict, RouteVerdict::Rejected { .. }),
+                "float match without wildcard must reject: {verdict:?}"
+            );
+        }
+    }
+
+    let wrong_pattern_type = r#"
+machine main(x: f64) -> u64 {
+    match x {
+        0u64 -> 1u64,
+        _ -> 2u64,
+    }
+}
+"#;
+    let typed = crate::tests::boundary_calls::try_typed(wrong_pattern_type);
+    match typed {
+        Err(diagnostic) => assert!(!diagnostic.message.is_empty()),
+        Ok(typed) => {
+            let entry = crate::tests::build_purpose::symbol(&typed, "main");
+            let refusal = crate::lowering::elaborate_closure(&typed, entry)
+                .expect_err("mismatched u64 pattern on f64 subject must reject");
+            assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+        }
+    }
 }

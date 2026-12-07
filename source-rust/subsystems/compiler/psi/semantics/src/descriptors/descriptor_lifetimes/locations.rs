@@ -253,6 +253,34 @@ impl<'a> StructuralTypeIndex<'a> {
         self.slot(id).unique().map(|index| &self.types[index])
     }
 
+    pub(crate) fn is_descriptor(&self, id: StructuralTypeId) -> bool {
+        self.unique(id)
+            .is_some_and(|declaration| declaration.shape.is_view_descriptor())
+    }
+
+    pub(crate) fn canonical_descriptor_location(
+        &self,
+        root: PlaceId,
+        root_type: StructuralTypeId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Option<DescriptorLocation> {
+        let path = path
+            .iter()
+            .map(|segment| match segment {
+                CanonicalStructuralPathSegment::Field(field) => {
+                    DescriptorPathSegment::Field(*field)
+                }
+                CanonicalStructuralPathSegment::FixedIndex(index) => {
+                    DescriptorPathSegment::FixedIndex(*index)
+                }
+                CanonicalStructuralPathSegment::Case(case) => DescriptorPathSegment::Case(*case),
+                CanonicalStructuralPathSegment::Referent => DescriptorPathSegment::Referent,
+            })
+            .collect::<Vec<_>>();
+        self.resolved_path(root_type, &path, |_, _, _| None)?;
+        Some(DescriptorLocation { root, path })
+    }
+
     pub(crate) fn descriptor_location(
         &self,
         root: PlaceId,
@@ -576,6 +604,28 @@ pub fn view_element_descriptor_prefix(
     root_type: StructuralTypeId,
     path: &[DescriptorPathSegment],
 ) -> Result<Option<usize>, &'static str> {
+    view_element_descriptor_prefix_with(types, root_type, path, false)
+}
+
+/// Like [`view_element_descriptor_prefix`], for a post-`backing` resolved
+/// lineage that may legitimately chain through earlier captured view elements
+/// or stored references (for example `partitions[selected].records[position]`
+/// or `items[i].state.Referent`). Returns the innermost view descriptor
+/// prefix after the last `Referent`, if any.
+pub fn resolved_view_element_descriptor_prefix(
+    types: &[StructuralTypeDeclaration],
+    root_type: StructuralTypeId,
+    path: &[DescriptorPathSegment],
+) -> Result<Option<usize>, &'static str> {
+    view_element_descriptor_prefix_with(types, root_type, path, true)
+}
+
+fn view_element_descriptor_prefix_with(
+    types: &[StructuralTypeDeclaration],
+    root_type: StructuralTypeId,
+    path: &[DescriptorPathSegment],
+    allow_chained_captures: bool,
+) -> Result<Option<usize>, &'static str> {
     let mut tip = Some(root_type);
     let mut case_fields = None;
     let mut element = None;
@@ -621,6 +671,7 @@ pub fn view_element_descriptor_prefix(
             )
             && owner.shape.is_view_descriptor()
             && element.replace(position).is_some()
+            && !allow_chained_captures
         {
             return Err("an inner view needs its own captured descriptor");
         }
@@ -652,7 +703,11 @@ pub fn view_element_descriptor_prefix(
             }
             DescriptorPathSegment::Referent if case_fields.is_none() => {
                 if element.is_some() {
-                    return Err("reference backing beneath an unresolved element selector");
+                    if allow_chained_captures {
+                        element = None;
+                    } else {
+                        return Err("reference backing beneath an unresolved element selector");
+                    }
                 }
                 let StructuralTypeShape::Reference { referent, .. } = owner.shape else {
                     return Err("a loan referent has no reference descriptor");

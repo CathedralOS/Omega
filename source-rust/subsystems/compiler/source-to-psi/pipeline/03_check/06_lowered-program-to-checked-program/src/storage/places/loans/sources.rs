@@ -523,36 +523,18 @@ impl<'a> super::super::Storage<'a> {
         let backing = self.backing(references, raw, at.0, at.1 as usize, concerns)?;
         if let Some(resolved) = backing.single_place() {
             let root_type = self.root_type(resolved.root, concerns)?;
-            // A post-`backing` lineage such as `items[i].state.Referent`
-            // legitimately crosses a stored reference inside an element of a
-            // view (`let item = @items[i]; inspect(item.state)`). Its loan
-            // targets that referent, not `items`'s own element payload, so do
-            // not treat an element selector before the last `Referent` as an
-            // unexpanded view-element capture.
-            let referent_beneath_view_element = match resolved
-                .segments
-                .iter()
-                .rposition(|step| *step == terminal_check_tables::bindings::Segment::Referent)
-            {
-                Some(last_referent) => {
-                    terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
-                        self.types,
-                        root_type,
-                        &resolved.segments[..last_referent],
-                    )
-                    .map_err(|reason| self.foreign(concerns, reason))?
-                    .is_some()
-                }
-                None => false,
-            };
-            if !referent_beneath_view_element
-                && let Some(position) =
-                    terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
-                        self.types,
-                        root_type,
-                        &resolved.segments,
-                    )
-                    .map_err(|reason| self.foreign(concerns, reason))?
+            // A post-`backing` lineage can legitimately chain through earlier
+            // captured view elements or stored references (such as
+            // `partitions[selected].records[position]` or
+            // `items[i].state.Referent`). Use the innermost view descriptor
+            // after the last `Referent`, if any.
+            if let Some(position) =
+                terminal_semantics::descriptor_lifetimes::resolved_view_element_descriptor_prefix(
+                    self.types,
+                    root_type,
+                    &resolved.segments,
+                )
+                .map_err(|reason| self.foreign(concerns, reason))?
             {
                 let prefix = super::super::Lineage {
                     root: resolved.root,

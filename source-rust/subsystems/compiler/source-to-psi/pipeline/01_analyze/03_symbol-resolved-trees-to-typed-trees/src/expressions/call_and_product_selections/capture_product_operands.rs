@@ -377,7 +377,11 @@ impl Capture<'_> {
             )
             .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid));
         }
-        Source::AliasUse { application, declaration_source, .. } => {
+        Source::AliasUse {
+            application,
+            provenance,
+            ..
+        } => {
             let (declaration, name) = match application.as_ref() {
                 Source::Named { symbol, name, .. } => (*symbol, name),
                 Source::Generic(generic) => (generic.base_symbol, &generic.base_name),
@@ -389,7 +393,10 @@ impl Capture<'_> {
                 }
             };
             crate::types::type_reference::alias_uses::check_declaration(
-                source, declaration, *declaration_source, name.source_span(),
+                source,
+                declaration,
+                provenance.declaration_source,
+                name.source_span(),
             )?;
             // Product formation checks the written arguments and substitutes the
             // selected alias's own expansion in its declaring scope.

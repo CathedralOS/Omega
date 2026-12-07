@@ -452,17 +452,18 @@ impl TypedTrees {
                         return candidates;
                     }
                 }
-                self.with_captured_declarations_for_instance(owner, |rows| {
-                    for &(handle, position) in rows {
-                        let template = self.captured_machine_applications.get(handle).declarations
-                            [position as usize]
-                            .template;
-                        candidates.include(template);
-                        if matches!(candidates, LifetimeTemplateCandidates::Ambiguous) {
-                            break;
-                        }
+                for &(handle, position) in self
+                    .captured_machine_applications
+                    .declarations_for_instance(owner)
+                {
+                    let template = self.captured_machine_applications.get(handle).declarations
+                        [position as usize]
+                        .template;
+                    candidates.include(template);
+                    if matches!(candidates, LifetimeTemplateCandidates::Ambiguous) {
+                        break;
                     }
-                });
+                }
                 candidates
             },
             |symbol| self.retained_static_machine_contract(symbol).is_some(),
@@ -661,15 +662,19 @@ impl TypedTrees {
         definition: data::DataDefinition,
         is_closed: bool,
     ) {
-        while self.tables.data_application_definitions.len()
-            < self.type_reference_table.type_reference_count()
-        {
-            self.tables
-                .data_application_definitions
-                .insert(crate::source_state::DataApplicationView::default());
+        let target = self.type_reference_table.type_reference_count();
+        let current = self.tables.data_application_definitions.len();
+        if current < target {
+            self.tables.data_application_definitions.extend_shared(
+                target - current,
+                crate::source_state::DataApplicationView::default(),
+            );
         }
         let row = Handle::from_parts(application.arena_index(), application.generation());
-        let definition = self.tables.data_definitions.insert(definition);
+        let definition = self
+            .tables
+            .data_definitions
+            .insert_application_view(definition);
         self.tables.data_application_definitions.set(
             row,
             crate::source_state::DataApplicationView {

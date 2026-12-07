@@ -389,26 +389,33 @@ impl crate::Bindings for AtJoin<'_, '_> {
                     ty,
                 );
             }
-            match terminal_semantics::substitution::clauses::bind_fixed_read(self, root, path, ty) {
-                // A cell of this machine's shared input that no fixed
-                // position names keeps its entry contents at every arrival,
-                // so the join states it over that input as entry clauses do.
-                Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_))
-                    if let Some(read) = self.inputs.storage.entry_read(
-                        self.inputs.tables,
-                        &Lineage {
-                            root,
-                            segments: Vec::new(),
-                        },
-                        path,
-                        ty,
-                        EntryContents::MaybeWritten,
-                    ) =>
-                {
-                    Ok(read)
-                }
-                other => other,
+            if let Some(fixed) = super::fixed_read_segments(path) {
+                return crate::Bindings::field(
+                    self,
+                    semantic_vocabulary::ContentPlaceVersion::Current,
+                    root,
+                    &fixed,
+                    ty,
+                );
             }
+            // A cell of this machine's shared input that no fixed
+            // position names keeps its entry contents at every arrival,
+            // so the join states it over that input as entry clauses do.
+            self.inputs
+                .storage
+                .entry_read(
+                    self.inputs.tables,
+                    &Lineage {
+                        root,
+                        segments: Vec::new(),
+                    },
+                    path,
+                    ty,
+                    EntryContents::MaybeWritten,
+                )
+                .ok_or(crate::Unbound::Unproved(
+                    "indexed clause needs a current observation of its selected storage",
+                ))
         }
     }
 
@@ -634,6 +641,39 @@ mod tests {
                     if refusal.reason == RefusalReason::ForeignIdentity
             ),
             "callable field should refuse as ForeignIdentity"
+        );
+
+        let fixed_read = crate::Bindings::structural_read(
+            &mut at_join,
+            root,
+            &[semantic_vocabulary::ScalarReadProjection::Static(path[0])],
+            ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+        );
+        assert!(
+            matches!(fixed_read, Ok(ScalarTerm::IeeeFloatField { .. })),
+            "fixed outer structural_read must bind cleanly in AtJoin"
+        );
+
+        let runtime_index =
+            semantic_vocabulary::ScalarReadProjection::Index(Box::new(ScalarTerm::value(
+                ValueId::new(1).unwrap(),
+                ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        64,
+                    )
+                    .unwrap(),
+                ),
+            )));
+        let non_fixed = crate::Bindings::structural_read(
+            &mut at_join,
+            root,
+            &[runtime_index],
+            ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+        );
+        assert!(
+            matches!(non_fixed, Err(crate::Unbound::Unproved(_))),
+            "unobserved runtime-indexed outer read in AtJoin must return Unproved, not Unsupported"
         );
     }
 }

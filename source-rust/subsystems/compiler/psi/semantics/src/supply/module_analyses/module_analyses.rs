@@ -58,6 +58,31 @@ type BoundaryCall = (semantic_vocabulary::BoundaryMachineId, MachineId);
 
 const SLOT_KINDS: usize = 4;
 
+fn machine_has_borrowed_storage(module: &TerminalModule, machine: &TerminalMachine) -> bool {
+    machine
+        .structural_parameters
+        .iter()
+        .map(|parameter| parameter.structural_type)
+        .chain(machine.blocks.iter().flat_map(|block| {
+            block
+                .structural_parameters
+                .iter()
+                .map(|parameter| parameter.structural_type)
+        }))
+        .chain(machine.operations().filter_map(|operation| {
+            operation
+                .result
+                .as_structural()
+                .map(|result| result.structural_type)
+        }))
+        .any(|ty| {
+            terminal_psi::structural_type_has_borrowed_storage_by(
+                |id| module.structural_type(id),
+                ty,
+            )
+        })
+}
+
 fn kind_index(kind: DescriptorSlotKind) -> usize {
     match kind {
         DescriptorSlotKind::Views => 0,
@@ -863,6 +888,84 @@ impl<'m> ModuleAnalyses<'m> {
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .map(DescriptorRows::Owned)
+    }
+
+    /// Returns the sorted set of machines that can have newly exposed
+    /// reference-end candidates after editing `local_only` (non-invoking local
+    /// cleanup rosters) and `summary_changed` (machines whose callee summary
+    /// may have changed). Includes every machine in `local_only`, every machine
+    /// in `summary_changed`, and every transitive caller of `summary_changed`
+    /// recorded in the warm borrowed-storage row family.
+    ///
+    /// Returns `None` when the module contains dynamic calls, any required row
+    /// failed or is cold, or an identity is missing, so callers fall back
+    /// conservatively to scanning the full module.
+    pub fn reference_end_affected_machines(
+        &self,
+        local_only: &[MachineId],
+        summary_changed: &[MachineId],
+    ) -> Option<Vec<MachineId>> {
+        let mut affected = Vec::with_capacity(local_only.len() + summary_changed.len());
+        affected.extend_from_slice(local_only);
+        affected.extend_from_slice(summary_changed);
+        if summary_changed.is_empty() {
+            affected.sort_unstable();
+            affected.dedup();
+            return Some(affected);
+        }
+        if !self.dynamic_slots().is_empty() {
+            return None;
+        }
+        let n = self.module.machines.len();
+        let mut edited_slot = vec![false; n];
+        let mut queue = Vec::with_capacity(summary_changed.len());
+        let mut reached = vec![false; n];
+        for &id in local_only {
+            let slot = self.machine_slots.slot(id)?;
+            edited_slot[slot] = true;
+        }
+        for &id in summary_changed {
+            let slot = self.machine_slots.slot(id)?;
+            edited_slot[slot] = true;
+            if !reached[slot] {
+                reached[slot] = true;
+                queue.push(slot);
+            }
+        }
+        let family = self.family(DescriptorSlotKind::BorrowedStorage);
+        let mut callers: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (slot, machine) in self.module.machines.iter().enumerate() {
+            let row = if let Some(existing) = family.by_slot[slot].get() {
+                existing.as_ref().ok()?
+            } else if edited_slot[slot] {
+                self.shared_row(DescriptorSlotKind::BorrowedStorage, family, slot)
+                    .as_ref()
+                    .ok()?
+            } else if !machine.blocks.is_empty()
+                && machine_has_borrowed_storage(self.module, machine)
+            {
+                // Row family is not warm from a prior full pass; fall back.
+                return None;
+            } else {
+                continue;
+            };
+            for &callee in &row.callees {
+                let callee_slot = self.machine_slots.slot(callee)?;
+                callers[callee_slot].push(slot);
+            }
+        }
+        while let Some(callee_slot) = queue.pop() {
+            for &caller_slot in &callers[callee_slot] {
+                if !reached[caller_slot] {
+                    reached[caller_slot] = true;
+                    affected.push(self.module.machines[caller_slot].id);
+                    queue.push(caller_slot);
+                }
+            }
+        }
+        affected.sort_unstable();
+        affected.dedup();
+        Some(affected)
     }
 
     /// A descriptor analysis of one closure's rows that reads this bundle's

@@ -59,6 +59,73 @@ fn a_shared_type_specialization_uses_each_callers_borrowed_arguments() {
 }
 
 #[test]
+fn explicit_call_lifetimes_pin_expression_and_statement_inputs() {
+    let source = r#"
+        machine count<'a>(bytes: @'a [u8]) -> u64 { bytes.length }
+        machine observe<'a>(bytes: @'a [u8]) {}
+        machine forward<'left, 'right>(left: @'left [u8], right: @'right [u8]) -> u64 {
+            observe::<'left>(left);
+            count::<'left>(left)
+        }
+        machine build_entry() crashes? Trap {
+            let length: u64 = forward("abc", "de");
+            transition length == 3u64 { true -> done(), _ -> wrong() }
+            machine done() {}
+            machine wrong() crashes Trap { crash Trap; }
+        }
+    "#;
+    crate::tests::build_purpose::execute_unit(source);
+    for callee in ["observe", "count"] {
+        let bad = source.replace(
+            &format!("{callee}::<'left>(left)"),
+            &format!("{callee}::<'left>(right)"),
+        );
+        let reason = refusal(&bad);
+        assert!(
+            reason.contains("distinct lifetime")
+                && reason.contains("'left")
+                && reason.contains("'right"),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+fn explicit_call_lifetimes_leave_the_type_argument_in_its_own_position() {
+    let source = r#"
+        machine keep<'a, T>(bytes: @'a [u8], value: T) -> T { move value }
+        machine forward<'left>(bytes: @'left [u8]) -> u64 {
+            keep::<'left, u64>(bytes, 7u64)
+        }
+        machine build_entry() crashes? Trap {
+            transition forward("bytes") == 7u64 { true -> done(), _ -> wrong() }
+            machine done() {}
+            machine wrong() crashes Trap { crash Trap; }
+        }
+    "#;
+    crate::tests::build_purpose::execute_unit(source);
+}
+
+#[test]
+fn an_explicit_call_result_cannot_be_rebound_by_its_destination() {
+    let source = "
+        machine keep<'chosen>(bytes: @'chosen [u8]) -> @'chosen [u8] { bytes }
+        machine forward<'left, 'right>(left: @'left [u8], right: @'right [u8]) -> @'right [u8] {
+            keep::<'left>(left)
+        }
+        machine build_entry() {}
+    ";
+    accepted(&source.replace("keep::<'left>(left)", "keep::<'right>(right)"));
+    let reason = refusal(source);
+    assert!(
+        reason.contains("distinct lifetime")
+            && reason.contains("'left")
+            && reason.contains("'right"),
+        "{reason}"
+    );
+}
+
+#[test]
 fn an_explicit_borrowed_type_argument_constrains_a_single_runtime_operand() {
     let reason = refusal(
         "data Packet<'storage> { byte: @'storage u8; }

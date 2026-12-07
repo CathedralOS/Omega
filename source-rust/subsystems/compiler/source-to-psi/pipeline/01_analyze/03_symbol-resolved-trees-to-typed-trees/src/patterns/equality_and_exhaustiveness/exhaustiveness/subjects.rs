@@ -281,10 +281,8 @@ pub(super) fn name_declared_type(
             continue;
         }
         let parameters = scope.program.state_parameters(scope.state.parameters);
-        if let Some(position) = scope
-            .program
-            .resolution_indexes
-            .parameter_position(parameters, symbol)
+        if let Some(position) =
+            crate::source_resolved::lookup_indexes::parameter_position(parameters, symbol)
             && let Some(parameter) = parameters.get(position as usize)
             && parameter.symbol == symbol
         {
@@ -331,11 +329,7 @@ pub(super) fn field_declared_type(
     } else {
         parent
     };
-    let position = scope
-        .program
-        .resolution_indexes
-        .data_definition_position(&scope.program.data_definitions, owner)?;
-    let definition = &scope.program.data_definitions[position as usize];
+    let definition = scope.program.data_definitions.by_symbol(owner)?;
     if definition.symbol != owner {
         return None;
     }
@@ -364,8 +358,8 @@ pub(super) fn data_index_for_type(
 ) -> Option<usize> {
     match type_reference {
         TypeReference::Named { symbol, .. } => program
-            .resolution_indexes
-            .data_definition_position(&program.data_definitions, *symbol)
+            .data_definitions
+            .position_by_symbol(*symbol)
             .map(|position| position as usize),
         TypeReference::Generic(generic) => program.data_definitions.iter().position(|definition| {
             matches!(

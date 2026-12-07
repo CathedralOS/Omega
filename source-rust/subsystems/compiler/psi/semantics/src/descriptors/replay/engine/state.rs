@@ -8,6 +8,10 @@ use super::*;
 pub(crate) struct Slots {
     pub(super) values: LocationMap<Arc<Value>>,
     pub(super) alias_index: Option<AliasIndex>,
+    /// Conservative sorted set of roots that may hold a non-empty projected
+    /// slot with value `None`, letting `State::unknown_prefixes` skip roots
+    /// with no unknown projections in O(1).
+    pub(super) unknown_projected_roots: Arc<Vec<PlaceId>>,
 }
 
 #[derive(Clone, Debug)]
@@ -15,7 +19,7 @@ pub(super) struct AliasIndex {
     // Sorted independent roots. The flag includes direct projections when
     // the root itself cannot redirect them through a reference or view.
     pub(super) independent: Arc<[(PlaceId, bool)]>,
-    pub(super) indirect: Arc<BTreeSet<DescriptorLocation>>,
+    pub(super) indirect: Arc<Vec<DescriptorLocation>>,
 }
 
 impl AliasIndex {
@@ -30,6 +34,27 @@ impl AliasIndex {
             && (!self.independent[index].1
                 || location.path.contains(&DescriptorPathSegment::Referent)
                 || location.path.last() == Some(&DescriptorPathSegment::UnknownContents))
+    }
+
+    fn insert_indirect(&mut self, location: DescriptorLocation) {
+        if let Err(pos) = self.indirect.binary_search(&location) {
+            Arc::make_mut(&mut self.indirect).insert(pos, location);
+        }
+    }
+
+    fn remove_descendants_strict(&mut self, root: &DescriptorLocation) {
+        if self.indirect.is_empty() {
+            return;
+        }
+        let start = self.indirect.partition_point(|key| key < root);
+        let desc_start = start + usize::from(self.indirect.get(start) == Some(root));
+        let mut desc_end = desc_start;
+        while desc_end < self.indirect.len() && root.contains(&self.indirect[desc_end]) {
+            desc_end += 1;
+        }
+        if desc_end > desc_start {
+            Arc::make_mut(&mut self.indirect).drain(desc_start..desc_end);
+        }
     }
 }
 
@@ -49,22 +74,47 @@ impl Slots {
         self.values.get(location).map(Arc::as_ref)
     }
 
+    pub(in crate::descriptors::replay) fn get_whole(&self, root: PlaceId) -> Option<&Value> {
+        self.values.get_whole(root).map(Arc::as_ref)
+    }
+
     pub(in crate::descriptors::replay) fn insert(
         &mut self,
         location: DescriptorLocation,
         value: Value,
     ) {
-        self.insert_shared(location, Arc::new(value));
+        let shared = Arc::new(value);
+        self.insert_shared(location, shared);
+    }
+
+    fn record_unknown_projected(&mut self, root: PlaceId) {
+        if let Err(pos) = self.unknown_projected_roots.binary_search(&root) {
+            Arc::make_mut(&mut self.unknown_projected_roots).insert(pos, root);
+        }
+    }
+
+    pub(super) fn may_have_unknown_projected(&self, root: PlaceId) -> bool {
+        !self.unknown_projected_roots.is_empty()
+            && self.unknown_projected_roots.binary_search(&root).is_ok()
     }
 
     fn insert_shared(&mut self, location: DescriptorLocation, value: Arc<Value>) {
-        if let Some(index) = &mut self.alias_index
-            && index.may_redirect(&location)
-            && !self.values.contains_key(&location)
-        {
-            Arc::make_mut(&mut index.indirect).insert(location.clone());
+        if !location.path.is_empty() && value.is_none() {
+            self.record_unknown_projected(location.root);
         }
-        self.values.insert(location, value);
+        let Slots {
+            values,
+            alias_index,
+            ..
+        } = self;
+        let may_redirect = alias_index
+            .as_ref()
+            .is_some_and(|index| index.may_redirect(&location));
+        values.insert_tracking_new(location, value, |inserted| {
+            if may_redirect && let Some(index) = alias_index {
+                index.insert_indirect(inserted.clone());
+            }
+        });
     }
 
     /// Independent storage can match only below a written prefix. Every
@@ -134,21 +184,38 @@ impl Slots {
         root: DescriptorLocation,
         value: Value,
     ) {
-        let descendants = self
-            .values
-            .descendants(&root)
-            .filter(|(key, _)| *key != &root)
-            .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>();
-        for key in descendants {
-            self.values.remove(&key);
-            if let Some(index) = &mut self.alias_index
-                && index.indirect.contains(&key)
-            {
-                Arc::make_mut(&mut index.indirect).remove(&key);
-            }
+        if !root.path.is_empty() && value.is_none() {
+            self.record_unknown_projected(root.root);
         }
-        self.insert(root, value);
+        let shared = Arc::new(value);
+        let Slots {
+            values,
+            alias_index,
+            ..
+        } = self;
+        let may_redirect = alias_index
+            .as_ref()
+            .is_some_and(|index| index.may_redirect(&root));
+        let mut removed_root_key = None;
+        let had_descendants = {
+            let root_for_indirect = if alias_index.is_some() {
+                Some(root.clone())
+            } else {
+                None
+            };
+            let had = values.replace_subtree(root, shared, |inserted| {
+                if may_redirect && let Some(index) = alias_index {
+                    index.insert_indirect(inserted.clone());
+                }
+            });
+            if had {
+                removed_root_key = root_for_indirect;
+            }
+            had
+        };
+        if had_descendants && let (Some(index), Some(root_key)) = (alias_index, removed_root_key) {
+            index.remove_descendants_strict(&root_key);
+        }
     }
 }
 
@@ -404,26 +471,25 @@ pub(super) fn merge_state(existing: &mut State, incoming: &State) -> bool {
         changed = true;
     }
     existing.contents_invalidated |= incoming.contents_invalidated;
-    for query in before
-        .contents
-        .keys()
-        .chain(incoming.contents.keys())
-        .cloned()
-        .collect::<BTreeSet<_>>()
-    {
-        let value = match (
-            before.effect_contents(&query),
-            incoming.effect_contents(&query),
-        ) {
-            (Some(mut left), Some(right)) => {
-                left.extend(right);
-                Some(left)
+    if !(before.contents.is_empty() && incoming.contents.is_empty()) {
+        for query in before
+            .contents
+            .keys()
+            .chain(incoming.contents.keys())
+            .cloned()
+            .collect::<BTreeSet<_>>()
+        {
+            let value = match (
+                before.effect_contents(&query),
+                incoming.effect_contents(&query),
+            ) {
+                (Some(left), Some(right)) => Some(left.union_with(&right)),
+                _ => None,
+            };
+            if existing.contents.get(&query) != Some(&value) {
+                existing.contents_mut().insert(query, value);
+                changed = true;
             }
-            _ => None,
-        };
-        if existing.contents.get(&query) != Some(&value) {
-            existing.contents_mut().insert(query, value);
-            changed = true;
         }
     }
     let prior_cases = before.cases.clone();
@@ -440,7 +506,7 @@ pub(super) fn merge_state(existing: &mut State, incoming: &State) -> bool {
     );
     changed
 }
-pub(super) fn is_empty_case_slot(origins: &BTreeSet<Origin>) -> bool {
+pub(super) fn is_empty_case_slot(origins: &OriginSet) -> bool {
     origins.len() == 1
         && matches!(
             origins.first(),
@@ -486,7 +552,7 @@ pub(super) fn merge_slots(
                     } else if left.is_subset(right) {
                         Arc::clone(value)
                     } else {
-                        Arc::new(Some(left.union(right).cloned().collect()))
+                        Arc::new(Some(left.union_with(right)))
                     }
                 }
                 _ => Arc::clone(unknown.get_or_insert_with(|| Arc::new(None))),
@@ -527,25 +593,26 @@ impl State {
         query: &'state DescriptorContentsQuery,
         depth: usize,
     ) -> impl Iterator<Item = &'state DescriptorLocation> {
-        self.slots
-            .values
-            .descendants(DescriptorLocation::whole(query.root))
-            .filter_map(move |(prefix, value)| {
-                (value.is_none()
-                    && !prefix.path.is_empty()
-                    && prefix.path.len() <= depth
-                    && prefix.path.iter().zip(&query.steps).all(|(segment, step)| {
-                        matches!(step, DescriptorContentsStep::Address(actual) if actual == segment)
-                            || matches!(
-                                (segment, step),
-                                (
-                                    DescriptorPathSegment::FixedIndex(_),
-                                    DescriptorContentsStep::Element { .. }
-                                )
+        let rows = if self.slots.may_have_unknown_projected(query.root) {
+            self.slots.values.projected_rows(query.root)
+        } else {
+            &[]
+        };
+        rows.iter().filter_map(move |(prefix, value)| {
+            (value.is_none()
+                && prefix.path.len() <= depth
+                && prefix.path.iter().zip(&query.steps).all(|(segment, step)| {
+                    matches!(step, DescriptorContentsStep::Address(actual) if actual == segment)
+                        || matches!(
+                            (segment, step),
+                            (
+                                DescriptorPathSegment::FixedIndex(_),
+                                DescriptorContentsStep::Element { .. }
                             )
-                    }))
-                .then_some(prefix)
-            })
+                        )
+                }))
+            .then_some(prefix)
+        })
     }
 
     pub(crate) fn slots_mut(&mut self) -> &mut Slots {
@@ -593,11 +660,11 @@ impl State {
             .take_while(move |(query, _)| query.root == root)
     }
 
-    pub(super) fn incoming_effect(query: &DescriptorContentsQuery) -> BTreeSet<Origin> {
-        BTreeSet::from([Origin::IncomingContents(
+    pub(super) fn incoming_effect(query: &DescriptorContentsQuery) -> OriginSet {
+        OriginSet::singleton(Origin::IncomingContents(
             query.clone(),
             Projection::new(&[]),
-        )])
+        ))
     }
 
     pub(super) fn effect_contents(&self, query: &DescriptorContentsQuery) -> Value {

@@ -2,9 +2,11 @@
 //! constants. Turn explicitly selected assumptions into ordinary Pi/Lambda
 //! binders, retaining every independent assumption and checking both judgments.
 
+use crate::certificate::verify_certificate_judgment_with_signature;
+use crate::typing::InferredTypes;
 use crate::{
     Budget, Context, CoreError, Declaration, MathematicalCertificate, Signature, Term, TermArena,
-    TermHandle, check_signature, infer_sort, verify_mathematical_certificate,
+    TermHandle, infer_sort, verify_mathematical_certificate,
 };
 
 #[derive(Debug)]
@@ -434,11 +436,36 @@ pub fn abstract_certificate_assumptions(
     selected: &[u32],
     budget: &mut Budget,
 ) -> Result<AbstractedCertificate, CertificateAbstractionError> {
+    abstract_certificate_assumptions_with_signature(arena, certificate, None, selected, budget)
+}
+
+pub(crate) fn abstract_certificate_assumptions_with_signature(
+    arena: &mut TermArena,
+    certificate: &MathematicalCertificate,
+    checked: Option<(Signature, InferredTypes)>,
+    selected: &[u32],
+    budget: &mut Budget,
+) -> Result<AbstractedCertificate, CertificateAbstractionError> {
     let source_slots = arena
         .len()
         .checked_add(1)
         .ok_or(CertificateAbstractionError::DepthOverflow)?;
-    verify_mathematical_certificate(arena, certificate, budget)?;
+    if let Some((signature, mut inferred)) = checked
+        && arena.is_all_valid_and_interned()
+    {
+        verify_certificate_judgment_with_signature(
+            arena,
+            &signature,
+            &mut inferred,
+            certificate.level_arity,
+            &certificate.context,
+            certificate.term,
+            certificate.expected,
+            budget,
+        )?;
+    } else {
+        verify_mathematical_certificate(arena, certificate, budget)?;
+    }
     let selection = parameter_bindings(&certificate.signature, selected)?;
     let mut dependent = Vec::with_capacity(certificate.signature.len());
     let mut bindings = Vec::with_capacity(certificate.signature.len());
@@ -604,15 +631,26 @@ pub fn abstract_judgment_type(
     selected: &[u32],
     budget: &mut Budget,
 ) -> Result<AbstractedType, CertificateAbstractionError> {
-    let signature = check_signature(arena, source.signature, budget)?;
-    let mut context = Context::with_level_arity(source.level_arity).with_signature(signature);
+    let mut inferred = InferredTypes::new();
+    let signature = crate::signature::check_signature_with_cache(
+        arena,
+        source.signature,
+        budget,
+        &mut inferred,
+    )
+    .map_err(|failure| failure.error)?;
+    let mut context =
+        Context::with_level_arity(source.level_arity).with_signature(signature.clone());
     for &binding in source.context {
         infer_sort(arena, &context, binding, budget)?;
         context = context.extend(binding);
     }
     let sort = infer_sort(arena, &context, source.ty, budget)?;
     let expected = arena.insert(Term::Sort(sort));
-    let abstracted = abstract_certificate_assumptions(
+    let checked = arena
+        .is_all_valid_and_interned()
+        .then_some((signature, inferred));
+    let abstracted = abstract_certificate_assumptions_with_signature(
         arena,
         &MathematicalCertificate {
             signature: source.signature.to_vec(),
@@ -621,6 +659,7 @@ pub fn abstract_judgment_type(
             term: source.ty,
             expected,
         },
+        checked,
         selected,
         budget,
     )?;

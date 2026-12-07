@@ -64,10 +64,10 @@ pub(crate) fn boundary_source(
     signature: &crate::source_state::signature::StateSignature,
     callable: String,
 ) -> Result<BoundaryDeclarationSource, &'static str> {
-    let sources = source_admission::source_identity::toolchain_source_identities(
-        typed.symbols.source_files(),
-    )
-    .map_err(|_| "a boundary toolchain source has no exact identity")?;
+    let sources = typed
+        .symbols
+        .toolchain_source_identities()
+        .map_err(|_| "a boundary toolchain source has no exact identity")?;
     if callable.is_empty() {
         return Err("the boundary has no callable identity");
     }
@@ -121,7 +121,7 @@ pub(crate) fn boundary_source(
         .ok_or("the boundary parameter span does not resolve")?;
     let nominal_text = |symbol| {
         typed
-            .exact_owner_nominal_identity(symbol, &sources)
+            .exact_owner_nominal_identity(symbol, sources)
             .and_then(|identity| typed.type_identity_text(identity))
             .filter(|identity| !identity.is_empty())
             .ok_or("the boundary declaration has no exact package or toolchain authority")
@@ -165,7 +165,7 @@ pub(crate) fn boundary_source(
                         .map_err(
                             |_| "a closed requirement's requirement has no hermetic identity",
                         )?,
-                    application: RequirementApplicationSource::read(typed, &sources, &closed)?,
+                    application: RequirementApplicationSource::read(typed, sources, &closed)?,
                 })
             })
             .transpose()?,
@@ -177,6 +177,7 @@ pub(crate) fn boundary_declaration(
     source: &BoundaryDeclarationSource,
     signature: &Signature,
     proof: &terminal_psi::MachineContract,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<CheckedMachineDeclaration, &'static str> {
     let mut commitment = Commitment(DomainDigestEncoder::new(COMMITMENT_DOMAIN));
@@ -185,7 +186,16 @@ pub(crate) fn boundary_declaration(
         (mode.0, mode.1, mode.2, type_text).hash(&mut commitment);
     }
     source.result_type.hash(&mut commitment);
-    proof.requires.hash(&mut commitment);
+    proof.requires.len().hash(&mut commitment);
+    for proposition in &proof.requires {
+        let lookup = |index| identities.text(index);
+        terminal_psi::types::hash_proposition_for_commitment(
+            structural_types,
+            &lookup,
+            proposition,
+            &mut commitment,
+        );
+    }
     let mut content_rows = 0;
     for clause in &proof.ensures {
         // The portable source commitment below resolves each domain and path by
@@ -198,7 +208,13 @@ pub(crate) fn boundary_declaration(
         {
             content_rows += 1;
         } else {
-            clause.proposition.hash(&mut commitment);
+            let lookup = |index| identities.text(index);
+            terminal_psi::types::hash_proposition_for_commitment(
+                structural_types,
+                &lookup,
+                &clause.proposition,
+                &mut commitment,
+            );
         }
     }
     if content_rows != signature.content_ensures.len() {
@@ -206,17 +222,23 @@ pub(crate) fn boundary_declaration(
     }
     let sources =
         if !signature.has_structural_guarantees() && signature.membership_requires.is_empty() {
-            Vec::new()
+            &[][..]
         } else {
-            source_admission::source_identity::toolchain_source_identities(
-                typed
-                    .ok_or("routed membership lost its source context")?
-                    .symbols
-                    .source_files(),
-            )
-            .map_err(|_| "routed membership lost its toolchain source identity")?
+            typed
+                .ok_or("routed membership lost its source context")?
+                .symbols
+                .toolchain_source_identities()
+                .map_err(|_| "routed membership lost its toolchain source identity")?
         };
-    commit_structural_guarantees(typed, &sources, signature, identities, &mut commitment)?;
+    commit_structural_guarantees(
+        typed,
+        sources,
+        signature,
+        structural_types,
+        None,
+        identities,
+        &mut commitment,
+    )?;
     proof.crash_routes.hash(&mut commitment);
     signature.termination.hash(&mut commitment);
     let specialization = source
@@ -243,6 +265,7 @@ pub(crate) fn boundary_declaration(
 
 /// A bodyless callable commits to its complete retained operational ceiling.
 /// Service identities are portable declaration identities, never module slots.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn provider_declaration(
     typed: Option<&TypedTrees>,
     source: &BoundaryDeclarationSource,
@@ -250,9 +273,17 @@ pub(crate) fn provider_declaration(
     proof: &terminal_psi::MachineContract,
     envelope: &terminal_psi::TerminalCallableEnvelope,
     services: &crate::publication::reach::ServiceMap,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<CheckedMachineDeclaration, &'static str> {
-    let mut declaration = boundary_declaration(typed, source, signature, proof, identities)?;
+    let mut declaration = boundary_declaration(
+        typed,
+        source,
+        signature,
+        proof,
+        structural_types,
+        identities,
+    )?;
     declaration.published_may_suspend = envelope.suspends;
     declaration.published_may_block = envelope.blocks;
     let mut commitment = Commitment(DomainDigestEncoder::new(
@@ -309,16 +340,16 @@ pub(crate) fn boundary_operator_source(
     typed: &TypedTrees,
     operator: &crate::source_state::operator::OperatorDefinition,
 ) -> Result<BoundaryDeclarationSource, &'static str> {
-    let sources = source_admission::source_identity::toolchain_source_identities(
-        typed.symbols.source_files(),
-    )
-    .map_err(|_| "a boundary toolchain source has no exact identity")?;
+    let sources = typed
+        .symbols
+        .toolchain_source_identities()
+        .map_err(|_| "a boundary toolchain source has no exact identity")?;
     let formals = typed
         .state_parameters
         .span(operator.parameters)
         .ok_or("the boundary operator parameter span does not resolve")?;
     let nominal = typed
-        .exact_owner_nominal_identity(operator.symbol, &sources)
+        .exact_owner_nominal_identity(operator.symbol, sources)
         .and_then(|identity| typed.type_identity_text(identity))
         .filter(|identity| !identity.is_empty())
         .ok_or("the boundary operator declaration has no exact owner")?;
@@ -386,13 +417,13 @@ pub(crate) fn intrinsic_boundary_source(
                 .ok_or("intrinsic has no callable identity")?,
         )?;
         if let Some(row) = typed.machine_specialization(symbol) {
-            let sources = source_admission::source_identity::toolchain_source_identities(
-                typed.symbols.source_files(),
-            )
-            .map_err(|_| "a specialized primitive lost its source revision")?;
+            let sources = typed
+                .symbols
+                .toolchain_source_identities()
+                .map_err(|_| "a specialized primitive lost its source revision")?;
             let mut ids = TerminalIdentityTableBuilder::default();
             let (closed, arguments) =
-                application(typed, &sources, symbol, row.template, binders, &mut ids)?;
+                application(typed, sources, symbol, row.template, binders, &mut ids)?;
             let text = |id| {
                 ids.text(id)
                     .map(str::to_owned)
@@ -404,7 +435,7 @@ pub(crate) fn intrinsic_boundary_source(
                 semantic: text(closed.template_semantic_declaration)?,
                 application: RequirementApplicationSource::primitive(
                     typed,
-                    &sources,
+                    sources,
                     symbol,
                     arguments.ok_or("a specialized primitive has no closed argument record")?,
                     text(closed.template_callable)?,
@@ -419,12 +450,12 @@ pub(crate) fn intrinsic_boundary_source(
             typed, symbol,
         )
         .ok_or("intrinsic has no exact source declaration")?;
-    let sources = source_admission::source_identity::toolchain_source_identities(
-        typed.symbols.source_files(),
-    )
-    .map_err(|_| "intrinsic source has no exact identity")?;
+    let sources = typed
+        .symbols
+        .toolchain_source_identities()
+        .map_err(|_| "intrinsic source has no exact identity")?;
     let nominal = typed
-        .exact_owner_nominal_identity(symbol, &sources)
+        .exact_owner_nominal_identity(symbol, sources)
         .and_then(|id| typed.type_identity_text(id))
         .ok_or("intrinsic declaration has no exact owner")?;
     let type_text = |reference| {

@@ -12,9 +12,7 @@ pub use definitions::{
     compiler_intrinsics, declarations, native_locators, service_declarations, source_names,
     source_subjects,
 };
-pub(crate) use definitions::{
-    declaration_reflection, declared_bindings, numeric_declarations, operator_declarations,
-};
+pub(crate) use definitions::{declaration_reflection, numeric_declarations, operator_declarations};
 pub(crate) use expressions::access_views_and_commitments;
 pub use expressions::{references, values};
 pub(crate) use proofs::evidence_and_inspection;
@@ -39,17 +37,23 @@ pub use callable_applications::{
     RequirementLocalArgument,
 };
 pub use calls_and_control_flow::{calls, control_flow, names};
-pub use data_definitions::DataDefinitionTable;
+pub use const_declarations::{ConstDeclarationMut, ConstDeclarationTable};
+pub use data_definitions::{
+    DataDefinitionTable, DataMemberMut, DataMemberTable, DataPayloadFieldMut, DataPayloadFieldTable,
+};
 pub use declaration_reflection::reflection;
 pub use declaration_tables_and_index::declaration_index;
 pub(crate) use declaration_tables_and_index::{
-    data_definitions, declaration_tables, machine_declarations, machine_parameter_signatures,
-    spelled_declarations, type_parameters,
+    const_declarations, data_definitions, declaration_tables, machine_declarations,
+    machine_parameter_signatures, spelled_declarations, trait_declarations, type_parameters,
 };
 pub use evidence_and_inspection::evidence;
 pub use expressions::constant_values::*;
 pub use frozen::{FrozenTypedTrees, ProductSourceIdentity};
-pub use machine_declarations::MachineDeclarationTable;
+pub use machine_declarations::{
+    MachineDeclarationTable, MachineMut, MachineStateTable, StateMut, StateParameterMut,
+    StateParameterTable,
+};
 pub use machine_parameter_signatures::MachineParameterSignatureQueries;
 pub use machine_specializations::MachineSpecializations;
 pub use selection_exclusions::AuthoredSelectionExclusions;
@@ -59,9 +63,14 @@ pub use source_review::{
     SourceLayoutRealizationCoordinate, SourceNode, SourceRecordCleanup, SourceRecordCorrespondence,
     SourceTypeApplication, SourceTypeScope,
 };
-pub use spelled_declarations::SpelledDeclarationTable;
-pub use storage::{HandleSet, TypedTreeRoots, TypedTreeTables};
+pub use spelled_declarations::{
+    DomainDeclarationTable, DomainMut, OperatorDeclarationTable, OperatorMut,
+};
+pub use storage::{HandleSet, TypedTreeRoots, TypedTreeTableCapacity, TypedTreeTables};
 pub use symbol_rebinding::{PreparedSymbolRebinding, SymbolRebinding};
+pub use trait_declarations::{
+    TraitDeclarationTable, TraitMut, TraitSignatureMut, TraitSignatureTable,
+};
 pub use type_parameters::TypeParameterTable;
 
 pub use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
@@ -84,8 +93,9 @@ pub use access_views::{
 };
 pub use calls::{signature, static_applications};
 pub use commitments::{
-    CapturedMachineApplication, CapturedMachineDeclaration, CapturedMachineState,
-    CapturedMemberClosure, ClosedConformanceApplication, ClosedConformanceApplicationCommitment,
+    CapturedMachineApplication, CapturedMachineApplicationMut, CapturedMachineApplicationTable,
+    CapturedMachineDeclaration, CapturedMachineState, CapturedMemberClosure,
+    ClosedConformanceApplication, ClosedConformanceApplicationCommitment,
     ClosedConformanceApplicationSite, ClosedConformanceConstArgument, ClosedConformanceRowIdentity,
     DataImplementationApplication, MachineSpecialization, StaticRequirementDispatch,
     TraitImplementationApplication,

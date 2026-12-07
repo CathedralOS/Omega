@@ -2,7 +2,7 @@
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
-use index.omg as index;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 
 machine test_index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     let src: [u8; 104] = "use math.omg as m; public data Pair { a: u32; b: u32; } public machine f(p: Pair) -> u32 { { p.a+p.b } }";

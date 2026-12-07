@@ -2,7 +2,7 @@
 
 Fact: matching a 4-variant tagged enum payload Packet { Alpha(u64), Beta(u64), Gamma(u64), Delta(u64) } where every arm satisfies 40u64 <= v <= 80u64 preserves 40u64 <= res <= 80u64 across all nine places so exact subtractions 80u64 - res and res - 40u64 are safe.
 
-Owning Task: `REQUIRES-UNIFICATION` (`TASKS.md`) — retiring case `where` onto the data `requires` must not change any migrated row's result or refusal obligation.
+Scope: retiring case `where` onto data `requires` must not change any migrated row's result or refusal obligation.
 Obligation Class: Tagged case payload layout plans and variant discriminant tags (`wiki/spec/layouts/plans.md`) — 4-variant enum tagged case payload preserving payload interval bounds `40u64 <= payload <= 80u64` to discharge exact subtractions `80u64 - payload` and `payload - 40u64`.
 
 Every positive place and reject twin tests a 4-variant tagged enum (`data Packet [copy]`) with bounded 64-bit unsigned payloads across all variants (`Alpha(v: u64)`, `Beta(v: u64)`, `Gamma(v: u64)`, and `Delta(v: u64)`), whose default domain `requires` each case's `self.v >= 40u64 && self.v <= 80u64`.

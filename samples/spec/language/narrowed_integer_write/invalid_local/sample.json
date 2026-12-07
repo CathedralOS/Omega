@@ -2,7 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "Exact integer cast",
-    "to `i8` is not provably representable"
+    "cannot prove requires contract for call store from main",
+    "value >= -128 && value <= 127"
   ]
 }

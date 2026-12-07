@@ -638,8 +638,19 @@ fn windows_indexed_arguments_preserve_boundaries_and_utf16_errors() {
     let output = Command::new(native).output().unwrap();
     assert!(
         output.status.success(),
-        "wide-unit controls: {}",
+        "wide-unit controls native: {}",
         show(&output)
+    );
+    let raw_psi = Command::new(omega_bin())
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .current_dir(&raw)
+        .args(["run", "--target", host_target(), "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        raw_psi.status.success(),
+        "wide-unit controls Psi: {}",
+        show(&raw_psi)
     );
 
     let product = fixtures.join("windows_indexed");
@@ -655,11 +666,23 @@ fn windows_indexed_arguments_preserve_boundaries_and_utf16_errors() {
             .unwrap();
         assert!(psi.status.success(), "{target} Psi: {}", show(&psi));
         if target == host_target() {
-            let output = Command::new(native).args(arguments).output().unwrap();
+            let output = Command::new(&native).args(arguments).output().unwrap();
             assert!(
                 output.status.success(),
                 "{target} native: {}",
                 show(&output)
+            );
+            // Exercise Windows's quoted program-name rule through GetCommandLineW
+            // by launching the native PE from a directory whose path contains a space.
+            let spaced_dir = scratch.path().join("program space");
+            fs::create_dir(&spaced_dir).unwrap();
+            let spaced_exe = spaced_dir.join("omega-program.exe");
+            fs::copy(&native, &spaced_exe).unwrap();
+            let spaced = Command::new(&spaced_exe).args(arguments).output().unwrap();
+            assert!(
+                spaced.status.success(),
+                "{target} native (spaced program path): {}",
+                show(&spaced)
             );
         }
     }

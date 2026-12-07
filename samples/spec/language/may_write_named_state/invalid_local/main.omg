@@ -1,5 +1,5 @@
-// An outer helper that calls an inner helper to pick one of two mutable inputs and write through that result preserves a disjoint index-bound fact on the other input.
-// Expected exit: 0
+// The nested helper selects other, so overwrite stores 9 in the index.
+// Expected rejection: items[other] requires an index below 4.
 // Place: local.
 
 use {omega}/language/core/numeric_policy/numeric_policy.omg;

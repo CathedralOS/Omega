@@ -438,3 +438,91 @@ fn an_address_theorem_cannot_assume_an_upper_carrier_bound() {
         .is_err()
     );
 }
+
+#[test]
+fn an_ieee_float_order_chain_theorem_checks_within_default_budget() {
+    use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue};
+
+    let format = IeeeFloatFormat::Binary64;
+    let scalar = ScalarType::IeeeFloat(format);
+    let id = ValueId::new(1).unwrap();
+    let x = ScalarTerm::value(id, scalar);
+    let zero = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0.0f64.to_bits()));
+    let one = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(1.0f64.to_bits()));
+    let lt = |left, right| Proposition::ScalarIeeeFloatComparison {
+        kind: IeeeFloatComparisonKind::LessThan,
+        format,
+        left,
+        right,
+    };
+    let premise = lt(one.clone(), x.clone());
+    let zero_lt_one = lt(zero.clone(), one);
+    let goal = lt(zero, x.clone());
+    let proof = ProofNode {
+        conclusion: goal.clone(),
+        rule: ProofRule::IeeeFloatOrderChain(vec![
+            ProofNode {
+                conclusion: zero_lt_one,
+                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIeeeFloatRelation),
+            },
+            ProofNode {
+                conclusion: premise.clone(),
+                rule: ProofRule::Assumption { index: 0 },
+            },
+        ]),
+    };
+    let mut budget = Budget::default();
+    let theorem = verify_bounded_theorem(
+        &[(id, scalar)],
+        &[],
+        &[],
+        &goal,
+        std::slice::from_ref(&premise),
+        &[],
+        &proof,
+        &mut budget,
+    )
+    .expect("IEEE float order chain theorem should verify within default budget");
+    assert_eq!(
+        theorem
+            .denotation
+            .assumptions
+            .iter()
+            .map(|row| row.index)
+            .collect::<Vec<_>>(),
+        vec![0]
+    );
+
+    // Negative twin: a stronger unproved goal (x > 2.0f64 from x > 1.0f64) is refused.
+    let two = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(2.0f64.to_bits()));
+    let stronger_goal = lt(two.clone(), x);
+    let forged = ProofNode {
+        conclusion: stronger_goal.clone(),
+        rule: ProofRule::IeeeFloatOrderChain(vec![
+            ProofNode {
+                conclusion: lt(
+                    two,
+                    ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(1.0f64.to_bits())),
+                ),
+                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIeeeFloatRelation),
+            },
+            ProofNode {
+                conclusion: premise.clone(),
+                rule: ProofRule::Assumption { index: 0 },
+            },
+        ]),
+    };
+    assert!(
+        verify_bounded_theorem(
+            &[(id, scalar)],
+            &[],
+            &[],
+            &stronger_goal,
+            std::slice::from_ref(&premise),
+            &[],
+            &forged,
+            &mut Budget::default(),
+        )
+        .is_err()
+    );
+}

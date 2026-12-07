@@ -1,2 +1,2 @@
-Exact integer cast
-not provably representable
+cannot prove requires contract for call apply from probe
+value >= 0 && value <= 255

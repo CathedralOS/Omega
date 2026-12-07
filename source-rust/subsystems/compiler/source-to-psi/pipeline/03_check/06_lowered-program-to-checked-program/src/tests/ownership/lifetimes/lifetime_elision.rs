@@ -152,8 +152,8 @@ fn a_field_states_the_lifetimes_of_data_it_names_behind_a_reference() {
         ("Session", "'activation"),
     ] {
         assert_eq!(
-            refusal(&holder(field, binders)),
-            "typing data field that elides a lifetime argument while reading the record application \
+            violation(&holder(field, binders)),
+            "data field that elides a lifetime argument while reading the record application \
              `named(name(nominal\\(package-owner\\(32:0707070707070707070707070707070707070707070707070707070707070707\\)\\,path\\(build.omg::Holder\\)\\)))` \
              while reading the signature of `hold`",
             "{field}"
@@ -188,8 +188,8 @@ fn a_field_that_elides_its_views_lifetime_is_refused_by_name() {
         )
     };
     assert_eq!(
-        refusal(&label("", "@[u8]", "Label")),
-        "typing data field that elides a view's lifetime while reading the record application \
+        violation(&label("", "@[u8]", "Label")),
+        "data field that elides a view's lifetime while reading the record application \
          `named(name(nominal\\(package-owner\\(32:0707070707070707070707070707070707070707070707070707070707070707\\)\\,path\\(build.omg::Label\\)\\)))` \
          while reading the signature of `label`"
     );
@@ -456,7 +456,7 @@ machine build_entry() -> u32 {
     // Negative twin 1: an authored elided reference field on a generic record
     // must still be refused even when its type parameter receives an elided reference.
     assert!(
-        refusal(
+        violation(
             r#"
 data Holder { value: u32; }
 data Bad<T> { authored: @Holder; carried: T; }
@@ -466,13 +466,13 @@ machine build_entry(value: @Holder) -> u32 {
 }
 "#
         )
-        .contains("typing data field that elides a view's lifetime")
+        .contains("data field that elides a view's lifetime")
     );
 
     // Negative twin 2: a data field naming a generic record applied to an
     // elided reference must still be refused under `Elision::Members`.
     assert!(
-        refusal(
+        violation(
             r#"
 data Holder { value: u32; }
 data Box<T> { carried: T; }
@@ -483,7 +483,7 @@ machine build_entry(value: @Holder) -> u32 {
 }
 "#
         )
-        .contains("typing data field that elides a view's lifetime")
+        .contains("data field that elides a view's lifetime")
     );
 
     // Negative twin 3: distinct elided references inside generic record

@@ -344,12 +344,12 @@ impl SymbolCopy<'_, '_> {
                 type_reference: self.type_payload(type_reference),
             },
             TypeParameterKind::Proof { contract } => TypeParameterKind::Proof {
-                contract: self.signature(&contract),
+                contract: Box::new(self.signature(&contract)),
             },
             TypeParameterKind::Machine { contract } => TypeParameterKind::Machine {
                 contract: match contract {
                     MachineParameterContract::Structural(signature) => {
-                        MachineParameterContract::Structural(self.signature(&signature))
+                        MachineParameterContract::Structural(Box::new(self.signature(&signature)))
                     }
                     MachineParameterContract::AuthoredNominal {
                         requirement,
@@ -1007,16 +1007,14 @@ mod tests {
     use source_text::{SourceId, SourceSpan, Span};
 
     fn generic(base: SymbolHandle, arguments: HandleSpan<TypeReference>) -> TypeReference {
-        TypeReference::Generic(GenericTypeReference {
-            storage: GenericTypeReferenceStorage {
-                supplied_operand_owner: Default::default(),
-                base_symbol: base,
-                base_name: DiagnosticName::generated("Carrier"),
-                lifetime_arguments: Vec::new(),
-                arguments,
-                ..Default::default()
-            },
-        })
+        TypeReference::Generic(GenericTypeReference::new(GenericTypeReferenceStorage {
+            supplied_operand_owner: Default::default(),
+            base_symbol: base,
+            base_name: DiagnosticName::generated("Carrier"),
+            lifetime_arguments: Vec::new(),
+            arguments,
+            ..Default::default()
+        }))
     }
 
     #[test]
@@ -1233,6 +1231,7 @@ mod tests {
                 callback_result_relation: SymbolHandle::invalid(),
                 target: DiagnosticName::generated("run"),
                 requirement_application: arena::Handle::invalid(),
+                lifetime_arguments: Box::default(),
                 machine_arguments: vec![StaticMachineArgument {
                     application: Some(Box::new(StaticSymbolApplication {
                         member: arena::Handle::invalid(),

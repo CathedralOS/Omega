@@ -211,9 +211,6 @@ pub(in crate::read) fn byte_view_domains(
     referee: &crate::source_state::SourceTypeApplication,
     machine: MachineId,
 ) -> Checked<Vec<crate::body::DomainInstance>> {
-    use crate::source_state::byte_predicates::{
-        ByteSequencePredicate, byte_slice_domain_predicate,
-    };
     use crate::source_state::types::{DomainConstraintSubject, TypeConstraintNode};
     let fail = |reason| refuse_at(machine, Unserved::Type(reason));
     let no_span = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
@@ -256,16 +253,9 @@ pub(in crate::read) fn byte_view_domains(
                     "byte view constrained by other than a declared domain",
                 ));
             }
-            let definition = typed
+            typed
                 .domain_definition_for_instance(domain.symbol, domain.semantic_id)
                 .ok_or_else(|| foreign(machine, "byte view lost its exact domain application"))?;
-            match byte_slice_domain_predicate(typed, definition).map(|(_, predicate)| predicate) {
-                Some(ByteSequencePredicate::NonEmpty) => {
-                    return Err(fail("byte view in a domain the empty view is not in"));
-                }
-                Some(_) => {}
-                None => {}
-            }
             let instance = crate::body::DomainInstance {
                 declaration: domain.symbol,
                 identity: domain.semantic_id,

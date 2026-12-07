@@ -94,6 +94,7 @@ pub(crate) fn lower_type_reference_into_table(
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     lower_declared_operand_with_retention(
         lowerer.source_trees,
+        Some(&lowerer.generic_origins),
         &mut lowerer.typed_trees,
         lowerer.source_owner,
         lowerer.type_reference_exposure,
@@ -109,6 +110,7 @@ pub(crate) fn lower_static_parameter_type_reference_into_table(
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     lower_declared_operand_with_retention(
         lowerer.source_trees,
+        Some(&lowerer.generic_origins),
         &mut lowerer.typed_trees,
         lowerer.source_owner,
         lowerer.type_reference_exposure,
@@ -141,6 +143,7 @@ pub(crate) fn lower_trait_arguments(
         .type_reference_count();
     let lowered = direct::lower_application_arguments(
         lowerer.source_trees,
+        Some(&lowerer.generic_origins),
         &mut lowerer.typed_trees,
         declaration,
         lowerer.source_trees.child_type_references(arguments),
@@ -160,6 +163,7 @@ pub(crate) fn lower_declared_operand(
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     lower_declared_operand_with_retention(
         source,
+        None,
         target,
         owner,
         exposure,
@@ -169,8 +173,10 @@ pub(crate) fn lower_declared_operand(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_declared_operand_with_retention(
     source: &resolved::SymbolResolvedTrees,
+    origins: Option<&generic_origins::GenericOriginIndex>,
     target: &mut typed::TypedTrees,
     owner: symbols::SymbolHandle,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
@@ -180,7 +186,7 @@ fn lower_declared_operand_with_retention(
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     let first = target.type_reference_table.type_reference_count();
     let reference = direct::lower_operand_with_retention(
-        source, target, reference, exposure, parameter, retention,
+        source, origins, target, reference, exposure, parameter, retention,
     )?;
     retain_new_type_owners(target, owner, first)?;
     Ok(reference)
@@ -228,8 +234,25 @@ pub(crate) fn lower_type_reference_into_trees_with_exposure(
     type_reference: &resolved::types::TypeReference,
     exposure: impl Into<Option<AuthoredDeclarationSelectionExposure>>,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+    lower_type_reference_into_trees_with_origins(
+        source_trees,
+        None,
+        typed_trees,
+        type_reference,
+        exposure,
+    )
+}
+
+pub(crate) fn lower_type_reference_into_trees_with_origins(
+    source_trees: &resolved::SymbolResolvedTrees,
+    origins: Option<&generic_origins::GenericOriginIndex>,
+    typed_trees: &mut typed::TypedTrees,
+    type_reference: &resolved::types::TypeReference,
+    exposure: impl Into<Option<AuthoredDeclarationSelectionExposure>>,
+) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     lower_type_reference_handle_with_context(
         source_trees,
+        origins,
         typed_trees,
         type_reference,
         exposure.into(),
@@ -246,6 +269,7 @@ pub(crate) fn lower_type_reference_handle_from_table(
         .type_reference_count();
     let reference = lower_type_reference_handle_from_table_with_context(
         lowerer.source_trees,
+        Some(&lowerer.generic_origins),
         &mut lowerer.typed_trees,
         type_reference,
         Some(AuthoredDeclarationSelectionExposure::PrivateImplementation),
@@ -324,6 +348,26 @@ pub(crate) fn retain_type_reference_selection(
     exposure: impl Into<Option<AuthoredDeclarationSelectionExposure>>,
     kind: AuthoredDeclarationSelectionKind,
 ) -> Result<(), Diagnostic> {
+    retain_type_reference_selection_with_origins(
+        source_trees,
+        None,
+        typed_trees,
+        name,
+        symbol,
+        exposure,
+        kind,
+    )
+}
+
+pub(crate) fn retain_type_reference_selection_with_origins(
+    source_trees: &resolved::SymbolResolvedTrees,
+    origins: Option<&generic_origins::GenericOriginIndex>,
+    typed_trees: &mut typed::TypedTrees,
+    name: &resolved::name::DiagnosticName,
+    symbol: SymbolHandle,
+    exposure: impl Into<Option<AuthoredDeclarationSelectionExposure>>,
+    kind: AuthoredDeclarationSelectionKind,
+) -> Result<(), Diagnostic> {
     let Some(exposure) = exposure.into() else {
         return Ok(());
     };
@@ -333,9 +377,10 @@ pub(crate) fn retain_type_reference_selection(
     {
         return Ok(());
     }
-    if let Some(application) = generic_origins::application(source_trees, name, symbol)? {
+    if let Some(application) = generic_origins::application(source_trees, origins, name, symbol)? {
         lower_type_reference_handle_with_context(
             source_trees,
+            origins,
             typed_trees,
             application,
             Some(exposure),
@@ -707,8 +752,10 @@ fn collect_closed_operation_record_requirements<'source>(
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_named_type_reference(
     source_trees: &resolved::SymbolResolvedTrees,
+    origins: Option<&generic_origins::GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
     symbol: SymbolHandle,
     name: &resolved::name::DiagnosticName,
@@ -729,8 +776,9 @@ pub(super) fn lower_named_type_reference(
         .with_refusal_kind(TypingRefusalKind::InvalidBuiltinTypeSpelling)
         .with_source_span(name.source_span()));
     }
-    retain_type_reference_selection(
+    retain_type_reference_selection_with_origins(
         source_trees,
+        origins,
         typed_trees,
         name,
         symbol,

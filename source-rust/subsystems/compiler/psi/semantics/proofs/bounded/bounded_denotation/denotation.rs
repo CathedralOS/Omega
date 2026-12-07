@@ -35,11 +35,15 @@ pub(super) enum IndexedReadStep {
     Index,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum FloatMeaningOpArg {
-    Format(IeeeFloatFormat),
-    Meaning(IeeeFloatFormat),
-    Integer(IntegerType),
+#[derive(PartialEq, Eq, Hash)]
+pub(super) struct DeclarationIdentityKey {
+    values: Vec<(
+        semantic_vocabulary::ClauseCarrier,
+        Option<semantic_vocabulary::ClauseOperand>,
+    )>,
+    left: u32,
+    right: u32,
+    carriers: Vec<TermHandle>,
 }
 
 #[derive(Default)]
@@ -47,18 +51,12 @@ pub(super) struct DenotationTables {
     meaning_carriers: HandleKeyMap<IeeeFloatFormat, u32>,
     projections: HandleKeyMap<IeeeFloatFormat, u32>,
     projected_terms: HandleKeyMap<ScalarTerm, TermHandle>,
-    float_meaning_ops: HandleKeyMap<
-        (
-            numerics::float_semantics::FloatSemanticContractIdentity,
-            IeeeFloatFormat,
-            Vec<FloatMeaningOpArg>,
-        ),
-        u32,
-    >,
     comparisons: HandleKeyMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>,
-    comparison_symmetry: HandleKeyMap<IeeeFloatFormat, u32>,
     integer_float_exact: HandleKeyMap<IeeeFloatFormat, u32>,
+    float_integer_exact_core: HandleKeyMap<(IeeeFloatFormat, IntegerType), u32>,
+    float_integer_exact: HandleKeyMap<(IeeeFloatFormat, IntegerType), u32>,
     pub(super) atoms: HandleKeyMap<Proposition, u32>,
+    pub(super) declaration_identity_predicates: HandleKeyMap<DeclarationIdentityKey, u32>,
     pub(super) carriers: HandleKeyMap<ScalarType, u32>,
     pub(super) terms: HandleKeyMap<ScalarTerm, u32>,
     pub(super) content_carriers: HandleKeyMap<ContentAlgebra, TermHandle>,
@@ -92,7 +90,6 @@ pub(super) struct DenotationTables {
     pub(super) integer_operation_by_decl: HandleKeyMap<u32, IntegerOperation>,
 
     pub(super) carrier_bounds: HandleKeyMap<(ScalarTerm, bool), u32>,
-    pub(super) rule_axioms: HandleKeyMap<(Vec<Proposition>, Proposition), u32>,
     pub(super) constants: Vec<Option<TermHandle>>,
 }
 
@@ -113,6 +110,28 @@ pub(super) struct Denotation {
 impl Denotation {
     pub(super) fn new() -> Self {
         Self::new_in(TermArena::new(), Vec::new())
+    }
+
+    pub(super) fn from_checked_integer_prefix(
+        prefix: &mathematical_kernel::arithmetic::CheckedIntegerPrefix,
+    ) -> Self {
+        let (arena, declarations, theory) = prefix.instantiate();
+        let mut denotation = Self::new_in(arena, declarations);
+        denotation.tables.integer_theory = theory;
+        if let Some(core) = theory.core() {
+            denotation.tables.integer = Some(core.int);
+            denotation.tables.integer_less_than = Some(core.int_lt);
+            denotation.tables.integer_less_or_equal = Some(core.int_le);
+            denotation.tables.binary_ops =
+                [Some(core.int_add), Some(core.int_sub), Some(core.int_mul)];
+            denotation.tables.numeral_zero = Some(core.int_zero);
+            denotation.tables.numeral_ctors = [
+                Some(core.int_double),
+                Some(core.int_odd),
+                Some(core.int_neg),
+            ];
+        }
+        denotation
     }
 
     pub(super) fn new_in(mut arena: TermArena, declarations: Vec<Declaration>) -> Self {
@@ -345,6 +364,122 @@ impl Denotation {
         self.tables
             .integer_theory
             .ensure_clamp_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn ensure_ieee_ops(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::BinaryOps,
+            mathematical_kernel::arithmetic::IeeeOps,
+        ),
+        BoundedDenotationError,
+    > {
+        self.tables
+            .integer_theory
+            .ensure_ieee_ops(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn ensure_ieee_order_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::BinaryOps,
+            mathematical_kernel::arithmetic::BinaryOrderLaws,
+            mathematical_kernel::arithmetic::IeeeOrderLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.tables
+            .integer_theory
+            .ensure_ieee_order_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn ensure_ieee_basic_ops(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::BinaryOps,
+            mathematical_kernel::arithmetic::BinaryArithOps,
+            mathematical_kernel::arithmetic::IeeeOps,
+            mathematical_kernel::arithmetic::IeeeBasicOps,
+        ),
+        BoundedDenotationError,
+    > {
+        self.tables
+            .integer_theory
+            .ensure_ieee_basic_ops(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn ensure_ieee_narrow_widen_law(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::BinaryOps,
+            mathematical_kernel::arithmetic::BinaryArithOps,
+            mathematical_kernel::arithmetic::IeeeOps,
+            mathematical_kernel::arithmetic::IeeeBasicOps,
+            mathematical_kernel::arithmetic::IeeeNarrowWidenLaw,
+        ),
+        BoundedDenotationError,
+    > {
+        self.tables
+            .integer_theory
+            .ensure_ieee_narrow_widen_law(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn ensure_ieee_arith_ops(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::BinaryOps,
+            mathematical_kernel::arithmetic::BinaryArithOps,
+            mathematical_kernel::arithmetic::IeeeOps,
+            mathematical_kernel::arithmetic::IeeeBasicOps,
+            mathematical_kernel::arithmetic::IeeeArithOps,
+        ),
+        BoundedDenotationError,
+    > {
+        self.tables
+            .integer_theory
+            .ensure_ieee_arith_ops(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn ensure_ieee_div_sqrt_ops(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::BinaryOps,
+            mathematical_kernel::arithmetic::BinaryArithOps,
+            mathematical_kernel::arithmetic::BinaryDivSqrtOps,
+            mathematical_kernel::arithmetic::IeeeOps,
+            mathematical_kernel::arithmetic::IeeeBasicOps,
+            mathematical_kernel::arithmetic::IeeeArithOps,
+            mathematical_kernel::arithmetic::IeeeDivSqrtOps,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_ieee_div_sqrt_ops(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn ensure_binary_int_bridge(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::BinaryOps,
+            mathematical_kernel::arithmetic::BinaryArithOps,
+            mathematical_kernel::arithmetic::BinaryIntBridge,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_binary_int_bridge(&mut self.arena, &mut self.declarations)
             .ok_or(BoundedDenotationError::DepthLimitExceeded)
     }
     pub(super) fn integer_compare_ops(
@@ -1298,15 +1433,19 @@ impl Denotation {
         Ok(self.constant(p))
     }
 
-    fn meaning_carrier(
+    pub(super) fn meaning_carrier(
         &mut self,
         format: IeeeFloatFormat,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let pos = self.interned_keyed(
-            |s| &mut s.tables.meaning_carriers,
-            format,
-            |s| Ok(s.type_zero),
-        )?;
+        if let Some(&pos) = self.tables.meaning_carriers.get(&format) {
+            return Ok(self.constant(pos));
+        }
+        let (_, ieee) = self.ensure_ieee_ops()?;
+        let body = self.constant(ieee.ieee_meaning);
+        let pos = self.position()?;
+        self.declarations
+            .push(Declaration::definition(0, self.type_zero, body));
+        self.tables.meaning_carriers.insert(format, pos);
         Ok(self.constant(pos))
     }
 
@@ -1324,20 +1463,209 @@ impl Denotation {
                 .ok_or(BoundedDenotationError::Unsupported(
                     "float meaning source type",
                 ))?;
-        let pos = self.interned_keyed(
-            |s| &mut s.tables.projections,
-            format,
-            |s| {
-                let raw = s.carrier(source.scalar_type())?;
-                let meaning = s.meaning_carrier(format)?;
-                Ok(s.pi(raw, meaning))
-            },
-        )?;
+        let pos = if let Some(&p) = self.tables.projections.get(&format) {
+            p
+        } else {
+            let raw = self.carrier(source.scalar_type())?;
+            let meaning = self.meaning_carrier(format)?;
+            let ty = self.pi(raw, meaning);
+            let v0 = self.var(0);
+            let snd_v0 = self.snd(v0);
+            let body = self.lam(raw, snd_v0);
+            let p = self.position()?;
+            self.declarations.push(Declaration::definition(0, ty, body));
+            self.tables.projections.insert(format, p);
+            p
+        };
         let project = self.constant(pos);
         let raw = self.scalar_term(source)?;
         let term = self.arena.apply_arguments(project, &[raw]);
         self.tables.projected_terms.insert(source.clone(), term);
         Ok(term)
+    }
+
+    /// Denotes one validated `FloatMeaning` application directly as its checked
+    /// `mathematical-kernel` IEEE-754 definition (zero kernel assumptions).
+    pub(super) fn denote_float_meaning_application(
+        &mut self,
+        contract: numerics::float_semantics::FloatSemanticContractIdentity,
+        format: IeeeFloatFormat,
+        meaning_arg_formats: &[IeeeFloatFormat],
+        arg_terms: &[TermHandle],
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        use numerics::float_semantics::{FloatSemanticName, FloatSemanticOperation};
+        let Some(operation) = FloatSemanticOperation::for_contract_identity(&contract) else {
+            return Ok(None);
+        };
+        let fmt_const = |s: &mut Self, ia: mathematical_kernel::arithmetic::IeeeArithOps| {
+            s.constant(match format {
+                IeeeFloatFormat::Binary32 => ia.fmt_32,
+                IeeeFloatFormat::Binary64 => ia.fmt_64,
+            })
+        };
+        let term = match (operation.name, arg_terms) {
+            (FloatSemanticName::Fixed("negate"), &[x]) => {
+                let (_, _, _, basic) = self.ensure_ieee_basic_ops()?;
+                let f = self.constant(basic.ieee_negate);
+                self.app(f, x)
+            }
+            (FloatSemanticName::Fixed("minimum"), &[x, y]) => {
+                let (_, _, _, basic) = self.ensure_ieee_basic_ops()?;
+                let f = self.constant(basic.ieee_min);
+                self.arena.apply_binary(f, x, y)
+            }
+            (FloatSemanticName::Fixed("maximum"), &[x, y]) => {
+                let (_, _, _, basic) = self.ensure_ieee_basic_ops()?;
+                let f = self.constant(basic.ieee_max);
+                self.arena.apply_binary(f, x, y)
+            }
+            (FloatSemanticName::Fixed("convert"), &[x]) => {
+                let &[source_format] = meaning_arg_formats else {
+                    return Ok(None);
+                };
+                match (source_format, format) {
+                    (IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64) => {
+                        let (_, _, _, basic) = self.ensure_ieee_basic_ops()?;
+                        let f = self.constant(basic.ieee_widen_32_to_64);
+                        self.app(f, x)
+                    }
+                    (IeeeFloatFormat::Binary64, IeeeFloatFormat::Binary32) => {
+                        let (_, _, _, basic) = self.ensure_ieee_basic_ops()?;
+                        let f = self.constant(basic.ieee_narrow_64_to_32);
+                        self.app(f, x)
+                    }
+                    (a, b) if a == b => x,
+                    _ => return Ok(None),
+                }
+            }
+            (
+                FloatSemanticName::Fixed(
+                    name @ ("add"
+                    | "add_toward_zero"
+                    | "add_toward_positive"
+                    | "add_toward_negative"
+                    | "subtract"
+                    | "subtract_toward_zero"
+                    | "subtract_toward_positive"
+                    | "subtract_toward_negative"
+                    | "multiply"
+                    | "multiply_toward_zero"
+                    | "multiply_toward_positive"
+                    | "multiply_toward_negative"),
+                ),
+                &[x, y],
+            ) => {
+                let (_, _, _, _, ia) = self.ensure_ieee_arith_ops()?;
+                let fmt_c = fmt_const(self, ia);
+                let (op_decl, dir_decl) = match name {
+                    "add" => (ia.ieee_add, ia.dir_rne),
+                    "add_toward_zero" => (ia.ieee_add, ia.dir_rtz),
+                    "add_toward_positive" => (ia.ieee_add, ia.dir_rtp),
+                    "add_toward_negative" => (ia.ieee_add, ia.dir_rtn),
+                    "subtract" => (ia.ieee_sub, ia.dir_rne),
+                    "subtract_toward_zero" => (ia.ieee_sub, ia.dir_rtz),
+                    "subtract_toward_positive" => (ia.ieee_sub, ia.dir_rtp),
+                    "subtract_toward_negative" => (ia.ieee_sub, ia.dir_rtn),
+                    "multiply" => (ia.ieee_mul, ia.dir_rne),
+                    "multiply_toward_zero" => (ia.ieee_mul, ia.dir_rtz),
+                    "multiply_toward_positive" => (ia.ieee_mul, ia.dir_rtp),
+                    "multiply_toward_negative" => (ia.ieee_mul, ia.dir_rtn),
+                    _ => unreachable!(),
+                };
+                let f = self.constant(op_decl);
+                let dir_c = self.constant(dir_decl);
+                self.arena.apply_arguments(f, &[fmt_c, dir_c, x, y])
+            }
+            (FloatSemanticName::Fixed("multiply_then_add"), &[x, y, z]) => {
+                // Definitional identity from numeric_values.md:
+                // multiply_then_add(a, b, c) = add(multiply(a, b), c) with RNE.
+                let (_, _, _, _, ia) = self.ensure_ieee_arith_ops()?;
+                let fmt_c = fmt_const(self, ia);
+                let rne = self.constant(ia.dir_rne);
+                let mul_f = self.constant(ia.ieee_mul);
+                let add_f = self.constant(ia.ieee_add);
+                let prod = self.arena.apply_arguments(mul_f, &[fmt_c, rne, x, y]);
+                self.arena.apply_arguments(add_f, &[fmt_c, rne, prod, z])
+            }
+            (
+                FloatSemanticName::Fixed(
+                    name @ ("fused_multiply_add"
+                    | "fused_multiply_add_toward_zero"
+                    | "fused_multiply_add_toward_positive"
+                    | "fused_multiply_add_toward_negative"),
+                ),
+                &[x, y, z],
+            ) => {
+                let (_, _, _, _, ia) = self.ensure_ieee_arith_ops()?;
+                let fmt_c = fmt_const(self, ia);
+                let dir_decl = match name {
+                    "fused_multiply_add" => ia.dir_rne,
+                    "fused_multiply_add_toward_zero" => ia.dir_rtz,
+                    "fused_multiply_add_toward_positive" => ia.dir_rtp,
+                    "fused_multiply_add_toward_negative" => ia.dir_rtn,
+                    _ => unreachable!(),
+                };
+                let f = self.constant(ia.ieee_fma);
+                let dir_c = self.constant(dir_decl);
+                self.arena.apply_arguments(f, &[fmt_c, dir_c, x, y, z])
+            }
+            (FloatSemanticName::FromInteger, &[n]) => {
+                let (_, _, _, bridge) = self.ensure_binary_int_bridge()?;
+                let (_, _, _, _, ia) = self.ensure_ieee_arith_ops()?;
+                let fmt_c = fmt_const(self, ia);
+                let rne = self.constant(ia.dir_rne);
+                let to_bin = self.constant(bridge.int_to_bin);
+                let n_bin = self.app(to_bin, n);
+                let f = self.constant(ia.ieee_from_bin_int);
+                self.arena.apply_arguments(f, &[fmt_c, rne, n_bin])
+            }
+            (
+                FloatSemanticName::Fixed(
+                    name @ ("divide"
+                    | "divide_toward_zero"
+                    | "divide_toward_positive"
+                    | "divide_toward_negative"),
+                ),
+                &[x, y],
+            ) => {
+                let (_, _, _, _, _, ia, ids) = self.ensure_ieee_div_sqrt_ops()?;
+                let fmt_c = fmt_const(self, ia);
+                let dir_decl = match name {
+                    "divide" => ia.dir_rne,
+                    "divide_toward_zero" => ia.dir_rtz,
+                    "divide_toward_positive" => ia.dir_rtp,
+                    "divide_toward_negative" => ia.dir_rtn,
+                    _ => unreachable!(),
+                };
+                let f = self.constant(ids.ieee_div);
+                let dir_c = self.constant(dir_decl);
+                self.arena.apply_arguments(f, &[fmt_c, dir_c, x, y])
+            }
+            (
+                FloatSemanticName::Fixed(
+                    name @ ("square_root"
+                    | "square_root_toward_zero"
+                    | "square_root_toward_positive"
+                    | "square_root_toward_negative"),
+                ),
+                &[x],
+            ) => {
+                let (_, _, _, _, _, ia, ids) = self.ensure_ieee_div_sqrt_ops()?;
+                let fmt_c = fmt_const(self, ia);
+                let dir_decl = match name {
+                    "square_root" => ia.dir_rne,
+                    "square_root_toward_zero" => ia.dir_rtz,
+                    "square_root_toward_positive" => ia.dir_rtp,
+                    "square_root_toward_negative" => ia.dir_rtn,
+                    _ => unreachable!(),
+                };
+                let f = self.constant(ids.ieee_sqrt);
+                let dir_c = self.constant(dir_decl);
+                self.arena.apply_arguments(f, &[fmt_c, dir_c, x])
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(term))
     }
 
     fn float_meaning_identity(
@@ -1367,56 +1695,37 @@ impl Denotation {
                     format,
                     operands,
                 } => {
-                    let mut arg_kinds = Vec::with_capacity(operands.len());
+                    let mut meaning_arg_formats = Vec::with_capacity(operands.len());
                     let mut arg_terms = Vec::with_capacity(operands.len());
                     for operand in operands {
                         match operand {
-                            Operand::Format(arg_format) => {
-                                arg_kinds.push(FloatMeaningOpArg::Format(*arg_format));
-                            }
+                            Operand::Format(_) => {}
                             Operand::Meaning(slot) => {
                                 let Some(&(arg_format, arg_term)) = rows.get(slot.0 as usize)
                                 else {
                                     return Ok(None);
                                 };
-                                arg_kinds.push(FloatMeaningOpArg::Meaning(arg_format));
+                                meaning_arg_formats.push(arg_format);
                                 arg_terms.push(arg_term);
                             }
                             Operand::Integer(term) => {
-                                let Some(int_ty) = term.scalar_type().as_integer() else {
+                                if term.scalar_type().as_integer().is_none() {
                                     return Ok(None);
-                                };
-                                arg_kinds.push(FloatMeaningOpArg::Integer(int_ty));
+                                }
                                 arg_terms.push(self.fixed_scalar_term(term)?);
                             }
                         }
                     }
-                    let op_kinds = arg_kinds.clone();
-                    let result_format = *format;
-                    let pos = self.interned_keyed(
-                        |s| &mut s.tables.float_meaning_ops,
-                        (*contract, result_format, arg_kinds),
-                        |s| {
-                            let mut ty = s.meaning_carrier(result_format)?;
-                            for &kind in op_kinds.iter().rev() {
-                                match kind {
-                                    FloatMeaningOpArg::Format(_) => {}
-                                    FloatMeaningOpArg::Meaning(arg_format) => {
-                                        let dom = s.meaning_carrier(arg_format)?;
-                                        ty = s.pi(dom, ty);
-                                    }
-                                    FloatMeaningOpArg::Integer(_) => {
-                                        let dom = s.integer_constant()?;
-                                        ty = s.pi(dom, ty);
-                                    }
-                                }
-                            }
-                            Ok(ty)
-                        },
-                    )?;
-                    let op = self.constant(pos);
-                    let applied = self.arena.apply_arguments(op, &arg_terms);
-                    (result_format, applied)
+                    let Some(applied) = self.denote_float_meaning_application(
+                        *contract,
+                        *format,
+                        &meaning_arg_formats,
+                        &arg_terms,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    (*format, applied)
                 }
             };
             rows.push(entry);
@@ -1445,46 +1754,621 @@ impl Denotation {
             })
     }
 
+    pub(super) fn is_ieee_compare_bool(&self, declaration: u32) -> bool {
+        self.tables.comparisons.values().any(|&p| p == declaration)
+    }
+
+    fn ieee_comparison_decl(
+        &mut self,
+        format: IeeeFloatFormat,
+        canonical_kind: IeeeFloatComparisonKind,
+    ) -> Result<u32, BoundedDenotationError> {
+        if let Some(&pos) = self.tables.comparisons.get(&(format, canonical_kind)) {
+            return Ok(pos);
+        }
+        let (_, ieee) = self.ensure_ieee_ops()?;
+        let rel_decl = match canonical_kind {
+            IeeeFloatComparisonKind::Equal => ieee.ieee_eq,
+            IeeeFloatComparisonKind::LessThan => ieee.ieee_lt,
+            IeeeFloatComparisonKind::LessOrEqual => ieee.ieee_le,
+            _ => {
+                return Err(BoundedDenotationError::Unsupported(
+                    "non-canonical IEEE comparison kind",
+                ));
+            }
+        };
+        let ty = self.meaning_carrier(format)?;
+        let tail = self.pi(ty, self.two);
+        let comp_ty = self.pi(ty, tail);
+        let body = self.constant(rel_decl);
+        let pos = self.position()?;
+        self.declarations
+            .push(Declaration::definition(0, comp_ty, body));
+        self.tables
+            .comparisons
+            .insert((format, canonical_kind), pos);
+        Ok(pos)
+    }
+
     pub(super) fn ieee_equal_symmetry(
         &mut self,
         format: IeeeFloatFormat,
         left: TermHandle,
         right: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let pos = self.interned_keyed(
-            |s| &mut s.tables.comparison_symmetry,
-            format,
-            |s| {
-                let eq_pos = s.interned_keyed(
-                    |s| &mut s.tables.comparisons,
-                    (format, IeeeFloatComparisonKind::Equal),
-                    |s| {
-                        let ty = s.meaning_carrier(format)?;
-                        let tail = s.pi(ty, s.two);
-                        Ok(s.pi(ty, tail))
-                    },
-                )?;
-                let eq = s.constant(eq_pos);
-                let ty = s.meaning_carrier(format)?;
-                let x = s.var(1);
-                let y = s.var(0);
-                let xy = s.arena.apply_arguments(eq, &[x, y]);
-                let yx = s.arena.apply_arguments(eq, &[y, x]);
-                let body = s.id(s.two, xy, yx);
-                let inner = s.pi(ty, body);
-                Ok(s.pi(ty, inner))
-            },
-        )?;
-        let sym = self.constant(pos);
+        let _ = self.ieee_comparison_decl(format, IeeeFloatComparisonKind::Equal)?;
+        let (_, _, ieee) = self.ensure_ieee_order_laws()?;
+        let sym = self.constant(ieee.ieee_eq_sym_eq);
         Ok(self.arena.apply_arguments(sym, &[left, right]))
+    }
+
+    /// Derives `ProofRule::IeeeFloatOrderChain` directly from checked
+    /// `IeeeOrderLaws` theorems in the mathematical kernel.
+    pub(super) fn ieee_float_order_chain_evidence(
+        &mut self,
+        conclusion: &Proposition,
+        premises: &[(&Proposition, TermHandle)],
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum EdgeKind {
+            Eq,
+            Le,
+            Lt,
+        }
+        fn parse_edge(
+            prop: &Proposition,
+        ) -> Option<(IeeeFloatFormat, EdgeKind, &ScalarTerm, &ScalarTerm)> {
+            let Proposition::ScalarIeeeFloatComparison {
+                kind,
+                format,
+                left,
+                right,
+            } = prop
+            else {
+                return None;
+            };
+            let ek = match kind {
+                IeeeFloatComparisonKind::Equal => EdgeKind::Eq,
+                IeeeFloatComparisonKind::LessOrEqual => EdgeKind::Le,
+                IeeeFloatComparisonKind::LessThan => EdgeKind::Lt,
+                _ => return None,
+            };
+            Some((*format, ek, left, right))
+        }
+        let (goal_fmt, goal_kind, goal_left, goal_right) =
+            parse_edge(conclusion).ok_or(BoundedDenotationError::Unsupported(
+                "IEEE float order chain requires a positive IEEE comparison conclusion",
+            ))?;
+        let (_, _, ieee) = self.ensure_ieee_order_laws()?;
+        let eq_sym = self.constant(ieee.ieee_eq_sym);
+        let eq_trans = self.constant(ieee.ieee_eq_trans);
+        let eq_to_le = self.constant(ieee.ieee_eq_to_le);
+        let lt_to_le = self.constant(ieee.ieee_lt_to_le);
+        let le_trans = self.constant(ieee.ieee_le_trans);
+        let lt_trans = self.constant(ieee.ieee_lt_trans);
+        let lt_le_trans = self.constant(ieee.ieee_lt_le_trans);
+        let le_lt_trans = self.constant(ieee.ieee_le_lt_trans);
+
+        let mut parsed = Vec::with_capacity(premises.len());
+        for &(prop, ev) in premises {
+            let (fmt, kind, l, r) = parse_edge(prop).ok_or(BoundedDenotationError::Unsupported(
+                "IEEE float order chain premise is not a positive IEEE comparison",
+            ))?;
+            if fmt != goal_fmt {
+                return Err(BoundedDenotationError::Unsupported(
+                    "IEEE float order chain format mismatch",
+                ));
+            }
+            parsed.push((kind, l, r, ev));
+        }
+
+        let try_walk = |this: &mut Self,
+                        start: &ScalarTerm,
+                        end: &ScalarTerm|
+         -> Result<Option<(EdgeKind, TermHandle)>, BoundedDenotationError> {
+            let mut cur = start;
+            let mut acc: Option<(EdgeKind, TermHandle)> = None;
+            let start_t = this.projected_float(start)?;
+            for &(ek, l, r, ev) in &parsed {
+                let (next, step_ev) = if l == cur {
+                    (r, ev)
+                } else if ek == EdgeKind::Eq && r == cur {
+                    let lt = this.projected_float(l)?;
+                    let rt = this.projected_float(r)?;
+                    (l, this.arena.apply_arguments(eq_sym, &[lt, rt, ev]))
+                } else {
+                    return Ok(None);
+                };
+                acc = Some(match acc {
+                    None => (ek, step_ev),
+                    Some((ak, aev)) => {
+                        let mid_t = this.projected_float(cur)?;
+                        let next_t = this.projected_float(next)?;
+                        match (ak, ek) {
+                            (EdgeKind::Eq, EdgeKind::Eq) => (
+                                EdgeKind::Eq,
+                                this.arena.apply_arguments(
+                                    eq_trans,
+                                    &[start_t, mid_t, next_t, aev, step_ev],
+                                ),
+                            ),
+                            (EdgeKind::Eq, EdgeKind::Le) => {
+                                let a_le =
+                                    this.arena.apply_arguments(eq_to_le, &[start_t, mid_t, aev]);
+                                (
+                                    EdgeKind::Le,
+                                    this.arena.apply_arguments(
+                                        le_trans,
+                                        &[start_t, mid_t, next_t, a_le, step_ev],
+                                    ),
+                                )
+                            }
+                            (EdgeKind::Eq, EdgeKind::Lt) => {
+                                let a_le =
+                                    this.arena.apply_arguments(eq_to_le, &[start_t, mid_t, aev]);
+                                (
+                                    EdgeKind::Lt,
+                                    this.arena.apply_arguments(
+                                        le_lt_trans,
+                                        &[start_t, mid_t, next_t, a_le, step_ev],
+                                    ),
+                                )
+                            }
+                            (EdgeKind::Le, EdgeKind::Eq) => {
+                                let s_le = this
+                                    .arena
+                                    .apply_arguments(eq_to_le, &[mid_t, next_t, step_ev]);
+                                (
+                                    EdgeKind::Le,
+                                    this.arena.apply_arguments(
+                                        le_trans,
+                                        &[start_t, mid_t, next_t, aev, s_le],
+                                    ),
+                                )
+                            }
+                            (EdgeKind::Le, EdgeKind::Le) => (
+                                EdgeKind::Le,
+                                this.arena.apply_arguments(
+                                    le_trans,
+                                    &[start_t, mid_t, next_t, aev, step_ev],
+                                ),
+                            ),
+                            (EdgeKind::Le, EdgeKind::Lt) => (
+                                EdgeKind::Lt,
+                                this.arena.apply_arguments(
+                                    le_lt_trans,
+                                    &[start_t, mid_t, next_t, aev, step_ev],
+                                ),
+                            ),
+                            (EdgeKind::Lt, EdgeKind::Eq) => {
+                                let s_le = this
+                                    .arena
+                                    .apply_arguments(eq_to_le, &[mid_t, next_t, step_ev]);
+                                (
+                                    EdgeKind::Lt,
+                                    this.arena.apply_arguments(
+                                        lt_le_trans,
+                                        &[start_t, mid_t, next_t, aev, s_le],
+                                    ),
+                                )
+                            }
+                            (EdgeKind::Lt, EdgeKind::Le) => (
+                                EdgeKind::Lt,
+                                this.arena.apply_arguments(
+                                    lt_le_trans,
+                                    &[start_t, mid_t, next_t, aev, step_ev],
+                                ),
+                            ),
+                            (EdgeKind::Lt, EdgeKind::Lt) => (
+                                EdgeKind::Lt,
+                                this.arena.apply_arguments(
+                                    lt_trans,
+                                    &[start_t, mid_t, next_t, aev, step_ev],
+                                ),
+                            ),
+                        }
+                    }
+                });
+                cur = next;
+            }
+            Ok((cur == end).then_some(acc).flatten())
+        };
+
+        let left_t = self.projected_float(goal_left)?;
+        let right_t = self.projected_float(goal_right)?;
+        let (final_kind, mut final_ev) = if let Some(res) = try_walk(self, goal_left, goal_right)? {
+            res
+        } else if goal_kind == EdgeKind::Eq
+            && let Some((EdgeKind::Eq, rev_ev)) = try_walk(self, goal_right, goal_left)?
+        {
+            (
+                EdgeKind::Eq,
+                self.arena
+                    .apply_arguments(eq_sym, &[right_t, left_t, rev_ev]),
+            )
+        } else {
+            return Err(BoundedDenotationError::Unsupported(
+                "IEEE float order chain endpoints did not connect",
+            ));
+        };
+
+        final_ev = match (final_kind, goal_kind) {
+            (EdgeKind::Eq, EdgeKind::Eq)
+            | (EdgeKind::Le, EdgeKind::Le)
+            | (EdgeKind::Lt, EdgeKind::Lt) => final_ev,
+            (EdgeKind::Eq, EdgeKind::Le) => self
+                .arena
+                .apply_arguments(eq_to_le, &[left_t, right_t, final_ev]),
+            (EdgeKind::Lt, EdgeKind::Le) => self
+                .arena
+                .apply_arguments(lt_to_le, &[left_t, right_t, final_ev]),
+            _ => {
+                return Err(BoundedDenotationError::Unsupported(
+                    "IEEE float order chain relation does not entail goal",
+                ));
+            }
+        };
+        Ok(final_ev)
     }
 
     pub(super) fn carrier(&mut self, ty: ScalarType) -> Result<TermHandle, BoundedDenotationError> {
         if ty == ScalarType::Boolean {
             return Ok(self.two);
         }
+        if let ScalarType::IeeeFloat(format) = ty {
+            if let Some(&p) = self.tables.carriers.get(&ty) {
+                return Ok(self.constant(p));
+            }
+            let int = self.integer_constant()?;
+            let meaning = self.meaning_carrier(format)?;
+            let body = self.sigma(int, meaning);
+            let p = self.position()?;
+            self.declarations
+                .push(Declaration::definition(0, self.type_zero, body));
+            self.tables.carriers.insert(ty, p);
+            return Ok(self.constant(p));
+        }
         let p = self.interned_keyed(|s| &mut s.tables.carriers, ty, |s| Ok(s.type_zero))?;
         Ok(self.constant(p))
+    }
+
+    /// Classifies an IEEE-754 float literal into `(raw_bits, meaning_tag)` where
+    /// finite values carry their order-isomorphic signed-magnitude integer.
+    fn ieee_float_literal_parts(
+        value: semantic_vocabulary::IeeeFloatValue,
+    ) -> (u128, Option<Result<i128, u8>>) {
+        let (raw_bits, sign, exp_all_ones, frac_nonzero, mag) = match value {
+            semantic_vocabulary::IeeeFloatValue::Binary32(bits) => (
+                u128::from(bits),
+                (bits >> 31) != 0,
+                ((bits >> 23) & 0xff) == 0xff,
+                (bits & 0x7f_ffff) != 0,
+                u128::from(bits & 0x7fff_ffff),
+            ),
+            semantic_vocabulary::IeeeFloatValue::Binary64(bits) => (
+                u128::from(bits),
+                (bits >> 63) != 0,
+                ((bits >> 52) & 0x7ff) == 0x7ff,
+                (bits & 0xf_ffff_ffff_ffff) != 0,
+                u128::from(bits & 0x7fff_ffff_ffff_ffff),
+            ),
+        };
+        let meaning = if exp_all_ones {
+            if frac_nonzero {
+                Some(Err(0)) // NaN
+            } else if sign {
+                Some(Err(1)) // NegInf
+            } else {
+                Some(Err(2)) // PosInf
+            }
+        } else if mag == 0 {
+            if sign {
+                Some(Err(3)) // NegZero
+            } else {
+                Some(Ok(0)) // +0.0
+            }
+        } else {
+            let signed = if sign { -(mag as i128) } else { mag as i128 };
+            Some(Ok(signed))
+        };
+        (raw_bits, meaning)
+    }
+
+    pub(super) fn ieee_literal_meaning_term(
+        &mut self,
+        value: semantic_vocabulary::IeeeFloatValue,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (bin, ops) = self.ensure_ieee_ops()?;
+        let (_, meaning_tag) = Self::ieee_float_literal_parts(value);
+        Ok(match meaning_tag {
+            Some(Err(0)) => self.constant(ops.ieee_nan),
+            Some(Err(1)) => self.constant(ops.ieee_neg_inf),
+            Some(Err(2)) => self.constant(ops.ieee_pos_inf),
+            Some(Err(3)) => self.constant(ops.ieee_neg_zero),
+            Some(Ok(q)) => {
+                let q_t = mathematical_kernel::arithmetic::bin_int_literal(
+                    &mut self.arena,
+                    bin,
+                    q < 0,
+                    q.unsigned_abs(),
+                );
+                let fin = self.constant(ops.ieee_finite);
+                self.app(fin, q_t)
+            }
+            _ => unreachable!(),
+        })
+    }
+
+    pub(super) fn ieee_float_literal_term(
+        &mut self,
+        value: semantic_vocabulary::IeeeFloatValue,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let key = ScalarTerm::IeeeFloatLiteral(value);
+        if let Some(&p) = self.tables.terms.get(&key) {
+            return Ok(self.constant(p));
+        }
+        let format = value.format();
+        let raw_ty = self.carrier(ScalarType::IeeeFloat(format))?;
+        let (raw_bits, _) = Self::ieee_float_literal_parts(value);
+        let bits_t = self.binary_term(false, raw_bits)?;
+        let meaning_t = self.ieee_literal_meaning_term(value)?;
+        let body = self.pair(bits_t, meaning_t);
+        let p = self.position()?;
+        self.declarations
+            .push(Declaration::definition(0, raw_ty, body));
+        self.tables.terms.insert(key, p);
+        Ok(self.constant(p))
+    }
+
+    /// Defines `float_int_exact(format, target) : Meaning(format) -> Type0` as
+    /// the product of its three IEEE converter preconditions together with an
+    /// exact-integrality core predicate so precondition entailment is projection.
+    pub(super) fn float_integer_exact_predicate(
+        &mut self,
+        format: IeeeFloatFormat,
+        target: IntegerType,
+    ) -> Result<u32, BoundedDenotationError> {
+        if let Some(&pos) = self.tables.float_integer_exact.get(&(format, target)) {
+            return Ok(pos);
+        }
+        let carrier = semantic_vocabulary::fixed_integer_type(target).map_err(|_| {
+            BoundedDenotationError::Unsupported(
+                "float-to-integer exactness requires a fixed-width integer target",
+            )
+        })?;
+        let dummy = ScalarTerm::IeeeFloatLiteral(match format {
+            IeeeFloatFormat::Binary32 => semantic_vocabulary::IeeeFloatValue::Binary32(0),
+            IeeeFloatFormat::Binary64 => semantic_vocabulary::IeeeFloatValue::Binary64(0),
+        });
+        let reqs = semantic_vocabulary::float_integer_preconditions(dummy, carrier)
+            .map_err(|_| BoundedDenotationError::Unsupported("float integer preconditions"))?;
+        if reqs.len() != 3 {
+            return Err(BoundedDenotationError::Unsupported(
+                "expected three float-to-integer preconditions",
+            ));
+        }
+        let (
+            Proposition::ScalarIeeeFloatComparison {
+                kind: IeeeFloatComparisonKind::LessThan,
+                right: upper_lit,
+                ..
+            },
+            Proposition::ScalarIeeeFloatComparison {
+                kind: lower_kind,
+                left: lower_lit,
+                ..
+            },
+        ) = (&reqs[1], &reqs[2])
+        else {
+            return Err(BoundedDenotationError::Unsupported(
+                "unexpected float-to-integer precondition shape",
+            ));
+        };
+        let meaning_ty = self.meaning_carrier(format)?;
+        let eq_decl = self.ieee_comparison_decl(format, IeeeFloatComparisonKind::Equal)?;
+        let lt_decl = self.ieee_comparison_decl(format, IeeeFloatComparisonKind::LessThan)?;
+        let lower_decl = self.ieee_comparison_decl(format, *lower_kind)?;
+        let core_pos = self.interned_keyed(
+            |s| &mut s.tables.float_integer_exact_core,
+            (format, target),
+            |s| {
+                let m = s.meaning_carrier(format)?;
+                Ok(s.pi(m, s.type_zero))
+            },
+        )?;
+        let eq_c = self.constant(eq_decl);
+        let lt_c = self.constant(lt_decl);
+        let lower_c = self.constant(lower_decl);
+        let core_c = self.constant(core_pos);
+        let upper_m = self.projected_float(upper_lit)?;
+        let lower_m = self.projected_float(lower_lit)?;
+
+        // Inside `λ(m : meaning_ty). Σ(_:c0). Σ(_:c1). Σ(_:c2). c3`:
+        let m3 = self.var(3);
+        let c3 = self.app(core_c, m3);
+
+        let m2 = self.var(2);
+        let lower_cmp = self.arena.apply_arguments(lower_c, &[lower_m, m2]);
+        let c2 = self.id(self.two, lower_cmp, self.two_one);
+        let t2 = self.sigma(c2, c3);
+
+        let m1 = self.var(1);
+        let upper_cmp = self.arena.apply_arguments(lt_c, &[m1, upper_m]);
+        let c1 = self.id(self.two, upper_cmp, self.two_one);
+        let t1 = self.sigma(c1, t2);
+
+        let m0 = self.var(0);
+        let self_eq = self.arena.apply_arguments(eq_c, &[m0, m0]);
+        let c0 = self.id(self.two, self_eq, self.two_one);
+        let t0 = self.sigma(c0, t1);
+
+        let body = self.lam(meaning_ty, t0);
+        let ty = self.pi(meaning_ty, self.type_zero);
+        let pos = self.position()?;
+        self.declarations.push(Declaration::definition(0, ty, body));
+        self.tables
+            .float_integer_exact
+            .insert((format, target), pos);
+        Ok(pos)
+    }
+
+    /// Derives `ProofRule::FloatIntegerConversion` directly in the mathematical
+    /// kernel: precondition entailment projects from `float_integer_exact_predicate`,
+    /// and finite-nonzero literal transport lifts IEEE equality to `Id IeeeMeaning`
+    /// via `ieee_eq_nonzero_finite_to_id` and transports with `IdElim`.
+    pub(super) fn float_integer_conversion_evidence(
+        &mut self,
+        goal: &Proposition,
+        premise: &Proposition,
+        prem_ev: TermHandle,
+        computed: Option<(&Proposition, TermHandle)>,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let Some((_comp_prop, comp_ev)) = computed else {
+            let Proposition::IeeeFloatIntegerExact { source, target } = premise else {
+                return Err(BoundedDenotationError::Unsupported(
+                    "float integer conversion precondition requires exact premise",
+                ));
+            };
+            let carrier = semantic_vocabulary::fixed_integer_type(*target).map_err(|_| {
+                BoundedDenotationError::Unsupported("float integer conversion carrier")
+            })?;
+            let reqs = semantic_vocabulary::float_integer_preconditions(source.clone(), carrier)
+                .map_err(|_| {
+                    BoundedDenotationError::Unsupported("float integer conversion preconditions")
+                })?;
+            let idx =
+                reqs.iter()
+                    .position(|r| r == goal)
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "float integer conversion goal not in preconditions",
+                    ))?;
+            return Ok(match idx {
+                0 => self.fst(prem_ev),
+                1 => {
+                    let s1 = self.snd(prem_ev);
+                    self.fst(s1)
+                }
+                2 => {
+                    let s1 = self.snd(prem_ev);
+                    let s2 = self.snd(s1);
+                    self.fst(s2)
+                }
+                _ => unreachable!(),
+            });
+        };
+
+        // Case 2: IEEE equality `subject == lit` (or `lit == subject`) at a finite
+        // nonzero literal `lit`, transporting `comp_ev` to `goal`.
+        let Proposition::ScalarIeeeFloatComparison {
+            kind: IeeeFloatComparisonKind::Equal,
+            format,
+            left,
+            right,
+        } = premise
+        else {
+            return Err(BoundedDenotationError::Unsupported(
+                "float integer conversion transport requires IEEE equality premise",
+            ));
+        };
+        let (subject, lit, flipped) = match (left, right) {
+            (subj, ScalarTerm::IeeeFloatLiteral(v)) => (subj, *v, false),
+            (ScalarTerm::IeeeFloatLiteral(v), subj) => (subj, *v, true),
+            _ => {
+                return Err(BoundedDenotationError::Unsupported(
+                    "float integer conversion transport requires a literal operand",
+                ));
+            }
+        };
+        let (_, Some(Ok(q))) = Self::ieee_float_literal_parts(lit) else {
+            return Err(BoundedDenotationError::Unsupported(
+                "float integer conversion transport requires a finite nonzero literal",
+            ));
+        };
+        if q == 0 {
+            return Err(BoundedDenotationError::Unsupported(
+                "float integer conversion transport cannot transport across zero",
+            ));
+        }
+
+        let (bin, bl, ieee) = self.ensure_ieee_order_laws()?;
+        let q_pos = mathematical_kernel::arithmetic::bin_pos_literal(
+            &mut self.arena,
+            bin,
+            q.unsigned_abs(),
+        );
+        let q_t = mathematical_kernel::arithmetic::bin_int_literal(
+            &mut self.arena,
+            bin,
+            q < 0,
+            q.unsigned_abs(),
+        );
+        let lit_term = ScalarTerm::IeeeFloatLiteral(lit);
+        let subj_m = self.projected_float(subject)?;
+        let lit_m = self.projected_float(&lit_term)?;
+        let oriented_eq = if flipped {
+            let sym = self.constant(ieee.ieee_eq_sym);
+            self.arena.apply_arguments(sym, &[lit_m, subj_m, prem_ev])
+        } else {
+            prem_ev
+        };
+
+        // Prove `nz : Id BinInt q_t BZero -> Empty` directly from constructor discrimination.
+        let nz_fn = self.constant(if q > 0 {
+            bl.bin_pos_ne_zero
+        } else {
+            bl.bin_neg_ne_zero
+        });
+        let nz = self.app(nz_fn, q_pos);
+
+        let to_id = self.constant(ieee.ieee_eq_nonzero_finite_to_id);
+        let subj_eq_lit = self
+            .arena
+            .apply_arguments(to_id, &[subj_m, q_t, nz, oriented_eq]);
+        let meaning_ty = self.meaning_carrier(*format)?;
+        let lit_eq_subj = self.symmetry(meaning_ty, subj_m, lit_m, subj_eq_lit);
+
+        match goal {
+            Proposition::IeeeFloatIntegerExact { source, target } if source == subject => {
+                let pred_pos = self.float_integer_exact_predicate(*format, *target)?;
+                let pred = self.constant(pred_pos);
+                let w = self.var(1);
+                let body = self.app(pred, w);
+                Ok(self.id_elim(meaning_ty, lit_m, subj_m, lit_eq_subj, comp_ev, body))
+            }
+            Proposition::ScalarIeeeFloatComparison {
+                kind,
+                format: gfmt,
+                left: gl,
+                right: gr,
+            } if gfmt == format => {
+                let (canonical_kind, expected_bit) = match kind {
+                    IeeeFloatComparisonKind::Equal
+                    | IeeeFloatComparisonKind::LessThan
+                    | IeeeFloatComparisonKind::LessOrEqual => (*kind, self.two_one),
+                    IeeeFloatComparisonKind::NotEqual
+                    | IeeeFloatComparisonKind::NotLessThan
+                    | IeeeFloatComparisonKind::NotLessOrEqual => (kind.negated(), self.two_zero),
+                };
+                let comp_pos = self.ieee_comparison_decl(*gfmt, canonical_kind)?;
+                let comp = self.constant(comp_pos);
+                let wl = if gl == subject {
+                    self.var(1)
+                } else {
+                    self.projected_float(gl)?
+                };
+                let wr = if gr == subject {
+                    self.var(1)
+                } else {
+                    self.projected_float(gr)?
+                };
+                let app = self.arena.apply_arguments(comp, &[wl, wr]);
+                let body = self.id(self.two, app, expected_bit);
+                Ok(self.id_elim(meaning_ty, lit_m, subj_m, lit_eq_subj, comp_ev, body))
+            }
+            _ => Err(BoundedDenotationError::Unsupported(
+                "float integer conversion transport goal mismatch",
+            )),
+        }
     }
 
     pub(super) fn content_carrier(
@@ -1952,7 +2836,9 @@ impl Denotation {
                     {
                         let count_t = self.math_term(count)?;
                         let pow = self.pow2_term(count_t)?;
-                        if eval_closed_math(value)? == Some(BigInt::from_u64(1)) {
+                        if is_compositional_closed(value)
+                            && eval_closed_math(value)? == Some(BigInt::from_u64(1))
+                        {
                             return Ok(pow);
                         }
                         let value_t = self.math_term(value)?;
@@ -2014,21 +2900,29 @@ impl Denotation {
             LeftClampRange(BinaryOp, IntegerType, &'a ScalarTerm),
             LeftWrapRange(BinaryOp, IntegerType, &'a ScalarTerm),
             LeftQuot(&'a ScalarTerm),
+            LeftWrapQuot(IntegerType, &'a ScalarTerm),
+            LeftClampQuot(IntegerType, &'a ScalarTerm),
             LeftRem(&'a ScalarTerm),
             LeftBitAnd(&'a ScalarTerm),
             LeftBitOr(&'a ScalarTerm),
             LeftExactShl(&'a ScalarTerm),
             LeftExactShr(&'a ScalarTerm),
+            LeftWrapShl(IntegerType, &'a ScalarTerm),
+            LeftWrapShr(IntegerType, &'a ScalarTerm),
             Right(Option<BinaryOp>, Option<IntegerOperation>, TermHandle),
             RightClampSub(TermHandle),
             RightClampRange(BinaryOp, IntegerType, TermHandle),
             RightWrapRange(BinaryOp, IntegerType, TermHandle),
             RightQuot(TermHandle),
+            RightWrapQuot(IntegerType, TermHandle),
+            RightClampQuot(IntegerType, TermHandle),
             RightRem(TermHandle),
             RightBitAnd(TermHandle),
             RightBitOr(TermHandle),
             RightExactShl(TermHandle),
             RightExactShr(TermHandle),
+            RightWrapShl(IntegerType, TermHandle),
+            RightWrapShr(IntegerType, TermHandle),
         }
         let (mut pending, mut cur) = (Vec::new(), term);
         'enter: loop {
@@ -2147,6 +3041,30 @@ impl Denotation {
                         cur = left;
                         continue 'enter;
                     }
+                    ScalarTerm::WrappingIntegerDivide {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.is_computational()
+                        && scalar_type.bits().is_some()
+                        && scalar_type.sign() == IntegerSign::Signed =>
+                    {
+                        pending.push(Pending::LeftWrapQuot(*scalar_type, right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::SaturatingIntegerDivide {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.is_computational()
+                        && scalar_type.bits().is_some()
+                        && scalar_type.sign() == IntegerSign::Signed =>
+                    {
+                        pending.push(Pending::LeftClampQuot(*scalar_type, right));
+                        cur = left;
+                        continue 'enter;
+                    }
                     ScalarTerm::ExactIntegerRemainder { left, right, .. }
                     | ScalarTerm::WrappingIntegerRemainder { left, right, .. }
                     | ScalarTerm::SaturatingIntegerRemainder { left, right, .. } => {
@@ -2171,6 +3089,30 @@ impl Denotation {
                     }
                     ScalarTerm::ExactIntegerShiftRight { value, count, .. } => {
                         pending.push(Pending::LeftExactShr(count));
+                        cur = value;
+                        continue 'enter;
+                    }
+                    ScalarTerm::WrappingIntegerShiftLeft {
+                        value_type,
+                        value,
+                        count,
+                        ..
+                    } if value_type.is_computational()
+                        && value_type.bits().is_some_and(|b| b > 0) =>
+                    {
+                        pending.push(Pending::LeftWrapShl(*value_type, count));
+                        cur = value;
+                        continue 'enter;
+                    }
+                    ScalarTerm::WrappingIntegerShiftRight {
+                        value_type,
+                        value,
+                        count,
+                        ..
+                    } if value_type.is_computational()
+                        && value_type.bits().is_some_and(|b| b > 0) =>
+                    {
+                        pending.push(Pending::LeftWrapShr(*value_type, count));
                         cur = value;
                         continue 'enter;
                     }
@@ -2231,6 +3173,16 @@ impl Denotation {
                         cur = r;
                         continue 'enter;
                     }
+                    Some(Pending::LeftWrapQuot(ty, r)) => {
+                        pending.push(Pending::RightWrapQuot(ty, val));
+                        cur = r;
+                        continue 'enter;
+                    }
+                    Some(Pending::LeftClampQuot(ty, r)) => {
+                        pending.push(Pending::RightClampQuot(ty, val));
+                        cur = r;
+                        continue 'enter;
+                    }
                     Some(Pending::LeftRem(r)) => {
                         pending.push(Pending::RightRem(val));
                         cur = r;
@@ -2253,6 +3205,16 @@ impl Denotation {
                     }
                     Some(Pending::LeftExactShr(r)) => {
                         pending.push(Pending::RightExactShr(val));
+                        cur = r;
+                        continue 'enter;
+                    }
+                    Some(Pending::LeftWrapShl(ty, r)) => {
+                        pending.push(Pending::RightWrapShl(ty, val));
+                        cur = r;
+                        continue 'enter;
+                    }
+                    Some(Pending::LeftWrapShr(ty, r)) => {
+                        pending.push(Pending::RightWrapShr(ty, val));
                         cur = r;
                         continue 'enter;
                     }
@@ -2281,6 +3243,23 @@ impl Denotation {
                         let mod_t = self.math_literal(modulus)?;
                         val = self.wrap_range_term(lo_t, mod_t, raw)?;
                     }
+                    Some(Pending::RightWrapQuot(ty, l)) => {
+                        let raw = self.int_quot_terms(l, val)?;
+                        let lo = ty.minimum_big().expect("fixed-width minimum");
+                        let hi = ty.maximum_big().expect("fixed-width maximum");
+                        let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                        let lo_t = self.math_literal(lo)?;
+                        let mod_t = self.math_literal(modulus)?;
+                        val = self.wrap_range_term(lo_t, mod_t, raw)?;
+                    }
+                    Some(Pending::RightClampQuot(ty, l)) => {
+                        let raw = self.int_quot_terms(l, val)?;
+                        let lo = ty.minimum_big().expect("fixed-width minimum");
+                        let hi = ty.maximum_big().expect("fixed-width maximum");
+                        let lo_t = self.math_literal(lo)?;
+                        let hi_t = self.math_literal(hi)?;
+                        val = self.clamp_range_term(lo_t, hi_t, raw)?;
+                    }
                     Some(Pending::RightQuot(l)) => val = self.int_quot_terms(l, val)?,
                     Some(Pending::RightRem(l)) => val = self.int_rem_terms(l, val)?,
                     Some(Pending::RightBitAnd(l)) => val = self.int_and_terms(l, val)?,
@@ -2291,6 +3270,28 @@ impl Denotation {
                     }
                     Some(Pending::RightExactShr(l)) => {
                         let pow = self.pow2_term(val)?;
+                        val = self.floor_div_term(l, pow)?;
+                    }
+                    Some(Pending::RightWrapShl(ty, l)) => {
+                        let bits = ty.bits().expect("fixed-width bits");
+                        let zero_t = self.math_literal(BigInt::from(0u64))?;
+                        let width_t = self.math_literal(BigInt::from(u64::from(bits)))?;
+                        let masked = self.wrap_range_term(zero_t, width_t, val)?;
+                        let pow = self.pow2_term(masked)?;
+                        let raw = self.binary_terms(BinaryOp::Mul, l, pow)?;
+                        let lo = ty.minimum_big().expect("fixed-width minimum");
+                        let hi = ty.maximum_big().expect("fixed-width maximum");
+                        let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                        let lo_t = self.math_literal(lo)?;
+                        let mod_t = self.math_literal(modulus)?;
+                        val = self.wrap_range_term(lo_t, mod_t, raw)?;
+                    }
+                    Some(Pending::RightWrapShr(ty, l)) => {
+                        let bits = ty.bits().expect("fixed-width bits");
+                        let zero_t = self.math_literal(BigInt::from(0u64))?;
+                        let width_t = self.math_literal(BigInt::from(u64::from(bits)))?;
+                        let masked = self.wrap_range_term(zero_t, width_t, val)?;
+                        let pow = self.pow2_term(masked)?;
                         val = self.floor_div_term(l, pow)?;
                     }
                     Some(Pending::Right(..)) => unreachable!(),
@@ -2398,15 +3399,7 @@ impl Denotation {
                     | IeeeFloatComparisonKind::NotLessThan
                     | IeeeFloatComparisonKind::NotLessOrEqual => (kind.negated(), self.two_zero),
                 };
-                let pos = self.interned_keyed(
-                    |s| &mut s.tables.comparisons,
-                    (*format, canonical_kind),
-                    |s| {
-                        let ty = s.meaning_carrier(*format)?;
-                        let tail = s.pi(ty, s.two);
-                        Ok(s.pi(ty, tail))
-                    },
-                )?;
+                let pos = self.ieee_comparison_decl(*format, canonical_kind)?;
                 let compare = self.constant(pos);
                 let left = self.projected_float(left)?;
                 let right = self.projected_float(right)?;
@@ -2418,6 +3411,15 @@ impl Denotation {
                 let exact = self.constant(pos);
                 let source = self.fixed_scalar_term(source)?;
                 self.app(exact, source)
+            }
+            Proposition::IeeeFloatIntegerExact { source, target } => {
+                let Some(format) = source.scalar_type().as_ieee_float() else {
+                    return self.atom(prop);
+                };
+                let pos = self.float_integer_exact_predicate(format, *target)?;
+                let exact = self.constant(pos);
+                let projected = self.projected_float(source)?;
+                self.app(exact, projected)
             }
             Proposition::ContentConservation(c) => {
                 let (ty, l, r) = (
@@ -2439,11 +3441,63 @@ impl Denotation {
                     test
                 } else if let Some(identity) = self.data_identity(atomic)? {
                     identity
+                } else if let Proposition::DeclarationIdentity(identity) = atomic
+                    && let Some(term) = self.declaration_identity_with_scalars(identity)?
+                {
+                    term
                 } else {
                     self.atom(atomic)?
                 }
             }
         })
+    }
+
+    /// Denotes a `DeclarationIdentity` that carries `ClauseOperand::Scalar`
+    /// operands as an uninterpreted predicate applied to each denoted scalar
+    /// argument, so `ValueEqualityTransport` can rewrite those arguments via
+    /// kernel identity elimination (`J`) without any extra axioms.
+    fn declaration_identity_with_scalars(
+        &mut self,
+        identity: &semantic_vocabulary::ClauseIdentity,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let mut skeleton_values = Vec::with_capacity(identity.values.len());
+        let mut carriers = Vec::new();
+        let mut args = Vec::new();
+        for value in &identity.values {
+            if let semantic_vocabulary::ClauseOperand::Scalar(term) = &value.operand {
+                let refl = self.denote(&Proposition::Equal(term.clone(), term.clone()))?;
+                let Some((carrier, arg, _)) = self.identity_parts(refl) else {
+                    return Ok(None);
+                };
+                carriers.push(carrier);
+                args.push(arg);
+                skeleton_values.push((value.carrier, None));
+            } else {
+                skeleton_values.push((value.carrier, Some(value.operand.clone())));
+            }
+        }
+        if args.is_empty() {
+            return Ok(None);
+        }
+        let key = DeclarationIdentityKey {
+            values: skeleton_values,
+            left: identity.left,
+            right: identity.right,
+            carriers: carriers.clone(),
+        };
+        let pos = self.interned_keyed(
+            |s| &mut s.tables.declaration_identity_predicates,
+            key,
+            |s| {
+                let mut ty = s.type_zero;
+                for &carrier in carriers.iter().rev() {
+                    ty = s.pi(carrier, ty);
+                }
+                Ok(ty)
+            },
+        )?;
+        let head = self.constant(pos);
+        Ok(Some(self.arena.apply_arguments(head, &args)))
     }
 
     pub(super) fn conjunction_terms(&mut self, mut ms: Vec<TermHandle>) -> TermHandle {
@@ -2476,26 +3530,6 @@ impl Denotation {
             tail = self.tagged_sum(f, tail);
         }
         tail
-    }
-
-    pub(super) fn rule_axiom(
-        &mut self,
-        prems: &[Proposition],
-        concl: &Proposition,
-    ) -> Result<TermHandle, BoundedDenotationError> {
-        let p = self.interned_keyed(
-            |s| &mut s.tables.rule_axioms,
-            (prems.to_vec(), concl.clone()),
-            |s| {
-                let mut ty = s.denote(concl)?;
-                for prem in prems.iter().rev() {
-                    let d = s.denote(prem)?;
-                    ty = s.pi(d, ty);
-                }
-                Ok(ty)
-            },
-        )?;
-        Ok(self.constant(p))
     }
 
     pub(super) fn decision(

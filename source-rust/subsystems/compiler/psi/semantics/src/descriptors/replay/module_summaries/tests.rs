@@ -340,9 +340,9 @@ fn an_unknown_write_cannot_hide_an_observed_replacement_packet() {
     let states = replay.states(id(LEAF), 0).unwrap();
     assert_eq!(
         replay.read(&graph[0], &states[&point(1)], &packet),
-        Some(BTreeSet::from([
+        Some(crate::descriptors::replay::engine::OriginSet::singleton(
             crate::descriptors::replay::engine::Origin::Backing(DescriptorCallOrigin::Empty)
-        ])),
+        )),
     );
     assert!(replay.summary(id(LEAF), 0).is_none());
 }

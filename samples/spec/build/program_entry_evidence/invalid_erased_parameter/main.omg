@@ -1,0 +1,2 @@
+public data Arrival { case Witness; }
+public machine start(arrival [erased]: Arrival) requires 1u32 == 1u32 {}

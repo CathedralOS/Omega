@@ -41,7 +41,13 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             fx_state_save: Some(crate::X86_64_FX_STATE_SAVE),
             fx_state_restore: Some(crate::X86_64_FX_STATE_RESTORE),
             privilege_interrupt_return: Some(crate::X86_64_PRIVILEGE_INTERRUPT_RETURN),
+            privilege_interrupt_return_full_context: Some(
+                crate::X86_64_PRIVILEGE_INTERRUPT_RETURN_FULL_CONTEXT,
+            ),
             privilege_system_return: Some(crate::X86_64_PRIVILEGE_SYSTEM_RETURN),
+            privilege_system_return_full_context: Some(
+                crate::X86_64_PRIVILEGE_SYSTEM_RETURN_FULL_CONTEXT,
+            ),
             task_register_activate: Some(crate::X86_64_TASK_REGISTER_ACTIVATE),
             task_register_read: Some(crate::X86_64_TASK_REGISTER_READ),
             installed_interrupt_cpu_check: Some(crate::X86_64_INSTALLED_INTERRUPT_CPU_CHECK),
@@ -59,6 +65,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             model_specific_read: Some(crate::X86_64_MODEL_SPECIFIC_READ),
             model_specific_write: Some(crate::X86_64_MODEL_SPECIFIC_WRITE),
             processor_halt: Some(crate::X86_64_PROCESSOR_HALT),
+            swap_gs_base: Some(crate::X86_64_SWAP_GS_BASE),
             interrupt_control: Some(crate::X86_64_INTERRUPT_CONTROL),
             memory_fence: Some(crate::X86_64_MEMORY_FENCE),
             atomic_fence: Some(crate::X86_64_ATOMIC_FENCE),

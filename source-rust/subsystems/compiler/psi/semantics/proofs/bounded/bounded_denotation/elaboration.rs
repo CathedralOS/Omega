@@ -736,17 +736,16 @@ impl<'a> Elaboration<'a> {
                     computed.as_ref().map(|p| &p.conclusion),
                 )
                 .map_err(|e| cert_err!(ProofError::FloatIntegerConversion(Box::new(e))))?;
-                let (mut ps, mut evs) = (vec![premise.conclusion.clone()], vec![ops.take(premise)]);
-                if let Some(c) = computed {
-                    ps.push(c.conclusion.clone());
-                    evs.push(ops.take(c));
-                }
-                self.rule_instance(
-                    AcceptedProofRule::FloatIntegerConversion,
-                    ps,
-                    evs,
+                let prem_ev = ops.take(premise);
+                let comp_ev = computed.as_ref().map(|c| (&c.conclusion, ops.take(c)));
+                let term = self.denotation.float_integer_conversion_evidence(
                     &proof.conclusion,
-                )
+                    &premise.conclusion,
+                    prem_ev,
+                    comp_ev,
+                )?;
+                self.rules.insert(AcceptedProofRule::FloatIntegerConversion);
+                Ok(term)
             }
             ProofRule::FloatMeaningNormalization(ps) => {
                 crate::check_float_meaning_normalization(
@@ -754,16 +753,15 @@ impl<'a> Elaboration<'a> {
                     ps.iter().map(|p| &p.conclusion),
                 )
                 .map_err(|e| cert_err!(ProofError::FloatMeaningNormalization(Box::new(e))))?;
-                let (evs, prems) = (
-                    ps.iter().map(|p| ops.take(p)).collect(),
-                    ps.iter().map(|p| p.conclusion.clone()).collect(),
-                );
-                self.rule_instance(
-                    AcceptedProofRule::FloatMeaningNormalization,
-                    prems,
-                    evs,
+                let evs: Vec<_> = ps.iter().map(|p| ops.take(p)).collect();
+                let term = self.denotation.float_meaning_normalization_evidence(
                     &proof.conclusion,
-                )
+                    ps,
+                    &evs,
+                )?;
+                self.rules
+                    .insert(AcceptedProofRule::FloatMeaningNormalization);
+                Ok(term)
             }
             ProofRule::IeeeFloatOrderChain(ps) => {
                 crate::ieee_float_rules::check_chain(
@@ -771,16 +769,13 @@ impl<'a> Elaboration<'a> {
                     ps.iter().map(|p| &p.conclusion),
                 )
                 .map_err(BoundedDenotationError::Certificate)?;
-                let (evs, prems) = (
-                    ps.iter().map(|p| ops.take(p)).collect(),
-                    ps.iter().map(|p| p.conclusion.clone()).collect(),
-                );
-                self.rule_instance(
-                    AcceptedProofRule::IeeeFloatOrderChain,
-                    prems,
-                    evs,
-                    &proof.conclusion,
-                )
+                let pairs: Vec<(&Proposition, TermHandle)> =
+                    ps.iter().map(|p| (&p.conclusion, ops.take(p))).collect();
+                let term = self
+                    .denotation
+                    .ieee_float_order_chain_evidence(&proof.conclusion, &pairs)?;
+                self.rules.insert(AcceptedProofRule::IeeeFloatOrderChain);
+                Ok(term)
             }
             ProofRule::Primitive(j) => {
                 decide_primitive(self.context, &proof.conclusion, *j)
@@ -1651,20 +1646,6 @@ impl<'a> Elaboration<'a> {
         let pos = u32::try_from(self.ambient + idx)
             .map_err(|_| BoundedDenotationError::DepthLimitExceeded)?;
         Ok((p, self.variable(pos)))
-    }
-
-    pub(super) fn rule_instance(
-        &mut self,
-        rule: AcceptedProofRule,
-        prems: Vec<Proposition>,
-        evs: Vec<TermHandle>,
-        concl: &Proposition,
-    ) -> Result<TermHandle, BoundedDenotationError> {
-        debug_assert_eq!(prems.len(), evs.len());
-        let ax = self.denotation.rule_axiom(&prems, concl)?;
-        let term = self.denotation.arena.apply_arguments(ax, &evs);
-        self.rules.insert(rule);
-        Ok(term)
     }
 
     pub(super) fn disjunction_intro(

@@ -282,10 +282,10 @@ pub fn collect_opaque_representations(
         typed,
         &[ProductOperandRole::Data, ProductOperandRole::Representation],
     );
-    let sources = source_admission::source_identity::toolchain_source_identities(
-        typed.symbols.source_files(),
-    )
-    .map_err(|reason| {
+    let sources = typed
+        .symbols
+        .toolchain_source_identities()
+        .map_err(|reason| {
         vec![
             Diagnostic::error(reason)
                 .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
@@ -295,7 +295,7 @@ pub fn collect_opaque_representations(
         .rows
         .iter()
         .map(|row| {
-            form(typed, &declarations, &sources, row.request).map_err(|reason| {
+            form(typed, &declarations, sources, row.request).map_err(|reason| {
                 refusal(
                     row.request,
                     DriverRefusalKind::BuildRequestOperandInvalid,

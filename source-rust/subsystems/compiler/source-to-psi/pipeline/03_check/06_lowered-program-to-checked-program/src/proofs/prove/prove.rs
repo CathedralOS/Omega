@@ -635,6 +635,17 @@ pub(crate) struct Prover<'a> {
     /// Pre-reduced row-echelon basis of this `Prover`'s fixed linear equations,
     /// built lazily once and shared across `linear_equality` and `linear_order`.
     linear_system: std::cell::OnceCell<Option<Box<arithmetic::linear::CachedLinearSystem>>>,
+    /// Exposed integer order facts and their distances (`end - start`), built
+    /// lazily once per `Prover` so `translated_fact_order` does not re-denote
+    /// every order fact on every subgoal.
+    translated_order_facts: Option<Vec<search::translation::TranslatedOrderFact>>,
+    /// Same as `linear_system`, skipping opaque `ScalarTerm::Value` equalities
+    /// that `Form::of_scalar` cannot expand; built lazily once on fallback.
+    linear_only_system: std::cell::OnceCell<Option<Box<arithmetic::linear::CachedLinearSystem>>>,
+    /// Pre-denoted and parsed linear order premises for `linear_order_from_premise`,
+    /// built lazily once per `Prover`.
+    linear_order_premises:
+        std::cell::OnceCell<Option<Box<arithmetic::linear::CachedLinearOrderPremises>>>,
     /// Whether a failed goal may split over a disjunctive fact. Guard
     /// contradiction search disables this to avoid re-entering itself.
     case_split: bool,
@@ -667,11 +678,12 @@ pub(crate) struct Prover<'a> {
     /// subgoal (too deep for the bitmask; disables memoization for that chain).
     active_goal_hit_overflow: bool,
     /// Subgoals that failed under this `Prover`'s fixed premises, partitioned by
-    /// `(case_split, refuting)` bucket and keyed by `goal` -> `(exact Unproven error, ancestor_hit_mask)`.
+    /// `(case_split, refuting, interior_sum_search)` bucket and keyed by
+    /// `goal` -> `(exact Unproven error, ancestor_hit_mask)`.
     /// Entries with `ancestor_hit_mask == 0` are unconditional; entries with a
     /// nonzero mask are valid while all ancestors in the mask stay on
     /// `active_goals` and are evicted when the deepest ancestor pops.
-    failed_goals: [std::collections::HashMap<Proposition, (Unproven, u128), CandidateHash>; 4],
+    failed_goals: [std::collections::HashMap<Proposition, (Unproven, u128), CandidateHash>; 8],
     /// Rollback buckets indexed by the deepest `active_goals` depth an entry in
     /// `failed_goals` depends on; drained when that `active_goals` frame pops.
     scoped_failed_goals: Vec<Vec<(u8, Proposition)>>,
@@ -688,9 +700,8 @@ pub(crate) struct Prover<'a> {
     /// Current nesting depth of `arithmetic_interval -> land -> prove_direct_subgoal`.
     /// Prevents cyclic or expanding open-term images from looping unboundedly across subgoals.
     landing_depth: u8,
-    /// True if any subgoal under the current goal hit `MAX_LANDING_DEPTH` or
-    /// skipped a nested `interior_sum_edges` query, so its failure must not be
-    /// cached in `failed_goals`.
+    /// True if any subgoal under the current goal hit `MAX_LANDING_DEPTH`,
+    /// so its failure must not be cached in `failed_goals`.
     subgoal_landing_truncated: bool,
     /// Steps this goal's search may still take (`PROOF_STEP_BUDGET`).
     /// Shared with each branch and returned after its search.
@@ -1271,6 +1282,9 @@ impl<'a> Prover<'a> {
             order_graph: std::cell::OnceCell::new(),
             contradiction_result: None,
             linear_system: std::cell::OnceCell::new(),
+            translated_order_facts: None,
+            linear_only_system: std::cell::OnceCell::new(),
+            linear_order_premises: std::cell::OnceCell::new(),
             case_split: true,
             remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
             case_combinations_exhausted: false,
@@ -1450,6 +1464,35 @@ impl<'a> Prover<'a> {
         (lower, upper)
     }
 
+    /// Returns a constant `k < extent` when `value` is pinned to `k` by its
+    /// tightest literal bounds or by the cached linear equation system.
+    pub(crate) fn proved_constant_u64(&mut self, value: ValueId, extent: u64) -> Option<u64> {
+        if extent == 0 {
+            return None;
+        }
+        let ScalarType::Integer(integer) = self.values.scalar_type(value)? else {
+            return None;
+        };
+        let (Some(minimum), Some(maximum)) = (integer.minimum_value(), integer.maximum_value())
+        else {
+            return None;
+        };
+        let (lower, upper) = self.literal_bounds(value);
+        let lo = lower.unwrap_or(minimum);
+        let hi = upper.unwrap_or(maximum);
+        if integer.compare(lo, hi) == Some(Ordering::Equal) {
+            let as_u64 = match lo {
+                IntegerValue::Unsigned(n) => u64::try_from(n).ok(),
+                IntegerValue::Signed(n) => u64::try_from(n).ok(),
+            };
+            if let Some(k) = as_u64.filter(|&k| k < extent) {
+                return Some(k);
+            }
+        }
+        let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
+        self.linear_constant_u64(&subject, extent)
+    }
+
     /// Whether the last goal's search ran out of its step budget, so its
     /// failure is a resource limit and says nothing about the goal.
     pub(crate) fn steps_exhausted(&self) -> bool {
@@ -1489,7 +1532,9 @@ impl<'a> Prover<'a> {
             self.steps_exhausted = false;
             self.step_limit = budget;
         }
-        let failed_bucket = (usize::from(self.case_split) << 1) | usize::from(self.refuting);
+        let failed_bucket = (usize::from(self.case_split) << 2)
+            | (usize::from(self.refuting) << 1)
+            | usize::from(self.interior_sum_search);
         if !top_level
             && self.active_cuts.len() == self.initial_active_cuts
             && let Some(&(reason, dep_mask)) = self.failed_goals[failed_bucket].get(goal)
@@ -1537,7 +1582,9 @@ impl<'a> Prover<'a> {
             && depth < 128
         {
             let key = popped_goal.unwrap_or_else(|| goal.clone());
-            let slot = (u8::from(self.case_split) << 1) | u8::from(self.refuting);
+            let slot = (u8::from(self.case_split) << 2)
+                | (u8::from(self.refuting) << 1)
+                | u8::from(self.interior_sum_search);
             if dep_mask != 0 {
                 let owner_depth = 127 - dep_mask.leading_zeros() as usize;
                 if self.scoped_failed_goals.len() <= owner_depth {

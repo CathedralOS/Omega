@@ -97,6 +97,27 @@ macro_rules! expression_node_accessors {
 }
 
 impl ExpressionTable {
+    /// Pre-size the expression arena and its aligned metadata vectors before
+    /// bulk lowering so resolution avoids repeated early `Vec` growth.
+    pub fn reserve(&mut self, expressions: usize) {
+        self.nodes.expressions.reserve(expressions);
+        self.nodes.source_spans.reserve(expressions);
+        self.nodes.unresolved_names.reserve(expressions);
+        self.nodes.materialization_sources.reserve(expressions);
+        self.nodes
+            .authored_expression_exposures
+            .reserve(expressions);
+        self.nodes
+            .compiler_selection_partitions
+            .reserve(expressions);
+        self.nodes
+            .authored_selection_occurrences
+            .reserve(expressions);
+        self.spans.expression_handles.reserve(expressions / 2);
+        self.spans.name_path_members.reserve(expressions / 2);
+        self.spans.name_path_member_symbols.reserve(expressions / 2);
+    }
+
     pub fn insert_static_member(
         &mut self,
         member: StaticMachineArgument,
@@ -1067,6 +1088,7 @@ pub struct TableCallExpression {
     pub callback_result_relation: SymbolHandle,
     pub target: DiagnosticName,
     pub requirement_application: arena::Handle<crate::source_resolved::types::TypeReference>,
+    pub lifetime_arguments: Box<[DiagnosticName]>,
     pub machine_arguments: Box<[StaticMachineArgument]>,
     pub arguments: HandleSpan<ExpressionHandle>,
     pub evidence_arguments: Box<[DiagnosticName]>,
@@ -1360,6 +1382,16 @@ mod layout_size_tests {
     #[test]
     fn symbol_resolved_nodes_stay_compact() {
         assert!(
+            size_of::<DiagnosticName>() <= 48,
+            "DiagnosticName grew to {} bytes",
+            size_of::<DiagnosticName>()
+        );
+        assert!(
+            size_of::<crate::source_resolved::types::TypeReference>() <= 72,
+            "TypeReference grew to {} bytes",
+            size_of::<crate::source_resolved::types::TypeReference>()
+        );
+        assert!(
             size_of::<ExpressionNode>() <= 96,
             "ExpressionNode grew to {} bytes",
             size_of::<ExpressionNode>()
@@ -1370,9 +1402,24 @@ mod layout_size_tests {
             size_of::<crate::source_resolved::statement::StatementNode>()
         );
         assert!(
-            size_of::<StaticMachineArgument>() <= 152,
+            size_of::<StaticMachineArgument>() <= 144,
             "StaticMachineArgument grew to {} bytes",
             size_of::<StaticMachineArgument>()
+        );
+        assert!(
+            size_of::<crate::source_resolved::data::DataDefinition>() <= 392,
+            "DataDefinition grew to {} bytes",
+            size_of::<crate::source_resolved::data::DataDefinition>()
+        );
+        assert!(
+            size_of::<crate::source_resolved::domain::DomainDefinition>() <= 304,
+            "DomainDefinition grew to {} bytes",
+            size_of::<crate::source_resolved::domain::DomainDefinition>()
+        );
+        assert!(
+            size_of::<crate::source_resolved::data::TypeParameter>() <= 200,
+            "TypeParameter grew to {} bytes",
+            size_of::<crate::source_resolved::data::TypeParameter>()
         );
     }
 }

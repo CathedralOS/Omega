@@ -329,12 +329,12 @@ impl TypedTrees {
             return Ok(None);
         }
         let selected = self.named_record_selection(constant.symbol)?;
-        let sources = source_admission::source_identity::toolchain_source_identities(
-            self.symbols.source_files(),
-        )
-        .map_err(|_| "static operation record lost its source inventory".to_owned())?;
+        let sources = self
+            .symbols
+            .toolchain_source_identities()
+            .map_err(|_| "static operation record lost its source inventory".to_owned())?;
         let value = self
-            .canonical_static_record_target_value(selected.target, &sources)
+            .canonical_static_record_target_value(selected.target, sources)
             .map_err(str::to_owned)?;
         Ok(Some((selected, value)))
     }

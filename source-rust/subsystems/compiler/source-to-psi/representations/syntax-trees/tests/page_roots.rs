@@ -75,4 +75,19 @@ fn syntax_tree_nodes_stay_compact() {
         "syntax::TypeReferenceNode grew to {} bytes",
         size_of::<syntax_trees::types::TypeReferenceNode>()
     );
+    assert!(
+        size_of::<syntax_trees::item::DataDefinition>() <= 168,
+        "syntax::DataDefinition grew to {} bytes",
+        size_of::<syntax_trees::item::DataDefinition>()
+    );
+    assert!(
+        size_of::<syntax_trees::item::DomainDefinition>() <= 136,
+        "syntax::DomainDefinition grew to {} bytes",
+        size_of::<syntax_trees::item::DomainDefinition>()
+    );
+    assert!(
+        size_of::<syntax_trees::item::TypeParameter>() <= 128,
+        "syntax::TypeParameter grew to {} bytes",
+        size_of::<syntax_trees::item::TypeParameter>()
+    );
 }

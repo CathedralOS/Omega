@@ -129,12 +129,15 @@ impl crate::source_state::TypedTrees {
                     {
                         Some(CanonicalConstValue::boolean(*value))
                     } else if !has_declared_domains {
-                        expected_carrier
-                            .and_then(|carrier| {
-                                self.decode_closed_const_aggregate_expression(carrier, *value)
-                                    .ok()
-                            })
-                            .and_then(|decoded| CanonicalConstValue::from_decoded(&decoded, ""))
+                        let decoded = match expected_carrier {
+                            Some(carrier) => self
+                                .decode_closed_const_aggregate_expression(carrier, *value)
+                                .ok(),
+                            None => self
+                                .decode_closed_const_primitive_expression(primitive, None, *value)
+                                .ok(),
+                        };
+                        decoded.and_then(|decoded| CanonicalConstValue::from_decoded(&decoded, ""))
                     } else {
                         None
                     }
@@ -377,7 +380,7 @@ impl crate::source_state::TypedTrees {
         expression: crate::source_state::expression::ExpressionHandle,
     ) -> Result<application_identity::const_value::DecodedCanonicalConstValue, &'static str> {
         use crate::source_state::expression::ExpressionNode;
-        use crate::source_state::types::{PrimitiveType, TypeReferenceNode};
+        use crate::source_state::types::TypeReferenceNode;
         use application_identity::const_value::DecodedCanonicalConstValue;
 
         if !self.expression_table.expression_is_valid(expression) {
@@ -409,47 +412,11 @@ impl crate::source_state::TypedTrees {
             return self.verify_decoded_const_carrier(declared_type, value);
         }
         if let Some(primitive) = self.primitive_type_reference(declared_type) {
-            return match self.expression_table.expression(expression) {
-                ExpressionNode::Integer(literal) => {
-                    let landed_type = primitive
-                        .computational_integer()
-                        .ok_or("an integer field requires an integer carrier")?;
-                    let value = literal
-                        .value_bignum()
-                        .filter(|value| landed_type.admits(value))
-                        .ok_or("a static integer field is outside its declared carrier")?;
-                    Ok(DecodedCanonicalConstValue::Integer {
-                        integer_type: landed_type,
-                        value,
-                    })
-                }
-                ExpressionNode::Boolean(value) if primitive == PrimitiveType::Bool => {
-                    Ok(DecodedCanonicalConstValue::Boolean(*value))
-                }
-                ExpressionNode::Name(path) if path.symbol.is_valid() => {
-                    let canonical =
-                        crate::source_state::canonical_const_declaration_value(self, path.symbol)
-                            .ok_or("a static aggregate field constant has no evaluated value")?;
-                    let decoded = canonical
-                        .decode_encoding()
-                        .ok_or("a static aggregate field constant has a malformed encoding")?;
-                    self.verify_decoded_const_carrier(declared_type, decoded)
-                }
-                ExpressionNode::Binary(_) => {
-                    let landed_type = primitive
-                        .computational_integer()
-                        .ok_or("an integer expression requires an integer carrier")?;
-                    let value = self.eval_closed_const_integer(expression)?;
-                    if !landed_type.admits(&value) {
-                        return Err("a static integer expression is outside its declared carrier");
-                    }
-                    Ok(DecodedCanonicalConstValue::Integer {
-                        integer_type: landed_type,
-                        value,
-                    })
-                }
-                _ => Err("a static aggregate field requires a closed value"),
-            };
+            return self.decode_closed_const_primitive_expression(
+                primitive,
+                Some(declared_type),
+                expression,
+            );
         }
         if let ExpressionNode::Name(path) = self.expression_table.expression(expression)
             && path.symbol.is_valid()
@@ -705,22 +672,128 @@ impl crate::source_state::TypedTrees {
             .ok_or("a static array index must be a non-negative integer")
     }
 
+    fn decode_closed_const_primitive_expression(
+        &self,
+        primitive: crate::source_state::types::PrimitiveType,
+        declared_type: Option<crate::source_state::types::TypeReferenceHandle>,
+        expression: crate::source_state::expression::ExpressionHandle,
+    ) -> Result<application_identity::const_value::DecodedCanonicalConstValue, &'static str> {
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::types::PrimitiveType;
+        use application_identity::const_value::DecodedCanonicalConstValue;
+
+        if !self.expression_table.expression_is_valid(expression) {
+            return Err("a static scalar expression is invalid");
+        }
+        let verify_primitive = |decoded| match declared_type {
+            Some(declared) => self.verify_decoded_const_carrier(declared, decoded),
+            None => match decoded {
+                DecodedCanonicalConstValue::Integer {
+                    integer_type,
+                    value,
+                } if primitive.computational_integer() == Some(integer_type) => {
+                    Ok(DecodedCanonicalConstValue::Integer {
+                        integer_type,
+                        value,
+                    })
+                }
+                DecodedCanonicalConstValue::Boolean(flag) if primitive == PrimitiveType::Bool => {
+                    Ok(DecodedCanonicalConstValue::Boolean(flag))
+                }
+                _ => Err("a static scalar does not match its declared carrier"),
+            },
+        };
+        match self.expression_table.expression(expression) {
+            ExpressionNode::Integer(literal) => {
+                let landed_type = primitive
+                    .computational_integer()
+                    .ok_or("an integer field requires an integer carrier")?;
+                let value = literal
+                    .value_bignum()
+                    .filter(|value| landed_type.admits(value))
+                    .ok_or("a static integer field is outside its declared carrier")?;
+                Ok(DecodedCanonicalConstValue::Integer {
+                    integer_type: landed_type,
+                    value,
+                })
+            }
+            ExpressionNode::Boolean(value) if primitive == PrimitiveType::Bool => {
+                Ok(DecodedCanonicalConstValue::Boolean(*value))
+            }
+            ExpressionNode::Name(path) if path.symbol.is_valid() => {
+                let canonical =
+                    crate::source_state::canonical_const_declaration_value(self, path.symbol)
+                        .ok_or("a static aggregate field constant has no evaluated value")?;
+                let decoded = canonical
+                    .decode_encoding()
+                    .ok_or("a static aggregate field constant has a malformed encoding")?;
+                verify_primitive(decoded)
+            }
+            ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => {
+                let decoded = self.decode_closed_const_untyped(expression)?;
+                verify_primitive(decoded)
+            }
+            ExpressionNode::Unary(_) | ExpressionNode::Binary(_) => {
+                if primitive == PrimitiveType::Bool {
+                    let flag = self.eval_closed_const_boolean(expression, 0)?;
+                    return Ok(DecodedCanonicalConstValue::Boolean(flag));
+                }
+                let landed_type = primitive
+                    .computational_integer()
+                    .ok_or("an integer expression requires an integer carrier")?;
+                let (value, landing) =
+                    self.eval_closed_const_integer_with_landing(expression, Some(landed_type), 0)?;
+                if landing.is_some_and(|stated| stated.landed_type != landed_type)
+                    || !landed_type.admits(&value)
+                {
+                    return Err("a static integer expression is outside its declared carrier");
+                }
+                Ok(DecodedCanonicalConstValue::Integer {
+                    integer_type: landed_type,
+                    value,
+                })
+            }
+            _ => Err("a static aggregate field requires a closed value"),
+        }
+    }
+
     fn eval_closed_const_integer(
         &self,
         expression: crate::source_state::expression::ExpressionHandle,
     ) -> Result<bignum::BigInt, &'static str> {
+        self.eval_closed_const_integer_with_landing(expression, None, 0)
+            .map(|(value, _)| value)
+    }
+
+    fn eval_closed_const_integer_with_landing(
+        &self,
+        expression: crate::source_state::expression::ExpressionHandle,
+        expected: Option<numeric_literals::LandedIntegerType>,
+        depth: usize,
+    ) -> Result<(bignum::BigInt, Option<numeric_literals::IntegerLanding>), &'static str> {
         use crate::source_state::const_integer::ExactInteger;
-        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::expression::{BinaryOperator, ExpressionNode, UnaryOperator};
         use application_identity::const_value::DecodedCanonicalConstValue;
+        use bignum::{BigInt, IntegerBitwiseOperation};
+        use numeric_literals::IntegerLanding;
         use numerics::arithmetic::ArithmeticDomain;
 
-        if !self.expression_table.expression_is_valid(expression) {
+        if depth > 64 || !self.expression_table.expression_is_valid(expression) {
             return Err("a static integer expression is invalid");
         }
         match self.expression_table.expression(expression) {
-            ExpressionNode::Integer(literal) => literal
-                .value_bignum()
-                .ok_or("a static integer literal has no value"),
+            ExpressionNode::Integer(literal) => {
+                let value = literal
+                    .value_bignum()
+                    .ok_or("a static integer literal has no value")?;
+                let landing = literal.landing();
+                if let Some(stated) = landing
+                    && !stated.landed_type.admits(&value)
+                {
+                    return Err("a static integer literal is outside its declared carrier");
+                }
+                Ok((value, landing))
+            }
             ExpressionNode::Name(path) if path.symbol.is_valid() => {
                 let canonical =
                     crate::source_state::canonical_const_declaration_value(self, path.symbol)
@@ -729,102 +802,350 @@ impl crate::source_state::TypedTrees {
                     .decode_encoding()
                     .ok_or("a static integer constant has a malformed encoding")?
                 {
-                    DecodedCanonicalConstValue::Integer { value, .. } => Ok(value),
+                    DecodedCanonicalConstValue::Integer {
+                        integer_type,
+                        value,
+                    } => Ok((
+                        value,
+                        Some(IntegerLanding {
+                            landed_type: integer_type,
+                            domain: ArithmeticDomain::Exact,
+                        }),
+                    )),
                     _ => Err("a static integer constant is not an integer"),
                 }
             }
             ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => {
                 match self.decode_closed_const_untyped(expression)? {
-                    DecodedCanonicalConstValue::Integer { value, .. } => Ok(value),
+                    DecodedCanonicalConstValue::Integer {
+                        integer_type,
+                        value,
+                    } => Ok((
+                        value,
+                        Some(IntegerLanding {
+                            landed_type: integer_type,
+                            domain: ArithmeticDomain::Exact,
+                        }),
+                    )),
                     _ => Err("a projected static integer is not an integer"),
                 }
             }
-            ExpressionNode::Binary(binary)
-                if binary.policy == ArithmeticDomain::Exact
-                    && matches!(
-                        binary.operator,
-                        crate::source_state::expression::BinaryOperator::Add
-                            | crate::source_state::expression::BinaryOperator::Subtract
-                            | crate::source_state::expression::BinaryOperator::Multiply
-                            | crate::source_state::expression::BinaryOperator::Divide
-                            | crate::source_state::expression::BinaryOperator::Modulo
-                    ) =>
-            {
-                let (left_val, left_landing) =
-                    self.eval_closed_const_integer_with_landing(binary.left)?;
-                let (right_val, right_landing) =
-                    self.eval_closed_const_integer_with_landing(binary.right)?;
-                match crate::source_state::const_integer::apply(
-                    binary.operator,
-                    (left_val, left_landing),
-                    (right_val, right_landing),
-                ) {
-                    ExactInteger::Value { value, .. } => Ok(value),
-                    ExactInteger::Undecided | ExactInteger::Refused(_) => {
-                        Err("a static integer expression has no exact value")
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::BitwiseNot => {
+                let (operand, landing) = self.eval_closed_const_integer_with_landing(
+                    unary.operand,
+                    expected,
+                    depth + 1,
+                )?;
+                let carrier = landing
+                    .map(|stated| stated.landed_type)
+                    .or(expected)
+                    .ok_or("bitwise-not requires a declared integer carrier")?;
+                if !carrier.admits(&operand) {
+                    return Err("a static bitwise-not operand is outside its declared carrier");
+                }
+                let result = if carrier.is_signed() {
+                    operand.add(&BigInt::from_u64(1)).negate()
+                } else {
+                    let width = carrier
+                        .bit_width()
+                        .and_then(|bits| usize::try_from(bits).ok())
+                        .filter(|&bits| bits <= 4096)
+                        .ok_or("bitwise-not requires a fixed integer width")?;
+                    let maximum = BigInt::from_u64(1)
+                        .shl_bits(width)
+                        .sub(&BigInt::from_u64(1));
+                    maximum.sub(&operand)
+                };
+                if !carrier.admits(&result) {
+                    return Err("a static bitwise-not result is outside its declared carrier");
+                }
+                Ok((
+                    result,
+                    Some(IntegerLanding {
+                        landed_type: carrier,
+                        domain: ArithmeticDomain::Exact,
+                    }),
+                ))
+            }
+            ExpressionNode::Binary(binary) if binary.policy == ArithmeticDomain::Exact => {
+                match binary.operator {
+                    BinaryOperator::Add
+                    | BinaryOperator::Subtract
+                    | BinaryOperator::Multiply
+                    | BinaryOperator::Divide
+                    | BinaryOperator::Modulo => {
+                        let (left_val, left_landing) = self
+                            .eval_closed_const_integer_with_landing(
+                                binary.left,
+                                expected,
+                                depth + 1,
+                            )?;
+                        let (right_val, right_landing) = self
+                            .eval_closed_const_integer_with_landing(
+                                binary.right,
+                                expected,
+                                depth + 1,
+                            )?;
+                        match crate::source_state::const_integer::apply(
+                            binary.operator,
+                            (left_val, left_landing),
+                            (right_val, right_landing),
+                        ) {
+                            ExactInteger::Value { value, landing } => Ok((value, landing)),
+                            ExactInteger::Undecided | ExactInteger::Refused(_) => {
+                                Err("a static integer expression has no exact value")
+                            }
+                        }
                     }
+                    BinaryOperator::BitwiseAnd
+                    | BinaryOperator::BitwiseOr
+                    | BinaryOperator::BitwiseXor => {
+                        let (left_val, left_landing) = self
+                            .eval_closed_const_integer_with_landing(
+                                binary.left,
+                                expected,
+                                depth + 1,
+                            )?;
+                        let (right_val, right_landing) = self
+                            .eval_closed_const_integer_with_landing(
+                                binary.right,
+                                expected,
+                                depth + 1,
+                            )?;
+                        let landing = match (left_landing, right_landing) {
+                            (Some(left), Some(right)) if left != right => {
+                                return Err("a static bitwise operation mixes integer carriers");
+                            }
+                            (left, right) => left.or(right),
+                        };
+                        let carrier = landing
+                            .map(|stated| stated.landed_type)
+                            .or(expected)
+                            .ok_or(
+                                "a static bitwise operation requires a declared integer carrier",
+                            )?;
+                        if !carrier.admits(&left_val) || !carrier.admits(&right_val) {
+                            return Err("a static bitwise operand is outside its declared carrier");
+                        }
+                        let operation = match binary.operator {
+                            BinaryOperator::BitwiseAnd => IntegerBitwiseOperation::And,
+                            BinaryOperator::BitwiseOr => IntegerBitwiseOperation::Or,
+                            BinaryOperator::BitwiseXor => IntegerBitwiseOperation::Xor,
+                            _ => unreachable!(),
+                        };
+                        let result = left_val.bitwise(&right_val, operation);
+                        if !carrier.admits(&result) {
+                            return Err("a static bitwise result is outside its declared carrier");
+                        }
+                        Ok((
+                            result,
+                            Some(IntegerLanding {
+                                landed_type: carrier,
+                                domain: ArithmeticDomain::Exact,
+                            }),
+                        ))
+                    }
+                    BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight => {
+                        let (left_val, left_landing) = self
+                            .eval_closed_const_integer_with_landing(
+                                binary.left,
+                                expected,
+                                depth + 1,
+                            )?;
+                        let (right_val, right_landing) = self
+                            .eval_closed_const_integer_with_landing(
+                                binary.right,
+                                None,
+                                depth + 1,
+                            )?;
+                        let carrier = left_landing
+                            .map(|stated| stated.landed_type)
+                            .or(expected)
+                            .ok_or("a static shift requires a declared integer carrier")?;
+                        if !carrier.admits(&left_val) {
+                            return Err("a static shift value is outside its declared carrier");
+                        }
+                        if let Some(count_landing) = right_landing
+                            && !count_landing.landed_type.admits(&right_val)
+                        {
+                            return Err("a static shift count is outside its declared carrier");
+                        }
+                        let width = carrier
+                            .bit_width()
+                            .ok_or("a static shift requires a fixed integer width")?;
+                        let amount = if right_val.is_negative() {
+                            return Err("a static shift count must be non-negative");
+                        } else {
+                            right_val
+                                .to_u64()
+                                .filter(|&count| count < width)
+                                .ok_or("a static shift count must be below its declared width")?
+                        };
+                        let result = if left_val.is_zero() {
+                            BigInt::zero()
+                        } else if binary.operator == BinaryOperator::ShiftRight {
+                            if amount >= left_val.bit_length() as u64 {
+                                BigInt::from(if left_val.is_negative() { -1 } else { 0 })
+                            } else {
+                                let shift = usize::try_from(amount)
+                                    .map_err(|_| "a static right shift exceeds host indexing")?;
+                                left_val.shr_bits(shift)
+                            }
+                        } else {
+                            let shift = usize::try_from(amount)
+                                .ok()
+                                .filter(|&shift| {
+                                    left_val.bit_length().saturating_add(shift) <= 4096
+                                })
+                                .ok_or("a static left shift exceeds the evaluation width budget")?;
+                            left_val.shl_bits(shift)
+                        };
+                        if !carrier.admits(&result) {
+                            return Err("a static shift result is outside its declared carrier");
+                        }
+                        Ok((
+                            result,
+                            Some(IntegerLanding {
+                                landed_type: carrier,
+                                domain: ArithmeticDomain::Exact,
+                            }),
+                        ))
+                    }
+                    _ => Err("a static integer expression requires a closed value"),
                 }
             }
             _ => Err("a static integer expression requires a closed value"),
         }
     }
 
-    fn eval_closed_const_integer_with_landing(
+    fn eval_closed_const_boolean(
         &self,
         expression: crate::source_state::expression::ExpressionHandle,
-    ) -> Result<(bignum::BigInt, Option<numeric_literals::IntegerLanding>), &'static str> {
-        use crate::source_state::expression::ExpressionNode;
+        depth: usize,
+    ) -> Result<bool, &'static str> {
+        use crate::source_state::expression::{BinaryOperator, ExpressionNode, UnaryOperator};
         use application_identity::const_value::DecodedCanonicalConstValue;
-        use numeric_literals::IntegerLanding;
         use numerics::arithmetic::ArithmeticDomain;
 
-        if !self.expression_table.expression_is_valid(expression) {
-            return Err("a static integer expression is invalid");
+        if depth > 64 || !self.expression_table.expression_is_valid(expression) {
+            return Err("a static boolean expression is invalid");
         }
         match self.expression_table.expression(expression) {
-            ExpressionNode::Integer(literal) => Ok((
-                literal
-                    .value_bignum()
-                    .ok_or("a static integer literal has no value")?,
-                literal.landing(),
-            )),
+            ExpressionNode::Boolean(flag) => Ok(*flag),
             ExpressionNode::Name(path) if path.symbol.is_valid() => {
                 let canonical =
                     crate::source_state::canonical_const_declaration_value(self, path.symbol)
-                        .ok_or("a static integer constant has no evaluated value")?;
+                        .ok_or("a static boolean constant has no evaluated value")?;
                 match canonical
                     .decode_encoding()
-                    .ok_or("a static integer constant has a malformed encoding")?
+                    .ok_or("a static boolean constant has a malformed encoding")?
                 {
-                    DecodedCanonicalConstValue::Integer {
-                        integer_type,
-                        value,
-                    } => Ok((
-                        value,
-                        Some(IntegerLanding {
-                            landed_type: integer_type,
-                            domain: ArithmeticDomain::Exact,
-                        }),
-                    )),
-                    _ => Err("a static integer constant is not an integer"),
+                    DecodedCanonicalConstValue::Boolean(flag) => Ok(flag),
+                    _ => Err("a static boolean constant is not a boolean"),
                 }
             }
             ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => {
                 match self.decode_closed_const_untyped(expression)? {
-                    DecodedCanonicalConstValue::Integer {
-                        integer_type,
-                        value,
-                    } => Ok((
-                        value,
-                        Some(IntegerLanding {
-                            landed_type: integer_type,
-                            domain: ArithmeticDomain::Exact,
-                        }),
-                    )),
-                    _ => Err("a projected static integer is not an integer"),
+                    DecodedCanonicalConstValue::Boolean(flag) => Ok(flag),
+                    _ => Err("a projected static boolean is not a boolean"),
                 }
             }
-            _ => Ok((self.eval_closed_const_integer(expression)?, None)),
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
+                Ok(!self.eval_closed_const_boolean(unary.operand, depth + 1)?)
+            }
+            ExpressionNode::Binary(binary) if binary.policy == ArithmeticDomain::Exact => {
+                match binary.operator {
+                    BinaryOperator::And => {
+                        if !self.eval_closed_const_boolean(binary.left, depth + 1)? {
+                            Ok(false)
+                        } else {
+                            self.eval_closed_const_boolean(binary.right, depth + 1)
+                        }
+                    }
+                    BinaryOperator::Or => {
+                        if self.eval_closed_const_boolean(binary.left, depth + 1)? {
+                            Ok(true)
+                        } else {
+                            self.eval_closed_const_boolean(binary.right, depth + 1)
+                        }
+                    }
+                    BinaryOperator::Equal | BinaryOperator::NotEqual => {
+                        if let (Ok(left), Ok(right)) = (
+                            self.eval_closed_const_boolean(binary.left, depth + 1),
+                            self.eval_closed_const_boolean(binary.right, depth + 1),
+                        ) {
+                            return Ok(if binary.operator == BinaryOperator::Equal {
+                                left == right
+                            } else {
+                                left != right
+                            });
+                        }
+                        let (left_val, left_landing) = self
+                            .eval_closed_const_integer_with_landing(binary.left, None, depth + 1)?;
+                        let (right_val, right_landing) = self
+                            .eval_closed_const_integer_with_landing(
+                                binary.right,
+                                None,
+                                depth + 1,
+                            )?;
+                        let landing = match (left_landing, right_landing) {
+                            (Some(left), Some(right)) if left != right => {
+                                return Err("a static comparison mixes integer carriers");
+                            }
+                            (left, right) => left.or(right),
+                        };
+                        if let Some(carrier) = landing
+                            && (!carrier.landed_type.admits(&left_val)
+                                || !carrier.landed_type.admits(&right_val))
+                        {
+                            return Err(
+                                "a static comparison operand is outside its declared carrier",
+                            );
+                        }
+                        Ok(if binary.operator == BinaryOperator::Equal {
+                            left_val == right_val
+                        } else {
+                            left_val != right_val
+                        })
+                    }
+                    BinaryOperator::Less
+                    | BinaryOperator::LessOrEqual
+                    | BinaryOperator::Greater
+                    | BinaryOperator::GreaterOrEqual => {
+                        let (left_val, left_landing) = self
+                            .eval_closed_const_integer_with_landing(binary.left, None, depth + 1)?;
+                        let (right_val, right_landing) = self
+                            .eval_closed_const_integer_with_landing(
+                                binary.right,
+                                None,
+                                depth + 1,
+                            )?;
+                        let landing = match (left_landing, right_landing) {
+                            (Some(left), Some(right)) if left != right => {
+                                return Err("a static comparison mixes integer carriers");
+                            }
+                            (left, right) => left.or(right),
+                        };
+                        if let Some(carrier) = landing
+                            && (!carrier.landed_type.admits(&left_val)
+                                || !carrier.landed_type.admits(&right_val))
+                        {
+                            return Err(
+                                "a static comparison operand is outside its declared carrier",
+                            );
+                        }
+                        Ok(match binary.operator {
+                            BinaryOperator::Less => left_val < right_val,
+                            BinaryOperator::LessOrEqual => left_val <= right_val,
+                            BinaryOperator::Greater => left_val > right_val,
+                            BinaryOperator::GreaterOrEqual => left_val >= right_val,
+                            _ => unreachable!(),
+                        })
+                    }
+                    _ => Err("a static boolean expression requires a closed value"),
+                }
+            }
+            _ => Err("a static boolean expression requires a closed value"),
         }
     }
 

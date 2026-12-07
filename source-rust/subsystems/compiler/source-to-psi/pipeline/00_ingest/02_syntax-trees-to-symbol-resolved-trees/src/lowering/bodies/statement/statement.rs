@@ -318,6 +318,8 @@ mod statement_nodes {
                         unresolved_name: Default::default(),
                         receiver_root_symbol: SymbolHandle::invalid(),
                         receiver,
+                        lifetime_arguments: lower_names(syntax_trees, &call.lifetime_arguments)
+                            .into_boxed_slice(),
                         machine_arguments: call
                             .machine_arguments
                             .iter()

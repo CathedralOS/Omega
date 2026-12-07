@@ -10,7 +10,6 @@ use crate::source_state::callable_signature_shapes::{
 };
 use crate::source_state::product_operand::ProductEntryDeclaration;
 use crate::source_state::references::{TypedReferences, visit_type_reference};
-use crate::source_state::signature::SignatureContractKind;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use symbols::SymbolHandle;
 
@@ -175,23 +174,6 @@ pub fn check_bound_callable_shapes(
                 }
             };
             failures.push(failure(CallableFormationCause::Shape(mismatch), detail));
-        }
-        let machine = typed
-            .machine(binding.implementation)
-            .ok_or_else(|| defect("bound continuation lost its machine declaration"))?;
-        let entry = typed
-            .machine_states(machine)
-            .first()
-            .ok_or_else(|| defect("bound continuation lost its entry declaration"))?;
-        for (owner, contracts) in [
-            (machine.symbol, typed.machine_contracts(machine)),
-            (entry.symbol, typed.state_contracts(entry)),
-        ] {
-            for (contract, clause) in contracts.iter().enumerate() {
-                if clause.kind == SignatureContractKind::Requires && clause.binding.is_some() {
-                    failures.push(failure(CallableFormationCause::UnsuppliedEvidence { owner, contract }, format!("ProgramEntry cannot supply erased requires evidence to entry machine `{name}`")));
-                }
-            }
         }
     }
     Ok(failures)

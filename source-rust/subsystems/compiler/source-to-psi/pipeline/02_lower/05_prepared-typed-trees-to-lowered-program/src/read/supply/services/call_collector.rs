@@ -175,7 +175,7 @@ impl<'a> CallCollector<'a> {
             collect_statement(statement, &mut collector);
             // Evaluate the right-hand side against the old binding before replacing it.
             match statement {
-                Statement::Observe { slot, value }
+                Statement::Observe { slot, value, .. }
                 | Statement::Bind { slot, value }
                 | Statement::Store {
                     destination:
@@ -365,6 +365,7 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
         Statement::PrivilegeExit {
             operands,
             frame,
+            restored_registers,
             source_machine_control,
             source_interrupt_control,
             ..
@@ -378,6 +379,9 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
             }
             if let Some((frame_expr, _)) = frame {
                 collect_expression(frame_expr, calls);
+            }
+            if let Some((regs_expr, _)) = restored_registers {
+                collect_expression(regs_expr, calls);
             }
         }
         Statement::Observe { value, .. }

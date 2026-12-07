@@ -33,16 +33,17 @@ machine so frames never nest simultaneously under Windows' 1 MiB stack limit.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/index.omg as index;
-use {compiler_source_to_psi}/mono.omg as mono;
-use {compiler_source_to_psi}/lower.omg as lower;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
+use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/pipeline/02_lower/00_prepared-program-to-lowered-psi/lower.omg as lower;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_source_to_psi}/psi_opt.omg as popt;
+use {compiler_source_to_psi}/pipeline/03_check/01_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use {compiler_source_to_psi}/driver/driver.omg as s2p_drv;
 use {omega_interpreter}/psi_wire.omg as psi;
-use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_arm64.omg as a64;
-use {compiler_psi_to_native}/pe64.omg as pe64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/pe64.omg as pe64;
 
 // --- Helpers ---
 
@@ -494,7 +495,7 @@ machine test_g9_x64_sse2_emit(
     // Positive packed x86-64 opt pipeline + pandn/por/pmullw emission
     let src_fuse: [u8; 285] = "machine main() -> u64 { let m: i16x8 = Simd::splat(1i16); let a: i16x8 = Simd::splat(2i16); let b: i16x8 = Simd::splat(3i16); mutable p: i16x8 = a; mutable q: i16x8 = b; mutable r: i16x8 = a; asm { vpand p, m, a } asm { vpandn q, m, b } asm { vpor r, p, q } asm { vpmullw p, a, b } 0 }";
     let ok_fuse_chk: bool = compile_and_check(@src_fuse[..], ts, prog, mono, ir, cs, 1);
-    let fuse_st: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
+    let fuse_st: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
     let ok_fuse_emit: bool = ok_fuse_chk
         && fuse_st.ok
         && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
@@ -543,7 +544,7 @@ machine test_g10_arm64_neon_emit(
     // Positive packed NEON fusion: vpor(vpand, vpandn) -> bsl.16b, vpaddd_i32(acc, vpmulld) -> mla.4s, vpackssdw_i16x8(vsrshrd, vsrshrd) -> sqrshrn
     let src_fuse: [u8; 285] = "machine main() -> u64 { let m: i16x8 = Simd::splat(1i16); let a: i16x8 = Simd::splat(2i16); let b: i16x8 = Simd::splat(3i16); mutable p: i16x8 = a; mutable q: i16x8 = b; mutable r: i16x8 = a; asm { vpand p, m, a } asm { vpandn q, m, b } asm { vpor r, p, q } asm { vpmullw p, a, b } 0 }";
     let ok_fuse_chk: bool = compile_and_check(@src_fuse[..], ts, prog, mono, ir, cs, 1);
-    let fuse_st: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
+    let fuse_st: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
     let ok_fuse_emit: bool = ok_fuse_chk && fuse_st.ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && (out.len & 3) == 0;
 
     words_ok && neg_un && ok_pk_emit && neg_pk_bad && ok_fuse_emit

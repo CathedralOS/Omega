@@ -199,6 +199,7 @@ fn rewrite_expression(
                 rewrite_optional_expression(syntax_trees, call.receiver, fields, captures)
             },
             target: call.target,
+            lifetime_arguments: call.lifetime_arguments,
             machine_arguments: call.machine_arguments,
             arguments: rewrite_expression_span(syntax_trees, call.arguments, fields, captures),
             evidence_arguments: call.evidence_arguments,

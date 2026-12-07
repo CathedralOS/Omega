@@ -35,8 +35,22 @@ impl<'a> Analysis<'a> {
                 .body
                 .ok_or(Error::malformed("decomposition has no machine"))?
                 .id;
-            crate::nominal_cleanup::decomposition(module, current, subject)
-                .map_err(Error::unsupported)?;
+            crate::nominal_cleanup::decomposition(module, current, subject).map_err(|detail| {
+                match detail {
+                    "nominal decomposition requires owned storage without a borrow crossing"
+                    | "only the carrier's declaring package or selected cleanup may decompose it" => {
+                        Error::Violation { detail, site: None }
+                    }
+                    "decomposition machine is absent"
+                    | "decomposition subject has no exact declared type"
+                    | "decomposition subject has no exact component shape"
+                    | "decomposition lost its original machine declaration"
+                    | "decomposition carrier declaration relation is not served" => {
+                        Error::malformed(detail)
+                    }
+                    _ => Error::unsupported(detail),
+                }
+            })?;
             let root = self.root(subject.place)?.ok_or(Error::Violation {
                 detail: "decomposition requires tracked owned storage",
                 site: None,
@@ -97,9 +111,10 @@ impl<'a> Analysis<'a> {
                 }));
             }
             if !region.available(&path) {
-                return Err(Error::unsupported(
-                    "decomposition source is not a complete live value",
-                ));
+                return Err(Error::Violation {
+                    detail: "decomposition source is not a complete live value",
+                    site: None,
+                });
             }
             region.partition(&affine);
         }
@@ -211,7 +226,7 @@ impl<'a> Analysis<'a> {
                     let declared = self
                         .body
                         .and_then(|body| body.structural_place_type(*source))
-                        .ok_or(Error::unsupported(
+                        .ok_or(Error::malformed(
                             "a borrowed extraction has no reference carrier type",
                         ))?;
                     for (position, segment) in path.iter().enumerate() {
@@ -245,9 +260,10 @@ impl<'a> Analysis<'a> {
                     "a borrowed move requires tracked storage contents",
                 ))?;
                 if !root.owned && !root.exclusive {
-                    return Err(Error::unsupported(
-                        "a borrowed move requires its incoming mutable loan",
-                    ));
+                    return Err(Error::Violation {
+                        detail: "a borrowed move requires its incoming mutable loan",
+                        site: None,
+                    });
                 }
                 if root.owned {
                     let terminal_psi::OperationKind::MoveStructuralField {
@@ -259,7 +275,7 @@ impl<'a> Analysis<'a> {
                         unreachable!()
                     };
                     if !carrier_path.contains(&StructuralPathSegment::Referent) {
-                        return Err(Error::unsupported(
+                        return Err(Error::malformed(
                             "an owned storage window requires an exclusive reference crossing",
                         ));
                     }
@@ -759,7 +775,7 @@ impl<'a> Analysis<'a> {
                     module.machines.iter(),
                     &cleanup,
                 )
-                .map_err(Error::unsupported)?;
+                .map_err(Error::malformed)?;
                 if actions.len() >= max_residuals {
                     return Err(Error::malformed(
                         "component cleanup exceeds its supplied action bound",

@@ -322,9 +322,9 @@ impl<'a> Replay<'a> {
         if matches!(machine.place_definition(root)?, DescriptorDefinition::Arrival { access } if *access != StructuralAccess::Owned)
             && !self.is_descriptor(ty)
         {
-            state.arrival_backing.get(&DescriptorLocation::whole(root))
+            state.arrival_backing.get_whole(root)
         } else {
-            state.slots.get(&DescriptorLocation::whole(root))
+            state.slots.get_whole(root)
         }
     }
 
@@ -335,29 +335,23 @@ impl<'a> Replay<'a> {
         location: &DescriptorLocation,
         depth: &DescriptorReadDepth<'_>,
     ) -> Option<StorageResolution> {
-        self.resolve_storage_branch(
-            machine,
-            state,
-            location.clone(),
-            depth,
-            None,
-            BTreeMap::new(),
-        )
+        self.resolve_storage_branch(machine, state, location.clone(), depth, None, Vec::new())
     }
 
     pub(super) fn expand_storage(
-        expansions: &mut BTreeMap<DescriptorLocation, usize>,
+        expansions: &mut Vec<(DescriptorLocation, usize)>,
         equation: DescriptorLocation,
         remaining: usize,
     ) -> Option<()> {
-        if expansions
-            .insert(equation, remaining)
-            .is_some_and(|previous| remaining >= previous)
-        {
-            None
+        if let Some((_, previous)) = expansions.iter_mut().find(|(key, _)| *key == equation) {
+            if remaining >= *previous {
+                return None;
+            }
+            *previous = remaining;
         } else {
-            Some(())
+            expansions.push((equation, remaining));
         }
+        Some(())
     }
 
     pub(super) fn storage_alternatives(
@@ -402,15 +396,12 @@ impl<'a> Replay<'a> {
         }
     }
 
-    pub(super) fn captured_storage_origins(
-        &self,
-        resolution: StorageResolution,
-    ) -> BTreeSet<Origin> {
+    pub(super) fn captured_storage_origins(&self, resolution: StorageResolution) -> OriginSet {
         match resolution {
             StorageResolution::Unique(location)
                 if !location.path.contains(&DescriptorPathSegment::Referent) =>
             {
-                BTreeSet::from([Origin::Storage(location)])
+                OriginSet::singleton(Origin::Storage(location))
             }
             StorageResolution::Projected(origin)
                 if matches!(
@@ -419,7 +410,7 @@ impl<'a> Replay<'a> {
                         | DescriptorCallOrigin::AccessFormation { .. }
                 ) || matches!(&origin, DescriptorCallOrigin::Argument { projection, .. } if projection.has_captured_reference_crossing() == Ok(false)) =>
             {
-                BTreeSet::from([Origin::Backing(origin)])
+                OriginSet::singleton(Origin::Backing(origin))
             }
             StorageResolution::Alternatives(origins) => origins
                 .into_iter()
@@ -433,7 +424,7 @@ impl<'a> Replay<'a> {
                     Origin::CapturedStorage(StorageResolution::OpaqueProjection(origin, reason))
                 })
                 .collect(),
-            other => BTreeSet::from([Origin::CapturedStorage(other)]),
+            other => OriginSet::singleton(Origin::CapturedStorage(other)),
         }
     }
 
@@ -489,7 +480,7 @@ impl<'a> Replay<'a> {
         account: &StorageResolution,
         suffix: &[StructuralPathSegment],
         depth: &DescriptorReadDepth<'_>,
-        expansions: BTreeMap<DescriptorLocation, usize>,
+        expansions: Vec<(DescriptorLocation, usize)>,
     ) -> Option<StorageResolution> {
         let (origin, entry, unavailable) = match account {
             StorageResolution::Unique(location) => {
@@ -610,10 +601,10 @@ impl<'a> Replay<'a> {
         machine: &DescriptorMachine,
         state: &State,
         current: &DescriptorLocation,
-        origins: &BTreeSet<Origin>,
+        origins: &OriginSet,
         depth: &DescriptorReadDepth<'_>,
         captured_entry: Option<DescriptorLocation>,
-        expansions: BTreeMap<DescriptorLocation, usize>,
+        expansions: Vec<(DescriptorLocation, usize)>,
         unavailable: Option<&'static str>,
     ) -> Option<StorageResolution> {
         let suffix_path = machine.location_path_indexed(&self.type_index, current, None)?;
@@ -732,11 +723,11 @@ impl<'a> Replay<'a> {
         machine: &DescriptorMachine,
         state: &State,
         location: &DescriptorLocation,
-        origins: &BTreeSet<Origin>,
+        origins: &OriginSet,
         depth: &DescriptorReadDepth<'_>,
     ) -> Option<StorageResolution> {
         let empty_suffix = DescriptorLocation::whole(location.root);
-        let mut captured = BTreeSet::new();
+        let mut captured = OriginSet::new();
         let mut resolutions = Vec::with_capacity(origins.len());
         let mut has_external = false;
         for origin in origins {
@@ -758,7 +749,7 @@ impl<'a> Replay<'a> {
                 &captured,
                 depth,
                 None,
-                BTreeMap::new(),
+                Vec::new(),
                 None,
             )?);
         }
@@ -781,7 +772,7 @@ impl<'a> Replay<'a> {
         mut current: DescriptorLocation,
         depth: &DescriptorReadDepth<'_>,
         mut captured_entry: Option<DescriptorLocation>,
-        mut expansions: BTreeMap<DescriptorLocation, usize>,
+        mut expansions: Vec<(DescriptorLocation, usize)>,
     ) -> Option<StorageResolution> {
         let _guard = depth.enter()?;
         let mut unavailable = None;
@@ -1145,11 +1136,9 @@ impl<'a> Replay<'a> {
                                         }
                                         DescriptorContentsStep::Element { element, .. } => {
                                             if !chunk.is_empty() {
-                                                let resolved = descriptor_path(
-                                                    self.types,
-                                                    current_type,
-                                                    &chunk,
-                                                )?;
+                                                let resolved = self
+                                                    .type_index
+                                                    .descriptor_path(current_type, &chunk)?;
                                                 built = built.then(&Projection::new(&resolved));
                                                 chunk.clear();
                                             }
@@ -1160,7 +1149,7 @@ impl<'a> Replay<'a> {
                                 }
                                 if !chunk.is_empty() {
                                     let resolved =
-                                        descriptor_path(self.types, current_type, &chunk)?;
+                                        self.type_index.descriptor_path(current_type, &chunk)?;
                                     built = built.then(&Projection::new(&resolved));
                                 }
                                 built = built
@@ -1583,7 +1572,9 @@ impl<'a> Replay<'a> {
                 Origin::CapturedStorage(account) => {
                     let values = self.project(
                         machine,
-                        Some(BTreeSet::from([Origin::CapturedStorage(account.clone())])),
+                        Some(OriginSet::singleton(Origin::CapturedStorage(
+                            account.clone(),
+                        ))),
                         Some(&projection),
                     )?;
                     (values.len() == 1)

@@ -3459,3 +3459,299 @@ fn value_equality_transport_shift_left_passes_kernel_budget() {
             .unwrap_or_else(|e| panic!("failed for ({val} << {count}): {e:?}"));
     }
 }
+
+#[test]
+fn value_equality_transport_large_pow2_shift_left_with_negative_twin() {
+    let u64 = u64_ty();
+    let ctx = ctx_int(&[0], u64);
+    let v = val(0, u64);
+    let shl = ScalarTerm::ExactIntegerShiftLeft {
+        value_type: u64,
+        count_type: u64,
+        value: Box::new(u(u64, 1)),
+        count: Box::new(u(u64, 40)),
+    };
+    let def_v = eq(v, shl.clone());
+    let prem = prim(
+        PrimitiveJudgment::ClosedIntegerRelation,
+        mle(
+            IntegerMathTerm::Embed(Box::new(shl)),
+            mlit_u(u64::MAX as u128),
+        ),
+    );
+    let good = mle(mvar(0, u64), mlit_u(u64::MAX as u128));
+    let good_proof = node(
+        good.clone(),
+        ProofRule::ValueEqualityTransport {
+            premise: std::sync::Arc::new(prem.clone()),
+            equalities: vec![std::sync::Arc::new(assume(0, def_v.clone()))],
+        },
+    );
+    verify_and_forge(&ctx, &good, std::slice::from_ref(&def_v), &[], &good_proof);
+
+    let bad = mle(mvar(0, u64), mlit_u(u32::MAX as u128));
+    let bad_proof = node(
+        bad.clone(),
+        ProofRule::ValueEqualityTransport {
+            premise: std::sync::Arc::new(prem),
+            equalities: vec![std::sync::Arc::new(assume(0, def_v.clone()))],
+        },
+    );
+    expect_err(&ctx, &bad, &[def_v], &[], &bad_proof);
+}
+
+#[test]
+fn value_equality_transport_boolean_equal_not_and_open_refl_with_negative_twins() {
+    let u64 = u64_ty();
+    let ctx = ctx_of(&[
+        (0, ScalarType::Integer(u64)),
+        (1, ScalarType::Integer(u64)),
+        (2, ScalarType::Integer(u64)),
+        (3, ScalarType::Integer(u64)),
+        (4, ScalarType::Boolean),
+        (5, ScalarType::Boolean),
+        (6, ScalarType::Boolean),
+        (7, ScalarType::Boolean),
+        (8, ScalarType::Boolean),
+    ]);
+    let (x, _y, a, b) = (val(0, u64), val(1, u64), val(2, u64), val(3, u64));
+    let (b_xy, b_ab, b_eq, b_refl, b_not) = (bval(4), bval(5), bval(6), bval(7), bval(8));
+    let cmp_ab = ScalarTerm::IntegerLessOrEqual {
+        scalar_type: u64,
+        left: Box::new(a.clone()),
+        right: Box::new(b.clone()),
+    };
+    let cmp_xx = ScalarTerm::IntegerLessOrEqual {
+        scalar_type: u64,
+        left: Box::new(x.clone()),
+        right: Box::new(x.clone()),
+    };
+    let def_ab = std::sync::Arc::new(assume(0, eq(b_ab, cmp_ab)));
+    let def_eq = std::sync::Arc::new(assume(1, eq(b_eq.clone(), beq(b_xy.clone(), bval(5)))));
+    let def_refl = std::sync::Arc::new(assume(2, eq(b_refl.clone(), cmp_xx)));
+    let def_not = std::sync::Arc::new(assume(3, eq(b_not.clone(), bnot(b_xy.clone()))));
+    let def_xy_true = std::sync::Arc::new(assume(4, eq(b_xy.clone(), ScalarTerm::Boolean(true))));
+    let eq_true = eq(b_eq, ScalarTerm::Boolean(true));
+    let not_false = eq(b_not, ScalarTerm::Boolean(false));
+    let refl_prem = le(x.clone(), x);
+    let assumptions = vec![
+        def_ab.conclusion.clone(),
+        def_eq.conclusion.clone(),
+        def_refl.conclusion.clone(),
+        def_not.conclusion.clone(),
+        def_xy_true.conclusion.clone(),
+        eq_true.clone(),
+        not_false.clone(),
+        refl_prem.clone(),
+    ];
+    // From `!b_xy == false`, prove `b_xy == true`.
+    let not_goal = eq(b_xy, ScalarTerm::Boolean(true));
+    let not_proof = node(
+        not_goal.clone(),
+        ProofRule::ValueEqualityTransport {
+            premise: std::sync::Arc::new(assume(6, not_false)),
+            equalities: vec![def_not],
+        },
+    );
+    verify_and_forge(&ctx, &not_goal, &assumptions, &[], &not_proof);
+
+    // From `b_xy == true` and `(b_xy == b_ab) == true`, prove `a <= b`.
+    let good_goal = le(a.clone(), b.clone());
+    let eqs_eq = vec![def_ab, def_eq, def_xy_true];
+    let good_proof = node(
+        good_goal.clone(),
+        ProofRule::ValueEqualityTransport {
+            premise: std::sync::Arc::new(assume(5, eq_true.clone())),
+            equalities: eqs_eq.clone(),
+        },
+    );
+    verify_and_forge(&ctx, &good_goal, &assumptions, &[], &good_proof);
+
+    // Open `x <= x` reflexivity: `b_refl == true` from `x <= x`.
+    let refl_goal = eq(b_refl, ScalarTerm::Boolean(true));
+    let refl_proof = node(
+        refl_goal.clone(),
+        ProofRule::ValueEqualityTransport {
+            premise: std::sync::Arc::new(assume(7, refl_prem)),
+            equalities: vec![def_refl],
+        },
+    );
+    verify_and_forge(&ctx, &refl_goal, &assumptions, &[], &refl_proof);
+
+    // Negative twin: `b < a` does not follow from `a <= b`.
+    let bad_goal = lt(b, a);
+    let bad_proof = node(
+        bad_goal.clone(),
+        ProofRule::ValueEqualityTransport {
+            premise: std::sync::Arc::new(assume(5, eq_true)),
+            equalities: eqs_eq,
+        },
+    );
+    expect_err(&ctx, &bad_goal, &assumptions, &[], &bad_proof);
+}
+
+#[test]
+fn value_equality_transport_multi_branch_disjunction_with_negative_twin() {
+    let u64 = u64_ty();
+    let ctx = ctx_of(&[
+        (0, ScalarType::Integer(u64)),
+        (1, ScalarType::Boolean),
+        (2, ScalarType::Boolean),
+        (3, ScalarType::Boolean),
+    ]);
+    let c = val(0, u64);
+    let (b1, b3, b4) = (bval(1), bval(2), bval(3));
+    let eq_c = |n: u128| ScalarTerm::IntegerEqual {
+        scalar_type: u64,
+        left: Box::new(c.clone()),
+        right: Box::new(u(u64, n)),
+    };
+    let eqs = vec![
+        std::sync::Arc::new(assume(0, eq(b1.clone(), eq_c(1)))),
+        std::sync::Arc::new(assume(1, eq(b3.clone(), eq_c(3)))),
+        std::sync::Arc::new(assume(2, eq(b4.clone(), eq_c(4)))),
+    ];
+    let prem_prop = Proposition::Disjunction(vec![
+        eq(b1, ScalarTerm::Boolean(true)),
+        eq(b3, ScalarTerm::Boolean(true)),
+        eq(b4, ScalarTerm::Boolean(true)),
+    ]);
+    let assumptions = vec![
+        eqs[0].conclusion.clone(),
+        eqs[1].conclusion.clone(),
+        eqs[2].conclusion.clone(),
+        prem_prop.clone(),
+    ];
+    let good_goal = Proposition::Disjunction(vec![
+        eq(c.clone(), u(u64, 1)),
+        eq(c.clone(), u(u64, 3)),
+        eq(c.clone(), u(u64, 4)),
+    ]);
+    let good_proof = node(
+        good_goal.clone(),
+        ProofRule::ValueEqualityTransport {
+            premise: std::sync::Arc::new(assume(3, prem_prop.clone())),
+            equalities: eqs.clone(),
+        },
+    );
+    verify_and_forge(&ctx, &good_goal, &assumptions, &[], &good_proof);
+
+    let bad_goal = Proposition::Disjunction(vec![
+        eq(c.clone(), u(u64, 1)),
+        eq(c.clone(), u(u64, 3)),
+        eq(c, u(u64, 5)),
+    ]);
+    let bad_proof = node(
+        bad_goal.clone(),
+        ProofRule::ValueEqualityTransport {
+            premise: std::sync::Arc::new(assume(3, prem_prop)),
+            equalities: eqs,
+        },
+    );
+    expect_err(&ctx, &bad_goal, &assumptions, &[], &bad_proof);
+}
+
+#[test]
+fn value_equality_transport_closed_opaque_ops_with_negative_twins() {
+    let u64 = u64_ty();
+    let truth = prim(PrimitiveJudgment::Truth, Proposition::Truth);
+    let ctx = ctx_int(&[0, 1, 2], u64);
+    let (x, y, z) = (val(0, u64), val(1, u64), val(2, u64));
+    let wmul_xx = ScalarTerm::WrappingIntegerMultiply {
+        scalar_type: u64,
+        left: Box::new(x.clone()),
+        right: Box::new(x.clone()),
+    };
+    let wmul_44 = ScalarTerm::WrappingIntegerMultiply {
+        scalar_type: u64,
+        left: Box::new(u(u64, 4)),
+        right: Box::new(u(u64, 4)),
+    };
+    let def_x4 = eq(x.clone(), u(u64, 4));
+    let prem_wmul = mle(IntegerMathTerm::Embed(Box::new(wmul_44)), mlit_u(16));
+    let concl_wmul = mle(
+        IntegerMathTerm::Embed(Box::new(wmul_xx.clone())),
+        mlit_u(16),
+    );
+    let wmul_proof = node(
+        concl_wmul.clone(),
+        ProofRule::ValueEqualityTransport {
+            premise: std::sync::Arc::new(prim(PrimitiveJudgment::ClosedIntegerRelation, prem_wmul)),
+            equalities: vec![std::sync::Arc::new(assume(0, def_x4.clone()))],
+        },
+    );
+    verify_and_forge(
+        &ctx,
+        &concl_wmul,
+        std::slice::from_ref(&def_x4),
+        &[],
+        &wmul_proof,
+    );
+
+    // Negative twin: `4 *% 4 <= 15` is false and must be refused.
+    let bad_prem_wmul = mle(mlit_u(16), mlit_u(15));
+    let bad_concl_wmul = mle(IntegerMathTerm::Embed(Box::new(wmul_xx)), mlit_u(15));
+    let bad_wmul_proof = node(
+        bad_concl_wmul.clone(),
+        ProofRule::ValueEqualityTransport {
+            premise: std::sync::Arc::new(prim(
+                PrimitiveJudgment::ClosedIntegerRelation,
+                bad_prem_wmul,
+            )),
+            equalities: vec![std::sync::Arc::new(assume(0, def_x4.clone()))],
+        },
+    );
+    expect_err(&ctx, &bad_concl_wmul, &[def_x4], &[], &bad_wmul_proof);
+
+    // `ExactIntegerShiftRight`: `120 >> 1 + 120 >> 1 >= 120`.
+    let shr_xy = ScalarTerm::ExactIntegerShiftRight {
+        value_type: u64,
+        count_type: u64,
+        value: Box::new(x.clone()),
+        count: Box::new(y.clone()),
+    };
+    let shr_120 = ScalarTerm::ExactIntegerShiftRight {
+        value_type: u64,
+        count_type: u64,
+        value: Box::new(u(u64, 120)),
+        count: Box::new(u(u64, 1)),
+    };
+    let eqs = vec![
+        std::sync::Arc::new(assume(0, eq(x, u(u64, 120)))),
+        std::sync::Arc::new(assume(1, eq(y, u(u64, 1)))),
+        std::sync::Arc::new(assume(2, eq(z, shr_xy))),
+    ];
+    let assumptions: Vec<_> = eqs.iter().map(|e| e.conclusion.clone()).collect();
+    let prem_shr = mle(
+        mlit_u(120),
+        IntegerMathTerm::Add(
+            Box::new(IntegerMathTerm::Embed(Box::new(shr_120.clone()))),
+            Box::new(IntegerMathTerm::Embed(Box::new(shr_120))),
+        ),
+    );
+    let concl_shr = mle(
+        mvar(0, u64),
+        IntegerMathTerm::Add(Box::new(mvar(2, u64)), Box::new(mvar(2, u64))),
+    );
+    let shr_proof = node(
+        concl_shr.clone(),
+        ProofRule::ValueEqualityTransport {
+            premise: std::sync::Arc::new(prim(PrimitiveJudgment::ClosedIntegerRelation, prem_shr)),
+            equalities: eqs.clone(),
+        },
+    );
+    verify_and_forge(&ctx, &concl_shr, &assumptions, &[], &shr_proof);
+
+    let bad_concl_shr = mle(
+        mlit_u(121),
+        IntegerMathTerm::Add(Box::new(mvar(2, u64)), Box::new(mvar(2, u64))),
+    );
+    let bad_shr_proof = node(
+        bad_concl_shr.clone(),
+        ProofRule::ValueEqualityTransport {
+            premise: std::sync::Arc::new(truth),
+            equalities: eqs,
+        },
+    );
+    expect_err(&ctx, &bad_concl_shr, &assumptions, &[], &bad_shr_proof);
+}

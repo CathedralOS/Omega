@@ -82,19 +82,36 @@ pub(crate) fn build(
             psi_edge,
             kind,
             operands,
+            restored_registers,
             work,
             ..
         } => {
+            if kind.restores_register_block() != restored_registers.is_some() {
+                return Err(SelectedInstructionError::custody());
+            }
             let key = match kind {
                 terminal_psi::PrivilegeExitKind::InterruptReturn => {
                     builder.constraints.keys.privilege_interrupt_return
                 }
+                terminal_psi::PrivilegeExitKind::InterruptReturnFullContext => {
+                    builder
+                        .constraints
+                        .keys
+                        .privilege_interrupt_return_full_context
+                }
                 terminal_psi::PrivilegeExitKind::SystemReturn => {
                     builder.constraints.keys.privilege_system_return
                 }
+                terminal_psi::PrivilegeExitKind::SystemReturnFullContext => {
+                    builder
+                        .constraints
+                        .keys
+                        .privilege_system_return_full_context
+                }
             }
             .ok_or_else(invalid)?;
-            let mut selected_operands = Vec::with_capacity(operands.len());
+            let mut selected_operands =
+                Vec::with_capacity(operands.len() + usize::from(restored_registers.is_some()));
             for value in operands {
                 let (_, register, _, scalar) = builder
                     .resolve(*value)
@@ -109,6 +126,85 @@ pub(crate) fn build(
                     return Err(SelectedInstructionError::custody());
                 }
                 selected_operands.push(register);
+            }
+            if let Some(regs) = restored_registers {
+                source.structural.as_ref().ok_or_else(invalid)?;
+                let root = crate::instruction_selection::selection::reference_input::root_type(
+                    source,
+                    regs.source,
+                )
+                .ok_or_else(invalid)?;
+                let geometry = crate::instruction_selection::structural_inputs::structural_reference_input::storage_address_geometry(
+                    root,
+                    &regs.path,
+                    source.geometry(),
+                )
+                .ok_or_else(invalid)?;
+                if !crate::instruction_selection::structural_inputs::runtime_indices_match(
+                    &regs.indices,
+                    &geometry.elements,
+                ) || geometry
+                    .pointer_slots
+                    .iter()
+                    .any(|slot| slot.scalar_descriptor)
+                {
+                    return Err(invalid());
+                }
+                let address_provenance = SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        edges: vec![*psi_edge],
+                        ..Default::default()
+                    },
+                );
+                let pointer = super::super::structural::place_pointer_at_site(
+                    builder,
+                    address_provenance.clone(),
+                    regs.source,
+                    0,
+                )?;
+                let (pointer, leaf) =
+                    super::super::structural::runtime_address::cross_references_at_site(
+                        builder,
+                        address_provenance.clone(),
+                        selected_instructions::SelectedMemoryAccessOrigin::Edge(*psi_edge),
+                        regs.source,
+                        pointer,
+                        &regs.indices,
+                        &geometry.pointer_slots,
+                    )?;
+                let pointer = super::super::structural::runtime_address::scale_at_site(
+                    builder,
+                    address_provenance.clone(),
+                    regs.source,
+                    geometry.byte_offset,
+                    pointer,
+                    regs.indices.get(leaf..).ok_or_else(invalid)?,
+                )?;
+                let address = if geometry.byte_offset == 0 {
+                    pointer
+                } else {
+                    let output = super::super::structural::transport_register(
+                        builder,
+                        regs.source,
+                        geometry.byte_offset,
+                    )?;
+                    super::super::structural::transport_at_byte_offset(
+                        builder,
+                        pointer,
+                        output,
+                        geometry.byte_offset,
+                        address_provenance,
+                    )?
+                };
+                super::super::structural::memory_at_origin(
+                    builder,
+                    selected_instructions::SelectedMemoryAccessOrigin::Edge(*psi_edge),
+                    regs.source,
+                    geometry.byte_offset,
+                    120,
+                    selected_instructions::SelectedMemoryAccessRole::ReadPlace,
+                )?;
+                selected_operands.push(address);
             }
             Ok(SelectedTerminator::PrivilegeExit {
                 instruction: terminal(
@@ -839,5 +935,267 @@ mod tests {
 
         // Negative: when `v_param` is required, `Compare` must materialize the boolean value first.
         assert_eq!(branch_suffix_start(&source, &block, |v| v == v_param), 1);
+    }
+
+    #[test]
+    fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on_x86_64() {
+        use crate::instruction_selection::selection::construction::scalar_graph::structural::access_lifecycles::tests::with_builder;
+        use calling_conventions::{ValueLocation, ValuePlacement, ValueShape};
+        use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
+        use semantic_vocabulary::{
+            ClosedIntegerType, ClosedScalarType, PlaceId, ServiceId, StructuralPlaceKind,
+            StructuralTypeId,
+        };
+        use structural_storage::structural_type_catalog::StructuralTypeCatalog;
+        use target::NativeTarget;
+        use target_vocabulary::TargetStructuralParameter;
+        use terminal_psi::{
+            ArrayExtent, PrivilegeExitKind, StructuralAccess, StructuralMultiplicity,
+            StructuralParameterDeclaration, StructuralPlaceDeclaration, StructuralTypeDeclaration,
+            StructuralTypeShape, TerminalIdentityIndex,
+        };
+
+        let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let u64_closed =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let elem_ty = StructuralTypeId::new(1).unwrap();
+        let regs_ty = StructuralTypeId::new(2).unwrap();
+        let types = vec![
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: elem_ty,
+                identity: TerminalIdentityIndex(1),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::PrimitiveScalar(u64_scalar),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: regs_ty,
+                identity: TerminalIdentityIndex(2),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::FixedArray {
+                    element: elem_ty,
+                    length: ArrayExtent::Literal(15),
+                },
+            },
+        ];
+        let regs_place = PlaceId::new(1).unwrap();
+        let edge = EdgeId::new(1).unwrap();
+        let make_function = |kind: PrivilegeExitKind, with_regs: bool| {
+            let operands: Vec<ValueId> = (1..=kind.input_count() as u64)
+                .map(|i| ValueId::new(i).unwrap())
+                .collect();
+            let block = LegalizedScalarBlock {
+                id: BlockId::new(1).unwrap(),
+                parameters: vec![],
+                structural_parameters: Vec::new().into(),
+                instructions: vec![],
+                terminator: LegalizedScalarTerminator::PrivilegeExit {
+                    psi_edge: edge,
+                    machine_control: ServiceId::new(1).unwrap(),
+                    interrupt_control: ServiceId::new(2).unwrap(),
+                    kind,
+                    operands,
+                    restored_registers: with_regs.then(|| LegalizedPrivilegeExitRegisters {
+                        source: regs_place,
+                        access: StructuralAccess::SharedBorrow,
+                        path: vec![],
+                        indices: vec![],
+                    }),
+                    work: vec![],
+                    effect: EffectLink {
+                        input: 0,
+                        output: 0,
+                    },
+                    ownership: vec![],
+                },
+            };
+            let call_plan = evaluate_call_plan(
+                CallingPolicy::native_for_target(NativeTarget::linux_x64()),
+                &CallSignature {
+                    parameters: vec![],
+                    result: None,
+                },
+            )
+            .unwrap();
+            let semantic_param = StructuralParameterDeclaration {
+                place: regs_place,
+                position: 0,
+                structural_type: regs_ty,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::SharedBorrow,
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: Vec::new(),
+            };
+            let shape = ValueShape::integer(8, 8);
+            let target_param = TargetStructuralParameter {
+                place: regs_place,
+                structural_type: regs_ty,
+                access: StructuralAccess::SharedBorrow,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                projected_qualifications: vec![],
+                shape,
+                placement: ValuePlacement {
+                    shape,
+                    locations: vec![ValueLocation::stack(0, 0, 8, 8)],
+                },
+            };
+            let function = LegalizedScalarFunction {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                call_plan,
+                parameters: vec![],
+                entry_block: BlockId::new(1).unwrap(),
+                structural: Some(LegalizedStructuralContract {
+                    result: None,
+                    structural_types: StructuralTypeCatalog::new(types.clone(), vec![]),
+                    parameters: vec![LegalizedCallUnitParameter {
+                        semantic: semantic_param,
+                        target: target_param,
+                    }],
+                    structural_places: vec![StructuralPlaceDeclaration {
+                        id: regs_place,
+                        kind: StructuralPlaceKind::Parameter { position: 0 },
+                    }],
+                    entry_claims: vec![],
+                    published_service_ceiling: vec![],
+                }),
+                blocks: vec![block.clone()],
+            };
+            (function, block)
+        };
+
+        let x64_env =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+                .unwrap();
+        let arm_env =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+                .unwrap();
+
+        for kind in [
+            PrivilegeExitKind::InterruptReturnFullContext,
+            PrivilegeExitKind::SystemReturnFullContext,
+        ] {
+            let (function, block) = make_function(kind, true);
+            let geometry = NativeGeometry::new(&types, NativeTarget::linux_x64()).unwrap();
+            let source = NativeFunction::new(&function, &geometry);
+            with_builder(NativeTarget::linux_x64(), |builder, _| {
+                let mut expected_regs = Vec::new();
+                for i in 1..=kind.input_count() as u64 {
+                    let val = ValueId::new(i).unwrap();
+                    let site = ValueDefinitionSite::FunctionParameter(i as u32);
+                    let reg = builder.register(val, site, u64_closed).unwrap();
+                    builder.definitions.push((val, reg, site, u64_closed));
+                    expected_regs.push(reg);
+                }
+                let ptr_val = ValueId::new(99).unwrap();
+                let ptr_reg = builder
+                    .register(
+                        ptr_val,
+                        ValueDefinitionSite::FunctionParameter(0),
+                        u64_closed,
+                    )
+                    .unwrap();
+                builder.transport.pointers.push((regs_place, ptr_reg));
+                expected_regs.push(ptr_reg);
+
+                let selected = super::build(0, &source, &block, &[], builder, &x64_env).unwrap();
+                let selected_instructions::SelectedTerminator::PrivilegeExit {
+                    instruction,
+                    kind: selected_kind,
+                    ..
+                } = selected
+                else {
+                    panic!("expected SelectedTerminator::PrivilegeExit");
+                };
+                assert_eq!(selected_kind, kind);
+                assert_eq!(
+                    instruction.kind,
+                    selected_instructions::SelectedInstructionKind::RegisterAccess {
+                        operation: terminal_psi::RegisterOperation::PrivilegeExit(kind),
+                    }
+                );
+                let actual_regs: Vec<_> = instruction
+                    .operands
+                    .iter()
+                    .map(|op| op.virtual_register)
+                    .collect();
+                assert_eq!(actual_regs.len(), kind.input_count() + 1);
+                assert_eq!(
+                    &actual_regs[..kind.input_count()],
+                    &expected_regs[..kind.input_count()]
+                );
+                let regs_ptr_reg = *actual_regs.last().unwrap();
+                assert!(
+                    regs_ptr_reg == ptr_reg
+                        || builder.instructions.iter().any(|inst| {
+                            inst.kind == selected_instructions::SelectedInstructionKind::CopyI64
+                                && inst.operands[0].virtual_register == ptr_reg
+                                && inst.operands[1].virtual_register == regs_ptr_reg
+                        })
+                );
+                assert_eq!(builder.transport.memory.len(), 1);
+                assert_eq!(builder.transport.memory[0].place, regs_place);
+                assert_eq!(builder.transport.memory[0].byte_count, 120);
+                assert_eq!(
+                    builder.transport.memory[0].role,
+                    selected_instructions::SelectedMemoryAccessRole::ReadPlace
+                );
+            });
+
+            // Negative: AArch64 refuses x86-64 full-context privilege exits.
+            let arm_geometry = NativeGeometry::new(&types, NativeTarget::linux_arm64()).unwrap();
+            let arm_source = NativeFunction::new(&function, &arm_geometry);
+            with_builder(NativeTarget::linux_arm64(), |builder, _| {
+                for i in 1..=kind.input_count() as u64 {
+                    let val = ValueId::new(i).unwrap();
+                    let site = ValueDefinitionSite::FunctionParameter(i as u32);
+                    let reg = builder.register(val, site, u64_closed).unwrap();
+                    builder.definitions.push((val, reg, site, u64_closed));
+                }
+                let ptr_reg = builder
+                    .register(
+                        ValueId::new(99).unwrap(),
+                        ValueDefinitionSite::FunctionParameter(0),
+                        u64_closed,
+                    )
+                    .unwrap();
+                builder.transport.pointers.push((regs_place, ptr_reg));
+                assert!(super::build(0, &arm_source, &block, &[], builder, &arm_env).is_err());
+            });
+        }
+
+        // Negative: full-context exit missing its register-block borrow is refused.
+        let (missing_fn, missing_block) =
+            make_function(PrivilegeExitKind::SystemReturnFullContext, false);
+        let geometry = NativeGeometry::new(&types, NativeTarget::linux_x64()).unwrap();
+        let source = NativeFunction::new(&missing_fn, &geometry);
+        with_builder(NativeTarget::linux_x64(), |builder, _| {
+            for i in 1..=3u64 {
+                let val = ValueId::new(i).unwrap();
+                let site = ValueDefinitionSite::FunctionParameter(i as u32);
+                let reg = builder.register(val, site, u64_closed).unwrap();
+                builder.definitions.push((val, reg, site, u64_closed));
+            }
+            assert!(super::build(0, &source, &missing_block, &[], builder, &x64_env).is_err());
+        });
     }
 }

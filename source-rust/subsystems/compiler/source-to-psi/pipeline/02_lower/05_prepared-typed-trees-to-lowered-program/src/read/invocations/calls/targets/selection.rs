@@ -52,8 +52,7 @@ impl<'t> Program<'t> {
         // row states that application and the boundaries it covers, so the
         // application is retained as the same service row a call of one of
         // its requirements uses (provider_selection.md, "Build provider
-        // readiness"). The route declares boundaries only of traits with no
-        // parameters (`boundary`), so an applied requirement stays refused.
+        // readiness").
         let readiness = match request {
             BuildSelectionRequest::ProviderReadiness(readiness) => Some(readiness.requirement),
             BuildSelectionRequest::Service { requirement, .. } => Some(*requirement),
@@ -68,17 +67,6 @@ impl<'t> Program<'t> {
                 let scope = typed
                     .build_provider_requirement_scope(requirement, lexical_owner)
                     .map_err(|reason| identity(id, reason))?;
-                if matches!(request, BuildSelectionRequest::ProviderReadiness(_))
-                    && (!typed.trait_type_parameters(scope.declaration).is_empty()
-                        || !scope.declaration.lifetime_parameters.is_empty())
-                {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Call(
-                            "Build provider readiness for a requirement applied to arguments",
-                        ),
-                    ));
-                }
                 // Build::service and Build::provider_ready only designate a
                 // Product service as Build metadata; defer lowering its
                 // target-dependent Calling ABI headers to Product compilation.
@@ -118,51 +106,58 @@ impl<'t> Program<'t> {
         source: SourceOrigin,
     ) -> Checked<Expression> {
         let foreign = |what| Err(identity(id, what));
-        let (unsupported, target, application_handle, raw_arguments, arguments, binding) =
-            match call {
-                StaticArgumentCall::Expression(_, call) => (
-                    call.runtime_call.is_some()
-                        || call.build_selection.is_valid()
-                        || call.quotient_operation.is_some()
-                        || call.private_layout_operation.is_some()
-                        || call.layout_query.is_some()
-                        || call.native_code_layout.is_some()
-                        || call.installed_interrupt_operation.is_some()
-                        || call.receiver.is_valid()
-                        || call.requirement_application.is_valid()
-                        || call.exact_coercion_target.is_valid()
-                        || call.static_machine_parameter.is_valid()
-                        || !call.evidence_arguments.is_empty(),
-                    call.target_symbol,
-                    call.authored_machine_application,
-                    call.machine_arguments.as_ref(),
-                    self.typed
-                        .expression_table
-                        .expression_handles(call.arguments),
-                    call.authored_call_binding,
-                ),
-                StaticArgumentCall::Statement(call) => (
-                    call.installed_interrupt_operation.is_some()
-                        || call.reflected_field_origin.is_some()
-                        || call.receiver_root_symbol.is_valid()
-                        || call.receiver_symbol.is_valid()
-                        || !call.receiver.is_empty()
-                        || call.static_machine_parameter.is_valid()
-                        || !call.evidence_arguments.is_empty(),
-                    call.target_symbol,
-                    call.authored_machine_application,
-                    call.machine_arguments.as_ref(),
-                    self.typed
-                        .statement_table
-                        .expression_handles(call.arguments),
-                    None,
-                ),
-            };
-        if unsupported {
-            return Err(refuse_at(
-                id,
-                Unserved::Call("requirement dispatch with another call feature"),
-            ));
+        let (
+            conflicting_metadata,
+            has_evidence_arguments,
+            target,
+            application_handle,
+            raw_arguments,
+            arguments,
+            binding,
+        ) = match call {
+            StaticArgumentCall::Expression(_, call) => (
+                call.runtime_call.is_some()
+                    || call.build_selection.is_valid()
+                    || call.quotient_operation.is_some()
+                    || call.private_layout_operation.is_some()
+                    || call.layout_query.is_some()
+                    || call.native_code_layout.is_some()
+                    || call.installed_interrupt_operation.is_some()
+                    || call.receiver.is_valid()
+                    || call.requirement_application.is_valid()
+                    || call.exact_coercion_target.is_valid()
+                    || call.static_machine_parameter.is_valid(),
+                !call.evidence_arguments.is_empty(),
+                call.target_symbol,
+                call.authored_machine_application,
+                call.machine_arguments.as_ref(),
+                self.typed
+                    .expression_table
+                    .expression_handles(call.arguments),
+                call.authored_call_binding,
+            ),
+            StaticArgumentCall::Statement(call) => (
+                call.installed_interrupt_operation.is_some()
+                    || call.reflected_field_origin.is_some()
+                    || call.receiver_root_symbol.is_valid()
+                    || call.receiver_symbol.is_valid()
+                    || !call.receiver.is_empty()
+                    || call.static_machine_parameter.is_valid(),
+                !call.evidence_arguments.is_empty(),
+                call.target_symbol,
+                call.authored_machine_application,
+                call.machine_arguments.as_ref(),
+                self.typed
+                    .statement_table
+                    .expression_handles(call.arguments),
+                None,
+            ),
+        };
+        if conflicting_metadata {
+            return foreign("requirement dispatch carries conflicting call metadata");
+        }
+        if has_evidence_arguments {
+            return Err(refuse_at(id, Unserved::Call("evidence arguments")));
         }
         if !dispatch.requirement.is_valid() {
             return foreign("requirement dispatch with no requirement");

@@ -101,7 +101,9 @@ pub(crate) fn resolve_machine_domain_homes(
         return Err(diagnostics);
     }
     for (position, home) in homes {
-        program.machines[position].attached_domain_symbol = home;
+        program
+            .machines
+            .mutate_at(position, |machine| machine.attached_domain_symbol = home);
     }
     program.roots.domain_definitions.for_each_mut(|domain| {
         // Retained source can reactivate the domain without the file that

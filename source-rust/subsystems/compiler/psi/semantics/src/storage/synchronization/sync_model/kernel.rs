@@ -1,0 +1,939 @@
+//! Layer 3: Small universal (`∀`) witness-checking kernel.
+//!
+//! Unifies the synchronization soundness checks behind one pure, auditable API:
+//! 1. Lock order and preemption acyclicity over `may_overlap` (`ConflictCheck`).
+//! 2. Monotone fixed-point wait discharge (`∀` waits discharged via exact
+//!    `lock_resource_must_equal` and `WriteEffect::implies`).
+//! 3. Universal masked-subgraph acyclicity (`masked_subgraph_is_acyclic`).
+//! 4. Compositional signal and finite-capacity pool fixed-point progress.
+
+use super::predicates::{ValuePredicate, WriteEffect};
+use crate::storage::synchronization::composition::{
+    CapacityPool, ParticipantProtocol, PoolId, ProtocolStep, SignalId,
+};
+use crate::storage::synchronization::lock_order::{
+    AsyncBackedField, ConflictCheck, LockOrderEdge, LockResource,
+};
+use crate::storage::synchronization::progress::{PrivateWaitFailure, ProgressFailure};
+use semantic_vocabulary::{MachineId, OperationId};
+use terminal_psi::StructuralPathSegment;
+
+/// Exact cell identity check for positive properties (discharging a wait or
+/// proving a release). Always implies `ConflictCheck::conflicts_with`
+/// (`may_overlap`) and never returns `true` across `AllElements`,
+/// `RuntimeIndex`, or `ProviderResult` aliases.
+pub(in crate::storage::synchronization) fn lock_resource_must_equal(
+    a: &LockResource,
+    b: &LockResource,
+) -> bool {
+    let exact_path = |path: &[StructuralPathSegment]| {
+        path.iter().all(|seg| {
+            matches!(
+                seg,
+                StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedIndex(_)
+                    | StructuralPathSegment::Referent
+            )
+        })
+    };
+    match (a, b) {
+        (LockResource::Formal(la), LockResource::Formal(lb)) => {
+            la.parameter == lb.parameter && la.path == lb.path && exact_path(&la.path)
+        }
+        (
+            LockResource::Local {
+                allocation: aa,
+                path: pa,
+            },
+            LockResource::Local {
+                allocation: ab,
+                path: pb,
+            },
+        ) => aa == ab && pa == pb && exact_path(pa),
+        _ => false,
+    }
+}
+
+/// Check 1: Lock-order and interrupt-preemption acyclicity over `may_overlap`
+/// (`ConflictCheck`).
+///
+/// Rejects self-loops (`Deadlock`) and multi-node cycles (`LockOrderCycle`) in
+/// $O(V^2 + E)$ time over the dense node table.
+pub(in crate::storage::synchronization) fn check_lock_order_acyclic<R: Ord + ConflictCheck>(
+    edges: &[LockOrderEdge<R>],
+) -> Option<PrivateWaitFailure> {
+    for edge in edges {
+        if edge.before.conflicts_with(&edge.after) {
+            return Some(PrivateWaitFailure {
+                machine: edge.machine,
+                operation: edge.operation,
+                cause: ProgressFailure::Deadlock,
+            });
+        }
+    }
+    if edges.len() < 2 {
+        return None;
+    }
+
+    let mut nodes: Vec<&R> = Vec::with_capacity(edges.len() * 2);
+    for edge in edges {
+        nodes.push(&edge.before);
+        nodes.push(&edge.after);
+    }
+    nodes.sort_unstable();
+    nodes.dedup();
+
+    let node_index = |r: &R| nodes.binary_search(&r).expect("node indexed");
+    let mut adj: Vec<Vec<(usize, MachineId, OperationId)>> = vec![Vec::new(); nodes.len()];
+    for edge in edges {
+        let u = node_index(&edge.before);
+        let v = node_index(&edge.after);
+        for (w, node) in nodes.iter().enumerate() {
+            if w == v || nodes[v].conflicts_with(node) {
+                adj[u].push((w, edge.machine, edge.operation));
+            }
+        }
+    }
+
+    let mut color = vec![0u8; nodes.len()];
+    for start in 0..nodes.len() {
+        if color[start] != 0 {
+            continue;
+        }
+        color[start] = 1;
+        let mut stack = vec![(start, 0usize)];
+        while let Some((u, next_idx)) = stack.last_mut() {
+            let u = *u;
+            if *next_idx < adj[u].len() {
+                let (v, machine, operation) = adj[u][*next_idx];
+                *next_idx += 1;
+                if color[v] == 1 {
+                    return Some(PrivateWaitFailure {
+                        machine,
+                        operation,
+                        cause: ProgressFailure::LockOrderCycle,
+                    });
+                }
+                if color[v] == 0 {
+                    color[v] = 1;
+                    stack.push((v, 0));
+                }
+            } else {
+                color[u] = 2;
+                stack.pop();
+            }
+        }
+    }
+    None
+}
+
+/// One wait obligation in the universal fixed-point wait discharge check.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::storage::synchronization) struct WaitObligation {
+    pub resource: LockResource,
+    pub predicate: ValuePredicate,
+    pub machine: MachineId,
+    pub operation: OperationId,
+}
+
+/// Summary of one concurrent participant for fixed-point wait discharge.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::storage::synchronization) struct WaitParticipant {
+    pub waits: Vec<WaitObligation>,
+    pub must_writes: Vec<(LockResource, WriteEffect)>,
+    pub may_diverge: bool,
+    pub may_crash: bool,
+    pub has_unknown_call: bool,
+}
+
+/// Check 2: Monotone fixed-point wait discharge (`∀` waits).
+///
+/// A wait `(P, pred)` is discharged only by an active guaranteed write
+/// `(Q, eff)` with `lock_resource_must_equal(P, Q)` and `eff.implies(pred)`.
+/// A participant enters `unblocked` (publishing its `must_writes`) only when
+/// **all** of its waits are discharged and it has
+/// `!may_diverge && !may_crash && !has_unknown_call`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(in crate::storage::synchronization) fn check_wait_discharge(
+    initial_writes: &[(LockResource, WriteEffect)],
+    participants: &[WaitParticipant],
+) -> Option<PrivateWaitFailure> {
+    let mut active_writes: Vec<(LockResource, WriteEffect)> = initial_writes.to_vec();
+    let mut unblocked = vec![false; participants.len()];
+
+    loop {
+        let mut progressed = false;
+        for (idx, participant) in participants.iter().enumerate() {
+            if unblocked[idx] {
+                continue;
+            }
+            if participant.may_diverge || participant.may_crash || participant.has_unknown_call {
+                continue;
+            }
+            let all_discharged = participant.waits.iter().all(|wait| {
+                active_writes.iter().any(|(q, eff)| {
+                    lock_resource_must_equal(&wait.resource, q) && eff.implies(wait.predicate)
+                })
+            });
+            if all_discharged {
+                unblocked[idx] = true;
+                active_writes.extend(participant.must_writes.iter().cloned());
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+
+    for participant in participants {
+        for wait in &participant.waits {
+            let satisfied = active_writes.iter().any(|(q, eff)| {
+                lock_resource_must_equal(&wait.resource, q) && eff.implies(wait.predicate)
+            });
+            if !satisfied {
+                return Some(PrivateWaitFailure {
+                    machine: wait.machine,
+                    operation: wait.operation,
+                    cause: ProgressFailure::Unproved,
+                });
+            }
+        }
+    }
+    None
+}
+
+/// Universal (`∀`) check for whether an asynchronous worker's guaranteed
+/// mutation of `target` is enabled by the caller's `guaranteed_writes`.
+///
+/// Enforces strict `lock_resource_must_equal` (never May-overlap
+/// `conflicts_with`) for both matching `target` against `entry.mutated` and
+/// discharging **every** wait in `entry.blocked_on` (never `waits.iter().any`).
+pub(in crate::storage::synchronization) fn async_entry_is_enabled(
+    entry: &AsyncBackedField<LockResource>,
+    guaranteed_writes: &[LockResource],
+) -> bool {
+    match &entry.blocked_on {
+        None => true,
+        Some(waits) => {
+            !waits.is_empty()
+                && waits.iter().all(|w| {
+                    guaranteed_writes
+                        .iter()
+                        .any(|gw| lock_resource_must_equal(w, gw))
+                })
+        }
+    }
+}
+
+/// Universal (`∀`) check for whether `resource` is backed by an enabled
+/// asynchronous worker mutation.
+pub(in crate::storage::synchronization) fn resource_is_async_backed(
+    resource: &LockResource,
+    async_backed: &[AsyncBackedField<LockResource>],
+    guaranteed_writes: &[LockResource],
+) -> bool {
+    async_backed.iter().any(|entry| {
+        lock_resource_must_equal(resource, &entry.mutated)
+            && async_entry_is_enabled(entry, guaranteed_writes)
+    })
+}
+
+/// Check 4: Monotone fixed-point progress checking over cooperating
+/// participants, signals, finite capacity pools, and timeout alternatives.
+pub(in crate::storage::synchronization) fn check_protocol_composition(
+    initial_signals: &[SignalId],
+    pools: &[CapacityPool],
+    participants: &[ParticipantProtocol],
+) -> Option<PrivateWaitFailure> {
+    let mut enabled: Vec<SignalId> = initial_signals.to_vec();
+    enabled.sort_unstable();
+    enabled.dedup();
+
+    let mut available: Vec<(PoolId, usize)> = pools.iter().map(|p| (p.id, p.capacity)).collect();
+    available.sort_unstable_by_key(|(id, _)| *id);
+
+    let mut pc = vec![0usize; participants.len()];
+
+    loop {
+        let mut progressed = false;
+        for (idx, participant) in participants.iter().enumerate() {
+            while let Some(step) = participant.steps.get(pc[idx]) {
+                match step {
+                    ProtocolStep::EnableSignal(signal) => {
+                        if let Err(pos) = enabled.binary_search(signal) {
+                            enabled.insert(pos, *signal);
+                        }
+                        pc[idx] += 1;
+                        progressed = true;
+                    }
+                    ProtocolStep::ReleaseCapacity { pool, permits } => {
+                        if let Ok(pos) = available.binary_search_by_key(pool, |(id, _)| *id) {
+                            available[pos].1 = available[pos].1.saturating_add(*permits);
+                        }
+                        pc[idx] += 1;
+                        progressed = true;
+                    }
+                    ProtocolStep::AcquireCapacity { pool, permits, .. } => {
+                        if let Ok(pos) = available.binary_search_by_key(pool, |(id, _)| *id)
+                            && available[pos].1 >= *permits
+                        {
+                            available[pos].1 -= *permits;
+                            pc[idx] += 1;
+                            progressed = true;
+                        } else {
+                            break;
+                        }
+                    }
+                    ProtocolStep::WaitSignal { signal, .. } => {
+                        if enabled.binary_search(signal).is_ok() {
+                            pc[idx] += 1;
+                            progressed = true;
+                        } else {
+                            break;
+                        }
+                    }
+                    ProtocolStep::WaitAlternative {
+                        signals,
+                        timeout_pool,
+                        ..
+                    } => {
+                        let any_signal = signals.iter().any(|s| enabled.binary_search(s).is_ok());
+                        let timeout_runnable = timeout_pool.is_some_and(|pool| {
+                            available
+                                .binary_search_by_key(&pool, |(id, _)| *id)
+                                .is_ok_and(|pos| available[pos].1 > 0)
+                        });
+                        if any_signal || timeout_runnable {
+                            pc[idx] += 1;
+                            progressed = true;
+                        } else {
+                            break;
+                        }
+                    }
+                    ProtocolStep::OpaqueUnknown { .. } => {
+                        break;
+                    }
+                }
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+
+    // Classify any stuck participant in deterministic order: capacity
+    // exhaustion takes precedence over signal waits blocked on that
+    // exhausted participant, and both precede opaque unknown steps.
+    let mut first_capacity = None;
+    let mut first_circular = None;
+    let mut first_unknown = None;
+    for (idx, participant) in participants.iter().enumerate() {
+        let Some(stuck) = participant.steps.get(pc[idx]) else {
+            continue;
+        };
+        match stuck {
+            ProtocolStep::AcquireCapacity {
+                machine, operation, ..
+            }
+            | ProtocolStep::WaitAlternative {
+                timeout_pool: Some(_),
+                machine,
+                operation,
+                ..
+            } => {
+                first_capacity.get_or_insert(PrivateWaitFailure {
+                    machine: *machine,
+                    operation: *operation,
+                    cause: ProgressFailure::CapacityExhausted,
+                });
+            }
+            ProtocolStep::WaitSignal {
+                machine, operation, ..
+            }
+            | ProtocolStep::WaitAlternative {
+                timeout_pool: None,
+                machine,
+                operation,
+                ..
+            } => {
+                first_circular.get_or_insert(PrivateWaitFailure {
+                    machine: *machine,
+                    operation: *operation,
+                    cause: ProgressFailure::CircularCompletion,
+                });
+            }
+            ProtocolStep::OpaqueUnknown { machine, operation } => {
+                first_unknown.get_or_insert(PrivateWaitFailure {
+                    machine: *machine,
+                    operation: *operation,
+                    cause: ProgressFailure::UnprovedContinuation,
+                });
+            }
+            ProtocolStep::EnableSignal(_) | ProtocolStep::ReleaseCapacity { .. } => {}
+        }
+    }
+
+    if let Some(failure) = first_capacity.or(first_circular).or(first_unknown) {
+        return Some(failure);
+    }
+    check_capacity_interleaving(pools, participants)
+}
+
+/// Detect non-monotonic interleaving deadlocks over finite capacity pools:
+/// 1. Cross-pool acquisition cycles (`A < B` in one participant, `B < A` in another),
+///    checked via `check_lock_order_acyclic`.
+/// 2. Same-pool multi-permit contention where simultaneous holds leave fewer
+///    permits than the smallest pending re-acquisition.
+fn check_capacity_interleaving(
+    pools: &[CapacityPool],
+    participants: &[ParticipantProtocol],
+) -> Option<PrivateWaitFailure> {
+    if pools.is_empty() || participants.is_empty() {
+        return None;
+    }
+    let mut pool_ids: Vec<PoolId> = pools.iter().map(|p| p.id).collect();
+    pool_ids.sort_unstable();
+    pool_ids.dedup();
+    let pool_index = |id: PoolId| pool_ids.binary_search(&id).ok();
+
+    let mut cross_pool_edges: Vec<LockOrderEdge<PoolId>> = Vec::new();
+    let mut nested_acquires: Vec<Vec<(usize, usize, MachineId, OperationId)>> =
+        vec![Vec::new(); pool_ids.len()];
+
+    for participant in participants {
+        let mut held = vec![0usize; pool_ids.len()];
+        let mut max_nested: Vec<Option<(usize, usize, MachineId, OperationId)>> =
+            vec![None; pool_ids.len()];
+        for step in &participant.steps {
+            match step {
+                ProtocolStep::AcquireCapacity {
+                    pool,
+                    permits,
+                    machine,
+                    operation,
+                } if *permits > 0 => {
+                    let Some(dst) = pool_index(*pool) else {
+                        continue;
+                    };
+                    for (src, &count) in held.iter().enumerate() {
+                        if count > 0 && src != dst {
+                            cross_pool_edges.push(LockOrderEdge {
+                                before: pool_ids[src],
+                                after: pool_ids[dst],
+                                machine: *machine,
+                                operation: *operation,
+                            });
+                        }
+                    }
+                    if held[dst] > 0 {
+                        let candidate = (held[dst], *permits, *machine, *operation);
+                        match max_nested[dst] {
+                            None => max_nested[dst] = Some(candidate),
+                            Some((prev_held, prev_req, _, _))
+                                if held[dst] > prev_held
+                                    || (held[dst] == prev_held && *permits > prev_req) =>
+                            {
+                                max_nested[dst] = Some(candidate);
+                            }
+                            Some(_) => {}
+                        }
+                    }
+                    held[dst] = held[dst].saturating_add(*permits);
+                }
+                ProtocolStep::ReleaseCapacity { pool, permits } => {
+                    if let Some(idx) = pool_index(*pool) {
+                        held[idx] = held[idx].saturating_sub(*permits);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (p_idx, entry) in max_nested.into_iter().enumerate() {
+            if let Some(entry) = entry {
+                nested_acquires[p_idx].push(entry);
+            }
+        }
+    }
+
+    if let Some(failure) = check_lock_order_acyclic(&cross_pool_edges) {
+        return Some(failure);
+    }
+
+    for (p_idx, entries) in nested_acquires.iter().enumerate() {
+        if entries.is_empty() {
+            continue;
+        }
+        let capacity = pools
+            .iter()
+            .find(|p| p.id == pool_ids[p_idx])
+            .map_or(0, |p| p.capacity);
+        let total_held: usize = entries
+            .iter()
+            .fold(0usize, |acc, &(h, _, _, _)| acc.saturating_add(h));
+        let min_req = entries.iter().map(|&(_, req, _, _)| req).min().unwrap_or(0);
+        if total_held.saturating_add(min_req) > capacity {
+            let (_, _, machine, operation) = entries[0];
+            return Some(PrivateWaitFailure {
+                machine,
+                operation,
+                cause: ProgressFailure::CapacityExhausted,
+            });
+        }
+    }
+    None
+}
+
+impl ConflictCheck for PoolId {
+    fn conflicts_with(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_psi::TerminalIdentityIndex;
+
+    fn machine(n: u64) -> MachineId {
+        MachineId::new(n).unwrap()
+    }
+
+    fn op(n: u64) -> OperationId {
+        OperationId::new(n).unwrap()
+    }
+
+    fn field_res(param: usize, field: u32) -> LockResource {
+        LockResource::formal(
+            param,
+            vec![StructuralPathSegment::Field(TerminalIdentityIndex(field))],
+        )
+    }
+
+    #[test]
+    fn must_equal_and_may_overlap_algebraic_laws() {
+        let f0 = StructuralPathSegment::Field(TerminalIdentityIndex(1));
+        let f1 = StructuralPathSegment::Field(TerminalIdentityIndex(2));
+        let i0 = StructuralPathSegment::FixedIndex(0);
+        let i1 = StructuralPathSegment::FixedIndex(1);
+        let any = StructuralPathSegment::AllElements;
+
+        let universe = [
+            LockResource::formal(0, vec![]),
+            LockResource::formal(0, vec![f0.clone()]),
+            LockResource::formal(0, vec![f1.clone()]),
+            LockResource::formal(0, vec![f0.clone(), i0.clone()]),
+            LockResource::formal(0, vec![f0.clone(), i1.clone()]),
+            LockResource::formal(0, vec![f0.clone(), any.clone()]),
+            LockResource::formal(1, vec![f0.clone(), i0.clone()]),
+            LockResource::local(0, vec![f0.clone(), i0.clone()]),
+        ];
+
+        for a in &universe {
+            assert!(a.conflicts_with(a), "may_overlap must be reflexive: {a:?}");
+            for b in &universe {
+                assert_eq!(a.conflicts_with(b), b.conflicts_with(a));
+                assert_eq!(
+                    lock_resource_must_equal(a, b),
+                    lock_resource_must_equal(b, a)
+                );
+                if lock_resource_must_equal(a, b) {
+                    assert!(a.conflicts_with(b));
+                }
+            }
+        }
+
+        let arr0 = LockResource::formal(0, vec![f0.clone(), i0]);
+        let arr_any = LockResource::formal(0, vec![f0, any]);
+        assert!(arr0.conflicts_with(&arr_any));
+        assert!(!lock_resource_must_equal(&arr0, &arr_any));
+        assert!(!lock_resource_must_equal(&arr_any, &arr_any));
+        assert!(lock_resource_must_equal(&arr0, &arr0));
+    }
+
+    #[test]
+    fn multi_wait_async_worker_requires_all_waits_discharged() {
+        let a = field_res(0, 1);
+        let b = field_res(0, 2);
+        let c = field_res(0, 3);
+
+        let entry = AsyncBackedField {
+            mutated: c.clone(),
+            blocked_on: Some(vec![a.clone(), b.clone()]),
+        };
+
+        // Writing only `a` leaves `b` undischarged -> must reject!
+        assert!(!resource_is_async_backed(
+            &c,
+            std::slice::from_ref(&entry),
+            std::slice::from_ref(&a),
+        ));
+        // Writing both `a` and `b` discharges all waits -> accepted!
+        assert!(resource_is_async_backed(&c, &[entry], &[a, b]));
+    }
+
+    #[test]
+    fn wildcard_write_cannot_discharge_concrete_wait() {
+        let arr0 = LockResource::formal(0, vec![StructuralPathSegment::FixedIndex(0)]);
+        let arr_any = LockResource::formal(0, vec![StructuralPathSegment::AllElements]);
+        let done = field_res(0, 9);
+
+        let entry = AsyncBackedField {
+            mutated: done.clone(),
+            blocked_on: Some(vec![arr0]),
+        };
+
+        // `arr_any` may_overlap `arr0`, but does NOT must_equal `arr0` -> must reject!
+        assert!(!resource_is_async_backed(&done, &[entry], &[arr_any]));
+    }
+
+    #[test]
+    fn fixed_point_wait_discharge_rejects_wrong_bitmask_and_accepts_chain() {
+        let p_a = field_res(0, 1);
+        let p_b = field_res(0, 2);
+
+        let p0 = WaitParticipant {
+            waits: vec![WaitObligation {
+                resource: p_a.clone(),
+                predicate: ValuePredicate::MaskEq {
+                    mask: 1,
+                    expected: 1,
+                },
+                machine: machine(1),
+                operation: op(1),
+            }],
+            must_writes: vec![(p_b.clone(), WriteEffect::StoreConst(1))],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        let p1 = WaitParticipant {
+            waits: vec![WaitObligation {
+                resource: p_b,
+                predicate: ValuePredicate::Eq(1),
+                machine: machine(2),
+                operation: op(2),
+            }],
+            must_writes: vec![],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+
+        assert!(
+            check_wait_discharge(
+                &[(p_a.clone(), WriteEffect::FetchOrConst(2))],
+                &[p0.clone(), p1.clone()],
+            )
+            .is_some()
+        );
+        assert!(
+            check_wait_discharge(&[(p_a, WriteEffect::FetchOrConst(1))], &[p0, p1]).is_none()
+        );
+    }
+
+    #[test]
+    fn lock_order_rejects_self_reentrant_and_three_lock_cycle_and_accepts_diamond() {
+        let l0 = field_res(0, 1);
+        let l1 = field_res(0, 2);
+        let l2 = field_res(0, 3);
+        let l3 = field_res(0, 4);
+
+        // Self-reentrant lock: L0 -> L0
+        let self_cycle = [LockOrderEdge {
+            before: l0.clone(),
+            after: l0.clone(),
+            machine: machine(1),
+            operation: op(1),
+        }];
+        assert!(check_lock_order_acyclic(&self_cycle).is_some());
+
+        // 3-lock cycle: L0 -> L1 -> L2 -> L0
+        let three_cycle = [
+            LockOrderEdge {
+                before: l0.clone(),
+                after: l1.clone(),
+                machine: machine(1),
+                operation: op(1),
+            },
+            LockOrderEdge {
+                before: l1.clone(),
+                after: l2.clone(),
+                machine: machine(2),
+                operation: op(2),
+            },
+            LockOrderEdge {
+                before: l2.clone(),
+                after: l0.clone(),
+                machine: machine(3),
+                operation: op(3),
+            },
+        ];
+        assert!(check_lock_order_acyclic(&three_cycle).is_some());
+
+        // Diamond DAG: L0 -> L1, L0 -> L2, L1 -> L3, L2 -> L3 (acyclic)
+        let diamond = [
+            LockOrderEdge {
+                before: l0.clone(),
+                after: l1.clone(),
+                machine: machine(1),
+                operation: op(1),
+            },
+            LockOrderEdge {
+                before: l0,
+                after: l2.clone(),
+                machine: machine(2),
+                operation: op(2),
+            },
+            LockOrderEdge {
+                before: l1,
+                after: l3.clone(),
+                machine: machine(3),
+                operation: op(3),
+            },
+            LockOrderEdge {
+                before: l2,
+                after: l3,
+                machine: machine(4),
+                operation: op(4),
+            },
+        ];
+        assert!(check_lock_order_acyclic(&diamond).is_none());
+    }
+
+    #[test]
+    fn wait_discharge_rejects_circular_self_partial_and_unsafe_wakers() {
+        let c0 = field_res(0, 10);
+        let c1 = field_res(0, 11);
+        let c2 = field_res(0, 12);
+        let eq1 = ValuePredicate::Eq(1);
+        let store1 = WriteEffect::StoreConst(1);
+
+        // 1. Three-participant circular wait: P0 waits on c2, P1 on c0, P2 on c1.
+        let p0 = WaitParticipant {
+            waits: vec![WaitObligation {
+                resource: c2.clone(),
+                predicate: eq1,
+                machine: machine(1),
+                operation: op(1),
+            }],
+            must_writes: vec![(c0.clone(), store1)],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        let p1 = WaitParticipant {
+            waits: vec![WaitObligation {
+                resource: c0.clone(),
+                predicate: eq1,
+                machine: machine(2),
+                operation: op(2),
+            }],
+            must_writes: vec![(c1.clone(), store1)],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        let p2 = WaitParticipant {
+            waits: vec![WaitObligation {
+                resource: c1.clone(),
+                predicate: eq1,
+                machine: machine(3),
+                operation: op(3),
+            }],
+            must_writes: vec![(c2.clone(), store1)],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        assert!(check_wait_discharge(&[], &[p0, p1, p2]).is_some());
+
+        // 2. Self-wait: P0 waits on c0 and only writes c0 after its wait.
+        let self_wait = WaitParticipant {
+            waits: vec![WaitObligation {
+                resource: c0.clone(),
+                predicate: eq1,
+                machine: machine(4),
+                operation: op(4),
+            }],
+            must_writes: vec![(c0.clone(), store1)],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        assert!(check_wait_discharge(&[], &[self_wait]).is_some());
+
+        // 3. Partial multi-wait: P0 waits on both c0 and c1; only c0 is written.
+        let multi_wait = WaitParticipant {
+            waits: vec![
+                WaitObligation {
+                    resource: c0.clone(),
+                    predicate: eq1,
+                    machine: machine(5),
+                    operation: op(5),
+                },
+                WaitObligation {
+                    resource: c1.clone(),
+                    predicate: eq1,
+                    machine: machine(5),
+                    operation: op(6),
+                },
+            ],
+            must_writes: vec![(c2.clone(), store1)],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        let downstream = WaitParticipant {
+            waits: vec![WaitObligation {
+                resource: c2.clone(),
+                predicate: eq1,
+                machine: machine(6),
+                operation: op(7),
+            }],
+            must_writes: vec![],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        assert!(
+            check_wait_discharge(
+                &[(c0.clone(), store1)],
+                &[multi_wait.clone(), downstream.clone()],
+            )
+            .is_some()
+        );
+        // Positive twin: both c0 and c1 written -> multi_wait fires and discharges downstream.
+        assert!(
+            check_wait_discharge(
+                &[(c0.clone(), store1), (c1.clone(), store1)],
+                &[multi_wait, downstream.clone()],
+            )
+            .is_none()
+        );
+
+        // 4. Sole waker that may diverge, may crash, or has an unknown call must NOT discharge.
+        for (may_diverge, may_crash, has_unknown_call) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let unsafe_waker = WaitParticipant {
+                waits: vec![],
+                must_writes: vec![(c2.clone(), store1)],
+                may_diverge,
+                may_crash,
+                has_unknown_call,
+            };
+            assert!(
+                check_wait_discharge(&[], &[unsafe_waker, downstream.clone()]).is_some(),
+                "unsafe waker ({may_diverge}, {may_crash}, {has_unknown_call}) must not discharge wait"
+            );
+        }
+    }
+
+    #[test]
+    fn capacity_interleaving_rejects_cross_pool_cycle_and_oversubscription() {
+        let pool_a = PoolId(1);
+        let pool_b = PoolId(2);
+        let pools = [
+            CapacityPool {
+                id: pool_a,
+                capacity: 2,
+            },
+            CapacityPool {
+                id: pool_b,
+                capacity: 2,
+            },
+        ];
+
+        // Cross-pool cycle: worker 1 holds A then acquires B; worker 2 holds B then acquires A.
+        let cycle_workers = [
+            ParticipantProtocol {
+                steps: vec![
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_a,
+                        permits: 1,
+                        machine: machine(1),
+                        operation: op(1),
+                    },
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_b,
+                        permits: 1,
+                        machine: machine(1),
+                        operation: op(2),
+                    },
+                ],
+            },
+            ParticipantProtocol {
+                steps: vec![
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_b,
+                        permits: 1,
+                        machine: machine(2),
+                        operation: op(3),
+                    },
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_a,
+                        permits: 1,
+                        machine: machine(2),
+                        operation: op(4),
+                    },
+                ],
+            },
+        ];
+        assert!(check_capacity_interleaving(&pools, &cycle_workers).is_some());
+
+        // Single-pool nested oversubscription: 2 workers each hold 1 and request 1 more on capacity 2.
+        let oversubscribed = [
+            ParticipantProtocol {
+                steps: vec![
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_a,
+                        permits: 1,
+                        machine: machine(1),
+                        operation: op(1),
+                    },
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_a,
+                        permits: 1,
+                        machine: machine(1),
+                        operation: op(2),
+                    },
+                ],
+            },
+            ParticipantProtocol {
+                steps: vec![
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_a,
+                        permits: 1,
+                        machine: machine(2),
+                        operation: op(3),
+                    },
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_a,
+                        permits: 1,
+                        machine: machine(2),
+                        operation: op(4),
+                    },
+                ],
+            },
+        ];
+        assert!(check_capacity_interleaving(&pools, &oversubscribed).is_some());
+
+        // Positive twin: capacity 3 allows both nested acquires without deadlock.
+        let sufficient = [
+            CapacityPool {
+                id: pool_a,
+                capacity: 3,
+            },
+            CapacityPool {
+                id: pool_b,
+                capacity: 2,
+            },
+        ];
+        assert!(check_capacity_interleaving(&sufficient, &oversubscribed).is_none());
+    }
+}

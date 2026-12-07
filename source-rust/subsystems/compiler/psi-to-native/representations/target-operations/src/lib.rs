@@ -53,8 +53,8 @@ pub mod control_flow;
 pub use control_flow::{
     TargetControlBlock, TargetControlCasePayload, TargetControlCaseSuccessor, TargetControlGraph,
     TargetControlSuccessor, TargetControlTerminator, TargetFunction, TargetOperationMetadata,
-    TargetScalarBlockParameter, TargetStructuralCaseSource, TargetStructuralContract,
-    TargetStructuralReturnSource,
+    TargetPrivilegeExitRegisters, TargetScalarBlockParameter, TargetStructuralCaseSource,
+    TargetStructuralContract, TargetStructuralReturnSource,
 };
 pub mod operations;
 pub use operations::{TargetInstruction, TargetInstructionSource, TargetUnitOperation};

@@ -255,6 +255,15 @@ pub fn check_integer_affine_witness(
     semantic_axioms: &[Proposition],
     witness: &IntegerAffineWitness,
 ) -> Result<CheckedIntegerAffineForm, IntegerAffineWitnessError> {
+    check_integer_affine_witness_with_premise(context, semantic_axioms, witness, None)
+}
+
+pub fn check_integer_affine_witness_with_premise(
+    context: &PropositionContext,
+    semantic_axioms: &[Proposition],
+    witness: &IntegerAffineWitness,
+    root_bound: Option<&Proposition>,
+) -> Result<CheckedIntegerAffineForm, IntegerAffineWitnessError> {
     if let Some(form) = super::remainder::check_witness(context, semantic_axioms, witness)? {
         return Ok(form);
     }
@@ -262,7 +271,8 @@ pub fn check_integer_affine_witness(
     {
         return Ok(form);
     }
-    if let Some(form) = super::remainder::check_multiple_witness(context, semantic_axioms, witness)?
+    if let Some(form) =
+        super::remainder::check_multiple_witness(context, semantic_axioms, witness, root_bound)?
     {
         return Ok(form);
     }

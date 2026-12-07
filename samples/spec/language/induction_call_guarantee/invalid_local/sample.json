@@ -1,5 +1,10 @@
 {
   "role": "intended-invalid",
   "entry": "main.omg",
-  "rejection_contains": ["cannot prove ensures", "gauss"]
+  "rejection_contains": ["cannot prove ensures", "gauss"],
+  "rejection_at": {
+    "file": "main.omg",
+    "line": 12,
+    "column": 23
+  }
 }

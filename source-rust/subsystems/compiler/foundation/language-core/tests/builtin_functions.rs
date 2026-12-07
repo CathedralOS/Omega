@@ -61,7 +61,7 @@ fn asm_intrinsics_are_unnameable_and_contract_bearing() {
         .collect();
     assert_eq!(
         roster.len(),
-        56,
+        57,
         "the unnameable instruction roster is closed"
     );
     assert!(roster.contains(&BuiltinFunction::AsmStoreGdtr));
@@ -70,6 +70,7 @@ fn asm_intrinsics_are_unnameable_and_contract_bearing() {
     assert!(roster.contains(&BuiltinFunction::AsmSystemReturn));
     assert!(roster.contains(&BuiltinFunction::AsmFxSave64));
     assert!(roster.contains(&BuiltinFunction::AsmFxRstor64));
+    assert!(roster.contains(&BuiltinFunction::AsmSwapGs));
     for function in roster {
         assert!(
             function.name().contains('#'),

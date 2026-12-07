@@ -1246,6 +1246,7 @@ fn encoded_effects(
         | S::ModelSpecificRead
         | S::ModelSpecificWrite
         | S::ProcessorHalt
+        | S::SwapGsBase
         | S::InterruptControl
         | S::ControlRegisterRead
         | S::ControlRegisterWrite
@@ -1254,7 +1255,9 @@ fn encoded_effects(
         | S::FxStateSave
         | S::FxStateRestore
         | S::PrivilegeInterruptReturn
+        | S::PrivilegeInterruptReturnFullContext
         | S::PrivilegeSystemReturn
+        | S::PrivilegeSystemReturnFullContext
         | S::TaskRegisterActivate
         | S::TaskRegisterRead
         | S::InstalledInterruptCpuCheck

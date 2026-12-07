@@ -1,32 +1,13 @@
-use crate::source_state::declared_bindings::{BindingScope, StateDeclarationIndex};
-use crate::source_state::machine_declarations::MachinePositionIndex;
-use crate::source_state::type_parameters::TypeParameterIndex;
 use crate::source_state::{constant::ConstDeclaration, data, machine};
-use arena::{Handle, HandleSpan, OwnedIndex};
-use std::sync::{Arc, OnceLock};
 use symbols::SymbolHandle;
 
 pub(crate) mod operator_spellings {
-    use super::HashMap;
     use crate::source_state::TypedTrees;
     use crate::source_state::domain::DomainDefinition;
     use crate::source_state::operator::OperatorDefinition;
-    use crate::source_state::spelled_declarations::DeclarationStorageIdentity;
-    use arena::{Handle, HandleSpan};
+    use crate::source_state::spelled_declarations::roster_offset;
+    use arena::Handle;
     use language_core::OperatorSpelling;
-    use std::sync::Arc;
-
-    pub(crate) type DomainDeclarationScope =
-        (DeclarationStorageIdentity, HandleSpan<DomainDefinition>);
-
-    #[derive(Clone, PartialEq, Eq)]
-    pub(crate) struct OperatorSpellingScope {
-        operators: DeclarationStorageIdentity,
-        domains: DeclarationStorageIdentity,
-        root_operators: HandleSpan<OperatorDefinition>,
-        machine_bindings: HandleSpan<OperatorDefinition>,
-        root_domains: HandleSpan<DomainDefinition>,
-    }
 
     #[derive(Clone, Copy)]
     pub(crate) enum OperatorSpellingRow {
@@ -37,321 +18,114 @@ pub(crate) mod operator_spellings {
         },
     }
 
-    #[derive(Clone, Default)]
-    pub(crate) struct OperatorSpellingIndex {
-        rows: HashMap<OperatorSpelling, Arc<[OperatorSpellingRow]>>,
-    }
-
     impl TypedTrees {
-        pub(crate) fn domain_declaration_scope(&self) -> DomainDeclarationScope {
-            (
-                self.tables.domain_definitions.storage_identity(),
-                self.roots.domain_definitions,
-            )
-        }
-
-        pub(crate) fn with_operator_spelling_index<Result>(
-            &self,
-            read: impl FnOnce(&OperatorSpellingIndex) -> Result,
-        ) -> Result {
-            let scope = OperatorSpellingScope {
-                operators: self.tables.operators.storage_identity(),
-                domains: self.tables.domain_definitions.storage_identity(),
-                root_operators: self.roots.operators,
-                machine_bindings: self.roots.machine_token_bindings,
-                root_domains: self.roots.domain_definitions,
-            };
-            self.declaration_indexes.operator_spellings.with(
-                scope,
-                || {
-                    let mut rows: HashMap<OperatorSpelling, Vec<OperatorSpellingRow>> =
-                        HashMap::default();
-                    for span in [self.roots.operators, self.roots.machine_token_bindings] {
-                        for (position, operator) in
-                            self.tables.operators.span_or_empty(span).iter().enumerate()
-                        {
-                            if let Some(spelling) = operator.spelling {
-                                rows.entry(spelling)
-                                    .or_default()
-                                    .push(OperatorSpellingRow::Root(
-                                        span.handle_at(position as u32),
-                                    ));
-                            }
-                        }
-                    }
-                    for (position, domain) in self.domain_definitions().iter().enumerate() {
-                        let domain_handle =
-                            self.roots.domain_definitions.handle_at(position as u32);
-                        for (position, operator) in self.domain_operators(domain).iter().enumerate()
-                        {
-                            if let Some(spelling) = operator.spelling {
-                                rows.entry(spelling).or_default().push(
-                                    OperatorSpellingRow::Domain {
-                                        operator: domain.operators.handle_at(position as u32),
-                                        domain: domain_handle,
-                                    },
-                                );
-                            }
-                        }
-                    }
-                    OperatorSpellingIndex {
-                        rows: rows
-                            .into_iter()
-                            .map(|(spelling, rows)| (spelling, Arc::from(rows)))
-                            .collect(),
-                    }
-                },
-                read,
-            )
-        }
-
         pub(crate) fn operator_spelling_rows(
             &self,
             spelling: OperatorSpelling,
-        ) -> Option<Arc<[OperatorSpellingRow]>> {
-            self.with_operator_spelling_index(|index| index.rows.get(&spelling).cloned())
+        ) -> Vec<OperatorSpellingRow> {
+            let candidates = self.tables.operators.handles_for_spelling(spelling);
+            if candidates.is_empty() {
+                return Vec::new();
+            }
+            let mut rows = Vec::with_capacity(candidates.len());
+            for span in [self.roots.operators, self.roots.machine_token_bindings] {
+                let live_len = self.tables.operators.span_or_empty(span).len() as u32;
+                if live_len == 0 {
+                    continue;
+                }
+                for &handle in candidates {
+                    if roster_offset(span, live_len, handle).is_some() {
+                        rows.push(OperatorSpellingRow::Root(handle));
+                    }
+                }
+            }
+            let domain_roster = self.roots.domain_definitions;
+            let live_domains = self
+                .tables
+                .domain_definitions
+                .span_or_empty(domain_roster)
+                .len() as u32;
+            if live_domains > 0 {
+                let mut domain_rows: Vec<(
+                    u32,
+                    u32,
+                    Handle<OperatorDefinition>,
+                    Handle<DomainDefinition>,
+                )> = Vec::new();
+                for &operator in candidates {
+                    for &domain_handle in self
+                        .tables
+                        .domain_definitions
+                        .domains_owning_operator(operator)
+                    {
+                        let Some(domain_offset) =
+                            roster_offset(domain_roster, live_domains, domain_handle)
+                        else {
+                            continue;
+                        };
+                        let domain = self.tables.domain_definitions.get(domain_handle);
+                        let live_ops =
+                            self.tables.operators.span_or_empty(domain.operators).len() as u32;
+                        if let Some(op_offset) = roster_offset(domain.operators, live_ops, operator)
+                        {
+                            domain_rows.push((domain_offset, op_offset, operator, domain_handle));
+                        }
+                    }
+                }
+                domain_rows.sort_unstable_by_key(|&(domain_offset, op_offset, _, _)| {
+                    (domain_offset, op_offset)
+                });
+                rows.extend(domain_rows.into_iter().map(|(_, _, operator, domain)| {
+                    OperatorSpellingRow::Domain { operator, domain }
+                }));
+            }
+            rows
         }
     }
 }
 pub(crate) use operator_spellings::OperatorSpellingRow;
-use operator_spellings::{DomainDeclarationScope, OperatorSpellingIndex, OperatorSpellingScope};
 pub(crate) mod relationships {
 
     use crate::source_state::data::DataMember;
     use symbols::SymbolHandle;
 
-    /// The most direct offsets a relation may allocate per row it holds.
-    const DENSE_OFFSETS_PER_ROW: usize = 4;
-
-    /// First declaration in roster order for a full symbol handle.
-    pub(super) enum FirstSymbolPositions {
-        Direct {
-            first: u32,
-            slots: Vec<Option<(u32, usize)>>,
-        },
-        Sorted(Vec<(SymbolHandle, usize)>),
-    }
-
-    impl FirstSymbolPositions {
-        pub(super) fn new(rows: impl Iterator<Item = (SymbolHandle, usize)>) -> Self {
-            let mut rows: Vec<_> = rows.collect();
-            if let Some(direct) = Self::direct(&rows) {
-                return direct;
-            }
-            rows.sort_unstable_by_key(|(symbol, position)| {
-                (symbol.arena_index(), symbol.generation(), *position)
-            });
-            rows.dedup_by_key(|(symbol, _)| *symbol);
-            Self::Sorted(rows)
-        }
-
-        fn direct(rows: &[(SymbolHandle, usize)]) -> Option<Self> {
-            let first = rows.iter().map(|(s, _)| s.arena_index()).min()?;
-            let last = rows.iter().map(|(s, _)| s.arena_index()).max()?;
-            let count = usize::try_from(u64::from(last - first) + 1).ok()?;
-            if count > rows.len().saturating_mul(DENSE_OFFSETS_PER_ROW) {
-                return None;
-            }
-            let mut slots = vec![None; count];
-            for &(symbol, position) in rows {
-                let slot = &mut slots[(symbol.arena_index() - first) as usize];
-                match *slot {
-                    None => *slot = Some((symbol.generation(), position)),
-                    Some((generation, _)) if generation != symbol.generation() => return None,
-                    _ => {}
-                }
-            }
-            Some(Self::Direct { first, slots })
-        }
-
-        pub(super) fn get(&self, symbol: SymbolHandle) -> Option<usize> {
-            match self {
-                Self::Direct { first, slots } => {
-                    let offset = symbol.arena_index().checked_sub(*first)? as usize;
-                    let (generation, position) = slots.get(offset).copied().flatten()?;
-                    (generation == symbol.generation()).then_some(position)
-                }
-                Self::Sorted(rows) => {
-                    let key = (symbol.arena_index(), symbol.generation());
-                    let index = rows
-                        .binary_search_by_key(&key, |(s, _)| (s.arena_index(), s.generation()))
-                        .ok()?;
-                    Some(rows[index].1)
-                }
-            }
-        }
-    }
-
-    #[derive(Clone)]
-    pub(crate) struct SymbolRows<Position> {
-        symbols: Vec<SymbolHandle>,
-        positions: Vec<Position>,
-        starts: Vec<u32>,
-    }
-
-    impl<Position> Default for SymbolRows<Position> {
-        fn default() -> Self {
-            Self {
-                symbols: Vec::new(),
-                positions: Vec::new(),
-                starts: Vec::new(),
-            }
-        }
-    }
-
-    impl<Position> SymbolRows<Position> {
-        pub(crate) fn new(mut rows: Vec<(SymbolHandle, Position)>) -> Self {
-            rows.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-            let (symbols, positions) = rows.into_iter().unzip();
-            Self {
-                symbols,
-                positions,
-                starts: Vec::new(),
-            }
-        }
-
-        /// Adds a direct offset table when the relation fills enough of its
-        /// symbol range to pay for one. The table spans every ordinal up to the
-        /// highest row's symbol, so a sparse relation over a few high-numbered
-        /// symbols keeps the sorted rows and answers by binary search instead.
-        pub(crate) fn densify(&mut self) {
-            let Some(last) = self.symbols.last() else {
-                return;
-            };
-            let offsets = last.arena_index() as usize + 2;
-            if offsets > self.symbols.len().saturating_mul(DENSE_OFFSETS_PER_ROW) {
-                return;
-            }
-            let mut starts = vec![0u32; offsets];
-            for symbol in &self.symbols {
-                starts[symbol.arena_index() as usize + 1] += 1;
-            }
-            for index in 1..starts.len() {
-                starts[index] += starts[index - 1];
-            }
-            self.starts = starts;
-        }
-
-        pub(crate) fn get(&self, symbol: SymbolHandle) -> &[Position] {
-            let index = symbol.arena_index();
-            let (start, end) = if self.starts.is_empty() {
-                (
-                    self.symbols
-                        .partition_point(|row| row.arena_index() < index),
-                    self.symbols
-                        .partition_point(|row| row.arena_index() <= index),
-                )
-            } else {
-                let index = index as usize;
-                let (Some(&start), Some(&end)) =
-                    (self.starts.get(index), self.starts.get(index + 1))
-                else {
-                    return &[];
-                };
-                (start as usize, end as usize)
-            };
-            let same_index = &self.symbols[start..end];
-            let generation = symbol.generation();
-            let low = start + same_index.partition_point(|row| row.generation() < generation);
-            let high = start + same_index.partition_point(|row| row.generation() <= generation);
-            &self.positions[low..high]
-        }
-
-        pub(crate) fn first(&self, symbol: SymbolHandle) -> Option<&Position> {
-            self.get(symbol).first()
-        }
-
-        pub(crate) fn rows(&self) -> impl Iterator<Item = (SymbolHandle, &Position)> {
-            self.symbols.iter().copied().zip(&self.positions)
-        }
-
-        #[cfg(test)]
-        fn is_dense(&self) -> bool {
-            !self.starts.is_empty()
-        }
-    }
-
-    /// Every input the data-member index reads: each arena's freshness stamp and the
-    /// complete root roster, generation included.
-    pub(crate) type DataMemberScope = (
-        u64,
-        u64,
-        u64,
-        arena::HandleSpan<crate::source_state::data::DataDefinition>,
-    );
-
-    #[derive(Clone, Default)]
-    pub(crate) struct DataMemberIndex {
-        fields: SymbolRows<(u32, u32, u32)>,
-        variants: SymbolRows<(u32, u32)>,
-    }
-
-    impl DataMemberIndex {
-        pub(crate) fn densify(&mut self) {
-            self.fields.densify();
-            self.variants.densify();
-        }
-    }
-
     impl crate::source_state::TypedTrees {
-        pub(crate) fn data_member_scope(&self) -> DataMemberScope {
-            (
-                self.tables.data_definitions.revision(),
-                self.tables.data_members.revision(),
-                self.tables.data_payload_fields.revision(),
-                self.roots.data_definitions,
-            )
-        }
-
-        pub(crate) fn with_data_members<R>(&self, run: impl FnOnce(&DataMemberIndex) -> R) -> R {
-            self.declaration_indexes.data_members.with(
-                self.data_member_scope(),
-                || {
-                    let (mut fields, mut variants) = (Vec::new(), Vec::new());
-                    // A partial field relation cannot prove uniqueness;
-                    // malformed storage refuses the complete query family.
-                    let Some(definitions) = self
-                        .tables
-                        .data_definitions
-                        .span(self.roots.data_definitions)
-                    else {
-                        return DataMemberIndex::default();
-                    };
-                    for (data_position, definition) in definitions.iter().enumerate() {
-                        let Some(members) = self.tables.data_members.span(definition.members)
-                        else {
-                            return DataMemberIndex::default();
-                        };
-                        for (member_position, member) in members.iter().enumerate() {
-                            let position = (data_position as u32, member_position as u32);
-                            match member {
-                                DataMember::Field(field) => {
-                                    fields.push((field.symbol, (position.0, position.1, u32::MAX)))
-                                }
-                                DataMember::Variant(variant) => {
-                                    variants.push((variant.symbol, position));
-                                    let Some(payload) =
-                                        self.tables.data_payload_fields.span(variant.payload)
-                                    else {
-                                        return DataMemberIndex::default();
-                                    };
-                                    for (payload_position, field) in payload.iter().enumerate() {
-                                        fields.push((
-                                            field.symbol,
-                                            (position.0, position.1, payload_position as u32),
-                                        ));
-                                    }
-                                }
-                            }
-                        }
+        fn data_members_well_formed(&self) -> bool {
+            let Some(definitions) = self
+                .tables
+                .data_definitions
+                .span(self.roots.data_definitions)
+            else {
+                return false;
+            };
+            if self
+                .tables
+                .data_definitions
+                .member_spans_valid_in(&self.tables.data_members)
+                && self
+                    .tables
+                    .data_members
+                    .payload_spans_valid_in(&self.tables.data_payload_fields)
+            {
+                return true;
+            }
+            for definition in definitions.iter() {
+                let Some(members) = self.tables.data_members.span(definition.members) else {
+                    return false;
+                };
+                for member in members.iter() {
+                    if let DataMember::Variant(variant) = member
+                        && self
+                            .tables
+                            .data_payload_fields
+                            .span(variant.payload)
+                            .is_none()
+                    {
+                        return false;
                     }
-                    DataMemberIndex {
-                        fields: SymbolRows::new(fields),
-                        variants: SymbolRows::new(variants),
-                    }
-                },
-                run,
-            )
+                }
+            }
+            true
         }
 
         /// An operation record's named field uses the requirement declaration
@@ -364,9 +138,7 @@ pub(crate) mod relationships {
                         self.trait_machine_signature(symbol)
                             .is_some_and(|(owner, _)| {
                                 self.symbols.get(symbol).parent == owner.symbol
-                                    && !self.with_data_members(|index| {
-                                        index.fields.get(symbol).is_empty()
-                                    })
+                                    && !self.data_field_positions_for_symbol(symbol).is_empty()
                             })
                     }
                     _ => false,
@@ -377,7 +149,96 @@ pub(crate) mod relationships {
             &self,
             symbol: SymbolHandle,
         ) -> Vec<(u32, u32, u32)> {
-            self.with_data_members(|index| index.fields.get(symbol).to_vec())
+            use crate::source_state::spelled_declarations::roster_offset;
+            if !self.data_members_well_formed() {
+                return Vec::new();
+            }
+            let direct_members = self.tables.data_members.field_handles_for_symbol(symbol);
+            let payload_fields = self.tables.data_payload_fields.handles_for_symbol(symbol);
+            if direct_members.is_empty() && payload_fields.is_empty() {
+                return Vec::new();
+            }
+            let data_roster = self.roots.data_definitions;
+            let live_data = self
+                .tables
+                .data_definitions
+                .span_or_empty(data_roster)
+                .len() as u32;
+            if live_data == 0 {
+                return Vec::new();
+            }
+            let mut positions = Vec::with_capacity(direct_members.len() + payload_fields.len());
+            for &member_handle in direct_members {
+                for &data_handle in self
+                    .tables
+                    .data_definitions
+                    .data_definitions_owning_member(member_handle)
+                {
+                    let Some(data_offset) = roster_offset(data_roster, live_data, data_handle)
+                    else {
+                        continue;
+                    };
+                    let definition = self.tables.data_definitions.get(data_handle);
+                    let live_members = self
+                        .tables
+                        .data_members
+                        .span_or_empty(definition.members)
+                        .len() as u32;
+                    if let Some(member_offset) =
+                        roster_offset(definition.members, live_members, member_handle)
+                    {
+                        positions.push((data_offset, member_offset, u32::MAX));
+                    }
+                }
+            }
+            for &payload_handle in payload_fields {
+                for &member_handle in self
+                    .tables
+                    .data_members
+                    .variants_owning_payload(payload_handle)
+                {
+                    let DataMember::Variant(variant) = self.tables.data_members.get(member_handle)
+                    else {
+                        continue;
+                    };
+                    let live_payloads = self
+                        .tables
+                        .data_payload_fields
+                        .span_or_empty(variant.payload)
+                        .len() as u32;
+                    let Some(payload_offset) =
+                        roster_offset(variant.payload, live_payloads, payload_handle)
+                    else {
+                        continue;
+                    };
+                    for &data_handle in self
+                        .tables
+                        .data_definitions
+                        .data_definitions_owning_member(member_handle)
+                    {
+                        let Some(data_offset) = roster_offset(data_roster, live_data, data_handle)
+                        else {
+                            continue;
+                        };
+                        let definition = self.tables.data_definitions.get(data_handle);
+                        let live_members = self
+                            .tables
+                            .data_members
+                            .span_or_empty(definition.members)
+                            .len() as u32;
+                        if let Some(member_offset) =
+                            roster_offset(definition.members, live_members, member_handle)
+                        {
+                            positions.push((data_offset, member_offset, payload_offset));
+                        }
+                    }
+                }
+            }
+            if positions.len() > 1 {
+                positions.sort_unstable();
+                positions.dedup();
+            }
+            positions
         }
 
         /// Borrow the sole declaration of an exact field, including case
@@ -392,7 +253,7 @@ pub(crate) mod relationships {
             if !self.is_record_field_declaration(symbol) {
                 return None;
             }
-            let positions = self.with_data_members(|index| index.fields.get(symbol).to_vec());
+            let positions = self.data_field_positions_for_symbol(symbol);
             let field_at = |(data, member, payload): (u32, u32, u32)| {
                 let definition = self
                     .tables
@@ -435,203 +296,412 @@ pub(crate) mod relationships {
         }
 
         pub fn data_variant_position_for_symbol(&self, symbol: SymbolHandle) -> Option<(u32, u32)> {
-            self.with_data_members(|index| index.variants.first(symbol).copied())
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::{FirstSymbolPositions, SymbolRows};
-        use symbols::SymbolHandle;
-
-        #[test]
-        fn first_positions_bound_sparse_storage_and_preserve_full_handles() {
-            let a = SymbolHandle::from_parts(u32::MAX - 2, 7);
-            let b = SymbolHandle::from_parts(u32::MAX, 7);
-            let other_generation = SymbolHandle::from_parts(a.arena_index(), 8);
-            let low = SymbolHandle::from_parts(1, 3);
-            let dense = FirstSymbolPositions::new([(a, 0), (a, 1), (b, 2)].into_iter());
-            assert!(
-                matches!(&dense, FirstSymbolPositions::Direct { slots, .. } if slots.len() == 3)
-            );
-            assert_eq!(dense.get(a), Some(0));
-            assert_eq!(dense.get(b), Some(2));
-            assert_eq!(dense.get(other_generation), None);
-            assert_eq!(dense.get(low), None);
-            for extra in [other_generation, low] {
-                let sparse =
-                    FirstSymbolPositions::new([(b, 0), (a, 1), (extra, 2), (a, 3)].into_iter());
-                assert!(matches!(&sparse, FirstSymbolPositions::Sorted(rows) if rows.len() == 3));
-                assert_eq!(sparse.get(b), Some(0));
-                assert_eq!(sparse.get(a), Some(1));
-                assert_eq!(sparse.get(extra), Some(2));
+            use crate::source_state::spelled_declarations::roster_offset;
+            if !self.data_members_well_formed() {
+                return None;
             }
-            assert_eq!(FirstSymbolPositions::new(std::iter::empty()).get(a), None);
-        }
-
-        #[test]
-        fn symbol_rows_preserve_generations_and_duplicate_roster_order() {
-            let positions = [0, 1, 2, 7, 8];
-            let generations = [0, 1, 2, u32::MAX / 2, u32::MAX / 2 + 1, u32::MAX];
-            let symbols = positions
-                .into_iter()
-                .flat_map(|position| {
-                    generations
-                        .into_iter()
-                        .map(move |generation| SymbolHandle::from_parts(position, generation))
-                })
-                .collect::<Vec<_>>();
-            let authored = symbols
-                .iter()
-                .rev()
-                .chain(symbols.iter())
-                .copied()
-                .enumerate()
-                .map(|(position, symbol)| (symbol, position))
-                .collect::<Vec<_>>();
-            let sorted = SymbolRows::new(authored.clone());
-            let mut dense = sorted.clone();
-            dense.densify();
-            for symbol in symbols.into_iter().chain([
-                SymbolHandle::from_parts(3, 4),
-                SymbolHandle::from_parts(1, 3),
-                SymbolHandle::from_parts(9, 0),
-                SymbolHandle::from_parts(u32::MAX, 0),
-            ]) {
-                let expected = authored
-                    .iter()
-                    .filter(|(candidate, _)| *candidate == symbol)
-                    .map(|(_, position)| *position)
-                    .collect::<Vec<_>>();
-                for rows in [&sorted, &dense] {
-                    assert_eq!(rows.get(symbol), expected);
-                    assert_eq!(rows.first(symbol), expected.first());
+            let variants = self.tables.data_members.variant_handles_for_symbol(symbol);
+            if variants.is_empty() {
+                return None;
+            }
+            let data_roster = self.roots.data_definitions;
+            let live_data = self
+                .tables
+                .data_definitions
+                .span_or_empty(data_roster)
+                .len() as u32;
+            if live_data == 0 {
+                return None;
+            }
+            let mut best: Option<(u32, u32)> = None;
+            for &member_handle in variants {
+                for &data_handle in self
+                    .tables
+                    .data_definitions
+                    .data_definitions_owning_member(member_handle)
+                {
+                    let Some(data_offset) = roster_offset(data_roster, live_data, data_handle)
+                    else {
+                        continue;
+                    };
+                    let definition = self.tables.data_definitions.get(data_handle);
+                    let live_members = self
+                        .tables
+                        .data_members
+                        .span_or_empty(definition.members)
+                        .len() as u32;
+                    let Some(member_offset) =
+                        roster_offset(definition.members, live_members, member_handle)
+                    else {
+                        continue;
+                    };
+                    let pair = (data_offset, member_offset);
+                    if best.is_none_or(|current| pair < current) {
+                        best = Some(pair);
+                    }
                 }
             }
-            assert!(dense.is_dense());
-            let mut empty = SymbolRows::<usize>::new(Vec::new());
-            empty.densify();
-            assert!(empty.get(SymbolHandle::invalid()).is_empty());
-            assert!(empty.first(SymbolHandle::invalid()).is_none());
-        }
-
-        #[test]
-        fn sparse_relations_over_high_symbols_stay_sorted_rows() {
-            // Three rows whose symbols climb towards the top of the ordinal
-            // range: the relation's size stays fixed while its high-water mark
-            // grows, so sealing must not allocate an offset per ordinal.
-            for top in [64u32, 4_096, 1 << 20] {
-                let symbols =
-                    [top - 2, top - 1, top].map(|position| SymbolHandle::from_parts(position, 1));
-                let mut rows =
-                    SymbolRows::new(symbols.iter().copied().zip(0usize..).collect::<Vec<_>>());
-                rows.densify();
-                assert!(!rows.is_dense(), "three rows below {top} densified");
-                for (position, symbol) in symbols.into_iter().enumerate() {
-                    assert_eq!(rows.get(symbol), [position]);
-                }
-                assert!(rows.get(SymbolHandle::from_parts(top, 0)).is_empty());
-                assert!(rows.get(SymbolHandle::from_parts(top + 1, 1)).is_empty());
-            }
-            // A relation that fills its range keeps the direct offset table.
-            let mut filled = SymbolRows::new(
-                (0..256u32)
-                    .map(|position| (SymbolHandle::from_parts(position, 0), position))
-                    .collect(),
-            );
-            filled.densify();
-            assert!(filled.is_dense());
-            assert_eq!(filled.get(SymbolHandle::from_parts(200, 0)), [200]);
+            best
         }
     }
 }
-pub(crate) use relationships::SymbolRows;
-pub(crate) mod requirement_applications {
-    use super::relationships::SymbolRows;
-    use crate::source_state::callable_applications::AppliedCallableSignature;
-    use arena::Handle;
-    use symbols::SymbolHandle;
-
-    #[derive(Clone, Default)]
-    pub(crate) struct RequirementApplicationIndex {
-        rows: SymbolRows<Handle<AppliedCallableSignature>>,
-        by_template: SymbolRows<Handle<AppliedCallableSignature>>,
-        captured_by_instance:
-            SymbolRows<(Handle<crate::source_state::CapturedMachineApplication>, u32)>,
+impl crate::source_state::TypedTrees {
+    pub(crate) fn closed_requirement_signature(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&crate::source_state::callable_applications::AppliedCallableSignature> {
+        let handle = self
+            .applied_callable_signatures
+            .first_requirement_instance(symbol)?;
+        Some(self.applied_callable_signatures.get(handle))
+    }
+}
+impl crate::source_state::TypedTrees {
+    pub fn machine_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        self.tables
+            .machines
+            .first_position_for_symbol(self.roots.machines, symbol)
+            .map(|position| position as usize)
     }
 
-    impl RequirementApplicationIndex {
-        pub(crate) fn densify(&mut self) {
-            self.rows.densify();
-            self.by_template.densify();
-            self.captured_by_instance.densify();
-        }
+    pub fn machine_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
+        self.tables
+            .machines
+            .positions_for_symbol(self.roots.machines, symbol)
     }
 
-    impl crate::source_state::TypedTrees {
-        pub(crate) fn with_requirement_application_index<R>(
-            &self,
-            run: impl FnOnce(&RequirementApplicationIndex) -> R,
-        ) -> R {
-            self.declaration_indexes.requirement_applications.with(
-                (
-                    self.applied_callable_signatures.revision(),
-                    self.captured_machine_applications.revision(),
-                ),
-                || {
-                    let mut rows = Vec::new();
-                    let mut by_template = Vec::new();
-                    for (handle, application) in self.applied_callable_signatures.iter() {
-                        if let Some(symbol) = application.requirement_instance_symbol() {
-                            rows.push((symbol, handle));
-                        }
-                        if let Some(template) = application.requirement_template_symbol() {
-                            by_template.push((template, handle));
-                        }
-                    }
-                    let mut captured_by_instance = Vec::new();
-                    for (handle, application) in self.captured_machine_applications.iter() {
-                        for (position, declaration) in application.declarations.iter().enumerate() {
-                            captured_by_instance
-                                .push((declaration.instance, (handle, position as u32)));
-                        }
-                    }
-                    RequirementApplicationIndex {
-                        rows: SymbolRows::new(rows),
-                        by_template: SymbolRows::new(by_template),
-                        captured_by_instance: SymbolRows::new(captured_by_instance),
-                    }
-                },
-                run,
-            )
-        }
+    pub fn machine_by_symbol(&self, symbol: SymbolHandle) -> Option<&machine::Machine> {
+        self.machine_position_by_symbol(symbol)
+            .map(|position| self.machines().at(position))
+    }
 
-        pub(crate) fn with_captured_declarations_for_instance<R>(
-            &self,
-            instance: SymbolHandle,
-            run: impl FnOnce(&[(Handle<crate::source_state::CapturedMachineApplication>, u32)]) -> R,
-        ) -> R {
-            if !instance.is_valid() || self.captured_machine_applications.is_empty() {
-                return run(&[]);
+    pub fn machine_declaration_for_lexical_scope(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&machine::Machine> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        if let Some(machine) = self.machine_by_symbol(symbol) {
+            return Some(machine);
+        }
+        self.tables.machines.retained_declaration(symbol)
+    }
+
+    /// Follow the authored machine nesting, including for a specialized body
+    /// whose executable symbol lives outside its template's lexical scope.
+    pub fn enclosing_machines(
+        &self,
+        caller: symbols::SymbolHandle,
+    ) -> impl Iterator<Item = &machine::Machine> {
+        let mut owner = caller;
+        let mut visited = vec![owner];
+        std::iter::from_fn(move || {
+            owner = self.declaration_scope_parent(owner);
+            if !owner.is_valid() || visited.contains(&owner) {
+                return None;
             }
-            self.with_requirement_application_index(|index| {
-                run(index.captured_by_instance.get(instance))
+            let declaration = self.machine_declaration_for_lexical_scope(owner)?;
+            visited.push(owner);
+            Some(declaration)
+        })
+        .fuse()
+    }
+
+    pub fn state_position_by_symbol(
+        &self,
+        machine: SymbolHandle,
+        state: SymbolHandle,
+    ) -> Option<usize> {
+        if !machine.is_valid() || !state.is_valid() {
+            return None;
+        }
+        self.state_positions_for_symbol(state)
+            .into_iter()
+            .find(|(machine_position, _)| {
+                self.machines()[*machine_position as usize].symbol == machine
             })
-        }
+            .map(|(_, state_position)| state_position as usize)
+    }
 
-        pub(crate) fn closed_requirement_signature(
-            &self,
-            symbol: SymbolHandle,
-        ) -> Option<&AppliedCallableSignature> {
-            let handle =
-                self.with_requirement_application_index(|index| index.rows.first(symbol).copied())?;
-            Some(self.applied_callable_signatures.get(handle))
+    pub(crate) fn with_state_positions_for_symbol<R>(
+        &self,
+        symbol: SymbolHandle,
+        read: impl FnOnce(&[(u32, u32)]) -> R,
+    ) -> R {
+        let positions = self.state_positions_for_symbol(symbol);
+        read(&positions)
+    }
+
+    pub(crate) fn state_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<(u32, u32)> {
+        use crate::source_state::spelled_declarations::roster_offset;
+        let candidates = self.tables.machine_states.handles_for_symbol(symbol);
+        if candidates.is_empty() {
+            return Vec::new();
         }
+        let machine_roster = self.roots.machines;
+        let live_machines = self.tables.machines.span_or_empty(machine_roster).len() as u32;
+        if live_machines == 0 {
+            return Vec::new();
+        }
+        let mut positions = Vec::with_capacity(candidates.len());
+        for &state_handle in candidates {
+            for &machine_handle in self.tables.machines.machines_owning_state(state_handle) {
+                let Some(machine_offset) =
+                    roster_offset(machine_roster, live_machines, machine_handle)
+                else {
+                    continue;
+                };
+                let machine = self.tables.machines.get(machine_handle);
+                let live_states = self
+                    .tables
+                    .machine_states
+                    .span_or_empty(machine.states)
+                    .len() as u32;
+                if let Some(state_offset) = roster_offset(machine.states, live_states, state_handle)
+                {
+                    positions.push((machine_offset, state_offset));
+                }
+            }
+        }
+        if positions.len() > 1 {
+            positions.sort_unstable();
+            positions.dedup();
+        }
+        positions
+    }
+
+    pub fn machine_by_own_or_state_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&machine::Machine> {
+        let direct = self
+            .tables
+            .machines
+            .first_position_for_symbol(self.roots.machines, symbol);
+        let containing = self
+            .state_positions_for_symbol(symbol)
+            .first()
+            .map(|(machine_position, _)| *machine_position);
+        let position = match (direct, containing) {
+            (Some(direct), Some(containing)) => direct.min(containing),
+            (direct, containing) => direct.or(containing)?,
+        };
+        Some(self.machines().at(position as usize))
+    }
+
+    pub fn machine_by_entry_state_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<(&machine::Machine, &crate::source_state::state::State)> {
+        let machine_position = self
+            .state_positions_for_symbol(symbol)
+            .into_iter()
+            .find(|(_, state_position)| *state_position == 0)
+            .map(|(machine_position, _)| machine_position)?;
+        let machine = self.machines().at(machine_position as usize);
+        Some((machine, self.machine_states(machine).at(0)))
+    }
+
+    pub fn unique_machine_by_entry_state_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<(&machine::Machine, &crate::source_state::state::State)> {
+        let positions = self.state_positions_for_symbol(symbol);
+        let mut entries = positions
+            .into_iter()
+            .filter(|(_, state_position)| *state_position == 0)
+            .map(|(machine_position, _)| machine_position);
+        let first = entries.next()?;
+        let machine_position = entries.next().is_none().then_some(first)?;
+        let machine = self.machines().at(machine_position as usize);
+        Some((machine, self.machine_states(machine).at(0)))
+    }
+
+    pub fn data_type_parameter_by_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&data::TypeParameter> {
+        let handle = self.data_type_parameter_handle_by_symbol(symbol)?;
+        Some(self.data_type_parameters.get(handle))
+    }
+
+    pub fn data_type_parameter_handle_by_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<arena::Handle<data::TypeParameter>> {
+        self.data_type_parameters
+            .handles_for_symbol(symbol)
+            .last()
+            .copied()
+    }
+
+    pub fn first_data_type_parameter_by_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&data::TypeParameter> {
+        let handle = self
+            .data_type_parameters
+            .handles_for_symbol(symbol)
+            .first()
+            .copied()?;
+        Some(self.data_type_parameters.get(handle))
+    }
+
+    pub fn data_definition_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
+        self.tables
+            .data_definitions
+            .first_position_for_symbol(self.roots.data_definitions, symbol)
+    }
+
+    pub fn data_definition_by_symbol(&self, symbol: SymbolHandle) -> Option<&data::DataDefinition> {
+        self.data_definition_position_by_symbol(symbol)
+            .map(|position| self.data_definitions().at(position))
+    }
+
+    /// A toolchain Build declaration is identified by its resolved symbol and
+    /// source owner. User declarations can have the same unqualified name.
+    pub fn is_exact_toolchain_build_prelude_data(
+        &self,
+        symbol: SymbolHandle,
+        expected_name: &str,
+    ) -> bool {
+        self.data_definition_by_symbol(symbol)
+            .is_some_and(|definition| {
+                definition.name.as_str() == expected_name
+                    && self.symbols.is_build_prelude_symbol(symbol)
+            })
+    }
+
+    pub fn unique_data_definition_by_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&data::DataDefinition> {
+        let position = self
+            .tables
+            .data_definitions
+            .unique_position_for_symbol(self.roots.data_definitions, symbol)?;
+        self.data_definitions().get(position)
+    }
+
+    pub fn data_definition_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
+        self.tables
+            .data_definitions
+            .positions_for_symbol(self.roots.data_definitions, symbol)
+    }
+
+    pub fn data_definition_positions_for_name(&self, name: &str) -> Vec<u32> {
+        self.tables
+            .data_definitions
+            .positions_for_name(self.roots.data_definitions, name)
+    }
+
+    pub fn const_declaration_by_symbol(&self, symbol: SymbolHandle) -> Option<&ConstDeclaration> {
+        let position = self
+            .tables
+            .const_declarations
+            .first_position_for_symbol(self.roots.const_declarations, symbol)?;
+        self.const_declarations().get(position)
+    }
+
+    pub fn const_declaration_for_evaluation_entry(
+        &self,
+        entry: SymbolHandle,
+    ) -> Option<&ConstDeclaration> {
+        use crate::source_state::spelled_declarations::roster_offset;
+        if !entry.is_valid() {
+            return None;
+        }
+        let declarations = self.const_declarations();
+        let live_len = declarations.len() as u32;
+        if live_len == 0 {
+            return None;
+        }
+        let mut best: Option<u32> = None;
+        for &machine_handle in self.tables.machines.handles_for_symbol(entry) {
+            for &const_handle in self
+                .tables
+                .const_declarations
+                .handles_for_evaluation_entry(machine_handle)
+            {
+                if let Some(offset) =
+                    roster_offset(self.roots.const_declarations, live_len, const_handle)
+                    && best.is_none_or(|current| offset < current)
+                {
+                    best = Some(offset);
+                }
+            }
+        }
+        declarations.get(best? as usize)
+    }
+
+    pub fn domain_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
+        self.tables
+            .domain_definitions
+            .first_position_for_symbol(self.roots.domain_definitions, symbol)
+    }
+
+    pub fn trait_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
+        self.tables
+            .traits
+            .first_position_for_symbol(self.roots.traits, symbol)
+    }
+
+    pub fn trait_signature_position(&self, symbol: SymbolHandle) -> Option<(usize, usize)> {
+        use crate::source_state::spelled_declarations::roster_offset;
+        let candidates = self
+            .tables
+            .trait_machine_signatures
+            .handles_for_symbol(symbol);
+        if candidates.is_empty() {
+            return None;
+        }
+        let trait_roster = self.roots.traits;
+        let live_traits = self.tables.traits.span_or_empty(trait_roster).len() as u32;
+        if live_traits == 0 {
+            return None;
+        }
+        let mut best: Option<(u32, u32)> = None;
+        for &sig_handle in candidates {
+            for &trait_handle in self.tables.traits.traits_owning_signature(sig_handle) {
+                let Some(trait_offset) = roster_offset(trait_roster, live_traits, trait_handle)
+                else {
+                    continue;
+                };
+                let trait_def = self.tables.traits.get(trait_handle);
+                let live_sigs = self
+                    .tables
+                    .trait_machine_signatures
+                    .span_or_empty(trait_def.machines)
+                    .len() as u32;
+                let Some(sig_offset) = roster_offset(trait_def.machines, live_sigs, sig_handle)
+                else {
+                    continue;
+                };
+                let pair = (trait_offset, sig_offset);
+                if best.is_none_or(|current| pair < current) {
+                    best = Some(pair);
+                }
+            }
+        }
+        best.map(|(trait_offset, sig_offset)| (trait_offset as usize, sig_offset as usize))
+    }
+
+    pub fn domain_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<usize> {
+        self.tables
+            .domain_definitions
+            .positions_for_symbol(self.roots.domain_definitions, symbol)
+    }
+
+    pub fn domain_positions_for_relative_spelling(&self, spelling: &str) -> Vec<usize> {
+        self.tables
+            .domain_definitions
+            .positions_for_relative_spelling(self.roots.domain_definitions, spelling)
     }
 }
-use crate::source_state::types::TypeReferenceHandle;
-use relationships::{DataMemberIndex, DataMemberScope, FirstSymbolPositions};
-use requirement_applications::RequirementApplicationIndex;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -655,9 +725,14 @@ pub(crate) mod tests {
         let symbol = SymbolHandle::from_parts(21, 1);
         let entry = SymbolHandle::from_parts(22, 1);
         let replacement = SymbolHandle::from_parts(23, 1);
+        let second_entry = SymbolHandle::from_parts(24, 1);
         let mut program = TypedTrees::default();
         let machine = program.tables.machines.insert(Machine {
             symbol: entry,
+            ..Default::default()
+        });
+        let second_machine = program.tables.machines.insert(Machine {
+            symbol: second_entry,
             ..Default::default()
         });
         let mut roster = arena::HandleSpan::empty();
@@ -673,10 +748,6 @@ pub(crate) mod tests {
             );
         }
         program.roots.const_declarations = roster;
-        program.seal_declaration_indexes();
-        let published = program.published_constants().unwrap();
-        assert!(published.by_symbol.get().is_none());
-        assert!(published.by_entry.get().is_none());
         let mut edited_machine = program.clone();
         edited_machine.tables.machines.get_mut(machine).symbol = replacement;
         assert!(
@@ -684,15 +755,12 @@ pub(crate) mod tests {
                 .const_declaration_for_evaluation_entry(replacement)
                 .is_some()
         );
-        assert!(published.by_entry.get().is_none());
         assert!(
             !program
                 .const_declaration_by_symbol(symbol)
                 .unwrap()
                 .is_public
         );
-        assert!(published.by_symbol.get().is_some());
-        assert!(published.by_entry.get().is_none());
         let next_generation =
             SymbolHandle::from_parts(symbol.arena_index(), symbol.generation() + 1);
         assert!(
@@ -729,6 +797,23 @@ pub(crate) mod tests {
             symbol
         );
 
+        // Retargeting evaluation_entry reindexes the constant immediately.
+        fork.tables
+            .const_declarations
+            .get_mut(roster.handle_at(0))
+            .evaluation_entry = second_machine;
+        assert_eq!(
+            fork.const_declaration_for_evaluation_entry(second_entry)
+                .unwrap()
+                .symbol,
+            replacement
+        );
+        assert!(
+            fork.const_declaration_for_evaluation_entry(replacement)
+                .unwrap()
+                .is_public
+        );
+
         fork.roots.const_declarations = arena::HandleSpan::empty();
         assert!(fork.const_declaration_by_symbol(replacement).is_none());
         assert!(
@@ -742,87 +827,131 @@ pub(crate) mod tests {
     /// row count, after a same-length symbol edit and after a roster generation
     /// change. Statement edits are not inputs, so they keep the warmed index.
     #[test]
-    fn call_target_index_follows_storage_generation_and_same_length_edits() {
+    fn trait_lookup_follows_storage_generation_and_same_length_edits() {
+        use crate::source_state::signature::StateSignature;
         use crate::source_state::trait_definition::TraitDefinition;
         let first = SymbolHandle::from_parts(21, 1);
         let second = SymbolHandle::from_parts(22, 1);
         let replaced = SymbolHandle::from_parts(23, 1);
-        let trait_row = |symbol| TraitDefinition {
+        let sig_a = SymbolHandle::from_parts(31, 1);
+        let sig_b = SymbolHandle::from_parts(32, 1);
+        let trait_row = |symbol, machines| TraitDefinition {
             symbol,
+            machines,
             ..TraitDefinition::default()
         };
-        let agrees = |program: &TypedTrees, symbols: &[SymbolHandle]| {
-            let cold = program.build_call_target_index();
-            for symbol in symbols {
-                assert_eq!(
-                    program.with_call_target_index(|index| {
-                        index.trait_by_symbol.get(symbol).copied()
-                    }),
-                    cold.trait_by_symbol.get(symbol).copied()
-                );
-            }
-        };
-        let symbols = [first, second, replaced];
         let mut program = TypedTrees::default();
+        let sig_span = program.tables.trait_machine_signatures.insert_many([
+            StateSignature {
+                symbol: sig_a,
+                ..StateSignature::default()
+            },
+            StateSignature {
+                symbol: sig_b,
+                ..StateSignature::default()
+            },
+        ]);
         let mut roster = arena::HandleSpan::empty();
         program
             .tables
             .traits
-            .append_to_span(&mut roster, trait_row(first));
+            .append_to_span(&mut roster, trait_row(first, arena::HandleSpan::empty()));
         program
             .tables
             .traits
-            .append_to_span(&mut roster, trait_row(second));
+            .append_to_span(&mut roster, trait_row(second, sig_span));
         program.roots.traits = roster;
-        agrees(&program, &symbols);
-        assert_eq!(
-            program.with_call_target_index(|index| index.trait_by_symbol.get(&second).copied()),
-            Some(1)
-        );
-
-        let warmed = program.call_target_scope();
-        program
-            .statement_table
-            .insert(crate::source_state::statement::StatementNode::default());
-        assert!(program.call_target_scope() == warmed);
+        assert_eq!(program.trait_position_by_symbol(first), Some(0));
+        assert_eq!(program.trait_position_by_symbol(second), Some(1));
+        assert_eq!(program.trait_signature_position(sig_a), Some((1, 0)));
+        assert_eq!(program.trait_signature_position(sig_b), Some((1, 1)));
 
         let mut replacement = arena::Arena::default();
         let mut replacement_roster = arena::HandleSpan::empty();
-        replacement.append_to_span(&mut replacement_roster, trait_row(replaced));
-        replacement.append_to_span(&mut replacement_roster, trait_row(second));
+        replacement.append_to_span(
+            &mut replacement_roster,
+            trait_row(replaced, arena::HandleSpan::empty()),
+        );
+        replacement.append_to_span(&mut replacement_roster, trait_row(second, sig_span));
         assert_eq!(replacement_roster, roster);
         program.tables.traits = replacement.into();
-        agrees(&program, &symbols);
-        assert_eq!(
-            program.with_call_target_index(|index| index.trait_by_symbol.get(&first).copied()),
-            None
-        );
+        assert_eq!(program.trait_position_by_symbol(first), None);
+        assert_eq!(program.trait_position_by_symbol(replaced), Some(0));
+        assert_eq!(program.trait_signature_position(sig_b), Some((1, 1)));
 
         program.tables.traits.get_mut(roster.start()).symbol = first;
-        agrees(&program, &symbols);
-        assert_eq!(
-            program.with_call_target_index(|index| index.trait_by_symbol.get(&first).copied()),
-            Some(0)
-        );
+        assert_eq!(program.trait_position_by_symbol(first), Some(0));
+        assert_eq!(program.trait_position_by_symbol(replaced), None);
 
+        program
+            .tables
+            .trait_machine_signatures
+            .get_mut(sig_span.start())
+            .symbol = replaced;
+        assert_eq!(program.trait_signature_position(sig_a), None);
+        assert_eq!(program.trait_signature_position(replaced), Some((1, 0)));
+
+        let rebased = arena::Arena::from_storage(
+            TraitDefinition::default(),
+            program.tables.traits.stored_values().cloned().collect(),
+            None,
+            2,
+            true,
+        )
+        .unwrap();
+        program.tables.traits = rebased.into();
         program.roots.traits = arena::HandleSpan::from_parts(
             arena::Handle::from_parts(roster.start().arena_index(), 2),
             roster.count(),
         );
-        assert!(program.call_target_scope() != warmed);
+        assert_eq!(program.trait_position_by_symbol(first), Some(0));
+        assert_eq!(program.trait_signature_position(sig_b), Some((1, 1)));
     }
 
-    /// The data-member scope names the complete roster, so a roster at the same
-    /// start and count but another generation is a different input.
+    /// Eager data-member queries distinguish roster generations so a stale
+    /// generation returns no matches.
     #[test]
-    fn data_member_scope_distinguishes_roster_generation() {
+    fn data_member_lookup_distinguishes_roster_generation() {
+        use crate::source_state::data::{DataDefinition, DataField, DataMember, DataVariant};
+        let field_sym = SymbolHandle::from_parts(11, 1);
+        let variant_sym = SymbolHandle::from_parts(12, 1);
         let mut program = TypedTrees::default();
-        program.roots.data_definitions =
-            arena::HandleSpan::from_parts(arena::Handle::from_parts(1, 1), 1);
-        let warmed = program.data_member_scope();
-        program.roots.data_definitions =
-            arena::HandleSpan::from_parts(arena::Handle::from_parts(1, 2), 1);
-        assert!(program.data_member_scope() != warmed);
+        let members = program.tables.data_members.insert_many([
+            DataMember::Field(DataField {
+                symbol: field_sym,
+                ..DataField::default()
+            }),
+            DataMember::Variant(DataVariant {
+                symbol: variant_sym,
+                ..DataVariant::default()
+            }),
+        ]);
+        program.push_data_definition(DataDefinition {
+            members,
+            ..DataDefinition::default()
+        });
+        assert_eq!(
+            program.data_field_positions_for_symbol(field_sym),
+            vec![(0, 0, u32::MAX)]
+        );
+        assert_eq!(
+            program.data_variant_position_for_symbol(variant_sym),
+            Some((0, 1))
+        );
+        let roster = program.roots.data_definitions;
+        program.roots.data_definitions = arena::HandleSpan::from_parts(
+            arena::Handle::from_parts(
+                roster.start().arena_index(),
+                roster.start().generation() + 1,
+            ),
+            roster.count(),
+        );
+        assert!(
+            program
+                .data_field_positions_for_symbol(field_sym)
+                .is_empty()
+        );
+        assert_eq!(program.data_variant_position_for_symbol(variant_sym), None);
     }
 
     #[test]
@@ -1085,7 +1214,9 @@ pub(crate) mod tests {
             program.data_type_parameter_by_symbol(original),
             Some(program.data_type_parameters.get(last))
         );
-        program.data_type_parameters.get_mut(first).symbol = replacement;
+        program
+            .data_type_parameters
+            .mutate_handle(first, |parameter| parameter.symbol = replacement);
         assert_eq!(
             program.first_data_type_parameter_by_symbol(original),
             Some(program.data_type_parameters.get(last))
@@ -1093,7 +1224,11 @@ pub(crate) mod tests {
         assert!(program.data_type_parameter_by_symbol(replacement).is_some());
 
         let mut snapshot = program.clone();
-        snapshot.data_type_parameters.get_mut(first).kind = TypeParameterKind::Implementation;
+        snapshot
+            .data_type_parameters
+            .mutate_handle(first, |parameter| {
+                parameter.kind = TypeParameterKind::Implementation;
+            });
         assert_eq!(
             snapshot
                 .first_data_type_parameter_by_symbol(replacement)
@@ -1260,592 +1395,5 @@ pub(crate) mod tests {
                 .machine_declaration_for_lexical_scope(SymbolHandle::from_parts(13, 2))
                 .is_none()
         );
-    }
-}
-
-use arena::HandleKeyMap as HashMap;
-
-type StatePositionIndex = SymbolRows<(u32, u32)>;
-
-pub use crate::source_state::data_definitions::DataDefinitionIndex;
-
-type DomainPositionIndex = SymbolRows<usize>;
-
-/// Every input the call-target index reads: each arena's freshness stamp and the
-/// complete machine and trait rosters, generation included. Statement and expression
-/// storage is absent, so body edits keep this signature-only index.
-pub(crate) type CallTargetScope = (
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    HandleSpan<machine::Machine>,
-    HandleSpan<crate::source_state::trait_definition::TraitDefinition>,
-);
-
-#[derive(Clone, Default)]
-pub struct CallTargetIndex {
-    pub boundary_machine_by_state: arena::HandleKeyMap<SymbolHandle, u32>,
-    pub parameter_signature: arena::HandleKeyMap<SymbolHandle, (u32, u32)>,
-    pub trait_by_symbol: arena::HandleKeyMap<SymbolHandle, u32>,
-    pub trait_signature: arena::HandleKeyMap<SymbolHandle, (u32, u32)>,
-    pub parameter_contract: arena::HandleKeyMap<SymbolHandle, Handle<data::TypeParameter>>,
-}
-
-#[derive(Clone, Default)]
-pub struct IsolationVerdicts {
-    pub isolation: HashMap<
-        (
-            TypeReferenceHandle,
-            bool,
-            Vec<(SymbolHandle, TypeReferenceHandle)>,
-        ),
-        bool,
-    >,
-    pub storage_match: HashMap<(TypeReferenceHandle, TypeReferenceHandle), bool>,
-    pub reference_free: HashMap<
-        (
-            TypeReferenceHandle,
-            Vec<(SymbolHandle, TypeReferenceHandle)>,
-        ),
-        bool,
-    >,
-    pub carry_write: HashMap<
-        (
-            TypeReferenceHandle,
-            Vec<(SymbolHandle, TypeReferenceHandle)>,
-        ),
-        bool,
-    >,
-}
-
-#[derive(Clone, Default)]
-pub struct DomainCandidateIndex {
-    pub by_qualified: HashMap<Box<str>, Vec<u32>>,
-    pub by_relative: HashMap<Box<str>, Vec<u32>>,
-}
-
-/// Frozen trees and their unchanged projections share each lookup table.
-/// Record the source identities at freeze and fill a table on its first read.
-struct PublishedConstantRows {
-    roots: HandleSpan<ConstDeclaration>,
-    declarations_revision: u64,
-    machines_revision: u64,
-    by_symbol: OnceLock<FirstSymbolPositions>,
-    by_entry: OnceLock<FirstSymbolPositions>,
-}
-
-impl PublishedConstantRows {
-    fn from_program(program: &crate::TypedTrees) -> Self {
-        Self {
-            roots: program.roots.const_declarations,
-            declarations_revision: program.tables.const_declarations.revision(),
-            machines_revision: program.tables.machines.revision(),
-            by_symbol: OnceLock::new(),
-            by_entry: OnceLock::new(),
-        }
-    }
-}
-
-#[derive(Clone, Default, record_storage::Record)]
-pub struct DeclarationIndexes {
-    #[record(skip)]
-    constants: Option<Arc<PublishedConstantRows>>,
-    states: OwnedIndex<StatePositionIndex, (u64, u64, HandleSpan<machine::Machine>)>,
-    pub(crate) state_declarations: OwnedIndex<StateDeclarationIndex, BindingScope>,
-    data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
-    domains: OwnedIndex<DomainPositionIndex, DomainDeclarationScope>,
-    call_targets: OwnedIndex<CallTargetIndex, CallTargetScope>,
-    requirement_applications: OwnedIndex<RequirementApplicationIndex, (u64, u64)>,
-    domain_candidates: OwnedIndex<DomainCandidateIndex, DomainDeclarationScope>,
-    operator_spellings: OwnedIndex<OperatorSpellingIndex, OperatorSpellingScope>,
-    isolation: OwnedIndex<IsolationVerdicts>,
-}
-
-impl PartialEq for DeclarationIndexes {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for DeclarationIndexes {}
-
-impl std::fmt::Debug for DeclarationIndexes {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("DeclarationIndexes")
-    }
-}
-
-impl crate::source_state::TypedTrees {
-    pub(crate) fn seal_declaration_indexes(&mut self) {
-        self.declaration_indexes.state_declarations.unseal();
-        self.declaration_indexes.states.clear();
-        let any_symbol = self.symbols.root();
-        self.with_machine_position_index(|_| ());
-        self.with_state_position_index(|_| ());
-        self.prepare_root_state_declarations();
-        self.with_data_members(|_| ());
-        self.with_data_definition_index(|_| ());
-        self.declaration_indexes.constants = (!self.roots.const_declarations.is_empty())
-            .then(|| Arc::new(PublishedConstantRows::from_program(self)));
-        self.data_type_parameter_by_symbol(any_symbol);
-        self.domain_position_by_symbol(any_symbol);
-        self.with_call_target_index(|_| ());
-        self.with_requirement_application_index(|_| ());
-        self.with_operator_spelling_index(|_| ());
-        let indexes = &mut self.declaration_indexes;
-        indexes
-            .state_declarations
-            .seal_with(StateDeclarationIndex::densify);
-        self.tables.machines.seal();
-        indexes.states.seal_with(SymbolRows::densify);
-        indexes.data_members.seal_with(DataMemberIndex::densify);
-        self.tables.data_definitions.seal();
-        self.tables.data_type_parameters.seal();
-        indexes.domains.seal_with(SymbolRows::densify);
-        indexes.call_targets.seal();
-        indexes
-            .requirement_applications
-            .seal_with(RequirementApplicationIndex::densify);
-        indexes.operator_spellings.seal();
-    }
-
-    pub(crate) fn unseal_declaration_indexes(&mut self) {
-        let indexes = &mut self.declaration_indexes;
-        indexes.state_declarations.unseal();
-        self.tables.machines.unseal();
-        indexes.states.unseal();
-        indexes.data_members.unseal();
-        self.tables.data_definitions.unseal();
-        self.tables.data_type_parameters.unseal();
-        indexes.domains.unseal();
-        indexes.constants = None;
-        indexes.call_targets.unseal();
-        indexes.requirement_applications.unseal();
-        indexes.operator_spellings.unseal();
-    }
-
-    pub fn machine_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.with_machine_position_index(|index| {
-            index.first(symbol).map(|position| *position as usize)
-        })
-    }
-
-    pub fn machine_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
-        self.with_machine_position_index(|index| index.get(symbol).to_vec())
-    }
-
-    fn with_machine_position_index<R>(&self, run: impl FnOnce(&MachinePositionIndex) -> R) -> R {
-        self.tables
-            .machines
-            .with_root_index(self.roots.machines, run)
-    }
-
-    pub fn machine_by_symbol(&self, symbol: SymbolHandle) -> Option<&machine::Machine> {
-        self.machine_position_by_symbol(symbol)
-            .map(|position| self.machines().at(position))
-    }
-
-    pub fn machine_declaration_for_lexical_scope(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<&machine::Machine> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        if let Some(machine) = self.machine_by_symbol(symbol) {
-            return Some(machine);
-        }
-        self.tables.machines.retained_declaration(symbol)
-    }
-
-    /// Follow the authored machine nesting, including for a specialized body
-    /// whose executable symbol lives outside its template's lexical scope.
-    pub fn enclosing_machines(
-        &self,
-        caller: symbols::SymbolHandle,
-    ) -> impl Iterator<Item = &machine::Machine> {
-        let mut owner = caller;
-        let mut visited = vec![owner];
-        std::iter::from_fn(move || {
-            owner = self.declaration_scope_parent(owner);
-            if !owner.is_valid() || visited.contains(&owner) {
-                return None;
-            }
-            let declaration = self.machine_declaration_for_lexical_scope(owner)?;
-            visited.push(owner);
-            Some(declaration)
-        })
-        .fuse()
-    }
-
-    pub fn state_position_by_symbol(
-        &self,
-        machine: SymbolHandle,
-        state: SymbolHandle,
-    ) -> Option<usize> {
-        if !machine.is_valid() || !state.is_valid() {
-            return None;
-        }
-        self.with_state_position_index(|index| {
-            index
-                .get(state)
-                .iter()
-                .find(|(machine_position, _)| {
-                    self.machines()[*machine_position as usize].symbol == machine
-                })
-                .map(|(_, state_position)| *state_position as usize)
-        })
-    }
-
-    fn with_state_position_index<R>(&self, run: impl FnOnce(&StatePositionIndex) -> R) -> R {
-        self.declaration_indexes.states.with(
-            (
-                self.tables.machines.revision(),
-                self.tables.machine_states.revision(),
-                self.roots.machines,
-            ),
-            || self.build_state_positions(),
-            run,
-        )
-    }
-
-    pub(crate) fn with_state_positions_for_symbol<R>(
-        &self,
-        symbol: SymbolHandle,
-        read: impl FnOnce(&[(u32, u32)]) -> R,
-    ) -> R {
-        self.with_state_position_index(|index| read(index.get(symbol)))
-    }
-
-    pub(crate) fn state_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<(u32, u32)> {
-        self.with_state_positions_for_symbol(symbol, |positions| positions.to_vec())
-    }
-
-    pub fn machine_by_own_or_state_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<&machine::Machine> {
-        let direct = self.with_machine_position_index(|index| index.first(symbol).copied());
-        let containing = self.with_state_position_index(|index| {
-            index
-                .first(symbol)
-                .map(|(machine_position, _)| *machine_position)
-        });
-        let position = match (direct, containing) {
-            (Some(direct), Some(containing)) => direct.min(containing),
-            (direct, containing) => direct.or(containing)?,
-        };
-        Some(self.machines().at(position as usize))
-    }
-
-    pub fn machine_by_entry_state_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<(&machine::Machine, &crate::source_state::state::State)> {
-        let machine_position = self.with_state_position_index(|index| {
-            index
-                .get(symbol)
-                .iter()
-                .find(|(_, state_position)| *state_position == 0)
-                .map(|(machine_position, _)| *machine_position)
-        })?;
-        let machine = self.machines().at(machine_position as usize);
-        Some((machine, self.machine_states(machine).at(0)))
-    }
-
-    pub fn unique_machine_by_entry_state_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<(&machine::Machine, &crate::source_state::state::State)> {
-        let machine_position = self.with_state_position_index(|index| {
-            let mut entries = index
-                .get(symbol)
-                .iter()
-                .filter(|(_, state_position)| *state_position == 0)
-                .map(|(machine_position, _)| *machine_position);
-            let first = entries.next()?;
-            entries.next().is_none().then_some(first)
-        })?;
-        let machine = self.machines().at(machine_position as usize);
-        Some((machine, self.machine_states(machine).at(0)))
-    }
-
-    fn build_state_positions(&self) -> StatePositionIndex {
-        let mut rows = Vec::new();
-        for (machine_position, machine) in self.machines().iter().enumerate() {
-            for (state_position, state) in self.machine_states(machine).iter().enumerate() {
-                rows.push((
-                    state.symbol,
-                    (machine_position as u32, state_position as u32),
-                ));
-            }
-        }
-        SymbolRows::new(rows)
-    }
-
-    fn with_type_parameter_index<Result>(
-        &self,
-        run: impl FnOnce(&TypeParameterIndex) -> Result,
-    ) -> Result {
-        self.data_type_parameters.with_index(run)
-    }
-
-    pub(crate) fn with_type_parameter_declarations<R>(
-        &self,
-        symbol: SymbolHandle,
-        read: impl FnOnce(&[Handle<data::TypeParameter>]) -> R,
-    ) -> R {
-        self.with_type_parameter_index(|index| read(index.get(symbol)))
-    }
-
-    pub fn data_type_parameter_by_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<&data::TypeParameter> {
-        let handle = self.data_type_parameter_handle_by_symbol(symbol)?;
-        Some(self.data_type_parameters.get(handle))
-    }
-
-    pub fn data_type_parameter_handle_by_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<arena::Handle<data::TypeParameter>> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.with_type_parameter_index(|index| index.get(symbol).last().copied())
-    }
-
-    pub fn first_data_type_parameter_by_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<&data::TypeParameter> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        let handle = self.with_type_parameter_index(|index| index.first(symbol).copied())?;
-        Some(self.data_type_parameters.get(handle))
-    }
-
-    pub fn with_data_definition_index<R>(&self, run: impl FnOnce(&DataDefinitionIndex) -> R) -> R {
-        self.tables
-            .data_definitions
-            .with_index(self.roots.data_definitions, run)
-    }
-
-    pub fn data_definition_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.with_data_definition_index(|index| index.first_position(symbol))
-    }
-
-    pub fn data_definition_by_symbol(&self, symbol: SymbolHandle) -> Option<&data::DataDefinition> {
-        self.data_definition_position_by_symbol(symbol)
-            .map(|position| self.data_definitions().at(position))
-    }
-
-    /// A toolchain Build declaration is identified by its resolved symbol and
-    /// source owner. User declarations can have the same unqualified name.
-    pub fn is_exact_toolchain_build_prelude_data(
-        &self,
-        symbol: SymbolHandle,
-        expected_name: &str,
-    ) -> bool {
-        self.data_definition_by_symbol(symbol)
-            .is_some_and(|definition| {
-                definition.name.as_str() == expected_name
-                    && self.symbols.is_build_prelude_symbol(symbol)
-            })
-    }
-
-    pub fn unique_data_definition_by_symbol(
-        &self,
-        symbol: SymbolHandle,
-    ) -> Option<&data::DataDefinition> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        let position = self.with_data_definition_index(|index| {
-            let [position] = index.positions_for_symbol(symbol) else {
-                return None;
-            };
-            Some(*position as usize)
-        })?;
-        self.data_definitions().get(position)
-    }
-
-    pub fn data_definition_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
-        self.with_data_definition_index(|index| index.positions_for_symbol(symbol).to_vec())
-    }
-
-    pub fn data_definition_positions_for_name(&self, name: &str) -> Vec<u32> {
-        self.with_data_definition_index(|index| index.positions_for_name(name).to_vec())
-    }
-
-    fn published_constants(&self) -> Option<&PublishedConstantRows> {
-        self.declaration_indexes
-            .constants
-            .as_deref()
-            .filter(|rows| {
-                rows.roots == self.roots.const_declarations
-                    && rows.declarations_revision == self.tables.const_declarations.revision()
-            })
-    }
-
-    pub fn const_declaration_by_symbol(&self, symbol: SymbolHandle) -> Option<&ConstDeclaration> {
-        let declarations = self.const_declarations();
-        if let Some(rows) = self.published_constants() {
-            let index = rows.by_symbol.get_or_init(|| {
-                FirstSymbolPositions::new(
-                    declarations
-                        .iter()
-                        .enumerate()
-                        .map(|(position, declaration)| (declaration.symbol, position)),
-                )
-            });
-            return declarations.get(index.get(symbol)?);
-        }
-        declarations
-            .iter()
-            .find(|declaration| declaration.symbol == symbol)
-    }
-
-    pub fn const_declaration_for_evaluation_entry(
-        &self,
-        entry: SymbolHandle,
-    ) -> Option<&ConstDeclaration> {
-        if !entry.is_valid() {
-            return None;
-        }
-        let declarations = self.const_declarations();
-        if let Some(rows) = self.published_constants()
-            && rows.machines_revision == self.tables.machines.revision()
-        {
-            let index = rows.by_entry.get_or_init(|| {
-                FirstSymbolPositions::new(declarations.iter().enumerate().filter_map(
-                    |(position, declaration)| {
-                        let machine = self.tables.machines.try_get(declaration.evaluation_entry)?;
-                        Some((machine.symbol, position))
-                    },
-                ))
-            });
-            return declarations.get(index.get(entry)?);
-        }
-        declarations.iter().find(|declaration| {
-            self.tables
-                .machines
-                .try_get(declaration.evaluation_entry)
-                .is_some_and(|machine| machine.symbol == entry)
-        })
-    }
-
-    pub fn domain_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.declaration_indexes.domains.with(
-            self.domain_declaration_scope(),
-            || {
-                SymbolRows::new(
-                    self.domain_definitions()
-                        .iter()
-                        .enumerate()
-                        .map(|(position, domain)| (domain.symbol, position))
-                        .collect(),
-                )
-            },
-            |index| index.first(symbol).copied(),
-        )
-    }
-
-    pub fn with_call_target_index<R>(&self, run: impl FnOnce(&CallTargetIndex) -> R) -> R {
-        self.declaration_indexes.call_targets.with(
-            self.call_target_scope(),
-            || self.build_call_target_index(),
-            run,
-        )
-    }
-
-    pub(crate) fn call_target_scope(&self) -> CallTargetScope {
-        (
-            self.tables.machines.revision(),
-            self.tables.machine_states.revision(),
-            self.tables.data_type_parameters.revision(),
-            self.tables.traits.revision(),
-            self.tables.trait_machine_signatures.revision(),
-            self.roots.machines,
-            self.roots.traits,
-        )
-    }
-
-    fn build_call_target_index(&self) -> CallTargetIndex {
-        let mut index = CallTargetIndex::default();
-        for (machine_index, machine) in self.machines().iter().enumerate() {
-            if machine.supply_mode.is_boundary_declaration() {
-                for state in self.machine_states(machine) {
-                    index
-                        .boundary_machine_by_state
-                        .entry(state.symbol)
-                        .or_insert(machine_index as u32);
-                }
-            }
-            for (parameter_index, parameter) in
-                self.machine_type_parameters(machine).iter().enumerate()
-            {
-                if matches!(parameter.kind, data::TypeParameterKind::Machine { .. }) {
-                    index
-                        .parameter_signature
-                        .entry(parameter.symbol)
-                        .or_insert((machine_index as u32, parameter_index as u32));
-                }
-            }
-        }
-        for (trait_index, trait_definition) in self.traits().iter().enumerate() {
-            index
-                .trait_by_symbol
-                .entry(trait_definition.symbol)
-                .or_insert(trait_index as u32);
-            for (signature_index, signature) in self
-                .trait_machine_signatures(trait_definition)
-                .iter()
-                .enumerate()
-            {
-                index
-                    .trait_signature
-                    .entry(signature.symbol)
-                    .or_insert((trait_index as u32, signature_index as u32));
-            }
-        }
-        for (handle, parameter) in self.data_type_parameters.iter() {
-            if matches!(parameter.kind, data::TypeParameterKind::Machine { .. }) {
-                index
-                    .parameter_contract
-                    .entry(parameter.symbol)
-                    .or_insert(handle);
-            }
-        }
-        index
-    }
-
-    pub fn with_domain_candidate_index<R>(
-        &self,
-        build: impl FnOnce(&mut DomainCandidateIndex),
-        run: impl FnOnce(&DomainCandidateIndex) -> R,
-    ) -> R {
-        self.declaration_indexes.domain_candidates.with(
-            self.domain_declaration_scope(),
-            || {
-                let mut index = DomainCandidateIndex::default();
-                build(&mut index);
-                index
-            },
-            run,
-        )
     }
 }

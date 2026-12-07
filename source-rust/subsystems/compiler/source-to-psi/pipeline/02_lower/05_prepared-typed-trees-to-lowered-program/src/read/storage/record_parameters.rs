@@ -1340,10 +1340,11 @@ mod tests {
         fixture
             .typed
             .data_type_parameters
-            .get_mut(parameters.handle_at(1))
-            .kind = TypeParameterKind::Const {
-            type_reference: reference,
-        };
+            .mutate_handle(parameters.handle_at(1), |parameter| {
+                parameter.kind = TypeParameterKind::Const {
+                    type_reference: reference,
+                };
+            });
         assert!(
             fixture
                 .typed

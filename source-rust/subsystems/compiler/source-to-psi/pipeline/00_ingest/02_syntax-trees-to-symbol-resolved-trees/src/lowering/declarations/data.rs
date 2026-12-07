@@ -160,7 +160,7 @@ fn lower_data_definition_with_argument_origins(
         .quotient
         .as_ref()
         .map(|quotient| {
-            Ok::<_, Diagnostic>(QuotientDefinition {
+            Ok::<_, Diagnostic>(Box::new(QuotientDefinition {
                 carrier: lower_type_reference_handle(lowerer, syntax_trees, quotient.carrier)?,
                 relation: lower_names(
                     syntax_trees,
@@ -205,7 +205,7 @@ fn lower_data_definition_with_argument_origins(
                         })
                     })
                     .transpose()?,
-            })
+            }))
         })
         .transpose()?;
     let type_equations = crate::declarations::generic_data::template_type_equation_offsets(
@@ -246,7 +246,9 @@ fn lower_data_definition_with_argument_origins(
             cleanup_selection: data_definition
                 .cleanup_selection
                 .as_ref()
-                .map(|selection| lower_static_machine_argument(lowerer, syntax_trees, selection))
+                .map(|selection| {
+                    lower_static_machine_argument(lowerer, syntax_trees, selection).map(Box::new)
+                })
                 .transpose()?,
             quotient,
             requires_facts,
@@ -335,7 +337,7 @@ pub(crate) fn lower_type_parameters(
                 let lowered_contract = lower_parameter_contract(lowerer, syntax_trees, contract)?;
                 (
                     TypeParameterKind::Proof {
-                        contract: lowered_contract.signature,
+                        contract: Box::new(lowered_contract.signature),
                     },
                     Some((
                         lowered_contract.service_reach_keyword_source_spans,
@@ -370,7 +372,7 @@ pub(crate) fn lower_type_parameters(
                         (
                             TypeParameterKind::Machine {
                                 contract: crate::source_resolved::data::MachineParameterContract::Structural(
-                                    lowered_contract.signature,
+                                    Box::new(lowered_contract.signature),
                                 ),
                             },
                             Some((

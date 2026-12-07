@@ -1,4 +1,4 @@
-use super::engine::{DescriptorReadDepth, Origin, State, StorageResolution, Value};
+use super::engine::{DescriptorReadDepth, Origin, OriginSet, State, StorageResolution, Value};
 use super::*;
 
 impl Replay<'_> {
@@ -400,9 +400,9 @@ impl Replay<'_> {
             && !state.contents_invalidated
             && let Some(origin) = self.initialized_native_reference(machine, state, query, depth)
         {
-            return Some(BTreeSet::from([Origin::Backing(origin)]));
+            return Some(OriginSet::singleton(Origin::Backing(origin)));
         }
-        let mut origins = BTreeSet::new();
+        let mut origins = OriginSet::new();
         for target in self.contents_targets_with_depth(machine, state, query, depth)? {
             match target {
                 DescriptorPayloadTarget::Storage {
@@ -483,7 +483,7 @@ impl Replay<'_> {
         if state.contents_path_invalidated(query) {
             return None;
         }
-        let mut origins = BTreeSet::new();
+        let mut origins = OriginSet::new();
         for target in self.contents_targets_with_depth(machine, state, query, depth)? {
             match target {
                 DescriptorPayloadTarget::Storage {
@@ -576,7 +576,7 @@ impl Replay<'_> {
                 Origin::Incoming(prefix.clone())
             };
             if self.read_with_depth(machine, state, &prefix, depth)
-                != Some(BTreeSet::from([expected]))
+                != Some(OriginSet::singleton(expected))
             {
                 return false;
             }
@@ -731,7 +731,7 @@ impl Replay<'_> {
         machine: &DescriptorMachine,
         query: &DescriptorContentsQuery,
     ) -> Option<Vec<bool>> {
-        query.inline_steps(self.types, *machine.place_types.get(&query.root)?)
+        query.inline_steps_indexed(&self.type_index, *machine.place_types.get(&query.root)?)
     }
 
     fn contents_targets_at(
@@ -1081,7 +1081,7 @@ impl Replay<'_> {
             }
             (history, _) => DescriptorReadDepth::at(machine, before, history),
         };
-        let mut value = BTreeSet::new();
+        let mut value = OriginSet::new();
         for origin in origins {
             value.extend(self.substitute_result_with_depth(machine, before, call, origin, &reads)?);
         }

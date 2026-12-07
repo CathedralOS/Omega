@@ -607,7 +607,7 @@ each store (`Storage::stores`), and, for cleanup actions, the writes
 | a call with a record result | what the callee returned, into the fresh root |
 | a read, a case test, an operation over scalar values alone | nothing |
 
-Any other operation is refused as `Unsupported`: it may store somewhere, and
+Any other operation is refused as `ForeignIdentity`: it may store somewhere, and
 an operation left out of the derivation would be a store nothing reaches.
 Elaboration's own write log (`MachineTables::writes`) is its lowering
 scratch; the checker never reads it.
