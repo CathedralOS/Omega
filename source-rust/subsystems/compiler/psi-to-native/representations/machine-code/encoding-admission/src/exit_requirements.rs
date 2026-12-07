@@ -945,6 +945,10 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedDivF64x2
             | SelectedInstructionKind::PackedMulHighI16x8
             | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
+            | SelectedInstructionKind::PackedAddU64x2
+            | SelectedInstructionKind::PackedSubU64x2
+            | SelectedInstructionKind::PackedMaxI16x8
+            | SelectedInstructionKind::PackedCmpEqI16x8
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -1519,6 +1523,10 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedDivF64x2
                 | SelectedInstructionKind::PackedMulHighI16x8
                 | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
+                | SelectedInstructionKind::PackedAddU64x2
+                | SelectedInstructionKind::PackedSubU64x2
+                | SelectedInstructionKind::PackedMaxI16x8
+                | SelectedInstructionKind::PackedCmpEqI16x8
                 | SelectedInstructionKind::PackedMulI32x4
                 | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
                 | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }

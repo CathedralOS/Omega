@@ -3140,3 +3140,162 @@ public machine main() crashes? Trap {
         assert!(output.status.success(), "{target} build: {report}");
     }
 }
+
+#[test]
+fn hardware_baseline_128bit_u64x2_i16x8_u32x4_ops_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/mask.omg as mask;
+use {system}/simd/u64x2.omg as u64x2;
+use {system}/simd/i64x2.omg as i64x2;
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/u32x4.omg as u32x4;
+use {system}/arch/x86_64.omg as x86;
+use {system}/arch/aarch64.omg as arm;
+
+public machine main() crashes? Trap {
+    // 1. Hardware vpaddq / vpsubq via portable u64x2 and i64x2 (including wraparound & chained reg forms)
+    let ua: |simd|::Lanes<u64, 2> = |u64x2|::load(@[18446744073709551615u64, 100u64]);
+    let ub: |simd|::Lanes<u64, 2> = |u64x2|::load(@[5u64, 250u64]);
+    let usum: |simd|::Lanes<u64, 2> = |u64x2|::wrapping_add(@ua, @ub);
+    let udiff: |simd|::Lanes<u64, 2> = |u64x2|::wrapping_sub(@ua, @ub);
+    let uchain: |simd|::Lanes<u64, 2> = |u64x2|::wrapping_sub(@usum, @ub);
+
+    let ia: |simd|::Lanes<i64, 2> = |i64x2|::load(@[9223372036854775807i64, -9223372036854775808i64]);
+    let ib: |simd|::Lanes<i64, 2> = |i64x2|::load(@[1i64, 1i64]);
+    let isum: |simd|::Lanes<i64, 2> = |i64x2|::wrapping_add(@ia, @ib);
+    let idiff: |simd|::Lanes<i64, 2> = |i64x2|::wrapping_sub(@ia, @ib);
+
+    let ok_u64: bool =
+        usum.values[0] == 4u64
+        && usum.values[1] == 350u64
+        && udiff.values[0] == 18446744073709551610u64
+        && udiff.values[1] == 18446744073709551466u64
+        && uchain.values[0] == 18446744073709551615u64
+        && uchain.values[1] == 100u64
+        && isum.values[0] == -9223372036854775808i64
+        && isum.values[1] == -9223372036854775807i64
+        && idiff.values[0] == 9223372036854775806i64
+        && idiff.values[1] == 9223372036854775807i64;
+
+    // 2. Hardware vpmaxsw / vpcmpeqw via portable i16x8 (including signed extremes & chained reg forms)
+    let sa: |simd|::Lanes<i16, 8> = |i16x8|::load(@[-32768i16, -5i16, 0i16, 7i16, 32767i16, 100i16, -1i16, 42i16]);
+    let sb: |simd|::Lanes<i16, 8> = |i16x8|::load(@[32767i16, -10i16, 0i16, 7i16, -32768i16, 200i16, -1i16, -42i16]);
+    let smax: |simd|::Lanes<i16, 8> = |i16x8|::max(@sa, @sb);
+    let seq_raw: |simd|::Lanes<i16, 8> = |i16x8|::eq_mask(@sa, @sb);
+    let seq_mask: |mask|::Mask<u16, 8> = |i16x8|::cmp_eq(@sa, @sb);
+    let sne_mask: |mask|::Mask<u16, 8> = |i16x8|::cmp_ne(@sa, @sb);
+    let smax2: |simd|::Lanes<i16, 8> = |i16x8|::max(@smax, @seq_raw);
+
+    // Equal lanes: 2 (0==0), 3 (7==7), 6 (-1==-1) => 0b0100_1100 = 76
+    let ok_i16: bool =
+        smax.values[0] == 32767i16
+        && smax.values[1] == -5i16
+        && smax.values[2] == 0i16
+        && smax.values[4] == 32767i16
+        && smax.values[5] == 200i16
+        && smax.values[6] == -1i16
+        && smax.values[7] == 42i16
+        && seq_raw.values[0] == 0i16
+        && seq_raw.values[2] == -1i16
+        && seq_raw.values[3] == -1i16
+        && seq_raw.values[6] == -1i16
+        && |mask|::to_bitmask_u16x8(@seq_mask) == 76u64
+        && |mask|::to_bitmask_u16x8(@sne_mask) == 179u64
+        && smax2.values[1] == 0i16
+        && smax2.values[2] == 0i16
+        && smax2.values[6] == -1i16;
+
+    // 3. Hardware vpsubd via portable u32x4 (including underflow & chained reg forms)
+    let da: |simd|::Lanes<u32, 4> = |u32x4|::load(@[0u32, 10u32, 4294967295u32, 1000u32]);
+    let db: |simd|::Lanes<u32, 4> = |u32x4|::load(@[1u32, 25u32, 100u32, 1000u32]);
+    let dsub: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_sub(@da, @db);
+    let dround: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@dsub, @db);
+    let ok_u32: bool =
+        dsub.values[0] == 4294967295u32
+        && dsub.values[1] == 4294967281u32
+        && dsub.values[2] == 4294967195u32
+        && dsub.values[3] == 0u32
+        && dround.values[0] == 0u32
+        && dround.values[1] == 10u32
+        && dround.values[2] == 4294967295u32
+        && dround.values[3] == 1000u32;
+
+    // 4. Per-architecture x86_64 and aarch64 wrappers
+    let x64_a: |x86|::M128i = |x86|::mm_setr_epi64x(10i64, -20i64);
+    let x64_b: |x86|::M128i = |x86|::mm_set1_epi64x(5i64);
+    let x64_add: |x86|::M128i = |x86|::mm_add_epi64(@x64_a, @x64_b);
+    let x64_sub: |x86|::M128i = |x86|::mm_sub_epi64(@x64_add, @x64_b);
+
+    let x16_a: |x86|::M128i = |x86|::mm_set1_epi16(12i16);
+    let x16_b: |x86|::M128i = |x86|::mm_set1_epi16(-3i16);
+    let x16_max: |x86|::M128i = |x86|::mm_max_epi16(@x16_a, @x16_b);
+    let x16_eq: |x86|::M128i = |x86|::mm_cmpeq_epi16(@x16_a, @x16_a);
+
+    let a64_a: |arm|::Uint64x2 = |arm|::Uint64x2 { lanes: [10u64, 50u64] };
+    let a64_b: |arm|::Uint64x2 = |arm|::vdupq_n_u64(7u64);
+    let a64_add: |arm|::Uint64x2 = |arm|::vaddq_u64(@a64_a, @a64_b);
+    let a64_sub: |arm|::Uint64x2 = |arm|::vsubq_u64(@a64_add, @a64_b);
+
+    let as64_a: |arm|::Int64x2 = |arm|::Int64x2 { lanes: [-10i64, 20i64] };
+    let as64_b: |arm|::Int64x2 = |arm|::vdupq_n_s64(3i64);
+    let as64_add: |arm|::Int64x2 = |arm|::vaddq_s64(@as64_a, @as64_b);
+    let as64_sub: |arm|::Int64x2 = |arm|::vsubq_s64(@as64_add, @as64_b);
+
+    let a16_a: |arm|::Int16x8 = |arm|::vdupq_n_s16(-4i16);
+    let a16_b: |arm|::Int16x8 = |arm|::vdupq_n_s16(9i16);
+    let a16_max: |arm|::Int16x8 = |arm|::vmaxq_s16(@a16_a, @a16_b);
+    let a16_eq: |arm|::Int16x8 = |arm|::vceqq_s16(@a16_b, @a16_b);
+
+    let a32_a: |arm|::Uint32x4 = |arm|::Uint32x4 { lanes: [0u32, 100u32, 200u32, 300u32] };
+    let a32_b: |arm|::Uint32x4 = |arm|::vdupq_n_u32(1u32);
+    let a32_sub: |arm|::Uint32x4 = |arm|::vsubq_u32(@a32_a, @a32_b);
+
+    let ok_arch: bool =
+        x64_add.bytes[0] == 15u8
+        && x64_sub.bytes[0] == 10u8
+        && x16_max.bytes[0] == 12u8
+        && x16_eq.bytes[0] == 255u8
+        && x16_eq.bytes[1] == 255u8
+        && a64_add.lanes[0] == 17u64
+        && a64_add.lanes[1] == 57u64
+        && a64_sub.lanes[0] == 10u64
+        && a64_sub.lanes[1] == 50u64
+        && as64_add.lanes[0] == -7i64
+        && as64_sub.lanes[0] == -10i64
+        && a16_max.lanes[0] == 9i16
+        && a16_eq.lanes[0] == -1i16
+        && a32_sub.lanes[0] == 4294967295u32
+        && a32_sub.lanes[1] == 99u32;
+
+    let ok: bool = ok_u64 && ok_i16 && ok_u32 && ok_arch;
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

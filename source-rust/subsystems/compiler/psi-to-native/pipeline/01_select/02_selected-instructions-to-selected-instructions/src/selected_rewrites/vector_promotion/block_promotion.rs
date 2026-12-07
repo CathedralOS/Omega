@@ -1678,6 +1678,10 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedDivF64x2
             | SelectedInstructionKind::PackedMulHighI16x8
             | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
+            | SelectedInstructionKind::PackedAddU64x2
+            | SelectedInstructionKind::PackedSubU64x2
+            | SelectedInstructionKind::PackedMaxI16x8
+            | SelectedInstructionKind::PackedCmpEqI16x8
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -1881,6 +1885,30 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg,
                         self.packed_keys
                             .mul_high_round_scale_i16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedAddU64x2 => (
+                        SelectedInstructionKind::PackedAddU64x2Reg,
+                        self.packed_keys
+                            .add_u64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSubU64x2 => (
+                        SelectedInstructionKind::PackedSubU64x2Reg,
+                        self.packed_keys
+                            .sub_u64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMaxI16x8 => (
+                        SelectedInstructionKind::PackedMaxI16x8Reg,
+                        self.packed_keys
+                            .max_i16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedCmpEqI16x8 => (
+                        SelectedInstructionKind::PackedCmpEqI16x8Reg,
+                        self.packed_keys
+                            .cmpeq_i16x8_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedMulI32x4 => (

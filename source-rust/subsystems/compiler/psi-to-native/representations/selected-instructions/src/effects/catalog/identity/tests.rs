@@ -256,6 +256,14 @@ fn keys() -> SelectedConstraintKeys {
             packed_mul_high_round_scale_i16x8: Some(instruction(1121)),
             packed_mul_high_i16x8_reg: Some(instruction(1122)),
             packed_mul_high_round_scale_i16x8_reg: Some(instruction(1123)),
+            packed_add_u64x2: Some(instruction(1124)),
+            packed_sub_u64x2: Some(instruction(1125)),
+            packed_max_i16x8: Some(instruction(1126)),
+            packed_cmpeq_i16x8: Some(instruction(1127)),
+            packed_add_u64x2_reg: Some(instruction(1128)),
+            packed_sub_u64x2_reg: Some(instruction(1129)),
+            packed_max_i16x8_reg: Some(instruction(1130)),
+            packed_cmpeq_i16x8_reg: Some(instruction(1131)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -945,7 +953,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 332] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 340] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1232,6 +1240,14 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 332] = [
         MachineAlternativeFamily::PackedMulHighRoundScaleI16x8Reg,
         459,
     ),
+    (MachineAlternativeFamily::PackedAddU64x2, 461),
+    (MachineAlternativeFamily::PackedSubU64x2, 462),
+    (MachineAlternativeFamily::PackedMaxI16x8, 463),
+    (MachineAlternativeFamily::PackedCmpEqI16x8, 464),
+    (MachineAlternativeFamily::PackedAddU64x2Reg, 465),
+    (MachineAlternativeFamily::PackedSubU64x2Reg, 466),
+    (MachineAlternativeFamily::PackedMaxI16x8Reg, 467),
+    (MachineAlternativeFamily::PackedCmpEqI16x8Reg, 468),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

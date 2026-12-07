@@ -424,6 +424,27 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::MulHighRoundScaleI16x8,
                 )
             }
+            PackedIntegerPrimitive::WrappingAddU64x2 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingAddU64x2,
+                )
+            }
+            PackedIntegerPrimitive::WrappingSubU64x2 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingSubU64x2,
+                )
+            }
+            PackedIntegerPrimitive::MaxI16x8 => {
+                crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::MaxI16x8)
+            }
+            PackedIntegerPrimitive::CmpEqI16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::CmpEqI16x8,
+            ),
+            PackedIntegerPrimitive::WrappingSubU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingSubU32x4,
+                )
+            }
         };
         let free = self.machine_lifetimes(target);
         let mut bound = crate::read::regions::Substitution::new();

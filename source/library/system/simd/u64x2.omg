@@ -39,11 +39,6 @@ machine wrap_add_u64(a: u64, b: u64) -> u64 {
     r as - |numeric_policy|::Wrapping
 }
 
-machine wrap_sub_u64(a: u64, b: u64) -> u64 {
-    let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) - (b as + |numeric_policy|::Wrapping);
-    r as - |numeric_policy|::Wrapping
-}
-
 machine wrap_mul_u64(a: u64, b: u64) -> u64 {
     let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) * (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
@@ -112,24 +107,18 @@ public machine wrapping_add(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2> {
-    |simd|::Lanes {
-        values: [
-            wrap_add_u64(left.values[0], right.values[0]),
-            wrap_add_u64(left.values[1], right.values[1])
-        ]
-    }
+    mutable values: [u64; 2];
+    asm { vpaddq values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine wrapping_sub(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2> {
-    |simd|::Lanes {
-        values: [
-            wrap_sub_u64(left.values[0], right.values[0]),
-            wrap_sub_u64(left.values[1], right.values[1])
-        ]
-    }
+    mutable values: [u64; 2];
+    asm { vpsubq values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine wrapping_mul(

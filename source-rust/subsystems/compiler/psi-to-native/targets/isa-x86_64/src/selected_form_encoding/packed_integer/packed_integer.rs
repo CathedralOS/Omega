@@ -398,6 +398,10 @@ fn spec(
         | Kind::PackedSubI16x8
         | Kind::PackedMulI16x8
         | Kind::PackedMulHighI16x8
+        | Kind::PackedAddU64x2
+        | Kind::PackedSubU64x2
+        | Kind::PackedMaxI16x8
+        | Kind::PackedCmpEqI16x8
         | Kind::PackedAddU8x16
         | Kind::PackedMinI16x8
         | Kind::PackedCmpGtI16x8
@@ -453,6 +457,34 @@ fn spec(
                 Kind::PackedMulHighI16x8 => (
                     Family::PackedMulHighI16x8,
                     Insn::MulHighWords {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedAddU64x2 => (
+                    Family::PackedAddU64x2,
+                    Insn::AddQuadwords {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedSubU64x2 => (
+                    Family::PackedSubU64x2,
+                    Insn::SubQuadwords {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMaxI16x8 => (
+                    Family::PackedMaxI16x8,
+                    Insn::MaxWordsSigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedCmpEqI16x8 => (
+                    Family::PackedCmpEqI16x8,
+                    Insn::CompareEqualWords {
                         destination_xmm: 0,
                         source_xmm: 1,
                     },
@@ -1685,6 +1717,10 @@ fn spec(
         | Kind::PackedSubI16x8Reg
         | Kind::PackedMulI16x8Reg
         | Kind::PackedMulHighI16x8Reg
+        | Kind::PackedAddU64x2Reg
+        | Kind::PackedSubU64x2Reg
+        | Kind::PackedMaxI16x8Reg
+        | Kind::PackedCmpEqI16x8Reg
         | Kind::PackedAddU8x16Reg
         | Kind::PackedMinI16x8Reg
         | Kind::PackedCmpGtI16x8Reg
@@ -1721,6 +1757,10 @@ fn spec(
                 Kind::PackedSubI16x8Reg => Family::PackedSubI16x8Reg,
                 Kind::PackedMulI16x8Reg => Family::PackedMulI16x8Reg,
                 Kind::PackedMulHighI16x8Reg => Family::PackedMulHighI16x8Reg,
+                Kind::PackedAddU64x2Reg => Family::PackedAddU64x2Reg,
+                Kind::PackedSubU64x2Reg => Family::PackedSubU64x2Reg,
+                Kind::PackedMaxI16x8Reg => Family::PackedMaxI16x8Reg,
+                Kind::PackedCmpEqI16x8Reg => Family::PackedCmpEqI16x8Reg,
                 Kind::PackedAddU8x16Reg => Family::PackedAddU8x16Reg,
                 Kind::PackedMinI16x8Reg => Family::PackedMinI16x8Reg,
                 Kind::PackedCmpGtI16x8Reg => Family::PackedCmpGtI16x8Reg,
@@ -1780,6 +1820,26 @@ fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedMulHighI16x8Reg => Insn::Vpmulhw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedAddU64x2Reg => Insn::Vpaddq {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSubU64x2Reg => Insn::Vpsubq {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMaxI16x8Reg => Insn::Vpmaxsw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpEqI16x8Reg => Insn::Vpcmpeqw {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,

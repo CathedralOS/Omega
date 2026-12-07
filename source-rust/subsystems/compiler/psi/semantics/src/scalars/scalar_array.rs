@@ -39,10 +39,12 @@ pub fn packed_integer_array_type<'types>(
             | UnpackHighDoublewordsU32x4
             | UnpackLowQuadwordsU32x4
             | UnpackHighQuadwordsU32x4
-            | CmpEqU32x4,
+            | CmpEqU32x4
+            | WrappingSubU32x4,
             _,
         )
         | (UdotU8x16ToU32x4, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 4),
+        (WrappingAddU64x2 | WrappingSubU64x2, _) => (IntegerSign::Unsigned, 64, 2),
         (WrappingAddI32x4 | WrappingMulI32x4 | WrappingSubI32x4 | CmpGtI32x4, _)
         | (PackI32x4PairToI16x8Saturating, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
             (IntegerSign::Signed, 32, 4)
@@ -57,7 +59,9 @@ pub fn packed_integer_array_type<'types>(
             | AbsDiffI16x8
             | WrappingMulI16x8
             | MulHighI16x8
-            | MulHighRoundScaleI16x8,
+            | MulHighRoundScaleI16x8
+            | MaxI16x8
+            | CmpEqI16x8,
             _,
         )
         | (

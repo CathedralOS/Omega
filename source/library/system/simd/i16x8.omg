@@ -78,6 +78,12 @@ public machine gt_mask(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 
     |simd|::Lanes { values: values }
 }
 
+public machine eq_mask(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
+    mutable values: [i16; 8];
+    asm { vpcmpeqw values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
 public machine bit_and(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
     asm { vpand values, left.values, right.values }
@@ -351,21 +357,32 @@ public machine cmp_le(
     |mask|::not_u16x8(@gt)
 }
 
-public machine cmp_ne(
-    left: @|simd|::Lanes<i16, 8>,
-    right: @|simd|::Lanes<i16, 8>
-) -> |mask|::Mask<u16, 8> {
-    let gt: |mask|::Mask<u16, 8> = cmp_gt(left, right);
-    let lt: |mask|::Mask<u16, 8> = cmp_gt(right, left);
-    |mask|::or_u16x8(@gt, @lt)
-}
-
 public machine cmp_eq(
     left: @|simd|::Lanes<i16, 8>,
     right: @|simd|::Lanes<i16, 8>
 ) -> |mask|::Mask<u16, 8> {
-    let ne: |mask|::Mask<u16, 8> = cmp_ne(left, right);
-    |mask|::not_u16x8(@ne)
+    mutable out: [i16; 8];
+    asm { vpcmpeqw out, left.values, right.values }
+    |mask|::Mask {
+        lanes: [
+            |convert|::narrow_i16_to_u16_wrapping(out[0]),
+            |convert|::narrow_i16_to_u16_wrapping(out[1]),
+            |convert|::narrow_i16_to_u16_wrapping(out[2]),
+            |convert|::narrow_i16_to_u16_wrapping(out[3]),
+            |convert|::narrow_i16_to_u16_wrapping(out[4]),
+            |convert|::narrow_i16_to_u16_wrapping(out[5]),
+            |convert|::narrow_i16_to_u16_wrapping(out[6]),
+            |convert|::narrow_i16_to_u16_wrapping(out[7])
+        ]
+    }
+}
+
+public machine cmp_ne(
+    left: @|simd|::Lanes<i16, 8>,
+    right: @|simd|::Lanes<i16, 8>
+) -> |mask|::Mask<u16, 8> {
+    let eq: |mask|::Mask<u16, 8> = cmp_eq(left, right);
+    |mask|::not_u16x8(@eq)
 }
 
 public machine select(
@@ -380,8 +397,9 @@ public machine max(
     left: @|simd|::Lanes<i16, 8>,
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
-    let m: |mask|::Mask<u16, 8> = cmp_gt(left, right);
-    |mask|::select_i16x8(@m, left, right)
+    mutable values: [i16; 8];
+    asm { vpmaxsw values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 machine pick_i16_shl(values: @[i16; 8], lane: u64, count: u64) -> i16

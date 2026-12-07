@@ -186,14 +186,8 @@ public machine wrapping_sub(
     left: @|simd|::Lanes<u32, 4>,
     right: @|simd|::Lanes<u32, 4>
 ) -> |simd|::Lanes<u32, 4> {
-    let ones: [u32; 4] = [4294967295u32, 4294967295u32, 4294967295u32, 4294967295u32];
-    let one: [u32; 4] = [1u32, 1u32, 1u32, 1u32];
-    mutable inv: [u32; 4];
-    mutable neg: [u32; 4];
     mutable out: [u32; 4];
-    asm { vpxor_u32x4 inv, right.values, ones }
-    asm { vpaddd neg, inv, one }
-    asm { vpaddd out, left.values, neg }
+    asm { vpsubd out, left.values, right.values }
     |simd|::Lanes { values: out }
 }
 

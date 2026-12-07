@@ -18,11 +18,6 @@ machine wrap_add_i64(a: i64, b: i64) -> i64 {
     r as - |numeric_policy|::Wrapping
 }
 
-machine wrap_sub_i64(a: i64, b: i64) -> i64 {
-    let r: i64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) - (b as + |numeric_policy|::Wrapping);
-    r as - |numeric_policy|::Wrapping
-}
-
 machine wrap_mul_i64(a: i64, b: i64) -> i64 {
     let r: i64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) * (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
@@ -93,24 +88,20 @@ public machine wrapping_add(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
 ) -> |simd|::Lanes<i64, 2> {
-    |simd|::Lanes {
-        values: [
-            wrap_add_i64(left.values[0], right.values[0]),
-            wrap_add_i64(left.values[1], right.values[1])
-        ]
-    }
+    let a: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let b: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    let sum: |simd|::Lanes<u64, 2> = |u64x2|::wrapping_add(@a, @b);
+    from_u64x2(@sum)
 }
 
 public machine wrapping_sub(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
 ) -> |simd|::Lanes<i64, 2> {
-    |simd|::Lanes {
-        values: [
-            wrap_sub_i64(left.values[0], right.values[0]),
-            wrap_sub_i64(left.values[1], right.values[1])
-        ]
-    }
+    let a: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let b: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    let diff: |simd|::Lanes<u64, 2> = |u64x2|::wrapping_sub(@a, @b);
+    from_u64x2(@diff)
 }
 
 public machine wrapping_mul(

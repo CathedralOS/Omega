@@ -273,6 +273,10 @@ fn declaration(
                 | MachineSemanticKind::PackedDivF64x2
                 | MachineSemanticKind::PackedMulHighI16x8
                 | MachineSemanticKind::PackedMulHighRoundScaleI16x8
+                | MachineSemanticKind::PackedAddU64x2
+                | MachineSemanticKind::PackedSubU64x2
+                | MachineSemanticKind::PackedMaxI16x8
+                | MachineSemanticKind::PackedCmpEqI16x8
         ) {
             MachineMemoryEffect::PackedBinary16BytesV1
         } else if matches!(semantic, MachineSemanticKind::PackedFmaF32x4) {
@@ -416,6 +420,10 @@ fn declaration(
                 | MachineSemanticKind::PackedDivF64x2
                 | MachineSemanticKind::PackedMulHighI16x8
                 | MachineSemanticKind::PackedMulHighRoundScaleI16x8
+                | MachineSemanticKind::PackedAddU64x2
+                | MachineSemanticKind::PackedSubU64x2
+                | MachineSemanticKind::PackedMaxI16x8
+                | MachineSemanticKind::PackedCmpEqI16x8
                 | MachineSemanticKind::PackedAbsI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI32x4
@@ -803,6 +811,10 @@ fn encoded_effects(
         | S::PackedMulF64x2
         | S::PackedDivF64x2
         | S::PackedMulHighRoundScaleI16x8
+        | S::PackedAddU64x2
+        | S::PackedSubU64x2
+        | S::PackedMaxI16x8
+        | S::PackedCmpEqI16x8
         | S::PackedMulI32x4
         | S::PackedSubI32x4
         | S::PackedPackI32x4PairToI16x8Saturating
@@ -1075,6 +1087,10 @@ fn encoded_effects(
         | S::PackedMulF64x2Reg
         | S::PackedDivF64x2Reg
         | S::PackedMulHighRoundScaleI16x8Reg
+        | S::PackedAddU64x2Reg
+        | S::PackedSubU64x2Reg
+        | S::PackedMaxI16x8Reg
+        | S::PackedCmpEqI16x8Reg
         | S::PackedMulI32x4Reg
         | S::PackedSubI32x4Reg => plain(vec![0, 1], vec![2]),
         S::PackedMulHighI16x8Reg => {
@@ -1362,6 +1378,10 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedMulF64x2
         | MachineSemanticKind::PackedDivF64x2
         | MachineSemanticKind::PackedMulHighRoundScaleI16x8
+        | MachineSemanticKind::PackedAddU64x2
+        | MachineSemanticKind::PackedSubU64x2
+        | MachineSemanticKind::PackedMaxI16x8
+        | MachineSemanticKind::PackedCmpEqI16x8
         | MachineSemanticKind::PackedMulI32x4
         | MachineSemanticKind::PackedSubI32x4
         | MachineSemanticKind::PackedConcatU8x8

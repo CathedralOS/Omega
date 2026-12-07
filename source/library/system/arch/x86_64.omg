@@ -97,6 +97,24 @@ machine i32x4_to_m128i(a: @[i32; 4]) -> M128i {
     u32x4_to_m128i(@u)
 }
 
+machine m128i_to_u64x2(v: @M128i) -> [u64; 2] {
+    let u: [u32; 4] = m128i_to_u32x4(v);
+    [
+        (u[0] as u64) | ((u[1] as u64) << 32u64),
+        (u[2] as u64) | ((u[3] as u64) << 32u64)
+    ]
+}
+
+machine u64x2_to_m128i(a: @[u64; 2]) -> M128i {
+    let u: [u32; 4] = [
+        (a[0] & 4294967295u64) as u32,
+        (a[0] >> 32u64) as u32,
+        (a[1] & 4294967295u64) as u32,
+        (a[1] >> 32u64) as u32
+    ];
+    u32x4_to_m128i(@u)
+}
+
 // --- Constructors & register-view casts ---
 
 public machine mm_setzero_si128() -> M128i {
@@ -131,6 +149,20 @@ public machine mm_set1_epi32(value: i32) -> M128i {
 public machine mm_setr_epi32(e0: i32, e1: i32, e2: i32, e3: i32) -> M128i {
     let a: [i32; 4] = [e0, e1, e2, e3];
     i32x4_to_m128i(@a)
+}
+
+public machine mm_set1_epi64x(value: i64) -> M128i {
+    let u: u64 = |convert|::narrow_i64_to_u64_wrapping(value);
+    let a: [u64; 2] = [u, u];
+    u64x2_to_m128i(@a)
+}
+
+public machine mm_setr_epi64x(e0: i64, e1: i64) -> M128i {
+    let a: [u64; 2] = [
+        |convert|::narrow_i64_to_u64_wrapping(e0),
+        |convert|::narrow_i64_to_u64_wrapping(e1)
+    ];
+    u64x2_to_m128i(@a)
 }
 
 public machine mm_setzero_ps() -> M128 {
@@ -425,6 +457,22 @@ public machine mm_min_epi16(a: @M128i, b: @M128i) -> M128i {
     i16x8_to_m128i(@out)
 }
 
+public machine mm_max_epi16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpmaxsw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_cmpeq_epi16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpcmpeqw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
 public machine mm_cmpgt_epi16(a: @M128i, b: @M128i) -> M128i {
     let la: [i16; 8] = m128i_to_i16x8(a);
     let lb: [i16; 8] = m128i_to_i16x8(b);
@@ -503,6 +551,22 @@ requires Count < 32u64 {
     mutable out: [i32; 4];
     asm { vpsrad out, la, Count }
     i32x4_to_m128i(@out)
+}
+
+public machine mm_add_epi64(a: @M128i, b: @M128i) -> M128i {
+    let la: [u64; 2] = m128i_to_u64x2(a);
+    let lb: [u64; 2] = m128i_to_u64x2(b);
+    mutable out: [u64; 2];
+    asm { vpaddq out, la, lb }
+    u64x2_to_m128i(@out)
+}
+
+public machine mm_sub_epi64(a: @M128i, b: @M128i) -> M128i {
+    let la: [u64; 2] = m128i_to_u64x2(a);
+    let lb: [u64; 2] = m128i_to_u64x2(b);
+    mutable out: [u64; 2];
+    asm { vpsubq out, la, lb }
+    u64x2_to_m128i(@out)
 }
 
 // --- SSSE3 ---

@@ -892,7 +892,10 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::WrappingSubU8x16
                 | PackedIntegerBinaryOperation::MinU8x16
                 | PackedIntegerBinaryOperation::MaxU8x16
-                | PackedIntegerBinaryOperation::CmpEqU32x4),
+                | PackedIntegerBinaryOperation::CmpEqU32x4
+                | PackedIntegerBinaryOperation::WrappingAddU64x2
+                | PackedIntegerBinaryOperation::WrappingSubU64x2
+                | PackedIntegerBinaryOperation::WrappingSubU32x4),
             left,
             right,
         } = &operation.kind
@@ -919,6 +922,23 @@ impl TerminalExecution<'_> {
                     (0..4)
                         .map(|i| u64::from((l[i] as u32).wrapping_add(r[i] as u32)))
                         .collect()
+                }
+                PackedIntegerBinaryOperation::WrappingSubU32x4 => {
+                    let l: [u64; 4] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 4] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..4)
+                        .map(|i| u64::from((l[i] as u32).wrapping_sub(r[i] as u32)))
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::WrappingAddU64x2 => {
+                    let l: [u64; 2] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 2] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..2).map(|i| l[i].wrapping_add(r[i])).collect()
+                }
+                PackedIntegerBinaryOperation::WrappingSubU64x2 => {
+                    let l: [u64; 2] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 2] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..2).map(|i| l[i].wrapping_sub(r[i])).collect()
                 }
                 PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => {
                     let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
@@ -1771,6 +1791,8 @@ fn packed_binary_lanes(
             shuffled
         }
         MinI16x8 => std::array::from_fn(|i| left[i].min(right[i])),
+        MaxI16x8 => std::array::from_fn(|i| left[i].max(right[i])),
+        CmpEqI16x8 => std::array::from_fn(|i| if left[i] == right[i] { -1 } else { 0 }),
         CmpGtI16x8 => std::array::from_fn(|i| if left[i] > right[i] { -1 } else { 0 }),
         BitAndI16x8 => std::array::from_fn(|i| left[i] & right[i]),
         BitAndNotI16x8 => std::array::from_fn(|i| (!left[i]) & right[i]),
@@ -1811,6 +1833,9 @@ fn packed_binary_lanes(
         | WrappingAddI32x4
         | WrappingMulI32x4
         | WrappingSubI32x4
+        | WrappingSubU32x4
+        | WrappingAddU64x2
+        | WrappingSubU64x2
         | PackI32x4PairToI16x8Saturating
         | ConcatU8x8
         | NarrowPairI16x8ToU8x16Saturating => {

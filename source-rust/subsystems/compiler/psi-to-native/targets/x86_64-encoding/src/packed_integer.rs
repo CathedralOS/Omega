@@ -60,7 +60,19 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    AddQuadwords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    SubQuadwords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     MinWordsSigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MaxWordsSigned {
         destination_xmm: u8,
         source_xmm: u8,
     },
@@ -276,7 +288,22 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vpaddq {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpsubq {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
     Vpminsw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpmaxsw {
         destination_xmm: u8,
         left_xmm: u8,
         right_xmm: u8,
@@ -774,11 +801,26 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xfe, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xd4, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xfb, destination_xmm, left_xmm, right_xmm),
             Self::Vpminsw {
                 destination_xmm,
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xea, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmaxsw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xee, destination_xmm, left_xmm, right_xmm),
             Self::Vpcmpgtw {
                 destination_xmm,
                 left_xmm,
@@ -1538,6 +1580,22 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 1, false, 0xd4) => (
+                    Self::Vpaddq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xfb) => (
+                    Self::Vpsubq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 0, false, 0x58) => (
                     Self::Vaddps {
                         destination_xmm: reg,
@@ -1675,6 +1733,14 @@ impl Instruction {
                 ),
                 (1, 1, false, 0xea) => (
                     Self::Vpminsw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xee) => (
+                    Self::Vpmaxsw {
                         destination_xmm: reg,
                         left_xmm: vvvv,
                         right_xmm: rm,
@@ -2289,10 +2355,22 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => (0x66, 0xfe, destination_xmm, source_xmm, true, None),
+            Self::AddQuadwords {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xd4, destination_xmm, source_xmm, true, None),
+            Self::SubQuadwords {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xfb, destination_xmm, source_xmm, true, None),
             Self::MinWordsSigned {
                 destination_xmm,
                 source_xmm,
             } => (0x66, 0xea, destination_xmm, source_xmm, true, None),
+            Self::MaxWordsSigned {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xee, destination_xmm, source_xmm, true, None),
             Self::CompareGreaterWordsSigned {
                 destination_xmm,
                 source_xmm,
@@ -2586,8 +2664,29 @@ impl Instruction {
                     },
                     rest,
                 )),
+                0xd4 => Some((
+                    Self::AddQuadwords {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xfb => Some((
+                    Self::SubQuadwords {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
                 0xea => Some((
                     Self::MinWordsSigned {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xee => Some((
+                    Self::MaxWordsSigned {
                         destination_xmm: reg,
                         source_xmm: rm,
                     },

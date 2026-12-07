@@ -26,6 +26,14 @@ public data Int32x4 {
     lanes: [i32; 4];
 }
 
+public data Uint64x2 {
+    lanes: [u64; 2];
+}
+
+public data Int64x2 {
+    lanes: [i64; 2];
+}
+
 public data Float32x4 {
     lanes: [f32; 4];
 }
@@ -69,6 +77,14 @@ public machine vdupq_n_u32(value: u32) -> Uint32x4 {
 
 public machine vdupq_n_s32(value: i32) -> Int32x4 {
     Int32x4 { lanes: [value, value, value, value] }
+}
+
+public machine vdupq_n_u64(value: u64) -> Uint64x2 {
+    Uint64x2 { lanes: [value, value] }
+}
+
+public machine vdupq_n_s64(value: i64) -> Int64x2 {
+    Int64x2 { lanes: [value, value] }
 }
 
 public machine vdupq_n_f32(value: f32) -> Float32x4 {
@@ -160,6 +176,24 @@ public machine vreinterpretq_u32_s32(a: @Int32x4) -> Uint32x4 {
             |convert|::narrow_i32_to_u32_wrapping(a.lanes[1]),
             |convert|::narrow_i32_to_u32_wrapping(a.lanes[2]),
             |convert|::narrow_i32_to_u32_wrapping(a.lanes[3])
+        ]
+    }
+}
+
+public machine vreinterpretq_s64_u64(a: @Uint64x2) -> Int64x2 {
+    Int64x2 {
+        lanes: [
+            |convert|::narrow_u64_to_i64_wrapping(a.lanes[0]),
+            |convert|::narrow_u64_to_i64_wrapping(a.lanes[1])
+        ]
+    }
+}
+
+public machine vreinterpretq_u64_s64(a: @Int64x2) -> Uint64x2 {
+    Uint64x2 {
+        lanes: [
+            |convert|::narrow_i64_to_u64_wrapping(a.lanes[0]),
+            |convert|::narrow_i64_to_u64_wrapping(a.lanes[1])
         ]
     }
 }
@@ -467,6 +501,18 @@ public machine vminq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
     Int16x8 { lanes: out }
 }
 
+public machine vmaxq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
+    mutable out: [i16; 8];
+    asm { vpmaxsw out, a.lanes, b.lanes }
+    Int16x8 { lanes: out }
+}
+
+public machine vceqq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
+    mutable out: [i16; 8];
+    asm { vpcmpeqw out, a.lanes, b.lanes }
+    Int16x8 { lanes: out }
+}
+
 public machine vcgtq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
     mutable out: [i16; 8];
     asm { vpcmpgtw out, a.lanes, b.lanes }
@@ -485,6 +531,12 @@ requires Count < 16u64 {
 public machine vaddq_u32(a: @Uint32x4, b: @Uint32x4) -> Uint32x4 {
     mutable out: [u32; 4];
     asm { vpaddd out, a.lanes, b.lanes }
+    Uint32x4 { lanes: out }
+}
+
+public machine vsubq_u32(a: @Uint32x4, b: @Uint32x4) -> Uint32x4 {
+    mutable out: [u32; 4];
+    asm { vpsubd out, a.lanes, b.lanes }
     Uint32x4 { lanes: out }
 }
 
@@ -545,6 +597,34 @@ public machine vdotq_u32(acc: @Uint32x4, a: @Uint8x16, b: @Uint8x16) -> Uint32x4
     asm { vudot prod, a.lanes, b.lanes }
     asm { vpaddd out, acc.lanes, prod }
     Uint32x4 { lanes: out }
+}
+
+// --- NEON 64-bit integer ops ---
+
+public machine vaddq_u64(a: @Uint64x2, b: @Uint64x2) -> Uint64x2 {
+    mutable out: [u64; 2];
+    asm { vpaddq out, a.lanes, b.lanes }
+    Uint64x2 { lanes: out }
+}
+
+public machine vsubq_u64(a: @Uint64x2, b: @Uint64x2) -> Uint64x2 {
+    mutable out: [u64; 2];
+    asm { vpsubq out, a.lanes, b.lanes }
+    Uint64x2 { lanes: out }
+}
+
+public machine vaddq_s64(a: @Int64x2, b: @Int64x2) -> Int64x2 {
+    let ua: Uint64x2 = vreinterpretq_u64_s64(a);
+    let ub: Uint64x2 = vreinterpretq_u64_s64(b);
+    let sum: Uint64x2 = vaddq_u64(@ua, @ub);
+    vreinterpretq_s64_u64(@sum)
+}
+
+public machine vsubq_s64(a: @Int64x2, b: @Int64x2) -> Int64x2 {
+    let ua: Uint64x2 = vreinterpretq_u64_s64(a);
+    let ub: Uint64x2 = vreinterpretq_u64_s64(b);
+    let diff: Uint64x2 = vsubq_u64(@ua, @ub);
+    vreinterpretq_s64_u64(@diff)
 }
 
 // --- NEON float & PMULL ---

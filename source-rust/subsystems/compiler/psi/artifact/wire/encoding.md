@@ -1326,8 +1326,12 @@ xor over `u32x4` (27), bitwise 128-bit or over `u32x4` (28), interleave low
 64-bit halves over `u32x4` (32), wrapping 16-byte unsigned subtraction (33),
 unsigned 16-byte minimum (34), unsigned 16-byte maximum (35), 32-bit equality
 mask over `u32x4` (36), signed 32-bit greater-than mask over `i32x4` (37),
-signed 16-bit high multiply over `i16x8` (38), or signed 16-bit saturating
-rounding doubling high multiply over `i16x8` (39).
+signed 16-bit high multiply over `i16x8` (38), signed 16-bit saturating
+rounding doubling high multiply over `i16x8` (39), wrapping 2-lane 64-bit
+unsigned addition over `u64x2` (40), wrapping 2-lane 64-bit unsigned
+subtraction over `u64x2` (41), signed 16-bit maximum over `i16x8` (42),
+16-bit equality mask over `i16x8` (43), or wrapping 4-lane 32-bit unsigned
+subtraction over `u32x4` (44).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte
