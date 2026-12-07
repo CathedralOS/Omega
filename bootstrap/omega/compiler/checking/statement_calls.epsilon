@@ -1,5 +1,6 @@
-// The enclosing state or arm owns sequencing. Only a final state statement
-// can transfer control to a no-return callee or the selected process terminal.
+// The enclosing state or arm owns sequencing. Final state statements record a
+// direct state terminal; non-terminal no-return and process-exit calls emit
+// inline within their enclosing statement sequence (such as a match arm).
 data OmegaStatementCallFlow { case Returns; case Terminates; case Refused; }
 
 machine OmegaScalarCompiler::check_statement_call(@mutable self, source: @[u8],
@@ -65,7 +66,7 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
         }
     }
     machine no_return(target: i32) {
-        transition terminal { 1 -> transfer(target) _ -> unsupported(call.start) }
+        transition terminal { 1 -> transfer(target) _ -> returns(target) }
     }
     machine transfer(target: i32) {
         self.call_targets[statement] = target;
@@ -108,7 +109,16 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
         }
     }
     machine placement() {
-        transition (call.acknowledgements == 0) && (terminal == 1) { true -> exit_process() _ -> unsupported(call.start) }
+        transition call.acknowledgements == 0 {
+            true -> exit_placement()
+            _ -> unsupported(call.start)
+        }
+    }
+    machine exit_placement() {
+        transition terminal {
+            1 -> exit_process()
+            _ -> returns(-102)
+        }
     }
     machine exit_process() {
         self.state_terminal_kind[self.local_state_row(state)] = 9;

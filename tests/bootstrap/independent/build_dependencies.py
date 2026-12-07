@@ -361,3 +361,68 @@ def deployments():
     ]:
         wire, roots, entry_start, _ = case(left + right, entry=body)
         yield cname, wire, roots, b'\0' + struct.pack('<II', code, entry_start + body.index(marker))
+
+    # ProcessExit::exit_process called as a non-terminal statement inside a
+    # statement match arm (positive execution + negative unreached rejection).
+    never_src = (ROOT / 'source/library/core/types/never.omg').read_bytes()
+    exit_trait_src = (ROOT / 'source/library/core/process/process_exit.omg').read_bytes()
+    exit_prim_src = (ROOT / 'source/library/core/process/process_exit_native.omg').read_bytes()
+    exit_provider_src = (ROOT / 'source/library/system/process_exit.omg').read_bytes()
+    exit_pkgs = [('app', 0), ('system', 2), ('core', 1)]
+    exit_edges = [(0, 1, 'system')]
+    exit_roots = b'pkg/app\0pkg/system\0pkg/core\0'
+    exit_app_build = (
+        b'use main.omg as program; use {omega}/build/dependency.omg; '
+        b'use {omega}/language/core/process/process_exit.omg; '
+        b'machine build(builder: @mutable BuildPlan) { '
+        b'builder.product = BuildProduct::Application { name: "app" }; '
+        b'Build::bind(builder, alpha_bootstrap::ProgramEntry, |program|::entry_start); '
+        b'let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" }); '
+        b'let grants: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)]; '
+        b'_ = |dependency|::add(builder, sys, @grants[..]); }'
+    )
+    exit_sys_build = (
+        b'use process_exit.omg; use {omega}/language/core/process/process_exit.omg as core_exit; '
+        b'machine build(builder: @mutable BuildPlan) { '
+        b'builder.product = BuildProduct::Package { name: "system" }; '
+        b'Build::select_provider::<|core_exit|::ProcessExit, |process_exit|::NativeProcessExit>(builder, alpha_bootstrap); }'
+    )
+    exit_build_files = [
+        (0, 'build.omg', exit_app_build),
+        (1, 'build.omg', exit_sys_build),
+        (2, 'defaults/build.omg', default),
+    ]
+    exit_entry_ok = (
+        b'use {omega}/language/core/process/process_exit.omg; '
+        b'machine finish(flag: bool) reaches |process_exit|::ProcessExit { '
+        b'match flag { true -> { |process_exit|::ProcessExit::exit_process(42); }, _ -> {} }; '
+        b'|process_exit|::ProcessExit::exit_process(7); } '
+        b'public machine entry_start() reaches |process_exit|::ProcessExit { finish(true); }'
+    )
+    exit_units_ok = [
+        (0, exit_entry_ok),
+        (1, exit_provider_src),
+        (2, never_src),
+        (2, exit_trait_src),
+        (2, exit_prim_src),
+    ]
+    exit_paths = ['main.omg', 'process_exit.omg', 'types/never.omg',
+                  'process/process_exit.omg', 'process/process_exit_native.omg']
+    wire, _, _, _ = encode(exit_pkgs, exit_edges, exit_units_ok, 0, b'entry_start',
+                           paths=exit_paths, build_sources=exit_build_files,
+                           build_entries=[(0, 0), (1, 1), (2, 2)])
+    yield 'match-arm-process-exit', wire, exit_roots, 42
+
+    exit_entry_bad = (
+        b'use {omega}/language/core/process/process_exit.omg; '
+        b'machine finish(flag: bool) reaches none { '
+        b'match flag { true -> { |process_exit|::ProcessExit::exit_process(42); }, _ -> {} }; } '
+        b'public machine entry_start() reaches |process_exit|::ProcessExit { finish(true); }'
+    )
+    exit_units_bad = [(0, exit_entry_bad), *exit_units_ok[1:]]
+    wire, _, _, rows = encode(exit_pkgs, exit_edges, exit_units_bad, 0, b'entry_start',
+                              paths=exit_paths, build_sources=exit_build_files,
+                              build_entries=[(0, 0), (1, 1), (2, 2)])
+    yield 'match-arm-process-exit-unreached-rejected', wire, exit_roots, (
+        b'\0' + struct.pack('<II', 1, rows[0][1] + exit_entry_bad.index(b'|process_exit|::ProcessExit::exit_process(42)'))
+    )
