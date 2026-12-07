@@ -161,6 +161,7 @@ wire_enum! {
     ByteRunOp: ByteRunOperation, "byte run operation" {
         0 => InitializeZeroedBytes,
         1 => RetireByteRun,
+        2 => RetirePlainRun,
     }
     Execution: CheckedBoundaryExecution, "checked boundary execution" {
         0 => Provider,
@@ -181,6 +182,7 @@ wire_enum! {
         15 => RunSlice(operation: RunSliceOp),
         16 => ByteRun(operation: ByteRunOp),
         17 => StaticInterruptArrivalFrame,
+        18 => ZeroedRun { element: Id },
     }
     Role: BoundaryDeclarationRole, "BoundaryDeclarationRole" { 0 => Callable, 1 => ContractEvidence }
     RequirementKind: BoundaryRequirementKind, "BoundaryRequirementKind" {

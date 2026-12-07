@@ -112,6 +112,9 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                     a.place == place || b.place == place || c.place == place
                 }
                 LegalizedScalarInstructionKind::EstablishElementView { source, .. }
+                | LegalizedScalarInstructionKind::EstablishRunSlice { source, .. }
+                | LegalizedScalarInstructionKind::InitializeByteRun { source, .. }
+                | LegalizedScalarInstructionKind::SplitRun { source, .. }
                 | LegalizedScalarInstructionKind::ElementViewRead { source, .. }
                 | LegalizedScalarInstructionKind::ElementViewWrite {
                     destination: source,
@@ -123,6 +126,9 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                     destination: source,
                     ..
                 } => source.place == place,
+                LegalizedScalarInstructionKind::MergeRun { left, right, .. } => {
+                    left.place == place || right.place == place
+                }
                 LegalizedScalarInstructionKind::Call(call) => call_uses_referent(call, place),
                 LegalizedScalarInstructionKind::NormalizedForeignCall(call) => call
                     .structural_arguments

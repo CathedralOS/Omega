@@ -80,12 +80,16 @@ pub(crate) fn restore_structure(
     image: &[u8],
     home: StructuralRuntimePlace,
 ) -> Result<ConstructorStorage, TerminalInterpretError> {
+    let geometry = match target {
+        Some(_) => ImageGeometry::new(execution, target)?,
+        None => ImageGeometry::for_execution(execution),
+    };
     let mut decoder = ValueImageDecoder {
         execution,
         storage: ConstructorStorage::new(execution.account.as_ref()),
         home,
         active: Vec::new(),
-        geometry: ImageGeometry::new(execution, target)?,
+        geometry,
         byte_order: super::byte_order(execution, target),
     };
     decoder.structure(ty, image)?;

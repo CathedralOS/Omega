@@ -73,6 +73,12 @@ pub(crate) enum ResidentStorageSlot {
         compatibility: access_admission::InitializationResourceCompatibility,
         _lease: Option<EvaluationStorageLease>,
     },
+    PlainElements {
+        window: ProviderStorageBinding,
+        elements: std::sync::Arc<
+            crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence,
+        >,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -120,7 +126,9 @@ impl RuntimeProviderStorage {
             return false;
         }
         if binding.resident != arena::Handle::default() {
-            let ResidentStorageSlot::Live { window, .. } = self.residents.get(binding.resident)
+            let (ResidentStorageSlot::Live { window, .. }
+            | ResidentStorageSlot::PlainElements { window, .. }) =
+                self.residents.get(binding.resident)
             else {
                 return false;
             };

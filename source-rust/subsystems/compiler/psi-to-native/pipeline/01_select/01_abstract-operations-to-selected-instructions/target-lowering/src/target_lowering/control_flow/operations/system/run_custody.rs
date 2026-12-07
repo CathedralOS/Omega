@@ -478,11 +478,12 @@ pub(crate) fn lower_byte_run(
                     result_count_offset,
                     result_byte_size: result_shape.byte_size,
                     result_alignment: u32::from(result_shape.alignment),
+                    element_layout: None,
                 });
             site.provenance.operations.push(*psi_operation);
             Ok(())
         }
-        ByteRunOperation::RetireByteRun => {
+        ByteRunOperation::RetireByteRun | ByteRunOperation::RetirePlainRun => {
             let contract = terminal_semantics::byte_run_retire_contract(
                 site.types.catalog().as_slice(),
                 declaration,
@@ -526,4 +527,95 @@ pub(crate) fn lower_byte_run(
             )
         }
     }
+}
+
+pub(crate) fn lower_zeroed_run(
+    operation: &AbstractOperation,
+    site: &mut RowSite<'_>,
+    declaration: &BoundaryMachineDeclaration,
+    settlement: &BoundarySettlementBinding,
+    element: semantic_vocabulary::StructuralTypeId,
+) -> Result<(), LoweringError> {
+    let AbstractOperation::BoundaryCall {
+        psi_operation,
+        boundary,
+        structural_arguments,
+        arguments,
+        result: AbstractBoundaryResult::Structural(result),
+        ..
+    } = operation
+    else {
+        return Err(LoweringError::unsupported_control_flow(
+            site.function.machine,
+        ));
+    };
+    let invalid = |reason| LoweringError::InvalidAccessLifecycle {
+        machine: site.function.machine,
+        operation: *psi_operation,
+        boundary: *boundary,
+        reason,
+    };
+    if settlement.execution
+        != BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::ZeroedRun)
+    {
+        return Err(invalid("zeroed run custody changed its admitted execution"));
+    }
+    let contract = terminal_semantics::zeroed_run_initialize_contract(
+        site.types.catalog().as_slice(),
+        declaration,
+    )
+    .map_err(invalid)?;
+    if contract.element != element {
+        return Err(invalid(
+            "zeroed run custody changed its admitted element type",
+        ));
+    }
+    let [source] = structural_arguments.as_slice() else {
+        return Err(invalid(
+            "zeroed-run initialization requires one owned extent",
+        ));
+    };
+    if !arguments.is_empty()
+        || source.access != StructuralAccess::Owned
+        || result.structural_type != contract.result.structural_type
+        || result.multiplicity != contract.result.multiplicity
+    {
+        return Err(invalid(
+            "zeroed-run initialization changed its admitted invocation",
+        ));
+    }
+    let root_type = site
+        .live
+        .structural_observation_type(site.function, source.place)
+        .ok_or_else(|| invalid("zeroed-run initialization lost its source root"))?;
+    let (source_base_offset, source_length_offset) =
+        extent_field_offsets(root_type, &source.path, contract.run, site.types)?;
+    let (result_base_offset, result_length_offset, result_count_offset) =
+        run_field_offsets(result.structural_type, &[], contract.run, site.types)?;
+    let result_shape = crate::target_lowering::structural_layout::structural_shape(
+        result.structural_type,
+        site.types,
+    )?;
+    let element_shape =
+        crate::target_lowering::structural_layout::structural_shape(contract.element, site.types)?;
+    let result_home = site.establish_home(*psi_operation, result)?;
+    site.operations
+        .push(target_operations::TargetUnitOperation::InitializeByteRun {
+            psi_operation: *psi_operation,
+            result_home,
+            source: source.clone(),
+            source_base_offset,
+            source_length_offset,
+            result_base_offset,
+            result_length_offset,
+            result_count_offset,
+            result_byte_size: result_shape.byte_size,
+            result_alignment: u32::from(result_shape.alignment),
+            element_layout: Some((
+                u64::from(element_shape.byte_size),
+                u32::from(element_shape.alignment),
+            )),
+        });
+    site.provenance.operations.push(*psi_operation);
+    Ok(())
 }

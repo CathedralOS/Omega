@@ -73,6 +73,7 @@ fn compiler_builtin_execution(
         CompilerIntrinsicExecutionIdentity::ByteRun(operation) => {
             Some(CompilerBuiltinExecution::ByteRun(operation))
         }
+        CompilerIntrinsicExecutionIdentity::ZeroedRun => Some(CompilerBuiltinExecution::ZeroedRun),
         CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart => {
             Some(CompilerBuiltinExecution::ProgramImageRetainedSuffixStart)
         }

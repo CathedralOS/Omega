@@ -298,7 +298,8 @@ pub(crate) fn settle_empty_releases<'execution>(
                         )
                         .map_err(fail)?;
                     }
-                    language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => {
+                    language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun
+                    | language_core::sealed_intrinsics::ByteRunOperation::RetirePlainRun => {
                         terminal_semantics::byte_run_retire_contract(
                             &module.types.structural_types,
                             boundary,
@@ -309,6 +310,25 @@ pub(crate) fn settle_empty_releases<'execution>(
                 (
                     CompilerIntrinsicExecutionIdentity::ByteRun(operation),
                     target_vocabulary::BoundaryRealization::ByteRun(operation),
+                )
+            }
+            Some(CheckedBoundaryExecution::ZeroedRun { element }) => {
+                let fail = |reason: &str| {
+                    vec![
+                        Diagnostic::error(format!("zeroed run {:?}: {reason}", boundary.id,))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                            ),
+                    ]
+                };
+                terminal_semantics::zeroed_run_initialize_contract(
+                    &module.types.structural_types,
+                    boundary,
+                )
+                .map_err(fail)?;
+                (
+                    CompilerIntrinsicExecutionIdentity::ZeroedRun,
+                    target_vocabulary::BoundaryRealization::ZeroedRun { element },
                 )
             }
             _ => continue,

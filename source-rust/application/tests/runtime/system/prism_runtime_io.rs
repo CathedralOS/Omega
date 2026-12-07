@@ -1339,3 +1339,282 @@ fn interpreted_linux_cli_entry_borrows_forwarded_utf8_arguments() {
         );
     }
 }
+
+#[test]
+fn zeroed_run_in_place_initialization_and_plain_retirement_agree_across_psi_and_native() {
+    let scratch = TemporaryDirectory::create("omega_zeroed_run_in_place", false).unwrap();
+    let app_dir = scratch.path().join("pos");
+    fs::create_dir(&app_dir).unwrap();
+    fs::write(
+        app_dir.join("main.omg"),
+        r#"use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
+use {system}/console.omg as console;
+use {system}/virtual_memory.omg as vm;
+
+public domain<T> T::PagePlacement;
+
+public data Mode [copy] {
+    case Idle;
+    case Running(code: u64);
+}
+
+public data BigState {
+    tag: u64;
+    mode: Mode;
+    words: [u64; 4096];
+}
+
+machine fail() reaches none crashes Trap ensures false {
+    crash Trap;
+}
+
+public machine main()
+reaches |vm|::OsPageMemory, |process|::StandardOutput
+crashes? Trap crashes? Abort {
+    transition |vm|::VirtualMemoryHost::try_allocate(65536u64) {
+        |vm|::VirtualMemoryResult::Ok { extent } -> with_big(move extent),
+        |vm|::VirtualMemoryResult::Failed { code } -> fail_code(code)
+    }
+
+    machine fail_code(_code: i32) reaches none crashes? Trap {
+        fail();
+    }
+
+    machine with_big(
+        big_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    )
+    reaches |vm|::OsPageMemory, |process|::StandardOutput
+    crashes? Trap crashes? Abort {
+        let big_len: u64 = big_ext.length;
+        mutable big_run: |run|::Run<BigState in PagePlacement, BigState> in |run|::Run::Live<BigState in PagePlacement, BigState> =
+            |run|::Run::initialize_zeroed::<BigState in PagePlacement, BigState>(move big_ext);
+        let fit_ok: bool = check_big(@big_run);
+        let mut_ok: bool = mutate_and_verify(@mutable big_run);
+        let retired_big: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+            |run|::Run::retire_plain::<BigState in PagePlacement, BigState>(move big_run);
+        let big_retire_ok: bool = retired_big.length == big_len;
+        |vm|::VirtualMemoryHost::deallocate(move retired_big);
+
+        // Undersized 4 KiB extent cannot hold a >32 KiB BigState -> count == 0.
+        transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+            |vm|::VirtualMemoryResult::Ok { extent } ->
+                with_small(move extent, fit_ok && mut_ok && big_retire_ok),
+            |vm|::VirtualMemoryResult::Failed { code } -> fail_code(code)
+        }
+    }
+
+    machine with_small(
+        small_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+        prior_ok: bool
+    )
+    reaches |vm|::OsPageMemory, |process|::StandardOutput
+    crashes? Trap crashes? Abort {
+        let small_run: |run|::Run<BigState in PagePlacement, BigState> in |run|::Run::Live<BigState in PagePlacement, BigState> =
+            |run|::Run::initialize_zeroed::<BigState in PagePlacement, BigState>(move small_ext);
+        let small_ok: bool = small_run.count == 0u64;
+        let retired_small: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+            |run|::Run::retire_plain::<BigState in PagePlacement, BigState>(move small_run);
+        |vm|::VirtualMemoryHost::deallocate(move retired_small);
+
+        transition prior_ok && small_ok {
+            true -> ok(),
+            false -> fail()
+        }
+    }
+
+    machine check_big(
+        r: @|run|::Run<BigState in PagePlacement, BigState> in |run|::Run::Live<BigState in PagePlacement, BigState>
+    ) -> bool reaches none {
+        let ro0: @[BigState] = |run|::Run::as_slice(r);
+        transition ro0.length == 1u64 {
+            true -> verify_zeroed(ro0),
+            false -> (false)
+        }
+    }
+
+    machine verify_zeroed(ro0: @[BigState]) -> bool
+    requires ro0.length == 1u64
+    reaches none {
+        ro0[0].tag == 0u64 && ro0[0].words[0] == 0u64 && ro0[0].words[4095] == 0u64
+    }
+
+    machine mutate_and_verify(
+        r: @mutable |run|::Run<BigState in PagePlacement, BigState> in |run|::Run::Live<BigState in PagePlacement, BigState>
+    ) -> bool reaches none {
+        let rw: @mutable [BigState] = |run|::Run::as_mut_slice(r);
+        transition rw.length == 1u64 {
+            true -> exercise_mut(rw),
+            false -> (false)
+        }
+    }
+
+    machine exercise_mut(rw: @mutable [BigState]) -> bool
+    requires rw.length == 1u64
+    reaches none {
+        rw[0].tag = 42u64;
+        rw[0].mode = Mode::Running { code: 7u64 };
+        mutate_ref(@mutable rw[0]);
+        verify_ref(@rw[0])
+    }
+
+    machine mutate_ref(state: @mutable BigState) reaches none {
+        state.words[0] = 111u64;
+        state.words[4095] = 999u64;
+    }
+
+    machine verify_ref(state: @BigState) -> bool reaches none {
+        let mode_ok: bool = match state.mode {
+            Mode::Running { code } -> code == 7u64,
+            _ -> false
+        };
+        mode_ok && state.tag == 42u64 && state.words[0] == 111u64 && state.words[4095] == 999u64
+    }
+
+    machine ok() reaches |process|::StandardOutput {
+        |console|::Console::write_line("ZEROED_RUN_OK");
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app_dir.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/virtual_memory.omg as vm;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "zeroed_run_pos" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|vm|::OsPageMemory>(plan),
+        Build::service::<|process|::StandardOutput>(plan)
+    ];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+
+    let out_dir = scratch.path().join("out_all");
+    let mut build_cmd = Command::new(omega_bin());
+    build_cmd
+        .current_dir(&app_dir)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+        .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
+        .stdin(Stdio::null())
+        .arg("build");
+    for target in all_targets() {
+        build_cmd.args(["--target", target]);
+    }
+    let build_out = build_cmd
+        .args(["--build-dir", out_dir.to_str().unwrap(), "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        build_out.status.success(),
+        "6-target build failed:\n{}",
+        show(&build_out)
+    );
+    for target in all_targets() {
+        let exe = out_dir.join(target).join(if target.starts_with("windows") {
+            "omega-program.exe"
+        } else {
+            "omega-program"
+        });
+        assert!(exe.is_file(), "missing native executable {}", exe.display());
+        if target == host_target() {
+            let native = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
+            assert!(native.status.success(), "native failed: {}", show(&native));
+            assert_eq!(native.stdout, b"ZEROED_RUN_OK\n");
+
+            let psi = Command::new(omega_bin())
+                .current_dir(&app_dir)
+                .env("OMEGA_LIBRARY_ROOT", library_root())
+                .stdin(Stdio::null())
+                .args(["run", "--target", target, "build.omg"])
+                .output()
+                .unwrap();
+            assert!(psi.status.success(), "Psi failed: {}", show(&psi));
+            assert_eq!(psi.stdout, native.stdout);
+        }
+    }
+
+    // Negative twin: linear element type must be refused by Run::initialize_zeroed.
+    let neg_lin = scratch.path().join("neg_linear");
+    fs::create_dir(&neg_lin).unwrap();
+    fs::write(
+        neg_lin.join("main.omg"),
+        r#"use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
+use {system}/virtual_memory.omg as vm;
+
+public domain<T> T::PagePlacement;
+
+public data Ticket [linear] {
+    id: u64;
+}
+
+public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
+    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+        |vm|::VirtualMemoryResult::Ok { extent } -> use_storage(move extent),
+        |vm|::VirtualMemoryResult::Failed { code } -> drop_code(code)
+    }
+
+    machine drop_code(_code: i32) reaches none {}
+
+    machine use_storage(
+        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    ) reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
+        let r: |run|::Run<Ticket in PagePlacement, Ticket> in |run|::Run::Live<Ticket in PagePlacement, Ticket> =
+            |run|::Run::initialize_zeroed::<Ticket in PagePlacement, Ticket>(move storage);
+        let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+            |run|::Run::retire_plain::<Ticket in PagePlacement, Ticket>(move r);
+        |vm|::VirtualMemoryHost::deallocate(move retired);
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        neg_lin.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory.omg as vm;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "neg_linear" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(plan)];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+    let neg = Command::new(omega_bin())
+        .current_dir(&neg_lin)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .stdin(Stdio::null())
+        .args(["--check", "--target", host_target(), "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        !neg.status.success(),
+        "linear element type must be refused by Run::initialize_zeroed / Run::retire_plain"
+    );
+}

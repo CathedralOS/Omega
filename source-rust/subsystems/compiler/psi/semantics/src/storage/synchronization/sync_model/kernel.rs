@@ -629,9 +629,7 @@ mod tests {
             )
             .is_some()
         );
-        assert!(
-            check_wait_discharge(&[(p_a, WriteEffect::FetchOrConst(1))], &[p0, p1]).is_none()
-        );
+        assert!(check_wait_discharge(&[(p_a, WriteEffect::FetchOrConst(1))], &[p0, p1]).is_none());
     }
 
     #[test]

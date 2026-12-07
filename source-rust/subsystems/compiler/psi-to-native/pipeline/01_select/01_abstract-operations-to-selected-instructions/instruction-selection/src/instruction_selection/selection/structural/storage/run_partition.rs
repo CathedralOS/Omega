@@ -314,6 +314,7 @@ pub(crate) fn emit(
             result_count_offset,
             result_byte_size,
             result_alignment,
+            element_layout,
         } => {
             let slot = builder.transport.push_structural_local_slot(
                 row.operation,
@@ -334,7 +335,77 @@ pub(crate) fn emit(
             let length = load_field(builder, row, result.place, src_ptr, *source_length_offset)?;
             super::super::local_storage::store(builder, row, slot, *result_base_offset, base)?;
             super::super::local_storage::store(builder, row, slot, *result_length_offset, length)?;
-            super::super::local_storage::store(builder, row, slot, *result_count_offset, length)?;
+            let count = if let Some((elem_size, elem_align)) = *element_layout {
+                let size_reg = super::super::fragmented_scalar::constant(
+                    builder,
+                    row,
+                    result.place,
+                    elem_size,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::CompareI64,
+                    builder.constraints.keys.compare_i64,
+                    &[size_reg, length],
+                    provenance(row),
+                )?;
+                let size_ok = transport_register(builder, result.place, 0)?;
+                builder.emit(
+                    SelectedInstructionKind::MaterializeBooleanU64LessOrEqual,
+                    builder.constraints.keys.materialize_boolean,
+                    &[size_ok],
+                    provenance(row),
+                )?;
+                let ok = if elem_align > 1 {
+                    let align_mask = super::super::fragmented_scalar::constant(
+                        builder,
+                        row,
+                        result.place,
+                        u64::from(elem_align - 1),
+                    )?;
+                    let zero =
+                        super::super::fragmented_scalar::constant(builder, row, result.place, 0)?;
+                    let rem = super::super::fragmented_scalar::binary(
+                        builder,
+                        row,
+                        result.place,
+                        SelectedInstructionKind::BitwiseAndI64,
+                        base,
+                        align_mask,
+                    )?;
+                    let align_ok = is_zero_flag(builder, row, result.place, rem, zero)?;
+                    super::super::fragmented_scalar::binary(
+                        builder,
+                        row,
+                        result.place,
+                        SelectedInstructionKind::BitwiseAndI64,
+                        size_ok,
+                        align_ok,
+                    )?
+                } else {
+                    size_ok
+                };
+                if elem_size > 0 {
+                    let zero_count = super::super::fragmented_scalar::binary(
+                        builder,
+                        row,
+                        result.place,
+                        SelectedInstructionKind::WrappingMultiplyI64,
+                        size_reg,
+                        ok,
+                    )?;
+                    let cursor = transport_register(builder, result.place, 0)?;
+                    builder.emit(
+                        SelectedInstructionKind::ZeroBytes,
+                        builder.constraints.keys.zero_bytes.ok_or_else(invalid)?,
+                        &[base, zero_count, cursor],
+                        provenance(row),
+                    )?;
+                }
+                ok
+            } else {
+                length
+            };
+            super::super::local_storage::store(builder, row, slot, *result_count_offset, count)?;
             builder.transport.pointers.push((result.place, pointer));
             Ok(())
         }

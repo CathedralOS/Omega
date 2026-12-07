@@ -335,7 +335,11 @@ pub fn encode_boundary_execution_identity(
             bytes.push(match operation {
                 language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => 0,
                 language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => 1,
+                language_core::sealed_intrinsics::ByteRunOperation::RetirePlainRun => 2,
             });
+        }
+        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::ZeroedRun) => {
+            bytes.push(16);
         }
         BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::StaticInterrupt {
             boundary,
@@ -437,7 +441,12 @@ pub fn encode_binding(bytes: &mut Vec<u8>, binding: &BoundarySettlementBinding) 
                 bytes.push(match operation {
                     language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => 0,
                     language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => 1,
+                    language_core::sealed_intrinsics::ByteRunOperation::RetirePlainRun => 2,
                 });
+            }
+            BoundaryRealization::ZeroedRun { element } => {
+                bytes.push(17);
+                bytes.extend_from_slice(&element.get().to_le_bytes());
             }
             BoundaryRealization::StaticInterrupt {
                 boundary,

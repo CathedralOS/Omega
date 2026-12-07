@@ -21,6 +21,7 @@ pub enum CompilerIntrinsicExecutionIdentity {
     RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
     RunSlice(language_core::sealed_intrinsics::RunSliceOperation),
     ByteRun(language_core::sealed_intrinsics::ByteRunOperation),
+    ZeroedRun,
     AccessorScalarAccess {
         contract: [u8; 32],
         placement_commitment: [u8; 32],
@@ -221,6 +222,7 @@ enum IntrinsicTag {
     RunPartition = 20,
     RunSlice = 21,
     ByteRun = 22,
+    ZeroedRun = 23,
 }
 
 pub fn compiler_intrinsic_execution_identity_bytes(
@@ -271,9 +273,11 @@ pub fn compiler_intrinsic_execution_identity_bytes(
             bytes[1] = match operation {
                 Op::InitializeZeroedBytes => 0,
                 Op::RetireByteRun => 1,
+                Op::RetirePlainRun => 2,
             };
             IntrinsicTag::ByteRun
         }
+        Execution::ZeroedRun => IntrinsicTag::ZeroedRun,
         Execution::FixedActivation(operation) => {
             use language_core::sealed_intrinsics::ActivationOperation as Op;
             bytes[1] = match operation {

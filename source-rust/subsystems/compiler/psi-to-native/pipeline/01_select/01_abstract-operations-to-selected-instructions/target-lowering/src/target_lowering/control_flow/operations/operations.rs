@@ -1006,6 +1006,20 @@ pub(crate) fn lower_operation(
                     )
                 }
                 BoundarySettlementRealization::Builtin(
+                    BoundaryRealization::ZeroedRun { element },
+                ) => {
+                    let declaration = boundary_machines
+                        .get(boundary)
+                        .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+                    super::run_custody::lower_zeroed_run(
+                        operation,
+                        site,
+                        declaration,
+                        settlement,
+                        *element,
+                    )
+                }
+                BoundarySettlementRealization::Builtin(
                     BoundaryRealization::StaticInterrupt {
                         operation:
                             language_core::static_interrupts::StaticInterruptOperation::Install,

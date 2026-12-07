@@ -2034,13 +2034,17 @@ Tag 15 names RunSlice and carries a `u8` operation byte (0 for shared, 1 for
 mutable); other values reject. It borrows a live contiguous run under ordinary
 native Stable RAM placement as an element slice of `run.count` elements.
 Tag 16 names ByteRun and carries a `u8` operation byte (0 for
-`initialize_zeroed_bytes`, 1 for `retire_byte_run`); other values reject. It
-adopts a zero-filled `Granted & Vacant` OS anonymous page extent as a live
-`u8` run or retires a live `u8` run directly back to its full `Granted & Vacant`
-backing extent.
+`initialize_zeroed_bytes`, 1 for `retire_byte_run`, 2 for `retire_plain`);
+other values reject. It adopts a zero-filled `Granted & Vacant` OS anonymous
+page extent as a live `u8` run or retires a live byte or plain non-linear run
+directly back to its full `Granted & Vacant` backing extent.
 Tag 17 names StaticInterruptArrivalFrame, with no additional tag payload. It
 borrows the captured 21-word x86-64 hardware arrival frame for an active
 `Pending` interrupt acknowledgement.
+Tag 18 names ZeroedRun and carries one `StructuralTypeId` element index. It
+zeroes one aligned element of that type directly inside a `Granted & Vacant`
+extent and adopts it as a live `Run<P, T>` (`count == 1` when `length` and
+alignment satisfy `T`, `count == 0` otherwise).
 Other tags reject. Earlier formats reject at the header, before any table is
 decoded. Marker 275 retained the structural qualification rows and marker 273's
 machine-contract account of public result lifetimes. It refused formats 271,

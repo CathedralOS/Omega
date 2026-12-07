@@ -1579,6 +1579,59 @@ impl<'a> Permissions<'_, 'a> {
                     self.rules(&subject, &subject, operation, requirements)?;
                     return Ok(());
                 }
+                let run_slice_origins = query
+                    .steps
+                    .iter()
+                    .position(|step| {
+                        matches!(
+                            step,
+                            DescriptorContentsStep::Element { .. }
+                                | DescriptorContentsStep::Address(
+                                    crate::descriptor_lifetimes::DescriptorPathSegment::Referent
+                                )
+                        )
+                    })
+                    .and_then(|index| {
+                        let root_type = *self
+                            .descriptor(machine)
+                            .ok()?
+                            .place_types
+                            .get(&query.root)?;
+                        let inline =
+                            query.inline_steps_indexed(self.analysis.type_index(), root_type)?;
+                        if !inline.get(index + 1..)?.iter().all(|is_inline| *is_inline) {
+                            return None;
+                        }
+                        let prefix = DescriptorContentsQuery {
+                            root: query.root,
+                            steps: query.steps[..index].to_vec(),
+                        };
+                        let origins = self
+                            .analysis
+                            .symbolic_contents_origins(machine, position, &prefix)?;
+                        (!origins.is_empty()
+                            && origins.iter().all(|origin| {
+                                let DescriptorSourceOrigin::Provider(provider) = origin else {
+                                    return false;
+                                };
+                                self.module
+                                    .boundary_machine(provider.boundary)
+                                    .and_then(|boundary| boundary.declaration.as_ref())
+                                    .is_some_and(|decl| {
+                                        matches!(
+                                            decl.execution,
+                                            terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                                        )
+                                    })
+                            }))
+                        .then_some(origins)
+                    });
+                if let Some(origins) = run_slice_origins {
+                    for source in origins {
+                        check_source(self, source)?;
+                    }
+                    return Ok(());
+                }
                 return Err(failure(
                     machine,
                     "memory access has no complete live backing",

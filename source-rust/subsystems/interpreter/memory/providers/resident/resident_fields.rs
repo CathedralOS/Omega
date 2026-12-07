@@ -82,14 +82,16 @@ impl RuntimeProviderStorage {
         binding: ProviderStorageBinding,
     ) -> Result<(), TerminalInterpretError> {
         if binding.resident != arena::Handle::default() {
-            let ResidentStorageSlot::Live { cells, .. } = self.residents.get(binding.resident)
-            else {
-                return Err(malformed());
-            };
-            if cells.iter().any(|cell| !cell.vacant_fields.is_empty()) {
-                return Err(TerminalInterpretError::ContentTransformationMismatch(
-                    "resident handback requires every taken field to be refilled",
-                ));
+            match self.residents.get(binding.resident) {
+                ResidentStorageSlot::Live { cells, .. } => {
+                    if cells.iter().any(|cell| !cell.vacant_fields.is_empty()) {
+                        return Err(TerminalInterpretError::ContentTransformationMismatch(
+                            "resident handback requires every taken field to be refilled",
+                        ));
+                    }
+                }
+                ResidentStorageSlot::PlainElements { .. } => {}
+                ResidentStorageSlot::Empty => return Err(malformed()),
             }
         }
         Ok(())

@@ -151,6 +151,7 @@ pub(crate) fn boundary_call_write_effect_for_row(
             terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
                 | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
                 | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
+                | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
         )
     });
     if is_pure_run_custody

@@ -606,6 +606,7 @@ pub enum LegalizedScalarInstructionKind {
         result_count_offset: u32,
         result_byte_size: u32,
         result_alignment: u32,
+        element_layout: Option<(u64, u32)>,
     },
     EstablishRunSlice {
         result: terminal_psi::StructuralOperationResult,

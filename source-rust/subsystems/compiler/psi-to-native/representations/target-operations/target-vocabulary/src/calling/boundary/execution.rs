@@ -458,6 +458,7 @@ pub enum CompilerBuiltinExecution {
     RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
     RunSlice(language_core::sealed_intrinsics::RunSliceOperation),
     ByteRun(language_core::sealed_intrinsics::ByteRunOperation),
+    ZeroedRun,
     StaticInterrupt {
         boundary: semantic_vocabulary::BoundaryMachineId,
         operation: language_core::static_interrupts::StaticInterruptOperation,

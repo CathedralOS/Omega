@@ -458,6 +458,7 @@ impl PolicySource<'_> {
                             | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
                             | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
                             | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
+                            | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
                     )
                 }) || module.access.access_view_plans.iter().any(|plan| {
                     plan.fields.iter().any(|field| {

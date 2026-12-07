@@ -309,7 +309,8 @@ fn boundary_input_origins(
                             declaration,
                         )?;
                     }
-                    language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => {
+                    language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun
+                    | language_core::sealed_intrinsics::ByteRunOperation::RetirePlainRun => {
                         crate::storage::run_custody::byte_run_retire_contract(
                             &module.types.structural_types,
                             declaration,
@@ -318,6 +319,22 @@ fn boundary_input_origins(
                 }
                 if completion_receipts.len() != 1 {
                     return Err("content ancestry byte-run transfer lost an owned input claim");
+                }
+                let mut origins: Vec<ClaimId> = completion_receipts
+                    .iter()
+                    .map(|receipt| receipt.claim)
+                    .collect();
+                origins.sort();
+                origins.dedup();
+                return Ok(origins);
+            }
+            terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. } => {
+                crate::storage::run_custody::zeroed_run_initialize_contract(
+                    &module.types.structural_types,
+                    declaration,
+                )?;
+                if completion_receipts.len() != 1 {
+                    return Err("content ancestry zeroed-run transfer lost an owned input claim");
                 }
                 let mut origins: Vec<ClaimId> = completion_receipts
                     .iter()

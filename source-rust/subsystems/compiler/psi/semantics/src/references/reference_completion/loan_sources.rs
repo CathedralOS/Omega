@@ -1008,8 +1008,11 @@ fn borrowed_loan_sources_with_resolve<'a>(
                         crate::descriptor_results::DescriptorCallOrigin::Argument {
                             source,
                             ..
-                        } => machine.blocks.iter().flat_map(|block| &block.operations).any(
-                            |operation| {
+                        } => machine
+                            .blocks
+                            .iter()
+                            .flat_map(|block| &block.operations)
+                            .any(|operation| {
                                 matches!(
                                     operation.kind,
                                     terminal_psi::OperationKind::EstablishActivationClaim { .. }
@@ -1017,8 +1020,7 @@ fn borrowed_loan_sources_with_resolve<'a>(
                                     .result
                                     .structural()
                                     .is_some_and(|result| result.place == *source)
-                            },
-                        ),
+                            }),
                         _ => false,
                     })
             })

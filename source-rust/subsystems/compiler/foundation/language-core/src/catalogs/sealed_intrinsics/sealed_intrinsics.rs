@@ -94,6 +94,7 @@ impl SealedIntrinsic {
                     CompilerPrimitive::RunPartition(_)
                         | CompilerPrimitive::RunSlice(_)
                         | CompilerPrimitive::ByteRun(_)
+                        | CompilerPrimitive::ZeroedRun
                         | CompilerPrimitive::Collection(_)
                 )
         )
@@ -115,6 +116,7 @@ pub enum CompilerPrimitive {
     RunPartition(RunPartitionOperation),
     RunSlice(RunSliceOperation),
     ByteRun(ByteRunOperation),
+    ZeroedRun,
     NativeBorrow(NativeBorrow),
 }
 
@@ -550,6 +552,7 @@ pub enum RunSliceOperation {
 pub enum ByteRunOperation {
     InitializeZeroedBytes,
     RetireByteRun,
+    RetirePlainRun,
 }
 
 /// Free placed scalar primitives in `layout.omg`.
@@ -1698,10 +1701,24 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "memory/run.omg",
+        "Run::initialize_zeroed",
+        BundledFile::CoreRun,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ZeroedRun),
+    ),
+    row(
+        "memory/run.omg",
         "Run::retire_byte_run",
         BundledFile::CoreRun,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
             ByteRunOperation::RetireByteRun,
+        )),
+    ),
+    row(
+        "memory/run.omg",
+        "Run::retire_plain",
+        BundledFile::CoreRun,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
+            ByteRunOperation::RetirePlainRun,
         )),
     ),
     row(

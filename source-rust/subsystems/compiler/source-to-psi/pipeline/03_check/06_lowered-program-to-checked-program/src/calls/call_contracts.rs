@@ -618,13 +618,10 @@ fn byte_run_returns_memberships(
     module: &TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
 ) -> bool {
-    let Some(terminal_psi::CheckedBoundaryExecution::ByteRun(operation)) = boundary
+    let execution = boundary
         .declaration
         .as_ref()
-        .map(|declaration| declaration.execution)
-    else {
-        return false;
-    };
+        .map(|declaration| declaration.execution);
     let Some(callable) = &boundary.declaration else {
         return false;
     };
@@ -639,8 +636,10 @@ fn byte_run_returns_memberships(
         },
     );
     let (result, carried): (&terminal_psi::BoundaryStructuralResultDeclaration, Vec<_>) =
-        match operation {
-            language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => {
+        match execution {
+            Some(terminal_psi::CheckedBoundaryExecution::ByteRun(
+                language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes,
+            )) => {
                 let Ok(contract) = terminal_semantics::byte_run_initialize_contract(
                     &module.types.structural_types,
                     boundary,
@@ -655,7 +654,25 @@ fn byte_run_returns_memberships(
                 }
                 (contract.result, Vec::new())
             }
-            language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => {
+            Some(terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }) => {
+                let Ok(contract) = terminal_semantics::zeroed_run_initialize_contract(
+                    &module.types.structural_types,
+                    boundary,
+                ) else {
+                    return false;
+                };
+                let [storage] = boundary.structural_parameters.as_slice() else {
+                    return false;
+                };
+                if storage.qualifications.is_empty() {
+                    return false;
+                }
+                (contract.result, Vec::new())
+            }
+            Some(terminal_psi::CheckedBoundaryExecution::ByteRun(
+                language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun
+                | language_core::sealed_intrinsics::ByteRunOperation::RetirePlainRun,
+            )) => {
                 let Ok(contract) = terminal_semantics::byte_run_retire_contract(
                     &module.types.structural_types,
                     boundary,
@@ -676,6 +693,7 @@ fn byte_run_returns_memberships(
                     .collect();
                 (contract.result, carried)
             }
+            _ => return false,
         };
     result.qualifications.iter().all(|id| {
         let Some(domain) = module.structural_domain(*id) else {

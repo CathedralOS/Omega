@@ -277,6 +277,9 @@ pub enum CheckedBoundaryExecution {
     RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
     RunSlice(language_core::sealed_intrinsics::RunSliceOperation),
     ByteRun(language_core::sealed_intrinsics::ByteRunOperation),
+    ZeroedRun {
+        element: semantic_vocabulary::StructuralTypeId,
+    },
     StaticInterruptInstall,
     StaticInterruptContext,
     StaticInterruptBeginCompletion,
@@ -306,6 +309,7 @@ impl CheckedBoundaryExecution {
             | Self::RunPartition(_)
             | Self::RunSlice(_)
             | Self::ByteRun(_)
+            | Self::ZeroedRun { .. }
             | Self::AccessInitialize
             | Self::AccessMoveOut
             | Self::AccessRelocate
@@ -328,6 +332,7 @@ impl CheckedBoundaryExecution {
             | Self::RunPartition(_)
             | Self::RunSlice(_)
             | Self::ByteRun(_)
+            | Self::ZeroedRun { .. }
             | Self::StaticInterruptInstall
             | Self::StaticInterruptContext
             | Self::StaticInterruptBeginCompletion

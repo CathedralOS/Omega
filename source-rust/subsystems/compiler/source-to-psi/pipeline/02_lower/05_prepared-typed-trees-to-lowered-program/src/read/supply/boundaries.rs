@@ -346,7 +346,7 @@ impl Program<'_> {
             if is_placement_lifecycle {
                 self.record_access_lifecycle(context, id, target, &signature)?;
             }
-            self.validate_run_custody_placement(context, target)?;
+            self.validate_run_custody_placement(context, id, target)?;
             return Ok(Some((id, signature)));
         }
         if typed.symbols.sealed_intrinsic(target)
@@ -608,6 +608,7 @@ impl Program<'_> {
     fn validate_run_custody_placement(
         &mut self,
         context: MachineId,
+        boundary: BoundaryMachineId,
         target: SymbolHandle,
     ) -> Checked<()> {
         use crate::body::{Qualification, ValueType};
@@ -626,7 +627,9 @@ impl Program<'_> {
         };
         if !matches!(
             primitive,
-            CompilerPrimitive::RunSlice(_) | CompilerPrimitive::ByteRun(_)
+            CompilerPrimitive::RunSlice(_)
+                | CompilerPrimitive::ByteRun(_)
+                | CompilerPrimitive::ZeroedRun
         ) {
             return Ok(());
         }
@@ -664,14 +667,16 @@ impl Program<'_> {
             };
 
         let (p_ref, t_ref_opt) = match primitive {
-            CompilerPrimitive::RunSlice(_) => {
+            CompilerPrimitive::RunSlice(_)
+            | CompilerPrimitive::ZeroedRun
+            | CompilerPrimitive::ByteRun(ByteRunOperation::RetirePlainRun) => {
                 let Some([p_param, t_param]) = type_params.as_array() else {
-                    return Err(defect("run slice lost its P and T binders"));
+                    return Err(defect("run custody lost its P and T binders"));
                 };
                 let (Some(p_ref), Some(t_ref)) =
                     (bound_type(p_param.symbol), bound_type(t_param.symbol))
                 else {
-                    return Err(defect("run slice needs concrete P and T arguments"));
+                    return Err(defect("run custody needs concrete P and T arguments"));
                 };
                 (p_ref, Some(t_ref))
             }
@@ -708,7 +713,7 @@ impl Program<'_> {
         if let Some(t_ref) = t_ref_opt {
             let t_value = self.value_type(context, t_ref)?;
             if matches!(t_value, ValueType::Rigid(_)) {
-                return Err(unavailable("run slice needs a closed element type"));
+                return Err(unavailable("run custody needs a closed element type"));
             }
             if p_value
                 .qualified(Qualification::NONE)
@@ -742,6 +747,72 @@ impl Program<'_> {
                     ),
                 ));
             }
+            if matches!(primitive, CompilerPrimitive::ZeroedRun) {
+                let ValueType::Record(element_id, t_qual, _) = t_value else {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        "Run::initialize_zeroed requires a structural record, array, or sum element type",
+                    ));
+                };
+                if !t_qual.domains.is_empty() {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        "Run::initialize_zeroed cannot fabricate domain membership on element type",
+                    ));
+                }
+                if self.typed.stored_value_multiplicity(t_ref)
+                    == language_core::Multiplicity::Linear
+                    || self.record_requires_explicit_disposal(
+                        context,
+                        element_id,
+                        &mut Vec::new(),
+                    )?
+                {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        "Run::initialize_zeroed requires a plain non-linear element type without cleanup",
+                    ));
+                }
+                let data = self.data_type(context, element_id)?;
+                if data.has_erased_lifetimes || !data.requires.is_empty() {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        "Run::initialize_zeroed requires an unrestricted element type without erased lifetimes or requires clauses",
+                    ));
+                }
+                self.boundaries.set_zeroed_run_element(boundary, element_id);
+            }
+            if matches!(
+                primitive,
+                CompilerPrimitive::ByteRun(ByteRunOperation::RetirePlainRun)
+            ) {
+                if self.typed.stored_value_multiplicity(t_ref)
+                    == language_core::Multiplicity::Linear
+                {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        "Run::retire_plain cannot retire a linear element type without extraction",
+                    ));
+                }
+                if let ValueType::Record(element_id, _, _) = t_value
+                    && self.record_requires_explicit_disposal(
+                        context,
+                        element_id,
+                        &mut Vec::new(),
+                    )?
+                {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        "Run::retire_plain cannot retire a linear or cleanup-bearing element type without extraction",
+                    ));
+                }
+            }
         } else {
             let is_u8 = matches!(
                 p_value.qualified(Qualification::NONE).map(ValueType::erased),
@@ -762,12 +833,13 @@ impl Program<'_> {
 
         let requires_write = matches!(
             primitive,
-            CompilerPrimitive::RunSlice(RunSliceOperation::Mutable)
+            CompilerPrimitive::RunSlice(RunSliceOperation::Mutable) | CompilerPrimitive::ZeroedRun
         );
         let rejects_value_predicate = matches!(
             primitive,
             CompilerPrimitive::RunSlice(RunSliceOperation::Mutable)
                 | CompilerPrimitive::ByteRun(ByteRunOperation::InitializeZeroedBytes)
+                | CompilerPrimitive::ZeroedRun
         );
 
         for domain in p_qual.domains.members() {
@@ -793,7 +865,7 @@ impl Program<'_> {
                     return Err(crate::reject(
                         context,
                         source,
-                        "mutable or zeroed byte run custody cannot target a predicate-restricted domain",
+                        "mutable or zeroed run custody cannot target a predicate-restricted domain",
                     ));
                 }
             }
@@ -805,7 +877,10 @@ impl Program<'_> {
                         "run custody access policy has not produced a checked placement plan",
                     ));
                 };
-                if matches!(primitive, CompilerPrimitive::RunSlice(_)) {
+                if matches!(
+                    primitive,
+                    CompilerPrimitive::RunSlice(_) | CompilerPrimitive::ZeroedRun
+                ) {
                     if checked.normalized.reach.services().len() != 0
                         || !checked.normalized.readers.is_empty()
                         || !checked.normalized.writers.is_empty()
@@ -813,7 +888,7 @@ impl Program<'_> {
                         return Err(crate::reject(
                             context,
                             source,
-                            "Run::as_slice requires ordinary native Stable RAM placement without custom reach or caller restrictions",
+                            "Run custody requires ordinary native Stable RAM placement without custom reach or caller restrictions",
                         ));
                     }
                     let governed_count = checked
@@ -826,7 +901,7 @@ impl Program<'_> {
                         return Err(crate::reject(
                             context,
                             source,
-                            "Run::as_slice requires every field to allow ordinary native Stable RAM access",
+                            "Run custody requires every field to allow ordinary native Stable RAM access",
                         ));
                     }
                     for (_, observation) in &checked.normalized.observations {
@@ -834,14 +909,14 @@ impl Program<'_> {
                             return Err(crate::reject(
                                 context,
                                 source,
-                                "Run::as_slice cannot view a placement with inaccessible fields",
+                                "Run custody cannot view a placement with inaccessible fields",
                             ));
                         };
                         if *exposure != AccessExposure::Exported {
                             return Err(crate::reject(
                                 context,
                                 source,
-                                "Run::as_slice cannot expose binding-private fields",
+                                "Run custody cannot expose binding-private fields",
                             ));
                         }
                         match demand {
@@ -850,7 +925,7 @@ impl Program<'_> {
                                     return Err(crate::reject(
                                         context,
                                         source,
-                                        "Run::as_slice placement lacks required Stable read/write capability",
+                                        "Run custody placement lacks required Stable read/write capability",
                                     ));
                                 }
                             }
@@ -858,7 +933,7 @@ impl Program<'_> {
                                 return Err(crate::reject(
                                     context,
                                     source,
-                                    "Run::as_slice requires Stable RAM placement, not external or atomic storage",
+                                    "Run custody requires Stable RAM placement, not external or atomic storage",
                                 ));
                             }
                         }
@@ -866,16 +941,77 @@ impl Program<'_> {
                 } else if matches!(
                     primitive,
                     CompilerPrimitive::ByteRun(ByteRunOperation::InitializeZeroedBytes)
+                        | CompilerPrimitive::ZeroedRun
                 ) && checked.normalized.reach.services().len() != 0
                 {
                     return Err(crate::reject(
                         context,
                         source,
-                        "Run::initialize_zeroed_bytes requires ordinary native RAM placement",
+                        "zeroed run initialization requires ordinary native RAM placement",
                     ));
                 }
             }
         }
         Ok(())
+    }
+
+    fn record_requires_explicit_disposal(
+        &mut self,
+        context: MachineId,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        active: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+    ) -> Checked<bool> {
+        use crate::body::{StorageShape, ValueType};
+
+        if active.contains(&record_id) {
+            return Ok(false);
+        }
+        let (is_linear_or_cleanup, children) = {
+            let data = self.data_type(context, record_id)?;
+            let immediate = data.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+                || data.cleanup.is_some()
+                || matches!(
+                    data.shape,
+                    StorageShape::TypeParameter(_)
+                        | StorageShape::Opaque
+                        | StorageShape::BorrowingOpaque { .. }
+                );
+            let mut children = Vec::new();
+            match &data.shape {
+                StorageShape::Record(fields) => {
+                    for field in fields {
+                        if let ValueType::Record(child, _, _) = field.value_type {
+                            children.push(child);
+                        }
+                    }
+                }
+                StorageShape::Sum(cases) => {
+                    for case in cases {
+                        for field in &case.fields {
+                            if let ValueType::Record(child, _, _) = field.value_type {
+                                children.push(child);
+                            }
+                        }
+                    }
+                }
+                StorageShape::FixedArray { element, .. } => {
+                    children.push(*element);
+                }
+                _ => {}
+            }
+            (immediate, children)
+        };
+        if is_linear_or_cleanup {
+            return Ok(true);
+        }
+        active.push(record_id);
+        for child in children {
+            if self.record_requires_explicit_disposal(context, child, active)? {
+                active.pop();
+                return Ok(true);
+            }
+        }
+        active.pop();
+        Ok(false)
     }
 }

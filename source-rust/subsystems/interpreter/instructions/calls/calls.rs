@@ -337,6 +337,15 @@ impl<'artifact> TerminalExecution<'artifact> {
             self.byte_run(operation, byte_op, boundary_declaration, handler)?;
             return Ok(OperationFlow::Advance);
         }
+        if let Some(terminal_psi::CheckedBoundaryExecution::ZeroedRun { element }) =
+            boundary_declaration
+                .declaration
+                .as_ref()
+                .map(|row| row.execution)
+        {
+            self.zeroed_run(operation, element, boundary_declaration, handler)?;
+            return Ok(OperationFlow::Advance);
+        }
         if boundary_declaration
             .declaration
             .as_ref()
