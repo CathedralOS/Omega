@@ -16,25 +16,25 @@ permissions:
   pages: write
   id-token: write
 
+# One deploy at a time, and none cancelled.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
 jobs:
-  deploy:
-    # One deploy at a time, and none cancelled.
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  # Separate build and deploy jobs so upload-pages-artifact finalizes before
+  # deploy-pages queries the artifact index (avoiding the same-job 0-artifact race).
+  build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: |
             wiki/learn
             wiki/status
             wiki/benchmarks
       - id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - name: Stage Pages site
         run: |
           mkdir -p _site _site/status _site/benchmarks
@@ -47,8 +47,16 @@ jobs:
           for item in index.html benchmarks.css benchmarks.js data; do
             cp -r "wiki/benchmarks/$item" "_site/benchmarks/$item"
           done
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
