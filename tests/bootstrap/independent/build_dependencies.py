@@ -426,3 +426,31 @@ def deployments():
     yield 'match-arm-process-exit-unreached-rejected', wire, exit_roots, (
         b'\0' + struct.pack('<II', 1, rows[0][1] + exit_entry_bad.index(b'|process_exit|::ProcessExit::exit_process(42)'))
     )
+
+    # Preserved entry field bounds propagated through unsigned widening casts
+    # and linear combinations (e.g. input_reader.omg build_layout -> layout).
+    field_comb_ok = (
+        b'use {left}/one.omg; use {right}/two.omg; '
+        b'data Box { a: u32; b: u32; } '
+        b'machine layout(x: @mutable Box, extra: u64) -> u8 requires extra <= 2688 { '
+        b'transition extra == 2688 { true -> |two|::two(|one|::one()), _ -> 0 } } '
+        b'machine build_layout(x: @mutable Box) -> u8 requires x.a <= 64, x.b <= 512 { '
+        b'let extra: u64 = x.a as u64 * 2 + x.b as u64 * 5; '
+        b'transition { _ -> layout(x, extra) } } '
+        b'public machine entry_start() -> u8 { '
+        b'mutable box: Box; box.a = 64; box.b = 512; '
+        b'transition box.a <= 64 && box.b <= 512 { true -> build_layout(@mutable box), _ -> 0 } }'
+    )
+    wire, roots, _, _ = case(left + right, entry=field_comb_ok)
+    yield 'field-bound-linear-combination', wire, roots, 42
+
+    for cname, body, marker in [
+        ('field-bound-linear-combination-too-tight-refused',
+         field_comb_ok.replace(b'extra <= 2688', b'extra <= 2687'),
+         b'layout(x, extra)'),
+        ('field-bound-linear-combination-mutated-refused',
+         field_comb_ok.replace(b'let extra: u64 =', b'x.a = 100; let extra: u64 ='),
+         b'layout(x, extra)'),
+    ]:
+        wire, roots, entry_start, _ = case(left + right, entry=body)
+        yield cname, wire, roots, b'\0' + struct.pack('<II', 2, entry_start + body.index(marker))

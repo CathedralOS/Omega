@@ -8782,7 +8782,7 @@ machine OmegaScalarCompiler::prove_bound(
     }
     machine derived() {
         return (minimum <= 0) && (maximum >= 0) &&
-            (self.checked_term_below(state_index, expression, maximum) == 1);
+            (self.checked_term_below(state_index, before, expression, maximum) == 1);
     }
     machine floor(base: i32, amount: i32) {
         transition minimum > amount {
@@ -9056,7 +9056,7 @@ machine OmegaScalarCompiler::guard_bound_pair(@mutable self, root: i32, offset: 
         // checked_unsigned_ceiling returns unknown for a mutable scalar.
         transition (minimum <= 0) && (maximum >= 0) &&
             (omega_unsigned_width(self.cell_types[49152 + subject]) > 0) {
-            true -> ceiling_literal(self.checked_unsigned_ceiling(self.value_states[other], other, 0))
+            true -> ceiling_literal(self.checked_unsigned_ceiling(self.value_states[other], -1, other, 0))
             _ -> return 0
         }
     }
