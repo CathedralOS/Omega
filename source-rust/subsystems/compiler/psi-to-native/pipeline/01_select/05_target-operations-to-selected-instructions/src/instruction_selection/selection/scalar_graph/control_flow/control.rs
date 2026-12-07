@@ -410,6 +410,13 @@ pub(crate) fn build(
                     .checked_sub(1)
                     .and_then(|index| block.instructions.get(index))
             {
+                if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
+                    previous,
+                    &builder.required_values,
+                ) {
+                    suffix_start -= 1;
+                    continue;
+                }
                 let LegalizedScalarInstructionKind::BooleanNot { operand } = previous.kind else {
                     break;
                 };
@@ -425,9 +432,15 @@ pub(crate) fn build(
                 suffix_start -= 1;
             }
             not_rows.reverse();
-            let comparison = suffix_start
-                .checked_sub(1)
-                .and_then(|index| block.instructions.get(index))
+            let comparison = block.instructions[..suffix_start]
+                .iter()
+                .rev()
+                .find(|row| {
+                    !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
+                        row,
+                        &builder.required_values,
+                    )
+                })
                 .filter(|row| {
                     if builder.resolve(base).is_some() {
                         return false;
@@ -754,8 +767,39 @@ fn project_block_storage(
     Ok((transport, source_indices.to_vec()))
 }
 
-/// Walk backward from the branch condition. An extra use stops folding at
-/// that result, but later negations can still use the branch flags.
+fn terminator_requires_value(
+    terminator: &LegalizedScalarTerminator,
+    value: semantic_vocabulary::ValueId,
+    is_required: &impl Fn(semantic_vocabulary::ValueId) -> bool,
+) -> bool {
+    let successor_requires = |successor: &LegalizedScalarSuccessor| {
+        successor
+            .bindings
+            .iter()
+            .any(|binding| is_required(binding.parameter) && binding.argument == value)
+            || successor.structural_bindings.iter().any(|binding| {
+                binding
+                    .indices
+                    .iter()
+                    .any(|index| index.operand.value == value)
+            })
+    };
+    match terminator {
+        LegalizedScalarTerminator::Jump { successor, .. } => successor_requires(successor),
+        LegalizedScalarTerminator::Conditional {
+            condition,
+            when_true,
+            when_false,
+            ..
+        } => *condition == value || successor_requires(when_true) || successor_requires(when_false),
+        _ => terminator.references_value(value),
+    }
+}
+
+/// Walk backward from the branch condition. An extra live use stops folding at
+/// that result, but later negations can still use the branch flags. Dead pure
+/// scalar instructions (such as proof-only `BooleanNot` in a false successor)
+/// will not be emitted and do not prevent fusing the comparison.
 pub(crate) fn branch_suffix_start(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     block: &LegalizedScalarBlock,
@@ -779,9 +823,16 @@ pub(crate) fn branch_suffix_start(
         return start;
     }
     let mut required = *condition;
+    let mut next_live_position = block.instructions.len();
     for (position, row) in block.instructions.iter().enumerate().rev() {
         let Some(result) = row.result else { break };
         if result.value != required {
+            if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
+                row,
+                &is_required,
+            ) {
+                continue;
+            }
             break;
         }
         let preceding = match row.kind {
@@ -805,15 +856,20 @@ pub(crate) fn branch_suffix_start(
                 .iter()
                 .enumerate()
                 .any(|(index, consumer)| {
-                    (owner.id != block.id || index != position + 1)
+                    (owner.id != block.id || index != next_live_position)
+                        && !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
+                            consumer,
+                            &is_required,
+                        )
                         && consumer.references_value(required)
                 })
                 || ((owner.id != block.id || start != block.instructions.len())
-                    && owner.terminator.references_value(required))
+                    && terminator_requires_value(&owner.terminator, required, &is_required))
         }) {
             break;
         }
         start = position;
+        next_live_position = position;
         let Some(operand) = preceding else { break };
         required = operand;
     }
@@ -935,6 +991,171 @@ mod tests {
 
         // Negative: when `v_param` is required, `Compare` must materialize the boolean value first.
         assert_eq!(branch_suffix_start(&source, &block, |v| v == v_param), 1);
+    }
+
+    #[test]
+    fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
+        let i64_ty = ClosedScalarType::Integer(
+            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap(),
+        );
+        let bool_ty = ClosedScalarType::Boolean;
+        let v_lhs = ValueId::new(1).unwrap();
+        let v_rhs = ValueId::new(2).unwrap();
+        let v_cond = ValueId::new(3).unwrap();
+        let v_not = ValueId::new(4).unwrap();
+        let effect = operation_evidence::provenance::EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(HOST()),
+            &CallSignature {
+                parameters: vec![],
+                result: None,
+            },
+        )
+        .unwrap();
+        let build = |return_not: bool| {
+            let entry = LegalizedScalarBlock {
+                id: BlockId::new(1).unwrap(),
+                parameters: vec![],
+                structural_parameters: Vec::new().into(),
+                instructions: vec![LegalizedScalarInstruction {
+                    operation: OperationId::new(1).unwrap(),
+                    result: Some(LegalizedValueDefinition {
+                        value: v_cond,
+                        scalar_type: bool_ty,
+                        definition_site:
+                            operation_evidence::provenance::ValueDefinitionSite::Node {
+                                block: BlockId::new(1).unwrap(),
+                                node: 0,
+                            },
+                    }),
+                    kind: LegalizedScalarInstructionKind::Compare {
+                        predicate: LegalizedScalarComparison::LessThan,
+                        operand_type: i64_ty,
+                        right_operand_type: i64_ty,
+                        left: v_lhs,
+                        right: v_rhs,
+                    },
+                    work: vec![],
+                    effect,
+                    ownership: vec![],
+                }],
+                terminator: LegalizedScalarTerminator::Conditional {
+                    condition: v_cond,
+                    when_true: LegalizedScalarSuccessor {
+                        target: BlockId::new(2).unwrap(),
+                        edge: EdgeId::new(1).unwrap(),
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![],
+                        cleanup_calls: vec![],
+                    },
+                    when_false: LegalizedScalarSuccessor {
+                        target: BlockId::new(3).unwrap(),
+                        edge: EdgeId::new(2).unwrap(),
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![],
+                        cleanup_calls: vec![],
+                    },
+                    effect,
+                    ownership: vec![],
+                },
+            };
+            let true_block = LegalizedScalarBlock {
+                id: BlockId::new(2).unwrap(),
+                parameters: vec![],
+                structural_parameters: Vec::new().into(),
+                instructions: vec![],
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(3).unwrap(),
+                    value: LegalizedScalarReturnValue::Value {
+                        value: v_lhs,
+                        scalar_type: i64_ty,
+                    },
+                    work: vec![],
+                    effect,
+                    ownership: vec![],
+                }),
+            };
+            let false_block = LegalizedScalarBlock {
+                id: BlockId::new(3).unwrap(),
+                parameters: vec![],
+                structural_parameters: Vec::new().into(),
+                instructions: vec![LegalizedScalarInstruction {
+                    operation: OperationId::new(2).unwrap(),
+                    result: Some(LegalizedValueDefinition {
+                        value: v_not,
+                        scalar_type: bool_ty,
+                        definition_site:
+                            operation_evidence::provenance::ValueDefinitionSite::Node {
+                                block: BlockId::new(3).unwrap(),
+                                node: 0,
+                            },
+                    }),
+                    kind: LegalizedScalarInstructionKind::BooleanNot { operand: v_cond },
+                    work: vec![],
+                    effect,
+                    ownership: vec![],
+                }],
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(4).unwrap(),
+                    value: if return_not {
+                        LegalizedScalarReturnValue::Value {
+                            value: v_not,
+                            scalar_type: bool_ty,
+                        }
+                    } else {
+                        LegalizedScalarReturnValue::Value {
+                            value: v_rhs,
+                            scalar_type: i64_ty,
+                        }
+                    },
+                    work: vec![],
+                    effect,
+                    ownership: vec![],
+                }),
+            };
+            LegalizedScalarFunction {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                call_plan: call_plan.clone(),
+                parameters: vec![],
+                entry_block: BlockId::new(1).unwrap(),
+                structural: None,
+                blocks: vec![entry, true_block, false_block],
+            }
+        };
+
+        let geometry = NativeGeometry::new(&[], HOST()).unwrap();
+        // Positive: dead `BooleanNot(v_cond)` in the false block is not required and does not block branch fusion.
+        let dead_fn = build(false);
+        let dead_req = crate::instruction_selection::selection::value_transport::required_values(
+            &dead_fn,
+            &[],
+        );
+        assert!(!dead_req.contains(&v_not));
+        let dead_src = NativeFunction::new(&dead_fn, &geometry);
+        assert_eq!(
+            branch_suffix_start(&dead_src, &dead_fn.blocks[0], |v| dead_req.contains(&v)),
+            0
+        );
+
+        // Negative: live `BooleanNot(v_cond)` returned by the false block keeps `v_cond` materialized.
+        let live_fn = build(true);
+        let live_req = crate::instruction_selection::selection::value_transport::required_values(
+            &live_fn,
+            &[],
+        );
+        assert!(live_req.contains(&v_not));
+        let live_src = NativeFunction::new(&live_fn, &geometry);
+        assert_eq!(
+            branch_suffix_start(&live_src, &live_fn.blocks[0], |v| live_req.contains(&v)),
+            1
+        );
     }
 
     #[test]

@@ -1,5 +1,8 @@
-use legalized_operations::{LegalizedScalarReturnValue, LegalizedScalarTerminator as Terminator};
-use semantic_vocabulary::ValueId;
+use legalized_operations::{
+    LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarReturnValue,
+    LegalizedScalarTerminator as Terminator,
+};
+use semantic_vocabulary::{ClosedScalarType, ValueId};
 
 #[derive(Default)]
 pub(crate) struct RequiredValues {
@@ -13,22 +16,74 @@ impl RequiredValues {
     }
 }
 
-impl Extend<ValueId> for RequiredValues {
-    fn extend<T: IntoIterator<Item = ValueId>>(&mut self, iter: T) {
-        self.values.extend(iter);
-        self.values.sort_unstable();
-        self.values.dedup();
+/// Pure, non-trapping, zero-ownership scalar instructions that fit in a normal
+/// scalar register. When their single result value is never demanded by a live
+/// root, skipping them preserves observable execution while allowing upstream
+/// comparisons to fuse into conditional branches.
+pub(crate) fn is_elidable_pure_scalar(instruction: &LegalizedScalarInstruction) -> bool {
+    if !instruction.ownership.is_empty() {
+        return false;
     }
+    let Some(result) = instruction.result else {
+        return false;
+    };
+    if matches!(result.scalar_type, ClosedScalarType::Integer(integer) if integer.bits() > 64) {
+        return false;
+    }
+    matches!(
+        instruction.kind,
+        LegalizedScalarInstructionKind::BooleanNot { .. }
+            | LegalizedScalarInstructionKind::Compare { .. }
+            | LegalizedScalarInstructionKind::Constant(_)
+            | LegalizedScalarInstructionKind::BitwiseAnd { .. }
+            | LegalizedScalarInstructionKind::BitwiseOr { .. }
+            | LegalizedScalarInstructionKind::BitwiseXor { .. }
+            | LegalizedScalarInstructionKind::BitwiseNot { .. }
+            | LegalizedScalarInstructionKind::WrappingAdd { .. }
+            | LegalizedScalarInstructionKind::WrappingSubtract { .. }
+            | LegalizedScalarInstructionKind::WrappingMultiply { .. }
+            | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
+            | LegalizedScalarInstructionKind::WrappingShiftRight { .. }
+            | LegalizedScalarInstructionKind::SaturatingBinary { .. }
+            | LegalizedScalarInstructionKind::IntegerWiden { .. }
+            | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+    )
+}
+
+#[inline]
+pub(crate) fn is_dead_elidable_scalar_with(
+    instruction: &LegalizedScalarInstruction,
+    is_required: impl Fn(ValueId) -> bool,
+) -> bool {
+    is_elidable_pure_scalar(instruction)
+        && instruction
+            .result
+            .is_some_and(|result| !is_required(result.value))
+}
+
+#[inline]
+pub(crate) fn is_dead_elidable_scalar(
+    instruction: &LegalizedScalarInstruction,
+    required: &RequiredValues,
+) -> bool {
+    is_dead_elidable_scalar_with(instruction, |value| required.contains(&value))
 }
 
 pub(crate) fn required_values(
     function: &legalized_operations::LegalizedScalarFunction,
+    pinned: &[ValueId],
 ) -> RequiredValues {
-    let mut pending = Vec::new();
+    let mut pending = pinned.to_vec();
     let mut incoming: Vec<(ValueId, ValueId)> = Vec::new();
     for block in &function.blocks {
         for instruction in &block.instructions {
-            instruction.visit_scalar_operands(|value| pending.push(value));
+            if is_elidable_pure_scalar(instruction)
+                && let Some(result) = instruction.result
+            {
+                instruction.visit_scalar_operands(|value| incoming.push((result.value, value)));
+            } else {
+                instruction.visit_scalar_operands(|value| pending.push(value));
+            }
         }
         let mut bind = |successor: &legalized_operations::LegalizedScalarSuccessor,
                         pending: &mut Vec<ValueId>| {
