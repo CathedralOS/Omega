@@ -65,13 +65,14 @@ impl<'a> Replay<'a> {
                 };
                 state.slots_mut().insert(
                     DescriptorLocation::whole(row.place),
-                    Some(BTreeSet::from([origin])),
+                    Some(OriginSet::singleton(origin)),
                 );
                 for slot in inventory.slots {
                     if !slot.path.is_empty() {
-                        state
-                            .slots_mut()
-                            .insert(slot.clone(), Some(BTreeSet::from([Origin::Incoming(slot)])));
+                        state.slots_mut().insert(
+                            slot.clone(),
+                            Some(OriginSet::singleton(Origin::Incoming(slot))),
+                        );
                     }
                 }
                 if access != StructuralAccess::WriteOnlyBorrow {
@@ -80,7 +81,7 @@ impl<'a> Replay<'a> {
                             let location = contents.location;
                             state.slots_mut().insert(
                                 location.clone(),
-                                Some(BTreeSet::from([Origin::Incoming(location)])),
+                                Some(OriginSet::singleton(Origin::Incoming(location))),
                             );
                         }
                     }
@@ -157,8 +158,11 @@ impl<'a> Replay<'a> {
                         "projected captured reference crossing needs its actual prestate")
                         });
                     let origin = account.singular_coordinate()?.origin();
-                    let mut values =
-                        self.project(machine, Some(BTreeSet::from([origin])), Some(projection))?;
+                    let mut values = self.project(
+                        machine,
+                        Some(OriginSet::singleton(origin)),
+                        Some(projection),
+                    )?;
                     let Origin::Backing(origin) = values.pop_first()? else {
                         return None;
                     };
@@ -899,7 +903,7 @@ impl<'a> Replay<'a> {
             if carries_backing(shape) {
                 continue;
             }
-            let value = Some(BTreeSet::from([Origin::Storage(parameter.clone())]));
+            let value = Some(OriginSet::singleton(Origin::Storage(parameter.clone())));
             if after.slots.get(parameter) != Some(&value) {
                 after.slots_mut().insert(parameter.clone(), value);
             }
@@ -1133,7 +1137,7 @@ impl<'a> Replay<'a> {
                     destinations.push((location, strong, effect.parameter));
                 }
             }
-            let mut origins = BTreeSet::new();
+            let mut origins = OriginSet::new();
             let mut dropped_retired_incoming = false;
             for origin in &effect.origins {
                 match self.substitute_with_depth(machine, before, call, origin, reads) {
@@ -1181,7 +1185,7 @@ impl<'a> Replay<'a> {
                         let mut destination = result.clone();
                         destination.path.extend_from_slice(path);
                         descriptor_path(self.types, containing_type, &slot.path).ok_or(())?;
-                        let mut origins = BTreeSet::new();
+                        let mut origins = OriginSet::new();
                         let mut known = true;
                         for origin in &slot.origins {
                             if matches!(origin, DescriptorStoredOrigin::Carried { .. }) {
@@ -1224,7 +1228,7 @@ impl<'a> Replay<'a> {
                 let expected = self
                     .unknown_contents_type(machine, &destination)
                     .ok_or("borrowed contents do not match the result's declared type")?;
-                let mut origins = BTreeSet::new();
+                let mut origins = OriginSet::new();
                 for origin in &packet.origins {
                     if let DescriptorStoredOrigin::ProducedContents(produced) = origin {
                         if produced.structural_type != expected {

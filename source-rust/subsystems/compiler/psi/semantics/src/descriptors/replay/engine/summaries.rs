@@ -845,7 +845,7 @@ impl<'a> Replay<'a> {
         } else {
             None
         };
-        let mut written: Vec<(usize, Vec<DescriptorContentsStep>, BTreeSet<Origin>)> = Vec::new();
+        let mut written: Vec<(usize, Vec<DescriptorContentsStep>, OriginSet)> = Vec::new();
         let mut unobserved = Vec::new();
         for row in &machine.places {
             let DescriptorDefinition::Parameter {
@@ -872,10 +872,10 @@ impl<'a> Replay<'a> {
                     if opaque.kind != UnknownContentsKind::Value {
                         return None;
                     }
-                    let incoming = BTreeSet::from([Origin::Incoming(opaque.location.clone())]);
+                    let incoming = OriginSet::singleton(Origin::Incoming(opaque.location.clone()));
                     let expected = self.unknown_contents_type(machine, &opaque.location)?;
                     let mut lost = false;
-                    let mut origins = BTreeSet::new();
+                    let mut origins = OriginSet::new();
                     for exit in completed.values() {
                         // The selected writes are published separately below.
                         let packet = self.read_slot(
@@ -959,7 +959,7 @@ impl<'a> Replay<'a> {
                     .collect()
             };
             for slot in slots {
-                let mut origins = BTreeSet::new();
+                let mut origins = OriginSet::new();
                 let mut lost = false;
                 for exit in &machine.normal_exits {
                     if let Some(state) = completed.get(exit) {
@@ -989,7 +989,7 @@ impl<'a> Replay<'a> {
                 if origins.is_empty() {
                     continue;
                 }
-                if origins == BTreeSet::from([Origin::Incoming(slot.clone())]) {
+                if origins == OriginSet::singleton(Origin::Incoming(slot.clone())) {
                     continue;
                 }
                 written.push((
@@ -1011,7 +1011,7 @@ impl<'a> Replay<'a> {
         for query in contents {
             let (parameter, _, root_type) = self.parameter(machine, query.root)?;
             query.validate(self.types, root_type)?;
-            let mut origins = BTreeSet::new();
+            let mut origins = OriginSet::new();
             for exit in &machine.normal_exits {
                 if let Some(state) = completed.get(exit) {
                     origins.extend(state.effect_contents(&query)?);
@@ -1070,7 +1070,7 @@ impl<'a> Replay<'a> {
     pub(crate) fn symbolic(
         &self,
         machine: &DescriptorMachine,
-        origins: BTreeSet<Origin>,
+        origins: OriginSet,
     ) -> Option<Vec<DescriptorSourceOrigin>> {
         origins
             .into_iter()
@@ -1081,7 +1081,7 @@ impl<'a> Replay<'a> {
                 Origin::Provider(provider) => Some(DescriptorSourceOrigin::Provider(
                     provider.map_dependencies(|dependency| {
                         let mut origins =
-                            self.symbolic(machine, BTreeSet::from([dependency.clone()]))?;
+                            self.symbolic(machine, OriginSet::singleton(dependency.clone()))?;
                         (origins.len() == 1).then(|| origins.remove(0))
                     })?,
                 )),
@@ -1096,7 +1096,7 @@ impl<'a> Replay<'a> {
                 Origin::OwnerBacking(held) => {
                     let symbolic = held.map_owner(|owner| {
                         let mut origins =
-                            self.symbolic(machine, BTreeSet::from([owner.clone()]))?;
+                            self.symbolic(machine, OriginSet::singleton(owner.clone()))?;
                         (origins.len() == 1).then(|| origins.remove(0))
                     })?;
                     Some(DescriptorSourceOrigin::OwnerBacking(symbolic))
@@ -1148,7 +1148,7 @@ impl<'a> Replay<'a> {
     pub(crate) fn resolved(
         &self,
         machine: &DescriptorMachine,
-        origins: BTreeSet<Origin>,
+        origins: OriginSet,
     ) -> Option<Vec<DescriptorCallOrigin>> {
         self.symbolic(machine, origins)?
             .into_iter()

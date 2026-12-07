@@ -5,6 +5,7 @@ use crate::descriptors::descriptor_lifetimes::DescriptorFlowSource;
 use prepared_worker::prepared_worker_summary;
 use std::sync::Arc;
 
+mod origin_set;
 mod prepared_worker;
 mod state;
 mod states;
@@ -14,6 +15,7 @@ mod summaries;
 mod transfer;
 mod write_frames;
 
+pub(crate) use origin_set::OriginSet;
 #[cfg(test)]
 use state::Slots;
 use state::{AliasIndex, TransferDestination, is_empty_case_slot, merge_state, merge_value};
@@ -41,7 +43,7 @@ pub(crate) enum Origin {
     /// through a descriptor that may subsequently be replaced.
     CapturedStorage(StorageResolution),
 }
-pub(crate) type Value = Option<BTreeSet<Origin>>;
+pub(crate) type Value = Option<OriginSet>;
 
 /// One completed preparation owns every observation of a machine. Keeping
 /// these views together prevents a before-call history from being mistaken

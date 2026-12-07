@@ -916,13 +916,14 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
             StructuralTypeId::new(1).unwrap(),
         )],
     };
+    use crate::descriptors::replay::engine::OriginSet;
     assert_eq!(
         replay.read_contents(row, current, &query(4)),
-        Some(BTreeSet::from([origin(1), origin(2)]))
+        Some(OriginSet::from([origin(1), origin(2)]))
     );
     assert_eq!(
         replay.read_contents(row, current, &query(3)),
-        Some(BTreeSet::from([origin(2)]))
+        Some(OriginSet::from([origin(2)]))
     );
     let targets = replay.contents_targets(row, current, &query(4)).unwrap();
     assert_eq!(
@@ -946,7 +947,7 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
         };
         assert_eq!(
             replay.read_contents(row, current, &ordinal),
-            Some(BTreeSet::from([origin(source)]))
+            Some(OriginSet::from([origin(source)]))
         );
     }
     let outside = DescriptorContentsQuery {
@@ -974,7 +975,7 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
                 row,
                 current,
                 &query(4),
-                Some(BTreeSet::from([origin(2)])),
+                Some(OriginSet::from([origin(2)])),
                 &mut replacements
             )
             .is_none(),
@@ -1087,9 +1088,10 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
         root: PlaceId::new(3).unwrap(),
         steps: vec![DescriptorContentsStep::any_element(reference)],
     };
+    use crate::descriptors::replay::engine::OriginSet;
     assert_eq!(
         replay.read_contents(&graph[0], current, &pointer),
-        Some(BTreeSet::from([Origin::Incoming(
+        Some(OriginSet::from([Origin::Incoming(
             DescriptorLocation::whole(PlaceId::new(1).unwrap())
         )]))
     );
@@ -1113,7 +1115,7 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
         replay.read_contents(&graph[0], states.get(&(block, 1)).unwrap(), &direct_query);
     assert_eq!(
         direct,
-        Some(BTreeSet::from([replacement.clone()])),
+        Some(OriginSet::from([replacement.clone()])),
         "the existing direct read after the write"
     );
     assert_ne!(
@@ -1540,12 +1542,12 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         };
         assert_eq!(
             replay.read_contents(receiver, current, &query),
-            Some(BTreeSet::from([Origin::Backing(
-                DescriptorCallOrigin::Argument {
+            Some(crate::descriptors::replay::engine::OriginSet::singleton(
+                Origin::Backing(DescriptorCallOrigin::Argument {
                     source: PlaceId::new(source).unwrap(),
                     projection: Projection::new(&[]),
-                }
-            )]))
+                })
+            ))
         );
     }
     let query = DescriptorContentsQuery {
