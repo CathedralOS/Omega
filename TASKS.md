@@ -7,5 +7,3 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 ## Priority (human-set only)
 
 ## Compiler and proof closure
-
-- **PACKAGES-UPDATE-TIMEOUT.** Fix why `packages update` exceeds the 1,800-second timeout on [pump_network_operating_point](samples/programs/scientific/pump_network_operating_point), then pass its full Linux x86-64 gate against its frozen cases.

@@ -90,3 +90,20 @@ The invalid control calls `branch_total` with a one-element array where the
 machine requires two. Its `expected.txt` pins that diagnostic. The positive control passes a two-element array to the
 same helper and must check successfully. A full solver verification compares
 stdout and exit status on both engines for all 76 cases in `data/expected.json`.
+
+To replay all 76 cases on Linux x86-64, set `OMEGA_LIBRARY_ROOT` to this
+checkout's `source/library` directory and run from the sample directory:
+
+```sh
+omega packages update --target linux_x86_64
+```
+
+If the command requests a review, inspect the proposed changes in the file it
+prints, record your decisions, and run `omega packages update --resume`. Once
+the package manager publishes the lock, build and replay the solver:
+
+```sh
+out=$(mktemp -d)
+omega build --target linux_x86_64 --build-dir "$out/native" build.omg
+python3 validation/check_cases.py "$out/native/omega-program"
+```
