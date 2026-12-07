@@ -432,6 +432,7 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
     let op: u8 = ins.op;
     transition arch == ARCH_A64 {
         true -> match op {
+            0  -> true, // OP_NOP (psi_opt eliminated; emits 0 bytes)
             1  -> true, // OP_CONST_INT
             2  -> true, // OP_READ
             3  -> true, // OP_STORE
@@ -476,6 +477,7 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             _ -> false
         },
         _ -> match op {
+            0  -> true, // OP_NOP (psi_opt eliminated; emits 0 bytes)
             1  -> true, // OP_CONST_INT
             2  -> true, // OP_READ
             3  -> true, // OP_STORE

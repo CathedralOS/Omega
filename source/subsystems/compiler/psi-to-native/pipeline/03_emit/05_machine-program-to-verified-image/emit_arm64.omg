@@ -2075,7 +2075,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         }
     }
     machine emit_jmp(cur_blk: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        transition cur_blk < 128 && inst.arg0 == cur_blk + 1 {
+        transition cur_blk < 255 && inst.arg0 == cur_blk + 1 {
             true -> true, // 0-byte fallthrough!
             _ -> do_j(inst.arg0, out)
         }
@@ -2141,14 +2141,19 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         }
         machine emit_bcond_targets(cur_blk: u64, cond: u32, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
             transition {
-                cur_blk < 128 && f_blk == cur_blk + 1 -> emit_bcond_one(cond, t_blk, out),
-                cur_blk < 128 && t_blk == cur_blk + 1 -> emit_bcond_one(cond ^ 1, f_blk, out),
+                cur_blk < 255 && f_blk == cur_blk + 1 -> emit_bcond_one(cond, t_blk, out),
+                cur_blk < 255 && t_blk == cur_blk + 1 -> emit_bcond_one(cond ^ 1, f_blk, out),
                 _ -> (emit_bcond_one(cond, t_blk, out) && emit_b_one(f_blk, out))
             }
         }
         machine emit_bcond_one(cond: u32, tgt: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
             let p: u64 = out.len;
             push_a64_fixup(out, FIXUP_A64_B19, p, tgt) && emit_word(out, enc_b_cond(cond, 0))
+        }
+        machine emit_cb_one(is_zero: bool, r: u32, tgt: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let p: u64 = out.len;
+            push_a64_fixup(out, FIXUP_A64_B19, p, tgt)
+                && emit_word(out, match is_zero { true -> enc_cbz(r, 0), _ -> enc_cbnz(r, 0) })
         }
         machine emit_b_one(tgt: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
             let p: u64 = out.len;
@@ -2158,9 +2163,17 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             let cr: u8 = |ra|::get_val_reg(plan, cv);
             let r: u32 = match cr != |ra|::REG_NONE { true -> (cr as u32), _ -> REG_X16 };
             let ok0: bool = match cr != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, cv, REG_X16, out) };
-            let p_t: u64 = out.len;
-            let ok1: bool = ok0 && push_a64_fixup(out, FIXUP_A64_B19, p_t, t_blk) && emit_word(out, enc_cbnz(r, 0));
-            ok1 && match cur_blk < 128 && f_blk == cur_blk + 1 { true -> true, _ -> emit_b_one(f_blk, out) }
+            transition !ok0 {
+                true -> false,
+                _ -> emit_cb_targets(cur_blk, r, t_blk, f_blk, out)
+            }
+        }
+        machine emit_cb_targets(cur_blk: u64, r: u32, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            transition {
+                cur_blk < 255 && f_blk == cur_blk + 1 -> emit_cb_one(false, r, t_blk, out),
+                cur_blk < 255 && t_blk == cur_blk + 1 -> emit_cb_one(true, r, f_blk, out),
+                _ -> (emit_cb_one(false, r, t_blk, out) && emit_b_one(f_blk, out))
+            }
         }
     }
     machine emit_call(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
@@ -3199,9 +3212,9 @@ public machine emit_arm64_with_ready_plan(
     requires bi < 256 terminates? {
         out.block_offsets[bi] = out.len;
         let b: |fir|::Block = ir.blocks[bi];
-        let fi: u64 = match b.first_inst <= 1024 { true -> b.first_inst, _ -> 512 };
+        let fi: u64 = match b.first_inst <= 1024 { true -> b.first_inst, _ -> 1024 };
         let ic: u64 = match b.inst_count <= 1024 { true -> b.inst_count, _ -> 0 };
-        let end_i: u64 = match fi + ic <= 512 { true -> (fi + ic), _ -> 512 };
+        let end_i: u64 = match fi + ic <= 1024 { true -> (fi + ic), _ -> 1024 };
         transition walk_insts(prog, ir, plan, cs_base, abi, bi, fi, end_i, out) {
             true -> walk_blocks(prog, ir, plan, cs_base, abi, bi + 1, out),
             _ -> fail_e(out)
@@ -3379,7 +3392,7 @@ public machine emit_arm64_append_debug(
     }
 
     machine find_bp(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, fi: u64, ic: u64) -> u64 terminates? {
-        let end_i: u64 = match fi <= 512 && ic <= 512 && fi + ic <= 512 { true -> (fi + ic), _ -> 512 };
+        let end_i: u64 = match fi <= 1024 && ic <= 1024 && fi + ic <= 1024 { true -> (fi + ic), _ -> 1024 };
         let tp: u64 = scan_t(ir, fi, end_i);
         match tp > 0 { true -> tp, _ -> decl_pos(prog, ir.decl_id) }
     }
