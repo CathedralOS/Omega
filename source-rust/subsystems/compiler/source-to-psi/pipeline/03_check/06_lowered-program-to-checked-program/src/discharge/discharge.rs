@@ -385,7 +385,7 @@ impl Discharge {
         }
 
         let build_seal = |item: SealWork<'_>| -> Checked<ObligationEvidenceSeal> {
-            let (machine, tables, obligation, evidence, sealed_goal, sealed_certificate) =
+            let (machine, tables, obligation, evidence, sealed_goal, mut sealed_certificate) =
                 match item {
                     SealWork::OperationSafety {
                         machine,
@@ -457,12 +457,18 @@ impl Discharge {
                     })
                     .collect::<Checked<Vec<_>>>()
             };
+            let mut assumptions = resolve(&evidence.assumptions)?;
+            let mut axioms = resolve(&evidence.axioms)?;
+            // The published proof has its own premise ordinals. Compact after
+            // projection so a collection proof carries only its terminal bound.
+            verification::compact_premises(&mut sealed_certificate, &mut assumptions, &mut axioms);
+            let axioms = formed_observation_axioms(&sealed_goal, axioms).into_owned();
             ObligationEvidenceSeal::seal(
                 machine,
                 obligation,
-                sealed_goal.clone(),
-                resolve(&evidence.assumptions)?,
-                formed_observation_axioms(&sealed_goal, resolve(&evidence.axioms)?).into_owned(),
+                sealed_goal,
+                assumptions,
+                axioms,
                 sealed_certificate,
             )
             .map_err(|error| Refusal {
