@@ -1525,22 +1525,15 @@ fn machine_candidates(
                             "reference disposition lost its root type",
                         )
                     })?;
-                let (path, _) = crate::descriptor_lifetimes::resolved_path(
-                    &module.types.structural_types,
-                    root_type,
-                    &location.path,
-                    |_, view, _| match terminal_psi::find_structural_type(
-                        &module.types.structural_types,
-                        view,
-                    )?
-                    .shape
-                    {
-                        terminal_psi::StructuralTypeShape::ElementView { element, .. } => {
-                            Some(element)
+                let (path, _) = type_index
+                    .resolved_path(root_type, &location.path, |_, view, _| {
+                        match type_index.find(view)?.shape {
+                            terminal_psi::StructuralTypeShape::ElementView { element, .. } => {
+                                Some(element)
+                            }
+                            _ => None,
                         }
-                        _ => None,
-                    },
-                )
+                    })
                 .ok_or_else(|| {
                     Error::at_position(
                         machine,

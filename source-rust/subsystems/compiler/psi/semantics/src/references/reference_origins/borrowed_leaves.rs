@@ -17,21 +17,16 @@ pub struct BorrowedResultLeaf {
 }
 
 pub fn borrowed_result_leaves<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     multiplicity: StructuralMultiplicity,
     maximum_leaves: usize,
 ) -> Result<Vec<BorrowedResultLeaf>, &'static str> {
     borrowed_result_leaves_with(
-        |id| {
-            let mut declarations = types.clone().filter(|row| row.id == id);
-            let declaration = declarations
-                .next()
-                .ok_or("dynamic result has an unknown structural type")?;
-            if declarations.next().is_some() {
-                return Err("dynamic result has an ambiguous structural type");
-            }
-            Ok(declaration)
+        |id| match (types.unique(id), types.find_declaration(id)) {
+            (Some(declaration), _) => Ok(declaration),
+            (None, Some(_)) => Err("dynamic result has an ambiguous structural type"),
+            (None, None) => Err("dynamic result has an unknown structural type"),
         },
         root,
         multiplicity,

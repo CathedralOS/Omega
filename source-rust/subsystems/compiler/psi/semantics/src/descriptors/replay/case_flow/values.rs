@@ -288,7 +288,12 @@ impl Storage {
                 continue;
             }
             active.clear();
-            contains_case(replay.types, *structural_type, &mut case_types, &mut active);
+            contains_case(
+                &*replay.type_index,
+                *structural_type,
+                &mut case_types,
+                &mut active,
+            );
         }
         roots.sort_unstable_by_key(|(place, _)| *place);
         Self {
@@ -482,8 +487,8 @@ fn owned_local_roots(machine: &DescriptorMachine) -> Vec<PlaceId> {
     roots
 }
 
-pub(crate) fn contains_case(
-    types: &[StructuralTypeDeclaration],
+pub(crate) fn contains_case<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
     structural_type: StructuralTypeId,
     complete: &mut Vec<(StructuralTypeId, bool)>,
     active: &mut Vec<StructuralTypeId>,
@@ -495,12 +500,14 @@ pub(crate) fn contains_case(
         return false;
     }
     active.push(structural_type);
-    let Some(declaration) = find_structural_type(types, structural_type) else {
+    let Some(declaration) = types.find_declaration(structural_type) else {
         active.pop();
         return false;
     };
     let mut child = |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
-        StructuralFieldType::Structural(child) => contains_case(types, child, complete, active),
+        StructuralFieldType::Structural(child) => {
+            contains_case(types.clone(), child, complete, active)
+        }
         _ => false,
     };
     let result = match &declaration.shape {

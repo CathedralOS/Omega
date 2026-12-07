@@ -1,8 +1,5 @@
 use semantic_vocabulary::{IntegerSign, ScalarType, StructuralTypeId};
-use terminal_psi::{
-    ReferenceOriginProjection, StructuralPathSegment, StructuralTypeDeclaration,
-    StructuralTypeShape,
-};
+use terminal_psi::{ReferenceOriginProjection, StructuralPathSegment, StructuralTypeShape};
 
 pub(crate) mod borrowed_leaves;
 pub(crate) mod call_results;
@@ -32,7 +29,7 @@ pub struct ReferenceOriginBinding<'origin> {
 impl ReferenceOriginBinding<'_> {
     pub fn transfers_existing<'types>(
         &self,
-        types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+        types: impl crate::StructuralDeclarations<'types>,
         root: StructuralTypeId,
         access: terminal_psi::StructuralAccess,
     ) -> bool {
@@ -58,7 +55,7 @@ impl ReferenceOriginBinding<'_> {
 }
 
 pub fn bind_reference_origin<'types, 'origin>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     origin: &'origin terminal_psi::ReferenceOriginSource,
 ) -> Result<ReferenceOriginBinding<'origin>, &'static str> {
@@ -103,7 +100,7 @@ pub fn bind_reference_origin<'types, 'origin>(
 }
 
 fn reference_origin_refines<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     actual: &terminal_psi::ReferenceOriginSource,
     allowed: &terminal_psi::ReferenceOriginSource,
@@ -148,7 +145,7 @@ fn reference_origin_refines<'types>(
                 else {
                     return false;
                 };
-                let Some(declaration) = types.clone().find(|row| row.id == endpoint) else {
+                let Some(declaration) = types.find_declaration(endpoint) else {
                     return false;
                 };
                 match projection {
@@ -177,7 +174,7 @@ fn reference_origin_refines<'types>(
 }
 
 pub(crate) fn reference_origin_is_covered<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     actual: &terminal_psi::ReferenceOriginSource,
     allowed: &[terminal_psi::ReferenceOriginSource],
@@ -245,7 +242,7 @@ fn descriptor_region(shape: &StructuralTypeShape) -> bool {
 }
 
 pub fn reference_result_refines_regions<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     parameters: &[terminal_psi::StructuralParameterDeclaration],
     result: &terminal_psi::StructuralResultDeclaration,
     regions: &[terminal_psi::TerminalDynamicReferenceRegion],
@@ -305,7 +302,7 @@ pub fn reference_result_refines_regions<'types>(
 }
 
 pub(crate) fn captured_reference_origin_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[ReferenceOriginProjection],
 ) -> Option<StructuralTypeId> {
@@ -322,7 +319,7 @@ pub(crate) fn captured_reference_origin_type<'types>(
 }
 
 pub fn reference_origin_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[ReferenceOriginProjection],
 ) -> Option<StructuralTypeId> {
@@ -341,7 +338,7 @@ pub fn reference_origin_type<'types>(
 }
 
 fn resolve_reference_origin_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     mut root: StructuralTypeId,
     path: &[ReferenceOriginProjection],
 ) -> Result<StructuralTypeId, &'static str> {
@@ -374,7 +371,7 @@ fn resolve_reference_origin_type<'types>(
 }
 
 fn exact_origin_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<StructuralTypeId> {
@@ -385,7 +382,7 @@ fn exact_origin_type<'types>(
 }
 
 pub fn collection_element_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     collection: StructuralTypeId,
 ) -> Option<StructuralTypeId> {
     let declaration = crate::structural_declaration(types.clone(), collection)?;
@@ -393,11 +390,12 @@ pub fn collection_element_type<'types>(
         StructuralTypeShape::FixedArray { element, .. }
         | StructuralTypeShape::ElementView { element, .. } => Some(element),
         StructuralTypeShape::ByteSequence(_) => {
-            let mut matching = types.filter(|declaration| declaration.scalar_restriction.is_none()
-                && matches!(declaration.shape, StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
-                    if integer.sign() == IntegerSign::Unsigned && integer.bits() == Some(8) && !integer.is_address()));
-            let element = matching.next()?;
-            matching.next().is_none().then_some(element.id)
+            let byte = semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 8).ok()?;
+            types
+                .leaf_declaration(&terminal_psi::StructuralFieldType::Scalar(
+                    ScalarType::Integer(byte),
+                ))
+                .map(|element| element.id)
         }
         _ => None,
     }

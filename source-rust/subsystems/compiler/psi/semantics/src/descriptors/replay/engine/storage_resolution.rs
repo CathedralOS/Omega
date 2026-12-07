@@ -175,7 +175,7 @@ impl<'a> Replay<'a> {
                                     return false;
                                 };
                                 let Some(referent) = crate::reference_origin_type(
-                                    self.types.iter(),
+                                    &*self.type_index,
                                     ty,
                                     &origin_path[..=crossing],
                                 ) else {

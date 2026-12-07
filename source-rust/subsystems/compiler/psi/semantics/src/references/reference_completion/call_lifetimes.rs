@@ -1037,14 +1037,14 @@ fn reference_call_lifetimes_with_index(
         Vec::new()
     } else if let Some(public) = &public {
         super::super::reference_origins::bind_public_reference_call_results(
-            module.types.structural_types.iter(),
+            analysis.type_index(),
             public,
             arguments,
         )
         .map_err(refuse)?
     } else {
         bind_reference_call_results(
-            module.types.structural_types.iter(),
+            analysis.type_index(),
             ReferenceCallContract::Machine {
                 parameters,
                 sources: &actual,
@@ -1159,7 +1159,7 @@ fn reference_call_lifetimes_with_index(
                         crate::runtime_structural_path_tip(type_index, root, &source.path)
                             .and_then(|tip| {
                                 super::super::reference_origins::reference_origin_type(
-                                    module.types.structural_types.iter(),
+                                    type_index,
                                     tip.id,
                                     &bound.suffix[..bound.suffix.len() - 1],
                                 )

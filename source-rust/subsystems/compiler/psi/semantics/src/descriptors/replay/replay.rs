@@ -379,7 +379,12 @@ impl DescriptorSlotKind {
             .is_some_and(|inventory| {
                 !inventory.slots.is_empty() || !inventory.unknown_contents.is_empty()
             })
-            || case_flow::contains_case(types, structural_type, &mut Vec::new(), &mut Vec::new())
+            || case_flow::contains_case(
+                types.iter(),
+                structural_type,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
     }
 
     pub fn tracks_views(self) -> bool {
@@ -1284,12 +1289,7 @@ impl DescriptorSlotKind {
             .is_some_and(|inventory| {
                 !inventory.slots.is_empty() || !inventory.unknown_contents.is_empty()
             })
-            || case_flow::contains_case(
-                types.types(),
-                structural_type,
-                &mut Vec::new(),
-                &mut Vec::new(),
-            )
+            || case_flow::contains_case(types, structural_type, &mut Vec::new(), &mut Vec::new())
     }
 
     pub fn inventory_indexed(

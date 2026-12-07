@@ -84,7 +84,7 @@ impl ReferenceCallSource {
 }
 
 pub fn bind_reference_call_results<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     contract: ReferenceCallContract<'_>,
     arguments: &[StructuralArgument],
 ) -> Result<Vec<ReferenceCallResult>, &'static str> {
@@ -174,7 +174,7 @@ pub fn bind_reference_call_results<'types>(
 }
 
 pub(crate) fn bind_public_reference_call_results<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     slot: &impl terminal_psi::ReferenceResultShape,
     arguments: &[StructuralArgument],
 ) -> Result<Vec<ReferenceCallResult>, &'static str> {
