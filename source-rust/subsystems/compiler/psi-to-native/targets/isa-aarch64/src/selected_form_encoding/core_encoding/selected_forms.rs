@@ -589,6 +589,7 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
             | Kind::ReturnAggregate { .. }
             | Kind::ReturnUnit
             | Kind::ConditionalBranchNonZero
+            | Kind::ConditionalBranchZero
             | Kind::ConditionalBranchU64LessThan
             | Kind::ConditionalBranchI64LessThan => (vec![], vec![], false),
             Kind::RegisterAccess { operation } => {
@@ -654,6 +655,7 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
             }
         }
         Kind::ConditionalBranchNonZero
+        | Kind::ConditionalBranchZero
         | Kind::ConditionalBranchU64LessThan
         | Kind::ConditionalBranchI64LessThan => {
             let mut uses = units("nzcv");

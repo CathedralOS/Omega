@@ -252,6 +252,7 @@ fn declaration(
         barrier: if matches!(
             semantic,
             Semantic::ConditionalBranchNonZero
+                | Semantic::ConditionalBranchZero
                 | Semantic::ConditionalBranchU64LessThan
                 | Semantic::ConditionalBranchI64LessThan
                 | Semantic::ReturnScalar
@@ -614,6 +615,7 @@ fn encoded_effects(
         | Semantic::ExactShiftRightU64 => clobber_flags(vec![0, 1], vec![2]),
         Semantic::Jump
         | Semantic::ConditionalBranchNonZero
+        | Semantic::ConditionalBranchZero
         | Semantic::ConditionalBranchU64LessThan
         | Semantic::ConditionalBranchI64LessThan => {
             let mut effects = plain(vec![], vec![]);
@@ -840,6 +842,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::ShiftRightI64Immediate => crate::encoder_resolved(4, Some(7)),
         Semantic::BitwiseAndI64Mask => crate::encoder_resolved(7, Some(10)),
         Semantic::ConditionalBranchNonZero
+        | Semantic::ConditionalBranchZero
         | Semantic::ConditionalBranchU64LessThan
         | Semantic::ConditionalBranchI64LessThan => crate::encoder_resolved(2, Some(6)),
         Semantic::ReturnScalar | Semantic::ReturnAggregate | Semantic::ReturnUnit => {

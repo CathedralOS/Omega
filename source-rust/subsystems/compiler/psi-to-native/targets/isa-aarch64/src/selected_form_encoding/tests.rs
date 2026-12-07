@@ -1414,3 +1414,67 @@ fn float64_vector128_bridges_elide_same_index_and_encode_fmov_d() {
         Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
     );
 }
+
+#[test]
+fn conditional_branch_zero_encodes_beq_canonical_and_widened_forms() {
+    let p = phys();
+    let k = key(Fam::ConditionalBranchZero);
+
+    // Canonical: `b.eq +8` (cond=EQ=0x0, imm19=2 -> 0x5400_0040).
+    let canonical = encode_aarch64_selected_conditional_branch_form(
+        p,
+        k,
+        Fam::ConditionalBranchZero,
+        Aarch64ConditionalBranchForm::CanonicalWordV1,
+        8,
+    )
+    .unwrap();
+    assert_eq!(canonical.bytes(), le(&[0x5400_0040]));
+    assert_eq!(
+        validate_aarch64_selected_conditional_branch_form(
+            p,
+            k,
+            Fam::ConditionalBranchZero,
+            Aarch64ConditionalBranchForm::CanonicalWordV1,
+            8,
+            canonical.bytes(),
+        )
+        .unwrap(),
+        canonical
+    );
+    // Negative: `b.ne +8` bytes must not validate as `ConditionalBranchZero`.
+    assert!(
+        validate_aarch64_selected_conditional_branch_form(
+            p,
+            k,
+            Fam::ConditionalBranchZero,
+            Aarch64ConditionalBranchForm::CanonicalWordV1,
+            8,
+            &le(&[0x5400_0041]),
+        )
+        .is_err()
+    );
+
+    // Widened: `b.ne +8; b +12` (offset from word 1 at +4 to +16 is +12 -> imm26=3).
+    let widened = encode_aarch64_selected_conditional_branch_form(
+        p,
+        k,
+        Fam::ConditionalBranchZero,
+        Aarch64ConditionalBranchForm::WidenedPairV1,
+        16,
+    )
+    .unwrap();
+    assert_eq!(widened.bytes(), le(&[0x5400_0041, 0x1400_0003]));
+    assert_eq!(
+        validate_aarch64_selected_conditional_branch_form(
+            p,
+            k,
+            Fam::ConditionalBranchZero,
+            Aarch64ConditionalBranchForm::WidenedPairV1,
+            16,
+            widened.bytes(),
+        )
+        .unwrap(),
+        widened
+    );
+}

@@ -317,6 +317,12 @@ mod tests {
                     MachineAlternativeFamily::ConditionalBranchNonZero => {
                         isa_x86_64::encode_x86_64_selected_nonzero_branch_form(physical, key, 0)
                     }
+                    MachineAlternativeFamily::ConditionalBranchZero if short => {
+                        isa_x86_64::encode_x86_64_selected_short_zero_branch_form(physical, key, 0)
+                    }
+                    MachineAlternativeFamily::ConditionalBranchZero => {
+                        isa_x86_64::encode_x86_64_selected_zero_branch_form(physical, key, 0)
+                    }
                     MachineAlternativeFamily::ConditionalBranchU64LessThan => {
                         isa_x86_64::encode_x86_64_selected_u64_less_than_branch_form(
                             physical, key, 0,
@@ -330,9 +336,11 @@ mod tests {
                     _ => panic!("fixture requires a conditional branch"),
                 };
                 let short = MachineAlternativeKey {
-                    variant: u32::from(
-                        key.family != MachineAlternativeFamily::ConditionalBranchNonZero,
-                    ),
+                    variant: u32::from(!matches!(
+                        key.family,
+                        MachineAlternativeFamily::ConditionalBranchNonZero
+                            | MachineAlternativeFamily::ConditionalBranchZero
+                    )),
                     ..key
                 };
                 EncodedControlAlternatives {
@@ -402,6 +410,7 @@ mod tests {
             let terminator = terminator_row(&block.terminator);
             rows.push(match &block.terminator {
                 SelectedTerminator::ConditionalBranch { .. }
+                | SelectedTerminator::ConditionalBranchZero { .. }
                 | selected_instructions::conditional_branch_less_pair_pattern!(..)
                 | SelectedTerminator::Jump { .. } => deferred_row(terminator, alternatives),
                 _ => encoded_row(terminator, footprint, encoded),
@@ -493,6 +502,7 @@ mod tests {
         let physical = isa_x86_64::validated_x86_64_physical_register_model();
         for predicate in [
             ResolvedConditionalBranchPredicate::NonZeroV1,
+            ResolvedConditionalBranchPredicate::ZeroV1,
             ResolvedConditionalBranchPredicate::U64LessThanV1,
             ResolvedConditionalBranchPredicate::I64LessThanV1,
         ] {
@@ -500,6 +510,10 @@ mod tests {
                 ResolvedConditionalBranchPredicate::NonZeroV1 => (
                     SelectedInstructionKind::ConditionalBranchNonZero,
                     MachineAlternativeFamily::ConditionalBranchNonZero,
+                ),
+                ResolvedConditionalBranchPredicate::ZeroV1 => (
+                    SelectedInstructionKind::ConditionalBranchZero,
+                    MachineAlternativeFamily::ConditionalBranchZero,
                 ),
                 ResolvedConditionalBranchPredicate::U64LessThanV1 => (
                     SelectedInstructionKind::ConditionalBranchU64LessThan,
@@ -517,6 +531,13 @@ mod tests {
                         instruction: instruction.clone(),
                         when_nonzero: successor(2),
                         when_zero: successor(1),
+                    }
+                }
+                ResolvedConditionalBranchPredicate::ZeroV1 => {
+                    SelectedTerminator::ConditionalBranchZero {
+                        instruction: instruction.clone(),
+                        when_zero: successor(2),
+                        when_nonzero: successor(1),
                     }
                 }
                 ResolvedConditionalBranchPredicate::U64LessThanV1 => {
@@ -538,11 +559,18 @@ mod tests {
             let near_key = MachineAlternativeKey { family, variant: 0 };
             let short_key = MachineAlternativeKey {
                 family,
-                variant: u32::from(predicate != ResolvedConditionalBranchPredicate::NonZeroV1),
+                variant: u32::from(!matches!(
+                    predicate,
+                    ResolvedConditionalBranchPredicate::NonZeroV1
+                        | ResolvedConditionalBranchPredicate::ZeroV1
+                )),
             };
             let near = match predicate {
                 ResolvedConditionalBranchPredicate::NonZeroV1 => {
                     isa_x86_64::encode_x86_64_selected_nonzero_branch_form(physical, near_key, 1)
+                }
+                ResolvedConditionalBranchPredicate::ZeroV1 => {
+                    isa_x86_64::encode_x86_64_selected_zero_branch_form(physical, near_key, 1)
                 }
                 ResolvedConditionalBranchPredicate::U64LessThanV1 => {
                     isa_x86_64::encode_x86_64_selected_u64_less_than_branch_form(
@@ -559,6 +587,11 @@ mod tests {
             let short = match predicate {
                 ResolvedConditionalBranchPredicate::NonZeroV1 => {
                     isa_x86_64::encode_x86_64_selected_short_nonzero_branch_form(
+                        physical, short_key, 1,
+                    )
+                }
+                ResolvedConditionalBranchPredicate::ZeroV1 => {
+                    isa_x86_64::encode_x86_64_selected_short_zero_branch_form(
                         physical, short_key, 1,
                     )
                 }

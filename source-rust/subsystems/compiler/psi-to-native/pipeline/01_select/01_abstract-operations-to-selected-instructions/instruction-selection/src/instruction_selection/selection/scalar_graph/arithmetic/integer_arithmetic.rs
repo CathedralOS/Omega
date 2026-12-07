@@ -79,6 +79,7 @@ pub(crate) struct FoldedCompareImmediate<'a> {
     pub operand: semantic_vocabulary::ValueId,
     pub constant: semantic_vocabulary::ValueId,
     pub immediate: u16,
+    pub invert_branch: bool,
     pub folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
 }
 
@@ -296,12 +297,13 @@ impl<'a> ImmediateConstants<'a> {
         capabilities: ImmediateCapabilities,
         is_branch_compare: bool,
     ) -> Option<FoldedCompareImmediate<'a>> {
-        let (operand, constant, entry, immediate) =
+        let (operand, constant, entry, immediate, invert_branch) =
             match_compare_immediate(operation, &self.entries, capabilities, is_branch_compare)?;
         Some(FoldedCompareImmediate {
             operand,
             constant,
             immediate,
+            invert_branch,
             folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
         })
     }
@@ -311,6 +313,14 @@ fn decode_u12(value: IntegerValue) -> Option<u16> {
     match value {
         IntegerValue::Unsigned(v) if v <= 4095 => Some(v as u16),
         IntegerValue::Signed(v) if (0..=4095).contains(&v) => Some(v as u16),
+        _ => None,
+    }
+}
+
+fn decode_u12_plus_one(value: IntegerValue) -> Option<u16> {
+    match value {
+        IntegerValue::Unsigned(v) if v < 4095 => Some((v + 1) as u16),
+        IntegerValue::Signed(v) if (-1..4095).contains(&v) => Some((v + 1) as u16),
         _ => None,
     }
 }
@@ -401,6 +411,7 @@ fn match_exact_add_subtract_immediate<'b, 'a>(
     None
 }
 
+#[allow(clippy::type_complexity)]
 fn match_compare_immediate<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     entries: &'b [ConstantEntry<'a>],
@@ -411,6 +422,7 @@ fn match_compare_immediate<'b, 'a>(
     semantic_vocabulary::ValueId,
     &'b ConstantEntry<'a>,
     u16,
+    bool,
 )> {
     let LegalizedScalarInstructionKind::Compare {
         predicate,
@@ -429,36 +441,63 @@ fn match_compare_immediate<'b, 'a>(
     {
         return None;
     }
-    let candidates: &[(semantic_vocabulary::ValueId, semantic_vocabulary::ValueId)] =
-        match predicate {
-            legalized_operations::LegalizedScalarComparison::Equal => {
-                &[(right, left), (left, right)]
+    // Each candidate is `(constant_value, other_operand, plus_one_and_invert)`.
+    // For branch compares on 64-bit normalized integer carriers:
+    // - `k < x`  <=> `!(x < k + 1)` (`plus_one_and_invert = true`, flips branch polarity)
+    // - `x <= k` <=> `x < k + 1`    (`plus_one_and_invert = true`, cancels LessOrEqual's swap)
+    let candidates: &[(
+        semantic_vocabulary::ValueId,
+        semantic_vocabulary::ValueId,
+        bool,
+    )] = match predicate {
+        legalized_operations::LegalizedScalarComparison::Equal => {
+            &[(right, left, false), (left, right, false)]
+        }
+        legalized_operations::LegalizedScalarComparison::LessThan => {
+            if is_branch_compare {
+                &[(right, left, false), (left, right, true)]
+            } else {
+                &[(right, left, false)]
             }
-            legalized_operations::LegalizedScalarComparison::LessThan => &[(right, left)],
-            legalized_operations::LegalizedScalarComparison::LessOrEqual => {
-                if is_branch_compare {
-                    // Branch lowering swaps operands for `LessOrEqual` so `CompareI64(right, left)`
-                    // sets `<` when `right < left` (i.e. `!(left <= right)`).
-                    &[(left, right)]
-                } else {
-                    &[(right, left)]
-                }
+        }
+        legalized_operations::LegalizedScalarComparison::LessOrEqual => {
+            if is_branch_compare {
+                // Branch lowering swaps operands for `LessOrEqual` so `CompareI64(right, left)`
+                // sets `<` when `right < left` (i.e. `!(left <= right)`).
+                &[(left, right, false), (right, left, true)]
+            } else {
+                &[(right, left, false)]
             }
-        };
-    for &(constant_value, other) in candidates {
+        }
+    };
+    for &(constant_value, other, plus_one_and_invert) in candidates {
         let Some(entry) = lookup_constant_entry(entries, constant_value) else {
             continue;
         };
         if entry.scalar_type != operand_type {
             continue;
         }
-        let Some(immediate) = decode_u12(entry.constant) else {
-            continue;
+        let immediate = if plus_one_and_invert {
+            if !matches!(
+                operand_type,
+                semantic_vocabulary::ClosedScalarType::Integer(_)
+            ) {
+                continue;
+            }
+            let Some(imm) = decode_u12_plus_one(entry.constant) else {
+                continue;
+            };
+            imm
+        } else {
+            let Some(imm) = decode_u12(entry.constant) else {
+                continue;
+            };
+            imm
         };
         if immediate != 0 && !capabilities.compare_i64_immediate {
             continue;
         }
-        return Some((other, constant_value, entry, immediate));
+        return Some((other, constant_value, entry, immediate, plus_one_and_invert));
     }
     None
 }
@@ -508,7 +547,7 @@ fn selected_constant_for(
     {
         return Some(constant);
     }
-    if let Some((_, constant, _, _)) =
+    if let Some((_, constant, _, _, _)) =
         match_compare_immediate(instruction, entries, capabilities, is_branch_compare)
     {
         return Some(constant);
@@ -2655,5 +2694,154 @@ mod tests {
                 .is_none()
         );
         let _ = (v_sub_left, v_add_big, v_cmp_eq, v_cmp_le);
+    }
+
+    #[test]
+    fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal() {
+        let i64_type =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap());
+        let u64_type =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let bool_type = ClosedScalarType::Boolean;
+        let v_x = ValueId::new(1).unwrap();
+        let v_u = ValueId::new(2).unwrap();
+        let v_k20 = ValueId::new(3).unwrap();
+        let v_cmp_left_lt = ValueId::new(4).unwrap();
+        let v_km1 = ValueId::new(5).unwrap();
+        let v_cmp_neg_lt = ValueId::new(6).unwrap();
+        let v_k4094 = ValueId::new(7).unwrap();
+        let v_cmp_right_le = ValueId::new(8).unwrap();
+        let v_k4095 = ValueId::new(9).unwrap();
+        let v_cmp_overflow = ValueId::new(10).unwrap();
+
+        let instructions = vec![
+            inst(
+                1,
+                Some(def(3, i64_type)),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(20)),
+            ),
+            inst(
+                2,
+                Some(def(4, bool_type)),
+                LegalizedScalarInstructionKind::Compare {
+                    predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                    operand_type: i64_type,
+                    right_operand_type: i64_type,
+                    left: v_k20,
+                    right: v_x,
+                },
+            ),
+            inst(
+                3,
+                Some(def(5, i64_type)),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(-1)),
+            ),
+            inst(
+                4,
+                Some(def(6, bool_type)),
+                LegalizedScalarInstructionKind::Compare {
+                    predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                    operand_type: i64_type,
+                    right_operand_type: i64_type,
+                    left: v_km1,
+                    right: v_x,
+                },
+            ),
+            inst(
+                5,
+                Some(def(7, u64_type)),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(4094)),
+            ),
+            inst(
+                6,
+                Some(def(8, bool_type)),
+                LegalizedScalarInstructionKind::Compare {
+                    predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                    operand_type: u64_type,
+                    right_operand_type: u64_type,
+                    left: v_u,
+                    right: v_k4094,
+                },
+            ),
+            inst(
+                7,
+                Some(def(9, u64_type)),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(4095)),
+            ),
+            inst(
+                8,
+                Some(def(10, bool_type)),
+                LegalizedScalarInstructionKind::Compare {
+                    predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                    operand_type: u64_type,
+                    right_operand_type: u64_type,
+                    left: v_u,
+                    right: v_k4095,
+                },
+            ),
+        ];
+        let _ = (v_cmp_left_lt, v_cmp_neg_lt, v_cmp_right_le);
+        let func = function_with_instructions(instructions, v_cmp_overflow);
+        let caps = ImmediateCapabilities {
+            architecture: target::Architecture::Aarch64,
+            add_i64_immediate: true,
+            subtract_i64_immediate: true,
+            compare_i64_immediate: true,
+        };
+        let all_results: Vec<ValueId> = func.blocks[0]
+            .instructions
+            .iter()
+            .filter_map(|instruction| instruction.result.map(|result| result.value))
+            .collect();
+        let required_values =
+            crate::instruction_selection::selection::value_transport::required_values(
+                &func,
+                &all_results,
+            );
+        let analyzed = ImmediateConstants::analyze(&func, caps, &[0usize], &[], &required_values);
+
+        // Positive: `20 < x` folds to `!(x < 21)` for branch compares only.
+        let left_lt = analyzed
+            .compare_immediate(&func.blocks[0].instructions[1], caps, true)
+            .unwrap();
+        assert_eq!(left_lt.operand, v_x);
+        assert_eq!(left_lt.immediate, 21);
+        assert!(left_lt.invert_branch);
+        assert!(
+            analyzed
+                .compare_immediate(&func.blocks[0].instructions[1], caps, false)
+                .is_none()
+        );
+
+        // Positive: `-1 < x` folds to `!(x < 0)` for signed branch compares.
+        let neg_lt = analyzed
+            .compare_immediate(&func.blocks[0].instructions[3], caps, true)
+            .unwrap();
+        assert_eq!(neg_lt.operand, v_x);
+        assert_eq!(neg_lt.immediate, 0);
+        assert!(neg_lt.invert_branch);
+
+        // Positive: `u <= 4094` folds to `u < 4095` with `invert_branch` canceling `LessOrEqual`'s
+        // normal `(when_false, when_true)` polarity swap.
+        let right_le = analyzed
+            .compare_immediate(&func.blocks[0].instructions[5], caps, true)
+            .unwrap();
+        assert_eq!(right_le.operand, v_u);
+        assert_eq!(right_le.immediate, 4095);
+        assert!(right_le.invert_branch);
+        // Non-branch `u <= 4094` uses `4094` directly with `MaterializeBooleanU64LessOrEqual`.
+        let non_branch_le = analyzed
+            .compare_immediate(&func.blocks[0].instructions[5], caps, false)
+            .unwrap();
+        assert_eq!(non_branch_le.operand, v_u);
+        assert_eq!(non_branch_le.immediate, 4094);
+        assert!(!non_branch_le.invert_branch);
+
+        // Negative: `u <= 4095` would need `4096`, exceeding the 12-bit immediate range.
+        assert!(
+            analyzed
+                .compare_immediate(&func.blocks[0].instructions[7], caps, true)
+                .is_none()
+        );
     }
 }

@@ -808,6 +808,7 @@ pub(crate) fn footprint(
             }
         }
         Kind::ConditionalBranchNonZero
+        | Kind::ConditionalBranchZero
         | Kind::ConditionalBranchU64LessThan
         | Kind::ConditionalBranchI64LessThan => MachineEncodedEffects {
             external_operand_reads: vec![],

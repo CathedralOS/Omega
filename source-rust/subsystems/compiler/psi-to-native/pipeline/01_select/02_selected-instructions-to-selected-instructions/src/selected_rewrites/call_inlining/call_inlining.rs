@@ -955,6 +955,7 @@ fn check_inline_eligibility(
             SelectedTerminator::Return { .. } => return_block_indices.push(b_idx),
             SelectedTerminator::Jump { .. }
             | SelectedTerminator::ConditionalBranch { .. }
+            | SelectedTerminator::ConditionalBranchZero { .. }
             | SelectedTerminator::ConditionalBranchU64LessThan { .. }
             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
             | SelectedTerminator::OperationTrap { .. } => {}
@@ -2539,6 +2540,10 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
         for block in &function.blocks {
             let fallthrough = match &block.terminator {
                 SelectedTerminator::ConditionalBranch { when_zero, .. }
+                | SelectedTerminator::ConditionalBranchZero {
+                    when_nonzero: when_zero,
+                    ..
+                }
                 | SelectedTerminator::ConditionalBranchU64LessThan {
                     when_not_less: when_zero,
                     ..
@@ -2569,6 +2574,7 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
             let is_cond = matches!(
                 block.terminator,
                 SelectedTerminator::ConditionalBranch { .. }
+                    | SelectedTerminator::ConditionalBranchZero { .. }
                     | SelectedTerminator::ConditionalBranchU64LessThan { .. }
                     | SelectedTerminator::ConditionalBranchI64LessThan { .. }
             );
@@ -2791,6 +2797,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                         b2.terminator,
                         SelectedTerminator::Jump { .. }
                             | SelectedTerminator::ConditionalBranch { .. }
+                            | SelectedTerminator::ConditionalBranchZero { .. }
                             | SelectedTerminator::ConditionalBranchU64LessThan { .. }
                             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
                             | SelectedTerminator::Return { .. }
@@ -2831,6 +2838,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                         SelectedTerminator::Return { instruction, .. }
                         | SelectedTerminator::Jump { instruction, .. }
                         | SelectedTerminator::ConditionalBranch { instruction, .. }
+                        | SelectedTerminator::ConditionalBranchZero { instruction, .. }
                         | SelectedTerminator::ConditionalBranchU64LessThan {
                             instruction, ..
                         }

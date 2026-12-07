@@ -79,6 +79,15 @@ pub fn prepare_block_control(block: &selected_instructions::SelectedBlock) -> En
             when_nonzero: successor(when_nonzero),
             when_zero: successor(when_zero),
         },
+        Term::ConditionalBranchZero {
+            when_zero,
+            when_nonzero,
+            ..
+        } => EncodedLayoutTerminator::ConditionalBranchZero {
+            instruction,
+            when_zero: successor(when_zero),
+            when_nonzero: successor(when_nonzero),
+        },
         Term::ConditionalBranchU64LessThan {
             when_less,
             when_not_less,
@@ -111,6 +120,7 @@ pub fn prepare_row_control(row: &selected_instructions::SelectedInstruction) -> 
         Kind::CompareI64Zero => Op::CompareI64Zero,
         Kind::CopyI64 => Op::CopyI64,
         Kind::ConditionalBranchNonZero => Op::ConditionalBranchNonZero,
+        Kind::ConditionalBranchZero => Op::ConditionalBranchZero,
         Kind::ConditionalBranchU64LessThan => Op::ConditionalBranchU64LessThan,
         Kind::ConditionalBranchI64LessThan => Op::ConditionalBranchI64LessThan,
         selected_instructions::selected_call_pattern!(..) => Op::Call {

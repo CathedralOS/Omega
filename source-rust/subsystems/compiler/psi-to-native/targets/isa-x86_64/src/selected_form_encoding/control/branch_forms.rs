@@ -19,6 +19,12 @@ const NONZERO: BranchSpec = BranchSpec {
     cc: 0x5,
     variants: 1,
 };
+const ZERO: BranchSpec = BranchSpec {
+    family: Family::ConditionalBranchZero,
+    kind: Kind::ConditionalBranchZero,
+    cc: 0x4,
+    variants: 1,
+};
 const U64_LT: BranchSpec = BranchSpec {
     family: Family::ConditionalBranchU64LessThan,
     kind: Kind::ConditionalBranchU64LessThan,
@@ -134,6 +140,40 @@ pub fn validate_x86_64_selected_short_nonzero_branch_form(
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     validate(p, a, NONZERO, Width::Short, disp, bytes)
+}
+
+pub fn encode_x86_64_selected_zero_branch_form(
+    p: &ValidatedPhysicalRegisterModel,
+    a: MachineAlternativeKey,
+    disp: i64,
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    encode(p, a, ZERO, Width::Near, disp)
+}
+
+pub fn validate_x86_64_selected_zero_branch_form(
+    p: &ValidatedPhysicalRegisterModel,
+    a: MachineAlternativeKey,
+    disp: i64,
+    bytes: &[u8],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    validate(p, a, ZERO, Width::Near, disp, bytes)
+}
+
+pub fn encode_x86_64_selected_short_zero_branch_form(
+    p: &ValidatedPhysicalRegisterModel,
+    a: MachineAlternativeKey,
+    disp: i64,
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    encode(p, a, ZERO, Width::Short, disp)
+}
+
+pub fn validate_x86_64_selected_short_zero_branch_form(
+    p: &ValidatedPhysicalRegisterModel,
+    a: MachineAlternativeKey,
+    disp: i64,
+    bytes: &[u8],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    validate(p, a, ZERO, Width::Short, disp, bytes)
 }
 
 pub fn encode_x86_64_selected_u64_less_than_branch_form(

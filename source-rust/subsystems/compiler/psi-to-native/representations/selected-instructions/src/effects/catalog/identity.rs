@@ -581,6 +581,7 @@ macro_rules! effect_tag_arms {
             $enum::BitwiseAndI64Mask => 370,
             $enum::ExactSubtractI64 => 5,
             $enum::ConditionalBranchNonZero => 6,
+            $enum::ConditionalBranchZero => 429,
             $enum::ReturnScalar => 7,
             $enum::ExactSubtractI64Immediate => 8,
             $enum::ReturnUnit => 9,

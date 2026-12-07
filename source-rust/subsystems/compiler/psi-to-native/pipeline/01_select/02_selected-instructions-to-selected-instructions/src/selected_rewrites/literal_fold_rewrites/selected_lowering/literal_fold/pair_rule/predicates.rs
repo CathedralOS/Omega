@@ -79,6 +79,7 @@ pub(crate) fn equality_sensing_reader(kind: SelectedInstructionKind) -> bool {
         kind,
         SelectedInstructionKind::MaterializeBooleanEqual
             | SelectedInstructionKind::ConditionalBranchNonZero
+            | SelectedInstructionKind::ConditionalBranchZero
     )
 }
 

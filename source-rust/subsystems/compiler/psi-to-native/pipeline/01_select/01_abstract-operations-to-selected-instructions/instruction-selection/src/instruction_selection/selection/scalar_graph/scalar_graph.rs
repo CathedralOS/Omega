@@ -285,6 +285,7 @@ pub(crate) fn select_function(
         wide_definitions: Vec::new(),
         scalar_float_plan: ieee_float_arithmetic::ScalarFloatPlan::default(),
         live_float_registers: ieee_float_arithmetic::LiveFloatRegisters::default(),
+        branch_compare_inverted: false,
         transport: structural::Transport {
             place_aliasing: structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(
                 source,
@@ -598,6 +599,7 @@ pub(crate) fn select_function(
         });
         structural::block_entry(source, block, &mut builder)?;
         builder.live_float_registers.begin_block();
+        builder.branch_compare_inverted = false;
         let branch_suffix = branch_suffix_starts[source_index];
         for (operation_index, operation) in block.instructions.iter().enumerate() {
             let open = builder.open_block.ok_or_else(invalid)?;
@@ -1177,6 +1179,7 @@ pub(crate) struct Builder<'a> {
     )>,
     pub(crate) scalar_float_plan: ieee_float_arithmetic::ScalarFloatPlan,
     pub(crate) live_float_registers: ieee_float_arithmetic::LiveFloatRegisters,
+    pub(crate) branch_compare_inverted: bool,
 }
 
 impl Builder<'_> {

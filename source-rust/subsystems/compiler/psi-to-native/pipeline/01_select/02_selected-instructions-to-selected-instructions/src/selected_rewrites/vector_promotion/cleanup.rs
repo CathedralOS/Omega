@@ -817,6 +817,7 @@ pub(super) fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstr
         | SelectedTerminator::HostedExitProcess { instruction, .. }
         | SelectedTerminator::Jump { instruction, .. }
         | SelectedTerminator::ConditionalBranch { instruction, .. }
+        | SelectedTerminator::ConditionalBranchZero { instruction, .. }
         | SelectedTerminator::ConditionalBranchU64LessThan { instruction, .. }
         | SelectedTerminator::ConditionalBranchI64LessThan { instruction, .. }
         | SelectedTerminator::Return { instruction, .. } => &mut instruction.provenance,
@@ -854,6 +855,7 @@ pub(super) fn fold_boolean_branches(
         let mut nzcv_live = matches!(
             block.terminator,
             SelectedTerminator::ConditionalBranch { .. }
+                | SelectedTerminator::ConditionalBranchZero { .. }
                 | SelectedTerminator::ConditionalBranchU64LessThan { .. }
                 | SelectedTerminator::ConditionalBranchI64LessThan { .. }
         );
@@ -911,6 +913,10 @@ pub(super) fn fold_boolean_branches(
     for block in &function.blocks {
         let fallthrough = match &block.terminator {
             SelectedTerminator::ConditionalBranch { when_zero, .. }
+            | SelectedTerminator::ConditionalBranchZero {
+                when_nonzero: when_zero,
+                ..
+            }
             | SelectedTerminator::ConditionalBranchU64LessThan {
                 when_not_less: when_zero,
                 ..

@@ -136,6 +136,9 @@ fn inspect_production_branch(
         ResolvedConditionalBranchPredicate::NonZeroV1 => {
             MachineAlternativeFamily::ConditionalBranchNonZero
         }
+        ResolvedConditionalBranchPredicate::ZeroV1 => {
+            MachineAlternativeFamily::ConditionalBranchZero
+        }
         ResolvedConditionalBranchPredicate::U64LessThanV1 => {
             MachineAlternativeFamily::ConditionalBranchU64LessThan
         }

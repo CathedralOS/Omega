@@ -1048,6 +1048,7 @@ fn reject_barrier(instruction: &SelectedInstruction) -> Result<(), StoredLoadFor
         | ReturnUnit
         | Jump
         | ConditionalBranchNonZero
+        | ConditionalBranchZero
         | ConditionalBranchU64LessThan
         | ConditionalBranchI64LessThan => Err(StoredLoadForwardingError::UnsupportedInstruction),
         _ => Ok(()),

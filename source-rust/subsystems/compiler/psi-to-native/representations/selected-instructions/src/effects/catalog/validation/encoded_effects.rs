@@ -735,6 +735,7 @@ pub(super) fn validate_encoded_effects(
     }
     let control_shape_matches = match declaration.semantic {
         MachineSemanticKind::ConditionalBranchNonZero
+        | MachineSemanticKind::ConditionalBranchZero
         | MachineSemanticKind::ConditionalBranchU64LessThan
         | MachineSemanticKind::ConditionalBranchI64LessThan => {
             encoded.control == MachineEncodedControlEffect::ConditionalRelativeBranchV1

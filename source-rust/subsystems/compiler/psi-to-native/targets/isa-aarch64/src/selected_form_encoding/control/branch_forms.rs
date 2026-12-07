@@ -32,6 +32,7 @@ fn arm(
     }
     match family {
         Fam::ConditionalBranchNonZero => Ok((enc::NE, enc::EQ, Kind::ConditionalBranchNonZero)),
+        Fam::ConditionalBranchZero => Ok((enc::EQ, enc::NE, Kind::ConditionalBranchZero)),
         Fam::ConditionalBranchU64LessThan => {
             Ok((enc::LO, enc::HS, Kind::ConditionalBranchU64LessThan))
         }

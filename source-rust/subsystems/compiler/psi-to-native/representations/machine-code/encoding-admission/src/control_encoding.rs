@@ -50,7 +50,12 @@ pub(crate) fn validate(
         .chain(forms.shortened.iter().map(|row| (2, row)))
     {
         let mut key = machine.alternative.key;
-        if form == 2 && kind != Kind::ConditionalBranchNonZero {
+        if form == 2
+            && !matches!(
+                kind,
+                Kind::ConditionalBranchNonZero | Kind::ConditionalBranchZero
+            )
+        {
             key.variant = 1;
         }
         let expected = match target.architecture {
@@ -66,6 +71,16 @@ pub(crate) fn validate(
                     }
                     Kind::ConditionalBranchNonZero => {
                         isa_x86_64::validate_x86_64_selected_nonzero_branch_form(
+                            physical, key, 0, &row.bytes,
+                        )
+                    }
+                    Kind::ConditionalBranchZero if form == 2 => {
+                        isa_x86_64::validate_x86_64_selected_short_zero_branch_form(
+                            physical, key, 0, &row.bytes,
+                        )
+                    }
+                    Kind::ConditionalBranchZero => {
+                        isa_x86_64::validate_x86_64_selected_zero_branch_form(
                             physical, key, 0, &row.bytes,
                         )
                     }
@@ -109,6 +124,7 @@ pub(crate) fn validate(
                 } else {
                     let family = match kind {
                         Kind::ConditionalBranchNonZero => Family::ConditionalBranchNonZero,
+                        Kind::ConditionalBranchZero => Family::ConditionalBranchZero,
                         Kind::ConditionalBranchU64LessThan => Family::ConditionalBranchU64LessThan,
                         Kind::ConditionalBranchI64LessThan => Family::ConditionalBranchI64LessThan,
                         _ => return Err(Error::ArtifactMismatch),

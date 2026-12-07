@@ -43,6 +43,7 @@ pub(crate) fn encode(
     let family = match kind {
         Kind::Jump => Family::Jump,
         Kind::ConditionalBranchNonZero => Family::ConditionalBranchNonZero,
+        Kind::ConditionalBranchZero => Family::ConditionalBranchZero,
         Kind::ConditionalBranchU64LessThan => Family::ConditionalBranchU64LessThan,
         Kind::ConditionalBranchI64LessThan => Family::ConditionalBranchI64LessThan,
         _ => return Err(Error::ArtifactMismatch),
@@ -62,6 +63,12 @@ pub(crate) fn encode(
                     }
                     Kind::ConditionalBranchNonZero => {
                         isa_x86_64::encode_x86_64_selected_nonzero_branch_form(physical, key, 0)
+                    }
+                    Kind::ConditionalBranchZero if short => {
+                        isa_x86_64::encode_x86_64_selected_short_zero_branch_form(physical, key, 0)
+                    }
+                    Kind::ConditionalBranchZero => {
+                        isa_x86_64::encode_x86_64_selected_zero_branch_form(physical, key, 0)
                     }
                     Kind::ConditionalBranchU64LessThan => {
                         isa_x86_64::encode_x86_64_selected_u64_less_than_branch_form(
@@ -89,7 +96,10 @@ pub(crate) fn encode(
                 None
             } else {
                 let short_key = MachineAlternativeKey {
-                    variant: if kind == Kind::ConditionalBranchNonZero {
+                    variant: if matches!(
+                        kind,
+                        Kind::ConditionalBranchNonZero | Kind::ConditionalBranchZero
+                    ) {
                         key.variant
                     } else {
                         1

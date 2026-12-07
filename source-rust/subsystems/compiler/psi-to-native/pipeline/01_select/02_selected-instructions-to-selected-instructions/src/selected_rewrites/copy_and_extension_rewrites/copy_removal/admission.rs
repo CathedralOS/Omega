@@ -354,6 +354,11 @@ fn terminator_successors_mut(terminator: &mut SelectedTerminator) -> Vec<&mut Se
             when_zero,
             ..
         } => vec![when_nonzero, when_zero],
+        SelectedTerminator::ConditionalBranchZero {
+            when_zero,
+            when_nonzero,
+            ..
+        } => vec![when_zero, when_nonzero],
         selected_instructions::conditional_branch_less_pair_pattern!(
             when_less,
             when_not_less,
