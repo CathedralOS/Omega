@@ -75,12 +75,12 @@ pub(crate) fn build(
         legalized_operations::LegalizedStructuralCaseSource::OperationResult {
             operation,
             result,
-        } => selected_instructions::SelectedCaseDispatchSource::Local {
-            slot: LocalStorageSlotId::Structural {
-                operation: *operation,
-                place: result.place,
-            },
-        },
+        } => operation_result_dispatch_source(
+            *operation,
+            result.place,
+            root_shape.byte_size,
+            &builder.transport.pointers,
+        ),
         legalized_operations::LegalizedStructuralCaseSource::BlockParameter {
             block,
             declaration,
@@ -457,4 +457,59 @@ fn successor(
         cleanup_actions: case.cleanup_actions.clone(),
     });
     Ok(successor)
+}
+
+fn operation_result_dispatch_source(
+    operation: semantic_vocabulary::OperationId,
+    place: PlaceId,
+    byte_size: u32,
+    pointers: &[(PlaceId, VirtualRegisterId)],
+) -> selected_instructions::SelectedCaseDispatchSource {
+    if let Some((_, pointer)) = pointers.iter().find(|(stored, _)| *stored == place) {
+        selected_instructions::SelectedCaseDispatchSource::Borrowed {
+            place,
+            pointer: *pointer,
+            byte_size,
+        }
+    } else {
+        selected_instructions::SelectedCaseDispatchSource::Local {
+            slot: LocalStorageSlotId::Structural { operation, place },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::operation_result_dispatch_source;
+    use selected_instructions::{
+        LocalStorageSlotId, SelectedCaseDispatchSource, VirtualRegisterId,
+    };
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    #[test]
+    fn operation_result_dispatch_uses_aliased_pointer_when_present_and_local_slot_otherwise() {
+        let op = OperationId::new(7).unwrap();
+        let aliased = PlaceId::new(11).unwrap();
+        let unaliased = PlaceId::new(12).unwrap();
+        let ptr = VirtualRegisterId(3);
+        let pointers = [(aliased, ptr)];
+
+        assert_eq!(
+            operation_result_dispatch_source(op, aliased, 16, &pointers),
+            SelectedCaseDispatchSource::Borrowed {
+                place: aliased,
+                pointer: ptr,
+                byte_size: 16,
+            }
+        );
+        assert_eq!(
+            operation_result_dispatch_source(op, unaliased, 16, &pointers),
+            SelectedCaseDispatchSource::Local {
+                slot: LocalStorageSlotId::Structural {
+                    operation: op,
+                    place: unaliased,
+                },
+            }
+        );
+    }
 }
