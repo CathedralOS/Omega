@@ -51,8 +51,8 @@ pub enum TargetUnitOperation {
     InstallStaticInterrupt {
         psi_operation: OperationId,
         boundary: BoundaryMachineId,
-        arguments: [StructuralArgument; 6],
-        indices: [Vec<TargetStructuralRuntimeIndex>; 6],
+        arguments: Vec<StructuralArgument>,
+        indices: Vec<Vec<TargetStructuralRuntimeIndex>>,
         calls: [TargetInstallationCall; 2],
         result_home: TargetUnitScalarHomeRequirement,
     },

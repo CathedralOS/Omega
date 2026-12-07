@@ -102,26 +102,51 @@ pub(crate) fn project(
             calls,
             ..
         } => {
-            let indices = argument_indices(machine, facts, operation, selectors)?;
+            let mut indices = Vec::with_capacity(selectors.len());
+            for selector in selectors {
+                indices.push(retained_operands(facts, machine, operation, selector)?);
+            }
             let call = |position: usize| {
                 let call = &calls[position];
-                let mut semantic = arguments[if position == 0 { 0 } else { 5 }].clone();
-                semantic.access = terminal_psi::StructuralAccess::SharedBorrow;
+                let semantic_specs: &[(usize, terminal_psi::StructuralAccess)] = if position == 0 {
+                    &[(0, terminal_psi::StructuralAccess::SharedBorrow)]
+                } else if arguments.len() == 7 {
+                    &[
+                        (5, terminal_psi::StructuralAccess::SharedBorrow),
+                        (6, terminal_psi::StructuralAccess::MutableBorrow),
+                    ]
+                } else {
+                    &[(5, terminal_psi::StructuralAccess::SharedBorrow)]
+                };
+                if call.arguments.len() != semantic_specs.len() {
+                    return Err(Error::instruction_metadata(
+                        "installation helper call arguments disagree with scope operands",
+                    ));
+                }
+                let mut call_arguments = Vec::with_capacity(semantic_specs.len());
+                for (&(arg_index, access), target_arg) in semantic_specs.iter().zip(&call.arguments)
+                {
+                    let mut semantic = arguments[arg_index].clone();
+                    semantic.access = access;
+                    call_arguments.push(
+                        legalized_operations::LegalizedScalarArgument::Structural {
+                            semantic,
+                            target: target_arg.clone(),
+                            indices: retained_operands(
+                                facts,
+                                machine,
+                                operation,
+                                &target_arg.indices,
+                            )?,
+                        },
+                    );
+                }
                 Ok::<_, Error>(legalized_operations::LegalizedScalarCall {
                     suspension_crossing: None,
                     source: target_operations::NativeCallOrigin::Authored,
                     target: target_operations::NativeCallTarget::Machine(call.callee),
                     call_plan: call.call_plan.clone(),
-                    arguments: vec![legalized_operations::LegalizedScalarArgument::Structural {
-                        semantic,
-                        target: call.argument.clone(),
-                        indices: retained_operands(
-                            facts,
-                            machine,
-                            operation,
-                            &call.argument.indices,
-                        )?,
-                    }],
+                    arguments: call_arguments,
                     result_placement: call.call_plan.result.clone(),
                     structural_result: None,
                     descriptor_origins: Vec::new(),

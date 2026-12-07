@@ -436,13 +436,15 @@ impl BinderRoles {
             let start = roles.len() as u32;
             // The installer names its registrar and private callback slot before
             // the first declared type parameter. Both select declarations.
-            if machine.name.as_str() == "X86StaticInterruptScope::run"
-                && symbols.sealed_declaration(machine.symbol, machine.name.as_str())
-                    == Some(
-                        language_core::sealed_intrinsics::SealedIntrinsic::StaticInterrupt(
-                            language_core::static_interrupts::StaticInterruptOperation::Install,
-                        ),
-                    )
+            if matches!(
+                machine.name.as_str(),
+                "X86StaticInterruptScope::run" | "X86StaticInterruptScope::run_with_state"
+            ) && symbols.sealed_declaration(machine.symbol, machine.name.as_str())
+                == Some(
+                    language_core::sealed_intrinsics::SealedIntrinsic::StaticInterrupt(
+                        language_core::static_interrupts::StaticInterruptOperation::Install,
+                    ),
+                )
             {
                 roles.extend([BinderRole::Declaration; 2]);
             }

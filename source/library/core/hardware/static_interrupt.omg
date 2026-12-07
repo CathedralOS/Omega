@@ -44,6 +44,16 @@ public boundary trait StaticInterruptWork<Context> {
     terminates?;
 }
 
+// Non-returning work routine entered after the interrupt table is installed
+// with exclusive mutable work state (`state: @mutable State`) that interrupt
+// handlers cannot observe through `view_static_interrupt_context`.
+public boundary trait StaticInterruptWorkWithState<Context, State> {
+    machine run(context: @Context, state: @mutable State) -> |never|::Never
+    reaches <= |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl
+    crashes? Trap
+    terminates?;
+}
+
 // Usable words of one interrupt stack (excluding guard pages), kept alive
 // for the lifetime of the installed interrupt scope.
 public data StaticInterruptStack<'stack> {
@@ -101,6 +111,32 @@ public boundary machine X86StaticInterruptScope::run<
 requires GdtEntries >= 2 && GdtEntries <= 8192
 reaches |assembly|::MachineControl + |assembly|::PortIo
 invokes StaticInterruptTableValidation<Table, Valid> invokes StaticInterruptWork<Context>
+crashes? Trap
+terminates?
+ensures result == false;
+
+// Variant of `X86StaticInterruptScope::run` that passes an additional
+// exclusive `@mutable State` borrow solely to `Work::run`, keeping `state`
+// unreachable from interrupt handlers (`view_static_interrupt_context` still
+// borrows only `@Context`).
+public boundary machine X86StaticInterruptScope::run_with_state<
+    Table, Context, State, const Valid: StaticInterruptTablePredicate<Table>,
+    const Validate: StaticInterruptTableValidation<Table, Valid>::validate,
+    const Work: StaticInterruptWorkWithState<Context, State>::run,
+    const Completion: |interrupt|::InterruptAcknowledgementCompletion::complete,
+    const GdtEntries: u64
+>(
+    table: @mutable Table,
+    gdt: @mutable [u64; GdtEntries],
+    task_state: @[u8; 104],
+    stacks: @mutable [StaticInterruptStack],
+    arrivals: @[StaticInterruptArrival],
+    context: @Context,
+    state: @mutable State
+) -> bool
+requires GdtEntries >= 2 && GdtEntries <= 8192
+reaches |assembly|::MachineControl + |assembly|::PortIo
+invokes StaticInterruptTableValidation<Table, Valid> invokes StaticInterruptWorkWithState<Context, State>
 crashes? Trap
 terminates?
 ensures result == false;

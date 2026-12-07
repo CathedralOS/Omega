@@ -1032,33 +1032,47 @@ pub(crate) fn lower_operation(
                         }
                     })?;
                     let mut calls = Vec::with_capacity(2);
-                    for (role, machine, actual_position) in [
+                    let work_positions: &[(usize, terminal_psi::StructuralAccess)] =
+                        if scope.arguments().len() == 7 {
+                            &[
+                                (5, terminal_psi::StructuralAccess::SharedBorrow),
+                                (6, terminal_psi::StructuralAccess::MutableBorrow),
+                            ]
+                        } else {
+                            &[(5, terminal_psi::StructuralAccess::SharedBorrow)]
+                        };
+                    let helper_specs: [(
+                        target_operations::InstallationCallRole,
+                        semantic_vocabulary::MachineId,
+                        &[(usize, terminal_psi::StructuralAccess)],
+                    ); 2] = [
                         (
                             target_operations::InstallationCallRole::Validate,
                             scope.validator(),
-                            0,
+                            &[(0, terminal_psi::StructuralAccess::SharedBorrow)],
                         ),
                         (
                             target_operations::InstallationCallRole::Work,
                             scope.work(),
-                            5,
+                            work_positions,
                         ),
-                    ] {
+                    ];
+                    for (role, machine, expected_arguments) in helper_specs {
                         let callee = functions.get(&machine).copied().ok_or_else(|| {
-                        invalid(
-                            "installation helper body is absent from the executable closure",
-                        )
-                    })?;
-                        let [formal] = callee.structural_parameters.as_slice() else {
-                            return Err(invalid(
-                                "installation helper must have one structural formal",
-                            ));
-                        };
+                            invalid(
+                                "installation helper body is absent from the executable closure",
+                            )
+                        })?;
                         if !callee.parameters.is_empty()
-                            || formal.access != terminal_psi::StructuralAccess::SharedBorrow
+                            || callee.structural_parameters.len() != expected_arguments.len()
+                            || callee
+                                .structural_parameters
+                                .iter()
+                                .zip(expected_arguments)
+                                .any(|(formal, &(_, access))| formal.access != access)
                         {
                             return Err(invalid(
-                                "installation helper must take one shared reference without scalar formals",
+                                "installation helper structural formals disagree with admitted scope",
                             ));
                         }
                         let signature = super::call_signature::prepare(
@@ -1067,30 +1081,37 @@ pub(crate) fn lower_operation(
                             target,
                             site.types,
                         )?;
-                        let [placement] = signature.parameters.as_slice() else {
+                        if signature.parameters.len() != expected_arguments.len() {
                             return Err(invalid(
-                                "installation helper calling plan must contain one argument placement",
+                                "installation helper calling plan disagrees with argument count",
                             ));
-                        };
-                        let mut actual = scope.arguments()[actual_position].clone();
-                        actual.access = terminal_psi::StructuralAccess::SharedBorrow;
-                        let argument = super::calls::structural_argument(
-                            &actual,
-                            &abstract_operations::StructuralCallFormal::from(formal),
-                            placement,
-                            machine,
-                            site.function,
-                            site.types,
-                            prepared,
-                            parameters_by_place,
-                            site.live,
-                            site.operations,
-                        )?;
+                        }
+                        let mut lowered_arguments = Vec::with_capacity(expected_arguments.len());
+                        for ((&(actual_position, access), formal), placement) in expected_arguments
+                            .iter()
+                            .zip(&callee.structural_parameters)
+                            .zip(&signature.parameters)
+                        {
+                            let mut actual = scope.arguments()[actual_position].clone();
+                            actual.access = access;
+                            lowered_arguments.push(super::calls::structural_argument(
+                                &actual,
+                                &abstract_operations::StructuralCallFormal::from(formal),
+                                placement,
+                                machine,
+                                site.function,
+                                site.types,
+                                prepared,
+                                parameters_by_place,
+                                site.live,
+                                site.operations,
+                            )?);
+                        }
                         calls.push(target_operations::TargetInstallationCall {
                             role,
                             callee: machine,
                             call_plan: signature.call_plan.into_call_plan(),
-                            argument,
+                            arguments: lowered_arguments,
                         });
                     }
                     let calls = calls.try_into().map_err(|_| {
