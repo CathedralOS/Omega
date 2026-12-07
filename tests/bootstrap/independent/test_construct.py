@@ -25,7 +25,7 @@ class ConstructionInputTests(unittest.TestCase):
                 members = {item['path'] for item in manifest['units']}
                 self.assertIn(root + '/main.omg', members)
                 self.assertEqual('source/application/construction/main.omg' in members, not product_cli)
-                self.assertNotIn('source/application/selfhost/main.omg', members)
+                self.assertNotIn('source/application/ocreq/main.omg', members)
 
                 # Decode the wire rows independently of the metadata writer.
                 offset = 40 + 4 * (3 * packages + 4 * edges)
