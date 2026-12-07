@@ -92,6 +92,9 @@ impl TypedTrees {
             return None;
         }
         let owner = self.symbols.get(machine).declaration_owner;
+        if !owner.is_valid() {
+            return None;
+        }
         let implementation = self.conformance_by_symbol(owner)?;
         let mut rows = implementation
             .rows
@@ -910,9 +913,16 @@ impl TypedTrees {
         &self,
         symbol: symbols::SymbolHandle,
     ) -> Option<&proposition::PropositionDefinition> {
-        self.propositions()
-            .iter()
-            .find(|definition| definition.symbol == symbol)
+        self.proposition_position_by_symbol(symbol)
+            .map(|position| self.propositions().at(position))
+    }
+
+    pub fn mathematical_definition_by_symbol(
+        &self,
+        symbol: symbols::SymbolHandle,
+    ) -> Option<&MathematicalDefinition> {
+        self.mathematical_definition_position_by_symbol(symbol)
+            .map(|position| self.mathematical_definitions().at(position))
     }
 
     pub fn push_mathematical_definition(&mut self, definition: MathematicalDefinition) {

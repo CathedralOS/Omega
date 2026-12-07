@@ -20,6 +20,8 @@ pub(crate) mod machine_parameter_signatures;
 
 pub(crate) mod spelled_declarations;
 
+pub(crate) mod symbol_declarations;
+
 pub(crate) mod table_reads;
 
 pub(crate) mod trait_and_machine_tables;

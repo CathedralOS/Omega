@@ -127,9 +127,7 @@ pub(super) fn select(
     generated: &mut GeneratedDefinitions,
 ) -> Served<(SymbolHandle, Option<ExpressionHandle>)> {
     let definition = program
-        .mathematical_definitions()
-        .iter()
-        .find(|definition| definition.symbol == application.proposition)
+        .mathematical_definition_by_symbol(application.proposition)
         .cloned()
         .ok_or(unserved(
             "a generic proposition applied through a parameter has no declaration to copy",
@@ -242,9 +240,7 @@ fn close_calls(
                 && program.symbols.get(call.target_symbol).kind
                     == SymbolKind::MathematicalDefinition
                 && program
-                    .mathematical_definitions()
-                    .iter()
-                    .find(|definition| definition.symbol == call.target_symbol)
+                    .mathematical_definition_by_symbol(call.target_symbol)
                     .is_some_and(|definition| {
                         !definition.binders.is_empty()
                             && program
@@ -311,9 +307,7 @@ pub(super) fn relation(
         return Ok(relation);
     }
     let name = program
-        .mathematical_definitions()
-        .iter()
-        .find(|definition| definition.symbol == relation)
+        .mathematical_definition_by_symbol(relation)
         .map(|definition| definition.name.clone())
         .ok_or(unserved(
             "a generic quotient's relation is no declared proposition",
