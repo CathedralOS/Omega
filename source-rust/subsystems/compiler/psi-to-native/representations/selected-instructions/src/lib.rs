@@ -36,9 +36,9 @@
 /*
   Produced by `05_target-operations-to-selected-instructions` from
   `LegalizedOperationPlan` and transformed in place by
-  `06_selected-instructions-to-selected-instructions` (using independent
+  `02_selected-instructions-to-selected-instructions` (using independent
   validators in `selected-instruction-analyses`). Consumed by
-  `07_selected-instructions-to-register-homes` to assign physical register and
+  `03_selected-instructions-to-bound-framed-machine` to assign physical register and
   spill-slot homes (`RegisterHomePlan`). `StagedOptimizedCustodyCore`
   bundles the nine upstream pipeline-custody identities that selection,
   selected optimization, and register allocation carry across stage receipts.

@@ -4,7 +4,7 @@ mod fixture_repository;
 #[path = "../../../../../../../../tests/support/provider_choice_programs.rs"]
 mod programs;
 
-use admitted_native_inputs_to_target_bound_program as provider_realization;
+use admitted_native_inputs_to_abstract_operations as provider_realization;
 use psi_provider_selections::logical_reach::{boundary_call_reach, close_providers};
 use std::sync::Arc;
 use terminal_codec::CanonicalTerminalArtifact;

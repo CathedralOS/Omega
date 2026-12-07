@@ -16,7 +16,7 @@ Making WebAssembly a first-class build target fits Omega's multi-target architec
 
 In [`psi-to-native`](../../../source-rust/subsystems/compiler/psi-to-native/README.md):
 
-- **Stages 01–02** (`01_admitted-native-inputs-to-target-bound-program` and `02_target-bound-program-to-abstract-operations`) are ISA-independent. They admit the authorized Psi artifact, bind providers and entry contracts, and lower checked Psi into abstract operations.
+- **Stages 01–02** (`00_admitted-native-inputs-to-abstract-operations` and `02_target-bound-program-to-abstract-operations`) are ISA-independent. They admit the authorized Psi artifact, bind providers and entry contracts, and lower checked Psi into abstract operations.
 - **Stages 04–15** are a register-machine pipeline: instruction selection, register allocation, frame/installation binding, machine encoding, text placement, and ELF/Mach-O/PE image emission.
 
 WebAssembly is a structured-control-flow stack machine with typed locals, linear memory, typed imports/exports, and a single `.wasm` module container. It has no physical registers, no register allocator, and no ELF/Mach-O/PE linker.

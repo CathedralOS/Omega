@@ -26,7 +26,7 @@ and explicitly requested validators.
 
 /*
 - Native stage 05 (`target-operations-to-selected-instructions`) supplies `SelectedOptimizationInput`.
-- Native stage 07 (`selected-instructions-to-register-homes`) consumes `SelectedBody`. The driver forwards `SelectedOptimizationReplay` only to requested verification.
+- Native stage 07 (`selected-instructions-to-bound-framed-machine`) consumes `SelectedBody`. The driver forwards `SelectedOptimizationReplay` only to requested verification.
 - Module map:
   - `../../optimize_selected_instructions.rs`: stage admission, catalog phase dispatch, restaging the rewritten program for allocation, `SelectedInstructionOptimizationOutput` and the opt-in `SelectedOptimizationReplay` validator.
   - `rewrites/rewrites.rs`: stage rule catalog, shared condition-state/place-storage/window-hazard helpers, and the pre-allocation fixed-point driver.

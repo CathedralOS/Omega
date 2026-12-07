@@ -19,7 +19,7 @@ From the repository root, run the Rust test which names the fixture, for example
 Run the provider selection checks in the package whose behavior changed.
 
 - `mbx test -p source-compiler --lib provider_choices::tests` checks which provider authored declarations select and which declarations produce a diagnostic.
-- `mbx test -p admitted-native-inputs-to-target-bound-program --test source_provider_choices` checks the native plans for those selections.
+- `mbx test -p admitted-native-inputs-to-abstract-operations --test source_provider_choices` checks the native plans for those selections.
 
 For each published program, the source tests check that its ID matches the one the native planner reads from the saved Psi file. [Shared provider programs](../../../../tests/fixtures/providers/pass/source_provider_choices/)
 

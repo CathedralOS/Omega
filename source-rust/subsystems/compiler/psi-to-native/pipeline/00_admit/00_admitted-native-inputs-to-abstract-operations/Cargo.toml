@@ -1,5 +1,5 @@
 [package]
-name = "admitted-native-inputs-to-target-bound-program"
+name = "admitted-native-inputs-to-abstract-operations"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
@@ -64,4 +64,4 @@ installation-conditions = { path = "../../../verification/installation-admission
 verified-optimization-input = { path = "../../../representations/abstract-operations/verified-optimization-input" }
 
 [dev-dependencies]
-admitted-native-inputs-to-target-bound-program = { path = ".", features = ["test-support"] }
+admitted-native-inputs-to-abstract-operations = { path = ".", features = ["test-support"] }

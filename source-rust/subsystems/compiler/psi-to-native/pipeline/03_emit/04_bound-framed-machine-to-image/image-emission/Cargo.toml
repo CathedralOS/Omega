@@ -46,7 +46,7 @@ terminal-semantics = { path = "../../../../../psi/semantics" }
 [dev-dependencies]
 abstract-operations = { path = "../../../../representations/abstract-operations" }
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info"] }
-entry-planning = { path = "../../../02_allocate/07_selected-instructions-to-register-homes/entry-planning", features = ["test-support"] }
-frame-planning = { package = "selected-instructions-to-register-homes", path = "../../../02_allocate/07_selected-instructions-to-register-homes", features = ["test-support"] }
+entry-planning = { path = "../../../02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning", features = ["test-support"] }
+frame-planning = { package = "selected-instructions-to-bound-framed-machine", path = "../../../02_allocate/03_selected-instructions-to-bound-framed-machine", features = ["test-support"] }
 placement = { package = "selected-form-encoding-to-resolved-layout", path = "../encoding-and-layout", features = ["test-support"] }
 isa-x86_64 = { path = "../../../../targets/isa-x86_64" }

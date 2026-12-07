@@ -9,7 +9,7 @@ path = "src/verify_published_objects.rs"
 
 [dependencies]
 function-identity = { path = "../../representations/function-identity" }
-selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "../../pipeline/01_select/06_selected-instructions-to-selected-instructions" }
+selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "../../pipeline/01_select/02_selected-instructions-to-selected-instructions" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 register-model = { path = "../../targets/register-model" }
 register-environment = { path = "../../targets/register-environment" }
@@ -18,13 +18,13 @@ post-allocation-machine = { path = "../../representations/post-allocation-machin
 register-homes = { path = "../../representations/register-homes" }
 machine-code = { path = "../../representations/machine-code" }
 frame-admission = { path = "../../representations/machine-code/frame-admission" }
-register-allocation = { package = "selected-instructions-to-register-homes", path = "../../pipeline/02_allocate/07_selected-instructions-to-register-homes" }
+register-allocation = { package = "selected-instructions-to-bound-framed-machine", path = "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine" }
 encoding-admission = { path = "../../representations/machine-code/encoding-admission" }
-placement = { package = "selected-form-encoding-to-resolved-layout", path = "../../pipeline/03_emit/15_objects-to-image/encoding-and-layout" }
-target-lowering = { package = "abstract-operations-to-target-operations", path = "../../pipeline/01_select/04_abstract-operations-to-selected-instructions/target-lowering" }
+placement = { package = "selected-form-encoding-to-resolved-layout", path = "../../pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout" }
+target-lowering = { package = "abstract-operations-to-target-operations", path = "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering" }
 installation-admission = { path = "../installation-admission" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
-image-emission = { path = "../../pipeline/03_emit/15_objects-to-image/image-emission" }
+image-emission = { path = "../../pipeline/03_emit/04_bound-framed-machine-to-image/image-emission" }
 optimization-core = { path = "../../representations/optimization-records" }
 abstract-operations = { path = "../../representations/abstract-operations" }
 optimization-unit-semantics = { path = "../../representations/abstract-operations/optimization-unit-semantics" }

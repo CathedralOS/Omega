@@ -1,5 +1,5 @@
 [package]
-name = "selected-instructions-to-register-homes"
+name = "selected-instructions-to-bound-framed-machine"
 edition.workspace = true
 license.workspace = true
 version.workspace = true

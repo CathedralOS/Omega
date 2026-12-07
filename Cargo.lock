@@ -73,11 +73,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "admitted-native-inputs-to-target-bound-program"
+name = "admitted-native-inputs-to-abstract-operations"
 version = "0.1.0"
 dependencies = [
  "abstract-operations",
- "admitted-native-inputs-to-target-bound-program",
+ "admitted-native-inputs-to-abstract-operations",
  "application-identity",
  "arena",
  "boundary-applications",
@@ -830,7 +830,7 @@ dependencies = [
  "register-model",
  "runtime-abi",
  "selected-instructions",
- "selected-instructions-to-register-homes",
+ "selected-instructions-to-bound-framed-machine",
  "semantic-vocabulary",
  "target",
  "target-aarch64",
@@ -1010,7 +1010,7 @@ dependencies = [
  "runtime-abi",
  "selected-form-encoding-to-resolved-layout",
  "selected-instructions",
- "selected-instructions-to-register-homes",
+ "selected-instructions-to-bound-framed-machine",
  "semantic-vocabulary",
  "target",
  "target-aarch64",
@@ -1500,7 +1500,7 @@ name = "native-compiler"
 version = "0.1.0"
 dependencies = [
  "abstract-operations-to-target-operations",
- "admitted-native-inputs-to-target-bound-program",
+ "admitted-native-inputs-to-abstract-operations",
  "arena",
  "artifacts",
  "bound-framed-machine",
@@ -1554,7 +1554,7 @@ dependencies = [
  "runtime-abi",
  "selected-form-encoding-to-resolved-layout",
  "selected-instructions",
- "selected-instructions-to-register-homes",
+ "selected-instructions-to-bound-framed-machine",
  "selected-instructions-to-selected-instructions",
  "semantic-vocabulary",
  "target",
@@ -2181,7 +2181,7 @@ name = "project-build"
 version = "0.1.0"
 dependencies = [
  "access-vocabulary",
- "admitted-native-inputs-to-target-bound-program",
+ "admitted-native-inputs-to-abstract-operations",
  "arena",
  "artifacts",
  "bounded-process",
@@ -2551,7 +2551,7 @@ dependencies = [
  "register-model",
  "selected-form-encoding-to-resolved-layout",
  "selected-instruction-analyses",
- "selected-instructions-to-register-homes",
+ "selected-instructions-to-bound-framed-machine",
  "selected-instructions-to-selected-instructions",
  "semantic-vocabulary",
  "target-operations",
@@ -2923,7 +2923,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "selected-instructions-to-register-homes"
+name = "selected-instructions-to-bound-framed-machine"
 version = "0.1.0"
 dependencies = [
  "calling-conventions",

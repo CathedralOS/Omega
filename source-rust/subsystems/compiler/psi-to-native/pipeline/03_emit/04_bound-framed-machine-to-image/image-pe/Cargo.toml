@@ -23,6 +23,6 @@ wire = { path = "../../../../../../../foundation/wire" }
 image = { path = "../image", features = ["test-support"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-entry-planning = { path = "../../../02_allocate/07_selected-instructions-to-register-homes/entry-planning", features = ["test-support"] }
+entry-planning = { path = "../../../02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning", features = ["test-support"] }
 placement = { package = "selected-form-encoding-to-resolved-layout", path = "../encoding-and-layout", features = ["test-support"] }
 runtime-abi = { path = "../../../../targets/runtime-abi" }

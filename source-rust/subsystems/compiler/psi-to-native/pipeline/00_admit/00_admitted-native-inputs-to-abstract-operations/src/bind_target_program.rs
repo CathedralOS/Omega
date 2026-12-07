@@ -7,39 +7,39 @@
 //!
 //! Internal stage modules are private:
 //! ```compile_fail,E0603
-//! use admitted_native_inputs_to_target_bound_program::calling_policy_plans;
+//! use admitted_native_inputs_to_abstract_operations::calling_policy_plans;
 //! ```
 //! ```compile_fail,E0603
-//! use admitted_native_inputs_to_target_bound_program::native_bindings;
+//! use admitted_native_inputs_to_abstract_operations::native_bindings;
 //! ```
 //! ```compile_fail,E0603
-//! use admitted_native_inputs_to_target_bound_program::program_entry;
+//! use admitted_native_inputs_to_abstract_operations::program_entry;
 //! ```
 //! ```compile_fail,E0603
-//! use admitted_native_inputs_to_target_bound_program::published_application;
+//! use admitted_native_inputs_to_abstract_operations::published_application;
 //! ```
 //! ```compile_fail,E0603
-//! use admitted_native_inputs_to_target_bound_program::target_supply;
+//! use admitted_native_inputs_to_abstract_operations::target_supply;
 //! ```
 //! ```compile_fail,E0603
-//! use admitted_native_inputs_to_target_bound_program::native_execution;
+//! use admitted_native_inputs_to_abstract_operations::native_execution;
 //! ```
 //!
 //! Foreign crates and retired direct entry functions are not re-exported:
 //! ```compile_fail,E0432
-//! use admitted_native_inputs_to_target_bound_program::CompositionMode;
+//! use admitted_native_inputs_to_abstract_operations::CompositionMode;
 //! ```
 //! ```compile_fail,E0432
-//! use admitted_native_inputs_to_target_bound_program::ProviderExecutionOrigins;
+//! use admitted_native_inputs_to_abstract_operations::ProviderExecutionOrigins;
 //! ```
 //! ```compile_fail,E0432
-//! use admitted_native_inputs_to_target_bound_program::CompilerIntrinsicExecutionIdentity;
+//! use admitted_native_inputs_to_abstract_operations::CompilerIntrinsicExecutionIdentity;
 //! ```
 //! ```compile_fail,E0432
-//! use admitted_native_inputs_to_target_bound_program::PreparedNativeExecution;
+//! use admitted_native_inputs_to_abstract_operations::PreparedNativeExecution;
 //! ```
 //! ```compile_fail,E0432
-//! use admitted_native_inputs_to_target_bound_program::select_published_providers;
+//! use admitted_native_inputs_to_abstract_operations::select_published_providers;
 //! ```
 #![forbid(unsafe_code)]
 

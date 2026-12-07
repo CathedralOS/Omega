@@ -11,21 +11,21 @@ macro_rules! native {
 
 pub(super) const DRIVER: &str = native!("");
 pub(super) const TARGET_LOWERING: &str =
-    native!("/pipeline/01_select/04_abstract-operations-to-selected-instructions/target-lowering");
+    native!("/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering");
 pub(super) const INSTRUCTION_SELECTION: &str = native!(
-    "/pipeline/01_select/04_abstract-operations-to-selected-instructions/instruction-selection"
+    "/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection"
 );
 pub(super) const ENCODING_AND_LAYOUT: &str =
-    native!("/pipeline/03_emit/15_objects-to-image/encoding-and-layout");
+    native!("/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout");
 const ANALYSES: &str = native!("/representations/selected-instructions/analyses");
-const IMAGE: &str = native!("/pipeline/03_emit/15_objects-to-image/image");
-const IMAGE_ELF: &str = native!("/pipeline/03_emit/15_objects-to-image/image-elf");
-const IMAGE_MACHO: &str = native!("/pipeline/03_emit/15_objects-to-image/image-macho");
-const IMAGE_PE: &str = native!("/pipeline/03_emit/15_objects-to-image/image-pe");
+const IMAGE: &str = native!("/pipeline/03_emit/04_bound-framed-machine-to-image/image");
+const IMAGE_ELF: &str = native!("/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf");
+const IMAGE_MACHO: &str = native!("/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho");
+const IMAGE_PE: &str = native!("/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe");
 pub(super) const IMAGE_EMISSION: &str =
-    native!("/pipeline/03_emit/15_objects-to-image/image-emission");
+    native!("/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission");
 pub(super) const NATIVE_ARTIFACT: &str =
-    native!("/pipeline/03_emit/15_objects-to-image/native-artifact");
+    native!("/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact");
 pub(super) const OBJECT_REPLAY: &str = native!("/verification/published-objects");
 pub(super) const PRODUCT_PUBLICATION: &str = "source-rust/subsystems/compiler/build/publication";
 const TARGET_BOUND_PROGRAM: &str = native!("/representations/target-bound-program");
@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn allocation_reads_the_selected_product_without_its_producer_or_issuer() {
         let stage_06_nested =
-            native!("/pipeline/01_select/06_selected-instructions-to-selected-instructions/helper");
+            native!("/pipeline/01_select/02_selected-instructions-to-selected-instructions/helper");
         for (owner, dependency, permitted) in [
             (NATIVE_STAGES[3], SELECTED_BODY, true),
             (NATIVE_STAGES[3], ANALYSES, true),
@@ -428,7 +428,7 @@ mod tests {
     fn encoding_reads_bound_framed_machine_without_stage_07() {
         let bound = native!("/representations/bound-framed-machine");
         let entry_planning = native!(
-            "/pipeline/02_allocate/07_selected-instructions-to-register-homes/entry-planning"
+            "/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning"
         );
         for (dependency, kind, permitted) in [
             (bound, None, true),
