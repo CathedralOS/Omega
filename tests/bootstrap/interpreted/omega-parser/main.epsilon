@@ -839,6 +839,7 @@ machine Main::main(@mutable self) {
     self.check_generic_satisfies_clauses();
     self.check_specialized_struct_literals();
     self.check_recast_and_generic_domain_casts();
+    self.check_generic_membership_domains();
     self.parser.parse_view("machine p(){machine self(){}}");
     self.check_syntax_refused(20, 24);
     self.parser.parse_view("machine p(){machine 7(){}}");
@@ -3599,6 +3600,34 @@ machine Main::check_generic_cast_domain(
     assert cast.domain_application >= 0;
     self.check_span(source, cast.domain, expected_domain);
     transition self.parser.type_references[cast.domain_application].kind {
+        OmegaTypeReferenceKind::Applied -> return
+        _ -> self.console.exit_process(1)
+    }
+}
+
+machine Main::check_generic_membership_domains(@mutable self) {
+    let source: @[u8] = "machine f<P, T>(x: Extent) ensures x in Granted & Resident<P, T> | |extent|::Extent::Vacant {}";
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.binary_expression_count == 2;
+    let joined_or: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[1];
+    let joined_and: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[0];
+    let first: OmegaExpressionSyntax = self.parser.expressions[joined_and.left];
+    let second: OmegaExpressionSyntax = self.parser.expressions[joined_and.right];
+    let third: OmegaExpressionSyntax = self.parser.expressions[joined_or.right];
+    assert first.payload5 == 0;
+    assert second.payload5 > 0;
+    assert third.payload5 == 0;
+    self.check_applied_type_node(second.payload5 - 1);
+
+    self.parser.parse_view("machine f<P, T>(x: Extent) ensures x in Resident<P {}");
+    self.check_refused();
+    self.parser.parse_view("machine f<P, T>(x: Extent) ensures x in Resident<> {}");
+    self.check_refused();
+}
+
+machine Main::check_applied_type_node(@mutable self, node: i32) {
+    transition self.parser.type_references[node].kind {
         OmegaTypeReferenceKind::Applied -> return
         _ -> self.console.exit_process(1)
     }
