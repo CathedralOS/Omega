@@ -576,7 +576,7 @@ fn generic_let_predicate_with_type_and_const_binders_in_contracts() {
         include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
     let run = |source: &str| {
         Program::try_of(&[
-            ("core/foundation.omg", FOUNDATION),
+            ("core/proof/foundation.omg", FOUNDATION),
             ("product/main.omg", source),
         ])
         .unwrap_or_else(|refusal| panic!("{refusal:?}"))
