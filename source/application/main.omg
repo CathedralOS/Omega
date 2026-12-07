@@ -7,7 +7,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/index_test.omg as index_test;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
 use {compiler_source_to_psi}/lower_test.omg as lower_test;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/check_test.omg as check_test;
 use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;

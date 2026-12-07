@@ -400,6 +400,26 @@ public machine check_opt_and_publish_ir(
     }
 }
 
+public machine psi_opt_run_with_mask(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    disable_mask: u64
+) -> |popt|::PsiOptStats terminates? {
+    check_opt_and_publish_ir(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_mask)
+}
+
+public machine run_psi_opt_pipeline(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    req_mask: u32,
+    disable_opt: bool
+) -> |popt|::PsiOptStats terminates? {
+    let dmask: u64 = match disable_opt { true -> |popt|::OPT_ALL_MASK, _ -> 0 };
+    check_opt_and_publish_ir(prog, ir, cs, req_mask, dmask)
+}
+
 public machine check_body(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
