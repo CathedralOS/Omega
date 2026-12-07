@@ -473,7 +473,17 @@ pub(super) fn walk(
         let descriptor_region = owned && descriptor_releases.contains(place.id);
         let retirement_region =
             copyable_owned_roots.contains(place.id) && explicit_retirements.contains(place.id);
-        let needs_region = tracked || observe_copyable || descriptor_region || retirement_region;
+        // A borrowed descriptor block parameter (such as a copyable view
+        // forwarded across nested state blocks) carries a live loan even when
+        // it owns no affine cleanup, so track its region to certify edge ends.
+        let borrowed_descriptor_header = !owned
+            && matches!(place.kind, StructuralPlaceKind::BlockParameter { .. })
+            && declaration.shape.is_borrowed_descriptor();
+        let needs_region = tracked
+            || observe_copyable
+            || descriptor_region
+            || retirement_region
+            || borrowed_descriptor_header;
         roots.push(needs_region.then_some(Root {
             structural_type: ty,
             owned,

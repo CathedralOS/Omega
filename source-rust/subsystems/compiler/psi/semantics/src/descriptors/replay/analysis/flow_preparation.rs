@@ -477,20 +477,38 @@ impl<'a> DescriptorAnalysis<'a> {
             } else {
                 step.inputs.clear();
             }
+            // A whole descriptor arrival (such as a block parameter holding an
+            // `ElementView` or `BorrowedView`) is its own carrier home for loan
+            // authorization and value copies; rewriting it to its pointed-to
+            // backing storage drops descriptor-carrier derivations across copies.
+            let is_whole_descriptor = |location: &DescriptorLocation| -> bool {
+                location.path.is_empty()
+                    && machine
+                        .place_types
+                        .get(&location.root)
+                        .is_some_and(|&ty| self.replay.is_descriptor(ty))
+            };
+            let canonicalize_carrier =
+                |location: &mut DescriptorLocation| -> Result<(), DescriptorGraphError> {
+                    if !is_whole_descriptor(location) {
+                        canonicalize(location)?;
+                    }
+                    Ok(())
+                };
             for (source, destination) in &mut step.derivations {
-                canonicalize(source)?;
-                canonicalize(destination)?;
+                canonicalize_carrier(source)?;
+                canonicalize_carrier(destination)?;
             }
             for (source, destination) in &mut step.value_transfers {
-                canonicalize(source)?;
-                canonicalize(destination)?;
+                canonicalize_carrier(source)?;
+                canonicalize_carrier(destination)?;
             }
             for (destination, _) in &mut step.scalar_value_stores {
                 canonicalize(destination)?;
             }
             for (source, destination) in &mut step.authority_derivations {
-                canonicalize(source)?;
-                canonicalize(destination)?;
+                canonicalize_carrier(source)?;
+                canonicalize_carrier(destination)?;
             }
             for edge in &mut step.successors {
                 for definition in &mut edge.definitions {

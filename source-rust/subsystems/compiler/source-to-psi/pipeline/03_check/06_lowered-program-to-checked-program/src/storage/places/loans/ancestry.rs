@@ -571,6 +571,10 @@ impl<'a> super::super::Storage<'a> {
                         parameter.place,
                         parameter.structural_type,
                     )
+                    || self
+                        .type_index
+                        .find(parameter.structural_type)
+                        .is_some_and(|declaration| declaration.shape.is_borrowed_descriptor())
             })
             .map(|parameter| parameter.place)
             .collect();
