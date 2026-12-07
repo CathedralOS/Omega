@@ -23,7 +23,9 @@ use scope::{BindingError, Facts, Scope};
 pub(crate) use checking::module;
 use checking::{add_contract_root_defaults, crash_clauses, owes};
 pub(crate) use replay::FormedModule;
-pub use replay::{ReplayScope, prepare_replay};
+#[cfg(any(test, feature = "test-support"))]
+pub use replay::prepare_replay;
+pub use replay::{ReplayScope, prepare_replay_collecting};
 
 pub(crate) fn contract(
     module: &TerminalModule,

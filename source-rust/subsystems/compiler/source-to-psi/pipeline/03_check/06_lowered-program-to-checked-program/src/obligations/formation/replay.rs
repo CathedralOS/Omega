@@ -63,9 +63,67 @@ fn fresh_content_cast(
     )
 }
 
+fn structural_qualification_refusal(
+    elaboration: &terminal_check_tables::program::Elaboration,
+    error: terminal_semantics::structural_qualifications::StructuralQualificationError,
+) -> Refusal {
+    use terminal_semantics::structural_qualifications::QualificationViolation;
+    if let Some(violation) = error.violation {
+        return match violation {
+            QualificationViolation::Establishment(denied) => {
+                denied_domain_cast(elaboration, denied)
+            }
+            QualificationViolation::FreshContent(denied) => fresh_content_cast(elaboration, denied),
+            QualificationViolation::Conservation {
+                machine,
+                obligation,
+            } => crate::unproved_conservation(machine, obligation, error.detail),
+            QualificationViolation::Operation { machine, operation } => crate::refusal(
+                RefusalReason::Violation,
+                machine,
+                Construct::Operation(operation),
+                error.detail,
+            ),
+            QualificationViolation::Block { machine, block } => crate::refusal(
+                RefusalReason::Violation,
+                machine,
+                Construct::Block(block),
+                error.detail,
+            ),
+        };
+    }
+    crate::refusal(
+        RefusalReason::ForeignIdentity,
+        error
+            .machine
+            .or_else(|| {
+                elaboration
+                    .module
+                    .machines
+                    .first()
+                    .map(|machine| machine.id)
+            })
+            .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity")),
+        Construct::Machine,
+        &format!(
+            "invalid declared structural qualifications: {}",
+            error.detail
+        ),
+    )
+}
+
+#[cfg(any(test, feature = "test-support"))]
 pub fn prepare_replay<'source>(
     elaboration: &'source mut terminal_check_tables::program::Elaboration,
     activity: &mut crate::ProofSearchActivity,
+) -> Checked<ReplayScope<'source>> {
+    prepare_replay_collecting(elaboration, activity, &mut Vec::new())
+}
+
+pub fn prepare_replay_collecting<'source>(
+    elaboration: &'source mut terminal_check_tables::program::Elaboration,
+    activity: &mut crate::ProofSearchActivity,
+    further: &mut Vec<Refusal>,
 ) -> Checked<ReplayScope<'source>> {
     crate::nominal_calls::validate(elaboration)?;
     crate::theorems::validate_parameters(&elaboration.module)?;
@@ -190,8 +248,8 @@ pub fn prepare_replay<'source>(
         };
         // A record formal, result or field in a domain is a contract of the
         // lowered form, judged here before anything is inferred from it.
-        use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships;
-        let generic_shape_result = validate_generic_shape_with_memberships(
+        use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships_all;
+        let generic_shape_result = validate_generic_shape_with_memberships_all(
             &memberships,
             &elaboration.static_reach_parameters,
             &elaboration.witness_boundary_conformances,
@@ -204,60 +262,21 @@ pub fn prepare_replay<'source>(
                 &elaboration.predicate_sources,
                 activity,
             )),
-            Err(error) => Err(Ok(error)),
+            Err(errors) => Err(Ok(errors)),
         }
     });
     let formation_result = match formation_result {
         Ok(formed) => Ok(formed),
         Err(Err(refusal)) => return Err(refusal),
-        Err(Ok(error)) => Err(error),
+        Err(Ok(errors)) => Err(errors),
     };
-    formation_result.map_err(|error| {
-        use terminal_semantics::structural_qualifications::QualificationViolation;
-        if let Some(violation) = error.violation {
-            return match violation {
-                QualificationViolation::Establishment(denied) => {
-                    denied_domain_cast(elaboration, denied)
-                }
-                QualificationViolation::FreshContent(denied) => {
-                    fresh_content_cast(elaboration, denied)
-                }
-                QualificationViolation::Conservation {
-                    machine,
-                    obligation,
-                } => crate::unproved_conservation(machine, obligation, error.detail),
-                QualificationViolation::Operation { machine, operation } => crate::refusal(
-                    RefusalReason::Violation,
-                    machine,
-                    Construct::Operation(operation),
-                    error.detail,
-                ),
-                QualificationViolation::Block { machine, block } => crate::refusal(
-                    RefusalReason::Violation,
-                    machine,
-                    Construct::Block(block),
-                    error.detail,
-                ),
-            };
-        }
-        crate::refusal(
-            RefusalReason::ForeignIdentity,
-            error
-                .machine
-                .or_else(|| {
-                    elaboration
-                        .module
-                        .machines
-                        .first()
-                        .map(|machine| machine.id)
-                })
-                .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity")),
-            Construct::Machine,
-            &format!(
-                "invalid declared structural qualifications: {}",
-                error.detail
-            ),
-        )
+    formation_result.map_err(|errors| {
+        let mut iter = errors
+            .into_iter()
+            .map(|error| structural_qualification_refusal(elaboration, error));
+        let first = iter.next().expect("validate_all returned non-empty errors");
+        further.extend(iter);
+        first
     })??;
     clause_applications::check(
         &elaboration.module,

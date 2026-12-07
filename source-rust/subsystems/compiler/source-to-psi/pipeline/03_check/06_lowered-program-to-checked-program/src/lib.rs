@@ -158,8 +158,8 @@ pub(crate) use discharge::{
     MachineStructures, ModuleReplays, Unbound, VerifiedAffine, VerifiedArrivalEvidence,
     at_call_actuals, decide_identity, decide_indexed_with_arrivals, derive_theorem_obligation,
     entry_goal, entry_snapshot_conjuncts, erased_actuals, finish_discharge, goal, hypotheses,
-    operation_result, position, prepare_discharge, publish_rankings, push_knowledge, refusal,
-    result_equation, scalar_actual, scalar_actuals, search_certificate, semantics_refusal,
+    operation_result, position, prepare_discharge_collecting, publish_rankings, push_knowledge,
+    refusal, result_equation, scalar_actual, scalar_actuals, search_certificate, semantics_refusal,
     storage_conjuncts, substitute, substitute_goal, substitute_observed_premise, terminal_machine,
     unproved, unproved_conservation, verify, verify_certificate,
 };

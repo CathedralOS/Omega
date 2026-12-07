@@ -663,3 +663,54 @@ public data CheckState {
     work_scratch: WorkScratch;
     aux: CheckAux;
 }
+
+// --- Multi-diagnostic side-table (0 bytes in CheckState / CfgStates) ---
+
+public const MAX_REFUSALS: u64 = 64;
+
+public data CheckRefusalLog {
+    decl_ids: [u64; 64];
+    err_kinds: [u8; 64];
+    err_insts: [u64; 64];
+    err_pos: [u64; 64];
+    count: u64;
+    overflow: u64;
+}
+
+public machine reset_refusal_log(log: @mutable CheckRefusalLog) terminates? {
+    log.count = 0;
+    log.overflow = 0;
+}
+
+public machine record_refusal(
+    log: @mutable CheckRefusalLog,
+    decl_id: u64,
+    err_kind: u8,
+    err_inst: u64,
+    err_pos: u64
+) terminates? {
+    transition log.count < MAX_REFUSALS {
+        true -> store(log, decl_id, err_kind, err_inst, err_pos, log.count),
+        _ -> {
+            log.overflow = match log.overflow < 18446744073709551615u64 {
+                true -> log.overflow + 1,
+                _ -> log.overflow
+            };
+        }
+    }
+    machine store(
+        log: @mutable CheckRefusalLog,
+        decl_id: u64,
+        err_kind: u8,
+        err_inst: u64,
+        err_pos: u64,
+        idx: u64
+    )
+    requires idx < MAX_REFUSALS terminates? {
+        log.decl_ids[idx] = decl_id;
+        log.err_kinds[idx] = err_kind;
+        log.err_insts[idx] = err_inst;
+        log.err_pos[idx] = err_pos;
+        log.count = idx + 1;
+    }
+}

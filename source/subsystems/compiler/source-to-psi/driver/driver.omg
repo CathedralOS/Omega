@@ -300,6 +300,130 @@ machine check_program(
     }
 }
 
+public machine check_source_collecting(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    log: @mutable |cst|::CheckRefusalLog
+) -> bool terminates? {
+    |cst|::reset_refusal_log(log);
+    |index|::scan_file(src, ts, prog) && check_program_collecting(src, false, ts, prog, ir, cs, log)
+}
+
+public machine check_loaded_program_collecting(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    log: @mutable |cst|::CheckRefusalLog
+) -> bool terminates? {
+    |cst|::reset_refusal_log(log);
+    check_program_collecting(src, true, ts, prog, ir, cs, log)
+}
+
+machine check_program_collecting(
+    src: @[u8],
+    project: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    log: @mutable |cst|::CheckRefusalLog
+) -> bool terminates? {
+    mutable mt: |mono|::MonoTable;
+    |mono|::reset_mono(@mutable mt);
+    transition prog.has_atomic_types {
+        true -> {
+            let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, ir, cs);
+            let term_ok: bool = ok && |chk|::verify_program_termination(prog, cs);
+            match !term_ok {
+                true -> {
+                    let code: u8 = match cs.err_kind != |cst|::CHK_OK {
+                        true -> cs.err_kind,
+                        _ -> |cst|::CHK_BAD_IR
+                    };
+                    |cst|::record_refusal(log, 0, code, cs.err_inst, cs.err_pos);
+                },
+                _ -> {}
+            };
+            term_ok
+        },
+        _ -> walk(src, project, ts, prog, @mutable mt, 1, ir, cs, log)
+    }
+    machine walk(
+        src: @[u8],
+        project: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        did: u64,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        log: @mutable |cst|::CheckRefusalLog
+    ) -> bool terminates? {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> step(src, project, ts, prog, mt, did, ir, cs, log),
+            _ -> finish(prog, cs, log)
+        }
+    }
+    machine step(
+        src: @[u8],
+        project: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        did: u64,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        log: @mutable |cst|::CheckRefusalLog
+    ) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let ok: bool = !selects_body(prog, did, project)
+            || check_body(src, prog, mt, did, ts, ir, cs);
+        match !ok {
+            true -> {
+                let code: u8 = match cs.err_kind != |cst|::CHK_OK {
+                    true -> cs.err_kind,
+                    _ -> |cst|::CHK_BAD_IR
+                };
+                |cst|::record_refusal(log, did, code, cs.err_inst, cs.err_pos);
+            },
+            _ -> {}
+        };
+        walk(src, project, ts, prog, mt, did + 1, ir, cs, log)
+    }
+    machine finish(
+        prog: @mutable |arena|::ProgramArena,
+        cs: @mutable |cst|::CheckState,
+        log: @mutable |cst|::CheckRefusalLog
+    ) -> bool terminates? {
+        let term_ok: bool = |chk|::verify_program_termination(prog, cs);
+        match !term_ok {
+            true -> {
+                let code: u8 = match cs.err_kind != |cst|::CHK_OK {
+                    true -> cs.err_kind,
+                    _ -> |cst|::CHK_BAD_IR
+                };
+                |cst|::record_refusal(log, 0, code, cs.err_inst, cs.err_pos);
+            },
+            _ -> {}
+        };
+        transition log.count > 0 {
+            true -> {
+                cs.ok = false;
+                cs.err_kind = log.err_kinds[0];
+                cs.err_inst = log.err_insts[0];
+                cs.err_pos = log.err_pos[0];
+                false
+            },
+            _ -> true
+        }
+    }
+}
+
 public machine recheck_opt_ir(
     prog: @mutable |arena|::ProgramArena,
     ir: @|fir|::FlatIR,

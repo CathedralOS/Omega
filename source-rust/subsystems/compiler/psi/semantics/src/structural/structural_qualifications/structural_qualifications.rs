@@ -478,10 +478,30 @@ pub fn validate_generic_shape_with_memberships(
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
 ) -> Judged<()> {
+    validate_generic_shape_with_memberships_all(
+        memberships,
+        static_parameters,
+        source_witnesses,
+        private_helpers,
+    )
+    .map_err(|mut errors| errors.remove(0))
+}
+
+/// Like [`validate_generic_shape_with_memberships`], but collects every
+/// independent per-machine and operation-permission refusal instead of stopping
+/// on the first one.
+pub fn validate_generic_shape_with_memberships_all(
+    memberships: &crate::membership_facts::BodyMemberships<'_>,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+    private_helpers: &[MachineId],
+) -> Result<(), Vec<StructuralQualificationError>> {
     let module = memberships.module();
-    validate_access_policies(module)?;
+    if let Err(error) = validate_access_policies(module) {
+        return Err(vec![error]);
+    }
     let rows = DescriptorRowSource::new(module);
-    validate_shape_from_facts(
+    validate_shape_from_facts_all(
         &rows,
         memberships.facts(),
         static_parameters,
@@ -497,13 +517,49 @@ fn validate_shape_from_facts(
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
 ) -> Judged<()> {
+    validate_shape_from_facts_all(
+        rows,
+        facts,
+        static_parameters,
+        source_witnesses,
+        private_helpers,
+    )
+    .map_err(|mut errors| errors.remove(0))
+}
+
+fn validate_shape_from_facts_all(
+    rows: &DescriptorRowSource<'_, '_>,
+    facts: &crate::membership_facts::MembershipFacts,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+    private_helpers: &[MachineId],
+) -> Result<(), Vec<StructuralQualificationError>> {
     let module = rows.module();
+    let mut errors = Vec::new();
     for machine in &module.machines {
-        validate_machine(rows, machine, facts, None)?;
+        if let Err(error) = validate_machine(rows, machine, facts, None) {
+            errors.push(error);
+        }
     }
-    validate_routed_replacements(rows)?;
-    operation_permissions::validate(rows, static_parameters, source_witnesses, private_helpers)?;
-    validate_change_owners(module)
+    if let Err(error) = validate_routed_replacements(rows) {
+        errors.push(error);
+    }
+    if let Err(mut permission_errors) = operation_permissions::validate_all(
+        rows,
+        static_parameters,
+        source_witnesses,
+        private_helpers,
+    ) {
+        errors.append(&mut permission_errors);
+    }
+    if let Err(error) = validate_change_owners(module) {
+        errors.push(error);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
 
 fn validate_change_owners(module: &TerminalModule) -> Judged<()> {
