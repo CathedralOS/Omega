@@ -44,7 +44,8 @@ public machine allocate_machine_body(
         plan: @mutable |ra|::RegAllocPlan
     ) -> |tp|::MachineBodySummary
     requires ir.place_count < 128, ir.val_count < 1024 terminates? {
-        |ra|::plan_regalloc(prog, ir, hdr.regalloc_arch, false, plan);
+        let self_sret: bool = |ra|::plan_needs_sret(prog, ir, hdr.regalloc_arch);
+        |ra|::plan_regalloc(prog, ir, hdr.regalloc_arch, self_sret, plan);
         let cs_base: u64 = (ir.place_count + ir.val_count) * 8;
         let raw_frame: u64 = cs_base + (plan.callee_saved_count as u64) * 8 + 16;
         let aligned: u64 = |fir|::align_up(raw_frame, 16);

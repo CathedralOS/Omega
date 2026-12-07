@@ -2503,22 +2503,46 @@ public machine emit_arm64_append_plan(
     plan: @mutable |ra|::RegAllocPlan,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
+    transition ir.ok && cs.ok && (abi == ABI_AAPCS64 || abi == ABI_WIN_ARM64 || abi == ABI_MACOS_ARM64) && ir.place_count < 128 && ir.val_count < 1024 {
+        true -> run_plan_and_emit(prog, ir, cs, abi, plan, out),
+        _ -> { out.ok = false; false }
+    }
+    machine run_plan_and_emit(
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|chk|::CheckState,
+        abi: u8,
+        plan: @mutable |ra|::RegAllocPlan,
+        out: @mutable |emit|::OutputBuffer
+    ) -> bool terminates? {
+        |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, plan);
+        emit_arm64_with_ready_plan(prog, ir, cs, abi, plan, out)
+    }
+}
+
+public machine emit_arm64_with_ready_plan(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    abi: u8,
+    plan: @|ra|::RegAllocPlan,
+    out: @mutable |emit|::OutputBuffer
+) -> bool terminates? {
     transition ir.ok && cs.ok && (abi == ABI_AAPCS64 || abi == ABI_WIN_ARM64 || abi == ABI_MACOS_ARM64) {
         true -> begin_fn(prog, ir, abi, plan, out),
         _ -> fail_e(out)
     }
-    machine begin_fn(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        transition ir.place_count < 128 && ir.val_count < 1024 {
+    machine begin_fn(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @|ra|::RegAllocPlan, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition ir.place_count < 128 && ir.val_count < 1024 && plan.plan_ready != 0 && plan.arch == |ra|::ARCH_A64 && plan.plan_sret == 0 {
             true -> do_begin(prog, ir, abi, plan, out),
             _ -> fail_e(out)
         }
     }
-    machine do_begin(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable |emit|::OutputBuffer) -> bool
+    machine do_begin(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @|ra|::RegAllocPlan, out: @mutable |emit|::OutputBuffer) -> bool
     requires ir.place_count < 128, ir.val_count < 1024 terminates? {
         let start_off: u64 = out.len;
         let did: u64 = ir.decl_id;
         let _rec: bool = record_decl(out, did, start_off);
-        |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, plan);
         let cs_base: u64 = (ir.place_count + ir.val_count) * 8;
         let raw_frame: u64 = cs_base + (plan.callee_saved_count as u64) * 8 + 16;
         let frame_bytes: u64 = |fir|::align_up(raw_frame, 16);
