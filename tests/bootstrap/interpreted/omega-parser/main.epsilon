@@ -836,6 +836,7 @@ machine Main::main(@mutable self) {
     self.check_machine_target(0, 1);
     assert self.parser.transition_statements[0].acknowledgements == 3;
     self.check_acknowledged_transition_calls();
+    self.check_generic_satisfies_clauses();
     self.parser.parse_view("machine p(){machine self(){}}");
     self.check_syntax_refused(20, 24);
     self.parser.parse_view("machine p(){machine 7(){}}");
@@ -3472,5 +3473,45 @@ machine Main::check_acknowledged_transition_call_arm(
         assert call.acknowledgements == expected_acknowledgements;
         assert call.argument_count == 2;
         self.check_span(source, call.target, "read_slice");
+    }
+}
+
+machine Main::check_generic_satisfies_clauses(@mutable self) {
+    let source: @[u8] = "machine project(x:u8) satisfies |content|::Content<Extent, |content|::IntervalSet<|nat|::Nat>>::project, |algebra|::CommutativeSemiring<Nat>::add {}";
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.machine_clause_count == 2;
+    self.check_generic_satisfies_clause(source, 0, "|content|::Content", "project");
+    self.check_generic_satisfies_clause(source, 1, "|algebra|::CommutativeSemiring", "add");
+
+    self.parser.parse_view("machine f() satisfies Trait<u8>::{}");
+    self.check_syntax_refused(33, 34);
+    self.parser.parse_view("machine f() satisfies Trait<u8 {}");
+    self.check_syntax_refused(31, 32);
+    self.parser.parse_view("machine f() satisfies Trait<u8><u8>::op {}");
+    self.check_syntax_refused(31, 32);
+}
+
+machine Main::check_generic_satisfies_clause(
+    @mutable self,
+    source: @[u8],
+    index: i32,
+    expected_trait: @[u8],
+    expected_req: @[u8]
+) {
+    let clause: OmegaMachineClauseSyntax = self.parser.machine_clauses[index];
+    assert clause.member_count == 2;
+    assert clause.trait_type >= 0;
+    self.check_span(source, self.parser.members[clause.first_member], expected_trait);
+    self.check_span(source, self.parser.members[clause.first_member + 1], expected_req);
+    transition clause.kind {
+        OmegaMachineClauseKind::Satisfies -> check_applied(clause.trait_type)
+        _ -> self.console.exit_process(1)
+    }
+    machine check_applied(trait_type: i32) {
+        transition self.parser.type_references[trait_type].kind {
+            OmegaTypeReferenceKind::Applied -> return
+            _ -> self.console.exit_process(1)
+        }
     }
 }

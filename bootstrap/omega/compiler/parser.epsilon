@@ -516,6 +516,9 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.machine_clause_first_view_member = 0;
     self.machine_clause_subject_member_count = 0;
     self.machine_clause_start = 0;
+    self.satisfies_trait_start = 0;
+    self.satisfies_trait_end = 0;
+    self.satisfies_trait_type = -1;
     self.machine_is_bodyless = 0;
     self.machine_parameter_is_const = 0;
     self.machine_parameter_is_mutable = 0;
@@ -1667,6 +1670,11 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine type_end_at_view_end() {
         transition self.type_consumer {
             OmegaTypeConsumer::ImplementationTrait -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, source.len, source.len)
+            OmegaTypeConsumer::SatisfiesTrait -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedSatisfiesRequirement,
+                source.len,
+                source.len
+            )
             OmegaTypeConsumer::RefinementBase -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, source.len, source.len)
             OmegaTypeConsumer::DomainPolicy -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDomainEnd, source.len, source.len)
             OmegaTypeConsumer::AliasTarget -> syntax_failure(OmegaParseDiagnosticCode::ExpectedAliasEnd, source.len, source.len)
@@ -2888,9 +2896,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_satisfies_clause_bounded() {
-        self.machine_clause_first_member = self.member_count;
+        self.satisfies_trait_start = 0;
+        self.satisfies_trait_end = 0;
+        self.satisfies_trait_type = -1;
         self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(68) }
+        self.type_consumer = OmegaTypeConsumer::SatisfiesTrait;
+        transition true { true -> initialize_type(68) }
     }
 
     machine satisfies_trait_token() {
@@ -2917,11 +2928,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_satisfies_trait_bounded() {
-        self.members[self.member_count].start = self.scan.token_start;
-        self.members[self.member_count].end = self.scan.token_end;
-        self.member_count = self.member_count + 1;
-        self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(69) }
+        self.satisfies_trait_start = self.scan.token_start;
+        self.satisfies_trait_end = self.scan.token_end;
+        transition true { true -> retain_type_name() }
     }
 
     machine satisfies_separator_token() {
@@ -2933,13 +2942,15 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine satisfies_separator_punctuation() {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::ColonColon -> after_satisfies_separator()
+            OmegaPunctuationKind::ColonColon -> retain_type_nodes(self.type_end, self.scan.next_cursor)
+            OmegaPunctuationKind::Less -> type_lifetime_position()
             _ -> incomplete_root()
         }
     }
 
-    machine after_satisfies_separator() {
-        self.cursor = self.scan.next_cursor;
+    machine retain_satisfies_trait_type(next_cursor: i32) {
+        self.satisfies_trait_type = self.type_root;
+        self.cursor = next_cursor;
         transition true { true -> scan_semantic(70) }
     }
 
@@ -2955,13 +2966,31 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_satisfies_requirement() {
-        self.members[self.member_count].start = self.scan.token_start;
-        self.members[self.member_count].end = self.scan.token_end;
+        transition (self.member_count <= 16382) &&
+            (self.machine_clause_count < 16384) {
+            true -> retain_satisfies_requirement_bounded()
+            _ -> resource_failure(
+                OmegaParserResource::PathMembers,
+                16384,
+                self.member_count + 2
+            )
+        }
+    }
+
+    machine retain_satisfies_requirement_bounded() {
+        let first_member: i32 = self.member_count;
+        self.members[first_member].start = self.satisfies_trait_start;
+        self.members[first_member].end = self.satisfies_trait_end;
+        self.members[first_member + 1].start = self.scan.token_start;
+        self.members[first_member + 1].end = self.scan.token_end;
+        self.member_count = first_member + 2;
         self.machine_clauses[self.machine_clause_count].kind =
             OmegaMachineClauseKind::Satisfies;
         self.machine_clauses[self.machine_clause_count].first_member =
-            self.machine_clause_first_member;
+            first_member;
         self.machine_clauses[self.machine_clause_count].member_count = 2;
+        self.machine_clauses[self.machine_clause_count].trait_type =
+            self.satisfies_trait_type;
         self.machine_clauses[self.machine_clause_count].first_view_member = 0;
         self.machine_clauses[self.machine_clause_count].view_member_count = 0;
         self.machine_clauses[self.machine_clause_count].first_view_argument = 0;
@@ -2986,7 +3015,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             self.machine_clause_start;
         self.machine_clauses[self.machine_clause_count].end =
             self.scan.token_end;
-        self.member_count = self.member_count + 1;
         self.machine_clause_count = self.machine_clause_count + 1;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(71) }
@@ -3485,6 +3513,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             self.machine_clause_first_member;
         self.machine_clauses[self.machine_clause_count].member_count =
             self.machine_clause_subject_member_count;
+        self.machine_clauses[self.machine_clause_count].trait_type = -1;
         self.machine_clauses[self.machine_clause_count].first_view_member =
             self.machine_clause_first_view_member;
         self.machine_clauses[self.machine_clause_count].view_member_count = view_members;
@@ -13758,6 +13787,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaTypeConsumer::AppliedOperand -> tentative_type_end()
             OmegaTypeConsumer::ExpressionOperand -> retain_type_nodes(self.type_end, self.scan.token_start)
             OmegaTypeConsumer::DomainCarrier -> domain_separator_token()
+            OmegaTypeConsumer::SatisfiesTrait -> satisfies_separator_token()
             OmegaTypeConsumer::DomainPolicy -> domain_policy_tail()
             _ -> ordinary_type_end_token()
         }
@@ -14294,6 +14324,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaTypeConsumer::AppliedOperand -> incomplete_root()
             OmegaTypeConsumer::StaticCallOperand -> static_operand_type_end()
             OmegaTypeConsumer::ImplementationTrait -> implementation_trait_end()
+            OmegaTypeConsumer::SatisfiesTrait -> satisfies_separator_punctuation()
             OmegaTypeConsumer::RefinementBase -> implementation_trait_end()
             OmegaTypeConsumer::DomainPolicy -> domain_policy_end()
             OmegaTypeConsumer::DirectDataField -> direct_data_field_end()
@@ -14970,6 +15001,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaTypeConsumer::ExpressionOperand -> type_operand_node()
             OmegaTypeConsumer::StaticCallOperand -> retain_static_application()
             OmegaTypeConsumer::ImplementationTrait -> retain_implementation_trait()
+            OmegaTypeConsumer::SatisfiesTrait -> retain_satisfies_trait_type(next_cursor)
             OmegaTypeConsumer::RefinementBase -> retain_refinement_base()
             OmegaTypeConsumer::DomainPolicy -> retain_domain_policy()
             OmegaTypeConsumer::DirectDataField -> retain_direct_data_field_bounded(
@@ -15568,6 +15600,7 @@ machine omega_bindable_operator(token: OmegaPunctuationKind) -> i32 {
 }
 
 machine OmegaParser::clear_effect_detail(@mutable self, index: i32) {
+    self.machine_clauses[index].trait_type = -1;
     self.machine_clauses[index].first_view_member = 0;
     self.machine_clauses[index].view_member_count = 0;
     self.machine_clauses[index].first_view_argument = 0;
