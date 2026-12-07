@@ -638,14 +638,14 @@ machine g9_m5a_regression_twins(
 }
 
 machine g9_find_first_bnd_op(prog: @|arena|::ProgramArena, d: u64) -> u64 terminates? {
-    transition d <= prog.decl_count && d < 512 {
+    transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
         true -> step_bo(prog, d),
         _ -> 0
     }
     machine step_bo(prog: @|arena|::ProgramArena, d: u64) -> u64
-    requires d < 512 terminates? {
+    requires d < |arena|::MAX_DECLS terminates? {
         let dc: |arena|::Decl = prog.decls[d];
-        let is_bo: bool = dc.kind == |arena|::DECL_MACHINE && dc.parent_decl > 0 && dc.parent_decl < 512
+        let is_bo: bool = dc.kind == |arena|::DECL_MACHINE && dc.parent_decl > 0 && dc.parent_decl < |arena|::MAX_DECLS
             && prog.decls[dc.parent_decl].kind == |arena|::DECL_BOUNDARY;
         transition is_bo {
             true -> d,
@@ -655,12 +655,12 @@ machine g9_find_first_bnd_op(prog: @|arena|::ProgramArena, d: u64) -> u64 termin
 }
 
 machine g9_find_first_top_machine(prog: @|arena|::ProgramArena, d: u64) -> u64 terminates? {
-    transition d <= prog.decl_count && d < 512 {
+    transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
         true -> step_tm(prog, d),
         _ -> 0
     }
     machine step_tm(prog: @|arena|::ProgramArena, d: u64) -> u64
-    requires d < 512 terminates? {
+    requires d < |arena|::MAX_DECLS terminates? {
         let dc: |arena|::Decl = prog.decls[d];
         transition dc.kind == |arena|::DECL_MACHINE && dc.parent_decl == 0 {
             true -> d,
@@ -909,7 +909,7 @@ machine g9_r3_twins_b2_b3(
     let sc_r3b2: bool = |index|::scan_file(p_r3b2, ts, prog);
     let op_delay_d: u64 = match sc_r3b2 { true -> g9_find_first_bnd_op(prog, 1), _ -> 0 };
     let r3b2_main_d: u64 = match sc_r3b2 { true -> g9_find_first_top_machine(prog, 1), _ -> 0 };
-    let rec_r3b2_ok: bool = op_delay_d > 0 && op_delay_d < 512 && r3b2_main_d > 0
+    let rec_r3b2_ok: bool = op_delay_d > 0 && op_delay_d < |arena|::MAX_DECLS && r3b2_main_d > 0
         && begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_CALL, op_delay_d, 0, 0)
         && push_m19_op(ir, |fir|::OP_CALL, op_delay_d + 2, 0, 0)

@@ -38,7 +38,7 @@ Part of MARK III Tier 4 Milestone M22
 (`wiki/drafts/designs/mark3/27_m22_diagnostics_unwind_parallel.md`).
 */
 
-public const MAX_UNWIND_FNS: u64 = 512;
+public const MAX_UNWIND_FNS: u64 = 4096;
 public const MAX_LINE_ROWS: u64  = 2048;
 
 public const FRAME_REG_NONE: u8    = 0;  // Frameless / SP-relative
@@ -52,14 +52,14 @@ public const ARCH_DWARF_A64: u8 = 2;
 public data UnwindTable {
     dirty: u8;
     count: u64;
-    decl_id: [u32; 512];
-    code_start: [u32; 512];
-    code_len: [u32; 512];
-    prologue_size: [u16; 512];
-    stack_alloc_bytes: [u32; 512];
-    saved_gpr_mask: [u32; 512];
-    frame_reg: [u8; 512];
-    is_leaf: [u8; 512];
+    decl_id: [u32; 4096];
+    code_start: [u32; 4096];
+    code_len: [u32; 4096];
+    prologue_size: [u16; 4096];
+    stack_alloc_bytes: [u32; 4096];
+    saved_gpr_mask: [u32; 4096];
+    frame_reg: [u8; 4096];
+    is_leaf: [u8; 4096];
     ok: bool;
 }
 
@@ -95,13 +95,13 @@ public machine reset_unwind_table(ut: @mutable UnwindTable) terminates? {
     };
 
     machine zero_rows(ut: @mutable UnwindTable, i: u64, lim: u64) terminates? {
-        transition i < lim && i < 512 {
+        transition i < lim && i < MAX_UNWIND_FNS {
             true -> step_z(ut, i, lim),
             _ -> {}
         }
     }
     machine step_z(ut: @mutable UnwindTable, i: u64, lim: u64)
-    requires i < 512 terminates? {
+    requires i < MAX_UNWIND_FNS terminates? {
         ut.decl_id[i] = 0;
         ut.code_start[i] = 0;
         ut.code_len[i] = 0;
@@ -153,7 +153,7 @@ public machine record_unwind_fn(
     is_leaf: u8
 ) -> bool terminates? {
     let idx: u64 = ut.count;
-    transition idx < 512 && code_len > 0 {
+    transition idx < MAX_UNWIND_FNS && code_len > 0 {
         true -> write_u(ut, idx, decl_id, code_start, code_len, prologue_size, stack_alloc_bytes, saved_gpr_mask, frame_reg, is_leaf),
         _ -> fail_u(ut)
     }
@@ -169,7 +169,7 @@ public machine record_unwind_fn(
         frame_reg: u8,
         is_leaf: u8
     ) -> bool
-    requires idx < 512 terminates? {
+    requires idx < MAX_UNWIND_FNS terminates? {
         ut.dirty = 1;
         ut.decl_id[idx] = decl_id;
         ut.code_start[idx] = code_start;
@@ -477,13 +477,13 @@ public machine write_dwarf_eh_frame(
         emit_fdes(ut, arch, code_v, eh_v, dst, base, after_cie, cap, 0)
     }
     machine emit_fdes(ut: @UnwindTable, arch: u8, code_v: u64, eh_v: u64, dst: @mutable [u8], base: u64, pos: u64, cap: u64, i: u64) -> u64 terminates? {
-        transition i < ut.count && i < 512 {
+        transition i < ut.count && i < MAX_UNWIND_FNS {
             true -> step_fde(ut, arch, code_v, eh_v, dst, base, pos, cap, i),
             _ -> finish_term(dst, base, pos, cap)
         }
     }
     machine step_fde(ut: @UnwindTable, arch: u8, code_v: u64, eh_v: u64, dst: @mutable [u8], base: u64, fde_start: u64, cap: u64, i: u64) -> u64
-    requires i < 512 terminates? {
+    requires i < MAX_UNWIND_FNS terminates? {
         let fn_vaddr: u64 = ((code_v as + |numeric_policy|::Wrapping) + ((ut.code_start[i] as u64) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
         let fn_len: u32 = ut.code_len[i];
         let prol: u16 = ut.prologue_size[i];
@@ -529,7 +529,7 @@ public machine write_dwarf_eh_frame(
         match p5 > 0 { true -> s_put_u8(dst, p5, cap, fp_dwarf), _ -> 0 }
     }
     machine patch_fde(ut: @UnwindTable, arch: u8, code_v: u64, eh_v: u64, dst: @mutable [u8], base: u64, fde_start: u64, fde_end: u64, cap: u64, i: u64) -> u64
-    requires fde_end >= fde_start, fde_end - fde_start > 4, i < 512 terminates? {
+    requires fde_end >= fde_start, fde_end - fde_start > 4, i < MAX_UNWIND_FNS terminates? {
         let fde_len: u32 = (((fde_end - fde_start) - 4) & 4294967295) as u32;
         let _w: u64 = s_put_u32(dst, fde_start, cap, fde_len);
         emit_fdes(ut, arch, code_v, eh_v, dst, base, fde_end, cap, i + 1)
@@ -671,19 +671,19 @@ public machine write_pe64_x64_pdata_xdata(
     xdata_off: u64,
     xdata_cap: u64
 ) -> u64 terminates? {
-    transition ut.count <= 512 && pdata_off <= pdata_cap && pdata_cap <= dst.length && xdata_off <= xdata_cap && xdata_cap <= dst.length {
+    transition ut.count <= MAX_UNWIND_FNS && pdata_off <= pdata_cap && pdata_cap <= dst.length && xdata_off <= xdata_cap && xdata_cap <= dst.length {
         true -> walk(ut, code_rva_base, xdata_rva_base, dst, pdata_off, pdata_cap, xdata_off, xdata_off, xdata_cap, 0),
         _ -> 0
     }
     machine walk(ut: @UnwindTable, crva: u32, xrva: u32, dst: @mutable [u8], p_pos: u64, p_cap: u64, x_base: u64, x_pos: u64, x_cap: u64, i: u64) -> u64
-    requires ut.count <= 512 terminates? {
-        transition i < ut.count && i < 512 {
+    requires ut.count <= MAX_UNWIND_FNS terminates? {
+        transition i < ut.count && i < MAX_UNWIND_FNS {
             true -> step(ut, crva, xrva, dst, p_pos, p_cap, x_base, x_pos, x_cap, i),
             _ -> (ut.count * 12)
         }
     }
     machine step(ut: @UnwindTable, crva: u32, xrva: u32, dst: @mutable [u8], p_pos: u64, p_cap: u64, x_base: u64, x_pos: u64, x_cap: u64, i: u64) -> u64
-    requires ut.count <= 512, i < 512 terminates? {
+    requires ut.count <= MAX_UNWIND_FNS, i < MAX_UNWIND_FNS terminates? {
         let begin_rva: u32 = ((crva as + |numeric_policy|::Wrapping) + (ut.code_start[i] as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
         let end_rva: u32   = ((begin_rva as + |numeric_policy|::Wrapping) + (ut.code_len[i] as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
         let x_delta: u32   = match x_pos >= x_base { true -> ((x_pos - x_base) & 4294967295) as u32, _ -> 0 };
@@ -777,19 +777,19 @@ public machine write_pe64_arm64_pdata_xdata(
     xdata_off: u64,
     xdata_cap: u64
 ) -> u64 terminates? {
-    transition ut.count <= 512 && pdata_off <= pdata_cap && pdata_cap <= dst.length && xdata_off <= xdata_cap && xdata_cap <= dst.length {
+    transition ut.count <= MAX_UNWIND_FNS && pdata_off <= pdata_cap && pdata_cap <= dst.length && xdata_off <= xdata_cap && xdata_cap <= dst.length {
         true -> walk(ut, code_rva_base, xdata_rva_base, dst, pdata_off, pdata_cap, xdata_off, xdata_off, xdata_cap, 0),
         _ -> 0
     }
     machine walk(ut: @UnwindTable, crva: u32, xrva: u32, dst: @mutable [u8], p_pos: u64, p_cap: u64, x_base: u64, x_pos: u64, x_cap: u64, i: u64) -> u64
-    requires ut.count <= 512 terminates? {
-        transition i < ut.count && i < 512 {
+    requires ut.count <= MAX_UNWIND_FNS terminates? {
+        transition i < ut.count && i < MAX_UNWIND_FNS {
             true -> step(ut, crva, xrva, dst, p_pos, p_cap, x_base, x_pos, x_cap, i),
             _ -> (ut.count * 8)
         }
     }
     machine step(ut: @UnwindTable, crva: u32, xrva: u32, dst: @mutable [u8], p_pos: u64, p_cap: u64, x_base: u64, x_pos: u64, x_cap: u64, i: u64) -> u64
-    requires ut.count <= 512, i < 512 terminates? {
+    requires ut.count <= MAX_UNWIND_FNS, i < MAX_UNWIND_FNS terminates? {
         let begin_rva: u32 = ((crva as + |numeric_policy|::Wrapping) + (ut.code_start[i] as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
         let x_delta: u32   = match x_pos >= x_base { true -> ((x_pos - x_base) & 4294967295) as u32, _ -> 0 };
         let ui_rva: u32    = ((xrva as + |numeric_policy|::Wrapping) + (x_delta as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;

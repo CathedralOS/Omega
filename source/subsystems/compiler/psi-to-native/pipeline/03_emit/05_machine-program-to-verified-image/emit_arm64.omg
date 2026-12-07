@@ -2440,20 +2440,20 @@ requires fidx < 2048 terminates? {
         do_b26(out, p, tgt)
     }
     machine patch_bl26_decl(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool terminates? {
-        transition tid > 0 && tid < 512 && p <= 65532 {
+        transition tid > 0 && tid < |arena|::MAX_DECLS && p <= 65532 {
             true -> check_decl(out, p, tid),
             _ -> false
         }
     }
     machine check_decl(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool
-    requires tid < 512, p <= 65532 terminates? {
+    requires tid < |arena|::MAX_DECLS, p <= 65532 terminates? {
         transition out.decl_emitted[tid] == 1 {
             true -> do_bl26_decl(out, p, tid),
             _ -> false
         }
     }
     machine do_bl26_decl(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool
-    requires tid < 512, p <= 65532 terminates? {
+    requires tid < |arena|::MAX_DECLS, p <= 65532 terminates? {
         let tgt: u64 = out.decl_offsets[tid];
         do_b26(out, p, tgt)
     }
@@ -2658,13 +2658,13 @@ public machine emit_arm64_with_ready_plan(
         }
     }
     machine record_decl(out: @mutable |emit|::OutputBuffer, did: u64, off: u64) -> bool terminates? {
-        transition did > 0 && did < 512 {
+        transition did > 0 && did < |arena|::MAX_DECLS {
             true -> do_rec(out, did, off),
             _ -> true
         }
     }
     machine do_rec(out: @mutable |emit|::OutputBuffer, did: u64, off: u64) -> bool
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         out.decl_offsets[did] = off;
         out.decl_emitted[did] = 1;
         out.dirty_decl_max = match did > out.dirty_decl_max { true -> did, _ -> out.dirty_decl_max };
@@ -2935,14 +2935,14 @@ public machine emit_arm64_append_debug(
     }
 
     machine decl_pos(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
-        transition did > 0 && did < 512 {
+        transition did > 0 && did < |arena|::MAX_DECLS {
             true -> rd_d(prog, did),
             _ -> 0
         }
     }
 
     machine rd_d(prog: @|arena|::ProgramArena, did: u64) -> u64
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         prog.decls[did].name_start
     }
 }

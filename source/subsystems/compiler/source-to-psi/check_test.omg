@@ -656,7 +656,7 @@ machine compile_and_check_mono_prov(
     }
 
     machine walk_decls(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, use_topo: bool, idx: u64, lim: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
-        let has_more: bool = match use_topo { true -> (idx < lim && idx < 512), _ -> (idx <= lim && idx < 512) };
+        let has_more: bool = match use_topo { true -> (idx < lim && idx < |arena|::MAX_DECLS), _ -> (idx <= lim && idx < |arena|::MAX_DECLS) };
         transition has_more {
             true -> step_decl(src, run_chk, prov, ts, prog, mono, use_topo, idx, lim, ir, cs),
             _ -> drain_mono(src, run_chk, prov, ts, prog, mono, 1, ir, cs)
@@ -664,24 +664,24 @@ machine compile_and_check_mono_prov(
     }
 
     machine step_decl(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, use_topo: bool, idx: u64, lim: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool
-    requires idx < 512 terminates? {
+    requires idx < |arena|::MAX_DECLS terminates? {
         let did: u64 = match use_topo { true -> (prog.term.topo_order[idx] as u64), _ -> idx };
-        transition did > 0 && did < 512 {
+        transition did > 0 && did < |arena|::MAX_DECLS {
             true -> step_did(src, run_chk, prov, ts, prog, mono, use_topo, idx, lim, did, ir, cs),
             _ -> walk_decls(src, run_chk, prov, ts, prog, mono, use_topo, idx + 1, lim, ir, cs)
         }
     }
 
     machine step_did(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, use_topo: bool, idx: u64, lim: u64, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool
-    requires idx < 512, did < 512 terminates? {
+    requires idx < |arena|::MAX_DECLS, did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
-        let par_tpl: bool = d.parent_decl > 0 && d.parent_decl < 512 && is_parent_tpl(prog, d.parent_decl);
+        let par_tpl: bool = d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS && is_parent_tpl(prog, d.parent_decl);
         transition d.kind == |arena|::DECL_MACHINE && !is_tpl && !par_tpl {
             true -> check_one(src, run_chk, prov, ts, prog, mono, use_topo, idx, lim, did, ir, cs),
             _ -> walk_decls(src, run_chk, prov, ts, prog, mono, use_topo, idx + 1, lim, ir, cs)
         }
-        machine is_parent_tpl(prog: @|arena|::ProgramArena, p: u64) -> bool requires p < 512 terminates? {
+        machine is_parent_tpl(prog: @|arena|::ProgramArena, p: u64) -> bool requires p < |arena|::MAX_DECLS terminates? {
             let pd: |arena|::Decl = prog.decls[p];
             (pd.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0
                 || pd.kind == |arena|::DECL_TRAIT
@@ -690,7 +690,7 @@ machine compile_and_check_mono_prov(
     }
 
     machine check_one(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, use_topo: bool, idx: u64, lim: u64, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool
-    requires idx < 512 terminates? {
+    requires idx < |arena|::MAX_DECLS terminates? {
         let empty_s: |mono|::TypeSubst = |mono|::empty_subst();
         let ok: bool = |lower|::lower_machine_mono_prov(src, prog, mono, prov, did, @empty_s, 0, ts, ir)
             && (!run_chk || |chk|::check_machine(prog, ir, cs));
@@ -701,25 +701,25 @@ machine compile_and_check_mono_prov(
     }
 
     machine drain_mono(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
-        transition mid <= mono.mono_count && mid < 128 {
+        transition mid <= mono.mono_count && mid < |mono|::MAX_MONOS {
             true -> step_m(src, run_chk, prov, ts, prog, mono, mid, ir, cs),
             _ -> (mono.ok && (!run_chk || |chk|::verify_program_termination(prog, cs)))
         }
     }
 
     machine step_m(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool
-    requires mid < 128 terminates? {
+    requires mid < |mono|::MAX_MONOS terminates? {
         let st: u8 = mono.state[mid];
         let cdid: u64 = mono.concrete_decl[mid];
         let d: u64 = mono.depth[mid] as u64;
-        transition st == |mono|::MONO_PENDING && cdid > 0 && cdid < 512 {
+        transition st == |mono|::MONO_PENDING && cdid > 0 && cdid < |arena|::MAX_DECLS {
             true -> run_m(src, run_chk, prov, ts, prog, mono, mid, cdid, d, ir, cs),
             _ -> drain_mono(src, run_chk, prov, ts, prog, mono, mid + 1, ir, cs)
         }
     }
 
     machine run_m(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, cdid: u64, depth: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool
-    requires mid < 128, cdid < 512 terminates? {
+    requires mid < |mono|::MAX_MONOS, cdid < |arena|::MAX_DECLS terminates? {
         mono.state[mid] = |mono|::MONO_DONE;
         let sub: |mono|::TypeSubst = |mono|::load_subst(mono, mid);
         let is_m: bool = prog.decls[cdid].kind == |arena|::DECL_MACHINE;
@@ -2460,7 +2460,7 @@ machine test_check_byte_obs_clauses_views(ts: @mutable |lex|::TokenStream, prog:
     let n_sub_nonempty: [u8; 225] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::non_empty(v) {} machine f(v: @[u8]) requires |bytes|::non_empty(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
     let ok_n4: bool = !compile_and_check_mono(@n_sub_nonempty[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
 
-    let n_lit_bad_utf8: [u8; 199] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]); machine c(t: @[u8] in Utf8) {} machine f() { c(\"\\xFF\" as +Utf8); }";
+    let n_lit_bad_utf8: [u8; 194] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]); machine c(t: @[u8] in Utf8) {} machine f() { c(\"\\xFF\" as +Utf8); }";
     let ok_n5: bool = !compile_and_check_mono(@n_lit_bad_utf8[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE;
 
     ok_p1 && ok_p2 && ok_p3 && ok_p4 && ok_p5 && ok_p6 && ok_n1 && ok_n2 && ok_n3 && ok_n4 && ok_n5

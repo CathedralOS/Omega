@@ -251,7 +251,7 @@ public data WorkScratch {
     has_nofinite: u8;
     max_ret_work: u64;
     max_callee_wcsu: u64;
-    leaf_cnt_cache: [u16; 512];   // Per-batch cached data_rec_leaf_count(decl_id) (0 = uncached)
+    leaf_cnt_cache: [u16; 4096];  // Per-batch cached data_rec_leaf_count(decl_id) (0 = uncached)
     dfr_seen_mask: [u64; 128];    // Per-machine monotone bitset of (f_idx & 63) ever field-read on pid
     opt_is_const: [u8; 1024];
     opt_cval: [u64; 1024];
@@ -595,14 +595,14 @@ public data CheckState {
     // Per-file verified scalar return-value bound summaries (top-level machines; 0 bytes in CfgStates):
     ret_sum_gen: u64;
     ret_sum_dcount: u64;
-    ret_sum_valid: [u8; 512];  // bit0=valid, bit1=lo_neg, bit2=hi_neg
-    ret_sum_lo: [u64; 512];
-    ret_sum_hi: [u64; 512];
-    ret_ge_param_mask: [u8; 512]; // bit k (0..7): return value provably >= param[k] on every return path
-    ret_le_param_mask: [u8; 512]; // bit k (0..7): return value provably <= param[k] on every return path
-    ret_lt_guard_param: [u8; 512]; // 1-based bool param index selecting return lifetime origin, else 0
-    ret_lt_true_mask: [u16; 512];
-    ret_lt_false_mask: [u16; 512];
+    ret_sum_valid: [u8; 4096];  // bit0=valid, bit1=lo_neg, bit2=hi_neg
+    ret_sum_lo: [u64; 4096];
+    ret_sum_hi: [u64; 4096];
+    ret_ge_param_mask: [u8; 4096]; // bit k (0..7): return value provably >= param[k] on every return path
+    ret_le_param_mask: [u8; 4096]; // bit k (0..7): return value provably <= param[k] on every return path
+    ret_lt_guard_param: [u8; 4096]; // 1-based bool param index selecting return lifetime origin, else 0
+    ret_lt_true_mask: [u16; 4096];
+    ret_lt_false_mask: [u16; 4096];
     cur_ret_seen: u8;
     cur_ret_ge_mask: u8;
     cur_ret_le_mask: u8;

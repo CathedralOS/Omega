@@ -59,7 +59,7 @@ machine compile_all_diag(
         pm: @mutable |psi|::PsiModule,
         did: u64
     ) -> u8 terminates? {
-        transition did <= prog.decl_count && did < 512 {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, ts, prog, mono, ir, cs, pm, did),
             _ -> 0
         }
@@ -74,7 +74,7 @@ machine compile_all_diag(
         pm: @mutable |psi|::PsiModule,
         did: u64
     ) -> u8
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let is_m: bool = prog.decls[did].kind == |arena|::DECL_MACHINE;
         transition is_m {
             true -> compile_one(src, ts, prog, mono, ir, cs, pm, did),
@@ -91,7 +91,7 @@ machine compile_all_diag(
         pm: @mutable |psi|::PsiModule,
         did: u64
     ) -> u8
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let sub: |mono|::TypeSubst = |mono|::empty_subst();
         let ok_l: bool = |lower|::lower_machine_mono(src, prog, mono, did, @sub, 0, ts, ir);
         let ok_c: bool = ok_l && |chk|::check_machine(prog, ir, cs);
@@ -141,13 +141,13 @@ machine span_eq_lit(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? 
 machine find_machine_lit(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8]) -> u64 terminates? {
     walk(src, prog, fid, lit, 1)
     machine walk(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64 terminates? {
-        transition i <= prog.decl_count && i < 512 {
+        transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
             true -> step(src, prog, fid, lit, i),
             _ -> 0
         }
     }
     machine step(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64
-    requires i < 512 terminates? {
+    requires i < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[i];
         transition d.kind == |arena|::DECL_MACHINE
             && d.file_id == fid
