@@ -1250,7 +1250,9 @@ impl<'a> Replay<'a> {
                     &mut |path, containing_type, slot| {
                         let mut destination = result.clone();
                         destination.path.extend_from_slice(path);
-                        descriptor_path(self.types, containing_type, &slot.path).ok_or(())?;
+                        self.type_index
+                            .descriptor_path(containing_type, &slot.path)
+                            .ok_or(())?;
                         let mut origins = OriginSet::new();
                         let mut known = true;
                         for origin in &slot.origins {

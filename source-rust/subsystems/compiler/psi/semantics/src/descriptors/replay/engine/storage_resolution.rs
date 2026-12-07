@@ -1136,11 +1136,9 @@ impl<'a> Replay<'a> {
                                         }
                                         DescriptorContentsStep::Element { element, .. } => {
                                             if !chunk.is_empty() {
-                                                let resolved = descriptor_path(
-                                                    self.types,
-                                                    current_type,
-                                                    &chunk,
-                                                )?;
+                                                let resolved = self
+                                                    .type_index
+                                                    .descriptor_path(current_type, &chunk)?;
                                                 built = built.then(&Projection::new(&resolved));
                                                 chunk.clear();
                                             }
@@ -1151,7 +1149,7 @@ impl<'a> Replay<'a> {
                                 }
                                 if !chunk.is_empty() {
                                     let resolved =
-                                        descriptor_path(self.types, current_type, &chunk)?;
+                                        self.type_index.descriptor_path(current_type, &chunk)?;
                                     built = built.then(&Projection::new(&resolved));
                                 }
                                 built = built

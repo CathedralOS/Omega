@@ -1,5 +1,4 @@
 use super::*;
-use crate::descriptors::descriptor_lifetimes::descriptor_location_type;
 
 fn normalize_write_targets(targets: &mut Vec<StorageWriteTarget>) {
     for target in targets.iter_mut() {
@@ -180,7 +179,7 @@ impl<'a> DescriptorAnalysis<'a> {
                         let ty = *machine.place_types.get(&location.root)?;
                         (
                             location.root,
-                            descriptor_path(self.replay.types, ty, &location.path)?,
+                            self.replay.type_index.descriptor_path(ty, &location.path)?,
                         )
                     }
                     Origin::Backing(DescriptorCallOrigin::Argument { source, projection }) => {
@@ -264,25 +263,21 @@ impl<'a> DescriptorAnalysis<'a> {
             path: location.path[..crossing].to_vec(),
         };
         let types = self.replay.types;
-        let reference = descriptor_location_type(
-            types,
-            machine.structural_place_type(slot.root).ok_or(detail)?,
-            &slot.path,
-        )
-        .ok_or(detail)?;
+        let type_index = &self.replay.type_index;
+        let reference = type_index
+            .descriptor_location_type(
+                machine.structural_place_type(slot.root).ok_or(detail)?,
+                &slot.path,
+            )
+            .ok_or(detail)?;
         let StructuralTypeShape::Reference { referent, .. } =
-            terminal_psi::find_structural_type(types, reference)
-                .ok_or(detail)?
-                .shape
+            type_index.find(reference).ok_or(detail)?.shape
         else {
             return Err(detail);
         };
-        let rest = crate::descriptor_lifetimes::descriptor_path(
-            types,
-            reference,
-            &location.path[crossing..],
-        )
-        .ok_or(detail)?;
+        let rest = type_index
+            .descriptor_path(reference, &location.path[crossing..])
+            .ok_or(detail)?;
         let Some((terminal_psi::StructuralPathSegment::Referent, suffix)) = rest.split_first()
         else {
             return Err(detail);
