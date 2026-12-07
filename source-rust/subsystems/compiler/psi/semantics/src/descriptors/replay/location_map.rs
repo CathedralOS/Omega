@@ -125,14 +125,13 @@ impl<Value> LocationMap<Value> {
         }
     }
 
-    /// Visit differing rows in location order. Shared pages have identical rows.
-    pub(super) fn for_each_difference(
+    /// Visit differing rows in location order using `same` to skip equal entries.
+    fn for_each_difference_with(
         &self,
         other: &Self,
+        mut same: impl FnMut(&Value, &Value) -> bool,
         mut visit: impl FnMut(&DescriptorLocation, Option<&Value>, Option<&Value>),
-    ) where
-        Value: PartialEq,
-    {
+    ) {
         let left = self.pages.iter().map(|(number, page)| (number, page));
         let right = other.pages.iter().map(|(number, page)| (number, page));
         visit_ordered_pairs(left, right, |_, a, b| match (a, b) {
@@ -141,10 +140,9 @@ impl<Value> LocationMap<Value> {
                 visit_ordered_pairs(
                     a.iter().map(|(k, v)| (k, v)),
                     b.iter().map(|(k, v)| (k, v)),
-                    |key, left, right| {
-                        if left != right {
-                            visit(key, left, right);
-                        }
+                    |key, left, right| match (left, right) {
+                        (Some(l), Some(r)) if same(l, r) => {}
+                        _ => visit(key, left, right),
                     },
                 );
             }
@@ -162,6 +160,36 @@ impl<Value> LocationMap<Value> {
         });
     }
 
+    #[cfg(test)]
+    pub(super) fn for_each_difference(
+        &self,
+        other: &Self,
+        visit: impl FnMut(&DescriptorLocation, Option<&Value>, Option<&Value>),
+    ) where
+        Value: PartialEq,
+    {
+        self.for_each_difference_with(other, |left, right| left == right, visit);
+    }
+}
+
+impl<V: Eq> LocationMap<Arc<V>> {
+    /// Visit differing `Arc<V>` rows in location order, skipping both shared
+    /// pages and unchanged sibling `Arc` entries inside a detached page via
+    /// pointer identity.
+    pub(super) fn for_each_difference_shared(
+        &self,
+        other: &Self,
+        visit: impl FnMut(&DescriptorLocation, Option<&Arc<V>>, Option<&Arc<V>>),
+    ) {
+        self.for_each_difference_with(
+            other,
+            |left, right| Arc::ptr_eq(left, right) || left == right,
+            visit,
+        );
+    }
+}
+
+impl<Value> LocationMap<Value> {
     pub(super) fn keys(&self) -> impl Iterator<Item = &DescriptorLocation> {
         self.iter().map(|(location, _)| location)
     }

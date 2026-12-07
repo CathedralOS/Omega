@@ -569,6 +569,9 @@ impl<'a> Replay<'a> {
         case_storage: &super::super::case_flow::Storage,
     ) -> Option<State> {
         let (before, base) = states;
+        if definitions.is_empty() && consumed.is_empty() && derivations.clone().next().is_none() {
+            return Some(base.clone());
+        }
         let reads = transfer.reads();
         let position = transfer.position();
         let canonical = |location: &DescriptorLocation| {
@@ -640,25 +643,30 @@ impl<'a> Replay<'a> {
         // value, and the machine's summary still reads the parameter at
         // exit to report what the caller's storage behind a reference it
         // held contains. Other consumed carriers are forgotten.
-        let mut overwritten = definitions.to_vec();
-        for consumed in consumed {
-            let parameter = machine.places.iter().any(|row| {
-                row.place == consumed.root
-                    && matches!(row.definition, DescriptorDefinition::Parameter { .. })
-            });
-            if !parameter {
-                continue;
+        let overwritten: std::borrow::Cow<'_, [DescriptorLocation]> = if consumed.is_empty() {
+            std::borrow::Cow::Borrowed(definitions)
+        } else {
+            let mut filtered = definitions.to_vec();
+            for consumed in consumed {
+                let parameter = machine.places.iter().any(|row| {
+                    row.place == consumed.root
+                        && matches!(row.definition, DescriptorDefinition::Parameter { .. })
+                });
+                if !parameter {
+                    continue;
+                }
+                let position = filtered
+                    .iter()
+                    .position(|definition| definition == consumed)?;
+                filtered.swap_remove(position);
             }
-            let position = overwritten
-                .iter()
-                .position(|definition| definition == consumed)?;
-            overwritten.swap_remove(position);
-        }
+            std::borrow::Cow::Owned(filtered)
+        };
         let mut definitions = Vec::with_capacity(overwritten.len());
         let mut unlocated_write = false;
         let mut invalidate_contents = false;
         let mut target_definitions = Vec::new();
-        for definition in &overwritten {
+        for definition in overwritten.as_ref() {
             match canonical(definition)? {
                 TransferDestination::Slot(slot) => definitions.push(slot),
                 TransferDestination::ProjectedSlot {
@@ -853,16 +861,21 @@ impl<'a> Replay<'a> {
         case_storage: &super::super::case_flow::Storage,
         reads: &DescriptorReadDepth<'_>,
     ) -> Option<State> {
-        let definitions = edge
-            .parameters
-            .iter()
-            .chain(&edge.definitions)
-            .cloned()
-            .collect::<Vec<_>>();
+        let definitions: std::borrow::Cow<'_, [DescriptorLocation]> = if edge.parameters.is_empty()
+        {
+            std::borrow::Cow::Borrowed(&edge.definitions)
+        } else if edge.definitions.is_empty() {
+            std::borrow::Cow::Borrowed(&edge.parameters)
+        } else {
+            let mut combined = Vec::with_capacity(edge.parameters.len() + edge.definitions.len());
+            combined.extend(edge.parameters.iter().cloned());
+            combined.extend(edge.definitions.iter().cloned());
+            std::borrow::Cow::Owned(combined)
+        };
         let mut after = self.transfer_states(
             machine,
             (before, base),
-            &definitions,
+            definitions.as_ref(),
             &[],
             edge.derivations(),
             super::super::case_flow::Transfer::Arrival { edge, reads },

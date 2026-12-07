@@ -219,7 +219,7 @@ impl Slots {
     }
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, Eq)]
 pub(crate) struct State {
     pub(crate) cases: Arc<super::super::case_flow::CurrentCases>,
     pub(crate) slots: Arc<Slots>,
@@ -229,6 +229,17 @@ pub(crate) struct State {
     pub(crate) arrival_backing: Arc<Slots>,
     pub(crate) contents: Arc<BTreeMap<DescriptorContentsQuery, Value>>,
     pub(crate) contents_invalidated: bool,
+}
+
+impl PartialEq for State {
+    fn eq(&self, other: &Self) -> bool {
+        self.contents_invalidated == other.contents_invalidated
+            && (Arc::ptr_eq(&self.cases, &other.cases) || self.cases == other.cases)
+            && (Arc::ptr_eq(&self.slots, &other.slots) || self.slots == other.slots)
+            && (Arc::ptr_eq(&self.arrival_backing, &other.arrival_backing)
+                || self.arrival_backing == other.arrival_backing)
+            && (Arc::ptr_eq(&self.contents, &other.contents) || self.contents == other.contents)
+    }
 }
 pub(crate) type States = BTreeMap<DescriptorPosition, State>;
 pub(crate) type InvocationStates = BTreeMap<(DescriptorPosition, DescriptorInvocationOwner), State>;
@@ -463,37 +474,69 @@ pub(super) fn merge_value(
     }
 }
 pub(super) fn merge_state(existing: &mut State, incoming: &State) -> bool {
-    let before = existing.clone();
-    let mut changed = !before.contents_invalidated && incoming.contents_invalidated;
-    let cases = super::super::case_flow::join(&before.cases, &incoming.cases);
-    if cases != *existing.cases {
-        existing.cases = Arc::new(cases);
-        changed = true;
+    let mut changed = !existing.contents_invalidated && incoming.contents_invalidated;
+    let prior_cases = Arc::clone(&existing.cases);
+    if !Arc::ptr_eq(&existing.cases, &incoming.cases) {
+        let cases = super::super::case_flow::join(&existing.cases, &incoming.cases);
+        if cases != *existing.cases {
+            existing.cases = Arc::new(cases);
+            changed = true;
+        }
     }
     existing.contents_invalidated |= incoming.contents_invalidated;
-    if !(before.contents.is_empty() && incoming.contents.is_empty()) {
-        for query in before
-            .contents
-            .keys()
-            .chain(incoming.contents.keys())
-            .cloned()
-            .collect::<BTreeSet<_>>()
-        {
+    if !(existing.contents.is_empty() && incoming.contents.is_empty()) {
+        // Both maps are sorted by `DescriptorContentsQuery`. Walk their union
+        // in lockstep and collect only changed entries so we neither allocate
+        // a temporary `BTreeSet` nor clone `existing` across `contents_mut()`.
+        let mut updates = Vec::new();
+        let mut left_iter = existing.contents.keys().peekable();
+        let mut right_iter = incoming.contents.keys().peekable();
+        loop {
+            let query = match (left_iter.peek().copied(), right_iter.peek().copied()) {
+                (Some(left), Some(right)) => match left.cmp(right) {
+                    std::cmp::Ordering::Less => {
+                        left_iter.next();
+                        left
+                    }
+                    std::cmp::Ordering::Greater => {
+                        right_iter.next();
+                        right
+                    }
+                    std::cmp::Ordering::Equal => {
+                        left_iter.next();
+                        right_iter.next();
+                        left
+                    }
+                },
+                (Some(left), None) => {
+                    left_iter.next();
+                    left
+                }
+                (None, Some(right)) => {
+                    right_iter.next();
+                    right
+                }
+                (None, None) => break,
+            };
             let value = match (
-                before.effect_contents(&query),
-                incoming.effect_contents(&query),
+                existing.effect_contents(query),
+                incoming.effect_contents(query),
             ) {
                 (Some(left), Some(right)) => Some(left.union_with(&right)),
                 _ => None,
             };
-            if existing.contents.get(&query) != Some(&value) {
-                existing.contents_mut().insert(query, value);
-                changed = true;
+            if existing.contents.get(query) != Some(&value) {
+                updates.push((query.clone(), value));
             }
         }
+        if !updates.is_empty() {
+            let contents = existing.contents_mut();
+            for (query, value) in updates {
+                contents.insert(query, value);
+            }
+            changed = true;
+        }
     }
-    let prior_cases = before.cases.clone();
-    drop(before);
     changed |= merge_slots(
         &mut existing.slots,
         &incoming.slots,
@@ -529,7 +572,7 @@ pub(super) fn merge_slots(
     let mut unknown = None;
     existing
         .values
-        .for_each_difference(&incoming.values, |location, previous, arriving| {
+        .for_each_difference_shared(&incoming.values, |location, previous, arriving| {
             // Unknown is absorbing, but an absent key must acquire an explicit unknown.
             if previous.is_some_and(|value| value.is_none()) {
                 return;
