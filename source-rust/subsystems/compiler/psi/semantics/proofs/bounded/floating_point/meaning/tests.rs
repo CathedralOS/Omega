@@ -138,6 +138,135 @@ fn meaning_identity_chains_need_only_the_assumptions_of_the_cited_equations() {
     );
 }
 
+fn assert_cited_closure(context: &PropositionContext, goal: &Proposition, facts: &[Proposition]) {
+    let receipt = |goal: &Proposition, facts: &[Proposition], node: &ProofNode| {
+        let certificate = accept_certificate(context, goal, &[], facts, node).unwrap();
+        let MathematicalCoreDecision::Judged(receipt) = certificate.mathematical_core;
+        receipt.assumption_closure
+    };
+    let mut cited = facts.to_vec();
+    cited.push(goal.clone());
+    let direct = ProofNode {
+        conclusion: goal.clone(),
+        rule: ProofRule::SemanticAxiom { index: facts.len() },
+    };
+    assert_eq!(
+        receipt(goal, facts, &certificate(goal, facts)),
+        receipt(goal, &cited, &direct),
+    );
+}
+
+#[test]
+fn meaning_applications_use_only_the_cited_equalities() {
+    use numerics::float_semantics::{FloatSemanticOperation, FloatSemanticValueKind::Meaning};
+
+    let format = IeeeFloatFormat::Binary32;
+    let context = PropositionContext::from_value_types(
+        (1..=5).map(|id| (ValueId::new(id).unwrap(), ScalarType::IeeeFloat(format))),
+    )
+    .unwrap();
+    let minimum = FloatSemanticOperation::from_source_identity(
+        "FloatSemantics",
+        "minimum",
+        &[Meaning, Meaning],
+        Meaning,
+    )
+    .unwrap()
+    .contract_identity();
+    let result_is_minimum = |left, right| {
+        Proposition::DeclarationIdentity(
+            ClauseIdentity::float_result_equation(
+                value(1, format),
+                minimum,
+                format,
+                [value(left, format), value(right, format)],
+            )
+            .unwrap(),
+        )
+    };
+    let equal = |left, right| {
+        Proposition::DeclarationIdentity(
+            ClauseIdentity::float_projection_equality(value(left, format), value(right, format))
+                .unwrap(),
+        )
+    };
+    let goal = result_is_minimum(3, 5);
+    let facts = [result_is_minimum(2, 4), equal(3, 2), equal(4, 5)];
+    assert_cited_closure(&context, &goal, &facts);
+    for omitted in 0..facts.len() {
+        let remaining: Vec<_> = facts
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != omitted)
+            .map(|(_, fact)| fact.clone())
+            .collect();
+        assert!(
+            accept_certificate(
+                &context,
+                &goal,
+                &[],
+                &remaining,
+                &certificate(&goal, &remaining)
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn meaning_application_transports_a_chain_at_the_value_limit() {
+    use numerics::float_projection::FloatProjectionOperation;
+    use numerics::float_semantics::{FloatSemanticOperation, FloatSemanticValueKind::Meaning};
+    use semantic_vocabulary::FloatMeaningSlot;
+
+    let format = IeeeFloatFormat::Binary32;
+    // Two application rows leave the remaining rows for distinct projections.
+    let last = (VALUE_LIMIT - 2) as u64;
+    let context = PropositionContext::from_value_types(
+        (1..=last).map(|id| (ValueId::new(id).unwrap(), ScalarType::IeeeFloat(format))),
+    )
+    .unwrap();
+    let facts: Vec<_> = (1..last)
+        .rev()
+        .map(|id| {
+            let (a, b) = if id % 2 == 0 {
+                (id, id + 1)
+            } else {
+                (id + 1, id)
+            };
+            Proposition::DeclarationIdentity(
+                ClauseIdentity::float_projection_equality(value(a, format), value(b, format))
+                    .unwrap(),
+            )
+        })
+        .collect();
+    let mut rows: Vec<_> = [1, last]
+        .into_iter()
+        .map(|id| FloatMeaningClauseValue::Projection {
+            source: value(id, format),
+            contract: FloatProjectionOperation::Meaning32.contract_identity(),
+        })
+        .collect();
+    let minimum = FloatSemanticOperation::from_source_identity(
+        "FloatSemantics",
+        "minimum",
+        &[Meaning, Meaning],
+        Meaning,
+    )
+    .unwrap();
+    for index in [0, 1] {
+        rows.push(FloatMeaningClauseValue::Application {
+            contract: minimum.contract_identity(),
+            format,
+            operands: [index, 0]
+                .map(|i| FloatMeaningClauseOperand::Meaning(FloatMeaningSlot(i)))
+                .to_vec(),
+        });
+    }
+    let goal = Proposition::DeclarationIdentity(ClauseIdentity::float_meaning(rows, 2, 3));
+    assert_cited_closure(&context, &goal, &facts);
+}
+
 #[test]
 fn conversion_roundtrips_use_only_the_cited_inputs_and_results() {
     use IeeeFloatFormat::{Binary32, Binary64};
