@@ -458,6 +458,98 @@ impl<T> RootedArena<T> {
         span
     }
 
+    /// Append `count` logical rows that share one retained copy of `value`
+    /// and share full association pages until a slot is mutated via `set`,
+    /// `get_mut`, or `free`.
+    pub fn extend_shared(&mut self, mut count: usize, value: T) {
+        if count == 0 {
+            return;
+        }
+        let mut shared = self.append_record(value);
+        shared.exclusive = false;
+
+        while count > 0
+            && let Some(slot) = self.free_slots.pop()
+        {
+            let position = slot as usize - 1;
+            let local = Arc::make_mut(&mut self.associations[position / ASSOCIATIONS_PER_PAGE])
+                .insert(shared);
+            assert_eq!(
+                local.arena_index(),
+                (position % ASSOCIATIONS_PER_PAGE + 1) as u32,
+                "declaration free order disagrees with its owning page"
+            );
+            self.active_count += 1;
+            self.rewrite();
+            count -= 1;
+        }
+        if count == 0 {
+            return;
+        }
+
+        let end = self
+            .length
+            .checked_add(count)
+            .filter(|end| *end <= u32::MAX as usize)
+            .expect("declaration slot overflow");
+        let target_pages = end.div_ceil(ASSOCIATIONS_PER_PAGE);
+        if target_pages > self.associations.len() {
+            self.associations
+                .reserve(target_pages - self.associations.len());
+        }
+
+        let rem_in_last = self.length % ASSOCIATIONS_PER_PAGE;
+        if rem_in_last != 0 {
+            let fill = (ASSOCIATIONS_PER_PAGE - rem_in_last).min(count);
+            let page = Arc::make_mut(
+                self.associations
+                    .last_mut()
+                    .expect("partial association page"),
+            );
+            for _ in 0..fill {
+                page.append(shared);
+            }
+            self.length += fill;
+            self.active_count += fill;
+            count -= fill;
+        }
+
+        let full_pages = count / ASSOCIATIONS_PER_PAGE;
+        if full_pages > 0 {
+            let full_page = Arc::new(
+                Arena::from_storage(
+                    RecordAddress::default(),
+                    vec![shared; ASSOCIATIONS_PER_PAGE],
+                    None,
+                    self.fresh_generation,
+                    true,
+                )
+                .expect("valid shared association page"),
+            );
+            for _ in 1..full_pages {
+                self.associations.push(Arc::clone(&full_page));
+            }
+            self.associations.push(full_page);
+            let added = full_pages * ASSOCIATIONS_PER_PAGE;
+            self.length += added;
+            self.active_count += added;
+            count -= added;
+        }
+
+        if count > 0 {
+            let mut tail =
+                Arena::with_capacity_and_generation(ASSOCIATIONS_PER_PAGE, self.fresh_generation);
+            for _ in 0..count {
+                tail.append(shared);
+            }
+            self.associations.push(Arc::new(tail));
+            self.length += count;
+            self.active_count += count;
+        }
+
+        self.revision.invalidate();
+    }
+
     /// Replace a complete record without first copying the value being replaced.
     #[track_caller]
     pub fn set(&mut self, handle: Handle<T>, value: T) {

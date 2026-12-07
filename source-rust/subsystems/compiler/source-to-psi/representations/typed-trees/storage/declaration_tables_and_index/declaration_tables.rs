@@ -662,12 +662,13 @@ impl TypedTrees {
         definition: data::DataDefinition,
         is_closed: bool,
     ) {
-        while self.tables.data_application_definitions.len()
-            < self.type_reference_table.type_reference_count()
-        {
-            self.tables
-                .data_application_definitions
-                .insert(crate::source_state::DataApplicationView::default());
+        let target = self.type_reference_table.type_reference_count();
+        let current = self.tables.data_application_definitions.len();
+        if current < target {
+            self.tables.data_application_definitions.extend_shared(
+                target - current,
+                crate::source_state::DataApplicationView::default(),
+            );
         }
         let row = Handle::from_parts(application.arena_index(), application.generation());
         let definition = self
