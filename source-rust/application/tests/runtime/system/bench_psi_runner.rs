@@ -169,8 +169,28 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
         "S\tsynth\tProduct (source)\tboth gains\t4000\t1\t600\tnodes\t1\toutput\n",
         "S\tsynth\tProduct (source)\tchanged unit\t6000\t1\t60000\tbytes\t1\toutput\n",
     );
-    fs::write(out_dir.join("synth_base.tsv"), synthetic_base).unwrap();
-    fs::write(out_dir.join("synth_cand.tsv"), synthetic_cand).unwrap();
+    // Both ratios display as 5.0x. Only the step one nanosecond over the limit fails.
+    let mut scaling_rows = String::new();
+    for (family, middle) in [("scale_files", 5_000), ("scale_joins", 5_001)] {
+        for (tier, wall) in [(1, 1_000), (4, middle), (16, 20_000)] {
+            use std::fmt::Write;
+            writeln!(
+                scaling_rows,
+                "W\t{family}_{tier}x\thost\tcheck\t3\tPASS\t{wall}\t0\t0\t0\t0\t0\t0\t0\t0"
+            )
+            .unwrap();
+        }
+    }
+    fs::write(
+        out_dir.join("synth_base.tsv"),
+        synthetic_base.to_owned() + &scaling_rows,
+    )
+    .unwrap();
+    fs::write(
+        out_dir.join("synth_cand.tsv"),
+        synthetic_cand.to_owned() + &scaling_rows,
+    )
+    .unwrap();
 
     let diff = Command::new(&omega)
         .current_dir(&root)
@@ -194,6 +214,14 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
     assert!(diff.status.success(), "{}", show(&diff));
     let diff_stdout = String::from_utf8_lossy(&diff.stdout);
     assert!(diff_stdout.contains("[diff] synth"), "{}", show(&diff));
+    for (family, result) in [("scale_files", "ok"), ("scale_joins", "SCALING REGRESSION")] {
+        let prefix = format!("[diff-scaling] {family} |");
+        let row = diff_stdout
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap();
+        assert_eq!(row.rsplit('|').next().unwrap().trim(), result, "{row}");
+    }
     assert!(diff_stdout.contains("MORE INPUT"), "{}", show(&diff));
     assert!(diff_stdout.contains("SLOWER RATE"), "{}", show(&diff));
     for (stage, cause) in [
