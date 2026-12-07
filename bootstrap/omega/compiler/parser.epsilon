@@ -760,6 +760,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             253 -> math_let_after_name_token()
             254 -> math_let_open_paren_token()
             255 -> math_let_colon_token()
+            256 -> public_boundary_implementation_machine()
             19 -> requirement_token()
             23 -> type_constraint_end_token()
             24 -> array_element_token()
@@ -1050,6 +1051,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             253 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstColon, source.len, source.len)
             254 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstColon, source.len, source.len)
             255 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstColon, source.len, source.len)
+            256 -> incomplete_at_end()
             19 -> requirement_failure(source.len, source.len)
             23 -> type_end_at_view_end()
             24 -> syntax_failure(
@@ -11365,8 +11367,19 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine binding_separator() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "::") {
             1 -> binding_next(198)
+            _ -> boundary_implementation_machine()
+        }
+    }
+    machine boundary_implementation_machine() {
+        transition (self.scan.span_equals(source, self.pending_binding_owner.start, self.pending_binding_owner.end, "boundary") == 1) &&
+            (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "machine") == 1) {
+            true -> begin_private_boundary_implementation_machine()
             _ -> incomplete_root()
         }
+    }
+    machine begin_private_boundary_implementation_machine() {
+        self.item_start = self.pending_binding_owner.start;
+        transition true { true -> begin_boundary_machine(0) }
     }
     machine binding_slot() {
         transition self.ordinary_name_token() {
@@ -11438,6 +11451,18 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine public_implementation_machine() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "machine") {
             1 -> begin_unscoped_machine(1)
+            _ -> public_implementation_boundary()
+        }
+    }
+    machine public_implementation_boundary() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "boundary") {
+            1 -> binding_next(256)
+            _ -> incomplete_root()
+        }
+    }
+    machine public_boundary_implementation_machine() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "machine") {
+            1 -> begin_boundary_machine(1)
             _ -> incomplete_root()
         }
     }
