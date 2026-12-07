@@ -120,8 +120,17 @@ pub(super) fn declared_roots(
     rows: impl IntoIterator<Item = Fact>,
     roots: &mut Vec<(PlaceId, Fact)>,
 ) {
+    // Whole-value and non-case field declarations are already introduced at
+    // their definition site and must stay invalidated after a write or opaque
+    // call. Only sum-case payload declarations (which `observe` skips until
+    // the active case is established) are deferred for `observed_defaults`.
     for fact in rows {
-        if let Subject::Storage { location, .. } = &fact.subject {
+        if let Subject::Storage { location, .. } = &fact.subject
+            && location
+                .path
+                .iter()
+                .any(|step| matches!(step, DescriptorPathSegment::Case(_)))
+        {
             roots.push((location.root, fact));
         }
     }
@@ -838,9 +847,18 @@ pub(super) fn analyze_observations(
             if let Some(writes) = writes.as_deref() {
                 after.invalidate(writes);
             } else {
+                // Only a direct call to a checked Omega machine can rely on
+                // typed-memory isolation to preserve unexposed local value
+                // images; an opaque provider boundary call with external reach
+                // must invalidate private grants, matching `payload/history/replay_cut.rs`.
                 let private_call = graph.private_storage.typed_memory
                     && graph.private_storage.no_native_write_reach
-                    && graph.direct_call(position).is_some();
+                    && graph.direct_call(position).is_some_and(|call| {
+                        matches!(
+                            call.target,
+                            crate::descriptor_results::DescriptorInvocationTarget::Machine(_)
+                        )
+                    });
                 after.invalidate_unknown_writes(|location| {
                     private_call
                         && graph.is_unexposed_local_image(&module.types.structural_types, location)
