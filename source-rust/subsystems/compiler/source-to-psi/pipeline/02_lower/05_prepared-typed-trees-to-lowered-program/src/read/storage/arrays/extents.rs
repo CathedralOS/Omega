@@ -48,6 +48,13 @@ impl Program<'_> {
                 "a fixed array length must be an integer",
             ));
         };
+        if length.qualification() != crate::body::Qualification::NONE {
+            return Err(crate::reject(
+                machine,
+                crate::SourceOrigin::of(self.typed.expression_table.source_span(*expression)),
+                "a fixed array length must be an unqualified integer",
+            ));
+        }
         if !extent_carrier(integer) {
             return Err(crate::reject(
                 machine,
@@ -609,6 +616,13 @@ impl Program<'_> {
                     "a fixed array length must be an integer",
                 ));
             };
+            if length.qualification() != crate::body::Qualification::NONE {
+                return Err(crate::reject(
+                    machine,
+                    origin,
+                    "a fixed array length must be an unqualified integer",
+                ));
+            }
             if !extent_carrier(integer) {
                 return Err(crate::reject(
                     machine,
@@ -675,6 +689,13 @@ impl Program<'_> {
                 "a fixed array length must be an integer",
             ));
         };
+        if length.qualification() != crate::body::Qualification::NONE {
+            return Err(crate::reject(
+                machine,
+                origin,
+                "a fixed array length must be an unqualified integer",
+            ));
+        }
         if !extent_carrier(integer) {
             return Err(crate::reject(
                 machine,

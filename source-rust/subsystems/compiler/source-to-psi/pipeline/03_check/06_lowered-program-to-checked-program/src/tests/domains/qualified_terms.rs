@@ -1912,3 +1912,49 @@ terminates by n -> countdown {
         "declared measure body returning Wrapping u64 for plain u64 result must reject as a Violation: {rejected:?}"
     );
 }
+
+#[test]
+fn computed_array_length_rejects_qualified_integer_carrier() {
+    let positive = "
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine extent() -> u64
+ensures result == 4u64 {
+    4u64
+}
+
+machine entry<const Extra: u64>(buf: @[u8; extent()]) -> u64
+requires Extra <= 4u64 {
+    buf.length
+}
+";
+    let typed = boundary_calls::typed(positive);
+    let entry = boundary_calls::entry(&typed);
+    let elaborated = crate::lowering::elaborate_generic(&typed, entry)
+        .expect("plain u64 static call in computed array length must elaborate");
+    let verdict = judge(Ok(elaborated)).expect("source has a valid reconstruction");
+    assert!(
+        matches!(verdict, RouteVerdict::Accepted(_)),
+        "plain u64 static call in computed array length must be accepted: {verdict:?}"
+    );
+
+    let qualified_extent = "
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine extent() -> u64 in |numeric_policy|::Wrapping {
+    4u64 as + |numeric_policy|::Wrapping
+}
+
+machine entry<const Extra: u64>(buf: @[u8; extent()]) -> u64
+requires Extra <= 4u64 {
+    buf.length
+}
+";
+    let typed = boundary_calls::typed(qualified_extent);
+    let entry = boundary_calls::entry(&typed);
+    let refusal = crate::lowering::elaborate_generic(&typed, entry)
+        .expect_err("Wrapping-qualified u64 in computed array length must be rejected");
+    assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::Violation,
+        "Wrapping-qualified u64 in computed array length must reject as a Violation: {refusal:?}"
+    );
+}
