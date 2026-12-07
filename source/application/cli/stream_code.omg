@@ -1,4 +1,4 @@
-use executable_output.omg as output;
+use cli/executable_output.omg as output;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as arm;

@@ -1,5 +1,5 @@
-use stream_code.omg as code;
-use executable_output.omg as output;
+use cli/stream_code.omg as code;
+use cli/executable_output.omg as output;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;

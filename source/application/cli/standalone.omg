@@ -42,7 +42,7 @@ use {compiler_psi_to_native}/driver/driver.omg as native;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 use {omega}/language/core/filesystem_authority.omg as fsauth;
-use diagnostics.omg as diag;
+use cli/diagnostics.omg as diag;
 
 // --- Hosted Targets & Build Error Codes ---
 

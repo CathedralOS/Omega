@@ -28,7 +28,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_package_manager}/package_key.omg as pkey;
-use cli.omg as cli;
+use cli/standalone.omg as cli;
 
 // --- Group 1: Extent-backed growable slab & linear conservation ---
 

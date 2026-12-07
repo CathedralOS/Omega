@@ -34,7 +34,7 @@ use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/editable_build.omg as ebuild;
 use {omega_package_manager}/txn_journal.omg as tjour;
 use {omega_package_manager}/local_snapshot.omg as lsnap;
-use cli_spec.omg as cspec;
+use cli/command_spec.omg as cspec;
 
 // --- G1: Exact 1024-bit BigInt ---
 

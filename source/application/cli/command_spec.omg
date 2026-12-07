@@ -38,7 +38,7 @@ use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/review.omg as rev;
 use {omega_package_manager}/security.omg as psec;
-use cli.omg as cli;
+use cli/standalone.omg as cli;
 
 // --- Exact Spec Exit Codes ---
 

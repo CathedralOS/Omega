@@ -17,8 +17,9 @@ def build_project(root, compiler):
     source = root / "source"
     app = source / "application"
     shutil.copytree(FIXTURE, app)
+    (app / "cli").mkdir(exist_ok=True)
     for module in ("stream_code.omg", "executable_output.omg"):
-        shutil.copyfile(SOURCE / "application" / module, app / module)
+        shutil.copyfile(SOURCE / "application" / "cli" / module, app / "cli" / module)
     for packages in ("subsystems", "foundation"):
         shutil.copytree(SOURCE / packages, source / packages, ignore=shutil.ignore_patterns("build"))
     library = SOURCE / "library"
