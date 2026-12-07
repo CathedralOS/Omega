@@ -378,6 +378,36 @@ public machine enc_ldp_fp_lr_post() -> u32 terminates? {
     2831252477 // 0xA8C17BFD: ldp x29, x30, [sp], #16
 }
 
+// 64-bit GPR signed-offset STP/LDP: `stp/ldp xt1, xt2, [xn, #byte_off]` (0..=504, 8-byte aligned).
+public machine enc_stp_uimm(rt1: u32, rt2: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 2835349504u32 as + |numeric_policy|::Wrapping; // 0xA9000000
+    let imm7: u32 = (byte_off >> 3) & 63;
+    let w: u32 in |numeric_policy|::Wrapping = base | ((imm7 << 15) as + |numeric_policy|::Wrapping) | (((rt2 & 31) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt1 & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+public machine enc_ldp_uimm(rt1: u32, rt2: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 2839543808u32 as + |numeric_policy|::Wrapping; // 0xA9400000
+    let imm7: u32 = (byte_off >> 3) & 63;
+    let w: u32 in |numeric_policy|::Wrapping = base | ((imm7 << 15) as + |numeric_policy|::Wrapping) | (((rt2 & 31) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt1 & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+// 64-bit scalar FP signed-offset STP/LDP: `stp/ldp dt1, dt2, [xn, #byte_off]` (0..=504, 8-byte aligned).
+public machine enc_stp_d_uimm(dt1: u32, dt2: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1828716544u32 as + |numeric_policy|::Wrapping; // 0x6D000000
+    let imm7: u32 = (byte_off >> 3) & 63;
+    let w: u32 in |numeric_policy|::Wrapping = base | ((imm7 << 15) as + |numeric_policy|::Wrapping) | (((dt2 & 31) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((dt1 & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+public machine enc_ldp_d_uimm(dt1: u32, dt2: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1832910848u32 as + |numeric_policy|::Wrapping; // 0x6D400000
+    let imm7: u32 = (byte_off >> 3) & 63;
+    let w: u32 in |numeric_policy|::Wrapping = base | ((imm7 << 15) as + |numeric_policy|::Wrapping) | (((dt2 & 31) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((dt1 & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
 public machine enc_movz(rd: u32, imm16: u32, hw: u32) -> u32 terminates? {
     let base: u32 in |numeric_policy|::Wrapping = 3531603968u32 as + |numeric_policy|::Wrapping; // 0xD2800000
     let w: u32 in |numeric_policy|::Wrapping = base | (((hw & 3) << 21) as + |numeric_policy|::Wrapping) | (((imm16 & 65535) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
@@ -1017,8 +1047,95 @@ machine emit_parallel_copy_fp_a64(pc: @mutable A64ParCopy, out: @mutable |emit|:
     }
 }
 
-// Save/restore callee-saved x19..x28 and scalar FP d8..d15 at `[sp + cs_base + slot * 8]`.
-machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is_restore: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+// Count exact emitted callee-save instructions (pairing adjacent consecutive
+// x19..=x27 / d8..=d14 slots within `[sp, #0..=504]` into one `stp`/`ldp`).
+public machine callee_saved_inst_count_a64(plan: @|ra|::RegAllocPlan, cs_base: u64) -> u64 terminates? {
+    transition plan.callee_saved_count == 0 && plan.callee_saved_fp_count == 0 {
+        true -> 0,
+        _ -> match cs_base <= 16384 && plan.callee_saved_count <= 32 {
+            true -> sum_counts(plan, cs_base),
+            _ -> 0
+        }
+    }
+    machine sum_counts(plan: @|ra|::RegAllocPlan, cs_base: u64) -> u64
+    requires cs_base <= 16384, plan.callee_saved_count <= 32 terminates? {
+        let g: u64 = cnt_gpr(plan, cs_base, 0, 0, 0);
+        let f: u64 = cnt_fp(plan, cs_base + (plan.callee_saved_count as u64) * 8, 0, 0, 0);
+        match g <= 16 && f <= 16 { true -> (g + f), _ -> 0 }
+    }
+    machine cnt_gpr(plan: @|ra|::RegAllocPlan, base: u64, i: u64, slot: u64, acc: u64) -> u64
+    requires base <= 16384, acc <= 16 terminates? {
+        transition i < 10 && slot < 12 && acc < 12 {
+            true -> step_g(plan, base, i, slot, acc),
+            _ -> acc
+        }
+    }
+    machine step_g(plan: @|ra|::RegAllocPlan, base: u64, i: u64, slot: u64, acc: u64) -> u64
+    requires base <= 16384, i < 10, slot < 12, acc < 12 terminates? {
+        let r1: u8 = |ra|::callee_pool_reg(|ra|::ARCH_A64, i);
+        let u1: bool = r1 != |ra|::REG_NONE && (plan.callee_saved_mask & |ra|::bit_u32(r1)) != 0;
+        transition !u1 {
+            true -> cnt_gpr(plan, base, i + 1, slot, acc),
+            _ -> check_pair_g(plan, base, i, slot, acc, r1)
+        }
+    }
+    machine check_pair_g(plan: @|ra|::RegAllocPlan, base: u64, i: u64, slot: u64, acc: u64, r1: u8) -> u64
+    requires base <= 16384, i < 10, slot < 12, acc < 12 terminates? {
+        let off: u64 = base + slot * 8;
+        let can_pair: bool = i < 9 && slot < 11 && off <= 504 && (off & 7) == 0 && r1 >= 19 && r1 <= 27;
+        transition can_pair {
+            true -> try_pair_g(plan, base, i, slot, acc, r1),
+            _ -> cnt_gpr(plan, base, i + 1, slot + 1, acc + 1)
+        }
+    }
+    machine try_pair_g(plan: @|ra|::RegAllocPlan, base: u64, i: u64, slot: u64, acc: u64, r1: u8) -> u64
+    requires base <= 16384, i < 9, slot < 11, acc < 12, r1 >= 19, r1 <= 27 terminates? {
+        let r2: u8 = |ra|::callee_pool_reg(|ra|::ARCH_A64, i + 1);
+        let u2: bool = r2 == r1 + 1 && (plan.callee_saved_mask & |ra|::bit_u32(r2)) != 0;
+        transition u2 {
+            true -> cnt_gpr(plan, base, i + 2, slot + 2, acc + 1),
+            _ -> cnt_gpr(plan, base, i + 1, slot + 1, acc + 1)
+        }
+    }
+    machine cnt_fp(plan: @|ra|::RegAllocPlan, base: u64, i: u64, slot: u64, acc: u64) -> u64
+    requires base <= 16640, acc <= 16 terminates? {
+        transition i < 8 && slot < 8 && acc < 8 {
+            true -> step_f(plan, base, i, slot, acc),
+            _ -> acc
+        }
+    }
+    machine step_f(plan: @|ra|::RegAllocPlan, base: u64, i: u64, slot: u64, acc: u64) -> u64
+    requires base <= 16640, i < 8, slot < 8, acc < 8 terminates? {
+        let r1: u8 = |ra|::fp_callee_pool_reg(|ra|::ARCH_A64, i);
+        let u1: bool = r1 != |ra|::REG_NONE && (plan.callee_saved_fp_mask & |ra|::bit_u32(r1)) != 0;
+        transition !u1 {
+            true -> cnt_fp(plan, base, i + 1, slot, acc),
+            _ -> check_pair_f(plan, base, i, slot, acc, r1)
+        }
+    }
+    machine check_pair_f(plan: @|ra|::RegAllocPlan, base: u64, i: u64, slot: u64, acc: u64, r1: u8) -> u64
+    requires base <= 16640, i < 8, slot < 8, acc < 8 terminates? {
+        let off: u64 = base + slot * 8;
+        let can_pair: bool = i < 7 && slot < 7 && off <= 504 && (off & 7) == 0 && r1 >= 8 && r1 <= 14;
+        transition can_pair {
+            true -> try_pair_f(plan, base, i, slot, acc, r1),
+            _ -> cnt_fp(plan, base, i + 1, slot + 1, acc + 1)
+        }
+    }
+    machine try_pair_f(plan: @|ra|::RegAllocPlan, base: u64, i: u64, slot: u64, acc: u64, r1: u8) -> u64
+    requires base <= 16640, i < 7, slot < 7, acc < 8, r1 >= 8, r1 <= 14 terminates? {
+        let r2: u8 = |ra|::fp_callee_pool_reg(|ra|::ARCH_A64, i + 1);
+        let u2: bool = r2 == r1 + 1 && (plan.callee_saved_fp_mask & |ra|::bit_u32(r2)) != 0;
+        transition u2 {
+            true -> cnt_fp(plan, base, i + 2, slot + 2, acc + 1),
+            _ -> cnt_fp(plan, base, i + 1, slot + 1, acc + 1)
+        }
+    }
+}
+
+// Save/restore callee-saved x19..x28 and scalar FP d8..d15 at `[sp + cs_base + slot * 8]`,
+// pairing adjacent consecutive registers within `[sp, #0..=504]` into 64-bit `stp`/`ldp`.
+public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is_restore: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
     transition plan.callee_saved_count == 0 && plan.callee_saved_fp_count == 0 {
         true -> true,
         _ -> match cs_base <= 16384 && plan.callee_saved_count <= 32 {
@@ -1036,15 +1153,52 @@ machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is_restor
     }
     machine step_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
     requires base <= 16384, i < 10, slot < 12 terminates? {
-        let r: u8 = |ra|::callee_pool_reg(|ra|::ARCH_A64, i);
-        let used: bool = r != |ra|::REG_NONE && (plan.callee_saved_mask & |ra|::bit_u32(r)) != 0;
-        let off: u32 = (base + slot * 8) as u32;
-        let ok: bool = match used {
-            true -> emit_word(out, match is_r { true -> enc_ldr_uimm(r as u32, REG_SP, off), _ -> enc_str_uimm(r as u32, REG_SP, off) }),
-            _ -> true
+        let r1: u8 = |ra|::callee_pool_reg(|ra|::ARCH_A64, i);
+        let u1: bool = r1 != |ra|::REG_NONE && (plan.callee_saved_mask & |ra|::bit_u32(r1)) != 0;
+        transition !u1 {
+            true -> walk_gpr(plan, base, is_r, i + 1, slot, out),
+            _ -> check_pair_gpr(plan, base, is_r, i, slot, r1, out)
+        }
+    }
+    machine check_pair_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, out: @mutable |emit|::OutputBuffer) -> bool
+    requires base <= 16384, i < 10, slot < 12 terminates? {
+        let off64: u64 = base + slot * 8;
+        let can_pair: bool = i < 9 && slot < 11 && off64 <= 504 && (off64 & 7) == 0 && r1 >= 19 && r1 <= 27;
+        transition can_pair {
+            true -> try_pair_gpr(plan, base, is_r, i, slot, r1, off64 as u32, out),
+            _ -> emit_single_gpr(plan, base, is_r, i, slot, r1, off64 as u32, out)
+        }
+    }
+    machine try_pair_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, off: u32, out: @mutable |emit|::OutputBuffer) -> bool
+    requires base <= 16384, i < 9, slot < 11, r1 >= 19, r1 <= 27 terminates? {
+        let r2: u8 = |ra|::callee_pool_reg(|ra|::ARCH_A64, i + 1);
+        let u2: bool = r2 == r1 + 1 && (plan.callee_saved_mask & |ra|::bit_u32(r2)) != 0;
+        transition u2 {
+            true -> emit_pair_gpr(plan, base, is_r, i, slot, r1, r2, off, out),
+            _ -> emit_single_gpr(plan, base, is_r, i, slot, r1, off, out)
+        }
+    }
+    machine emit_pair_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, r2: u8, off: u32, out: @mutable |emit|::OutputBuffer) -> bool
+    requires base <= 16384, i < 9, slot < 11 terminates? {
+        let w: u32 = match is_r {
+            true -> enc_ldp_uimm(r1 as u32, r2 as u32, REG_SP, off),
+            _ -> enc_stp_uimm(r1 as u32, r2 as u32, REG_SP, off)
         };
-        let ns: u64 = match used { true -> (slot + 1), _ -> slot };
-        transition ok { true -> walk_gpr(plan, base, is_r, i + 1, ns, out), _ -> false }
+        transition emit_word(out, w) {
+            true -> walk_gpr(plan, base, is_r, i + 2, slot + 2, out),
+            _ -> false
+        }
+    }
+    machine emit_single_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, off: u32, out: @mutable |emit|::OutputBuffer) -> bool
+    requires base <= 16384, i < 10, slot < 12 terminates? {
+        let w: u32 = match is_r {
+            true -> enc_ldr_uimm(r1 as u32, REG_SP, off),
+            _ -> enc_str_uimm(r1 as u32, REG_SP, off)
+        };
+        transition emit_word(out, w) {
+            true -> walk_gpr(plan, base, is_r, i + 1, slot + 1, out),
+            _ -> false
+        }
     }
     machine walk_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
     requires base <= 16640 terminates? {
@@ -1055,15 +1209,52 @@ machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is_restor
     }
     machine step_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
     requires base <= 16640, i < 8, slot < 8 terminates? {
-        let r: u8 = |ra|::fp_callee_pool_reg(|ra|::ARCH_A64, i);
-        let used: bool = r != |ra|::REG_NONE && (plan.callee_saved_fp_mask & |ra|::bit_u32(r)) != 0;
-        let off: u32 = (base + slot * 8) as u32;
-        let ok: bool = match used {
-            true -> emit_word(out, match is_r { true -> enc_ldr_d_uimm(r as u32, REG_SP, off), _ -> enc_str_d_uimm(r as u32, REG_SP, off) }),
-            _ -> true
+        let r1: u8 = |ra|::fp_callee_pool_reg(|ra|::ARCH_A64, i);
+        let u1: bool = r1 != |ra|::REG_NONE && (plan.callee_saved_fp_mask & |ra|::bit_u32(r1)) != 0;
+        transition !u1 {
+            true -> walk_fp(plan, base, is_r, i + 1, slot, out),
+            _ -> check_pair_fp(plan, base, is_r, i, slot, r1, out)
+        }
+    }
+    machine check_pair_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, out: @mutable |emit|::OutputBuffer) -> bool
+    requires base <= 16640, i < 8, slot < 8 terminates? {
+        let off64: u64 = base + slot * 8;
+        let can_pair: bool = i < 7 && slot < 7 && off64 <= 504 && (off64 & 7) == 0 && r1 >= 8 && r1 <= 14;
+        transition can_pair {
+            true -> try_pair_fp(plan, base, is_r, i, slot, r1, off64 as u32, out),
+            _ -> emit_single_fp(plan, base, is_r, i, slot, r1, off64 as u32, out)
+        }
+    }
+    machine try_pair_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, off: u32, out: @mutable |emit|::OutputBuffer) -> bool
+    requires base <= 16640, i < 7, slot < 7, r1 >= 8, r1 <= 14 terminates? {
+        let r2: u8 = |ra|::fp_callee_pool_reg(|ra|::ARCH_A64, i + 1);
+        let u2: bool = r2 == r1 + 1 && (plan.callee_saved_fp_mask & |ra|::bit_u32(r2)) != 0;
+        transition u2 {
+            true -> emit_pair_fp(plan, base, is_r, i, slot, r1, r2, off, out),
+            _ -> emit_single_fp(plan, base, is_r, i, slot, r1, off, out)
+        }
+    }
+    machine emit_pair_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, r2: u8, off: u32, out: @mutable |emit|::OutputBuffer) -> bool
+    requires base <= 16640, i < 7, slot < 7 terminates? {
+        let w: u32 = match is_r {
+            true -> enc_ldp_d_uimm(r1 as u32, r2 as u32, REG_SP, off),
+            _ -> enc_stp_d_uimm(r1 as u32, r2 as u32, REG_SP, off)
         };
-        let ns: u64 = match used { true -> (slot + 1), _ -> slot };
-        transition ok { true -> walk_fp(plan, base, is_r, i + 1, ns, out), _ -> false }
+        transition emit_word(out, w) {
+            true -> walk_fp(plan, base, is_r, i + 2, slot + 2, out),
+            _ -> false
+        }
+    }
+    machine emit_single_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, off: u32, out: @mutable |emit|::OutputBuffer) -> bool
+    requires base <= 16640, i < 8, slot < 8 terminates? {
+        let w: u32 = match is_r {
+            true -> enc_ldr_d_uimm(r1 as u32, REG_SP, off),
+            _ -> enc_str_d_uimm(r1 as u32, REG_SP, off)
+        };
+        transition emit_word(out, w) {
+            true -> walk_fp(plan, base, is_r, i + 1, slot + 1, out),
+            _ -> false
+        }
     }
 }
 
@@ -3128,7 +3319,9 @@ public machine emit_arm64_append_debug(
         let frame_bytes: u64 = |fir|::align_up(raw_frame, 16);
         let is_leaf: u8 = plan.is_leaf_frameless;
         let sub_sz: u16 = match frame_bytes <= 4095 { true -> 4, _ -> 20 };
-        let prol_sz: u16 = match is_leaf != 0 { true -> 0, _ -> (8 + sub_sz + (total_cs as u16) * 4) };
+        let cs_insts: u64 = callee_saved_inst_count_a64(@plan, cs_base);
+        let cs_bytes: u16 = match cs_insts <= 32 { true -> (cs_insts as u16) * 4, _ -> 128 };
+        let prol_sz: u16 = match is_leaf != 0 { true -> 0, _ -> (8 + sub_sz + cs_bytes) };
         let alloc_sz: u32 = match is_leaf != 0 { true -> 0, _ -> ((frame_bytes & 4294967295) as u32) };
         let freg: u8 = match is_leaf != 0 { true -> |ud|::FRAME_REG_NONE, _ -> |ud|::FRAME_REG_A64_FP };
         let ok_u: bool = |ud|::record_unwind_fn(
