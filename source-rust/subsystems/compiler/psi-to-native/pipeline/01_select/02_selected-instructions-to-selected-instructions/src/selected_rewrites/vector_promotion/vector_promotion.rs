@@ -1309,6 +1309,57 @@ fn promote_function(
     let mut folded_ext_load_groups: Vec<FoldedExtLoadGroup> = Vec::new();
     let mut forwarded_state: HashMap<usize, SavedBlockCtxState> = HashMap::new();
 
+    let mut vreg_use_blocks: HashMap<VirtualRegisterId, HashSet<usize>> = HashMap::new();
+    for (b_idx, block) in function.blocks.iter().enumerate() {
+        for inst in &block.instructions {
+            for op in &inst.operands {
+                if !matches!(op.access, RegisterOperandAccess::Def) {
+                    vreg_use_blocks
+                        .entry(op.virtual_register)
+                        .or_default()
+                        .insert(b_idx);
+                }
+            }
+        }
+        for op in &terminator_instruction(&block.terminator).operands {
+            if !matches!(op.access, RegisterOperandAccess::Def) {
+                vreg_use_blocks
+                    .entry(op.virtual_register)
+                    .or_default()
+                    .insert(b_idx);
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            for binding in &succ.bindings {
+                if let selected_instructions::SelectedValueTransport::Registers {
+                    argument, ..
+                } = binding.transport
+                {
+                    vreg_use_blocks.entry(argument).or_default().insert(b_idx);
+                }
+            }
+            for sb in &succ.structural_bindings {
+                match sb.transport {
+                    selected_instructions::SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Register(r),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base: selected_instructions::SelectedAddressBase::Register(r),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::WholeValue {
+                        argument: r,
+                        ..
+                    } => {
+                        vreg_use_blocks.entry(r).or_default().insert(b_idx);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     for &block_idx in &cfg.rpo {
         let mut ctx = BlockCtx {
             environment,
@@ -1321,6 +1372,7 @@ fn promote_function(
             raw_read_blocks: &raw_read_blocks,
             structural_edge_read_slots: &slot_analysis.structural_edge_read_slots,
             multi_def_vregs: &multi_def_vregs,
+            vreg_use_blocks: &vreg_use_blocks,
             next_inst_id: &mut next_inst_id,
             next_vreg_id: &mut next_vreg_id,
             added_vregs: &mut new_vregs,
