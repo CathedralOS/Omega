@@ -1,0 +1,69 @@
+/*
+Shared representations for `source-to-psi/pipeline/00_ingest/`
+(`00_source-bytes-to-token-stream`, `01_token-stream-to-parsed-program`,
+`02_parsed-program-to-resolved-program`).
+*/
+
+public const INGEST_OK: u8              = 0;
+public const INGEST_ERR_LEX: u8         = 1;
+public const INGEST_ERR_PARSE: u8       = 2;
+public const INGEST_ERR_UNRESOLVED: u8  = 3;
+public const INGEST_ERR_CAPACITY: u8    = 4;
+
+// Per-machine flat `BodyAst` expression node tags (`AstExprNode.kind`):
+public const AST_EXPR_NONE: u16         = 0;
+public const AST_EXPR_IDENT: u16        = 1;
+public const AST_EXPR_INT: u16          = 2;
+public const AST_EXPR_BOOL: u16         = 3;
+public const AST_EXPR_STRING: u16       = 4;
+public const AST_EXPR_FLOAT: u16        = 5;
+public const AST_EXPR_CALL: u16         = 6;
+public const AST_EXPR_BINOP: u16        = 7;
+public const AST_EXPR_UNOP: u16         = 8;
+public const AST_EXPR_FIELD: u16        = 9;
+public const AST_EXPR_INDEX: u16        = 10;
+public const AST_EXPR_QUAL_IDENT: u16   = 11;
+
+// Per-machine flat `BodyAst` statement node tags (`AstStmtNode.kind`):
+public const AST_STMT_NONE: u16         = 0;
+public const AST_STMT_BLOCK: u16        = 1;
+public const AST_STMT_LET: u16          = 2;
+public const AST_STMT_ASSIGN: u16       = 3;
+public const AST_STMT_TRANSITION: u16   = 4;
+public const AST_STMT_MATCH: u16        = 5;
+public const AST_STMT_EXPR: u16         = 6;
+public const AST_STMT_CRASH: u16        = 7;
+
+// Pull-stream lexer cursor with 1-token inline lookahead (zero whole-file token buffer).
+public data TokenCursor [copy] {
+    pos: u64;
+    end: u64;
+    tokens_yielded: u32;
+    err: bool;
+    err_pos: u64;
+    has_peek: bool;
+    peek_kind: u16;
+    peek_start: u64;
+    peek_len: u64;
+    peek_next_pos: u64;
+}
+
+// Output summary of 00_ingest/01_token-stream-to-parsed-program:
+public data ParsedFileSummary [copy] {
+    ok: bool;
+    err_code: u8;
+    file_count: u32;
+    decl_count: u32;
+    import_count: u32;
+    source_bytes: u64;
+}
+
+// Output summary of 00_ingest/02_parsed-program-to-resolved-program:
+public data ResolvedProgramSummary [copy] {
+    ok: bool;
+    err_code: u8;
+    file_count: u32;
+    decl_count: u32;
+    resolved_expr_syms: u32;
+    unresolved_expr_syms: u32;
+}

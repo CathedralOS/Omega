@@ -1186,7 +1186,7 @@ public machine fnv1a_span(src: @[u8], start: u64, len: u64) -> u64 terminates? {
         3 -> match start < 1000000000 && start + 3 <= src.length { true -> h3(src, start), _ -> 14695981039346656037 },
         4 -> match start < 1000000000 && start + 4 <= src.length { true -> h4(src, start), _ -> 14695981039346656037 },
         0 -> 14695981039346656037,
-        _ -> match start <= src.length && len <= src.length - start { true -> step(src, start, len, 0, 14695981039346656037), _ -> 14695981039346656037 }
+        _ -> match start <= src.length && len <= src.length - start { true -> step(src, start, len, 14695981039346656037), _ -> 14695981039346656037 }
     }
     machine h1(src: @[u8], s: u64) -> u64
     requires s < src.length terminates? {
@@ -1215,15 +1215,18 @@ public machine fnv1a_span(src: @[u8], start: u64, len: u64) -> u64 terminates? {
         let h2: u64 = (((h1 ^ (src[s + 2] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
         (((h2 ^ (src[s + 3] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping
     }
-    machine step(src: @[u8], start: u64, len: u64, i: u64, h: u64) -> u64
-    requires start <= src.length, len <= src.length - start, i < len terminates? {
-        let x: u64 in |numeric_policy|::Wrapping = (h ^ (src[start + i] as u64)) as + |numeric_policy|::Wrapping;
+    machine step(src: @[u8], pos: u64, rem: u64, h: u64) -> u64 terminates? {
+        transition rem > 0 && pos < src.length {
+            true -> step_b(src, pos, rem, h),
+            _ -> h
+        }
+    }
+    machine step_b(src: @[u8], pos: u64, rem: u64, h: u64) -> u64
+    requires pos < src.length, rem > 0 terminates? {
+        let x: u64 in |numeric_policy|::Wrapping = (h ^ (src[pos] as u64)) as + |numeric_policy|::Wrapping;
         let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
         let nh: u64 = (x * p) as - |numeric_policy|::Wrapping;
-        transition i + 1 < len {
-            true -> step(src, start, len, i + 1, nh),
-            _ -> nh
-        }
+        step(src, pos + 1, rem - 1, nh)
     }
 }
 
@@ -1245,7 +1248,7 @@ machine spans_equal_arena(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) ->
             3 -> match a_s < 1000000000 && b_s < 1000000000 && a_s + 3 <= src.length && b_s + 3 <= src.length { true -> eq3(src, a_s, b_s), _ -> false },
             4 -> match a_s < 1000000000 && b_s < 1000000000 && a_s + 4 <= src.length && b_s + 4 <= src.length { true -> eq4(src, a_s, b_s), _ -> false },
             0 -> true,
-            _ -> match a_s <= src.length && len <= src.length - a_s && b_s <= src.length && len <= src.length - b_s { true -> step(src, a_s, b_s, len, 0), _ -> false }
+            _ -> match a_s <= src.length && len <= src.length - a_s && b_s <= src.length && len <= src.length - b_s { true -> step(src, a_s, b_s, len), _ -> false }
         }
     }
     machine eq1(src: @[u8], a: u64, b: u64) -> bool
@@ -1264,12 +1267,18 @@ machine spans_equal_arena(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) ->
     requires a < 1000000000, b < 1000000000, a + 4 <= src.length, b + 4 <= src.length terminates? {
         src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2] && src[a + 3] == src[b + 3]
     }
-    machine step(src: @[u8], a_s: u64, b_s: u64, len: u64, i: u64) -> bool
-    requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s, i < len terminates? {
+    machine step(src: @[u8], a: u64, b: u64, rem: u64) -> bool terminates? {
         transition {
-            src[a_s + i] != src[b_s + i] -> false,
-            i + 1 < len -> step(src, a_s, b_s, len, i + 1),
-            _ -> true
+            rem == 0 -> true,
+            a < src.length && b < src.length -> step_b(src, a, b, rem),
+            _ -> false
+        }
+    }
+    machine step_b(src: @[u8], a: u64, b: u64, rem: u64) -> bool
+    requires a < src.length, b < src.length, rem > 0 terminates? {
+        transition src[a] == src[b] {
+            true -> step(src, a + 1, b + 1, rem - 1),
+            _ -> false
         }
     }
 }
