@@ -40,6 +40,10 @@ pub(in crate::selected_form_encoding) const fn movz(rd: u8, imm: u16, shift: u8)
     0xd280_0000 | ((shift as u32) << 21) | ((imm as u32) << 5) | rd as u32
 }
 
+pub(in crate::selected_form_encoding) const fn movn(rd: u8, imm: u16, shift: u8) -> u32 {
+    0x9280_0000 | ((shift as u32) << 21) | ((imm as u32) << 5) | rd as u32
+}
+
 pub(in crate::selected_form_encoding) const fn movk(rd: u8, imm: u16, shift: u8) -> u32 {
     0xf280_0000 | ((shift as u32) << 21) | ((imm as u32) << 5) | rd as u32
 }

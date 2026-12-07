@@ -1652,3 +1652,82 @@ fn copy_float64_elides_same_register_and_encodes_fmov_between_d_registers() {
         Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
     );
 }
+
+#[test]
+fn materialize_i64_uses_minimal_movz_and_movn_sequences() {
+    let p = phys();
+    let k = key(Fam::MaterializeI64);
+    let ops = vs(p, &["x5"]);
+
+    let eval = |bytes: &[u8]| -> u64 {
+        assert!(!bytes.is_empty() && bytes.len().is_multiple_of(4));
+        let mut value = 0_u64;
+        for &chunk in bytes.as_chunks::<4>().0 {
+            let word = u32::from_le_bytes(chunk);
+            assert_eq!(word & 0x1f, 5, "unexpected destination register");
+            let op = word & 0xff80_0000;
+            let shift = ((word >> 21) & 3) * 16;
+            let imm = u64::from((word >> 5) & 0xffff);
+            match op {
+                0xd280_0000 => value = imm << shift,
+                0x9280_0000 => value = !(imm << shift),
+                0xf280_0000 => {
+                    value = (value & !(0xffff_u64 << shift)) | (imm << shift);
+                }
+                _ => panic!("unexpected opcode {word:#010x}"),
+            }
+        }
+        value
+    };
+
+    for (expected, expected_words) in [
+        (0_u64, 1_usize),
+        (0xbfb0_0000_0000_0000_u64, 1), // -0.0625 f64 bits: single shifted movz
+        (0x3f90_0000_0000_0000_u64, 1), // +0.015625 f64 bits: single shifted movz
+        (0x0000_0001_0000_0000_u64, 1), // 1 << 32: single shifted movz
+        (u64::MAX, 1),                  // -1: single movn x5, #0
+        ((-42_i64) as u64, 1),          // -42: single movn x5, #41
+        (0xffff_fffe_ffff_ffff_u64, 1), // single shifted movn
+        (0xffff_1234_ffff_5678_u64, 2), // movn + 1 movk
+        (0x1234_0000_5678_0000_u64, 2), // shifted movz + 1 movk
+        (0x1234_0000_5678_9abc_u64, 3), // movz + 2 movk
+        (0x0123_4567_89ab_cdef_u64, 4), // full 4-chunk constant
+    ] {
+        let kind = Kind::MaterializeI64 {
+            value: IntegerValue::Unsigned(u128::from(expected)),
+        };
+        let encoded = encode_aarch64_selected_form(p, kind, k, &ops).unwrap();
+        assert_eq!(
+            encoded.bytes().len(),
+            expected_words * 4,
+            "value {expected:#018x}"
+        );
+        assert_eq!(eval(encoded.bytes()), expected, "value {expected:#018x}");
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, k, &ops, encoded.bytes()).unwrap(),
+            encoded
+        );
+    }
+
+    // Exact bit checks for shifted movz (`-0.0625`) and movn (`-1`).
+    let neg_sixteenth = encode_aarch64_selected_form(
+        p,
+        Kind::MaterializeI64 {
+            value: IntegerValue::Unsigned(0xbfb0_0000_0000_0000),
+        },
+        k,
+        &ops,
+    )
+    .unwrap();
+    assert_eq!(neg_sixteenth.bytes(), le(&[0xd2f7_f605])); // movz x5, #0xbfb0, lsl #48
+    let neg_one = encode_aarch64_selected_form(
+        p,
+        Kind::MaterializeI64 {
+            value: IntegerValue::Signed(-1),
+        },
+        k,
+        &ops,
+    )
+    .unwrap();
+    assert_eq!(neg_one.bytes(), le(&[0x9280_0005])); // movn x5, #0
+}
