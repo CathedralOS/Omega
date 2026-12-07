@@ -244,7 +244,7 @@ pub(crate) fn expand_domain_reference(
         &mut Vec::new(),
         &mut vec![false; program.symbols.symbols().nodes().len()],
     )?;
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
     members.retain(|member| {
         !member.symbol.is_valid()
             || seen.insert((

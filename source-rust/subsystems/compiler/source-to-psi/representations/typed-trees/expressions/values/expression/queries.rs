@@ -116,7 +116,9 @@ impl ExpressionTable {
         handle: ExpressionHandle,
         outcome: crate::source_symbols::UnresolvedName,
     ) {
-        self.metadata_mut(handle).unresolved_name = outcome;
+        if self.metadata(handle).unresolved_name != outcome {
+            self.metadata_mut(handle).unresolved_name = outcome;
+        }
     }
 
     pub fn insert_build_selection_call(
@@ -355,14 +357,22 @@ impl ExpressionTable {
         handle: ExpressionHandle,
         occurrences: impl IntoIterator<Item = AuthoredDeclarationSelectionOccurrenceId>,
     ) {
+        let mut occurrences = occurrences.into_iter().peekable();
+        if occurrences.peek().is_none() {
+            return;
+        }
         let mut combined = self
             .authored_selection_occurrences(handle)
             .collect::<Vec<_>>();
+        let initial_len = combined.len();
 
         for occurrence in occurrences {
             if !combined.contains(&occurrence) {
                 combined.push(occurrence);
             }
+        }
+        if combined.len() == initial_len {
+            return;
         }
 
         let retained = self.authored_selection_occurrence_ids.insert_many(

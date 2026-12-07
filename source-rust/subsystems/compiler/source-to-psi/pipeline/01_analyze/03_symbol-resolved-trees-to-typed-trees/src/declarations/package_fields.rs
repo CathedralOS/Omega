@@ -6,10 +6,10 @@ use crate::source_state::expression::ExpressionHandle;
 use crate::source_state::types::{
     FixedArrayLength, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
 };
+use arena::HandleKeyMap;
 use diagnostics::Diagnostic;
 use language_core::Multiplicity;
 use language_core::core_vocabulary::{CoreVocabulary, ExtentDomain};
-use std::collections::HashMap;
 use symbols::SymbolHandle;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -28,7 +28,7 @@ type Bindings = [(SymbolHandle, Storage)];
 struct Traversal {
     active: Vec<SymbolHandle>,
     recursive_edges: usize,
-    completed: HashMap<(SymbolHandle, Vec<Storage>), Storage>,
+    completed: HandleKeyMap<(SymbolHandle, Vec<Storage>), Storage>,
 }
 
 pub(crate) fn validate_in_cohort(program: &TypedTrees, first: usize) -> Result<(), Diagnostic> {
