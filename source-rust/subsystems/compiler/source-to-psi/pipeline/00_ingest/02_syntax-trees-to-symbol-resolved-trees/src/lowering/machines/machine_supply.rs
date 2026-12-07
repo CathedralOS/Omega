@@ -529,11 +529,11 @@ mod compiler_machine_tests {
     ) -> (syntax_trees::SyntaxTrees, Arc<SourceMap>) {
         let mut sources = SourceMap::default();
         let mut syntax = parse_into(&mut sources, text, path, origin);
-        if path == "float_operations.omg" {
+        if path == "float/float_operations.omg" {
             use language_core::bundled_files::BundledFile;
             for (name, file) in [
-                ("float_meaning.omg", BundledFile::CoreFloatMeaning),
-                ("float_format.omg", BundledFile::CoreFloatFormat),
+                ("float/float_meaning.omg", BundledFile::CoreFloatMeaning),
+                ("float/float_format.omg", BundledFile::CoreFloatFormat),
             ] {
                 let source = std::str::from_utf8(bundled_declarations::bytes(file)).unwrap();
                 let mut dependency =
@@ -575,7 +575,7 @@ mod compiler_machine_tests {
         let mut syntax = parse_into(
             &mut sources,
             operations,
-            "float_operations.omg",
+            "float/float_operations.omg",
             SourceOrigin::Toolchain,
         );
         syntax.extend_from(&parse_into(
@@ -638,7 +638,7 @@ mod compiler_machine_tests {
             language_core::bundled_files::BundledFile::CoreStaticInterrupt,
         ))
         .expect("bundled declaration is UTF-8");
-        let caller = "use static_interrupt.omg as interrupts; trait SlotKind {}
+        let caller = "use hardware/static_interrupt.omg as interrupts; trait SlotKind {}
                 TimerSlot satisfies SlotKind {}
                 data Table {}
                 machine owner() { let selected: bool = |interrupts|::X86StaticInterruptScope::run::<owner, TimerSlot, Table>(); }";
@@ -649,7 +649,12 @@ mod compiler_machine_tests {
             } else {
                 "machine X86StaticInterruptScope::run<Table, Context>() -> bool { true }"
             };
-            let mut syntax = parse_into(&mut sources, declaration, "static_interrupt.omg", origin);
+            let mut syntax = parse_into(
+                &mut sources,
+                declaration,
+                "hardware/static_interrupt.omg",
+                origin,
+            );
             if origin == SourceOrigin::Toolchain {
                 let assembly = include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
@@ -658,7 +663,7 @@ mod compiler_machine_tests {
                 syntax.extend_from(&parse_into(
                     &mut sources,
                     assembly,
-                    "assembly.omg",
+                    "hardware/assembly.omg",
                     SourceOrigin::Toolchain,
                 ));
                 let interrupts = include_str!(concat!(
@@ -668,7 +673,7 @@ mod compiler_machine_tests {
                 syntax.extend_from(&parse_into(
                     &mut sources,
                     interrupts,
-                    "interrupt.omg",
+                    "hardware/interrupt.omg",
                     SourceOrigin::Toolchain,
                 ));
                 macro_rules! core_file {
@@ -684,17 +689,17 @@ mod compiler_machine_tests {
                     };
                 }
                 for (path, text) in [
-                    core_file!("access/access.omg"),
-                    core_file!("algebra.omg"),
-                    core_file!("content.omg"),
-                    core_file!("device.omg"),
-                    core_file!("extent.omg"),
-                    core_file!("foundation.omg"),
-                    core_file!("layout.omg"),
-                    core_file!("nat.omg"),
-                    core_file!("option.omg"),
-                    core_file!("reflect/reflect.omg"),
-                    core_file!("run.omg"),
+                    core_file!("memory/access.omg"),
+                    core_file!("proof/algebra.omg"),
+                    core_file!("memory/content.omg"),
+                    core_file!("hardware/device.omg"),
+                    core_file!("memory/extent.omg"),
+                    core_file!("proof/foundation.omg"),
+                    core_file!("memory/layout.omg"),
+                    core_file!("math/nat.omg"),
+                    core_file!("types/option.omg"),
+                    core_file!("types/reflect.omg"),
+                    core_file!("memory/run.omg"),
                 ] {
                     syntax.extend_from(&parse_into(
                         &mut sources,
@@ -710,7 +715,7 @@ mod compiler_machine_tests {
                 let mut representation = parse_into(
                     &mut sources,
                     representation,
-                    "representation.omg",
+                    "memory/representation.omg",
                     SourceOrigin::Toolchain,
                 );
                 let tables = &representation.tables;
@@ -774,15 +779,12 @@ mod compiler_machine_tests {
     }
     #[test]
     fn sealed_bodyless_declaration_retains_its_machine_owner() {
-        let trees = resolved(ATOMIC, "Atomic/atomic.omg", SourceOrigin::Toolchain)
+        let trees = resolved(ATOMIC, "concurrency/atomic.omg", SourceOrigin::Toolchain)
             .expect("the bundled fence declaration must resolve");
         assert_eq!(trees.machines.len(), 1, "one authoritative machine owner");
         let machine = &trees.machines[0];
         assert_eq!(machine.name.as_str(), "fence");
-        assert_eq!(
-            trees.symbols.display_path(machine.symbol, "::"),
-            "Atomic::fence"
-        );
+        assert_eq!(trees.symbols.display_path(machine.symbol, "::"), "fence");
         assert_eq!(
             machine.supply_mode,
             source_declarations::MachineSupplyMode::CompilerProvided
@@ -805,7 +807,7 @@ mod compiler_machine_tests {
     fn bundled_byte_observations_retain_one_complete_machine_header() {
         let trees = resolved(
             BYTE_OBSERVATION,
-            "byte_observation/byte_observation.omg",
+            "collections/byte_observation.omg",
             SourceOrigin::Toolchain,
         )
         .expect("the exact bundled observations must resolve");
@@ -830,7 +832,7 @@ mod compiler_machine_tests {
         for (text, path, origin) in [
             (
                 BYTE_OBSERVATION,
-                "byte_observation/byte_observation.omg",
+                "collections/byte_observation.omg",
                 SourceOrigin::User,
             ),
             (
@@ -840,7 +842,7 @@ mod compiler_machine_tests {
             ),
             (
                 edited.as_str(),
-                "byte_observation/byte_observation.omg",
+                "collections/byte_observation.omg",
                 SourceOrigin::Toolchain,
             ),
         ] {
@@ -867,7 +869,7 @@ mod compiler_machine_tests {
             // no catalog custody, as the separate source-origin test pins.
             let (syntax, _) = parsed(
                 text,
-                "byte_observation/byte_observation.omg",
+                "collections/byte_observation.omg",
                 SourceOrigin::Toolchain,
             );
             let machine = syntax
@@ -907,11 +909,11 @@ mod compiler_machine_tests {
     fn copied_or_edited_catalog_source_cannot_acquire_compiler_supply() {
         let edited = format!("{ATOMIC}\n// local edit\n");
         for (text, path, origin) in [
-            (ATOMIC, "Atomic/atomic.omg", SourceOrigin::User),
+            (ATOMIC, "concurrency/atomic.omg", SourceOrigin::User),
             (ATOMIC, "other.omg", SourceOrigin::Toolchain),
             (
                 edited.as_str(),
-                "Atomic/atomic.omg",
+                "concurrency/atomic.omg",
                 SourceOrigin::Toolchain,
             ),
         ] {
@@ -961,11 +963,16 @@ mod compiler_machine_tests {
             "/../../../../../../../source/library/core/math/nat.omg"
         ));
         for (text, path, name, arity) in [
-            (FLOAT, "float_operations.omg", "Float::meaning32", 1),
-            (FLOAT, "float_operations.omg", "FloatSemantics::add", 3),
-            (NAT, "nat.omg", "Nat::Descending", 1),
-            (NAT, "nat.omg", "Nat::BoundedDistance", 2),
-            (NAT, "nat.omg", "Nat::IncreasingTo", 2),
+            (FLOAT, "float/float_operations.omg", "Float::meaning32", 1),
+            (
+                FLOAT,
+                "float/float_operations.omg",
+                "FloatSemantics::add",
+                3,
+            ),
+            (NAT, "math/nat.omg", "Nat::Descending", 1),
+            (NAT, "math/nat.omg", "Nat::BoundedDistance", 2),
+            (NAT, "math/nat.omg", "Nat::IncreasingTo", 2),
         ] {
             let (syntax, sources) = parsed(text, path, SourceOrigin::Toolchain);
             let authored = syntax
@@ -1007,7 +1014,7 @@ mod compiler_machine_tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../../../../../../source/library/core/float/float_operations.omg"
         ));
-        let trees = resolved(FLOAT, "float_operations.omg", SourceOrigin::Toolchain)
+        let trees = resolved(FLOAT, "float/float_operations.omg", SourceOrigin::Toolchain)
             .expect("the real floating-point declaration family must resolve");
         let family = trees
             .machines

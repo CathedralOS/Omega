@@ -268,12 +268,13 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
         .0;
     let mut sources = crate::source_inputs::SourceMap::default();
     let imported;
-    let text = if text.contains("|nat|::") && !text.contains("use {omega}/language/core/math/nat.omg;") {
-        imported = format!("use {{omega}}/language/core/math/nat.omg;\n{text}");
-        imported.as_str()
-    } else {
-        text
-    };
+    let text =
+        if text.contains("|nat|::") && !text.contains("use {omega}/language/core/math/nat.omg;") {
+            imported = format!("use {{omega}}/language/core/math/nat.omg;\n{text}");
+            imported.as_str()
+        } else {
+            text
+        };
     let source = sources
         .add_checked_instance(
             "rankings/source.omg".into(),
@@ -287,7 +288,7 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
         .source_id;
     let core = sources
         .add_with_metadata(
-            core_root.join("nat.omg"),
+            core_root.join("math/nat.omg"),
             nat.to_owned(),
             core_root.clone(),
             None,
@@ -300,7 +301,7 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
     ));
     let indexing = sources
         .add_checked_instance(
-            core_root.join("indexing/indexing.omg"),
+            core_root.join("collections/indexing.omg"),
             indexing_text,
             core_root.clone(),
             None,
@@ -324,14 +325,14 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
     if text.contains("numeric_policy") {
         for (rel, core_text) in [
             (
-                "integer/integer.omg",
+                "numeric/integer.omg",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../../../../../../source/library/core/numeric/integer.omg"
                 )),
             ),
             (
-                "numeric_policy/numeric_policy.omg",
+                "numeric/numeric_policy.omg",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../../../../../../source/library/core/numeric/numeric_policy.omg"

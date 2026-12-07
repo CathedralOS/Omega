@@ -141,7 +141,7 @@ fn typed_hosted_policy(policy: &str) -> crate::source_state::TypedTrees {
         .join("../../../../../../../source/library");
     let observations = add_file(
         &library.join("core"),
-        "byte_observation/byte_observation.omg",
+        "collections/byte_observation.omg",
         include_str!(
             "../../../../../../../../../../../source/library/core/collections/byte_observation.omg"
         ),
@@ -150,8 +150,10 @@ fn typed_hosted_policy(policy: &str) -> crate::source_state::TypedTrees {
     );
     let _indexing = add_file(
         &library.join("core"),
-        "indexing/indexing.omg",
-        include_str!("../../../../../../../../../../../source/library/core/collections/indexing.omg"),
+        "collections/indexing.omg",
+        include_str!(
+            "../../../../../../../../../../../source/library/core/collections/indexing.omg"
+        ),
         None,
         source_admission::SourceOrigin::Toolchain,
     );

@@ -1347,8 +1347,7 @@ fn judge_with_byte_observation(source: &str) -> crate::RouteVerdict {
     use std::sync::Arc;
     let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../../../../source/library/core");
-    let full =
-        format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}");
+    let full = format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}");
     let mut sources = crate::source_inputs::SourceMap::default();
     let user = sources
         .add_checked_instance(
@@ -1367,7 +1366,7 @@ fn judge_with_byte_observation(source: &str) -> crate::RouteVerdict {
     ));
     let byte_obs = sources
         .add_checked_instance(
-            core_root.join("byte_observation/byte_observation.omg"),
+            core_root.join("collections/byte_observation.omg"),
             byte_obs_text,
             core_root.clone(),
             None,
@@ -1382,7 +1381,7 @@ fn judge_with_byte_observation(source: &str) -> crate::RouteVerdict {
     ));
     let indexing = sources
         .add_checked_instance(
-            core_root.join("indexing/indexing.omg"),
+            core_root.join("collections/indexing.omg"),
             indexing_text,
             core_root.clone(),
             None,
@@ -1708,18 +1707,18 @@ fn judge_with_float_ops(source: &str) -> crate::RouteVerdict {
         .unwrap();
     let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(user, &tokens).unwrap();
     for rel in [
-        "foundation.omg",
-        "relation.omg",
-        "algebra.omg",
-        "nat.omg",
-        "nat_metric.omg",
-        "int.omg",
-        "rat.omg",
-        "float_format.omg",
-        "float_meaning.omg",
-        "integer/integer.omg",
-        "numeric_policy/numeric_policy.omg",
-        "float_operations.omg",
+        "proof/foundation.omg",
+        "proof/relation.omg",
+        "proof/algebra.omg",
+        "math/nat.omg",
+        "math/nat_metric.omg",
+        "math/int.omg",
+        "math/rat.omg",
+        "float/float_format.omg",
+        "float/float_meaning.omg",
+        "numeric/integer.omg",
+        "numeric/numeric_policy.omg",
+        "float/float_operations.omg",
     ] {
         let path = core_root.join(rel);
         let text = std::fs::read_to_string(&path).expect("read core file");
