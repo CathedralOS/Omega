@@ -483,11 +483,24 @@ impl<'ranges> FailedDomain<'ranges> {
         self.function
     }
 
-    #[cfg(test)]
     fn direct_relief(&self, register: VirtualRegisterId) -> usize {
         self.direct_pressure
             .binary_search_by_key(&register, |&(reg, _)| reg)
             .map_or(0, |pos| self.direct_pressure[pos].1)
+    }
+
+    pub(super) fn visit_rewrite_candidates(
+        &self,
+        scope: RewriteScope,
+        mut visit: impl FnMut(VirtualRegisterId, usize),
+    ) {
+        if matches!(scope, RewriteScope::FailedDomain) {
+            for &member in &self.members {
+                visit(member, self.direct_relief(member));
+            }
+        } else {
+            self.visit_overlapping_registers_with_direct_relief(visit);
+        }
     }
 
     fn visit_overlapping_registers_with_direct_relief(
@@ -1059,6 +1072,7 @@ pub(super) fn step_dominance<'step>(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn admissible_split_indexed(
     domain: Option<&FailedDomain<'_>>,
+    scope: RewriteScope,
     roster: &mut FunctionRoster,
     selected: &impl ValidatedSelectedAnalysis,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
@@ -1085,7 +1099,7 @@ pub(super) fn admissible_split_indexed(
     };
     let mut ordered: Vec<((std::cmp::Reverse<usize>, u32), (usize, VirtualRegisterId))> =
         Vec::new();
-    domain.visit_overlapping_registers_with_direct_relief(|reg, direct_relief| {
+    domain.visit_rewrite_candidates(scope, |reg, direct_relief| {
         let Some(pos) = roster.active_position(reg) else {
             return;
         };
@@ -1129,6 +1143,7 @@ pub(super) fn admissible_split_indexed(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn admissible_rematerialization_indexed(
     domain: Option<&FailedDomain<'_>>,
+    scope: RewriteScope,
     roster: &mut FunctionRoster,
     selected: &impl ValidatedSelectedAnalysis,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
@@ -1169,7 +1184,7 @@ pub(super) fn admissible_rematerialization_indexed(
         ),
         (usize, VirtualRegisterId),
     )> = Vec::new();
-    domain.visit_overlapping_registers_with_direct_relief(|reg, direct_relief| {
+    domain.visit_rewrite_candidates(scope, |reg, direct_relief| {
         if direct_relief == 0
             || roster.active_position(reg).is_none()
             || roster.is_remat_inadmissible(reg)

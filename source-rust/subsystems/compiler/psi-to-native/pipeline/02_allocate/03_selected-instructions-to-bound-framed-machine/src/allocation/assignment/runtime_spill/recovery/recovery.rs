@@ -62,6 +62,12 @@ pub(crate) fn assign_source_reusing(
     )
 }
 
+#[derive(Clone, Copy)]
+enum RewriteScope {
+    FailedDomain,
+    InterferingDomains,
+}
+
 fn assign_reusing(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     ranges: &ValidatedLiveRanges,

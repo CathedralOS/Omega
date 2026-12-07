@@ -287,6 +287,23 @@ fn rewriting_unplaced_component_retains_interfering_pressure_in_order() {
 }
 
 #[test]
+fn focused_rewrites_include_every_failed_domain_member_and_leave_neighbors_for_retry() {
+    let ranges = split_ranges(&[(9, 10)], &[], &[(7, 9)]);
+    let domain = FailedDomain::in_function(2, &ranges, VirtualRegisterId(9));
+    let candidates = |scope| {
+        let mut registers = Vec::new();
+        domain.visit_rewrite_candidates(scope, |register, _| registers.push(register.0));
+        registers.sort_unstable();
+        registers
+    };
+    assert_eq!(candidates(super::RewriteScope::FailedDomain), [9, 10]);
+    assert_eq!(
+        candidates(super::RewriteScope::InterferingDomains),
+        [7, 9, 10]
+    );
+}
+
+#[test]
 fn unplaced_component_precedes_neighbors_and_falls_back_after_retirement() {
     use super::{FunctionRoster, select_roster_candidate};
     let ranges = split_ranges(&[(9, 10)], &[], &[(7, 9)]);
