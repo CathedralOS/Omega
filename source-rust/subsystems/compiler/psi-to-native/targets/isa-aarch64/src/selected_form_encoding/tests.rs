@@ -1345,3 +1345,72 @@ fn packed_to_gpr64_encodes_fmov_x_from_d_and_rejects_bad_operands() {
         Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
     );
 }
+
+#[test]
+fn float64_vector128_bridges_elide_same_index_and_encode_fmov_d() {
+    let p = phys();
+    // Same-register-number bridges elide to 0 bytes.
+    for (kind, fam, names) in [
+        (
+            Kind::Float64ToVector128,
+            Fam::Float64ToVector128,
+            &["d0", "q0"][..],
+        ),
+        (
+            Kind::Vector128ToFloat64,
+            Fam::Vector128ToFloat64,
+            &["q0", "d0"][..],
+        ),
+    ] {
+        let ops = vs(p, names);
+        let encoded = encode_aarch64_selected_form(p, kind, key(fam), &ops).unwrap();
+        assert!(encoded.bytes().is_empty());
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, key(fam), &ops, &[]).unwrap(),
+            encoded
+        );
+    }
+    // Distinct register indices emit `fmov d(dst), d(src)`.
+    for (kind, fam, names, word) in [
+        (
+            Kind::Float64ToVector128,
+            Fam::Float64ToVector128,
+            &["d2", "q0"][..],
+            0x1e60_4040_u32,
+        ),
+        (
+            Kind::Vector128ToFloat64,
+            Fam::Vector128ToFloat64,
+            &["q2", "d0"][..],
+            0x1e60_4040_u32,
+        ),
+    ] {
+        let ops = vs(p, names);
+        let expected = word.to_le_bytes();
+        let encoded = encode_aarch64_selected_form(p, kind, key(fam), &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected.as_slice());
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, key(fam), &ops, &expected).unwrap(),
+            encoded
+        );
+    }
+    // Swapped operand classes must fail closed.
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::Float64ToVector128,
+            key(Fam::Float64ToVector128),
+            &vs(p, &["q0", "d0"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::Vector128ToFloat64,
+            key(Fam::Vector128ToFloat64),
+            &vs(p, &["d0", "q0"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+}

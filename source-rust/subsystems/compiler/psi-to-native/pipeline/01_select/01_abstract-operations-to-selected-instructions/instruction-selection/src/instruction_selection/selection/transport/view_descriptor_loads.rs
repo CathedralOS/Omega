@@ -761,6 +761,8 @@ fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedMaterializeZero
             | SelectedInstructionKind::PackedFromGpr64ZeroExtend
             | SelectedInstructionKind::PackedToGpr64
+            | SelectedInstructionKind::Float64ToVector128
+            | SelectedInstructionKind::Vector128ToFloat64
             | SelectedInstructionKind::PackedFromGpr64Pair
             | SelectedInstructionKind::PackedCopy128Reg
             | SelectedInstructionKind::PackedCopy256Reg

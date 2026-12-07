@@ -693,6 +693,8 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedFromGpr64ZeroExtend
         }
         SelectedInstructionKind::PackedToGpr64 => MachineSemanticKind::PackedToGpr64,
+        SelectedInstructionKind::Float64ToVector128 => MachineSemanticKind::Float64ToVector128,
+        SelectedInstructionKind::Vector128ToFloat64 => MachineSemanticKind::Vector128ToFloat64,
         SelectedInstructionKind::PackedFromGpr64Pair => MachineSemanticKind::PackedFromGpr64Pair,
         SelectedInstructionKind::PackedAddI16x8Reg => MachineSemanticKind::PackedAddI16x8Reg,
         SelectedInstructionKind::PackedSubI16x8Reg => MachineSemanticKind::PackedSubI16x8Reg,

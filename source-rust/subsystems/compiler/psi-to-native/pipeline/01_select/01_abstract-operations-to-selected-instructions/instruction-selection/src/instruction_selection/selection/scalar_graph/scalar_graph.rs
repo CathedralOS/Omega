@@ -283,6 +283,8 @@ pub(crate) fn select_function(
         edge_work: Vec::new(),
         definitions: Vec::new(),
         wide_definitions: Vec::new(),
+        scalar_float_plan: ieee_float_arithmetic::ScalarFloatPlan::default(),
+        live_float_registers: ieee_float_arithmetic::LiveFloatRegisters::default(),
         transport: structural::Transport {
             place_aliasing: structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(
                 source,
@@ -321,15 +323,15 @@ pub(crate) fn select_function(
         &assembly_values,
         &builder.required_values,
     );
-    let scalar_float_plan = ieee_float_arithmetic::ScalarFloatPlan::analyze(
+    builder.scalar_float_plan = ieee_float_arithmetic::ScalarFloatPlan::analyze(
         source,
         environment.target(),
         &constraints.keys,
         catalog,
         &builder.required_values,
         &assembly_values,
+        hardware_entry.is_none(),
     );
-    let mut live_float_registers = ieee_float_arithmetic::LiveFloatRegisters::default();
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {
         if environment.target().architecture != target::Architecture::X86_64 {
@@ -495,8 +497,26 @@ pub(crate) fn select_function(
                 parameter.scalar_type,
             ));
         }
-        for index in 0..builder.definitions.len() {
-            let (value, input, site, scalar_type) = builder.definitions[index];
+        let mut kept_definitions = Vec::with_capacity(builder.definitions.len());
+        let initial_definitions = std::mem::take(&mut builder.definitions);
+        for (value, input, site, scalar_type) in initial_definitions {
+            if let Some(reg_keys) = builder.scalar_float_plan.keys
+                && builder.scalar_float_plan.is_entry_vec_only(value)
+                && builder.registers[input.0 as usize].class == reg_keys.float64_class
+            {
+                let vec_output = builder.register(value, site, scalar_type)?;
+                builder.registers[vec_output.0 as usize].class = reg_keys.vec128_class;
+                builder.emit(
+                    SelectedInstructionKind::Float64ToVector128,
+                    reg_keys.float64_to_vec128_key,
+                    &[input, vec_output],
+                    value_provenance(value),
+                )?;
+                builder
+                    .live_float_registers
+                    .insert_entry(value, vec_output, site, scalar_type);
+                continue;
+            }
             let output = if let Some((kind, key)) =
                 incoming_float_transfer(scalar_type.as_checking(), &constraints.keys)
             {
@@ -517,8 +537,9 @@ pub(crate) fn select_function(
             } else {
                 builder.copy(input, value, site, scalar_type)?
             };
-            builder.definitions[index].1 = output;
+            kept_definitions.push((value, output, site, scalar_type));
         }
+        builder.definitions = kept_definitions;
         scalar_stack::entry(source, &mut builder)?;
         wide_integer::abi::entry_parameters(source, environment, &mut builder)?;
     }
@@ -576,13 +597,15 @@ pub(crate) fn select_function(
             start,
         });
         structural::block_entry(source, block, &mut builder)?;
-        live_float_registers.clear();
+        builder.live_float_registers.begin_block();
         let branch_suffix = branch_suffix_starts[source_index];
         for (operation_index, operation) in block.instructions.iter().enumerate() {
             let open = builder.open_block.ok_or_else(invalid)?;
             *current_operation = Some(operation.operation);
-            if ieee_float_arithmetic::is_float_vec_barrier(operation) {
-                live_float_registers.clear();
+            if ieee_float_arithmetic::is_float_vec_barrier(operation)
+                && !matches!(operation.kind, LegalizedScalarInstructionKind::Call(_))
+            {
+                builder.live_float_registers.on_barrier();
             }
             if byte_input::emit(operation, open.id, open.start, &mut builder)?
                 || byte_output::emit(operation, open.id, open.start, &mut builder)?
@@ -781,12 +804,7 @@ pub(crate) fn select_function(
                         ieee_comparison::emit(operation, &mut builder)?
                     }
                     LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. } => {
-                        match ieee_float_arithmetic::emit(
-                            operation,
-                            &scalar_float_plan,
-                            &mut live_float_registers,
-                            &mut builder,
-                        )? {
+                        match ieee_float_arithmetic::emit(operation, &mut builder)? {
                             Some(output) => output,
                             None => continue,
                         }
@@ -931,7 +949,16 @@ pub(crate) fn select_function(
                         return Err(invalid());
                     }
                     LegalizedScalarInstructionKind::Call(_) => {
-                        scalar_call::emit(function, source, operation, environment, &mut builder)?
+                        match scalar_call::emit(
+                            function,
+                            source,
+                            operation,
+                            environment,
+                            &mut builder,
+                        )? {
+                            Some(output) => output,
+                            None => continue,
+                        }
                     }
                 }
             };
@@ -1148,6 +1175,8 @@ pub(crate) struct Builder<'a> {
         ValueDefinitionSite,
         semantic_vocabulary::ClosedIntegerType,
     )>,
+    pub(crate) scalar_float_plan: ieee_float_arithmetic::ScalarFloatPlan,
+    pub(crate) live_float_registers: ieee_float_arithmetic::LiveFloatRegisters,
 }
 
 impl Builder<'_> {

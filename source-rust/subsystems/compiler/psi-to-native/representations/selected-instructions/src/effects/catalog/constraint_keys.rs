@@ -415,6 +415,12 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedToGpr64 => {
                 return self.rows.packed_to_gpr64;
             }
+            MachineSemanticKind::Float64ToVector128 => {
+                return self.rows.float64_to_vector128;
+            }
+            MachineSemanticKind::Vector128ToFloat64 => {
+                return self.rows.vector128_to_float64;
+            }
             MachineSemanticKind::PackedFromGpr64Pair => {
                 return self.rows.packed_from_gpr64_pair;
             }

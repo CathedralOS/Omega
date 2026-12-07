@@ -255,6 +255,26 @@ pub(crate) fn scalar_argument(
     builder: &mut Builder<'_>,
 ) -> Result<Option<VirtualRegisterId>, SelectedInstructionError> {
     let invalid = SelectedInstructionError::custody;
+    if let Some(reg_keys) = builder.scalar_float_plan.keys
+        && super::super::ieee_float_arithmetic::is_register_float_placement(placement)
+        && let Some((vec_input, site, scalar_type)) =
+            builder.live_float_registers.lookup_with_site(value)
+    {
+        if calling_conventions::ValueShape::for_internal_scalar(scalar_type)
+            != Some(placement.shape)
+        {
+            return Err(invalid());
+        }
+        let output = builder.register(value, site, scalar_type)?;
+        builder.registers[output.0 as usize].class = reg_keys.float64_class;
+        builder.emit(
+            SelectedInstructionKind::Vector128ToFloat64,
+            reg_keys.vec128_to_float64_key,
+            &[vec_input, output],
+            super::super::value_provenance(value),
+        )?;
+        return Ok(Some(output));
+    }
     let (_, input, site, scalar_type) = builder.resolve(value).ok_or_else(invalid)?;
     if calling_conventions::ValueShape::for_internal_scalar(scalar_type) != Some(placement.shape) {
         return Err(invalid());
@@ -701,5 +721,7 @@ pub(crate) fn emit_call(
         ownership,
         inlined_from_callee: false,
     });
-    builder.emit(kind, key, operands, provenance)
+    builder.emit(kind, key, operands, provenance)?;
+    builder.live_float_registers.on_barrier();
+    Ok(())
 }

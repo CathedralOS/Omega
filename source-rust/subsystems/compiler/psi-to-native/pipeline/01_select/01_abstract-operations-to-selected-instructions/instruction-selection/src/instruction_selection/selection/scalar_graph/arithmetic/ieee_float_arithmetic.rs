@@ -6,27 +6,36 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::value_transport::{
     RequiredValues, is_dead_elidable_scalar,
 };
+use calling_conventions::{ValueClass, ValueLocation, ValuePlacement};
 use legalized_operations::{
-    LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarTerminator,
+    LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarFunction,
+    LegalizedScalarInstruction, LegalizedScalarTerminator,
 };
+use operation_evidence::provenance::ValueDefinitionSite;
 use register_model::{RegisterClassId, RegisterConstraintKey};
 use selected_instructions::{
     IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation as FloatOp, SelectedConstraintKeys,
     SelectedInstructionId, VirtualRegister, VirtualRegisterOrigin,
 };
-use semantic_vocabulary::{ClosedScalarType, IeeeFloatComparisonOperation as Rel, ValueId};
+use semantic_vocabulary::{
+    BlockId, ClosedScalarType, IeeeFloatComparisonOperation as Rel, IeeeFloatFormat, ValueId,
+};
 
 const MAX_PURE_VEC_LIVE: usize = 12;
+const MAX_ENTRY_VEC_PARAMS: usize = 4;
 const MAX_LIVE_GPR_SHADOWS: usize = 12;
 
 #[derive(Clone, Copy)]
-struct NativeFloatRegKeys {
-    vec128_class: RegisterClassId,
+pub(crate) struct NativeFloatRegKeys {
+    pub(crate) vec128_class: RegisterClassId,
+    pub(crate) float64_class: RegisterClassId,
     binary_key: RegisterConstraintKey,
     unary_key: RegisterConstraintKey,
     compare_key: RegisterConstraintKey,
     from_gpr64_key: RegisterConstraintKey,
     to_gpr64_key: RegisterConstraintKey,
+    pub(crate) float64_to_vec128_key: RegisterConstraintKey,
+    pub(crate) vec128_to_float64_key: RegisterConstraintKey,
 }
 
 impl NativeFloatRegKeys {
@@ -47,14 +56,19 @@ impl NativeFloatRegKeys {
         let compare_key = keys.scalar_float_compare_reg?;
         let from_gpr64_key = keys.packed_from_gpr64_zero_extend?;
         let to_gpr64_key = keys.packed_to_gpr64?;
+        let float64_to_vec128_key = keys.float64_to_vector128?;
+        let vec128_to_float64_key = keys.vector128_to_float64?;
 
         let binary_row = catalog.constraint(binary_key)?;
         let unary_row = catalog.constraint(unary_key)?;
         let compare_row = catalog.constraint(compare_key)?;
         let from_row = catalog.constraint(from_gpr64_key)?;
         let to_row = catalog.constraint(to_gpr64_key)?;
+        let f2v_row = catalog.constraint(float64_to_vec128_key)?;
+        let v2f_row = catalog.constraint(vec128_to_float64_key)?;
 
         let vec128_class = binary_row.operands.first()?.class;
+        let float64_class = f2v_row.operands.first()?.class;
         if binary_row.operands.len() != 3
             || binary_row.operands[1].class != vec128_class
             || binary_row.operands[2].class != vec128_class
@@ -68,18 +82,70 @@ impl NativeFloatRegKeys {
             || from_row.operands[1].class != vec128_class
             || to_row.operands.len() != 2
             || to_row.operands[0].class != vec128_class
+            || f2v_row.operands.len() != 2
+            || f2v_row.operands[1].class != vec128_class
+            || v2f_row.operands.len() != 2
+            || v2f_row.operands[0].class != vec128_class
+            || v2f_row.operands[1].class != float64_class
         {
             return None;
         }
         Some(Self {
             vec128_class,
+            float64_class,
             binary_key,
             unary_key,
             compare_key,
             from_gpr64_key,
             to_gpr64_key,
+            float64_to_vec128_key,
+            vec128_to_float64_key,
         })
     }
+}
+
+pub(crate) fn is_register_float_placement(placement: &ValuePlacement) -> bool {
+    placement.shape.class == ValueClass::Float
+        && matches!(
+            placement.locations.as_slice(),
+            [ValueLocation::Register {
+                value_byte_offset: 0,
+                byte_size,
+                ..
+            }] if *byte_size == placement.shape.byte_size && matches!(*byte_size, 4 | 8)
+        )
+}
+
+fn is_scalar_ieee_float(scalar_type: ClosedScalarType) -> bool {
+    matches!(
+        scalar_type,
+        ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32 | IeeeFloatFormat::Binary64)
+    )
+}
+
+fn call_uses_value_only_as_register_float_arg(call: &LegalizedScalarCall, value: ValueId) -> bool {
+    if call.target.selector() == Some(value) {
+        return false;
+    }
+    if call
+        .arguments
+        .iter()
+        .any(|arg| matches!(arg, LegalizedScalarArgument::Structural { .. }))
+    {
+        return false;
+    }
+    let mut saw_value = false;
+    for arg in &call.arguments {
+        if let LegalizedScalarArgument::Scalar { placement, .. } = arg
+            && arg.scalar_source() == Some(value)
+        {
+            if !is_register_float_placement(placement) {
+                return false;
+            }
+            saw_value = true;
+        }
+    }
+    saw_value
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,15 +225,18 @@ pub(crate) fn is_float_vec_barrier(instruction: &LegalizedScalarInstruction) -> 
     )
 }
 
-/// Per-function plan deciding which `NearestIeeeFloatArithmetic` operations
-/// select direct `ScalarFloat*Reg` instructions and which intermediate float
-/// values can stay exclusively in `VECTOR128` registers without a GPR shadow.
+/// Per-function plan deciding which `NearestIeeeFloatArithmetic` operations,
+/// direct float call results, and entry float parameters stay exclusively in
+/// `VECTOR128` registers without a GPR shadow.
 #[derive(Default)]
 pub(crate) struct ScalarFloatPlan {
-    keys: Option<NativeFloatRegKeys>,
-    /// Sorted list of `ValueId`s defined by supported `Binary`/`Unary` FP ops
-    /// whose result stays solely in `VECTOR128` (no `PackedToGpr64` emitted).
+    pub(crate) keys: Option<NativeFloatRegKeys>,
+    /// Sorted list of intra-block `ValueId`s defined by supported FP ops or
+    /// direct float-register calls whose result stays solely in `VECTOR128`.
     vec_only_values: Vec<ValueId>,
+    /// Sorted list of entry float-register parameter `ValueId`s that never cross
+    /// a vector-clobbering barrier and are consumed solely in `VECTOR128`.
+    entry_vec_only_values: Vec<ValueId>,
 }
 
 impl ScalarFloatPlan {
@@ -178,12 +247,20 @@ impl ScalarFloatPlan {
         catalog: &register_model::PreparedRegisterConstraintCatalog,
         required_values: &RequiredValues,
         pinned_values: &[ValueId],
+        allow_entry_vec_params: bool,
     ) -> Self {
         let Some(reg_keys) = NativeFloatRegKeys::resolve(target.architecture, keys, catalog) else {
             return Self::default();
         };
 
-        // 1. Collect all candidate `Binary`/`Unary` FP results.
+        let returns_register_float = source
+            .call_plan
+            .result
+            .as_ref()
+            .is_some_and(is_register_float_placement);
+
+        // 1. Collect intra-block candidates (supported FP ops + direct float-register calls)
+        //    and per-block barrier segments.
         struct Candidate {
             value: ValueId,
             block_index: usize,
@@ -193,8 +270,12 @@ impl ScalarFloatPlan {
             escapes_to_gpr: bool,
         }
 
+        let block_count = source.blocks.len();
         let mut candidates: Vec<Candidate> = Vec::new();
-        let mut block_segments: Vec<Vec<usize>> = Vec::with_capacity(source.blocks.len());
+        let mut block_segments: Vec<Vec<usize>> = Vec::with_capacity(block_count);
+        let mut last_segments: Vec<usize> = Vec::with_capacity(block_count);
+        let mut block_has_barrier: Vec<bool> = Vec::with_capacity(block_count);
+
         for (block_index, block) in source.blocks.iter().enumerate() {
             let mut segment = 0usize;
             let mut segs = Vec::with_capacity(block.instructions.len());
@@ -203,10 +284,22 @@ impl ScalarFloatPlan {
                     segment += 1;
                 }
                 segs.push(segment);
-                if matches!(
+                let is_fp_candidate = matches!(
                     classify_supported_float_op(instruction, target),
                     Some(SupportedFloatOp::Binary | SupportedFloatOp::Unary)
-                ) && let Some(result) = instruction.result
+                );
+                let is_call_candidate = matches!(
+                    &instruction.kind,
+                    LegalizedScalarInstructionKind::Call(call)
+                        if call.structural_result.is_none()
+                            && call
+                                .result_placement
+                                .as_ref()
+                                .is_some_and(is_register_float_placement)
+                );
+                if (is_fp_candidate || is_call_candidate)
+                    && let Some(result) = instruction.result
+                    && is_scalar_ieee_float(result.scalar_type)
                 {
                     candidates.push(Candidate {
                         value: result.value,
@@ -218,24 +311,108 @@ impl ScalarFloatPlan {
                     });
                 }
             }
+            let term_barrier = matches!(
+                block.terminator,
+                LegalizedScalarTerminator::ReturnCleanup { .. }
+                    | LegalizedScalarTerminator::InvokeNoNormal { .. }
+            );
+            block_has_barrier.push(segment > 0 || term_barrier);
+            last_segments.push(segment);
             block_segments.push(segs);
         }
-        if candidates.is_empty() {
+
+        // 2. Collect candidate entry float-register parameters (when allowed).
+        struct EntryCandidate {
+            value: ValueId,
+            escapes_to_gpr: bool,
+        }
+        let mut entry_candidates: Vec<EntryCandidate> = Vec::new();
+        if allow_entry_vec_params {
+            for parameter in &source.parameters {
+                if required_values.contains(&parameter.value)
+                    && is_scalar_ieee_float(parameter.scalar_type)
+                    && is_register_float_placement(&parameter.placement)
+                {
+                    entry_candidates.push(EntryCandidate {
+                        value: parameter.value,
+                        escapes_to_gpr: false,
+                    });
+                }
+            }
+        }
+
+        if candidates.is_empty() && entry_candidates.is_empty() {
             return Self {
                 keys: Some(reg_keys),
                 vec_only_values: Vec::new(),
+                entry_vec_only_values: Vec::new(),
             };
         }
         candidates.sort_unstable_by_key(|candidate| candidate.value);
+        entry_candidates.sort_unstable_by_key(|candidate| candidate.value);
 
-        // 2. Mark pinned values as escaping to GPR.
+        // 3. Propagate whether any path from function entry to each block's entry
+        //    crosses a vector-clobbering barrier.
+        let mut after_barrier_at_entry = vec![false; block_count];
+        if !entry_candidates.is_empty() {
+            let block_pos = |id: BlockId| -> Option<usize> {
+                source.blocks.iter().position(|block| block.id == id)
+            };
+            let mut changed = true;
+            while changed {
+                changed = false;
+                for (block_index, block) in source.blocks.iter().enumerate() {
+                    if !(after_barrier_at_entry[block_index] || block_has_barrier[block_index]) {
+                        continue;
+                    }
+                    let mut mark_target = |target_id: BlockId| {
+                        if let Some(pos) = block_pos(target_id)
+                            && !after_barrier_at_entry[pos]
+                        {
+                            after_barrier_at_entry[pos] = true;
+                            changed = true;
+                        }
+                    };
+                    match &block.terminator {
+                        LegalizedScalarTerminator::Jump { successor, .. } => {
+                            mark_target(successor.target);
+                        }
+                        LegalizedScalarTerminator::Conditional {
+                            when_true,
+                            when_false,
+                            ..
+                        } => {
+                            mark_target(when_true.target);
+                            mark_target(when_false.target);
+                        }
+                        LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                            for case in cases {
+                                mark_target(case.target);
+                            }
+                        }
+                        LegalizedScalarTerminator::EliminateEmpty { .. }
+                        | LegalizedScalarTerminator::InvokeNoNormal { .. }
+                        | LegalizedScalarTerminator::ExternalCompletion { .. }
+                        | LegalizedScalarTerminator::Crash { .. }
+                        | LegalizedScalarTerminator::PrivilegeExit { .. }
+                        | LegalizedScalarTerminator::Return(_)
+                        | LegalizedScalarTerminator::ReturnCleanup { .. } => {}
+                    }
+                }
+            }
+        }
+
+        // 4. Mark pinned values as escaping to GPR.
         for value in pinned_values {
             if let Ok(slot) = candidates.binary_search_by_key(value, |c| c.value) {
                 candidates[slot].escapes_to_gpr = true;
             }
+            if let Ok(slot) = entry_candidates.binary_search_by_key(value, |c| c.value) {
+                entry_candidates[slot].escapes_to_gpr = true;
+            }
         }
 
-        // 3. Scan every live instruction and terminator use.
+        // 5. Scan every live instruction and terminator use.
         for (block_index, block) in source.blocks.iter().enumerate() {
             for (index, instruction) in block.instructions.iter().enumerate() {
                 if is_dead_elidable_scalar(instruction, required_values) {
@@ -244,31 +421,97 @@ impl ScalarFloatPlan {
                 let is_supported_fp_consumer =
                     classify_supported_float_op(instruction, target).is_some();
                 let seg = block_segments[block_index][index];
+                let call_ref = match &instruction.kind {
+                    LegalizedScalarInstructionKind::Call(call) => Some(call),
+                    _ => None,
+                };
                 instruction.visit_scalar_operands(|value| {
                     if let Ok(slot) = candidates.binary_search_by_key(&value, |c| c.value) {
                         let candidate = &mut candidates[slot];
-                        if !is_supported_fp_consumer
-                            || candidate.block_index != block_index
-                            || candidate.segment != seg
-                            || index <= candidate.def_index
-                        {
+                        let valid_fp_use = is_supported_fp_consumer
+                            && candidate.block_index == block_index
+                            && candidate.segment == seg
+                            && index > candidate.def_index;
+                        let valid_call_arg_use = call_ref.is_some_and(|call| {
+                            candidate.block_index == block_index
+                                && seg == candidate.segment + 1
+                                && index > candidate.def_index
+                                && call_uses_value_only_as_register_float_arg(call, value)
+                        });
+                        if !valid_fp_use && !valid_call_arg_use {
                             candidate.escapes_to_gpr = true;
                         } else if index > candidate.last_use_index {
                             candidate.last_use_index = index;
                         }
                     }
+                    if let Ok(slot) = entry_candidates.binary_search_by_key(&value, |c| c.value) {
+                        let candidate = &mut entry_candidates[slot];
+                        let valid_fp_use = !after_barrier_at_entry[block_index]
+                            && seg == 0
+                            && is_supported_fp_consumer;
+                        let valid_call_arg_use = call_ref.is_some_and(|call| {
+                            !after_barrier_at_entry[block_index]
+                                && seg == 1
+                                && call_uses_value_only_as_register_float_arg(call, value)
+                        });
+                        if !valid_fp_use && !valid_call_arg_use {
+                            candidate.escapes_to_gpr = true;
+                        }
+                    }
                 });
             }
+            let return_float_value = match &block.terminator {
+                LegalizedScalarTerminator::Return(returned) if returns_register_float => {
+                    match returned.value {
+                        legalized_operations::LegalizedScalarReturnValue::Value {
+                            value,
+                            scalar_type,
+                        } if is_scalar_ieee_float(scalar_type) => Some(value),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let last_seg = last_segments[block_index];
+            let block_len = block.instructions.len();
             visit_terminator_live_values(&block.terminator, required_values, |value| {
                 if let Ok(slot) = candidates.binary_search_by_key(&value, |c| c.value) {
-                    candidates[slot].escapes_to_gpr = true;
+                    let candidate = &mut candidates[slot];
+                    let valid_return = return_float_value == Some(value)
+                        && candidate.block_index == block_index
+                        && candidate.segment == last_seg;
+                    if valid_return {
+                        if block_len > 0 {
+                            candidate.last_use_index = block_len - 1;
+                        }
+                    } else {
+                        candidate.escapes_to_gpr = true;
+                    }
+                }
+                if let Ok(slot) = entry_candidates.binary_search_by_key(&value, |c| c.value) {
+                    let valid_return = return_float_value == Some(value)
+                        && !after_barrier_at_entry[block_index]
+                        && last_seg == 0;
+                    if !valid_return {
+                        entry_candidates[slot].escapes_to_gpr = true;
+                    }
                 }
             });
         }
 
-        // 4. Enforce simultaneous live pure-FP cap per block so register
-        // pressure stays well within AArch64's allocatable `q` registers.
-        let mut by_block: Vec<Vec<usize>> = vec![Vec::new(); source.blocks.len()];
+        let mut entry_vec_only_values: Vec<ValueId> = entry_candidates
+            .into_iter()
+            .filter(|candidate| !candidate.escapes_to_gpr)
+            .take(MAX_ENTRY_VEC_PARAMS)
+            .map(|candidate| candidate.value)
+            .collect();
+        entry_vec_only_values.sort_unstable();
+
+        // 6. Enforce simultaneous live pure-FP cap per block (accounting for
+        //    function-wide entry vector parameters) so register pressure stays
+        //    well within AArch64's allocatable `q` registers.
+        let intra_block_cap = MAX_PURE_VEC_LIVE.saturating_sub(entry_vec_only_values.len());
+        let mut by_block: Vec<Vec<usize>> = vec![Vec::new(); block_count];
         for (slot, candidate) in candidates.iter().enumerate() {
             if !candidate.escapes_to_gpr {
                 by_block[candidate.block_index].push(slot);
@@ -289,7 +532,7 @@ impl ScalarFloatPlan {
                 let end = candidate.last_use_index;
                 let fits = pressure[start..=end]
                     .iter()
-                    .all(|&count| count < MAX_PURE_VEC_LIVE);
+                    .all(|&count| count < intra_block_cap);
                 if fits {
                     for count in &mut pressure[start..=end] {
                         *count += 1;
@@ -302,12 +545,18 @@ impl ScalarFloatPlan {
         Self {
             keys: Some(reg_keys),
             vec_only_values,
+            entry_vec_only_values,
         }
     }
 
     #[inline]
-    fn is_vec_only(&self, value: ValueId) -> bool {
+    pub(crate) fn is_vec_only(&self, value: ValueId) -> bool {
         self.vec_only_values.binary_search(&value).is_ok()
+    }
+
+    #[inline]
+    pub(crate) fn is_entry_vec_only(&self, value: ValueId) -> bool {
+        self.entry_vec_only_values.binary_search(&value).is_ok()
     }
 }
 
@@ -409,31 +658,76 @@ fn visit_terminator_live_values(
 struct LiveFloatRegister {
     value: ValueId,
     register: VirtualRegisterId,
+    definition_site: ValueDefinitionSite,
     scalar_type: ClosedScalarType,
     vec_only: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct LiveFloatRegisters {
+    /// Entry float-register parameters kept in `VECTOR128` across barrier-free
+    /// blocks. Never mutated after function entry.
+    entry_entries: Vec<LiveFloatRegister>,
+    /// Per-segment live `VECTOR128` values (cleared on block start and barriers).
     entries: Vec<LiveFloatRegister>,
+    /// Set to `true` after a vector-clobbering barrier in the current block;
+    /// reset to `false` at each block start. Prevents accidental lookup of
+    /// `entry_entries` after a barrier within the same block.
+    entry_clobbered_in_block: bool,
 }
 
 impl LiveFloatRegisters {
-    pub(crate) fn clear(&mut self) {
+    pub(crate) fn begin_block(&mut self) {
         self.entries.clear();
+        self.entry_clobbered_in_block = false;
     }
 
-    fn lookup(&self, value: ValueId) -> Option<(VirtualRegisterId, ClosedScalarType)> {
-        self.entries
-            .iter()
-            .find(|entry| entry.value == value)
-            .map(|entry| (entry.register, entry.scalar_type))
+    pub(crate) fn on_barrier(&mut self) {
+        self.entries.clear();
+        self.entry_clobbered_in_block = true;
     }
 
-    fn insert(
+    pub(crate) fn insert_entry(
         &mut self,
         value: ValueId,
         register: VirtualRegisterId,
+        definition_site: ValueDefinitionSite,
+        scalar_type: ClosedScalarType,
+    ) {
+        self.entry_entries.push(LiveFloatRegister {
+            value,
+            register,
+            definition_site,
+            scalar_type,
+            vec_only: true,
+        });
+    }
+
+    fn lookup(&self, value: ValueId) -> Option<(VirtualRegisterId, ClosedScalarType)> {
+        self.lookup_with_site(value)
+            .map(|(register, _, scalar_type)| (register, scalar_type))
+    }
+
+    pub(crate) fn lookup_with_site(
+        &self,
+        value: ValueId,
+    ) -> Option<(VirtualRegisterId, ValueDefinitionSite, ClosedScalarType)> {
+        if let Some(entry) = self.entries.iter().find(|entry| entry.value == value) {
+            return Some((entry.register, entry.definition_site, entry.scalar_type));
+        }
+        if !self.entry_clobbered_in_block
+            && let Some(entry) = self.entry_entries.iter().find(|entry| entry.value == value)
+        {
+            return Some((entry.register, entry.definition_site, entry.scalar_type));
+        }
+        None
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        value: ValueId,
+        register: VirtualRegisterId,
+        definition_site: ValueDefinitionSite,
         scalar_type: ClosedScalarType,
         vec_only: bool,
     ) {
@@ -448,6 +742,7 @@ impl LiveFloatRegisters {
         self.entries.push(LiveFloatRegister {
             value,
             register,
+            definition_site,
             scalar_type,
             vec_only,
         });
@@ -492,16 +787,15 @@ fn ensure_vec_operand(
     value: ValueId,
     expected: semantic_vocabulary::ScalarType,
     keys: NativeFloatRegKeys,
-    live_floats: &mut LiveFloatRegisters,
     state: &mut Builder<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    if let Some((vec_reg, existing_type)) = live_floats.lookup(value) {
+    if let Some((vec_reg, existing_type)) = state.live_float_registers.lookup(value) {
         if existing_type.as_checking() != expected {
             return Err(SelectedInstructionError::custody());
         }
         return Ok(vec_reg);
     }
-    let (_, gpr_reg, _, value_type) = state
+    let (_, gpr_reg, site, value_type) = state
         .resolve(value)
         .ok_or(SelectedInstructionError::custody())?;
     if value_type.as_checking() != expected {
@@ -514,14 +808,14 @@ fn ensure_vec_operand(
         &[gpr_reg, vec_reg],
         super::super::value_provenance(value),
     )?;
-    live_floats.insert(value, vec_reg, value_type, false);
+    state
+        .live_float_registers
+        .insert(value, vec_reg, site, value_type, false);
     Ok(vec_reg)
 }
 
 pub(crate) fn emit(
     operation: &LegalizedScalarInstruction,
-    plan: &ScalarFloatPlan,
-    live_floats: &mut LiveFloatRegisters,
     state: &mut Builder<'_>,
 ) -> Result<Option<VirtualRegisterId>, SelectedInstructionError> {
     let result = operation
@@ -549,18 +843,12 @@ pub(crate) fn emit(
         return Err(SelectedInstructionError::custody());
     }
 
-    if let Some(reg_keys) = plan.keys
+    if let Some(reg_keys) = state.scalar_float_plan.keys
         && let Some(supported) = classify_supported_float_op(operation, state.environment.target())
     {
         let mut vec_operands = Vec::with_capacity(values.len());
         for &value in values {
-            vec_operands.push(ensure_vec_operand(
-                value,
-                operand,
-                reg_keys,
-                live_floats,
-                state,
-            )?);
+            vec_operands.push(ensure_vec_operand(value, operand, reg_keys, state)?);
         }
         let provenance = operation_provenance(
             operation,
@@ -592,13 +880,19 @@ pub(crate) fn emit(
                     ),
                     SupportedFloatOp::Compare => unreachable!(),
                 };
-                if plan.is_vec_only(result.value) {
+                if state.scalar_float_plan.is_vec_only(result.value) {
                     let dst_vec =
                         state.register(result.value, result.definition_site, result.scalar_type)?;
                     state.registers[dst_vec.0 as usize].class = reg_keys.vec128_class;
                     vec_operands.push(dst_vec);
                     state.emit(kind, key, &vec_operands, provenance)?;
-                    live_floats.insert(result.value, dst_vec, result.scalar_type, true);
+                    state.live_float_registers.insert(
+                        result.value,
+                        dst_vec,
+                        result.definition_site,
+                        result.scalar_type,
+                        true,
+                    );
                     return Ok(None);
                 }
                 let dst_vec = alloc_vec_scratch(
@@ -617,7 +911,13 @@ pub(crate) fn emit(
                     &[dst_vec, output],
                     super::super::value_provenance(result.value),
                 )?;
-                live_floats.insert(result.value, dst_vec, result.scalar_type, false);
+                state.live_float_registers.insert(
+                    result.value,
+                    dst_vec,
+                    result.definition_site,
+                    result.scalar_type,
+                    false,
+                );
                 return Ok(Some(output));
             }
         }
@@ -784,6 +1084,7 @@ mod tests {
             arm_env.constraints(),
             &required,
             &[],
+            true,
         );
         assert!(arm_plan.keys.is_some());
         assert!(arm_plan.is_vec_only(v_mul));
@@ -802,8 +1103,259 @@ mod tests {
             x86_env.constraints(),
             &required,
             &[],
+            true,
         );
         assert!(x86_plan.keys.is_none());
         assert!(!x86_plan.is_vec_only(v_mul));
+    }
+
+    #[test]
+    fn scalar_float_plan_keeps_entry_param_and_return_vec_only_when_barrier_free() {
+        let arm_target = NativeTarget::macos_arm64();
+        let f64_shape = calling_conventions::ValueShape::for_internal_scalar(f64_ty()).unwrap();
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(arm_target),
+            &CallSignature {
+                parameters: vec![f64_shape],
+                result: Some(f64_shape),
+            },
+        )
+        .unwrap();
+        let v_param = ValueId::new(1).unwrap();
+        let v_cmp = ValueId::new(2).unwrap();
+        let v_sum = ValueId::new(3).unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let b3 = BlockId::new(3).unwrap();
+        let func = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: call_plan.clone(),
+            parameters: vec![LegalizedScalarParameter {
+                value: v_param,
+                scalar_type: f64_ty(),
+                definition_site: ValueDefinitionSite::FunctionParameter(0),
+                placement: call_plan.parameters[0].clone(),
+            }],
+            entry_block: b1,
+            structural: None,
+            blocks: vec![
+                LegalizedScalarBlock {
+                    id: b1,
+                    parameters: vec![],
+                    structural_parameters: Vec::new().into(),
+                    instructions: vec![fp_inst(
+                        1,
+                        def(2, 1, 0, bool_ty()),
+                        FloatOp::Compare(Rel::Greater),
+                        vec![v_param, v_param],
+                    )],
+                    terminator: LegalizedScalarTerminator::Conditional {
+                        condition: v_cmp,
+                        when_true: LegalizedScalarSuccessor {
+                            edge: EdgeId::new(1).unwrap(),
+                            target: b2,
+                            bindings: vec![],
+                            work: vec![],
+                            structural_bindings: vec![],
+                            cleanup_calls: vec![],
+                        },
+                        when_false: LegalizedScalarSuccessor {
+                            edge: EdgeId::new(2).unwrap(),
+                            target: b3,
+                            bindings: vec![],
+                            work: vec![],
+                            structural_bindings: vec![],
+                            cleanup_calls: vec![],
+                        },
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: vec![],
+                    },
+                },
+                LegalizedScalarBlock {
+                    id: b2,
+                    parameters: vec![],
+                    structural_parameters: Vec::new().into(),
+                    instructions: vec![],
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: EdgeId::new(3).unwrap(),
+                        value: LegalizedScalarReturnValue::Value {
+                            value: v_param,
+                            scalar_type: f64_ty(),
+                        },
+                        work: vec![],
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: vec![],
+                    }),
+                },
+                LegalizedScalarBlock {
+                    id: b3,
+                    parameters: vec![],
+                    structural_parameters: Vec::new().into(),
+                    instructions: vec![fp_inst(
+                        2,
+                        def(3, 3, 0, f64_ty()),
+                        FloatOp::Add,
+                        vec![v_param, v_param],
+                    )],
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: EdgeId::new(4).unwrap(),
+                        value: LegalizedScalarReturnValue::Value {
+                            value: v_sum,
+                            scalar_type: f64_ty(),
+                        },
+                        work: vec![],
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: vec![],
+                    }),
+                },
+            ],
+        };
+        let required =
+            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+        let arm_env =
+            register_environment::baseline_target_register_environment(arm_target).unwrap();
+        let arm_keys = arm_env.selected_keys();
+        let plan = ScalarFloatPlan::analyze(
+            &func,
+            arm_target,
+            &arm_keys,
+            arm_env.constraints(),
+            &required,
+            &[],
+            true,
+        );
+        assert!(plan.is_entry_vec_only(v_param));
+        assert!(plan.is_vec_only(v_sum));
+        // Disabling entry vector parameters (e.g. hardware entries) keeps v_param in GPR.
+        let no_entry_plan = ScalarFloatPlan::analyze(
+            &func,
+            arm_target,
+            &arm_keys,
+            arm_env.constraints(),
+            &required,
+            &[],
+            false,
+        );
+        assert!(!no_entry_plan.is_entry_vec_only(v_param));
+        assert!(no_entry_plan.is_vec_only(v_sum));
+    }
+
+    #[test]
+    fn scalar_float_plan_rejects_entry_param_used_after_barrier() {
+        let arm_target = NativeTarget::macos_arm64();
+        let f64_shape = calling_conventions::ValueShape::for_internal_scalar(f64_ty()).unwrap();
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(arm_target),
+            &CallSignature {
+                parameters: vec![f64_shape],
+                result: Some(f64_shape),
+            },
+        )
+        .unwrap();
+        let v_param = ValueId::new(1).unwrap();
+        let v_call = ValueId::new(2).unwrap();
+        let v_sum = ValueId::new(3).unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let call_inst = LegalizedScalarInstruction {
+            operation: OperationId::new(1).unwrap(),
+            result: Some(def(2, 1, 0, f64_ty())),
+            kind: LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
+                suspension_crossing: None,
+                source: target_vocabulary::NativeCallOrigin::Authored,
+                target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+                call_plan: call_plan.clone(),
+                arguments: vec![LegalizedScalarArgument::Scalar {
+                    source: operation_operands::values::AbstractResult {
+                        value: v_param,
+                        scalar_type: f64_ty().as_checking(),
+                    },
+                    placement: call_plan.parameters[0].clone(),
+                }],
+                result_placement: call_plan.result.clone(),
+                structural_result: None,
+                descriptor_origins: vec![],
+                access_bindings: vec![],
+                claim_transfers: vec![],
+                requirement_obligations: vec![],
+                crash_continuations: vec![],
+            }),
+            work: vec![],
+            effect: EffectLink {
+                input: 0,
+                output: 0,
+            },
+            ownership: vec![],
+        };
+        let func = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: call_plan.clone(),
+            parameters: vec![LegalizedScalarParameter {
+                value: v_param,
+                scalar_type: f64_ty(),
+                definition_site: ValueDefinitionSite::FunctionParameter(0),
+                placement: call_plan.parameters[0].clone(),
+            }],
+            entry_block: b1,
+            structural: None,
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: vec![],
+                structural_parameters: Vec::new().into(),
+                instructions: vec![
+                    call_inst,
+                    // Using v_param AFTER the call must keep v_param in GPR, while v_call
+                    // and v_sum (produced after the call) stay vec_only!
+                    fp_inst(
+                        2,
+                        def(3, 1, 1, f64_ty()),
+                        FloatOp::Add,
+                        vec![v_call, v_param],
+                    ),
+                ],
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: LegalizedScalarReturnValue::Value {
+                        value: v_sum,
+                        scalar_type: f64_ty(),
+                    },
+                    work: vec![],
+                    effect: EffectLink {
+                        input: 0,
+                        output: 0,
+                    },
+                    ownership: vec![],
+                }),
+            }],
+        };
+        let required =
+            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+        let arm_env =
+            register_environment::baseline_target_register_environment(arm_target).unwrap();
+        let arm_keys = arm_env.selected_keys();
+        let plan = ScalarFloatPlan::analyze(
+            &func,
+            arm_target,
+            &arm_keys,
+            arm_env.constraints(),
+            &required,
+            &[],
+            true,
+        );
+        assert!(!plan.is_entry_vec_only(v_param));
+        assert!(plan.is_vec_only(v_call));
+        assert!(plan.is_vec_only(v_sum));
     }
 }

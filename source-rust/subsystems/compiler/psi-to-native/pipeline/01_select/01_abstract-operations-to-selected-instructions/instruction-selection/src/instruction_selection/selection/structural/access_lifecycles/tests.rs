@@ -86,6 +86,8 @@ pub(crate) fn with_builder(
         edge_work: vec![],
         definitions: vec![],
         wide_definitions: vec![],
+        scalar_float_plan: Default::default(),
+        live_float_registers: Default::default(),
     };
     let row = LegalizedScalarInstruction {
         operation: OperationId::new(71).unwrap(),

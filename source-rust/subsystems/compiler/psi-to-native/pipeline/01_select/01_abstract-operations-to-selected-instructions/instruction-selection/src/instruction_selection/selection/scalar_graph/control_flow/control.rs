@@ -288,10 +288,6 @@ pub(crate) fn build(
                 )?;
             }
             let (kind, key, operands, values) = if let Some((value, scalar_type)) = scalar {
-                let (_, input, site, value_type) = builder.resolve(value).ok_or_else(invalid)?;
-                if value_type != scalar_type {
-                    return Err(invalid());
-                }
                 let result = source.call_plan.result.as_ref().ok_or_else(invalid)?;
                 let [
                     ValueLocation::Register {
@@ -303,7 +299,7 @@ pub(crate) fn build(
                 else {
                     return Err(invalid());
                 };
-                if calling_conventions::ValueShape::for_internal_scalar(value_type)
+                if calling_conventions::ValueShape::for_internal_scalar(scalar_type)
                     != Some(result.shape)
                     || *byte_size != result.shape.byte_size
                 {
@@ -318,11 +314,40 @@ pub(crate) fn build(
                     std::slice::from_ref(&keys.return_i64)
                 };
                 let key = keys_for_result.iter().copied().find(|key| row(builder.catalog, *key).is_ok_and(|row| matches!(row.operands.as_slice(), [operand] if operand.fixed_view.is_some() && operand.fixed_view == environment.fixed_register_view(*register)))).ok_or_else(invalid)?;
-                let output = if let Some((kind, transfer_key)) =
+                let output = if calls.is_empty()
+                    && matches!(
+                        scalar_type,
+                        semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+                    )
+                    && let Some(reg_keys) = builder.scalar_float_plan.keys
+                    && super::super::ieee_float_arithmetic::is_register_float_placement(result)
+                    && let Some((vec_input, site, value_type)) =
+                        builder.live_float_registers.lookup_with_site(value)
+                {
+                    if value_type != scalar_type {
+                        return Err(invalid());
+                    }
+                    let output = builder.register(value, site, value_type)?;
+                    builder.registers[output.0 as usize].class = reg_keys.float64_class;
+                    builder.emit(
+                        SelectedInstructionKind::Vector128ToFloat64,
+                        reg_keys.vec128_to_float64_key,
+                        &[vec_input, output],
+                        super::super::value_provenance(value),
+                    )?;
+                    output
+                } else {
+                    let (_, input, site, value_type) =
+                        builder.resolve(value).ok_or_else(invalid)?;
+                    if value_type != scalar_type {
+                        return Err(invalid());
+                    }
+                    if let Some((kind, transfer_key)) =
                         crate::instruction_selection::selection::scalar_call_abi::outgoing_float_transfer(
                             value_type.as_checking(),
                             keys,
-                        ) {
+                        )
+                    {
                         let output = builder.register(value, site, value_type)?;
                         builder.registers[output.0 as usize].class =
                             row(builder.catalog, transfer_key)?
@@ -345,7 +370,8 @@ pub(crate) fn build(
                         input
                     } else {
                         builder.copy(input, value, site, value_type)?
-                    };
+                    }
+                };
                 (
                     SelectedInstructionKind::ReturnScalar,
                     key,
