@@ -14,10 +14,21 @@ pub(super) const MODULE_ORDER_BIT: u32 = 1 << 31;
 #[derive(Clone, Default)]
 pub(super) struct RootNameRows {
     pub(super) root_count: u32,
-    pub(super) by_name: arena::HandleKeyMap<Box<str>, Vec<(u32, SymbolHandle)>>,
-    pub(super) by_leaf: arena::HandleKeyMap<Box<str>, Vec<(u32, SymbolHandle)>>,
+    pub(super) by_name: arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
+    pub(super) by_leaf: arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
     /* Root children of kind `Domain`, in root roster order. */
     pub(super) domains: Vec<SymbolHandle>,
+}
+
+impl RootNameRows {
+    pub(super) fn with_capacity(root_count: usize) -> Self {
+        Self {
+            root_count: 0,
+            by_name: arena::HandleKeyMap::with_capacity_and_hasher(root_count, Default::default()),
+            by_leaf: arena::HandleKeyMap::default(),
+            domains: Vec::new(),
+        }
+    }
 }
 
 /*
@@ -118,12 +129,46 @@ pub(super) struct ModulePathIndex {
 #[derive(Clone, Default)]
 pub(super) struct ModuleScopeIndex {
     /* `name` → (order, handle). */
-    pub(super) by_name: arena::HandleKeyMap<Box<str>, Vec<(u32, SymbolHandle)>>,
+    pub(super) by_name: arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
     /* `display_path("::")` → (order, handle). */
-    pub(super) by_path: arena::HandleKeyMap<Box<str>, Vec<(u32, SymbolHandle)>>,
+    pub(super) by_path: arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
     /*
         Declared leaf name → (order, handle), for Domain-kind candidates
         only: the carrier-qualified arm is the sole leaf-shaped selector.
     */
-    pub(super) domain_leaves: arena::HandleKeyMap<Box<str>, Vec<(u32, SymbolHandle)>>,
+    pub(super) domain_leaves: arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
+}
+
+impl ModuleScopeIndex {
+    pub(super) fn with_capacity(entry_count: usize) -> Self {
+        Self {
+            by_name: arena::HandleKeyMap::with_capacity_and_hasher(entry_count, Default::default()),
+            by_path: arena::HandleKeyMap::with_capacity_and_hasher(entry_count, Default::default()),
+            domain_leaves: arena::HandleKeyMap::default(),
+        }
+    }
+}
+
+pub(super) fn push_str_entry(
+    map: &mut arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
+    key: &str,
+    entry: (u32, SymbolHandle),
+) {
+    if let Some(entries) = map.get_mut(key) {
+        entries.push(entry);
+    } else {
+        map.insert(Arc::<str>::from(key), vec![entry]);
+    }
+}
+
+pub(super) fn push_arc_entry(
+    map: &mut arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
+    key: &Arc<str>,
+    entry: (u32, SymbolHandle),
+) {
+    if let Some(entries) = map.get_mut(key.as_ref()) {
+        entries.push(entry);
+    } else {
+        map.insert(Arc::clone(key), vec![entry]);
+    }
 }

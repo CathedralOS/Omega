@@ -519,6 +519,16 @@ impl Iterator for SymbolChildHandles<'_> {
             .or_else(|| self.supplemental.next())
     }
 
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let base =
+            self.contiguous.as_ref().map_or(0, ExactSizeIterator::len) + self.namespace.len();
+        let (extra_low, extra_high) = self.supplemental.size_hint();
+        (
+            base.saturating_add(extra_low),
+            extra_high.and_then(|high| base.checked_add(high)),
+        )
+    }
+
     /*
         Skip whole parts by length: builtin lookups index the root's children
         by ordinal, and stepping through them one at a time was measurable.
