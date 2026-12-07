@@ -208,6 +208,30 @@ pub(crate) fn recover_single_function(
     }
 }
 
+fn take_owned_selected_plan(
+    step: RuntimeSpillStepRewrite,
+) -> (
+    SelectedInstructionPlan,
+    optimization_core::OptimizationUnitIdentity,
+    semantic_vocabulary::WorkScheduleIdentity,
+) {
+    match step {
+        RuntimeSpillStepRewrite::Merged(program) => (
+            std::sync::Arc::unwrap_or_clone(program.plan),
+            program.optimization_unit,
+            program.work_schedule,
+        ),
+        other => {
+            let selected = other.selected();
+            (
+                selected.selected_plan().clone(),
+                selected.optimization_unit_identity(),
+                selected.work_schedule_identity(),
+            )
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn recover_single_function_pass(
     func_idx: usize,
@@ -315,7 +339,17 @@ fn recover_single_function_pass(
             .get(pressured)
             .map_or(0, |body| body.virtual_registers.len());
         let roster: &mut FunctionRoster = rosters.entry(pressured).or_insert_with(|| {
-            FunctionRoster::new(pressured, candidates(selected.plan(), pressured))
+            let can_prefilter = selected.plan().target == environment.target()
+                && environment
+                    .constraint(environment.selected_keys().copy_i64)
+                    .is_some();
+            FunctionRoster::with_function(
+                pressured,
+                candidates(selected.plan(), pressured),
+                can_prefilter
+                    .then(|| selected.plan().functions.get(pressured))
+                    .flatten(),
+            )
         });
         let split = admissible_split_indexed(
             domain.as_ref(),
@@ -360,7 +394,7 @@ fn recover_single_function_pass(
         };
         let mut failed_crossing = None;
         let rewritten_candidate;
-        let rewrite = if let Some(split) = before_use {
+        let (rewrite, step_transformation) = if let Some(split) = before_use {
             rewritten_candidate = if let crate::allocation::RegisterHomeError::NoCommonCandidate {
                 function,
                 register,
@@ -370,25 +404,35 @@ fn recover_single_function_pass(
             } else {
                 unreachable!("before-use split belongs to an intrinsic failure")
             };
-            RuntimeSpillStepRewrite::Split(split)
+            (
+                RuntimeSpillStepRewrite::Split(split),
+                PostAllocationSelectedTransformation::RuntimeSplit,
+            )
         } else if let Some((candidate, split)) = split {
             rewritten_candidate = candidate;
             roster.remove_register(candidate.1);
             if let Some(body) = split.transformed().functions.get(pressured)
                 && let Some(appended) = body.virtual_registers.get(old_vreg_len..)
             {
-                roster.extend(
+                roster.extend_with_function(
+                    body,
                     appended
                         .iter()
                         .filter(|register| is_recovery_candidate(body, register))
                         .map(|register| (pressured, register.id)),
                 );
             }
-            RuntimeSpillStepRewrite::Split(split)
+            (
+                RuntimeSpillStepRewrite::Split(split),
+                PostAllocationSelectedTransformation::RuntimeSplit,
+            )
         } else if let Some((candidate, remat)) = remat {
             rewritten_candidate = candidate;
             roster.remove_register(candidate.1);
-            RuntimeSpillStepRewrite::Rematerialization(remat)
+            (
+                RuntimeSpillStepRewrite::Rematerialization(remat),
+                PostAllocationSelectedTransformation::RuntimeRematerialization,
+            )
         } else {
             let Some((function, register)) =
                 select_roster_candidate(&failure, roster, domain.as_ref())
@@ -435,102 +479,162 @@ fn recover_single_function_pass(
             rewritten_candidate = (function, register);
             let dominance = step_dominance(&mut dominance, &selected, function)?;
 
-            match rematerialize_selected_runtime_value(
-                &selected,
-                function,
-                register,
-                environment,
-                budget,
-                dominance,
-            ) {
-                Ok(rewrite) => RuntimeSpillStepRewrite::Rematerialization(rewrite),
-                Err(_) => {
-                    let mut bounded_already = None;
-                    if allow_shared && pending_pressure.is_empty() && round_had_single_failure {
-                        match spill_selected_runtime_value_with_crossing_status(
+            let remat_result = if roster.is_remat_inadmissible(register) {
+                None
+            } else {
+                match rematerialize_selected_runtime_value(
+                    &selected,
+                    function,
+                    register,
+                    environment,
+                    budget,
+                    dominance,
+                ) {
+                    Ok(rewrite) => Some(rewrite),
+                    Err(_) => {
+                        roster.mark_remat_inadmissible(register);
+                        None
+                    }
+                }
+            };
+            if let Some(rewrite) = remat_result {
+                (
+                    RuntimeSpillStepRewrite::Rematerialization(rewrite),
+                    PostAllocationSelectedTransformation::RuntimeRematerialization,
+                )
+            } else {
+                let mut bounded_already = None;
+                if allow_shared && pending_pressure.is_empty() && round_had_single_failure {
+                    match spill_selected_runtime_value_with_crossing_status(
+                        &selected,
+                        function,
+                        register,
+                        environment,
+                        budget,
+                        RuntimeSpillSpanPolicy::UnitWriteCrossing,
+                        dominance,
+                    ) {
+                        Ok((crossing, false)) => {
+                            bounded_already = Some(crossing);
+                        }
+                        Ok((crossing, true)) => {
+                            let probe = reanalyze_unsealed(
+                                environment,
+                                availability,
+                                &analysis_source.selected(),
+                                &current_facts,
+                                &SelectedProgramRef::new(&crossing),
+                            )?;
+                            match home_reuse.probe_all(
+                                environment.identity(),
+                                probe.legality_functions(),
+                                probe.range_functions(),
+                                environment.physical(),
+                            ) {
+                                Ok(()) => {
+                                    let rewrite = RuntimeSpillStepRewrite::Spill(crossing);
+                                    recorded.push(rewrite.transformation());
+                                    return finish(rewrite, probe, &mut home_reuse, recorded);
+                                }
+                                Err(error) if error.admits_runtime_recovery() => {
+                                    failed_crossing = Some(SpillPressureProbe {
+                                        rewrite: crossing,
+                                        facts: probe,
+                                        failure: error,
+                                    });
+                                }
+                                Err(error) => {
+                                    return Err(RuntimeSpillAllocationError::Homes(
+                                        remap_home_error_function(error, func_idx),
+                                    ));
+                                }
+                            }
+                        }
+                        Err(_) => {}
+                    }
+                }
+                if let Some(rewrite) = bounded_already {
+                    *performed_spill = true;
+                    (
+                        RuntimeSpillStepRewrite::Spill(rewrite),
+                        PostAllocationSelectedTransformation::RuntimeSpill,
+                    )
+                } else if failed_crossing.is_some() {
+                    let spill_result = if allow_shared {
+                        spill_selected_runtime_value(
                             &selected,
                             function,
                             register,
                             environment,
                             budget,
-                            RuntimeSpillSpanPolicy::UnitWriteCrossing,
+                            dominance,
+                        )
+                    } else {
+                        spill_selected_runtime_value_with_crossing_status(
+                            &selected,
+                            function,
+                            register,
+                            environment,
+                            budget,
+                            RuntimeSpillSpanPolicy::PerUse,
+                            dominance,
+                        )
+                        .map(|(rewrite, _)| rewrite)
+                    };
+                    match spill_result {
+                        Ok(rewrite) => {
+                            *performed_spill = true;
+                            (
+                                RuntimeSpillStepRewrite::Spill(rewrite),
+                                PostAllocationSelectedTransformation::RuntimeSpill,
+                            )
+                        }
+                        Err(error) if inadmissible(&error) => continue,
+                        Err(error) => {
+                            return Err(RuntimeSpillAllocationError::Rewrite(error));
+                        }
+                    }
+                } else {
+                    let span_policy = if allow_shared {
+                        RuntimeSpillSpanPolicy::UnitWriteBounded
+                    } else {
+                        RuntimeSpillSpanPolicy::PerUse
+                    };
+                    let admitted =
+                        match crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
+                            &selected,
+                            function,
+                            register,
+                            environment,
+                            span_policy,
+                            budget,
                             dominance,
                         ) {
-                            Ok((crossing, false)) => {
-                                bounded_already = Some(crossing);
-                            }
-                            Ok((crossing, true)) => {
-                                let probe = reanalyze_unsealed(
-                                    environment,
-                                    availability,
-                                    &analysis_source.selected(),
-                                    &current_facts,
-                                    &SelectedProgramRef::new(&crossing),
-                                )?;
-                                match home_reuse.probe_all(
-                                    environment.identity(),
-                                    probe.legality_functions(),
-                                    probe.range_functions(),
-                                    environment.physical(),
-                                ) {
-                                    Ok(()) => {
-                                        let rewrite = RuntimeSpillStepRewrite::Spill(crossing);
-                                        recorded.push(rewrite.transformation());
-                                        return finish(rewrite, probe, &mut home_reuse, recorded);
-                                    }
-                                    Err(error) if error.admits_runtime_recovery() => {
-                                        failed_crossing = Some(SpillPressureProbe {
-                                            rewrite: crossing,
-                                            facts: probe,
-                                            failure: error,
-                                        });
-                                    }
-                                    Err(error) => {
-                                        return Err(RuntimeSpillAllocationError::Homes(
-                                            remap_home_error_function(error, func_idx),
-                                        ));
-                                    }
-                                }
-                            }
-                            Err(_) => {}
-                        }
-                    }
-                    if let Some(rewrite) = bounded_already {
-                        *performed_spill = true;
-                        RuntimeSpillStepRewrite::Spill(rewrite)
-                    } else {
-                        let spill_result = if allow_shared {
-                            spill_selected_runtime_value(
-                                &selected,
-                                function,
-                                register,
-                                environment,
-                                budget,
-                                dominance,
-                            )
-                        } else {
-                            spill_selected_runtime_value_with_crossing_status(
-                                &selected,
-                                function,
-                                register,
-                                environment,
-                                budget,
-                                RuntimeSpillSpanPolicy::PerUse,
-                                dominance,
-                            )
-                            .map(|(rewrite, _)| rewrite)
-                        };
-                        match spill_result {
-                            Ok(rewrite) => {
-                                *performed_spill = true;
-                                RuntimeSpillStepRewrite::Spill(rewrite)
-                            }
+                            Ok(admitted) => admitted,
                             Err(error) if inadmissible(&error) => continue,
-                            Err(error) => {
-                                return Err(RuntimeSpillAllocationError::Rewrite(error));
-                            }
-                        }
-                    }
+                            Err(error) => return Err(RuntimeSpillAllocationError::Rewrite(error)),
+                        };
+                    let (plan, optimization_unit, work_schedule) =
+                        take_owned_selected_plan(current);
+                    let transformed =
+                        match crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spill(
+                            plan,
+                            function,
+                            register,
+                            admitted,
+                        ) {
+                            Ok(transformed) => transformed,
+                            Err(error) => return Err(RuntimeSpillAllocationError::Rewrite(error)),
+                        };
+                    *performed_spill = true;
+                    (
+                        RuntimeSpillStepRewrite::Merged(selected_instructions::SelectedProgram {
+                            plan: std::sync::Arc::new(transformed),
+                            optimization_unit,
+                            work_schedule,
+                        }),
+                        PostAllocationSelectedTransformation::RuntimeSpill,
+                    )
                 }
             }
         };
@@ -540,7 +644,7 @@ fn recover_single_function_pass(
             pending_pressure.clear();
         }
         if let Some(next_failure) = pending_pressure.pop() {
-            recorded.push(rewrite.transformation());
+            recorded.push(step_transformation);
             current = rewrite;
             failure = next_failure;
             continue;
@@ -571,7 +675,7 @@ fn recover_single_function_pass(
             );
             (unsealed, probe_result)
         };
-        recorded.push(rewrite.transformation());
+        recorded.push(step_transformation);
         match probe_result {
             Ok(()) => {
                 return finish(rewrite, unsealed, &mut home_reuse, recorded);

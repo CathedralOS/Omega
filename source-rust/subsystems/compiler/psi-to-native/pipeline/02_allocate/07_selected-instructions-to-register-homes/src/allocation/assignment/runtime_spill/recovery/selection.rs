@@ -85,13 +85,47 @@ impl<'ranges> FailedDomain<'ranges> {
             {
                 neighbors.iter().map(|&r| (r, 1)).collect()
             } else {
-                let mut covered: Vec<VirtualRegisterId> = neighbors
-                    .iter()
-                    .map(|&other| index.components.leader(other))
-                    .collect();
-                covered.sort_unstable();
-                covered.dedup();
-                covered.into_iter().map(|c| (c, 1)).collect()
+                let reg_count = index.live_points.len();
+                if reg_count <= 65_536 {
+                    let mut bits = vec![0u64; reg_count.div_ceil(64)];
+                    let mut overflow = false;
+                    for &other in neighbors {
+                        let leader = index.components.leader(other).0 as usize;
+                        if leader >= reg_count {
+                            overflow = true;
+                            break;
+                        }
+                        bits[leader >> 6] |= 1u64 << (leader & 63);
+                    }
+                    if !overflow {
+                        let mut pressure = Vec::with_capacity(neighbors.len());
+                        for (word_idx, mut word) in bits.into_iter().enumerate() {
+                            while word != 0 {
+                                let bit = word.trailing_zeros() as usize;
+                                word &= word - 1;
+                                pressure
+                                    .push((VirtualRegisterId(((word_idx << 6) | bit) as u32), 1));
+                            }
+                        }
+                        pressure
+                    } else {
+                        let mut covered: Vec<VirtualRegisterId> = neighbors
+                            .iter()
+                            .map(|&other| index.components.leader(other))
+                            .collect();
+                        covered.sort_unstable();
+                        covered.dedup();
+                        covered.into_iter().map(|c| (c, 1)).collect()
+                    }
+                } else {
+                    let mut covered: Vec<VirtualRegisterId> = neighbors
+                        .iter()
+                        .map(|&other| index.components.leader(other))
+                        .collect();
+                    covered.sort_unstable();
+                    covered.dedup();
+                    covered.into_iter().map(|c| (c, 1)).collect()
+                }
             };
             return Self {
                 function,
@@ -105,9 +139,89 @@ impl<'ranges> FailedDomain<'ranges> {
                 intrinsic: false,
             };
         }
+        let reg_count = index.live_points.len();
+        let (pressure, direct_pressure) = if reg_count <= 16_384
+            && members.len() < u16::MAX as usize
+            && members.iter().all(|m| (m.0 as usize) < reg_count)
+        {
+            let mut pressure_counts = vec![0u16; reg_count];
+            let mut pressure_stamp = vec![0u16; reg_count];
+            let mut direct_counts = vec![0u16; reg_count];
+            let mut direct_stamp = vec![0u16; reg_count];
+            let mut overflow = false;
+            for (member_idx, &member) in members.iter().enumerate() {
+                let stamp = (member_idx + 1) as u16;
+                let m_idx = member.0 as usize;
+                if direct_stamp[m_idx] != stamp {
+                    direct_stamp[m_idx] = stamp;
+                    direct_counts[m_idx] += 1;
+                }
+                for &other in index.register_neighbors(member) {
+                    let o_idx = other.0 as usize;
+                    let leader = index.components.leader(other);
+                    let l_idx = leader.0 as usize;
+                    if o_idx >= reg_count || l_idx >= reg_count {
+                        overflow = true;
+                        break;
+                    }
+                    if direct_stamp[o_idx] != stamp {
+                        direct_stamp[o_idx] = stamp;
+                        direct_counts[o_idx] += 1;
+                    }
+                    if pressure_stamp[l_idx] != stamp {
+                        pressure_stamp[l_idx] = stamp;
+                        pressure_counts[l_idx] += 1;
+                    }
+                }
+                if overflow {
+                    break;
+                }
+            }
+            if !overflow {
+                let pressure = pressure_counts
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(id, count)| {
+                        (count > 0).then_some((VirtualRegisterId(id as u32), count as usize))
+                    })
+                    .collect();
+                let direct_pressure = direct_counts
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(id, count)| {
+                        (count > 0).then_some((VirtualRegisterId(id as u32), count as usize))
+                    })
+                    .collect();
+                (pressure, direct_pressure)
+            } else {
+                Self::collect_multi_member_pressures(&members, index)
+            }
+        } else {
+            Self::collect_multi_member_pressures(&members, index)
+        };
+        Self {
+            function,
+            ranges,
+            index: Some(index),
+            members,
+            components: None,
+            loop_uses: None,
+            pressure,
+            direct_pressure,
+            intrinsic: false,
+        }
+    }
+
+    fn collect_multi_member_pressures(
+        members: &[VirtualRegisterId],
+        index: &BatchFunctionIndex,
+    ) -> (
+        Vec<(VirtualRegisterId, usize)>,
+        Vec<(VirtualRegisterId, usize)>,
+    ) {
         let mut covered = Vec::new();
         let mut direct_covered = Vec::new();
-        for &member in &members {
+        for &member in members {
             direct_covered.push((member, member));
             for &other in index.register_neighbors(member) {
                 covered.push((index.components.leader(other), member));
@@ -120,17 +234,7 @@ impl<'ranges> FailedDomain<'ranges> {
         direct_covered.sort_unstable();
         direct_covered.dedup();
         let direct_pressure = region_counts(direct_covered);
-        Self {
-            function,
-            ranges,
-            index: Some(index),
-            members,
-            components: None,
-            loop_uses: None,
-            pressure,
-            direct_pressure,
-            intrinsic: false,
-        }
+        (pressure, direct_pressure)
     }
 
     pub(crate) fn in_function(
@@ -265,6 +369,54 @@ impl<'ranges> FailedDomain<'ranges> {
                             leader != component
                                 && (neighbors.binary_search(&leader).is_err()
                                     || interferes_with_failed(leader))
+                        }
+                        _ => false,
+                    });
+                    return;
+                }
+            }
+            let reg_count = index.live_points.len();
+            if reg_count <= 65_536 && (component.0 as usize) < reg_count {
+                let mut relieved_bits = vec![0u64; reg_count.div_ceil(64)];
+                let mut overflow = false;
+                let set_bit = |bits: &mut [u64], reg: VirtualRegisterId| -> bool {
+                    let idx = reg.0 as usize;
+                    if idx >= reg_count {
+                        return false;
+                    }
+                    bits[idx >> 6] |= 1u64 << (idx & 63);
+                    true
+                };
+                set_bit(&mut relieved_bits, component);
+                for member in components.members(component) {
+                    for &other in index.register_neighbors(member) {
+                        if !set_bit(&mut relieved_bits, components.leader(other)) {
+                            overflow = true;
+                            break;
+                        }
+                    }
+                    if overflow {
+                        break;
+                    }
+                }
+                if !overflow {
+                    pending.retain(|failure| match failure {
+                        crate::allocation::RegisterHomeError::NoCompatibleHome {
+                            function,
+                            register,
+                        } => {
+                            if *function != self.function {
+                                return false;
+                            }
+                            let reg = VirtualRegisterId(*register);
+                            if self.members.binary_search(&reg).is_ok() {
+                                return false;
+                            }
+                            let leader = components.leader(reg);
+                            let idx = leader.0 as usize;
+                            let is_relieved = idx < reg_count
+                                && (relieved_bits[idx >> 6] & (1u64 << (idx & 63))) != 0;
+                            leader != component && (!is_relieved || interferes_with_failed(leader))
                         }
                         _ => false,
                     });
@@ -517,12 +669,27 @@ pub(super) fn candidate_position<Priority: Ord + Copy>(
         .map(|(position, _)| position)
 }
 
+const REMAT_UNCACHED: u8 = 0;
+const REMAT_NONE: u8 = 1;
+const REMAT_IMMEDIATE: u8 = 2;
+const REMAT_FRAME_ADDRESS: u8 = 3;
+
 pub(super) struct FunctionRoster {
     function: usize,
     entries: Vec<(usize, VirtualRegisterId)>,
     pos_by_reg: Vec<u32>,
     split_inadmissible_bits: Vec<u64>,
     remat_inadmissible_bits: Vec<u64>,
+    /// Cached per-register `RematerializableKind` (`REMAT_*`) populated once
+    /// while `BlockLookup` is warm so spill iterations never rebuild block
+    /// lookups just to check defining instruction kinds.
+    remat_kind_by_reg: Vec<u8>,
+    /// Whether every active roster entry's fixed-definition status has been
+    /// prefiltered; when `Some(0)`, no candidate can split.
+    remaining_split_candidates: Option<usize>,
+    /// Whether every active roster entry's rematerialization kind has been
+    /// prefiltered; when `Some(0)`, no candidate can rematerialize.
+    remaining_remat_candidates: Option<usize>,
 }
 
 impl FunctionRoster {
@@ -542,7 +709,50 @@ impl FunctionRoster {
             pos_by_reg,
             split_inadmissible_bits: Vec::new(),
             remat_inadmissible_bits: Vec::new(),
+            remat_kind_by_reg: Vec::new(),
+            remaining_split_candidates: None,
+            remaining_remat_candidates: None,
         }
+    }
+
+    pub(super) fn with_function(
+        function: usize,
+        entries: Vec<(usize, VirtualRegisterId)>,
+        body: Option<&selected_instructions::SelectedFunction>,
+    ) -> Self {
+        let mut roster = Self::new(function, entries);
+        let Some(body) = body else {
+            return roster;
+        };
+        let len = roster.pos_by_reg.len();
+        roster.remat_kind_by_reg = vec![REMAT_NONE; len];
+        let mut split_count = 0usize;
+        let mut remat_count = 0usize;
+        let regs: Vec<VirtualRegisterId> = roster.entries.iter().map(|&(_, reg)| reg).collect();
+        for reg in regs {
+            if body.blocks.has_fixed_definition(reg) {
+                split_count += 1;
+            } else {
+                roster.mark_split_inadmissible_raw(reg);
+            }
+            match rematerializable_kind(body, reg) {
+                Some(RematerializableKind::Immediate) => {
+                    roster.remat_kind_by_reg[reg.0 as usize] = REMAT_IMMEDIATE;
+                    remat_count += 1;
+                }
+                Some(RematerializableKind::FrameAddress) => {
+                    roster.remat_kind_by_reg[reg.0 as usize] = REMAT_FRAME_ADDRESS;
+                    remat_count += 1;
+                }
+                None => {
+                    roster.remat_kind_by_reg[reg.0 as usize] = REMAT_NONE;
+                    roster.mark_remat_inadmissible_raw(reg);
+                }
+            }
+        }
+        roster.remaining_split_candidates = Some(split_count);
+        roster.remaining_remat_candidates = Some(remat_count);
+        roster
     }
 
     #[inline]
@@ -555,8 +765,20 @@ impl FunctionRoster {
 
     #[inline]
     pub(super) fn remove_register(&mut self, register: VirtualRegisterId) {
-        if let Some(slot) = self.pos_by_reg.get_mut(register.0 as usize) {
+        if let Some(slot) = self.pos_by_reg.get_mut(register.0 as usize)
+            && *slot != u32::MAX
+        {
             *slot = u32::MAX;
+            if !self.is_split_inadmissible(register)
+                && let Some(count) = &mut self.remaining_split_candidates
+            {
+                *count = count.saturating_sub(1);
+            }
+            if !self.is_remat_inadmissible(register)
+                && let Some(count) = &mut self.remaining_remat_candidates
+            {
+                *count = count.saturating_sub(1);
+            }
         }
     }
 
@@ -569,16 +791,29 @@ impl FunctionRoster {
     }
 
     #[inline]
-    fn mark_split_inadmissible(&mut self, register: VirtualRegisterId) {
+    fn mark_split_inadmissible_raw(&mut self, register: VirtualRegisterId) -> bool {
         let word = (register.0 as usize) >> 6;
         if word >= self.split_inadmissible_bits.len() {
             self.split_inadmissible_bits.resize(word + 1, 0);
         }
-        self.split_inadmissible_bits[word] |= 1u64 << (register.0 & 63);
+        let mask = 1u64 << (register.0 & 63);
+        let was_clear = (self.split_inadmissible_bits[word] & mask) == 0;
+        self.split_inadmissible_bits[word] |= mask;
+        was_clear
     }
 
     #[inline]
-    fn is_remat_inadmissible(&self, register: VirtualRegisterId) -> bool {
+    fn mark_split_inadmissible(&mut self, register: VirtualRegisterId) {
+        if self.mark_split_inadmissible_raw(register)
+            && self.active_position(register).is_some()
+            && let Some(count) = &mut self.remaining_split_candidates
+        {
+            *count = count.saturating_sub(1);
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_remat_inadmissible(&self, register: VirtualRegisterId) -> bool {
         let word = (register.0 as usize) >> 6;
         self.remat_inadmissible_bits
             .get(word)
@@ -586,15 +821,58 @@ impl FunctionRoster {
     }
 
     #[inline]
-    fn mark_remat_inadmissible(&mut self, register: VirtualRegisterId) {
+    fn mark_remat_inadmissible_raw(&mut self, register: VirtualRegisterId) -> bool {
         let word = (register.0 as usize) >> 6;
         if word >= self.remat_inadmissible_bits.len() {
             self.remat_inadmissible_bits.resize(word + 1, 0);
         }
-        self.remat_inadmissible_bits[word] |= 1u64 << (register.0 & 63);
+        let mask = 1u64 << (register.0 & 63);
+        let was_clear = (self.remat_inadmissible_bits[word] & mask) == 0;
+        self.remat_inadmissible_bits[word] |= mask;
+        was_clear
+    }
+
+    #[inline]
+    pub(super) fn mark_remat_inadmissible(&mut self, register: VirtualRegisterId) {
+        if self.mark_remat_inadmissible_raw(register)
+            && self.active_position(register).is_some()
+            && let Some(count) = &mut self.remaining_remat_candidates
+        {
+            *count = count.saturating_sub(1);
+        }
+    }
+
+    #[inline]
+    fn cached_remat_kind(
+        &mut self,
+        body: &selected_instructions::SelectedFunction,
+        register: VirtualRegisterId,
+    ) -> Option<RematerializableKind> {
+        let idx = register.0 as usize;
+        if let Some(&tag) = self.remat_kind_by_reg.get(idx)
+            && tag != REMAT_UNCACHED
+        {
+            return match tag {
+                REMAT_IMMEDIATE => Some(RematerializableKind::Immediate),
+                REMAT_FRAME_ADDRESS => Some(RematerializableKind::FrameAddress),
+                _ => None,
+            };
+        }
+        let kind = rematerializable_kind(body, register);
+        if idx >= self.remat_kind_by_reg.len() {
+            self.remat_kind_by_reg.resize(idx + 1, REMAT_UNCACHED);
+        }
+        self.remat_kind_by_reg[idx] = match kind {
+            Some(RematerializableKind::Immediate) => REMAT_IMMEDIATE,
+            Some(RematerializableKind::FrameAddress) => REMAT_FRAME_ADDRESS,
+            None => REMAT_NONE,
+        };
+        kind
     }
 
     pub(super) fn extend(&mut self, iter: impl IntoIterator<Item = (usize, VirtualRegisterId)>) {
+        self.remaining_split_candidates = None;
+        self.remaining_remat_candidates = None;
         for (func, reg) in iter {
             let pos = self.entries.len() as u32;
             self.entries.push((func, reg));
@@ -603,6 +881,54 @@ impl FunctionRoster {
                 self.pos_by_reg.resize(reg_idx + 1, u32::MAX);
             }
             self.pos_by_reg[reg_idx] = pos;
+        }
+    }
+
+    pub(super) fn extend_with_function(
+        &mut self,
+        body: &selected_instructions::SelectedFunction,
+        iter: impl IntoIterator<Item = (usize, VirtualRegisterId)>,
+    ) {
+        for (func, reg) in iter {
+            let pos = self.entries.len() as u32;
+            self.entries.push((func, reg));
+            let reg_idx = reg.0 as usize;
+            if reg_idx >= self.pos_by_reg.len() {
+                self.pos_by_reg.resize(reg_idx + 1, u32::MAX);
+            }
+            self.pos_by_reg[reg_idx] = pos;
+            if self.remaining_split_candidates.is_some() {
+                if body.blocks.has_fixed_definition(reg) {
+                    if let Some(count) = &mut self.remaining_split_candidates {
+                        *count += 1;
+                    }
+                } else {
+                    self.mark_split_inadmissible_raw(reg);
+                }
+            }
+            if self.remaining_remat_candidates.is_some() {
+                if reg_idx >= self.remat_kind_by_reg.len() {
+                    self.remat_kind_by_reg.resize(reg_idx + 1, REMAT_UNCACHED);
+                }
+                match rematerializable_kind(body, reg) {
+                    Some(RematerializableKind::Immediate) => {
+                        self.remat_kind_by_reg[reg_idx] = REMAT_IMMEDIATE;
+                        if let Some(count) = &mut self.remaining_remat_candidates {
+                            *count += 1;
+                        }
+                    }
+                    Some(RematerializableKind::FrameAddress) => {
+                        self.remat_kind_by_reg[reg_idx] = REMAT_FRAME_ADDRESS;
+                        if let Some(count) = &mut self.remaining_remat_candidates {
+                            *count += 1;
+                        }
+                    }
+                    None => {
+                        self.remat_kind_by_reg[reg_idx] = REMAT_NONE;
+                        self.mark_remat_inadmissible_raw(reg);
+                    }
+                }
+            }
         }
     }
 }
@@ -743,11 +1069,12 @@ pub(super) fn admissible_split_indexed(
     let Some(domain) = domain else {
         return Ok(None);
     };
-    if domain.function() != roster.function {
+    if domain.function() != roster.function || roster.remaining_split_candidates == Some(0) {
         return Ok(None);
     }
     let plan = selected.selected_plan();
-    let can_prefilter = plan.target == environment.target()
+    let can_prefilter = roster.remaining_split_candidates.is_none()
+        && plan.target == environment.target()
         && environment
             .constraint(environment.selected_keys().copy_i64)
             .is_some();
@@ -825,7 +1152,7 @@ pub(super) fn admissible_rematerialization_indexed(
     let Some(domain) = domain else {
         return Ok(None);
     };
-    if domain.function() != roster.function {
+    if domain.function() != roster.function || roster.remaining_remat_candidates == Some(0) {
         return Ok(None);
     }
     let Some(body) = selected.selected_plan().functions.get(domain.function()) else {
@@ -850,7 +1177,7 @@ pub(super) fn admissible_rematerialization_indexed(
         {
             return;
         }
-        let Some(kind) = rematerializable_kind(body, reg) else {
+        let Some(kind) = roster.cached_remat_kind(body, reg) else {
             roster.mark_remat_inadmissible(reg);
             return;
         };

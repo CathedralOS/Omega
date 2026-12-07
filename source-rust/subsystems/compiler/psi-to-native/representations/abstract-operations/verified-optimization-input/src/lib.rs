@@ -62,6 +62,9 @@ pub enum ObligationEvidence {
     /// Seals supplied for the exact authorized module. They remain separate
     /// from host trust and are not recovered from the canonical envelope.
     Retained(Vec<terminal_codec::ObligationEvidenceSeal>),
+    /// Shared validated seal bundle for the exact authorized module, avoiding
+    /// deep-cloning every seal when all seals fall inside the lowered scope.
+    RetainedShared(std::sync::Arc<terminal_codec::EvidenceSeals>),
 }
 
 // The authorization belongs to the original module, not to a plan that merely
@@ -336,6 +339,15 @@ impl VerifiedPsiOptimizationInput {
         self.evidence = ObligationEvidence::Retained(seals);
     }
 
+    /// Attaches a shared seal bundle produced beside this exact in-memory
+    /// module without cloning individual seals.
+    pub fn retain_shared_evidence_seals(
+        &mut self,
+        evidence: std::sync::Arc<terminal_codec::EvidenceSeals>,
+    ) {
+        self.evidence = ObligationEvidence::RetainedShared(evidence);
+    }
+
     pub fn into_plan(self) -> AbstractOperationPlan {
         self.plan
     }
@@ -350,6 +362,7 @@ impl VerifiedPsiOptimizationInput {
         match &self.evidence {
             ObligationEvidence::NoSeals => &[],
             ObligationEvidence::Retained(seals) => seals,
+            ObligationEvidence::RetainedShared(evidence) => &evidence.seals,
         }
     }
 

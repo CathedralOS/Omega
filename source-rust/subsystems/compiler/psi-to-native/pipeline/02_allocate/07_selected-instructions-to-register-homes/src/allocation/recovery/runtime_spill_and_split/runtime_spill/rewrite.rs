@@ -12,7 +12,7 @@ use super::{
     RuntimeSpillSpanPolicy, ValidatedRuntimeSpill, admission, derive_runtime_spill,
 };
 use crate::allocation::ValidatedSelectedAnalysis;
-use crate::allocation::rewrites::settlement_gaps::{gap_tables, push_position, remap};
+use crate::allocation::rewrites::settlement_gaps::{push_position, remap};
 
 fn reload_for_use(
     admitted: &RuntimeSpillDerivation<'_>,
@@ -78,13 +78,35 @@ pub fn spill_selected_runtime_value_with_crossing_status(
         dominance,
     )?;
     let crossed_unit_write = admitted.crossed_unit_write;
-    let transformed = (|| -> Result<_, RuntimeSpillError> {
-        let mut transformed = source.selected_plan().clone();
+    let transformed = apply_runtime_spill(
+        source.selected_plan().clone(),
+        function_index,
+        register,
+        admitted,
+    )?;
+    let sealed = sealed!(
+        ValidatedRuntimeSpill,
+        RuntimeSpillReceipt,
+        source,
         transformed
-            .functions
-            .function_parts_mut(
-                function_index,
-                |local_storage_slots, virtual_registers, boundary_settlements, blocks| -> Result<(), RuntimeSpillError> {
+    );
+    Ok((sealed, crossed_unit_write))
+}
+
+/// Apply an already-derived runtime spill in place on an owned
+/// `SelectedInstructionPlan`, avoiding `Arc` cloning of `SelectedFunctionContracts`
+/// and unchanged `SelectedInstruction`s when the caller holds the unique reference.
+pub(crate) fn apply_runtime_spill(
+    mut transformed: selected_instructions::SelectedInstructionPlan,
+    function_index: usize,
+    register: VirtualRegisterId,
+    admitted: RuntimeSpillDerivation<'_>,
+) -> Result<selected_instructions::SelectedInstructionPlan, RuntimeSpillError> {
+    transformed
+        .functions
+        .function_parts_mut(
+            function_index,
+            |local_storage_slots, virtual_registers, boundary_settlements, blocks| -> Result<(), RuntimeSpillError> {
                 if admitted.assignment.declares_private {
                     let (byte_size, alignment) = admitted.width.slot_shape();
                     local_storage_slots.push(SelectedLocalStorageSlot {
@@ -95,7 +117,7 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                 }
                 let mut next_instruction = admitted.first_instruction;
                 let mut next_register = admitted.first_register;
-                for (block_index, block) in admitted.function.blocks.iter().enumerate() {
+                for block_index in 0..admitted.block_count {
                     if admitted.use_blocks.binary_search(&block_index).is_err()
                         && !admitted
                             .definitions
@@ -107,11 +129,16 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                     let shared = admitted.shared_reload[block_index];
                     let mut open_reload = None;
                     let mut use_reloads = std::collections::BTreeMap::new();
+                    let (block_id, old_instructions, mut terminator) =
+                        blocks.take_block_contents(block_index);
+                    let old_len = old_instructions.len();
                     let has_settlements = boundary_settlements
                         .iter()
-                        .any(|settlement| settlement.block == block.id);
-                    let mut instructions = Vec::with_capacity(block.instructions.len() + 8);
-                    let (mut boundaries, mut positions) = gap_tables(has_settlements, block);
+                        .any(|settlement| settlement.block == block_id);
+                    let mut instructions = Vec::with_capacity(old_len + 8);
+                    let cap = usize::from(has_settlements) * (old_len + 1);
+                    let (mut boundaries, mut positions) =
+                        (Vec::with_capacity(cap), Vec::with_capacity(cap));
                     for (definition_index, definition) in
                         admitted
                             .definitions
@@ -137,35 +164,28 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                         instructions.extend(sequence);
                     }
                     let mut window_has_interior = true;
-                    let active_window = if has_settlements || block.instructions.is_empty() {
-                        if block.instructions.is_empty() {
+                    let active_window = if has_settlements || old_len == 0 {
+                        if old_len == 0 {
                             None
                         } else {
-                            Some((0usize, block.instructions.len() - 1))
+                            Some((0usize, old_len - 1))
                         }
                     } else {
-                        let mut window = admitted
-                            .function
-                            .blocks
-                            .block_register_instruction_span_detail(block_index, register)
-                            .map(|(s, e, interior)| {
+                        let mut window = admitted.register_instruction_spans[block_index].map(
+                            |(s, e, interior)| {
                                 window_has_interior = interior;
                                 (s, e)
-                            });
-                        for definition in &admitted.definitions {
+                            },
+                        );
+                        for (definition, &anchor_idx) in admitted
+                            .definitions
+                            .iter()
+                            .zip(&admitted.definition_anchors)
+                        {
                             if definition.block_index != block_index {
                                 continue;
                             }
-                            if let super::StoragePosition::AfterInstruction(anchor)
-                            | super::StoragePosition::AfterUseDef {
-                                instruction: anchor,
-                                ..
-                            } = definition.position
-                                && let Some(idx) = admitted
-                                    .function
-                                    .blocks
-                                    .instruction_index_in_block(block_index, anchor)
-                            {
+                            if let Some(idx) = anchor_idx {
                                 window = Some(match window {
                                     Some((s, e)) => {
                                         if idx != s && idx != e {
@@ -182,9 +202,10 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                         }
                         window
                     };
+                    let mut old_iter = old_instructions.into_iter();
                     if let Some((active_start, active_end)) = active_window {
                         if active_start > 0 {
-                            instructions.extend_from_slice(&block.instructions[..active_start]);
+                            instructions.extend(old_iter.by_ref().take(active_start));
                         }
                         let has_retained_uses = !admitted.retained_uses.is_empty();
                         let block_dedicated_ties = &admitted.dedicated_tie_uses[block_index];
@@ -197,7 +218,7 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                         });
                         let mut rewrite_instruction =
                             |instruction_index: usize,
-                             original: &selected_instructions::SelectedInstruction,
+                             mut rewritten: selected_instructions::SelectedInstruction,
                              open_reload: &mut Option<VirtualRegisterId>,
                              virtual_registers: &mut Vec<VirtualRegister>,
                              instructions: &mut Vec<selected_instructions::SelectedInstruction>,
@@ -206,13 +227,13 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                              -> Result<(), RuntimeSpillError> {
                                 push_position(&mut boundaries, has_settlements, instructions.len())
                                     .ok_or(RuntimeSpillError::IdentityOverflow)?;
-                                let mut rewritten = original.clone();
+                                let original_id = rewritten.id;
                                 for operand in &mut rewritten.operands {
                                     if operand.virtual_register != register
                                         || (has_retained_uses
                                             && admitted
                                                 .retained_uses
-                                                .contains(&(original.id, operand.operand)))
+                                                .contains(&(original_id, operand.operand)))
                                         || !matches!(
                                             operand.access,
                                             RegisterOperandAccess::Use
@@ -237,7 +258,7 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                                         next_instruction,
                                         next_register,
                                     )?;
-                                    use_reloads.entry(rewritten.id).or_insert(reloaded);
+                                    use_reloads.entry(original_id).or_insert(reloaded);
                                     operand.virtual_register = reloaded;
                                 }
                                 push_position(&mut positions, has_settlements, instructions.len())
@@ -264,7 +285,7 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                                                         | super::StoragePosition::AfterUseDef {
                                                             instruction: anchor,
                                                             ..
-                                                        } => anchor == original.id,
+                                                        } => anchor == original_id,
                                                         super::StoragePosition::BlockStart => false,
                                                     }
                                             })
@@ -294,9 +315,12 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                                 Ok(())
                             };
                         if !has_settlements && !window_has_interior {
+                            let first = old_iter
+                                .next()
+                                .ok_or(RuntimeSpillError::SourceMismatch)?;
                             rewrite_instruction(
                                 active_start,
-                                &block.instructions[active_start],
+                                first,
                                 &mut open_reload,
                                 virtual_registers,
                                 &mut instructions,
@@ -305,9 +329,8 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                             )?;
                             if active_end > active_start {
                                 if active_start + 1 < active_end {
-                                    instructions.extend_from_slice(
-                                        &block.instructions[active_start + 1..active_end],
-                                    );
+                                    instructions
+                                        .extend(old_iter.by_ref().take(active_end - active_start - 1));
                                     if has_span_closes
                                         && open_reload.is_some()
                                         && block_span_closes[block_span_closes
@@ -318,9 +341,12 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                                         open_reload = None;
                                     }
                                 }
+                                let last = old_iter
+                                    .next()
+                                    .ok_or(RuntimeSpillError::SourceMismatch)?;
                                 rewrite_instruction(
                                     active_end,
-                                    &block.instructions[active_end],
+                                    last,
                                     &mut open_reload,
                                     virtual_registers,
                                     &mut instructions,
@@ -329,12 +355,12 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                                 )?;
                             }
                         } else {
-                            for (offset, original) in block.instructions[active_start..=active_end]
-                                .iter()
-                                .enumerate()
-                            {
+                            for instruction_index in active_start..=active_end {
+                                let original = old_iter
+                                    .next()
+                                    .ok_or(RuntimeSpillError::SourceMismatch)?;
                                 rewrite_instruction(
-                                    active_start + offset,
+                                    instruction_index,
                                     original,
                                     &mut open_reload,
                                     virtual_registers,
@@ -344,12 +370,9 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                                 )?;
                             }
                         }
-                        if active_end + 1 < block.instructions.len() {
-                            instructions
-                                .extend_from_slice(&block.instructions[active_end + 1..]);
-                        }
-                    } else if !block.instructions.is_empty() {
-                        instructions.extend_from_slice(&block.instructions);
+                        instructions.extend(old_iter);
+                    } else {
+                        instructions.extend(old_iter);
                     }
                     let mut unshared = None;
                     let mut end_of_block_reload = |register: VirtualRegisterId| {
@@ -365,7 +388,6 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                             &mut next_register,
                         )
                     };
-                    let mut terminator = block.terminator.clone();
                     for operand in &mut super::control_mut(&mut terminator).operands {
                         if operand.virtual_register != register
                             || operand.access != RegisterOperandAccess::Use
@@ -482,7 +504,7 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                     push_position(&mut positions, has_settlements, instructions.len())
                         .ok_or(RuntimeSpillError::IdentityOverflow)?;
                     if has_settlements {
-                        remap(boundary_settlements, &boundaries, &positions, block.id)
+                        remap(boundary_settlements, &boundaries, &positions, block_id)
                             .ok_or(RuntimeSpillError::SourceMismatch)?;
                     }
                     blocks.replace_block_contents(block_index, instructions, terminator);
@@ -490,13 +512,5 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                 Ok(())
             },
         )?;
-        Ok(transformed)
-    })()?;
-    let sealed = sealed!(
-        ValidatedRuntimeSpill,
-        RuntimeSpillReceipt,
-        source,
-        transformed
-    );
-    Ok((sealed, crossed_unit_write))
+    Ok(transformed)
 }

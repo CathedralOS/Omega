@@ -15,22 +15,22 @@ use super::{
 };
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterInstructionConstraint};
-use selected_instructions::{
-    SelectedFunction, SelectedInstructionId, VirtualRegister, VirtualRegisterId,
-};
+use selected_instructions::{SelectedInstructionId, VirtualRegister, VirtualRegisterId};
 use semantic_vocabulary::{EdgeId, IntegerSign, IntegerType, ScalarType};
 use std::collections::BTreeSet;
 
-pub(crate) struct RuntimeSpillDerivation<'source> {
-    pub function: &'source SelectedFunction,
+pub(crate) struct RuntimeSpillDerivation<'env> {
+    pub block_count: usize,
     /// Ascending, one entry per block that uses the victim.
     pub use_blocks: Vec<usize>,
     pub shared_reload: Vec<bool>,
     pub dedicated_tie_uses: Vec<BTreeSet<(usize, u16)>>,
     pub span_closes: Vec<Vec<usize>>,
+    pub register_instruction_spans: Vec<Option<(usize, usize, bool)>>,
+    pub definition_anchors: Vec<Option<usize>>,
     pub crossed_unit_write: bool,
     pub retained_uses: BTreeSet<(SelectedInstructionId, u16)>,
-    pub victim: &'source VirtualRegister,
+    pub victim: VirtualRegister,
     pub lineage: VictimLineage,
     pub address_scalar_type: ScalarType,
     pub definitions: Vec<StorageDefinition>,
@@ -39,23 +39,23 @@ pub(crate) struct RuntimeSpillDerivation<'source> {
     pub resident_bindings: BTreeSet<(EdgeId, usize)>,
     pub first_instruction: u32,
     pub first_register: u32,
-    pub address: &'source RegisterInstructionConstraint,
-    pub load: &'source RegisterInstructionConstraint,
-    pub store: &'source RegisterInstructionConstraint,
+    pub address: &'env RegisterInstructionConstraint,
+    pub load: &'env RegisterInstructionConstraint,
+    pub store: &'env RegisterInstructionConstraint,
     pub carrier_class: RegisterClassId,
-    pub bits_conversion: Option<BitsConversion<'source>>,
+    pub bits_conversion: Option<BitsConversion<'env>>,
     pub width: SpillWidth,
 }
 
-pub(crate) fn derive_runtime_spill<'source>(
-    source: &'source impl crate::allocation::ValidatedSelectedAnalysis,
+pub(crate) fn derive_runtime_spill<'env>(
+    source: &impl crate::allocation::ValidatedSelectedAnalysis,
     function_index: usize,
     register: VirtualRegisterId,
-    environment: &'source ValidatedTargetRegisterEnvironment,
+    environment: &'env ValidatedTargetRegisterEnvironment,
     span_policy: RuntimeSpillSpanPolicy,
     budget: optimization_core::OptimizationWorkBudget,
     dominance: &BlockDominance,
-) -> Result<RuntimeSpillDerivation<'source>, RuntimeSpillError> {
+) -> Result<RuntimeSpillDerivation<'env>, RuntimeSpillError> {
     let (plan, function) =
         crate::allocation::rewrites::plan_function(source, function_index, environment, || {
             RuntimeSpillError::SourceMismatch
@@ -160,15 +160,31 @@ pub(crate) fn derive_runtime_spill<'source>(
         &spans.span_closes,
         reuse_slots,
     );
+    let definition_anchors = scanned
+        .definitions
+        .iter()
+        .map(|definition| match definition.position {
+            super::StoragePosition::AfterInstruction(anchor)
+            | super::StoragePosition::AfterUseDef {
+                instruction: anchor,
+                ..
+            } => function
+                .blocks
+                .instruction_index_in_block(definition.block_index, anchor),
+            super::StoragePosition::BlockStart => None,
+        })
+        .collect();
     Ok(RuntimeSpillDerivation {
-        function,
+        block_count: function.blocks.len(),
         use_blocks: scanned.use_blocks,
         shared_reload: spans.shared_reload,
         dedicated_tie_uses: scanned.dedicated_tie_uses,
         span_closes: spans.span_closes,
+        register_instruction_spans: scanned.register_instruction_spans,
+        definition_anchors,
         crossed_unit_write: spans.crossed_unit_write,
         retained_uses: scanned.retained_uses,
-        victim: scanned.victim,
+        victim: scanned.victim.clone(),
         lineage: scanned.lineage,
         address_scalar_type: ScalarType::Integer(unsigned),
         definitions: scanned.definitions,

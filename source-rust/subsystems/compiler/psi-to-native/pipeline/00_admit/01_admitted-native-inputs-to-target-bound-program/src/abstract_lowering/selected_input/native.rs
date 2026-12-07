@@ -119,7 +119,7 @@ impl<'request> NativeScopePreparation<'request> {
         self,
         establishments: &[TerminalAccessViewEstablishment],
         scalar_providers: &[crate::abstract_lowering::SelectedProviderAdapter],
-        evidence: Option<&terminal_codec::EvidenceSeals>,
+        evidence: Option<&std::sync::Arc<terminal_codec::EvidenceSeals>>,
     ) -> Result<VerifiedNativeArtifactInput, ArtifactLoweringError> {
         let Self {
             authorization,
@@ -146,7 +146,14 @@ impl<'request> NativeScopePreparation<'request> {
             }
         };
         let evidence = evidence
-            .map(|evidence| evidence.project_for_machines(module, machines))
+            .map(|evidence| {
+                terminal_codec::EvidenceSeals::project_arc_for_machines(
+                    evidence,
+                    artifact.view().identity(),
+                    module,
+                    machines,
+                )
+            })
             .transpose()
             .map_err(|error| {
                 ArtifactLoweringError::TargetContext(format!("native operation evidence: {error}"))
@@ -219,7 +226,7 @@ impl<'request> NativeScopePreparation<'request> {
             private_entry_ram: Vec::new(),
         };
         if let Some(evidence) = evidence {
-            input.attach_evidence(evidence).map_err(|error| {
+            input.attach_shared_evidence(evidence).map_err(|error| {
                 ArtifactLoweringError::TargetContext(format!("native operation evidence: {error}"))
             })?;
         }
@@ -298,7 +305,7 @@ impl NativeScopePreparation<'_> {
         self,
         recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
         scalar_providers: &[crate::abstract_lowering::SelectedProviderAdapter],
-        evidence: Option<&terminal_codec::EvidenceSeals>,
+        evidence: Option<&std::sync::Arc<terminal_codec::EvidenceSeals>>,
     ) -> Result<VerifiedNativeArtifactInput, ArtifactLoweringError> {
         let artifact = self.authorization.artifact();
         if recipes
@@ -402,6 +409,20 @@ impl VerifiedNativeArtifactInput {
         }
         self.optimization_input
             .retain_evidence_seals(evidence.seals);
+        Ok(())
+    }
+
+    /// Retains a shared validated seal bundle for this exact authorized module
+    /// without cloning individual seals.
+    pub fn attach_shared_evidence(
+        &mut self,
+        evidence: std::sync::Arc<terminal_codec::EvidenceSeals>,
+    ) -> Result<(), &'static str> {
+        if self.optimization_input.plan().psi != evidence.module {
+            return Err("the evidence seals name a different module than the one lowered");
+        }
+        self.optimization_input
+            .retain_shared_evidence_seals(evidence);
         Ok(())
     }
 

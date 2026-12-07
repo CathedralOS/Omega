@@ -268,16 +268,13 @@ impl From<CodecError> for EvidenceSealValidationError {
 }
 
 impl EvidenceSeals {
-    /// Validates the complete bundle before selecting one native machine scope.
-    /// Dormant evidence must be valid too: filtering cannot hide a damaged,
-    /// duplicated or foreign seal. Projection preserves the original module
-    /// identity and all retained seal coordinates and fingerprints.
-    pub fn project_for_machines(
+    fn validate_projection_scope(
         &self,
+        module_identity: crate::TerminalPsiIdentity,
         module: &terminal_psi::TerminalModule,
         selected: &[MachineId],
-    ) -> Result<Self, EvidenceSealValidationError> {
-        if self.module != crate::terminal_psi_identity(module)? {
+    ) -> Result<Vec<MachineId>, EvidenceSealValidationError> {
+        if self.module != module_identity {
             return Err(EvidenceSealValidationError::ModuleIdentityMismatch);
         }
         EvidenceSealValidator::new(module, &self.seals).validate_all()?;
@@ -295,15 +292,65 @@ impl EvidenceSeals {
         let mut selected = selected.to_vec();
         selected.sort_unstable();
         selected.dedup();
-        Ok(Self {
-            module: self.module,
-            seals: self
-                .seals
+        Ok(selected)
+    }
+
+    fn clone_retained_seals(&self, selected: &[MachineId]) -> Vec<ObligationEvidenceSeal> {
+        if self.seals.len() >= 16 && worker_budget::current_workers() > 1 {
+            use rayon::prelude::*;
+            self.seals
+                .par_iter()
+                .filter(|seal| selected.binary_search(&seal.machine).is_ok())
+                .cloned()
+                .collect()
+        } else {
+            self.seals
                 .iter()
                 .filter(|seal| selected.binary_search(&seal.machine).is_ok())
                 .cloned()
-                .collect(),
+                .collect()
+        }
+    }
+
+    /// Validates the complete bundle before selecting one native machine scope.
+    /// Dormant evidence must be valid too: filtering cannot hide a damaged,
+    /// duplicated or foreign seal. Projection preserves the original module
+    /// identity and all retained seal coordinates and fingerprints.
+    pub fn project_for_machines(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        selected: &[MachineId],
+    ) -> Result<Self, EvidenceSealValidationError> {
+        let identity = crate::terminal_psi_identity(module)?;
+        let selected = self.validate_projection_scope(identity, module, selected)?;
+        Ok(Self {
+            module: self.module,
+            seals: self.clone_retained_seals(&selected),
         })
+    }
+
+    /// Same validation and projection semantics as [`Self::project_for_machines`],
+    /// reusing the caller's already-verified module identity and returning a
+    /// shared `Arc` clone when every seal belongs to `selected` so no seals are
+    /// deep-cloned.
+    pub fn project_arc_for_machines(
+        evidence: &std::sync::Arc<Self>,
+        module_identity: crate::TerminalPsiIdentity,
+        module: &terminal_psi::TerminalModule,
+        selected: &[MachineId],
+    ) -> Result<std::sync::Arc<Self>, EvidenceSealValidationError> {
+        let selected = evidence.validate_projection_scope(module_identity, module, selected)?;
+        if evidence
+            .seals
+            .iter()
+            .all(|seal| selected.binary_search(&seal.machine).is_ok())
+        {
+            return Ok(std::sync::Arc::clone(evidence));
+        }
+        Ok(std::sync::Arc::new(Self {
+            module: evidence.module,
+            seals: evidence.clone_retained_seals(&selected),
+        }))
     }
 }
 
@@ -1019,6 +1066,144 @@ mod precheck_tests {
                 site: ExecutionSite::Operation(obligations[17].0),
                 obligation: obligations[17].1,
             })
+        );
+    }
+
+    #[test]
+    fn project_arc_for_machines_shares_arc_when_unfiltered_and_filters_or_rejects_otherwise() {
+        let machine_a = MachineId::new(1).unwrap();
+        let machine_b = MachineId::new(2).unwrap();
+        let unknown_machine = MachineId::new(99).unwrap();
+        let mut module = TerminalModule::for_entry(machine_a);
+        let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+
+        let build_machine = |machine: MachineId, contract_id: u64, ob_id: u64| {
+            let mut body = crate::semantic_module::entry_tests::unit_machine(machine);
+            body.declaration = None;
+            body.contract.id = ContractId::new(contract_id).unwrap();
+            let v1 = ValueDeclaration {
+                id: ValueId::new(1).unwrap(),
+                scalar_type,
+                qualifications: Default::default(),
+            };
+            let v2 = ValueDeclaration {
+                id: ValueId::new(2).unwrap(),
+                scalar_type,
+                qualifications: Default::default(),
+            };
+            let v3 = ValueDeclaration {
+                id: ValueId::new(3).unwrap(),
+                scalar_type,
+                qualifications: Default::default(),
+            };
+            let ob = ObligationId::new(ob_id).unwrap();
+            body.blocks[0].operations = vec![
+                Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Scalar(v1),
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(1),
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(2).unwrap(),
+                    OperationResult::Scalar(v2),
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(2),
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(3).unwrap(),
+                    OperationResult::Scalar(v3),
+                    OperationKind::ExactIntegerAdd {
+                        left: v1.id,
+                        right: v2.id,
+                        obligation: ob,
+                    },
+                ),
+            ];
+            (body, ob)
+        };
+
+        let (body_a, ob_a) = build_machine(machine_a, 1, 10);
+        let (body_b, ob_b) = build_machine(machine_b, 2, 20);
+        module.machines.push(body_a);
+        module.machines.push(body_b);
+
+        let seal_for =
+            |machine: MachineId, body: &terminal_psi::TerminalMachine, ob: ObligationId| {
+                let goals = MachineEvidenceGoals::new(body, &module, &std::sync::OnceLock::new());
+                let goal = goals.obligation(ob).unwrap().proposition.clone().unwrap();
+                ObligationEvidenceSeal::seal(
+                    machine,
+                    ob,
+                    goal.clone(),
+                    vec![goal.clone()],
+                    Vec::new(),
+                    CertificateEnvelope {
+                        identity: EvidenceIdentity::new(ob.get()).unwrap(),
+                        proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
+                        proof: ProofNode {
+                            conclusion: goal,
+                            rule: ProofRule::Assumption { index: 0 },
+                        },
+                    },
+                )
+                .unwrap()
+            };
+
+        let seal_a = seal_for(machine_a, &module.machines[0], ob_a);
+        let seal_b = seal_for(machine_b, &module.machines[1], ob_b);
+        let identity = crate::terminal_psi_identity(&module).unwrap();
+        let shared = std::sync::Arc::new(EvidenceSeals {
+            module: identity,
+            seals: vec![seal_a.clone(), seal_b.clone()],
+        });
+
+        // Selecting all machines with seals reuses the existing Arc with zero cloning.
+        let all = EvidenceSeals::project_arc_for_machines(
+            &shared,
+            identity,
+            &module,
+            &[machine_a, machine_b],
+        )
+        .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&shared, &all));
+
+        // Selecting a strict subset filters seals and preserves module identity.
+        let subset =
+            EvidenceSeals::project_arc_for_machines(&shared, identity, &module, &[machine_a])
+                .unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&shared, &subset));
+        assert_eq!(subset.module, identity);
+        assert_eq!(subset.seals, vec![seal_a.clone()]);
+
+        // Unknown selected machine is rejected.
+        assert_eq!(
+            EvidenceSeals::project_arc_for_machines(&shared, identity, &module, &[unknown_machine]),
+            Err(EvidenceSealValidationError::UnknownSelectedMachine(
+                unknown_machine
+            ))
+        );
+
+        // Wrong module identity is rejected.
+        let wrong_identity =
+            crate::terminal_psi_identity(&TerminalModule::for_entry(machine_b)).unwrap();
+        assert_eq!(
+            EvidenceSeals::project_arc_for_machines(&shared, wrong_identity, &module, &[machine_a]),
+            Err(EvidenceSealValidationError::ModuleIdentityMismatch)
+        );
+
+        // A tampered dormant seal still causes projection to fail even when dropped.
+        let mut damaged_b = seal_b;
+        damaged_b.fingerprint[0] ^= 0xff;
+        let damaged = std::sync::Arc::new(EvidenceSeals {
+            module: identity,
+            seals: vec![seal_a, damaged_b],
+        });
+        assert!(
+            EvidenceSeals::project_arc_for_machines(&damaged, identity, &module, &[machine_a])
+                .is_err()
         );
     }
 }
