@@ -840,6 +840,7 @@ machine Main::main(@mutable self) {
     self.check_specialized_struct_literals();
     self.check_recast_and_generic_domain_casts();
     self.check_generic_membership_domains();
+    self.check_mathematical_let_definitions();
     self.parser.parse_view("machine p(){machine self(){}}");
     self.check_syntax_refused(20, 24);
     self.parser.parse_view("machine p(){machine 7(){}}");
@@ -3631,4 +3632,48 @@ machine Main::check_applied_type_node(@mutable self, node: i32) {
         OmegaTypeReferenceKind::Applied -> return
         _ -> self.console.exit_process(1)
     }
+}
+
+machine Main::check_mathematical_let_definitions(@mutable self) {
+    let source: @[u8] = "public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = P; boundary let Assume(x: u8): bool; public boundary let Exported(x: u8): bool;";
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.const_count == 4;
+    self.check_math_let_row(source, 0, "no_wrap", 1, 0, 0, 2, 1);
+    self.check_math_let_row(source, 1, "IsMere", 1, 0, 1, 1, 1);
+    self.check_math_let_row(source, 2, "Assume", 0, 1, 0, 1, 0);
+    self.check_math_let_row(source, 3, "Exported", 1, 1, 0, 1, 0);
+
+    self.parser.parse_view("public let missing_body(x: u8): bool;");
+    self.check_refused();
+    self.parser.parse_view("public boundary let has_body(x: u8): bool = true;");
+    self.check_refused();
+    self.parser.parse_view("public let bad_lt<'a>(x: u8): bool = true;");
+    self.check_refused();
+}
+
+machine Main::check_math_let_row(
+    @mutable self,
+    source: @[u8],
+    index: i32,
+    expected_name: @[u8],
+    expected_public: i32,
+    expected_boundary: i32,
+    expected_statics: i32,
+    expected_params: i32,
+    has_body: i32
+) {
+    let row: OmegaConstSyntax = self.parser.consts[index];
+    assert row.is_mathematical_let == 1;
+    assert row.is_public == expected_public;
+    assert row.is_boundary == expected_boundary;
+    assert row.static_parameter_count == expected_statics;
+    assert row.parameter_count == expected_params;
+    self.check_span(source, row.name, expected_name);
+    transition has_body {
+        1 -> assert_has_body(row.value_expression)
+        _ -> assert_no_body(row.value_expression)
+    }
+    machine assert_has_body(expr: i32) { assert expr >= 0; }
+    machine assert_no_body(expr: i32) { assert expr == -1; }
 }

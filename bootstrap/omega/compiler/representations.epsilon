@@ -308,9 +308,15 @@ data OmegaRootSyntax {
 data OmegaConstSyntax {
     owner: OmegaRelativeSpan;
     name: OmegaRelativeSpan;
+    first_static_parameter: i32;
+    static_parameter_count: i32;
+    first_parameter: i32;
+    parameter_count: i32;
     type_reference: i32;
     value_expression: i32;
     is_public: i32;
+    is_mathematical_let: i32;
+    is_boundary: i32;
     start: i32;
     end: i32;
 }
@@ -416,6 +422,7 @@ data OmegaStaticParameterOwner {
     case Machine;
     case Domain;
     case Data;
+    case MathematicalLet;
 }
 
 data OmegaStaticParameterKind {
@@ -1542,6 +1549,7 @@ data OmegaParser {
     consts: [OmegaConstSyntax; 4096];
     const_count: i32;
     parsing_const: i32;
+    parsing_math_let: i32;
     parsing_instruction_effect: i32;
     domains: [OmegaDomainSyntax; 4096];
     domain_count: i32;
