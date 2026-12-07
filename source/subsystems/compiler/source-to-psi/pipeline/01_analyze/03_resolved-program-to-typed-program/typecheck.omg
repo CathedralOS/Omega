@@ -79,6 +79,49 @@ machine resolve_decl_expr_type(src: @[u8], prog: @|arena|::ProgramArena, sym: |p
     }
 }
 
+machine is_int_type_u32(ty: u32) -> bool terminates? {
+    ty == (|fir|::TY_U8 as u32) || ty == (|fir|::TY_U16 as u32)
+        || ty == (|fir|::TY_U32 as u32) || ty == (|fir|::TY_U64 as u32)
+        || ty == (|fir|::TY_I8 as u32) || ty == (|fir|::TY_I16 as u32)
+        || ty == (|fir|::TY_I32 as u32) || ty == (|fir|::TY_I64 as u32)
+}
+
+machine read_child_ty(tys: @|pir|::BodyTypes, child: u32) -> u32 terminates? {
+    transition child > 0 && child < 1024 {
+        true -> do_rct(tys, child as u64),
+        _ -> 0
+    }
+    machine do_rct(tys: @|pir|::BodyTypes, idx: u64) -> u32
+    requires idx < 1024 terminates? {
+        tys.expr_types[idx].raw
+    }
+}
+
+machine check_unop_ty(tys: @|pir|::BodyTypes, node: |pir|::AstExprNode) -> u32 terminates? {
+    let aty: u32 = read_child_ty(tys, node.a);
+    let op: u16 = node.flags;
+    transition {
+        op == |ing|::AST_UNOP_LOG_NOT && aty == (|fir|::TY_BOOL as u32) -> |fir|::TY_BOOL as u32,
+        (op == |ing|::AST_UNOP_NEG || op == |ing|::AST_UNOP_BIT_NOT) && is_int_type_u32(aty) -> aty,
+        _ -> 0
+    }
+}
+
+machine check_binop_ty(tys: @|pir|::BodyTypes, node: |pir|::AstExprNode) -> u32 terminates? {
+    let lty: u32 = read_child_ty(tys, node.a);
+    let rty: u32 = read_child_ty(tys, node.b);
+    let op: u16 = node.flags;
+    let is_log: bool = op == |ing|::AST_BINOP_LOG_AND || op == |ing|::AST_BINOP_LOG_OR;
+    let is_cmp: bool = op >= |ing|::AST_BINOP_LT && op <= |ing|::AST_BINOP_NEQ;
+    let is_arith: bool = op >= |ing|::AST_BINOP_ADD && op <= |ing|::AST_BINOP_SHR;
+    transition {
+        is_log && lty == (|fir|::TY_BOOL as u32) && rty == (|fir|::TY_BOOL as u32) -> |fir|::TY_BOOL as u32,
+        is_cmp && lty > 0 && lty == rty -> |fir|::TY_BOOL as u32,
+        is_arith && is_int_type_u32(lty) && lty == rty -> lty,
+        _ -> 0
+    }
+}
+
 // Typecheck a frozen `BodyAst` + `BodySymbols` into dense `BodyTypes` (zero AST copy).
 // Refuses fail-closed if any upstream representation is marked `!ok`.
 public machine typecheck_body(
@@ -150,11 +193,22 @@ public machine typecheck_body(
                         true -> |fir|::TY_SLICE as u32,
                         _ -> match k == |ing|::AST_EXPR_IDENT || k == |ing|::AST_EXPR_CALL {
                             true -> resolve_decl_expr_type(src, prog, sym),
-                            _ -> 0
+                            _ -> match k == |ing|::AST_EXPR_UNOP {
+                                true -> check_unop_ty(tys, node),
+                                _ -> match k == |ing|::AST_EXPR_BINOP {
+                                    true -> check_binop_ty(tys, node),
+                                    _ -> 0
+                                }
+                            }
                         }
                     }
                 }
             }
+        };
+        let is_op_err: bool = (k == |ing|::AST_EXPR_UNOP || k == |ing|::AST_EXPR_BINOP) && ty_raw == 0;
+        match is_op_err {
+            true -> { tys.ok = false; },
+            _ -> {}
         };
         match ty_raw > 0 {
             true -> { _ = |pir|::body_types_set_expr(tys, |pir|::ExprId { raw: i }, |pir|::TypeId { raw: ty_raw }); },
@@ -165,3 +219,4 @@ public machine typecheck_body(
         walk(src, prog, ast, syms, tys, i + 1, n_typed, n_untyped)
     }
 }
+

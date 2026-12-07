@@ -24,6 +24,31 @@ public const AST_EXPR_FIELD: u16        = 9;
 public const AST_EXPR_INDEX: u16        = 10;
 public const AST_EXPR_QUAL_IDENT: u16   = 11;
 
+// Canonical unary operator tags (`AstExprNode.flags` for `AST_EXPR_UNOP`):
+public const AST_UNOP_NEG: u16          = 1;
+public const AST_UNOP_BIT_NOT: u16      = 2;
+public const AST_UNOP_LOG_NOT: u16      = 3;
+
+// Canonical binary operator tags (`AstExprNode.flags` for `AST_EXPR_BINOP`):
+public const AST_BINOP_ADD: u16         = 1;
+public const AST_BINOP_SUB: u16         = 2;
+public const AST_BINOP_MUL: u16         = 3;
+public const AST_BINOP_DIV: u16         = 4;
+public const AST_BINOP_MOD: u16         = 5;
+public const AST_BINOP_BIT_AND: u16     = 6;
+public const AST_BINOP_BIT_OR: u16      = 7;
+public const AST_BINOP_BIT_XOR: u16     = 8;
+public const AST_BINOP_SHL: u16         = 9;
+public const AST_BINOP_SHR: u16         = 10;
+public const AST_BINOP_LT: u16          = 11;
+public const AST_BINOP_LE: u16          = 12;
+public const AST_BINOP_GT: u16          = 13;
+public const AST_BINOP_GE: u16          = 14;
+public const AST_BINOP_EQ: u16          = 15;
+public const AST_BINOP_NEQ: u16         = 16;
+public const AST_BINOP_LOG_AND: u16     = 17;
+public const AST_BINOP_LOG_OR: u16      = 18;
+
 // Per-machine flat `BodyAst` statement node tags (`AstStmtNode.kind`):
 public const AST_STMT_NONE: u16         = 0;
 public const AST_STMT_BLOCK: u16        = 1;

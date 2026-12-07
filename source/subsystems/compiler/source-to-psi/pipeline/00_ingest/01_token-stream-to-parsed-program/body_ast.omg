@@ -192,3 +192,405 @@ public machine parse_tokens_to_body_ast(
         walk(ts, i + 1, end_tok, ast)
     }
 }
+
+// Compact fixed-capacity stacks for iterative Shunting-Yard expression parsing.
+data SyState [copy] {
+    val_stk: [u32; 64];
+    op_stk: [u16; 64];
+    op_tok: [u64; 64];
+    val_sp: u64;
+    op_sp: u64;
+}
+
+// Internal operator stack tags:
+//   1..18  = AST_BINOP_*
+//   100    = LPAREN
+//   101    = AST_UNOP_NEG
+//   102    = AST_UNOP_BIT_NOT
+//   103    = AST_UNOP_LOG_NOT
+
+machine sy_tok_to_binop(k: u16) -> u16 terminates? {
+    match k {
+        52 -> |ing|::AST_BINOP_ADD,
+        53 -> |ing|::AST_BINOP_SUB,
+        54 -> |ing|::AST_BINOP_MUL,
+        55 -> |ing|::AST_BINOP_DIV,
+        56 -> |ing|::AST_BINOP_MOD,
+        61 -> |ing|::AST_BINOP_BIT_AND,
+        51 -> |ing|::AST_BINOP_BIT_OR,
+        63 -> |ing|::AST_BINOP_BIT_XOR,
+        80 -> |ing|::AST_BINOP_SHL,
+        81 -> |ing|::AST_BINOP_SHR,
+        58 -> |ing|::AST_BINOP_LT,
+        74 -> |ing|::AST_BINOP_LE,
+        59 -> |ing|::AST_BINOP_GT,
+        75 -> |ing|::AST_BINOP_GE,
+        72 -> |ing|::AST_BINOP_EQ,
+        73 -> |ing|::AST_BINOP_NEQ,
+        76 -> |ing|::AST_BINOP_LOG_AND,
+        77 -> |ing|::AST_BINOP_LOG_OR,
+        _  -> 0
+    }
+}
+
+machine sy_op_prec(op: u16) -> u8 terminates? {
+    match op {
+        18  -> 1,  // ||
+        17  -> 2,  // &&
+        11  -> 3,  // <
+        12  -> 3,  // <=
+        13  -> 3,  // >
+        14  -> 3,  // >=
+        15  -> 3,  // ==
+        16  -> 3,  // !=
+        7   -> 4,  // |
+        8   -> 5,  // ^
+        6   -> 6,  // &
+        9   -> 7,  // <<
+        10  -> 7,  // >>
+        1   -> 8,  // +
+        2   -> 8,  // -
+        3   -> 9,  // *
+        4   -> 9,  // /
+        5   -> 9,  // %
+        101 -> 10, // unary -
+        102 -> 10, // unary ~
+        103 -> 10, // unary !
+        _   -> 0
+    }
+}
+
+machine sy_read_tok_span(ts: @|lex|::TokenStream, tidx: u64) -> |pir|::ByteSpan
+requires tidx < |lex|::MAX_TOKENS terminates? {
+    |pir|::ByteSpan {
+        start_byte: u64_to_u32_sat(ts.tokens[tidx].start),
+        len: u64_to_u32_sat(ts.tokens[tidx].len)
+    }
+}
+
+machine sy_push_val(st: @mutable SyState, eid: u32) -> bool terminates? {
+    let sp: u64 = st.val_sp;
+    transition eid > 0 && sp < 64 {
+        true -> { st.val_stk[sp] = eid; st.val_sp = sp + 1; true },
+        _ -> false
+    }
+}
+
+machine sy_push_op(st: @mutable SyState, op: u16, tidx: u64) -> bool terminates? {
+    let sp: u64 = st.op_sp;
+    transition sp < 64 {
+        true -> { st.op_stk[sp] = op; st.op_tok[sp] = tidx; st.op_sp = sp + 1; true },
+        _ -> false
+    }
+}
+
+machine sy_reduce_top(
+    ts: @|lex|::TokenStream,
+    st: @mutable SyState,
+    ast: @mutable |pir|::BodyAst
+) -> bool terminates? {
+    let osp: u64 = st.op_sp;
+    transition osp > 0 && osp <= 64 {
+        true -> do_red(ts, osp - 1, st, ast),
+        _ -> false
+    }
+
+    machine do_red(
+        ts: @|lex|::TokenStream,
+        top: u64,
+        st: @mutable SyState,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool
+    requires top < 64 terminates? {
+        let op: u16 = st.op_stk[top];
+        let tidx: u64 = st.op_tok[top];
+        st.op_sp = top;
+        let sp: |pir|::ByteSpan = match tidx < |lex|::MAX_TOKENS {
+            true -> sy_read_tok_span(ts, tidx),
+            _ -> |pir|::ByteSpan { start_byte: 0, len: 0 }
+        };
+        let vsp: u64 = st.val_sp;
+        transition {
+            op >= 101 && op <= 103 && vsp >= 1 && vsp <= 64 -> {
+                let a: u32 = st.val_stk[vsp - 1];
+                st.val_sp = vsp - 1;
+                let eid: |pir|::ExprId = |pir|::body_ast_push_expr(
+                    ast,
+                    |pir|::AstExprNode { kind: |ing|::AST_EXPR_UNOP, flags: op - 100, a: a, b: 0, extra_start: 0, extra_len: 0 },
+                    sp
+                );
+                sy_push_val(st, eid.raw)
+            },
+            op >= 1 && op <= 18 && vsp >= 2 && vsp <= 64 -> {
+                let rhs: u32 = st.val_stk[vsp - 1];
+                let lhs: u32 = st.val_stk[vsp - 2];
+                st.val_sp = vsp - 2;
+                let eid: |pir|::ExprId = |pir|::body_ast_push_expr(
+                    ast,
+                    |pir|::AstExprNode { kind: |ing|::AST_EXPR_BINOP, flags: op, a: lhs, b: rhs, extra_start: 0, extra_len: 0 },
+                    sp
+                );
+                sy_push_val(st, eid.raw)
+            },
+            _ -> false
+        }
+    }
+}
+
+machine sy_reduce_ge(
+    ts: @|lex|::TokenStream,
+    prec: u8,
+    st: @mutable SyState,
+    ast: @mutable |pir|::BodyAst
+) -> bool terminates? {
+    loop_ge(ts, prec, st, ast)
+
+    machine loop_ge(
+        ts: @|lex|::TokenStream,
+        prec: u8,
+        st: @mutable SyState,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool terminates? {
+        let osp: u64 = st.op_sp;
+        transition ast.ok && osp > 0 && osp <= 64 {
+            true -> chk_ge(ts, osp - 1, prec, st, ast),
+            _ -> ast.ok
+        }
+    }
+
+    machine chk_ge(
+        ts: @|lex|::TokenStream,
+        top: u64,
+        prec: u8,
+        st: @mutable SyState,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool
+    requires top < 64 terminates? {
+        let top_op: u16 = st.op_stk[top];
+        transition top_op != 100 && sy_op_prec(top_op) >= prec {
+            true -> match sy_reduce_top(ts, st, ast) {
+                true -> loop_ge(ts, prec, st, ast),
+                _ -> false
+            },
+            _ -> true
+        }
+    }
+}
+
+machine sy_reduce_to_lparen(
+    ts: @|lex|::TokenStream,
+    st: @mutable SyState,
+    ast: @mutable |pir|::BodyAst
+) -> bool terminates? {
+    loop_lp(ts, st, ast)
+
+    machine loop_lp(
+        ts: @|lex|::TokenStream,
+        st: @mutable SyState,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool terminates? {
+        let osp: u64 = st.op_sp;
+        transition ast.ok && osp > 0 && osp <= 64 {
+            true -> chk_lp(ts, osp - 1, st, ast),
+            _ -> false
+        }
+    }
+
+    machine chk_lp(
+        ts: @|lex|::TokenStream,
+        top: u64,
+        st: @mutable SyState,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool
+    requires top < 64 terminates? {
+        transition st.op_stk[top] == 100 {
+            true -> { st.op_sp = top; true },
+            _ -> match sy_reduce_top(ts, st, ast) {
+                true -> loop_lp(ts, st, ast),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine sy_reduce_all(
+    ts: @|lex|::TokenStream,
+    st: @mutable SyState,
+    ast: @mutable |pir|::BodyAst
+) -> bool terminates? {
+    loop_all(ts, st, ast)
+
+    machine loop_all(
+        ts: @|lex|::TokenStream,
+        st: @mutable SyState,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool terminates? {
+        let osp: u64 = st.op_sp;
+        transition {
+            !ast.ok -> false,
+            osp == 0 -> true,
+            osp <= 64 -> chk_all(ts, osp - 1, st, ast),
+            _ -> false
+        }
+    }
+
+    machine chk_all(
+        ts: @|lex|::TokenStream,
+        top: u64,
+        st: @mutable SyState,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool
+    requires top < 64 terminates? {
+        transition st.op_stk[top] == 100 {
+            true -> false, // unmatched '('
+            _ -> match sy_reduce_top(ts, st, ast) {
+                true -> loop_all(ts, st, ast),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Parse a single token in operand position. Returns:
+//   0 = error, 1 = ok & still want operand, 2 = ok & now want operator.
+machine sy_step_val(
+    tok: |lex|::Token,
+    cur: u64,
+    st: @mutable SyState,
+    ast: @mutable |pir|::BodyAst
+) -> u8 terminates? {
+    let sp: |pir|::ByteSpan = |pir|::ByteSpan {
+        start_byte: u64_to_u32_sat(tok.start),
+        len: u64_to_u32_sat(tok.len)
+    };
+    let k: u16 = tok.kind;
+    let idx32: u32 = u64_to_u32_sat(cur);
+    let un_tag: u16 = match k {
+        53 -> 101, // -
+        62 -> 102, // ~
+        60 -> 103, // !
+        _  -> 0
+    };
+    transition {
+        k == |lex|::TOK_LPAREN -> match sy_push_op(st, 100, cur) { true -> 1, _ -> 0 },
+        un_tag > 0 -> match sy_push_op(st, un_tag, cur) { true -> 1, _ -> 0 },
+        k == |lex|::TOK_INT -> {
+            let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode { kind: |ing|::AST_EXPR_INT, flags: 0, a: idx32, b: 0, extra_start: 0, extra_len: 0 }, sp);
+            match sy_push_val(st, eid.raw) { true -> 2, _ -> 0 }
+        },
+        k == |lex|::TOK_TRUE || k == |lex|::TOK_FALSE -> {
+            let bv: u16 = match k == |lex|::TOK_TRUE { true -> 1, _ -> 0 };
+            let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode { kind: |ing|::AST_EXPR_BOOL, flags: bv, a: idx32, b: bv as u32, extra_start: 0, extra_len: 0 }, sp);
+            match sy_push_val(st, eid.raw) { true -> 2, _ -> 0 }
+        },
+        k == |lex|::TOK_IDENT -> {
+            let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode { kind: |ing|::AST_EXPR_IDENT, flags: 0, a: idx32, b: 0, extra_start: 0, extra_len: 0 }, sp);
+            match sy_push_val(st, eid.raw) { true -> 2, _ -> 0 }
+        },
+        _ -> 0
+    }
+}
+
+// Parse a single token in operator/close-paren position. Returns:
+//   0 = error, 1 = ok & now want operand, 2 = ok & still want operator.
+machine sy_step_op(
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    k: u16,
+    st: @mutable SyState,
+    ast: @mutable |pir|::BodyAst
+) -> u8 terminates? {
+    let bop: u16 = sy_tok_to_binop(k);
+    let prec: u8 = sy_op_prec(bop);
+    transition {
+        k == |lex|::TOK_RPAREN -> match sy_reduce_to_lparen(ts, st, ast) { true -> 2, _ -> 0 },
+        bop > 0 -> match sy_reduce_ge(ts, prec, st, ast) && sy_push_op(st, bop, cur) { true -> 1, _ -> 0 },
+        _ -> 0
+    }
+}
+
+// Parse a structured expression token window `[start_tok..end_tok)` into a frozen
+// `BodyAst` using an iterative Shunting-Yard state machine (primaries, parens,
+// unary `-`/`~`/`!`, and binary operators with standard Omega precedence).
+// Children are always pushed before their parent so downstream passes walk
+// `1..=expr_count` in topological order.
+public machine parse_expr_tokens_to_body_ast(
+    decl: |pir|::DeclId,
+    file: |pir|::FileId,
+    ts: @|lex|::TokenStream,
+    start_tok: u64,
+    end_tok: u64,
+    ast: @mutable |pir|::BodyAst
+) -> bool terminates? {
+    |pir|::body_ast_reset(ast, decl, file);
+    transition start_tok < end_tok && ts.count < |lex|::MAX_TOKENS && end_tok <= ts.count + 1 && end_tok <= |lex|::MAX_TOKENS {
+        true -> run_sy(ts, start_tok, end_tok, ast),
+        _ -> { ast.ok = false; false }
+    }
+
+    machine run_sy(
+        ts: @|lex|::TokenStream,
+        start_tok: u64,
+        end_tok: u64,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool
+    requires start_tok < end_tok, end_tok <= |lex|::MAX_TOKENS terminates? {
+        mutable st: SyState;
+        st.val_sp = 0;
+        st.op_sp = 0;
+        let ok_scan: bool = walk_sy(ts, start_tok, end_tok, true, @mutable st, ast);
+        let ok_flush: bool = ok_scan && sy_reduce_all(ts, @mutable st, ast);
+        transition ok_flush && ast.ok && st.val_sp == 1 && st.op_sp == 0 {
+            true -> {
+                let root_e: u32 = st.val_stk[0];
+                let sp: |pir|::ByteSpan = sy_read_tok_span(ts, start_tok);
+                let sid: |pir|::StmtId = |pir|::body_ast_push_stmt(
+                    ast,
+                    |pir|::AstStmtNode { kind: |ing|::AST_STMT_EXPR, flags: 0, a: root_e, b: 0, extra_start: 0, extra_len: 0 },
+                    sp
+                );
+                ast.root_stmt = sid;
+                ast.ok && sid.raw > 0
+            },
+            _ -> { ast.ok = false; false }
+        }
+    }
+
+    machine walk_sy(
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        end_tok: u64,
+        want_val: bool,
+        st: @mutable SyState,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool
+    requires end_tok <= |lex|::MAX_TOKENS terminates? {
+        transition {
+            !ast.ok -> false,
+            cur >= end_tok -> !want_val,
+            _ -> step_sy(ts, cur, end_tok, want_val, st, ast)
+        }
+    }
+
+    machine step_sy(
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        end_tok: u64,
+        want_val: bool,
+        st: @mutable SyState,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool
+    requires cur < end_tok, end_tok <= |lex|::MAX_TOKENS, cur < |lex|::MAX_TOKENS terminates? {
+        let tok: |lex|::Token = ts.tokens[cur];
+        let next_mode: u8 = match want_val {
+            true -> sy_step_val(tok, cur, st, ast),
+            _ -> sy_step_op(ts, cur, tok.kind, st, ast)
+        };
+        transition {
+            next_mode == 1 -> walk_sy(ts, cur + 1, end_tok, true, st, ast),
+            next_mode == 2 -> walk_sy(ts, cur + 1, end_tok, false, st, ast),
+            _ -> false
+        }
+    }
+}
+

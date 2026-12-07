@@ -17,9 +17,125 @@ public machine prepare_mono_table(mt: @mutable |mono|::MonoTable) terminates? {
     |mono|::reset_mono(mt);
 }
 
+// Direct integer literal parser for `AST_EXPR_INT` spans (decimal, `0x` hex,
+// `0b` binary, `_` separators, optional `u`/`i` width suffix) without pulling
+// in legacy source-text re-parsing from `mono.omg::eval_const_u64`.
+machine parse_int_lit_u64(src: @[u8], start: u64, len: u64) -> |mono|::ConstEvalRes terminates? {
+    transition len > 0 && start <= src.length && len <= src.length - start {
+        true -> start_parse(src, start, start + len),
+        _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+    }
+
+    machine start_parse(src: @[u8], s: u64, e: u64) -> |mono|::ConstEvalRes
+    requires s < e, e <= src.length terminates? {
+        let b0: u8 = src[s];
+        let s1: u64 = s + 1;
+        transition b0 == 48 && s1 < e {
+            true -> chk_prefix(src, s, s1, e),
+            _ -> scan_dec(src, s, e, 0, false)
+        }
+    }
+
+    machine chk_prefix(src: @[u8], s: u64, s1: u64, e: u64) -> |mono|::ConstEvalRes
+    requires s < s1, s1 < e, e <= src.length terminates? {
+        let b1: u8 = src[s1];
+        let s2: u64 = s1 + 1;
+        transition {
+            b1 == 120 || b1 == 88 -> scan_hex(src, s2, e, 0, false),
+            b1 == 98 || b1 == 66 -> scan_bin(src, s2, e, 0, false),
+            _ -> scan_dec(src, s, e, 0, false)
+        }
+    }
+
+    machine is_suffix_start(b: u8) -> bool terminates? {
+        b == 117 || b == 105 // 'u' or 'i'
+    }
+
+    machine scan_dec(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mono|::ConstEvalRes
+    requires e <= src.length terminates? {
+        transition i < e {
+            true -> step_dec(src, i, e, acc, got),
+            _ -> |mono|::ConstEvalRes { ok: got, val: acc }
+        }
+    }
+
+    machine step_dec(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mono|::ConstEvalRes
+    requires i < e, e <= src.length terminates? {
+        let b: u8 = src[i];
+        transition {
+            b == 95 -> scan_dec(src, i + 1, e, acc, got),
+            b >= 48 && b <= 57 -> {
+                let d: u64 = (b - 48) as u64;
+                match acc < 1844674407370955161u64 || (acc == 1844674407370955161u64 && d <= 5) {
+                    true -> scan_dec(src, i + 1, e, acc * 10 + d, true),
+                    _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+                }
+            },
+            got && is_suffix_start(b) -> |mono|::ConstEvalRes { ok: true, val: acc },
+            _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+        }
+    }
+
+    machine scan_hex(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mono|::ConstEvalRes
+    requires e <= src.length terminates? {
+        transition i < e {
+            true -> step_hex(src, i, e, acc, got),
+            _ -> |mono|::ConstEvalRes { ok: got, val: acc }
+        }
+    }
+
+    machine step_hex(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mono|::ConstEvalRes
+    requires i < e, e <= src.length terminates? {
+        let b: u8 = src[i];
+        let is_d: bool = b >= 48 && b <= 57;
+        let is_lo: bool = b >= 97 && b <= 102;
+        let is_hi: bool = b >= 65 && b <= 70;
+        transition {
+            b == 95 -> scan_hex(src, i + 1, e, acc, got),
+            is_d || is_lo || is_hi -> {
+                let d: u64 = match is_d {
+                    true -> (b - 48) as u64,
+                    _ -> match is_lo { true -> ((b - 97) as u64) + 10, _ -> ((b - 65) as u64) + 10 }
+                };
+                match acc <= 1152921504606846975u64 {
+                    true -> scan_hex(src, i + 1, e, acc * 16 + d, true),
+                    _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+                }
+            },
+            got && is_suffix_start(b) -> |mono|::ConstEvalRes { ok: true, val: acc },
+            _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+        }
+    }
+
+    machine scan_bin(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mono|::ConstEvalRes
+    requires e <= src.length terminates? {
+        transition i < e {
+            true -> step_bin(src, i, e, acc, got),
+            _ -> |mono|::ConstEvalRes { ok: got, val: acc }
+        }
+    }
+
+    machine step_bin(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mono|::ConstEvalRes
+    requires i < e, e <= src.length terminates? {
+        let b: u8 = src[i];
+        transition {
+            b == 95 -> scan_bin(src, i + 1, e, acc, got),
+            b == 48 || b == 49 -> {
+                let d: u64 = (b - 48) as u64;
+                match acc <= 9223372036854775807u64 {
+                    true -> scan_bin(src, i + 1, e, acc * 2 + d, true),
+                    _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+                }
+            },
+            got && is_suffix_start(b) -> |mono|::ConstEvalRes { ok: true, val: acc },
+            _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+        }
+    }
+}
+
 // Prepare one concrete specialization (`spec`) of a frozen `BodyAst` into
-// `BodyPrepared`, folding integer literals and `DECL_CONST` references via
-// `|mono|::eval_const_u64`. Refuses fail-closed on any invalid upstream input.
+// `BodyPrepared`, folding integer and boolean literals directly without
+// duplicating `BodyAst`. Refuses fail-closed on any invalid upstream input.
 public machine prepare_body_spec(
     src: @[u8],
     prog: @|arena|::ProgramArena,
@@ -42,40 +158,21 @@ public machine prepare_body_spec(
                 const_count: 0
             }
         },
-        _ -> start_walk(src, prog, ast, syms, tys, spec, mt, prep)
-    }
-
-    machine start_walk(
-        src: @[u8],
-        prog: @|arena|::ProgramArena,
-        ast: @|pir|::BodyAst,
-        syms: @|pir|::BodySymbols,
-        tys: @|pir|::BodyTypes,
-        spec: |pir|::SpecId,
-        mt: @|mono|::MonoTable,
-        prep: @mutable |pir|::BodyPrepared
-    ) -> |an|::PreparedBodySummary terminates? {
-        let subst: |mono|::TypeSubst = match spec.raw > 0 {
-            true -> |mono|::load_subst(mt, spec.raw as u64),
-            _ -> |mono|::empty_subst()
-        };
-        walk(src, prog, ast, syms, tys, spec, @subst, prep, 1, 0)
+        _ -> walk(src, ast, syms, tys, spec, prep, 1, 0)
     }
 
     machine walk(
         src: @[u8],
-        prog: @|arena|::ProgramArena,
         ast: @|pir|::BodyAst,
         syms: @|pir|::BodySymbols,
         tys: @|pir|::BodyTypes,
         spec: |pir|::SpecId,
-        subst: @|mono|::TypeSubst,
         prep: @mutable |pir|::BodyPrepared,
         i: u32,
         prepared: u32
     ) -> |an|::PreparedBodySummary terminates? {
         transition prep.ok && i <= ast.expr_count && i < 1024 {
-            true -> step(src, prog, ast, syms, tys, spec, subst, prep, i, prepared),
+            true -> step(src, ast, syms, tys, spec, prep, i, prepared),
             _ -> |an|::PreparedBodySummary {
                 ok: prep.ok,
                 err_code: match prep.ok { true -> |an|::ANALYZE_OK, _ -> |an|::ANALYZE_ERR_SPEC_FAILED },
@@ -88,12 +185,10 @@ public machine prepare_body_spec(
 
     machine step(
         src: @[u8],
-        prog: @|arena|::ProgramArena,
         ast: @|pir|::BodyAst,
         syms: @|pir|::BodySymbols,
         tys: @|pir|::BodyTypes,
         spec: |pir|::SpecId,
-        subst: @|mono|::TypeSubst,
         prep: @mutable |pir|::BodyPrepared,
         i: u32,
         prepared: u32
@@ -108,15 +203,18 @@ public machine prepare_body_spec(
         let set_ok: bool = |pir|::body_prepared_set_expr(prep, eid, ty, sym);
         match node.kind == |ing|::AST_EXPR_INT {
             true -> {
-                let cv: |mono|::ConstEvalRes = |mono|::eval_const_u64(src, prog, sp.start_byte as u64, sp.len as u64, subst);
+                let cv: |mono|::ConstEvalRes = parse_int_lit_u64(src, sp.start_byte as u64, sp.len as u64);
                 match cv.ok {
                     true -> { _ = |pir|::body_prepared_push_const(prep, eid, cv.val); },
                     _ -> {}
                 };
             },
-            _ -> {}
+            _ -> match node.kind == |ing|::AST_EXPR_BOOL {
+                true -> { _ = |pir|::body_prepared_push_const(prep, eid, node.b as u64); },
+                _ -> {}
+            }
         };
         let n_prep: u32 = match set_ok && ty.raw > 0 && prepared < 4294967295u32 { true -> prepared + 1, _ -> prepared };
-        walk(src, prog, ast, syms, tys, spec, subst, prep, i + 1, n_prep)
+        walk(src, ast, syms, tys, spec, prep, i + 1, n_prep)
     }
 }
