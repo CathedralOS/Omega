@@ -1,6 +1,7 @@
 //! Resolve incoming view occurrences, provider loan access, and borrowed loan
 //! sources for reference-bearing arguments and results.
 
+use crate::descriptor_lifetimes::StructuralTypeIndex;
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{StructuralAccess, StructuralPathSegment, StructuralTypeShape};
 
@@ -17,17 +18,12 @@ pub enum BorrowedLoanSource {
 // Inline byte-view fields carry their type on the field itself. They need
 // not have a separate type declaration, but still name an exact leaf.
 pub(super) fn borrowed_descriptor_shape(
-    module: &terminal_psi::TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     root_type: StructuralTypeId,
     path: &[crate::descriptor_lifetimes::DescriptorPathSegment],
 ) -> Option<StructuralTypeShape> {
-    let path = crate::descriptor_lifetimes::descriptor_path(
-        &module.types.structural_types,
-        root_type,
-        path,
-    )?;
-    let shape = if let Some(tip) =
-        crate::runtime_structural_path_tip(module.types.structural_types.iter(), root_type, &path)
+    let path = type_index.descriptor_path(root_type, path)?;
+    let shape = if let Some(tip) = crate::runtime_structural_path_tip(type_index, root_type, &path)
     {
         match &tip.shape {
             StructuralTypeShape::ByteSequence(carrier) => {
@@ -43,13 +39,9 @@ pub(super) fn borrowed_descriptor_shape(
         }
     } else {
         StructuralTypeShape::ByteSequence(
-            crate::runtime_structural_field(
-                module.types.structural_types.iter(),
-                root_type,
-                &path,
-            )?
-            .field_type
-            .byte_sequence_carrier()?,
+            crate::runtime_structural_field(type_index, root_type, &path)?
+                .field_type
+                .byte_sequence_carrier()?,
         )
     };
     (shape.is_borrowed_byte_carrier() || matches!(shape, StructuralTypeShape::ElementView { .. }))
@@ -57,16 +49,15 @@ pub(super) fn borrowed_descriptor_shape(
 }
 
 fn borrowed_query_descriptor_shape(
-    module: &terminal_psi::TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     root_type: StructuralTypeId,
     query: &crate::descriptor_results::DescriptorContentsQuery,
 ) -> Option<StructuralTypeShape> {
     if let Some(location) = query.exact_location() {
-        return borrowed_descriptor_shape(module, root_type, &location.path);
+        return borrowed_descriptor_shape(type_index, root_type, &location.path);
     }
-    let types = &module.types.structural_types;
-    let shape = match query.selected_type(types, root_type)? {
-        Some(tip) => match &terminal_psi::find_structural_type(types, tip)?.shape {
+    let shape = match query.selected_type_indexed(type_index, root_type)? {
+        Some(tip) => match &type_index.find(tip)?.shape {
             StructuralTypeShape::ByteSequence(carrier) => {
                 StructuralTypeShape::ByteSequence(*carrier)
             }
@@ -79,7 +70,7 @@ fn borrowed_query_descriptor_shape(
             _ => return None,
         },
         None => {
-            let carrier = query.access_byte_carrier(types, root_type)??;
+            let carrier = query.access_byte_carrier_indexed(type_index, root_type)??;
             StructuralTypeShape::ByteSequence(carrier)
         }
     };
@@ -95,7 +86,15 @@ pub fn incoming_view_query(
     machine: &terminal_psi::TerminalMachine,
     origins: &[crate::descriptor_results::DescriptorSourceOrigin],
 ) -> Result<crate::descriptor_results::DescriptorContentsQuery, &'static str> {
-    use crate::descriptor_lifetimes::{descriptor_location, descriptor_path};
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+    incoming_view_query_indexed(&type_index, machine, origins)
+}
+
+pub(crate) fn incoming_view_query_indexed(
+    type_index: &StructuralTypeIndex<'_>,
+    machine: &terminal_psi::TerminalMachine,
+    origins: &[crate::descriptor_results::DescriptorSourceOrigin],
+) -> Result<crate::descriptor_results::DescriptorContentsQuery, &'static str> {
     use crate::descriptor_results::{
         DescriptorCallOrigin, DescriptorContentsQuery, DescriptorContentsStep,
         DescriptorSourceOrigin,
@@ -115,14 +114,9 @@ pub fn incoming_view_query(
                 let path = projection
                     .original_descriptor_path()
                     .ok_or("the view's original borrowed field cannot be identified")?;
-                let location = descriptor_location(
-                    &module.types.structural_types,
-                    *source,
-                    parameter.structural_type,
-                    path,
-                    None,
-                )
-                .ok_or("the view's original borrowed field cannot be identified")?;
+                let location = type_index
+                    .descriptor_location(*source, parameter.structural_type, path, None)
+                    .ok_or("the view's original borrowed field cannot be identified")?;
                 DescriptorContentsQuery::from_location(&location)
             }
             DescriptorSourceOrigin::OwnerBacking(held)
@@ -160,15 +154,12 @@ pub fn incoming_view_query(
             })
             .ok_or("the view's original incoming borrow cannot be identified")?;
         let valid = if let Some(location) = query.exact_location() {
-            let path = descriptor_path(
-                &module.types.structural_types,
-                parameter.structural_type,
-                &location.path,
-            )
-            .ok_or("the view's original borrowed field cannot be identified")?;
+            let path = type_index
+                .descriptor_path(parameter.structural_type, &location.path)
+                .ok_or("the view's original borrowed field cannot be identified")?;
             let path_valid = if allows_reference_steps {
                 query
-                    .inline_steps(&module.types.structural_types, parameter.structural_type)
+                    .inline_steps_indexed(type_index, parameter.structural_type)
                     .is_some_and(|inline| {
                         query
                             .steps
@@ -187,7 +178,7 @@ pub fn incoming_view_query(
                     })
             } else {
                 crate::projection_stays_in_inline_storage(
-                    module.types.structural_types.iter(),
+                    type_index,
                     parameter.structural_type,
                     &path,
                 )
@@ -198,24 +189,24 @@ pub fn incoming_view_query(
             // Only a checked step can release the slice held inside this owner.
             // A general opaque value does not imply an incoming view.
             match origin {
-                DescriptorSourceOrigin::OwnerBacking(_) => crate::runtime_structural_path_tip(
-                    module.types.structural_types.iter(),
-                    parameter.structural_type,
-                    &path,
-                )
-                .is_some_and(|ty| {
-                    ty.owns_linear_claim
-                        && matches!(ty.shape, StructuralTypeShape::BorrowingOpaque { .. })
-                }),
-                _ => borrowed_descriptor_shape(module, parameter.structural_type, &location.path)
-                    .is_some(),
+                DescriptorSourceOrigin::OwnerBacking(_) => {
+                    crate::runtime_structural_path_tip(type_index, parameter.structural_type, &path)
+                        .is_some_and(|ty| {
+                            ty.owns_linear_claim
+                                && matches!(ty.shape, StructuralTypeShape::BorrowingOpaque { .. })
+                        })
+                }
+                _ => {
+                    borrowed_descriptor_shape(type_index, parameter.structural_type, &location.path)
+                        .is_some()
+                }
             }
         } else {
             query
-                .validate(&module.types.structural_types, parameter.structural_type)
+                .validate_indexed(type_index, parameter.structural_type)
                 .ok_or("the view's original borrowed field cannot be identified")?;
             let inline = query
-                .inline_steps(&module.types.structural_types, parameter.structural_type)
+                .inline_steps_indexed(type_index, parameter.structural_type)
                 .ok_or("the view's original borrowed field cannot be identified")?;
             let address_steps_inline =
                 query
@@ -242,11 +233,11 @@ pub fn incoming_view_query(
                 })
                 .collect();
             let valid_shape =
-                borrowed_query_descriptor_shape(module, parameter.structural_type, &query)
+                borrowed_query_descriptor_shape(type_index, parameter.structural_type, &query)
                     .is_some()
                     || (allows_reference_steps
                         && borrowed_descriptor_shape(
-                            module,
+                            type_index,
                             parameter.structural_type,
                             &prefix_before_element,
                         )
@@ -277,6 +268,16 @@ pub fn incoming_view_occurrence(
         .ok_or("the view's original borrowed field cannot be identified")
 }
 
+fn incoming_view_occurrence_indexed(
+    type_index: &StructuralTypeIndex<'_>,
+    machine: &terminal_psi::TerminalMachine,
+    origins: &[crate::descriptor_results::DescriptorSourceOrigin],
+) -> Result<crate::descriptor_lifetimes::DescriptorLocation, &'static str> {
+    incoming_view_query_indexed(type_index, machine, origins)?
+        .exact_location()
+        .ok_or("the view's original borrowed field cannot be identified")
+}
+
 /// A shared reference whose arrivals each bring a different live loan
 /// (`match choice { true -> incoming, _ -> incoming }` forms one loan per
 /// arm) has no single parent loan at the join. It still borrows the
@@ -286,7 +287,6 @@ pub fn incoming_view_occurrence(
 /// refused, and so do exclusive references, whose reborrow must descend
 /// from the one loan its arrival brought.
 fn joined_incoming_loans(
-    module: &terminal_psi::TerminalModule,
     machine: &terminal_psi::TerminalMachine,
     analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
     at: crate::descriptor_lifetimes::DescriptorPosition,
@@ -295,25 +295,24 @@ fn joined_incoming_loans(
     use crate::descriptor_results::{DescriptorCallOrigin, DescriptorSourceOrigin};
     const UNRESOLVED: &str =
         "reference descriptor has an unresolved surviving immediate loan occurrence";
-    let shared = machine
-        .structural_place_type(descriptor.root)
-        .and_then(|ty| {
-            let path = crate::descriptor_lifetimes::descriptor_path(
-                &module.types.structural_types,
-                ty,
-                &descriptor.path,
-            )?;
-            crate::runtime_structural_path_tip(module.types.structural_types.iter(), ty, &path)
-        })
-        .is_some_and(|row| {
-            matches!(
-                row.shape,
-                StructuralTypeShape::Reference {
-                    access: StructuralAccess::SharedBorrow,
-                    ..
-                }
-            )
-        });
+    let shared = {
+        let type_index = analysis.type_index();
+        machine
+            .structural_place_type(descriptor.root)
+            .and_then(|ty| {
+                let path = type_index.descriptor_path(ty, &descriptor.path)?;
+                crate::runtime_structural_path_tip(type_index, ty, &path)
+            })
+            .is_some_and(|row| {
+                matches!(
+                    row.shape,
+                    StructuralTypeShape::Reference {
+                        access: StructuralAccess::SharedBorrow,
+                        ..
+                    }
+                )
+            })
+    };
     if !shared {
         return Err(UNRESOLVED);
     }
@@ -337,7 +336,7 @@ fn joined_incoming_loans(
             .enclosing_storage()
             .is_none_or(|storage| storage.path != path)
         || !crate::projection_stays_in_inline_storage(
-            module.types.structural_types.iter(),
+            analysis.type_index(),
             parameter.structural_type,
             path,
         )
@@ -398,8 +397,9 @@ impl BorrowedLoanSources {
 
 /// Check the permission of a borrowed descriptor from the original provider
 /// invocation. Its lifetime dependencies retain inputs and grant no address.
-pub(crate) fn provider_loan_access(
+pub(crate) fn provider_loan_access_indexed(
     module: &terminal_psi::TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
     descriptor: &crate::descriptor_lifetimes::DescriptorLocation,
     origins: &[crate::descriptor_results::DescriptorSourceOrigin],
@@ -436,26 +436,24 @@ pub(crate) fn provider_loan_access(
     let root = machine
         .structural_place_type(descriptor.root)
         .ok_or("provider borrow has no exact descriptor type")?;
-    let mut path = crate::descriptor_lifetimes::descriptor_path(
-        &module.types.structural_types,
-        root,
-        &descriptor.path,
-    )
-    .ok_or("provider borrow has no exact descriptor path")?;
+    let mut path = type_index
+        .descriptor_path(root, &descriptor.path)
+        .ok_or("provider borrow has no exact descriptor path")?;
     let reference_access =
-        crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, &path)
-            .and_then(|row| match row.shape {
+        crate::runtime_structural_path_tip(type_index, root, &path).and_then(|row| {
+            match row.shape {
                 StructuralTypeShape::Reference { access, .. }
                     if access != StructuralAccess::Owned =>
                 {
                     Some(access)
                 }
                 _ => None,
-            });
+            }
+        });
     if reference_access.is_some() {
         path.push(StructuralPathSegment::Referent);
     }
-    let view_shape = borrowed_descriptor_shape(module, root, &descriptor.path);
+    let view_shape = borrowed_descriptor_shape(type_index, root, &descriptor.path);
     let view_access = view_shape.as_ref().and_then(|shape| match shape {
         StructuralTypeShape::ElementView { access, .. } => *access,
         StructuralTypeShape::ByteSequence(
@@ -469,9 +467,9 @@ pub(crate) fn provider_loan_access(
         .unwrap_or(StructuralAccess::SharedBorrow);
     let view = view_shape.is_some();
     if !(view || reference_access.is_some())
-        || crate::structural_projection_authority(
+        || crate::storage::arrival_storage::structural_projection_authority_in(
             machine,
-            &module.types.structural_types,
+            type_index,
             &terminal_psi::StructuralArgument {
                 place: descriptor.root,
                 path,
@@ -539,27 +537,23 @@ pub(crate) fn provider_loan_access(
                 && boundary.content_guarantees.is_empty()
                 && boundary.reference_outputs.is_empty();
             (is_access_view || shared_inputs || reborrows_writable_input)
-                && crate::runtime_structural_path_tip(
-                    module.types.structural_types.iter(),
-                    result.structural_type,
-                    path,
-                )
-                .is_some_and(|row| {
-                    matches!(
-                        row.shape,
-                        StructuralTypeShape::Reference {
-                            access: granted,
-                            ..
-                        } | StructuralTypeShape::ElementView {
-                            access: Some(granted),
-                            ..
-                        } | StructuralTypeShape::ByteSequence(
-                            terminal_psi::ByteSequenceCarrier::BorrowedView {
-                                access: Some(granted)
-                            }
-                        ) if access.admits_referent(granted)
-                    )
-                })
+                && crate::runtime_structural_path_tip(type_index, result.structural_type, path)
+                    .is_some_and(|row| {
+                        matches!(
+                            row.shape,
+                            StructuralTypeShape::Reference {
+                                access: granted,
+                                ..
+                            } | StructuralTypeShape::ElementView {
+                                access: Some(granted),
+                                ..
+                            } | StructuralTypeShape::ByteSequence(
+                                terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                    access: Some(granted)
+                                }
+                            ) if access.admits_referent(granted)
+                        )
+                    })
         })
     {
         return Err("a writable provider borrow needs its exact payload region");
@@ -660,6 +654,7 @@ pub fn borrowed_loan_source<'a>(
 /// incoming permission, even when its layout matches an input.
 fn input_storage_admits(
     module: &terminal_psi::TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     family: &[crate::descriptor_results::DescriptorCallOrigin],
@@ -683,19 +678,13 @@ fn input_storage_admits(
         let path = projection
             .captured_storage_path()
             .ok_or("borrowed successor has no exact captured original input path")?;
-        if !crate::projection_stays_in_inline_storage(
-            module.types.structural_types.iter(),
-            parameter.structural_type,
-            &path,
-        ) {
+        if !crate::projection_stays_in_inline_storage(type_index, parameter.structural_type, &path)
+        {
             return Ok(false);
         }
-        let original = crate::runtime_structural_path_tip(
-            module.types.structural_types.iter(),
-            parameter.structural_type,
-            &path,
-        )
-        .ok_or("borrowed successor has no exact original referent type")?;
+        let original =
+            crate::runtime_structural_path_tip(type_index, parameter.structural_type, &path)
+                .ok_or("borrowed successor has no exact original referent type")?;
         let referent = referent?;
         if original.id != referent
             && !crate::calls::folded_nominal_types_match(
@@ -709,7 +698,7 @@ fn input_storage_admits(
             return Err("borrowed successor changes its original incoming referent type");
         }
         if !crate::reference_source_projection_accessible(
-            module.types.structural_types.iter(),
+            type_index,
             parameter.structural_type,
             parameter.multiplicity,
             parameter.access,
@@ -726,7 +715,7 @@ fn input_storage_admits(
 /// aggregate. Only replay of the actual input addresses supplies a candidate;
 /// the caller still checks each parameter's referent and borrow permission.
 fn transported_input_reference(
-    module: &terminal_psi::TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
     descriptor: &crate::descriptor_lifetimes::DescriptorLocation,
     origins: &[crate::descriptor_results::DescriptorSourceOrigin],
@@ -736,13 +725,9 @@ fn transported_input_reference(
     Vec<crate::descriptor_results::DescriptorCallOrigin>,
 )> {
     use crate::descriptor_results::{DescriptorCallOrigin, DescriptorSourceOrigin};
-    let types = &module.types.structural_types;
     let carrier = machine.structural_place_type(descriptor.root)?;
-    let ty =
-        crate::descriptor_lifetimes::descriptor_location_type(types, carrier, &descriptor.path)?;
-    let StructuralTypeShape::Reference { referent, access } =
-        terminal_psi::find_structural_type(types, ty)?.shape
-    else {
+    let ty = type_index.descriptor_location_type(carrier, &descriptor.path)?;
+    let StructuralTypeShape::Reference { referent, access } = type_index.find(ty)?.shape else {
         return None;
     };
     let mut family = Vec::with_capacity(origins.len());
@@ -868,7 +853,7 @@ fn borrowed_loan_sources_with_resolve<'a>(
         if parent.is_some() {
             return Err(UNRESOLVED);
         }
-        let unresolved = match joined_incoming_loans(module, machine, analysis, at, descriptor) {
+        let unresolved = match joined_incoming_loans(machine, analysis, at, descriptor) {
             Ok(source) => return Ok(BorrowedLoanSources::Single(source)),
             Err(reason) => reason,
         };
@@ -892,18 +877,20 @@ fn borrowed_loan_sources_with_resolve<'a>(
         let origins = analysis
             .symbolic_source_origins(machine.id, at, descriptor)
             .ok_or(unresolved)?;
+        let type_index = analysis.type_index();
         let incoming_origins: Vec<_> = origins
             .iter()
             .filter(|origin| {
-                incoming_view_query(module, machine, std::slice::from_ref(origin)).is_ok()
+                incoming_view_query_indexed(type_index, machine, std::slice::from_ref(origin))
+                    .is_ok()
             })
             .cloned()
             .collect();
         if incoming_origins.is_empty() {
             return Err(unresolved);
         }
-        let original =
-            incoming_view_occurrence(module, machine, &incoming_origins).map_err(|_| unresolved)?;
+        let original = incoming_view_occurrence_indexed(type_index, machine, &incoming_origins)
+            .map_err(|_| unresolved)?;
         let incoming = crate::descriptor_lifetimes::descriptor_entry_lifetime(
             &flow,
             (machine.entry, 0),
@@ -943,7 +930,7 @@ fn borrowed_loan_sources_with_resolve<'a>(
     // from the same arrival replay used for ordinary reference paths.
     let view_shape = machine
         .structural_place_type(descriptor.root)
-        .and_then(|ty| borrowed_descriptor_shape(module, ty, &descriptor.path));
+        .and_then(|ty| borrowed_descriptor_shape(analysis.type_index(), ty, &descriptor.path));
     let view = view_shape.is_some();
     // Every immutable literal or empty arrival supplies shared permission.
     // Their identities may differ, but no arrival may introduce mutable,
@@ -960,6 +947,7 @@ fn borrowed_loan_sources_with_resolve<'a>(
     }) && analysis
         .source_origins(machine.id, at, descriptor)
         .is_some_and(|origins| {
+            let type_index = analysis.type_index();
             !origins.is_empty()
                 && origins.iter().all(|origin| match origin {
                     crate::descriptor_results::DescriptorCallOrigin::Empty => true,
@@ -973,7 +961,7 @@ fn borrowed_loan_sources_with_resolve<'a>(
                             matches!(place.kind,
                                 semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral {
                                     structural_type, ..
-                                } if module.structural_type(structural_type)
+                                } if type_index.find(structural_type)
                                     .is_some_and(|ty| ty.shape.is_shared_readable_byte_view()))
                         }),
                     _ => false,
@@ -990,10 +978,9 @@ fn borrowed_loan_sources_with_resolve<'a>(
         && machine
             .structural_place_type(descriptor.root)
             .and_then(|root| {
-                let types = &module.types.structural_types;
-                let path =
-                    crate::descriptor_lifetimes::descriptor_path(types, root, &descriptor.path)?;
-                crate::runtime_structural_path_tip(types.iter(), root, &path)
+                let type_index = analysis.type_index();
+                let path = type_index.descriptor_path(root, &descriptor.path)?;
+                crate::runtime_structural_path_tip(type_index, root, &path)
             })
             .is_some_and(|ty| {
                 ty.owns_linear_claim
@@ -1012,8 +999,11 @@ fn borrowed_loan_sources_with_resolve<'a>(
                         crate::descriptor_results::DescriptorCallOrigin::Argument {
                             source,
                             ..
-                        } => machine.blocks.iter().flat_map(|block| &block.operations).any(
-                            |operation| {
+                        } => machine
+                            .blocks
+                            .iter()
+                            .flat_map(|block| &block.operations)
+                            .any(|operation| {
                                 matches!(
                                     operation.kind,
                                     terminal_psi::OperationKind::EstablishActivationClaim { .. }
@@ -1021,8 +1011,7 @@ fn borrowed_loan_sources_with_resolve<'a>(
                                     .result
                                     .structural()
                                     .is_some_and(|result| result.place == *source)
-                            },
-                        ),
+                            }),
                         _ => false,
                     })
             })
@@ -1047,20 +1036,18 @@ fn borrowed_loan_sources_with_resolve<'a>(
             .filter(|arrival| arrival.access != StructuralAccess::Owned)
     {
         let family = analysis.captured_storage_family(machine.id, at, descriptor)?;
-        let types = &module.types.structural_types;
-        let referent = crate::descriptor_lifetimes::descriptor_path(
-            types,
-            arrival.structural_type,
-            &descriptor.path,
-        )
-        .ok_or("borrowed successor has no exact current referent path")
-        .and_then(|path| {
-            crate::runtime_structural_path_tip(types.iter(), arrival.structural_type, &path)
-                .map(|ty| ty.id)
-                .ok_or("borrowed successor has no exact current referent type")
-        });
+        let type_index = analysis.type_index();
+        let referent = type_index
+            .descriptor_path(arrival.structural_type, &descriptor.path)
+            .ok_or("borrowed successor has no exact current referent path")
+            .and_then(|path| {
+                crate::runtime_structural_path_tip(type_index, arrival.structural_type, &path)
+                    .map(|ty| ty.id)
+                    .ok_or("borrowed successor has no exact current referent type")
+            });
         if input_storage_admits(
             module,
+            type_index,
             machine,
             analysis.nominal_calls(),
             &family,
@@ -1079,19 +1066,22 @@ fn borrowed_loan_sources_with_resolve<'a>(
     }
     let origins = source_origins
         .ok_or("reference descriptor has no complete original loan correspondence")?;
-    if provider_loan_access(module, machine, descriptor, &origins)?.is_some() {
+    let type_index = analysis.type_index();
+    if provider_loan_access_indexed(module, type_index, machine, descriptor, &origins)?.is_some() {
         return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Provider));
     }
     // A fixed-array reference to an incoming view's whole window borrows
     // that view's own payload, as the view does.
-    if view || incoming_view_query(module, machine, &origins).is_ok() {
-        incoming_view_query(module, machine, &origins)?;
-        return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming));
+    match incoming_view_query_indexed(type_index, machine, &origins) {
+        Ok(_) => return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming)),
+        Err(error) if view => return Err(error),
+        Err(_) => {}
     }
     if let Some((referent, access, family)) =
-        transported_input_reference(module, machine, descriptor, &origins)
+        transported_input_reference(type_index, machine, descriptor, &origins)
         && input_storage_admits(
             module,
+            type_index,
             machine,
             analysis.nominal_calls(),
             &family,
@@ -1110,11 +1100,13 @@ fn borrowed_loan_sources_with_resolve<'a>(
         });
     if !provider_origins.is_empty()
         && !backing_origins.is_empty()
-        && provider_loan_access(module, machine, descriptor, &provider_origins)?.is_some()
+        && provider_loan_access_indexed(module, type_index, machine, descriptor, &provider_origins)?
+            .is_some()
         && let Some((referent, access, family)) =
-            transported_input_reference(module, machine, descriptor, &backing_origins)
+            transported_input_reference(type_index, machine, descriptor, &backing_origins)
         && input_storage_admits(
             module,
+            type_index,
             machine,
             analysis.nominal_calls(),
             &family,
@@ -1124,7 +1116,7 @@ fn borrowed_loan_sources_with_resolve<'a>(
     {
         return Ok(BorrowedLoanSources::Incoming(family));
     }
-    verify_incoming_descriptor_origins(module, machine, view, &origins)?;
+    verify_incoming_descriptor_origins(type_index, machine, view, &origins)?;
     // None denotes this verified caller-owned resource, not a failed
     // lookup. No local Loan identity is invented for an incoming leaf.
     Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming))
@@ -1225,11 +1217,12 @@ pub fn borrowed_contents_loan_sources<'a>(
     }
     let view_shape = machine
         .structural_place_type(query.root)
-        .and_then(|ty| borrowed_query_descriptor_shape(module, ty, query));
+        .and_then(|ty| borrowed_query_descriptor_shape(analysis.type_index(), ty, query));
     let view = view_shape.is_some();
     let origins = analysis
         .symbolic_contents_origins(machine.id, at, query)
         .ok_or("reference descriptor has no complete original loan correspondence")?;
+    let type_index = analysis.type_index();
     if view_shape.as_ref().is_some_and(|shape| {
         shape.is_shared_readable_byte_view()
             || matches!(
@@ -1254,8 +1247,8 @@ pub fn borrowed_contents_loan_sources<'a>(
                         semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral {
                             structural_type,
                             ..
-                        } if module
-                            .structural_type(structural_type)
+                        } if type_index
+                            .find(structural_type)
                             .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
                     )
                 }),
@@ -1264,15 +1257,15 @@ pub fn borrowed_contents_loan_sources<'a>(
     {
         return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Owner));
     }
-    if view && incoming_view_query(module, machine, &origins).is_ok() {
+    if view && incoming_view_query_indexed(type_index, machine, &origins).is_ok() {
         return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming));
     }
-    verify_incoming_descriptor_origins(module, machine, view, &origins)?;
+    verify_incoming_descriptor_origins(type_index, machine, view, &origins)?;
     Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming))
 }
 
 fn verify_incoming_descriptor_origins(
-    module: &terminal_psi::TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
     view: bool,
     origins: &[crate::descriptor_results::DescriptorSourceOrigin],
@@ -1298,27 +1291,21 @@ fn verify_incoming_descriptor_origins(
                 .find(|parameter| parameter.place == query.root)
                 .ok_or("incoming reference occurrence names no declared input")?;
             query
-                .validate(&module.types.structural_types, parameter.structural_type)
+                .validate_indexed(type_index, parameter.structural_type)
                 .ok_or("incoming reference occurrence has no exact declared path")?;
             let valid_view = view
-                && borrowed_query_descriptor_shape(module, parameter.structural_type, query)
+                && borrowed_query_descriptor_shape(type_index, parameter.structural_type, query)
                     .is_some();
             if valid_view {
                 continue;
             }
             let selected = query
-                .selected_type(&module.types.structural_types, parameter.structural_type)
+                .selected_type_indexed(type_index, parameter.structural_type)
                 .flatten()
-                .and_then(|ty| {
-                    terminal_psi::find_structural_type(&module.types.structural_types, ty)
-                })
+                .and_then(|ty| type_index.find(ty))
                 .ok_or("incoming reference occurrence has no exact declared path")?;
             if matches!(selected.shape, StructuralTypeShape::Reference { .. })
-                || view
-                    && crate::descriptor_results::is_descriptor(
-                        module.types.structural_types.iter(),
-                        selected.id,
-                    )
+                || view && type_index.is_descriptor(selected.id)
             {
                 continue;
             }
@@ -1332,29 +1319,16 @@ fn verify_incoming_descriptor_origins(
             .iter()
             .find(|parameter| parameter.place == original.root)
             .ok_or("incoming reference occurrence names no declared input")?;
-        let path = crate::descriptor_lifetimes::descriptor_path(
-            &module.types.structural_types,
-            parameter.structural_type,
-            &original.path,
-        )
-        .ok_or("incoming reference occurrence has no exact declared path")?;
-        if !crate::projection_stays_in_inline_storage(
-            module.types.structural_types.iter(),
-            parameter.structural_type,
-            &path,
-        ) || !crate::runtime_structural_path_tip(
-            module.types.structural_types.iter(),
-            parameter.structural_type,
-            &path,
-        )
-        .is_some_and(|row| {
-            matches!(row.shape, StructuralTypeShape::Reference { .. })
-                || view
-                    && crate::descriptor_results::is_descriptor(
-                        module.types.structural_types.iter(),
-                        row.id,
-                    )
-        }) {
+        let path = type_index
+            .descriptor_path(parameter.structural_type, &original.path)
+            .ok_or("incoming reference occurrence has no exact declared path")?;
+        if !crate::projection_stays_in_inline_storage(type_index, parameter.structural_type, &path)
+            || !crate::runtime_structural_path_tip(type_index, parameter.structural_type, &path)
+                .is_some_and(|row| {
+                    matches!(row.shape, StructuralTypeShape::Reference { .. })
+                        || view && type_index.is_descriptor(row.id)
+                })
+        {
             return Err("incoming reference parent is not an original contained reference leaf");
         }
     }

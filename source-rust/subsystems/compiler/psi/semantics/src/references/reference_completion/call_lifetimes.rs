@@ -173,7 +173,6 @@ fn indexed_descriptor_lifetime(
 
 #[allow(clippy::too_many_arguments)]
 fn retain_provider_inputs(
-    module: &terminal_psi::TerminalModule,
     type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     result: &terminal_psi::StructuralOperationResult,
     parameters: &[terminal_psi::StructuralParameterDeclaration],
@@ -198,7 +197,8 @@ fn retain_provider_inputs(
                     .and_then(|ty| type_index.find(ty));
                 if !declared.is_some_and(|row| {
                     row.shape.is_borrowed_descriptor() || row.has_erased_lifetimes
-                }) && borrowed_descriptor_shape(module, containing_type, &slot.path).is_none()
+                }) && borrowed_descriptor_shape(type_index, containing_type, &slot.path)
+                    .is_none()
                 {
                     return Ok(());
                 }
@@ -1269,7 +1269,7 @@ fn reference_call_lifetimes_with_index(
                 type_index
                     .descriptor_path(containing_type, &slot.path)
                     .ok_or_else(|| refuse("returned view slot has no typed result leaf"))?;
-                let Some(result_shape) = borrowed_descriptor_shape(module, containing_type, &slot.path) else {
+                let Some(result_shape) = borrowed_descriptor_shape(type_index, containing_type, &slot.path) else {
                     return Ok(());
                 };
                 let descriptor = DescriptorLocation {
@@ -1357,7 +1357,6 @@ fn reference_call_lifetimes_with_index(
         )?;
     }
     retain_provider_inputs(
-        module,
         type_index,
         result,
         parameters,

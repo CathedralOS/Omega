@@ -5,7 +5,7 @@ pub use call_lifetimes::{
     CallLifetimeIndex, RetainedCallLoan, callee_may_store_references, reference_call_lifetimes,
     reference_call_lifetimes_indexed,
 };
-pub(crate) use loan_sources::provider_loan_access;
+pub(crate) use loan_sources::provider_loan_access_indexed;
 pub use loan_sources::{
     BorrowedLoanSource, BorrowedLoanSources, borrowed_contents_loan_sources, borrowed_loan_source,
     borrowed_loan_sources, incoming_view_occurrence, incoming_view_query, provider_write_footprint,

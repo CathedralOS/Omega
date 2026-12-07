@@ -4,25 +4,23 @@ use terminal_psi::StructuralTypeShape;
 use terminal_psi::{Block, StructuralParameterDeclaration, TerminalMachine};
 
 pub fn view_descriptor_projected_qualifications<'types>(
-    declarations: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration>,
+    declarations: impl crate::StructuralDeclarations<'types>,
     root: semantic_vocabulary::StructuralTypeId,
     projected: &[terminal_psi::StructuralPathQualification],
 ) -> bool {
     if projected.is_empty() {
         return true;
     }
-    let mut matching = declarations.filter(|row| row.id == root);
-    let Some(declaration) = matching.next() else {
+    let Some(declaration) = declarations.unique(root) else {
         return false;
     };
-    matching.next().is_none()
-        && matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
+    matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
         && projected.iter().all(|row| row.is_element_membership())
 }
 
 pub fn view_descriptor_parameter<'types>(
     parameter: &StructuralParameterDeclaration,
-    declarations: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration>,
+    declarations: impl crate::StructuralDeclarations<'types>,
 ) -> bool {
     if !matches!(
         parameter.access,
@@ -34,18 +32,15 @@ pub fn view_descriptor_parameter<'types>(
     ) {
         return false;
     }
-    let mut matching =
-        declarations.filter(|declaration| declaration.id == parameter.structural_type);
-    let Some(declaration) = matching.next() else {
+    let Some(declaration) = declarations.unique(parameter.structural_type) else {
         return false;
     };
-    matching.next().is_none()
-        && (parameter.projected_qualifications.is_empty()
-            || matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
-                && parameter
-                    .projected_qualifications
-                    .iter()
-                    .all(|row| row.is_element_membership()))
+    (parameter.projected_qualifications.is_empty()
+        || matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
+            && parameter
+                .projected_qualifications
+                .iter()
+                .all(|row| row.is_element_membership()))
         && (declaration.shape.is_canonical_view_descriptor()
             || crate::descriptors::descriptor_results::descriptor_value_access(
                 std::iter::once(declaration),
@@ -57,28 +52,26 @@ pub fn view_descriptor_parameter<'types>(
 
 pub fn borrowed_storage_parameter<'types>(
     parameter: &StructuralParameterDeclaration,
-    declarations: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration>,
+    declarations: impl crate::StructuralDeclarations<'types>,
 ) -> bool {
     if parameter.access == terminal_psi::StructuralAccess::Owned
         || parameter.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
     {
         return false;
     }
-    let mut matching = declarations.filter(|row| row.id == parameter.structural_type);
-    let Some(declaration) = matching.next() else {
+    let Some(declaration) = declarations.unique(parameter.structural_type) else {
         return false;
     };
-    matching.next().is_none() && !declaration.shape.is_canonical_view_descriptor()
+    !declaration.shape.is_canonical_view_descriptor()
 }
 
 /// A loan of a writable descriptor slot keeps the slot's parent
 /// occurrence. A direct view lends the original payload instead.
 pub fn borrowed_view_payload_parameter<'types>(
     parameter: &StructuralParameterDeclaration,
-    declarations: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration>,
+    declarations: impl crate::StructuralDeclarations<'types>,
 ) -> bool {
-    let Some(declaration) = exactly_one(declarations, |row| row.id == parameter.structural_type)
-    else {
+    let Some(declaration) = declarations.unique(parameter.structural_type) else {
         return false;
     };
     declaration.shape.is_view_descriptor()
@@ -89,13 +82,13 @@ pub fn borrowed_view_payload_parameter<'types>(
 
 pub fn borrowed_storage_reference_ceiling<'types>(
     parameter: &StructuralParameterDeclaration,
-    mut declarations: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration> + Clone,
+    declarations: impl crate::StructuralDeclarations<'types>,
 ) -> Option<terminal_psi::StructuralAccess> {
     use terminal_psi::StructuralAccess;
     if !borrowed_storage_parameter(parameter, declarations.clone()) {
         return None;
     }
-    let declaration = declarations.find(|row| row.id == parameter.structural_type)?;
+    let declaration = declarations.find_declaration(parameter.structural_type)?;
     let inner = crate::stored_reference_access(&declaration.shape)?;
     match parameter.access {
         StructuralAccess::SharedBorrow if inner != StructuralAccess::WriteOnlyBorrow => {
@@ -108,7 +101,7 @@ pub fn borrowed_storage_reference_ceiling<'types>(
 
 pub fn descriptor_parameter_access<'types>(
     parameter: &StructuralParameterDeclaration,
-    declarations: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration> + Clone,
+    declarations: impl crate::StructuralDeclarations<'types>,
 ) -> Option<terminal_psi::StructuralAccess> {
     if parameter.access == terminal_psi::StructuralAccess::Owned {
         if !view_descriptor_projected_qualifications(
@@ -118,17 +111,19 @@ pub fn descriptor_parameter_access<'types>(
         ) {
             return None;
         }
-        crate::descriptors::descriptor_results::descriptor_value_access(
+        crate::descriptors::descriptor_results::descriptor_value_access_in(
             declarations,
             parameter.structural_type,
             parameter.multiplicity,
         )
     } else if view_descriptor_parameter(parameter, declarations.clone()) {
         Some(parameter.access)
-    } else if declarations.clone().any(|row| {
-        row.id == parameter.structural_type
-            && crate::references::reference_views::descriptor_declared_access(&row.shape).is_some()
-    }) {
+    } else if declarations
+        .find_declaration(parameter.structural_type)
+        .is_some_and(|row| {
+            crate::references::reference_views::descriptor_declared_access(&row.shape).is_some()
+        })
+    {
         borrowed_storage_reference_ceiling(parameter, declarations)
     } else {
         None
@@ -293,19 +288,27 @@ pub fn structural_projection_authority(
     types: &[terminal_psi::StructuralTypeDeclaration],
     argument: &terminal_psi::StructuralArgument,
 ) -> Option<terminal_psi::StructuralAccess> {
+    structural_projection_authority_in(machine, types.iter(), argument)
+}
+
+pub(crate) fn structural_projection_authority_in<'types>(
+    machine: &TerminalMachine,
+    types: impl crate::StructuralDeclarations<'types>,
+    argument: &terminal_psi::StructuralArgument,
+) -> Option<terminal_psi::StructuralAccess> {
     let source = structural_argument_source(machine, argument.place, 0)?;
     let projected_access = |path: &[terminal_psi::StructuralPathSegment], mut access| {
         let selected =
-            crate::runtime_structural_path_tip(types.iter(), source.structural_type, path);
+            crate::runtime_structural_path_tip(types.clone(), source.structural_type, path);
         let Some(selected) = selected else {
             if matches!(
-                crate::runtime_read_projection_tip(types.iter(), source.structural_type, path,),
+                crate::runtime_read_projection_tip(types.clone(), source.structural_type, path),
                 Some(crate::Position::ByteElement)
             ) {
                 return Some(access);
             }
             let carrier =
-                crate::runtime_structural_field(types.iter(), source.structural_type, path)?
+                crate::runtime_structural_field(types.clone(), source.structural_type, path)?
                     .field_type
                     .byte_sequence_carrier()?;
             return match carrier {
@@ -328,7 +331,7 @@ pub fn structural_projection_authority(
             && let Some(parameter) = arrival_parameter(machine, argument.place)
             && parameter.access != terminal_psi::StructuralAccess::Owned
         {
-            return descriptor_parameter_access(parameter, types.iter());
+            return descriptor_parameter_access(parameter, types.clone());
         }
         match &selected.shape {
             terminal_psi::StructuralTypeShape::ByteSequence(
@@ -344,9 +347,12 @@ pub fn structural_projection_authority(
                 access: Some(retained),
                 ..
             } => access = *retained,
-            _ if crate::descriptor_results::is_descriptor(types.iter(), selected.id) => {
-                access = crate::descriptor_results::descriptor_value_access(
-                    types.iter(),
+            _ if types
+                .unique(selected.id)
+                .is_some_and(|declaration| declaration.shape.is_view_descriptor()) =>
+            {
+                access = crate::descriptors::descriptor_results::descriptor_value_access_in(
+                    types.clone(),
                     selected.id,
                     source.multiplicity,
                 )?;
@@ -360,7 +366,7 @@ pub fn structural_projection_authority(
         let prefix = &argument.path[..position];
         if *step == terminal_psi::StructuralPathSegment::Referent {
             let terminal_psi::StructuralTypeShape::Reference { access: parent, .. } =
-                &crate::runtime_structural_path_tip(types.iter(), source.structural_type, prefix)?
+                &crate::runtime_structural_path_tip(types.clone(), source.structural_type, prefix)?
                     .shape
             else {
                 return None;
