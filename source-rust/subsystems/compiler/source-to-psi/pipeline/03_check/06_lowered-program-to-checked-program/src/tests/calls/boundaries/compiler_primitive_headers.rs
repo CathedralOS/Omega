@@ -13,7 +13,7 @@ fn typed(
     text: &str,
     origin: source_admission::SourceOrigin,
 ) -> Result<crate::source_state::TypedTrees, Vec<diagnostics::Diagnostic>> {
-    typed_at(text, "indexing/indexing.omg", origin)
+    typed_at(text, "collections/indexing.omg", origin)
 }
 
 fn typed_at(
@@ -68,16 +68,16 @@ fn run_partition_trees(product: &str) -> crate::source_state::TypedTrees {
         "machine builder() {}",
         source_provenance::DependencyScope::Product,
         &[
-            core_file!("run.omg"),
-            core_file!("extent.omg"),
-            core_file!("layout.omg"),
-            core_file!("content.omg"),
-            core_file!("nat.omg"),
-            core_file!("algebra.omg"),
-            core_file!("access/access.omg"),
-            core_file!("device.omg"),
-            core_file!("option.omg"),
-            core_file!("reflect/reflect.omg"),
+            core_file!("memory/run.omg"),
+            core_file!("memory/extent.omg"),
+            core_file!("memory/layout.omg"),
+            core_file!("memory/content.omg"),
+            core_file!("math/nat.omg"),
+            core_file!("proof/algebra.omg"),
+            core_file!("memory/access.omg"),
+            core_file!("hardware/device.omg"),
+            core_file!("types/option.omg"),
+            core_file!("types/reflect.omg"),
         ],
     )
 }
@@ -86,7 +86,8 @@ fn run_partition_trees(product: &str) -> crate::source_state::TypedTrees {
 fn run_partition_schemas_bind_live_memberships_to_their_original_inputs() {
     use crate::source_state::domain::ProofFact;
     use language_core::sealed_intrinsics::RunPartitionOperation;
-    let mut program = run_partition_trees("use {omega}/language/core/memory/run.omg; machine main() {}");
+    let mut program =
+        run_partition_trees("use {omega}/language/core/memory/run.omg; machine main() {}");
     for (operation, name, number_of_inputs) in [
         (RunPartitionOperation::Split, "split", 1),
         (RunPartitionOperation::Merge, "merge", 2),
@@ -479,7 +480,7 @@ fn collection_primitive_calls_instantiate_types_extents_bounds_and_borrowed_life
             product,
             "machine builder() {}",
             source_provenance::DependencyScope::Product,
-            &[("indexing/indexing.omg", "indexing", INDEXING)],
+            &[("collections/indexing.omg", "indexing", INDEXING)],
         )
     };
 
@@ -628,7 +629,7 @@ fn all_twelve_core_indexing_operations_lower_check_and_execute_without_forwardin
             product,
             "machine builder() {}",
             source_provenance::DependencyScope::Product,
-            &[("indexing/indexing.omg", "indexing", INDEXING)],
+            &[("collections/indexing.omg", "indexing", INDEXING)],
         ));
         let entry = typed
             .trees()
@@ -996,7 +997,7 @@ fn bracket_indexing_and_ranging_refuse_without_authentic_toolchain_indexing_cata
         if forged_user_catalog {
             let fake_id = sources
                 .add_checked_instance(
-                    "core/indexing/indexing.omg".into(),
+                    "core/collections/indexing.omg".into(),
                     INDEXING,
                     "core".into(),
                     Some(package),
@@ -1356,7 +1357,7 @@ fn sealed_native_borrow_headers_require_the_exact_typed_declaration_and_unsafe_r
         env!("CARGO_MANIFEST_DIR"),
         "/../../../../../../../source/library/core/memory/unsafe.omg"
     ));
-    let mut program = typed_at(SOURCE, "unsafe.omg", SourceOrigin::Toolchain)
+    let mut program = typed_at(SOURCE, "memory/unsafe.omg", SourceOrigin::Toolchain)
         .expect("the Core native borrow declarations resolve and type");
     let machines = [
         ("borrow_at", NativeBorrow::SharedAt),
@@ -1395,11 +1396,11 @@ fn sealed_native_borrow_headers_require_the_exact_typed_declaration_and_unsafe_r
         program.compiler_primitive_schema(mutable).is_err(),
         "removing write reach must lose compiler supply"
     );
-    assert!(typed_at(SOURCE, "unsafe.omg", SourceOrigin::User).is_err());
+    assert!(typed_at(SOURCE, "memory/unsafe.omg", SourceOrigin::User).is_err());
     assert!(
         typed_at(
             &format!("{SOURCE}\n// edited"),
-            "unsafe.omg",
+            "memory/unsafe.omg",
             SourceOrigin::Toolchain
         )
         .is_err()
@@ -1412,7 +1413,7 @@ fn native_borrow_trees(text: &str) -> crate::source_state::TypedTrees {
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         &[(
-            "unsafe.omg",
+            "memory/unsafe.omg",
             "native",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -1731,7 +1732,7 @@ fn real_byte_observation_headers_publish_complete_terminating_schemas() {
     use language_core::byte_predicates::ByteSequencePredicate;
     let program = typed_at(
         SOURCE,
-        "byte_observation/byte_observation.omg",
+        "collections/byte_observation.omg",
         source_admission::SourceOrigin::Toolchain,
     )
     .expect("the real observation source must resolve and type");
@@ -1845,7 +1846,7 @@ fn copied_or_edited_byte_observation_headers_cannot_acquire_catalog_supply() {
         (edited.as_str(), source_admission::SourceOrigin::Toolchain),
     ] {
         assert!(
-            typed_at(source, "byte_observation/byte_observation.omg", origin).is_err(),
+            typed_at(source, "collections/byte_observation.omg", origin).is_err(),
             "a copied or changed header cannot nominate compiler supply"
         );
     }
@@ -1857,7 +1858,7 @@ fn observed_typed(text: &str) -> crate::source_state::TypedTrees {
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         &[(
-            "byte_observation/byte_observation.omg",
+            "collections/byte_observation.omg",
             "byte_observation",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -1936,7 +1937,7 @@ const PACKED_INTEGER: &str = include_str!(concat!(
 
 #[test]
 fn packed_add_requires_the_exact_core_declaration() {
-    let path = "assembly_packed_integer.omg";
+    let path = "hardware/assembly_packed_integer.omg";
     let program = typed_at(
         PACKED_INTEGER,
         path,
@@ -1977,7 +1978,7 @@ machine main() crashes? Trap {
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         &[(
-            "assembly_packed_integer.omg",
+            "hardware/assembly_packed_integer.omg",
             "assembly_packed_integer",
             PACKED_INTEGER,
         )],
@@ -2052,7 +2053,7 @@ machine main() crashes? Trap {
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         &[(
-            "assembly_packed_integer.omg",
+            "hardware/assembly_packed_integer.omg",
             "assembly_packed_integer",
             PACKED_INTEGER,
         )],
@@ -2523,7 +2524,7 @@ fn checked_inline_assembly_register_and_gdt_operations_publish_and_enforce_autho
             source,
             "machine build_entry() {}",
             source_provenance::DependencyScope::Product,
-            &[("assembly.omg", "assembly", ASSEMBLY_CORE)],
+            &[("hardware/assembly.omg", "assembly", ASSEMBLY_CORE)],
         );
         judge_observed(&typed)
     };
@@ -2603,16 +2604,21 @@ fn checked_inline_assembly_cr3_trap_exits_and_fxstate_contracts() {
 
     const ASSEMBLY_CORE: &str =
         include_str!("../../../../../../../../../../../source/library/core/hardware/assembly.omg");
-    const ASSEMBLY_MODEL_CORE: &str =
-        include_str!("../../../../../../../../../../../source/library/core/hardware/assembly_model.omg");
+    const ASSEMBLY_MODEL_CORE: &str = include_str!(
+        "../../../../../../../../../../../source/library/core/hardware/assembly_model.omg"
+    );
     let check_source = |source: &str| {
         let typed = crate::tests::build_purpose::frontier_with_core(
             source,
             "machine build_entry() {}",
             source_provenance::DependencyScope::Product,
             &[
-                ("assembly.omg", "assembly", ASSEMBLY_CORE),
-                ("assembly_model.omg", "assembly_model", ASSEMBLY_MODEL_CORE),
+                ("hardware/assembly.omg", "assembly", ASSEMBLY_CORE),
+                (
+                    "hardware/assembly_model.omg",
+                    "assembly_model",
+                    ASSEMBLY_MODEL_CORE,
+                ),
             ],
         );
         judge_observed(&typed)
@@ -3620,22 +3626,37 @@ reaches none
 fn checked_descriptor_control_operations_publish_and_enforce_authority_and_bounds() {
     const ASSEMBLY_CORE: &str =
         include_str!("../../../../../../../../../../../source/library/core/hardware/assembly.omg");
-    const CODE_SEGMENT_CORE: &str =
-        include_str!("../../../../../../../../../../../source/library/core/hardware/code_segment.omg");
-    const DATA_SEGMENT_CORE: &str =
-        include_str!("../../../../../../../../../../../source/library/core/hardware/data_segment.omg");
-    const TASK_REGISTER_CORE: &str =
-        include_str!("../../../../../../../../../../../source/library/core/hardware/task_register.omg");
+    const CODE_SEGMENT_CORE: &str = include_str!(
+        "../../../../../../../../../../../source/library/core/hardware/code_segment.omg"
+    );
+    const DATA_SEGMENT_CORE: &str = include_str!(
+        "../../../../../../../../../../../source/library/core/hardware/data_segment.omg"
+    );
+    const TASK_REGISTER_CORE: &str = include_str!(
+        "../../../../../../../../../../../source/library/core/hardware/task_register.omg"
+    );
     let check_source = |source: &str| {
         let typed = crate::tests::build_purpose::frontier_with_core(
             source,
             "machine build_entry() {}",
             source_provenance::DependencyScope::Product,
             &[
-                ("assembly.omg", "assembly", ASSEMBLY_CORE),
-                ("code_segment.omg", "code_segment", CODE_SEGMENT_CORE),
-                ("data_segment.omg", "data_segment", DATA_SEGMENT_CORE),
-                ("task_register.omg", "task_register", TASK_REGISTER_CORE),
+                ("hardware/assembly.omg", "assembly", ASSEMBLY_CORE),
+                (
+                    "hardware/code_segment.omg",
+                    "code_segment",
+                    CODE_SEGMENT_CORE,
+                ),
+                (
+                    "hardware/data_segment.omg",
+                    "data_segment",
+                    DATA_SEGMENT_CORE,
+                ),
+                (
+                    "hardware/task_register.omg",
+                    "task_register",
+                    TASK_REGISTER_CORE,
+                ),
             ],
         );
         let find_trait = |trees: &crate::source_state::TypedTrees, name: &str| {
@@ -3824,23 +3845,23 @@ fn exact_control_hardware_entry_asm_machines_model_arrival_frames_gs_regime_and_
         };
     }
     let core = [
-        core!("access/access.omg"),
-        core!("algebra.omg"),
-        core!("assembly.omg"),
-        core!("assembly_model.omg"),
-        core!("content.omg"),
-        core!("conversion.omg"),
-        core!("device.omg"),
-        core!("extent.omg"),
-        core!("interrupt.omg"),
-        core!("layout.omg"),
-        core!("nat.omg"),
-        core!("never.omg"),
-        core!("option.omg"),
-        core!("reflect/reflect.omg"),
-        core!("representation.omg"),
-        core!("run.omg"),
-        core!("static_interrupt.omg"),
+        core!("memory/access.omg"),
+        core!("proof/algebra.omg"),
+        core!("hardware/assembly.omg"),
+        core!("hardware/assembly_model.omg"),
+        core!("memory/content.omg"),
+        core!("types/conversion.omg"),
+        core!("hardware/device.omg"),
+        core!("memory/extent.omg"),
+        core!("hardware/interrupt.omg"),
+        core!("memory/layout.omg"),
+        core!("math/nat.omg"),
+        core!("types/never.omg"),
+        core!("types/option.omg"),
+        core!("types/reflect.omg"),
+        core!("memory/representation.omg"),
+        core!("memory/run.omg"),
+        core!("hardware/static_interrupt.omg"),
     ];
 
     let run = |source: &str, entry_name: &str| {

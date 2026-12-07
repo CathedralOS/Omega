@@ -48,7 +48,7 @@ fn try_typed_in_package(
     ));
     let indexing_source = sources
         .add_checked_instance(
-            "core/indexing/indexing.omg".into(),
+            "core/collections/indexing.omg".into(),
             indexing_text,
             "core".into(),
             None,
@@ -62,19 +62,19 @@ fn try_typed_in_package(
         .unwrap();
     crate::frontend_fixture::parse(&mut syntax, indexing_source, &indexing_tokens).unwrap();
     let core_root = std::path::PathBuf::from("core");
-    let has_numeric_policy =
-        text.contains("numeric_policy") || text.contains("use {omega}/language/core/memory/layout.omg");
+    let has_numeric_policy = text.contains("numeric_policy")
+        || text.contains("use {omega}/language/core/memory/layout.omg");
     if has_numeric_policy {
         for (rel, core_text) in [
             (
-                "integer/integer.omg",
+                "numeric/integer.omg",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../../../../../../source/library/core/numeric/integer.omg"
                 )),
             ),
             (
-                "numeric_policy/numeric_policy.omg",
+                "numeric/numeric_policy.omg",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../../../../../../source/library/core/numeric/numeric_policy.omg"
@@ -112,17 +112,17 @@ fn try_typed_in_package(
             };
         }
         for (path, core_text) in [
-            core_file!("access/access.omg"),
-            core_file!("algebra.omg"),
-            core_file!("content.omg"),
-            core_file!("device.omg"),
-            core_file!("extent.omg"),
-            core_file!("foundation.omg"),
-            core_file!("layout.omg"),
-            core_file!("nat.omg"),
-            core_file!("option.omg"),
-            core_file!("reflect/reflect.omg"),
-            core_file!("run.omg"),
+            core_file!("memory/access.omg"),
+            core_file!("proof/algebra.omg"),
+            core_file!("memory/content.omg"),
+            core_file!("hardware/device.omg"),
+            core_file!("memory/extent.omg"),
+            core_file!("proof/foundation.omg"),
+            core_file!("memory/layout.omg"),
+            core_file!("math/nat.omg"),
+            core_file!("types/option.omg"),
+            core_file!("types/reflect.omg"),
+            core_file!("memory/run.omg"),
         ] {
             let core_source = sources
                 .add_checked_instance(

@@ -249,7 +249,7 @@ fn ranked_structural_case_walks_distinguish_terminating_loops_from_atomic_spins(
             )
         };
     }
-    let core = [core!("algebra.omg"), core!("nat.omg")];
+    let core = [core!("proof/algebra.omg"), core!("math/nat.omg")];
 
     // Positive: a proved-terminating multi-block `StructuralCase` loop calling a
     // boundary helper must not be rejected as an unmodeled atomic spin.

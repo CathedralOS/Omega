@@ -17,7 +17,7 @@ use crate::tests::*;
 use terminal_psi::{ByteSequencePredicate, StructuralFieldType, StructuralTypeShape};
 
 const BYTE_OBSERVATION_SOURCE: &[(&str, &str, &str)] = &[(
-    "byte_observation/byte_observation.omg",
+    "collections/byte_observation.omg",
     "byte_observation",
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -28,8 +28,7 @@ const BYTE_OBSERVATION_SOURCE: &[(&str, &str, &str)] = &[(
 pub(in crate::tests) fn judge_build(
     build: &str,
 ) -> Result<RouteVerdict, crate::CompilationRefusal> {
-    let source =
-        format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{build}");
+    let source = format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{build}");
     crate::tests::build_purpose::judge_build_with_core(&source, BYTE_OBSERVATION_SOURCE)
 }
 
@@ -86,8 +85,7 @@ machine build_entry() {{
 
 fn judge_portable_byte_build(source: &str) -> Result<RouteVerdict, crate::CompilationRefusal> {
     use crate::tests::build_purpose::{frontier_with_core, package, roster, symbol};
-    let source =
-        format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}");
+    let source = format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}");
     let typed = crate::prepare_fixture(frontier_with_core(
         "machine product_entry() { }",
         &source,

@@ -230,7 +230,7 @@ use {omega}/language/core/process/process_exit.omg;
         source_provenance::DependencyScope::Product,
         &[
             (
-                "never.omg",
+                "types/never.omg",
                 "Never",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
@@ -238,7 +238,7 @@ use {omega}/language/core/process/process_exit.omg;
                 )),
             ),
             (
-                "process_exit.omg",
+                "process/process_exit.omg",
                 "ProcessExit",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
@@ -1306,24 +1306,24 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
     let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../../../../source/library/core");
     for (file, text) in [
-        core!("access/access.omg"),
-        core!("algebra.omg"),
-        core!("byte_observation/byte_observation.omg"),
-        core!("c_layout.omg"),
-        core!("content.omg"),
-        core!("conversion.omg"),
-        core!("device.omg"),
-        core!("extent.omg"),
-        core!("integer/integer.omg"),
-        core!("layout.omg"),
-        core!("nat.omg"),
-        core!("never.omg"),
-        core!("numeric_policy/numeric_policy.omg"),
-        core!("option.omg"),
-        core!("reflect/reflect.omg"),
-        core!("representation.omg"),
-        core!("run.omg"),
-        core!("uefi_handoff_termination.omg"),
+        core!("memory/access.omg"),
+        core!("proof/algebra.omg"),
+        core!("collections/byte_observation.omg"),
+        core!("memory/c_layout.omg"),
+        core!("memory/content.omg"),
+        core!("types/conversion.omg"),
+        core!("hardware/device.omg"),
+        core!("memory/extent.omg"),
+        core!("numeric/integer.omg"),
+        core!("memory/layout.omg"),
+        core!("math/nat.omg"),
+        core!("types/never.omg"),
+        core!("numeric/numeric_policy.omg"),
+        core!("types/option.omg"),
+        core!("types/reflect.omg"),
+        core!("memory/representation.omg"),
+        core!("memory/run.omg"),
+        core!("process/uefi_handoff_termination.omg"),
     ] {
         parse_file(
             core_root.join(file),
@@ -1468,22 +1468,22 @@ fn static_interrupt_work_requires_never_and_rejects_returning_implementations() 
         };
     }
     let core = [
-        core!("access/access.omg"),
-        core!("algebra.omg"),
-        core!("assembly.omg"),
-        core!("content.omg"),
-        core!("conversion.omg"),
-        core!("device.omg"),
-        core!("extent.omg"),
-        core!("interrupt.omg"),
-        core!("layout.omg"),
-        core!("nat.omg"),
-        core!("never.omg"),
-        core!("option.omg"),
-        core!("reflect/reflect.omg"),
-        core!("representation.omg"),
-        core!("run.omg"),
-        core!("static_interrupt.omg"),
+        core!("memory/access.omg"),
+        core!("proof/algebra.omg"),
+        core!("hardware/assembly.omg"),
+        core!("memory/content.omg"),
+        core!("types/conversion.omg"),
+        core!("hardware/device.omg"),
+        core!("memory/extent.omg"),
+        core!("hardware/interrupt.omg"),
+        core!("memory/layout.omg"),
+        core!("math/nat.omg"),
+        core!("types/never.omg"),
+        core!("types/option.omg"),
+        core!("types/reflect.omg"),
+        core!("memory/representation.omg"),
+        core!("memory/run.omg"),
+        core!("hardware/static_interrupt.omg"),
     ];
     let valid = r#"
 use {omega}/language/core/hardware/assembly.omg;

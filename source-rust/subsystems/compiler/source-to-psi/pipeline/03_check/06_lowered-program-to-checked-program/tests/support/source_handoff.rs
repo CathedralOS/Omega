@@ -103,9 +103,9 @@ impl Program {
         let mut seeded = files.to_vec();
         if !seeded
             .iter()
-            .any(|(path, _)| *path == "core/indexing/indexing.omg")
+            .any(|(path, _)| *path == "core/collections/indexing.omg")
         {
-            seeded.push(("core/indexing/indexing.omg", INDEXING));
+            seeded.push(("core/collections/indexing.omg", INDEXING));
         }
         if files
             .iter()
@@ -123,17 +123,17 @@ impl Program {
                 };
             }
             for (path, text) in [
-                core_file!("access/access.omg"),
-                core_file!("algebra.omg"),
-                core_file!("content.omg"),
-                core_file!("device.omg"),
-                core_file!("extent.omg"),
-                core_file!("foundation.omg"),
-                core_file!("layout.omg"),
-                core_file!("nat.omg"),
-                core_file!("option.omg"),
-                core_file!("reflect/reflect.omg"),
-                core_file!("run.omg"),
+                core_file!("memory/access.omg"),
+                core_file!("proof/algebra.omg"),
+                core_file!("memory/content.omg"),
+                core_file!("hardware/device.omg"),
+                core_file!("memory/extent.omg"),
+                core_file!("proof/foundation.omg"),
+                core_file!("memory/layout.omg"),
+                core_file!("math/nat.omg"),
+                core_file!("types/option.omg"),
+                core_file!("types/reflect.omg"),
+                core_file!("memory/run.omg"),
             ] {
                 if !seeded.iter().any(|(existing, _)| *existing == path) {
                     seeded.push((path, text));
@@ -146,13 +146,13 @@ impl Program {
         {
             for (path, text) in [
                 (
-                    "core/integer/integer.omg",
+                    "core/numeric/integer.omg",
                     include_str!(
                         "../../../../../../../../../source/library/core/numeric/integer.omg"
                     ),
                 ),
                 (
-                    "core/numeric_policy/numeric_policy.omg",
+                    "core/numeric/numeric_policy.omg",
                     include_str!(
                         "../../../../../../../../../source/library/core/numeric/numeric_policy.omg"
                     ),
@@ -167,7 +167,7 @@ impl Program {
     }
 
     /// Run exactly `files` through stage 05 without auto-seeding the bundled
-    /// `core/indexing/indexing.omg` catalog.
+    /// `core/collections/indexing.omg` catalog.
     pub fn try_of_raw(files: &[(&str, &str)]) -> Result<Self, EarlierRefusal> {
         let package = PackageKeyIdentity::from_digest(PACKAGE).unwrap();
         let mut sources = SourceMap::default();

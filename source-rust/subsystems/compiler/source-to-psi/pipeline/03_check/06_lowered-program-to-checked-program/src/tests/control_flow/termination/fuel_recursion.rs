@@ -142,13 +142,13 @@ pub(in crate::tests) fn judged_library_files(
             )
         })
         .collect();
-    let mut product = vec![("nat.omg", nat)];
+    let mut product = vec![("math/nat.omg", nat)];
     product.extend(files.iter().map(|(name, text)| (*name, text.as_str())));
     let typed = crate::tests::build_purpose::frontier_with_product_files(
         &product,
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
-        &[("algebra.omg", "CommutativeSemiring", ALGEBRA)],
+        &[("proof/algebra.omg", "CommutativeSemiring", ALGEBRA)],
     );
     judged_frontier(typed)
 }
@@ -209,21 +209,21 @@ fn every_law_of_rat_is_judged() {
     // the four files' declarations are compiled as the program's.
     let verdicts = judged_library(&[
         (
-            "nat_metric.omg",
+            "math/nat_metric.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../../../../../../source/library/core/math/nat_metric.omg"
             )),
         ),
         (
-            "int.omg",
+            "math/int.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../../../../../../source/library/core/math/int.omg"
             )),
         ),
         (
-            "rat.omg",
+            "math/rat.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../../../../../../source/library/core/math/rat.omg"
@@ -293,27 +293,27 @@ const CAUCHY: &str = include_str!(concat!(
 fn judged_cauchy(cauchy: &str) -> Vec<RouteVerdict> {
     judged_library(&[
         (
-            "nat_metric.omg",
+            "math/nat_metric.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../../../../../../source/library/core/math/nat_metric.omg"
             )),
         ),
         (
-            "int.omg",
+            "math/int.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../../../../../../source/library/core/math/int.omg"
             )),
         ),
         (
-            "rat.omg",
+            "math/rat.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../../../../../../source/library/core/math/rat.omg"
             )),
         ),
-        ("cauchy.omg", cauchy),
+        ("math/cauchy.omg", cauchy),
     ])
 }
 
@@ -403,14 +403,14 @@ fn real_frontier(program: &str) -> crate::source_state::TypedTrees {
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         &[
-            core_source!("algebra.omg", "CommutativeSemiring"),
-            core_source!("relation.omg", "MereEquivalence"),
-            core_source!("nat.omg", "Nat"),
-            core_source!("nat_metric.omg", "nat_max"),
-            core_source!("int.omg", "IntPair"),
-            core_source!("rat.omg", "Rat"),
-            core_source!("cauchy.omg", "Samples"),
-            core_source!("real.omg", "Real"),
+            core_source!("proof/algebra.omg", "CommutativeSemiring"),
+            core_source!("proof/relation.omg", "MereEquivalence"),
+            core_source!("math/nat.omg", "Nat"),
+            core_source!("math/nat_metric.omg", "nat_max"),
+            core_source!("math/int.omg", "IntPair"),
+            core_source!("math/rat.omg", "Rat"),
+            core_source!("math/cauchy.omg", "Samples"),
+            core_source!("math/real.omg", "Real"),
         ],
     )
 }

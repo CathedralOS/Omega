@@ -34,19 +34,19 @@ fn judge_with_atomic_layout(source: &str) -> RouteVerdict {
         };
     }
     let core = [
-        core!("access/access.omg"),
-        core!("algebra.omg"),
-        core!("assembly.omg"),
-        core!("content.omg"),
-        core!("conversion.omg"),
-        core!("device.omg"),
-        core!("extent.omg"),
-        core!("foundation.omg"),
-        core!("layout.omg"),
-        core!("nat.omg"),
-        core!("option.omg"),
-        core!("reflect/reflect.omg"),
-        core!("run.omg"),
+        core!("memory/access.omg"),
+        core!("proof/algebra.omg"),
+        core!("hardware/assembly.omg"),
+        core!("memory/content.omg"),
+        core!("types/conversion.omg"),
+        core!("hardware/device.omg"),
+        core!("memory/extent.omg"),
+        core!("proof/foundation.omg"),
+        core!("memory/layout.omg"),
+        core!("math/nat.omg"),
+        core!("types/option.omg"),
+        core!("types/reflect.omg"),
+        core!("memory/run.omg"),
     ];
     judge_build_published(source, &core, terminal_codec::TerminalPublication::Portable).unwrap()
 }

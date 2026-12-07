@@ -107,7 +107,7 @@ pub(in crate::tests) fn frontier_with_product_files(
             .unwrap();
         crate::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
     }
-    if !loaded.contains(&"indexing/indexing.omg") {
+    if !loaded.contains(&"collections/indexing.omg") {
         let indexing_text = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../../../../../source/library/core/collections/indexing.omg"
@@ -118,7 +118,7 @@ pub(in crate::tests) fn frontier_with_product_files(
         for scope in [DependencyScope::Product, DependencyScope::Build] {
             let id = sources
                 .add_checked_instance(
-                    root.join("indexing/indexing.omg"),
+                    root.join("collections/indexing.omg"),
                     indexing_text,
                     root.clone(),
                     None,
@@ -137,18 +137,18 @@ pub(in crate::tests) fn frontier_with_product_files(
         || core
             .iter()
             .any(|(_, _, text)| text.contains("numeric_policy")))
-        && !loaded.contains(&"numeric_policy/numeric_policy.omg")
+        && !loaded.contains(&"numeric/numeric_policy.omg")
     {
         for (rel, text) in [
             (
-                "integer/integer.omg",
+                "numeric/integer.omg",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../../../../../../source/library/core/numeric/integer.omg"
                 )),
             ),
             (
-                "numeric_policy/numeric_policy.omg",
+                "numeric/numeric_policy.omg",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../../../../../../source/library/core/numeric/numeric_policy.omg"
@@ -177,9 +177,9 @@ pub(in crate::tests) fn frontier_with_product_files(
             }
         }
     }
-    if !loaded.contains(&"foundation.omg") {
+    if !loaded.contains(&"proof/foundation.omg") {
         sources.add_checked_instance(
-            root.join("foundation.omg"),
+            root.join("proof/foundation.omg"),
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../../../../../../source/library/core/proof/foundation.omg"
@@ -203,7 +203,7 @@ pub(in crate::tests) fn frontier_with_product_files(
 #[test]
 fn bundled_core_imports_keep_the_callers_checked_purpose() {
     let core = &[(
-        "byte_observation/byte_observation.omg",
+        "collections/byte_observation.omg",
         "byte_observation",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),

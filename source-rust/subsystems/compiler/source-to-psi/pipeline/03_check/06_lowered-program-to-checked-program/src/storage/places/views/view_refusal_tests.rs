@@ -32,8 +32,7 @@ fn judge_source(source: &str) -> RouteVerdict {
 }
 
 fn judge_with_byte_observation(source: &str) -> RouteVerdict {
-    let text =
-        format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}");
+    let text = format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}");
     let root = PathBuf::from("fixture");
     let core_root = PathBuf::from("{omega}/language/core");
     let mut sources = crate::source_inputs::SourceMap::default();
@@ -54,7 +53,7 @@ fn judge_with_byte_observation(source: &str) -> RouteVerdict {
     ));
     let obs_id = sources
         .add_checked_instance(
-            core_root.join("byte_observation/byte_observation.omg"),
+            core_root.join("collections/byte_observation.omg"),
             obs_text,
             core_root.clone(),
             None,
@@ -69,7 +68,7 @@ fn judge_with_byte_observation(source: &str) -> RouteVerdict {
     ));
     let indexing_id = sources
         .add_checked_instance(
-            core_root.join("indexing/indexing.omg"),
+            core_root.join("collections/indexing.omg"),
             indexing_text,
             core_root.clone(),
             None,
