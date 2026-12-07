@@ -84,7 +84,7 @@ def terminal_cases():
     yield trial('uninhabited-value-context', import_never + stop + b'machine main()->u8 crashes? Trap {stop()}', 'trap')
     yield trial('uninhabited-unrelated-name', b'data Void requires false {}\nmachine fail()->Void crashes? Trap '
                 b'{crash Trap;} machine main()->u8 crashes? Trap {fail();}', 'trap')
-    yield trial('zero-uninhabited', import_never + b'machine main()->u8 {mutable value:|never|::Never;42}', (1, 0, b'let'))
+    yield trial('zero-uninhabited', import_never + b'machine main()->u8 {mutable value:|never|::Never;42}', (1, 0, b'mutable'))
     yield trial('construct-uninhabited', import_never + b'machine wrong()->|never|::Never {|never|::Never {}} machine main()->u8{42}',
                 (1, 0, b'|never|::Never {}'))
     yield trial('normal-result-lookalike', b'data Never [copy] {} machine fake()->Never {Never {}} '
