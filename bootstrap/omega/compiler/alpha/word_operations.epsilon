@@ -15,6 +15,8 @@ machine OmegaScalarCompiler::emit_word_helper(@mutable self, kind: OmegaBinaryOp
         OmegaBinaryOperatorKind::BitwiseXor -> helper(4)
         OmegaBinaryOperatorKind::ShiftLeft -> helper(2)
         OmegaBinaryOperatorKind::ShiftRight -> helper(3)
+        OmegaBinaryOperatorKind::Divide -> helper(5)
+        OmegaBinaryOperatorKind::Modulo -> helper(6)
         _ -> return 0
     }
     machine helper(slot: i32) {
@@ -33,7 +35,7 @@ machine OmegaScalarCompiler::emit_word_helper(@mutable self, kind: OmegaBinaryOp
 machine OmegaScalarCompiler::emit_word_helpers(@mutable self) -> i32 {
     transition true { true -> next(0) }
     machine next(slot: i32) {
-        transition slot < 5 { true -> label(slot, self.word_helper_labels[slot]) _ -> return 1 }
+        transition slot < 7 { true -> label(slot, self.word_helper_labels[slot]) _ -> return 1 }
     }
     machine label(slot: i32, entry: i32) {
         transition entry >= 0 { true -> emit(slot, entry) _ -> next(slot + 1) }
@@ -42,6 +44,8 @@ machine OmegaScalarCompiler::emit_word_helpers(@mutable self) -> i32 {
         transition slot {
             2 -> emitted(slot, self.emit_rt_shl(entry))
             3 -> emitted(slot, self.emit_rt_shr(entry))
+            5 -> emitted(slot, self.emit_rt_udiv_mod(entry, 0))
+            6 -> emitted(slot, self.emit_rt_udiv_mod(entry, 1))
             _ -> emitted(slot, self.emit_rt_bitop(entry, slot))
         }
     }
@@ -196,4 +200,78 @@ machine OmegaScalarCompiler::emit_rt_shr(@mutable self, entry: i32) -> i32 {
         (self.tape.emit_jump_label(12, lp) == 1) &&
         (self.tape.define_label(dn) == 1) &&
         (self.tape.emit_ret() == 1);
+}
+
+// Unsigned 64-bit division and remainder using Alpha's signed DIV (6) and
+// MOD (7) instructions without loops or signed overflow. Inputs: r0 = n,
+// r2 = d (proved nonzero). Output: r0 = n / d (want_mod == 0) or n % d.
+machine OmegaScalarCompiler::emit_rt_udiv_mod(@mutable self, entry: i32, want_mod: i32) -> i32 {
+    let d_big: i32 = self.tape.new_label();
+    let both_big: i32 = self.tape.new_label();
+    let zero_q: i32 = self.tape.new_label();
+    let n_big: i32 = self.tape.new_label();
+    let no_carry: i32 = self.tape.new_label();
+    let dn: i32 = self.tape.new_label();
+    transition (d_big >= 0) && (both_big >= 0) && (zero_q >= 0) && (n_big >= 0) && (no_carry >= 0) && (dn >= 0) &&
+        (self.tape.define_label(entry) == 1) &&
+        (self.tape.emit_imm(220, 0, 0) == 1) &&
+        (self.tape.emit_rrx_label(15, 2, 220, d_big) == 1) &&
+        (self.tape.emit_rrx_label(15, 0, 220, n_big) == 1) {
+        true -> fast_path(d_big, both_big, zero_q, n_big, no_carry, dn)
+        _ -> return 0
+    }
+    machine fast_path(d_big: i32, both_big: i32, zero_q: i32, n_big: i32, no_carry: i32, dn: i32) {
+        transition (self.tape.emit_rr(6 + want_mod, 0, 2) == 1) && (self.tape.emit_ret() == 1) {
+            true -> large_divisor(d_big, both_big, zero_q, n_big, no_carry, dn)
+            _ -> return 0
+        }
+    }
+    machine large_divisor(d_big: i32, both_big: i32, zero_q: i32, n_big: i32, no_carry: i32, dn: i32) {
+        transition (self.tape.define_label(d_big) == 1) &&
+            (self.tape.emit_rrx_label(15, 0, 220, both_big) == 1) &&
+            (self.tape.emit_jump_label(12, zero_q) == 1) &&
+            (self.tape.define_label(both_big) == 1) &&
+            (self.tape.emit_rrx_label(15, 0, 2, zero_q) == 1) &&
+            (self.tape.emit_imm(212, 1, 0) == 1) &&
+            (self.tape.emit_rr(2, 213, 0) == 1) &&
+            (self.tape.emit_rr(4, 213, 2) == 1) &&
+            (self.tape.emit_jump_label(12, dn) == 1) &&
+            (self.tape.define_label(zero_q) == 1) &&
+            (self.tape.emit_imm(212, 0, 0) == 1) &&
+            (self.tape.emit_rr(2, 213, 0) == 1) &&
+            (self.tape.emit_jump_label(12, dn) == 1) {
+            true -> large_dividend(n_big, no_carry, dn)
+            _ -> return 0
+        }
+    }
+    machine large_dividend(n_big: i32, no_carry: i32, dn: i32) {
+        return (self.tape.define_label(n_big) == 1) &&
+            (self.tape.emit_imm(216, 1, 0) == 1) &&
+            (self.tape.emit_imm(218, 0, -2147483648) == 1) &&
+            (self.tape.emit_imm(219, -1, 2147483647) == 1) &&
+            (self.tape.emit_rr(2, 212, 219) == 1) &&
+            (self.tape.emit_rr(6, 212, 2) == 1) &&
+            (self.tape.emit_rr(2, 213, 219) == 1) &&
+            (self.tape.emit_rr(7, 213, 2) == 1) &&
+            (self.tape.emit_rr(2, 214, 0) == 1) &&
+            (self.tape.emit_rr(3, 214, 218) == 1) &&
+            (self.tape.emit_rr(2, 215, 214) == 1) &&
+            (self.tape.emit_rr(6, 215, 2) == 1) &&
+            (self.tape.emit_rr(2, 217, 214) == 1) &&
+            (self.tape.emit_rr(7, 217, 2) == 1) &&
+            (self.tape.emit_rr(2, 221, 2) == 1) &&
+            (self.tape.emit_rr(4, 221, 217) == 1) &&
+            (self.tape.emit_rr(3, 213, 216) == 1) &&
+            (self.tape.emit_rrx_label(15, 213, 221, no_carry) == 1) &&
+            (self.tape.emit_rr(4, 213, 221) == 1) &&
+            (self.tape.emit_rr(3, 212, 215) == 1) &&
+            (self.tape.emit_rr(3, 212, 216) == 1) &&
+            (self.tape.emit_jump_label(12, dn) == 1) &&
+            (self.tape.define_label(no_carry) == 1) &&
+            (self.tape.emit_rr(3, 213, 217) == 1) &&
+            (self.tape.emit_rr(3, 212, 215) == 1) &&
+            (self.tape.define_label(dn) == 1) &&
+            (self.tape.emit_rr(2, 0, 212 + want_mod) == 1) &&
+            (self.tape.emit_ret() == 1);
+    }
 }

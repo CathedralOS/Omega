@@ -312,3 +312,52 @@ def deployments():
                               paths=['main.omg', 'one.omg', 'two.omg'],
                               build_sources=files_ok, build_entries=[(i, i) for i in range(len(PACKAGES))])
     yield 'non-core-numeric-policy-refused', wire, ROOTS, b'\0' + struct.pack('<II', 2, rows[0][1] + bad_policy_entry.rindex(b'|one|::Wrapping'))
+
+    # Unsigned division/modulo (including bit-63-set u64 operands and nonzero
+    # divisor obligations) and proved i32/u8 narrowing casts.
+    arith_entry = (
+        b'use {left}/one.omg; use {right}/two.omg; '
+        b'machine narrow_i32(v: i32)->u8 requires v >= 0 && v <= 255 { v as u8 } '
+        b'machine narrow_u64(code: u64)->i32 requires code <= 255 { code as i32 } '
+        b'machine div_var(x: u64, d: u64)->u64 requires d >= 1 { x / d } '
+        b'machine mod_var(x: u64, d: u64)->u64 requires d >= 1 { x % d } '
+        b'public machine entry_start()->u8 { '
+        b'let big: u64 = 18446744073709551615; '
+        b'let q_big: u64 = big / 256; '
+        b'let r_big: u8 = (big % 256) as u8; '
+        b'let q_hi: u64 = big / 9223372036854775808; '
+        b'let r_hi: u64 = big % 9223372036854775808; '
+        b'let q_var: u64 = div_var(1000042, 1000000); '
+        b'let r_var: u64 = mod_var(1000042, 1000000); '
+        b'let s: i32 = narrow_u64(r_var % 256); '
+        b'let b: u8 = narrow_i32(42); '
+        b'let ok: bool = (q_big == 72057594037927935) && (r_big == 255) && '
+        b'(q_hi == 1) && (r_hi == 9223372036854775807) && (q_var == 1) && (r_var == 42) && (s == 42) && (b == 42); '
+        b'transition ok { true -> |two|::two(|one|::one()), _ -> |two|::two(0) } }'
+    )
+    wire, roots, _, _ = case(left + right, entry=arith_entry)
+    yield 'unsigned-div-mod-and-narrow-casts', wire, roots, 42
+
+    for cname, body, code, marker in [
+        ('unsigned-div-zero-rejected',
+         b'use {left}/one.omg; use {right}/two.omg; '
+         b'public machine entry_start()->u8 { let x: u64 = 10 / 0; |two|::two(|one|::one()) }',
+         1, b'/ 0'),
+        ('unsigned-mod-unproved-divisor-refused',
+         b'use {left}/one.omg; use {right}/two.omg; '
+         b'machine f(x: u64, d: u64)->u64 { x % d } '
+         b'public machine entry_start()->u8 { |two|::two(|one|::one()) }',
+         2, b'%'),
+        ('unsigned-to-i32-unproved-refused',
+         b'use {left}/one.omg; use {right}/two.omg; '
+         b'machine f(x: u64)->i32 { x as i32 } '
+         b'public machine entry_start()->u8 { |two|::two(|one|::one()) }',
+         2, b'x as i32'),
+        ('i32-to-u8-unproved-refused',
+         b'use {left}/one.omg; use {right}/two.omg; '
+         b'machine f(v: i32)->u8 requires v >= 0 && v <= 256 { v as u8 } '
+         b'public machine entry_start()->u8 { |two|::two(|one|::one()) }',
+         2, b'v as u8'),
+    ]:
+        wire, roots, entry_start, _ = case(left + right, entry=body)
+        yield cname, wire, roots, b'\0' + struct.pack('<II', code, entry_start + body.index(marker))
