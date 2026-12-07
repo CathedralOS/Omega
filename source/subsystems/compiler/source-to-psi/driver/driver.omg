@@ -221,7 +221,7 @@ machine check_program_with_stats(
         disable_opt: bool,
         stats: @mutable |pir|::PipelineStats
     ) -> bool terminates? {
-        transition did <= prog.decl_count && did < 512 {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, project, ts, prog, mt, did, ir, cs, disable_opt, stats),
             _ -> |chk|::verify_program_termination(prog, cs)
         }
@@ -238,7 +238,7 @@ machine check_program_with_stats(
         disable_opt: bool,
         stats: @mutable |pir|::PipelineStats
     ) -> bool
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let ok: bool = !selects_body(prog, did, project)
             || check_body_with_stats(src, prog, mt, did, ts, ir, cs, disable_opt, stats);
         transition ok {
@@ -275,7 +275,7 @@ machine check_program(
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
     ) -> bool terminates? {
-        transition did <= prog.decl_count && did < 512 {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, project, ts, prog, mt, did, ir, cs),
             _ -> |chk|::verify_program_termination(prog, cs)
         }
@@ -290,7 +290,7 @@ machine check_program(
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
     ) -> bool
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let ok: bool = !selects_body(prog, did, project)
             || check_body(src, prog, mt, did, ts, ir, cs);
         transition ok {
@@ -429,7 +429,7 @@ public machine check_body(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool
-requires did < 512 terminates? {
+requires did < |arena|::MAX_DECLS terminates? {
     lower_decl_with_mono(src, prog, mt, did, ts, ir)
         && check_opt_and_publish_ir(prog, ir, cs, |popt|::OPT_ALL_CORE, |popt|::OPT_ALL_MASK).ok
 }
@@ -445,7 +445,7 @@ public machine check_body_with_stats(
     disable_opt: bool,
     stats: @mutable |pir|::PipelineStats
 ) -> bool
-requires did < 512 terminates? {
+requires did < |arena|::MAX_DECLS terminates? {
     let lowered: bool = lower_decl_with_mono(src, prog, mt, did, ts, ir);
     transition lowered {
         true -> run_check_and_opt(prog, ir, cs, disable_opt, stats),
@@ -478,7 +478,7 @@ public machine optimize_body(
     cs: @mutable |cst|::CheckState,
     disable_opt: bool
 ) -> bool
-requires did < 512 terminates? {
+requires did < |arena|::MAX_DECLS terminates? {
     let dmask: u64 = match disable_opt { true -> |popt|::OPT_ALL_MASK, _ -> 0 };
     lower_decl_with_mono(src, prog, mt, did, ts, ir)
         && check_opt_and_publish_ir(prog, ir, cs, |popt|::OPT_ALL_CORE, dmask).ok
@@ -492,7 +492,7 @@ machine lower_decl_with_mono(
     ts: @mutable |lex|::TokenStream,
     ir: @mutable |fir|::FlatIR
 ) -> bool
-requires did < 512 terminates? {
+requires did < |arena|::MAX_DECLS terminates? {
     let mid: u64 = prog.decls[did].mono_id;
     let sub: |mono|::TypeSubst = match mid > 0 {
         true -> |mono|::load_subst(mt, mid),
@@ -512,24 +512,24 @@ machine is_entry_start_decl_name(src: @[u8], s: u64, l: u64) -> bool terminates?
 }
 
 machine decl_is_user_pkg(prog: @|arena|::ProgramArena, d: |arena|::Decl) -> bool terminates? {
-    transition d.file_id > 0 && d.file_id < 64 {
+    transition d.file_id > 0 && d.file_id < |arena|::MAX_FILES {
         true -> (prog.mods.file_pkg_id[d.file_id] != |arena|::PKG_OMEGA),
         _ -> true
     }
 }
 
 machine decl_has_mono_gparam(prog: @|arena|::ProgramArena, did: u64) -> bool
-requires did < 512 terminates? {
+requires did < |arena|::MAX_DECLS terminates? {
     let d: |arena|::Decl = prog.decls[did];
     walk(prog, d.first_gparam, d.gparam_count, 0)
     machine walk(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64) -> bool terminates? {
-        transition k < gc && fg > 0 && fg < 256 && k < 32 && fg + k < 256 {
+        transition k < gc && fg > 0 && fg < |arena|::MAX_GPARAMS && k < 32 && fg + k < |arena|::MAX_GPARAMS {
             true -> step(prog, fg, gc, k),
             _ -> false
         }
     }
     machine step(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64) -> bool
-    requires fg < 256, k < 32, fg + k < 256 terminates? {
+    requires fg < |arena|::MAX_GPARAMS, k < 32, fg + k < |arena|::MAX_GPARAMS terminates? {
         transition prog.gparams[fg + k].kind != |arena|::GPARAM_LIFETIME {
             true -> true,
             _ -> walk(prog, fg, gc, k + 1)
@@ -538,12 +538,12 @@ requires did < 512 terminates? {
 }
 
 machine decl_is_generic_tpl(prog: @|arena|::ProgramArena, did: u64) -> bool
-requires did < 512 terminates? {
+requires did < |arena|::MAX_DECLS terminates? {
     let d: |arena|::Decl = prog.decls[did];
     let self_gen: bool = d.gparam_count > 0 && d.mono_origin_decl == 0
         && decl_has_mono_gparam(prog, did);
     let par: u64 = d.parent_decl;
-    let par_gen: bool = par > 0 && par < 512 && prog.decls[par].gparam_count > 0
+    let par_gen: bool = par > 0 && par < |arena|::MAX_DECLS && prog.decls[par].gparam_count > 0
         && prog.decls[par].mono_origin_decl == 0 && decl_has_mono_gparam(prog, par);
     self_gen || par_gen
 }
@@ -598,7 +598,7 @@ machine private_progress(
         did: u64,
         root: u64
     ) -> bool terminates? {
-        transition did <= prog.decl_count && did < 512 {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> one(src, efid, ens, enl, project, ts, prog, ir, cs, b, mt, did, root),
             _ -> |chk|::check_closed_progress(prog, b, root, cs)
         }
@@ -618,14 +618,14 @@ machine private_progress(
         did: u64,
         root: u64
     ) -> bool
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let body: bool = selects_body(prog, did, project);
         let entry: bool = body && match project {
             true -> decl_matches_entry(src, d, efid, ens, enl),
             _ -> is_main_decl_name(src, d.name_start, d.name_len)
         };
-        let next_root: u64 = match { !entry -> root, root == 0 -> did, _ -> 512 };
+        let next_root: u64 = match { !entry -> root, root == 0 -> did, _ -> |arena|::MAX_DECLS };
         let valid: bool = !body || (lower_decl_with_mono(src, prog, mt, did, ts, ir)
             && |chk|::check_and_retain_machine(prog, ir, b, cs));
         transition valid {
@@ -653,7 +653,7 @@ public machine prepare_private_progress(
 }
 
 public machine selects_body(prog: @|arena|::ProgramArena, did: u64, project: bool) -> bool
-requires did < 512 terminates? {
+requires did < |arena|::MAX_DECLS terminates? {
     let d: |arena|::Decl = prog.decls[did];
     d.kind == |arena|::DECL_MACHINE
         && (d.flags & |arena|::FLAG_HAS_BODY) != 0

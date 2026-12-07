@@ -8,9 +8,9 @@ public const UNPROVED: u8 = 233;
 public const STUCK: u8 = 234;
 
 public data Bodies {
-    entry: [u64; 512];
-    end: [u64; 512];
-    params: [u64; 512];
+    entry: [u64; 4096];
+    end: [u64; 4096];
+    params: [u64; 4096];
     code: [|fir|::Inst; 2048];
     count: u64;
     args: [u64; 1024];
@@ -21,13 +21,13 @@ public data Bodies {
 
 public machine retain(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: @mutable Bodies) -> bool terminates? {
     let did: u64 = ir.decl_id;
-    transition did > 0 && did < 512 && ir.block_count > 0 && ir.block_count < 128 && ir.inst_count > 0 && ir.inst_count < 1024
+    transition did > 0 && did < |arena|::MAX_DECLS && ir.block_count > 0 && ir.block_count < 128 && ir.inst_count > 0 && ir.inst_count < 1024
         && bodies.count < 2048 && ir.inst_count < 2048 - bodies.count
         && bodies.arg_count < 1024 && ir.call_arg_count < 1024 - bodies.arg_count {
         true -> start(prog, ir, bodies, did), _ -> false
     }
     machine start(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, b: @mutable Bodies, did: u64) -> bool
-    requires did < 512, b.count < 2048, ir.inst_count < 2048 - b.count, b.arg_count < 1024, ir.call_arg_count < 1024 - b.arg_count terminates? {
+    requires did < |arena|::MAX_DECLS, b.count < 2048, ir.inst_count < 2048 - b.count, b.arg_count < 1024, ir.call_arg_count < 1024 - b.arg_count terminates? {
         let base: u64 = b.count;
         let args: u64 = b.arg_count;
         b.entry[did] = base + 1;
@@ -78,9 +78,15 @@ public machine retain(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: 
             op.op == |fir|::OP_JUMP -> { op.arg0 = target(ir, op.arg0, base); },
             op.op == |fir|::OP_CALL -> { op.arg1 = match op.arg1 < 512 { true -> args + op.arg1, _ -> 1024 }; },
             op.op == |fir|::OP_STORE -> {
-                let ty: u64 = op.type_id as u64;
-                match |fir|::is_data_type(op.type_id) && ty >= 100 && ty < 612 {
-                    true -> { let record: u64 = ty - 100; op.imm = prog.decls[record].byte_size; }, _ -> {}
+                match |fir|::is_data_type(op.type_id) {
+                    true -> {
+                        let record: u64 = |fir|::data_decl_id(op.type_id);
+                        match record > 0 && record < |arena|::MAX_DECLS {
+                            true -> { op.imm = prog.decls[record].byte_size; },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
                 };
             },
             _ -> {}
@@ -232,19 +238,19 @@ machine value_op(op: |fir|::Inst, f: @mutable Frame) -> bool terminates? {
 // An observed branch is a wait when its other outcome can return normally.
 // Unknown calls or effects on that path leave the cause unproved.
 machine returns_directly(b: @Bodies, did: u64, pc: u64, fuel: u64) -> bool terminates? {
-    transition fuel > 0 && did < 512 && pc > 0 && pc < 2048 && b.entry[did] > 0 && pc >= b.entry[did] && pc <= b.end[did] {
+    transition fuel > 0 && did < |arena|::MAX_DECLS && pc > 0 && pc < 2048 && b.entry[did] > 0 && pc >= b.entry[did] && pc <= b.end[did] {
         true -> next(b, did, pc, fuel, b.code[pc]), _ -> false
     }
     machine next(b: @Bodies, did: u64, pc: u64, fuel: u64, op: |fir|::Inst) -> bool
     requires fuel > 0, pc < 2048 terminates? {
-        let ent: u64 = match op.arg0 > 0 && op.arg0 < 512 { true -> b.entry[op.arg0], _ -> 0 };
+        let ent: u64 = match op.arg0 > 0 && op.arg0 < |arena|::MAX_DECLS { true -> b.entry[op.arg0], _ -> 0 };
         transition {
             op.op == |fir|::OP_RETURN -> true,
             op.op == |fir|::OP_JUMP -> returns_directly(b, did, op.arg0, fuel - 1),
             // Computing a scalar or reading an argument for the success helper
             // cannot change the flag or prevent that helper from returning.
             op.op == |fir|::OP_NOP || op.op == |fir|::OP_CONST_INT || op.op == |fir|::OP_READ -> returns_directly(b, did, pc + 1, fuel - 1),
-            op.op == |fir|::OP_CALL && op.type_id == |fir|::TY_UNIT && op.arg0 > 0 && op.arg0 < 512 && op.imm == b.params[op.arg0]
+            op.op == |fir|::OP_CALL && op.type_id == |fir|::TY_UNIT && op.arg0 > 0 && op.arg0 < |arena|::MAX_DECLS && op.imm == b.params[op.arg0]
                 && ent > 0 && ent < 2048 && b.code[ent].op == |fir|::OP_RETURN
                 && b.code[ent].arg0 == 0 -> returns_directly(b, did, pc + 1, fuel - 1),
             _ -> false
@@ -331,7 +337,7 @@ machine save_slots(src: @[Value], base: u64, saved: @mutable SuspendedCalls, i: 
 }
 
 machine suspend_frame(f: @Frame, saved: @mutable SuspendedCalls, depth: u64, did: u64, pc: u64) -> bool
-requires depth < 8192, did < 512, pc < 2048 terminates? {
+requires depth < 8192, did < |arena|::MAX_DECLS, pc < 2048 terminates? {
     let first: u64 = saved.count;
     transition first <= 16384 {
         true -> {
@@ -374,7 +380,7 @@ machine restore(stack: @mutable Frames, call: SavedCall) -> bool terminates? {
 
 machine path(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool terminates? {
     let pos: u64 = mem.pos;
-    transition did < 512 && pc > 0 && pc < 2048 && pc >= b.entry[did] && pc <= b.end[did] && mem.steps < 8192 && depth <= 8192 {
+    transition did < |arena|::MAX_DECLS && pc > 0 && pc < 2048 && pc >= b.entry[did] && pc <= b.end[did] && mem.steps < 8192 && depth <= 8192 {
         true -> step(b, did, pc, stack, mem, depth), _ -> fail(mem, UNPROVED, pos)
     }
     machine step(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
@@ -423,20 +429,20 @@ machine path(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutabl
     requires pc < 2048 terminates? {
         // When only a unit return follows, the caller has no more work. Keep its
         // return address and run the callee in the same frame.
-        let tail: bool = did < 512 && pc < b.end[did] && pc < 2047 && b.code[pc + 1].op == |fir|::OP_RETURN && b.code[pc + 1].arg0 == 0;
+        let tail: bool = did < |arena|::MAX_DECLS && pc < b.end[did] && pc < 2047 && b.code[pc + 1].op == |fir|::OP_RETURN && b.code[pc + 1].arg0 == 0;
 
-        transition did < 512 && depth < 8192 && op.arg0 > 0 && op.arg0 < 512 && b.entry[op.arg0] > 0 && op.imm == b.params[op.arg0] && op.imm < 128 {
+        transition did < |arena|::MAX_DECLS && depth < 8192 && op.arg0 > 0 && op.arg0 < |arena|::MAX_DECLS && b.entry[op.arg0] > 0 && op.imm == b.params[op.arg0] && op.imm < 128 {
             true -> invoke(b, did, pc, op, stack, mem, depth, tail), _ -> fail(mem, UNPROVED, op.src_tok)
         }
     }
     machine invoke(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64, tail: bool) -> bool
-    requires pc < 2048, did < 512, op.arg0 < 512, depth < 8192 terminates? {
+    requires pc < 2048, did < |arena|::MAX_DECLS, op.arg0 < |arena|::MAX_DECLS, depth < 8192 terminates? {
         let next: u64 = match tail { true -> depth, _ -> depth + 1 };
         let entered: bool = enter(b, did, pc, op, stack, mem, depth, tail);
         transition entered { true -> path(b, op.arg0, b.entry[op.arg0], stack, mem, next), _ -> false }
     }
     machine enter(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64, tail: bool) -> bool
-    requires pc < 2048, did < 512, depth < 8192 terminates? {
+    requires pc < 2048, did < |arena|::MAX_DECLS, depth < 8192 terminates? {
         mutable child: Frame;
         child.at_entry = mem.changed;
         let bound: bool = bind_args(b, op, @stack.current, @mutable child, 0);
@@ -455,10 +461,10 @@ machine path(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutabl
 public machine verify(b: @Bodies, entry: u64) -> Result terminates? {
     transition {
         !b.needed -> Result { error: 0, pos: 0 },
-        entry > 0 && entry < 512 && b.entry[entry] > 0 && b.params[entry] == 0 -> run(b, entry),
+        entry > 0 && entry < |arena|::MAX_DECLS && b.entry[entry] > 0 && b.params[entry] == 0 -> run(b, entry),
         _ -> Result { error: UNPROVED, pos: 0 }
     }
-    machine run(b: @Bodies, did: u64) -> Result requires did < 512 terminates? {
+    machine run(b: @Bodies, did: u64) -> Result requires did < |arena|::MAX_DECLS terminates? {
         mutable frames: Frames;
         mutable mem: Memory;
         let ok: bool = path(b, did, b.entry[did], @mutable frames, @mutable mem, 0);

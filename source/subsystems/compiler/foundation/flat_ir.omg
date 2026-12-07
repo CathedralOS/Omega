@@ -79,15 +79,15 @@ public const TY_CALLABLE_INFO: u16 = 28;// |reflect|::CallableInfo descriptor (8
 public const TY_PARAM_INFO: u16 = 29;   // |reflect|::ParameterInfo descriptor (8 bytes, COPY_COPY, M16).
 public const TY_TYPE_KEY: u16 = 30;     // |reflect|::TypeKey static canonical key (8 bytes, COPY_COPY, M16).
 public const TY_CODE_LAYOUT: u16 = 31;  // Native code_layout::<M>() late metadata (8 bytes, COPY_COPY, M16).
-public const TY_DATA_BASE: u16 = 100;   // User `data` decl_id (1..511) has TypeId = 100 + decl_id.
+public const TY_DATA_BASE: u16 = 10000; // User `data` decl_id (1..4095) has TypeId = 10000 + decl_id.
 public const TY_UINT_BASE: u16 = 1000;  // Width-indexed unsigned `u<N>` / `uN` (N not in {8,16,32,64}): 1000 + N.
 public const TY_SINT_BASE: u16 = 1100;  // Width-indexed signed `i<N>` / `iN` (N not in {8,16,32,64}): 1100 + N.
 public const TY_QUAL_BASE: u16 = 2000;  // Domain-qualified type `T in D1 & D2`: 2000 + qual_slot (1..=127).
-public const TY_LAYOUT_BASE: u16 = 3000; // LayoutStorage<T, Policy>: 3000 + prog.types[] TypeId (1..=255).
+public const TY_LAYOUT_BASE: u16 = 3000; // LayoutStorage<T, Policy>: 3000 + prog.types[] TypeId (1..=511).
 public const TY_SIMD_BASE: u16 = 4000;   // Fixed-width Simd<T, N>: 4000 + prog.types[] TypeId (1..=255, M15).
-public const TY_CALLABLE_BASE: u16 = 5000; // Structural callable alias: 5000 + decl_id (1..=511, M16).
+public const TY_CALLABLE_BASE: u16 = 20000; // Structural callable alias: 20000 + decl_id (1..=4095, M16).
 public const TY_WITNESS_BASE: u16 = 6000;  // Opened existential `some` witness: 6000 + open_id (1..=255, M16).
-public const TY_PTR_BASE: u16 = 7000;      // Inert typed foreign pointer `Ptr<T>`: 7000 + elem_ty (M18).
+public const TY_PTR_BASE: u16 = 30000;     // Inert typed foreign pointer `Ptr<T>`: 30000 + elem_ty (M18).
 public const TY_OPAQUE_BASE: u16 = 8000;   // Foreign `Opaque` representation slot: 8000 + slot (1..=63, M18).
 public const TY_ACCESSOR_BASE: u16 = 9000; // Accessor<T> capability handle: 9000 + prog.types[] TypeId (1..=255).
 
@@ -109,11 +109,11 @@ public const INST_ARR_FIELD_INIT: u8 = 32;  // Intermediate element write of an 
 public const INST_BITS_RMW_READ: u8 = 128;  // Synthetic container read for LayoutStorage FPLAN_BITS read-modify-write.
 
 public machine is_data_type(ty: u16) -> bool terminates? {
-    ty > TY_DATA_BASE && ty < TY_UINT_BASE
+    ty > TY_DATA_BASE && ty < TY_DATA_BASE + (|arena|::MAX_DECLS as u16)
 }
 
 public machine data_decl_id(ty: u16) -> u64 terminates? {
-    transition ty > TY_DATA_BASE && ty < TY_UINT_BASE {
+    transition ty > TY_DATA_BASE && ty < TY_DATA_BASE + (|arena|::MAX_DECLS as u16) {
         true -> (ty - TY_DATA_BASE) as u64,
         _ -> 0
     }
@@ -197,7 +197,7 @@ public machine is_math_num_type(ty: u16) -> bool terminates? {
 public machine is_erased_type(prog: @|arena|::ProgramArena, ty: u16) -> bool terminates? {
     transition {
         ty >= TY_PROP && ty <= TY_SQUASH -> true,
-        ty > 0 && ty < 256 -> ((prog.types[ty].flags & |arena|::TYF_ERASED) != 0),
+        ty > 0 && (ty as u64) < |arena|::MAX_TYPES -> ((prog.types[ty].flags & |arena|::TYF_ERASED) != 0),
         _ -> false
     }
 }
@@ -207,15 +207,15 @@ public machine is_qual_type(ty: u16) -> bool terminates? {
 }
 
 public machine is_layout_storage_type(ty: u16) -> bool terminates? {
-    ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + 256
+    ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + (|arena|::MAX_TYPES as u16)
 }
 
 public machine is_callable_type(ty: u16) -> bool terminates? {
-    ty > TY_CALLABLE_BASE && ty < TY_CALLABLE_BASE + 512
+    ty > TY_CALLABLE_BASE && ty < TY_CALLABLE_BASE + (|arena|::MAX_DECLS as u16)
 }
 
 public machine callable_decl_id(ty: u16) -> u64 terminates? {
-    transition ty > TY_CALLABLE_BASE && ty < TY_CALLABLE_BASE + 512 {
+    transition ty > TY_CALLABLE_BASE && ty < TY_CALLABLE_BASE + (|arena|::MAX_DECLS as u16) {
         true -> (ty - TY_CALLABLE_BASE) as u64,
         _ -> 0
     }
@@ -237,7 +237,7 @@ public machine is_reflect_desc_type(ty: u16) -> bool terminates? {
 }
 
 public machine is_ptr_type(ty: u16) -> bool terminates? {
-    ty > TY_PTR_BASE && ty < TY_OPAQUE_BASE
+    ty > TY_PTR_BASE && (ty - TY_PTR_BASE) < TY_PTR_BASE
 }
 
 public machine is_opaque_type(ty: u16) -> bool terminates? {
@@ -252,18 +252,18 @@ public machine opaque_slot_id(ty: u16) -> u64 terminates? {
 }
 
 public machine layout_storage_tid(ty: u16) -> u64 terminates? {
-    transition ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + 256 {
+    transition ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + (|arena|::MAX_TYPES as u16) {
         true -> (ty - TY_LAYOUT_BASE) as u64,
         _ -> 0
     }
 }
 
 public machine is_accessor_type(ty: u16) -> bool terminates? {
-    ty > TY_ACCESSOR_BASE && ty < TY_ACCESSOR_BASE + 256
+    ty > TY_ACCESSOR_BASE && ty < TY_ACCESSOR_BASE + (|arena|::MAX_TYPES as u16)
 }
 
 public machine accessor_tid(ty: u16) -> u64 terminates? {
-    transition ty > TY_ACCESSOR_BASE && ty < TY_ACCESSOR_BASE + 256 {
+    transition ty > TY_ACCESSOR_BASE && ty < TY_ACCESSOR_BASE + (|arena|::MAX_TYPES as u16) {
         true -> (ty - TY_ACCESSOR_BASE) as u64,
         _ -> 0
     }
@@ -322,7 +322,7 @@ public machine simd_code_to_elem(code: u64) -> u16 terminates? {
 
 public machine simd_elem_ty_of(ty: u16) -> u16 terminates? {
     let tid: u64 = simd_tid(ty);
-    transition tid >= 8 && tid < 256 {
+    transition tid >= 8 && tid < |arena|::MAX_TYPES {
         true -> simd_code_to_elem(tid >> 3),
         _ -> TY_NONE
     }
@@ -330,7 +330,7 @@ public machine simd_elem_ty_of(ty: u16) -> u16 terminates? {
 
 public machine simd_lane_count_of(ty: u16) -> u64 terminates? {
     let tid: u64 = simd_tid(ty);
-    transition tid >= 8 && tid < 256 {
+    transition tid >= 8 && tid < |arena|::MAX_TYPES {
         true -> match (tid & 7) {
             1 -> 2,
             2 -> 4,
@@ -393,7 +393,7 @@ public machine intern_simd_type(prog: @mutable |arena|::ProgramArena, elem_ty: u
             byte_size: total_sz,
             align: total_sz
         });
-        transition tid > 0 && tid < 256 {
+        transition tid > 0 && (tid as u64) < |arena|::MAX_TYPES {
             true -> (TY_SIMD_BASE + (ec * 8 + lc)),
             _ -> TY_NONE
         }
@@ -436,13 +436,13 @@ public machine type_cleanup_decl(prog: @|arena|::ProgramArena, ty: u16) -> u64 t
         prog.qual_types[slot].cleanup_decl
     }
     machine read_d_cl(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
-        transition did > 0 && did < 512 {
+        transition did > 0 && did < |arena|::MAX_DECLS {
             true -> read_d(prog, did),
             _ -> 0
         }
     }
     machine read_d(prog: @|arena|::ProgramArena, did: u64) -> u64
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         prog.decls[did].const_val
     }
 }
@@ -633,7 +633,7 @@ public machine resolve_domain_list_mask(src: @[u8], prog: @|arena|::ProgramArena
 // A declaration-owned spelling resolves each name against that file and its imports.
 // A zero owner preserves the unscoped lookup for the raw carrier readers.
 machine domain_bit_visible(prog: @|arena|::ProgramArena, carrier: u16, file: u64, target: u64, bit: u8) -> u8
-requires file < 64, target < 64, bit < 64 terminates? {
+requires file < |arena|::MAX_FILES, target < |arena|::MAX_FILES, bit < 64 terminates? {
     let dom: |arena|::DomainEntry = prog.domains[bit as u64];
     let did: u64 = dom.decl_id;
     transition (carrier == 0 || domain_carrier_matches(prog, dom.carrier_ty, carrier))
@@ -644,18 +644,18 @@ requires file < 64, target < 64, bit < 64 terminates? {
 }
 
 machine declared_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carrier: u16, start: u64, len: u64, file: u64) -> u8
-requires file > 0, file < 64 terminates? {
+requires file > 0, file < |arena|::MAX_FILES terminates? {
     let name: |arena|::QualNameSpan = |arena|::split_file_qual_span(src, start, len);
     let target: u64 = match name.is_qual {
         true -> |arena|::resolve_file_alias(src, prog, file, name.alias_s, name.alias_l),
         _ -> file
     };
-    let ubit: u8 = match target > 0 && target < 64 && prog.domain_count >= 4 {
+    let ubit: u8 = match target > 0 && target < |arena|::MAX_FILES && prog.domain_count >= 4 {
         true -> lookup_user_domain_exact_file(src, prog, carrier, name.name_s, name.name_l, target),
         _ -> 0
     };
     transition {
-        ubit >= 4 && ubit < 64 && target > 0 && target < 64 -> domain_bit_visible(prog, carrier, file, target, ubit),
+        ubit >= 4 && ubit < 64 && target > 0 && target < |arena|::MAX_FILES -> domain_bit_visible(prog, carrier, file, target, ubit),
         _ -> builtin_declared_bit(src, prog, file, name)
     }
     machine builtin_declared_bit(src: @[u8], prog: @|arena|::ProgramArena, file: u64, name: |arena|::QualNameSpan) -> u8 terminates? {
@@ -677,12 +677,12 @@ requires file > 0, file < 64 terminates? {
     }
     machine is_numeric_policy_import(src: @[u8], prog: @|arena|::ProgramArena, file: u64, alias_s: u64, alias_l: u64) -> bool terminates? {
         let imp: u64 = |arena|::find_file_import(src, prog, file, alias_s, alias_l);
-        transition imp > 0 && imp < 128 {
+        transition imp > 0 && imp < |arena|::MAX_IMPORTS {
             true -> chk_np(src, prog, imp),
             _ -> false
         }
         machine chk_np(src: @[u8], prog: @|arena|::ProgramArena, imp: u64) -> bool
-        requires imp < 128 terminates? {
+        requires imp < |arena|::MAX_IMPORTS terminates? {
             let rs: u64 = prog.mods.imp_root_start[imp];
             let rl: u64 = prog.mods.imp_root_len[imp];
             let rel_s: u64 = match prog.mods.imp_rel_len[imp] > 0 { true -> prog.mods.imp_rel_start[imp], _ -> prog.imports[imp].path_start };
@@ -696,7 +696,7 @@ requires file > 0, file < 64 terminates? {
 
 public machine lookup_domain_bit_checked(src: @[u8], prog: @|arena|::ProgramArena, carrier: u16, start: u64, len: u64, file: u64) -> u8 terminates? {
     transition {
-        file > 0 && file < 64 -> declared_domain_bit(src, prog, carrier, start, len, file),
+        file > 0 && file < |arena|::MAX_FILES -> declared_domain_bit(src, prog, carrier, start, len, file),
         file == 0 -> lookup_domain_bit(src, prog, carrier, start, len),
         _ -> 0
     }
@@ -1616,11 +1616,11 @@ machine span_eq_lit_ir(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminate
 public machine domain_carrier_matches(prog: @|arena|::ProgramArena, dom_carrier: u16, base_ty: u16) -> bool terminates? {
     transition {
         dom_carrier == 0 || dom_carrier == base_ty -> true,
-        dom_carrier > 26 && dom_carrier < 256 -> check_interned(prog, dom_carrier as u64, base_ty),
+        dom_carrier > 26 && (dom_carrier as u64) < |arena|::MAX_TYPES -> check_interned(prog, dom_carrier as u64, base_ty),
         _ -> false
     }
     machine check_interned(prog: @|arena|::ProgramArena, tid: u64, base_ty: u16) -> bool
-    requires tid < 256 terminates? {
+    requires tid < |arena|::MAX_TYPES terminates? {
         let k: u8 = prog.types[tid].kind;
         transition {
             k == |arena|::TYK_SLICE && base_ty == TY_SLICE -> true,

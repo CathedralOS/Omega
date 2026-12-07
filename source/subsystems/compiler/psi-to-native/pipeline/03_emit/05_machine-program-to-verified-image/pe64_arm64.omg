@@ -21,6 +21,7 @@ at RVA 0x11000 / file 0x10200), targeting `IMAGE_FILE_MACHINE_ARM64 (0xAA64)`.
   6. `brk #0`
 */
 
+use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
@@ -147,7 +148,7 @@ machine write_pe_headers(img: @mutable Pe64Arm64Image) terminates? {
     put_u32(img, 212, 512);                      // SizeOfHeaders = 0x200
     put_u16(img, 220, 3);                        // Subsystem = Windows Console
     put_u16(img, 222, 33120);                    // DllCharacteristics = 0x8160
-    put_u64(img, 224, 1048576); put_u64(img, 232, 65536);
+    put_u64(img, 224, 33554432); put_u64(img, 232, 65536);
     put_u64(img, 240, 1048576); put_u64(img, 248, 4096);
     put_u32(img, 260, 16);                       // NumberOfRvaAndSizes
 
@@ -195,12 +196,12 @@ requires out.len <= 65512 terminates? {
 
 public machine emit_pe64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Pe64Arm64Image) -> bool terminates? {
     reset_pe64_arm64(img);
-    transition out.ok && out.len > 0 && out.len <= PE64_ARM64_MAX_CODE && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && out.len > 0 && out.len <= PE64_ARM64_MAX_CODE && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, img),
         _ -> false
     }
     machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable Pe64Arm64Image) -> bool
-    requires out.len <= 65512, did < 512 terminates? {
+    requires out.len <= 65512, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], img),
             _ -> false
@@ -246,13 +247,13 @@ public machine emit_pe64_arm64_debug(
     img: @mutable Pe64Arm64Image
 ) -> bool terminates? {
     reset_pe64_arm64(img);
-    transition out.ok && out.len > 0 && out.len <= 63464 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && out.len > 0 && out.len <= 63464 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, ut, lm, pdb_name, img),
         _ -> false
     }
 
     machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Arm64Image) -> bool
-    requires out.len <= 63464, did < 512 terminates? {
+    requires out.len <= 63464, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], ut, lm, pdb_name, img),
             _ -> false
@@ -328,7 +329,7 @@ public machine emit_pe64_arm64_debug(
         put_u32(img, 208, 81920);                    // SizeOfImage = 0x14000
         put_u32(img, 212, 1024);                     // SizeOfHeaders = 1024
         put_u16(img, 220, 3); put_u16(img, 222, 33120);
-        put_u64(img, 224, 1048576); put_u64(img, 232, 65536);
+        put_u64(img, 224, 33554432); put_u64(img, 232, 65536);
         put_u64(img, 240, 1048576); put_u64(img, 248, 4096);
         put_u32(img, 260, 16);
         // DataDirectory[1] Import, [3] Exception (.pdata), [6] Debug, [12] IAT:

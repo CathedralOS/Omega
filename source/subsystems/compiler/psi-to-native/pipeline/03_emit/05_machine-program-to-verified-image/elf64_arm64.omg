@@ -20,6 +20,7 @@ Exact ELF64 layout (load address 0x400000, 64 KiB page alignment):
   - 0x88..total_len: `OutputBuffer.bytes[0..out.len]` verbatim (4-byte aligned).
 */
 
+use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
@@ -128,12 +129,12 @@ requires out.len <= |emit|::OUT_BUF_CAP terminates? {
 
 public machine emit_elf64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Elf64Arm64Image) -> bool terminates? {
     reset_elf64_arm64(img);
-    transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= |emit|::OUT_BUF_CAP && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= |emit|::OUT_BUF_CAP && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, img),
         _ -> false
     }
     machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable Elf64Arm64Image) -> bool
-    requires out.len <= |emit|::OUT_BUF_CAP, did < 512 terminates? {
+    requires out.len <= |emit|::OUT_BUF_CAP, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], img),
             _ -> false
@@ -207,13 +208,13 @@ public machine emit_elf64_arm64_debug(
     img: @mutable Elf64Arm64Image
 ) -> bool terminates? {
     reset_elf64_arm64(img);
-    transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= 57344 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= 57344 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, ut, lm, src_name, img),
         _ -> false
     }
 
     machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable Elf64Arm64Image) -> bool
-    requires out.len <= 57344, did < 512 terminates? {
+    requires out.len <= 57344, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], ut, lm, src_name, img),
             _ -> false

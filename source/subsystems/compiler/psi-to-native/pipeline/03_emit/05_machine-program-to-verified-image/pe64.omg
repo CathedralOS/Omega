@@ -40,6 +40,7 @@ Tested in `source/mark3/pass4_emit/pe64_test.omg` and executed natively on
 Windows x86-64.
 */
 
+use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
@@ -158,7 +159,7 @@ machine write_headers(img: @mutable Pe64Image) terminates? {
     put_u32(img, 208, 208896);       // SizeOfImage = 0x33000 (hdr 0x1000 + .text 0x10000 + .idata 0x1000 + .bss 0x21000)
     put_u32(img, 212, 512);
     put_u16(img, 220, 3); put_u16(img, 222, 33120);
-    put_u64(img, 224, 1048576); put_u64(img, 232, 65536);
+    put_u64(img, 224, 33554432); put_u64(img, 232, 65536);
     put_u64(img, 240, 1048576); put_u64(img, 248, 4096);
     put_u32(img, 260, 16);
 
@@ -428,12 +429,12 @@ public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mu
     let prev_end: u64 = img.dirty_code_end;
     img.len = 0;
     img.ok = false;
-    transition out.ok && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, prev_end, img),
         _ -> false
     }
     machine check_main(out: @|emit|::OutputBuffer, did: u64, prev_end: u64, img: @mutable Pe64Image) -> bool
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> build_img(out, out.decl_offsets[did], prev_end, img),
             _ -> false
@@ -708,7 +709,7 @@ public machine emit_pe64_dynamic(
             && |slab|::img_view_put_u32_le(img, b, 212, 1024)
             && |slab|::img_view_put_u16_le(img, b, 220, 3)
             && |slab|::img_view_put_u16_le(img, b, 222, 33120)
-            && |slab|::img_view_put_u64_le(img, b, 224, 1048576)
+            && |slab|::img_view_put_u64_le(img, b, 224, 33554432)
             && |slab|::img_view_put_u64_le(img, b, 232, 65536)
             && |slab|::img_view_put_u64_le(img, b, 240, 1048576)
             && |slab|::img_view_put_u64_le(img, b, 248, 4096)
@@ -809,13 +810,13 @@ public machine emit_pe64_debug(
     img: @mutable Pe64Image
 ) -> bool terminates? {
     reset_pe64(img);
-    transition out.ok && out.len > 0 && out.len <= 63152 && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && out.len > 0 && out.len <= 63152 && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, ut, lm, pdb_name, img),
         _ -> false
     }
 
     machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
-    requires out.len <= 63152, did < 512 terminates? {
+    requires out.len <= 63152, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], ut, lm, pdb_name, img),
             _ -> false
@@ -914,7 +915,7 @@ public machine emit_pe64_debug(
         put_u32(img, 208, 147456);       // SizeOfImage = 0x24000
         put_u32(img, 212, 1024);         // SizeOfHeaders = 1024 (0x400)
         put_u16(img, 220, 3); put_u16(img, 222, 33120);
-        put_u64(img, 224, 1048576); put_u64(img, 232, 65536);
+        put_u64(img, 224, 33554432); put_u64(img, 232, 65536);
         put_u64(img, 240, 1048576); put_u64(img, 248, 4096);
         put_u32(img, 260, 16);
 
@@ -2421,7 +2422,7 @@ public machine emit_pe64_from_output_linked(
     img: @mutable |slab|::ImageView,
     b: @mutable [u8]
 ) -> Pe64LinkedLayout terminates? {
-    transition out.ok && out.len > 0 && out.len <= |emit|::OUT_BUF_CAP && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && out.len > 0 && out.len <= |emit|::OUT_BUF_CAP && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, img, b),
         _ -> fail_out(img)
     }
@@ -2432,7 +2433,7 @@ public machine emit_pe64_from_output_linked(
         pe_fail_linked_layout()
     }
     machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> Pe64LinkedLayout
-    requires out.len > 0, out.len <= |emit|::OUT_BUF_CAP, did < 512 terminates? {
+    requires out.len > 0, out.len <= |emit|::OUT_BUF_CAP, did < |arena|::MAX_DECLS terminates? {
         let main_off: u64 = out.decl_offsets[did];
         transition out.decl_emitted[did] == 1 && main_off < out.len {
             true -> build_spec_and_emit(out, main_off, img, b),

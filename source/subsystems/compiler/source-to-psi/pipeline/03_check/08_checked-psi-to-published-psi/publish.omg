@@ -58,22 +58,22 @@ machine fail_meta(code: u8, did: u64) -> PublishedBodyMeta terminates? {
 }
 
 machine boundary_owner_of_callee(prog: @|arena|::ProgramArena, callee_did: u64) -> u64 terminates? {
-    transition callee_did > 0 && callee_did < 512 && callee_did <= prog.decl_count {
+    transition callee_did > 0 && callee_did < |arena|::MAX_DECLS && callee_did <= prog.decl_count {
         true -> inspect_decl(prog, callee_did),
         _ -> 0
     }
     machine inspect_decl(prog: @|arena|::ProgramArena, did: u64) -> u64
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_bop: bool = (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0;
         let par: u64 = d.parent_decl;
-        transition is_bop && par > 0 && par < 512 {
+        transition is_bop && par > 0 && par < |arena|::MAX_DECLS {
             true -> check_parent(prog, par),
             _ -> 0
         }
     }
     machine check_parent(prog: @|arena|::ProgramArena, par: u64) -> u64
-    requires par < 512 terminates? {
+    requires par < |arena|::MAX_DECLS terminates? {
         transition prog.decls[par].kind == |arena|::DECL_BOUNDARY {
             true -> par,
             _ -> 0
@@ -173,7 +173,7 @@ public machine publish_checked_body(
         ir: @|fir|::FlatIR,
         cs: @|cst|::CheckState
     ) -> PublishedBodyMeta terminates? {
-        let decl_bad: bool = ir.decl_id == 0 || ir.decl_id >= 512
+        let decl_bad: bool = ir.decl_id == 0 || ir.decl_id >= |arena|::MAX_DECLS
             || (prog.decl_count > 0 && ir.decl_id > prog.decl_count);
         let body_empty: bool = ir.block_count == 0 || ir.inst_count == 0;
         transition decl_bad {

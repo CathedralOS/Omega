@@ -7,6 +7,7 @@ LayoutPlan validation (`validate_layout_plan`), `CLayout<T>` / `PackedLayout<T>`
 */
 
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
 
 public data NameArgsSpan [copy] {
     name_s: u64;
@@ -181,21 +182,21 @@ machine has_stub_members(prog: @|arena|::ProgramArena, d: |arena|::Decl) -> bool
     let first: u64 = d.first_member;
     transition {
         d.member_count == 0 || first == 0 -> false,
-        (d.flags & |arena|::FLAG_IS_SUM) != 0 -> (first < 128 && prog.variants[first].name_len == 0),
-        _ -> (first < 512 && prog.members[first].type_len == 0)
+        (d.flags & |arena|::FLAG_IS_SUM) != 0 -> (first < |arena|::MAX_VARIANTS && prog.variants[first].name_len == 0),
+        _ -> (first < |arena|::MAX_MEMBERS && prog.members[first].type_len == 0)
     }
 }
 
 machine find_data_before(src: @[u8], prog: @|arena|::ProgramArena, start: u64, len: u64, max_did: u64) -> u64 terminates? {
     walk(src, prog, start, len, max_did, 1)
     machine walk(src: @[u8], prog: @|arena|::ProgramArena, start: u64, len: u64, max_did: u64, i: u64) -> u64 terminates? {
-        transition i <= prog.decl_count && i < 512 {
+        transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
             true -> step(src, prog, start, len, max_did, i),
             _ -> 0
         }
     }
     machine step(src: @[u8], prog: @|arena|::ProgramArena, start: u64, len: u64, max_did: u64, i: u64) -> u64
-    requires i < 512 terminates? {
+    requires i < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[i];
         let afid: u64 = prog.mods.active_fid;
         let fid_ok: bool = afid == 0 || d.file_id == afid;
@@ -324,13 +325,13 @@ machine resolve_scalar_tid(src: @[u8], start: u64, len: u64) -> u16 terminates? 
 machine lookup_decl_layout_flags(prog: @|arena|::ProgramArena, did: u64) -> u8 terminates? {
     walk(prog, did, 32)
     machine walk(prog: @|arena|::ProgramArena, did: u64, i: u64) -> u8 terminates? {
-        transition i <= prog.type_count && i < 256 {
+        transition i <= prog.type_count && i < |arena|::MAX_TYPES {
             true -> step(prog, did, i),
             _ -> 0
         }
     }
     machine step(prog: @|arena|::ProgramArena, did: u64, i: u64) -> u8
-    requires i < 256 terminates? {
+    requires i < |arena|::MAX_TYPES terminates? {
         let te: |arena|::TypeEntry = prog.types[i];
         transition (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && te.decl_id == did {
             true -> te.layout_flags,
@@ -347,13 +348,13 @@ requires td < |arena|::MAX_DECLS, e_slot < 256 terminates? {
     let mc: u64 = prog.decls[td].member_count;
     transition {
         kind == |arena|::FPLAN_BITS -> (((prog.layout_plans.entry_aux[e_slot] >> 32) & 255) / 8),
-        kind == |arena|::FPLAN_AT && fkey < mc && fm <= |arena|::MAX_MEMBERS && fkey < 512 && fm + fkey < |arena|::MAX_MEMBERS -> read_f_sz(prog, fm + fkey),
+        kind == |arena|::FPLAN_AT && fkey < mc && fm <= |arena|::MAX_MEMBERS && fkey < |arena|::MAX_MEMBERS && fm + fkey < |arena|::MAX_MEMBERS -> read_f_sz(prog, fm + fkey),
         _ -> 0
     }
     machine read_f_sz(prog: @|arena|::ProgramArena, m_slot: u64) -> u64
-    requires m_slot < 512 terminates? {
+    requires m_slot < |arena|::MAX_MEMBERS terminates? {
         let fty: u64 = prog.members[m_slot].type_id as u64;
-        transition fty > 0 && fty < 256 {
+        transition fty > 0 && fty < |arena|::MAX_TYPES {
             true -> prog.types[fty].byte_size,
             _ -> 0
         }
@@ -495,18 +496,18 @@ public machine validate_layout_plan(prog: @mutable |arena|::ProgramArena, plan_i
     }
     machine walk_cov(prog: @mutable |arena|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, fm: u64, mc: u64, f: u64, leaf_sum: u64, acc_lfl: u8, err_pos: u64) -> bool
     requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS terminates? {
-        transition f < mc && fm + f < 512 {
+        transition f < mc && f < |arena|::MAX_MEMBERS && fm + f < |arena|::MAX_MEMBERS {
             true -> step_cov(prog, pid, td, sz, fe, ec, fm, mc, f, fm + f, leaf_sum, acc_lfl, err_pos),
             _ -> commit_v(prog, pid, td, sz, leaf_sum, acc_lfl)
         }
     }
     machine step_cov(prog: @mutable |arena|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, fm: u64, mc: u64, f: u64, m_slot: u64, leaf_sum: u64, acc_lfl: u8, err_pos: u64) -> bool
-    requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, f < 512, m_slot < 512 terminates? {
+    requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, f < |arena|::MAX_MEMBERS, m_slot < |arena|::MAX_MEMBERS terminates? {
         let is_er: bool = (prog.member_flags[m_slot] & |arena|::MEMBER_ERASED) != 0;
         let fty: u64 = prog.members[m_slot].type_id as u64;
-        let fsz: u64 = match !is_er && fty > 0 && fty < 256 { true -> prog.types[fty].byte_size, _ -> 0 };
-        let flfl: u8 = match !is_er && fty > 0 && fty < 256 { true -> prog.types[fty].layout_flags, _ -> |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID };
-        let fbits: u64 = match !is_er && fty > 0 && fty < 256 && prog.types[fty].bit_width > 0 { true -> prog.types[fty].bit_width, _ -> match fsz <= 8 { true -> fsz * 8, _ -> 0 } };
+        let fsz: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES { true -> prog.types[fty].byte_size, _ -> 0 };
+        let flfl: u8 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES { true -> prog.types[fty].layout_flags, _ -> |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID };
+        let fbits: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES && prog.types[fty].bit_width > 0 { true -> prog.types[fty].bit_width, _ -> match fsz <= 8 { true -> fsz * 8, _ -> 0 } };
         let cov: bool = is_er || plan_covers_field(prog, fe, ec, f, fbits);
         let n_sum: u64 = match leaf_sum <= 1000000 && fsz <= 1000000 { true -> leaf_sum + fsz, _ -> leaf_sum };
         transition cov {
@@ -551,17 +552,17 @@ public machine build_and_intern_layout_storage(prog: @mutable |arena|::ProgramAr
     }
     machine walk_f(prog: @mutable |arena|::ProgramArena, td: u64, pkind: u16, fm: u64, mc: u64, fe: u64, k: u64, cur_off: u64, max_al: u64, err_pos: u64) -> u16
     requires td < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256 terminates? {
-        transition k < mc && fm + k < 512 {
+        transition k < mc && fm + k < |arena|::MAX_MEMBERS {
             true -> step_f(prog, td, pkind, fm, mc, fe, k, fm + k, cur_off, max_al, err_pos),
             _ -> commit_plan(prog, td, pkind, fe, cur_off, max_al, err_pos)
         }
     }
     machine step_f(prog: @mutable |arena|::ProgramArena, td: u64, pkind: u16, fm: u64, mc: u64, fe: u64, k: u64, m_slot: u64, cur_off: u64, max_al: u64, err_pos: u64) -> u16
-    requires td < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256, k < 64, m_slot < 512 terminates? {
+    requires td < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256, k < 64, m_slot < |arena|::MAX_MEMBERS terminates? {
         let is_er: bool = (prog.member_flags[m_slot] & |arena|::MEMBER_ERASED) != 0;
         let fty: u64 = prog.members[m_slot].type_id as u64;
-        let fsz: u64 = match !is_er && fty > 0 && fty < 256 { true -> prog.types[fty].byte_size, _ -> 0 };
-        let fal: u64 = match !is_er && fty > 0 && fty < 256 && prog.types[fty].align > 0 { true -> prog.types[fty].align, _ -> 1 };
+        let fsz: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES { true -> prog.types[fty].byte_size, _ -> 0 };
+        let fal: u64 = match !is_er && fty > 0 && fty < |arena|::MAX_TYPES && prog.types[fty].align > 0 { true -> prog.types[fty].align, _ -> 1 };
         let off: u64 = match pkind == 2 { true -> cur_off, _ -> |arena|::align_up(cur_off, fal) };
         let next_al: u64 = match pkind == 2 { true -> 1, _ -> match fal > max_al { true -> fal, _ -> max_al } };
         let ok_e: bool = is_er || |arena|::push_layout_entry(@mutable prog.layout_plans, k as u16, |arena|::FPLAN_AT, off, 0, 0) > 0;
@@ -592,7 +593,7 @@ public machine build_and_intern_layout_storage(prog: @mutable |arena|::ProgramAr
         let ck: u8 = prog.decls[td].copy_kind;
         let bsz: u64 = prog.layout_plans.plan_size_fixed[pid];
         let pal: u64 = prog.layout_plans.plan_align[pid];
-        let inner_tid: u16 = (100 + td) as u16;
+        let inner_tid: u16 = |fir|::TY_DATA_BASE + (td as u16);
         |arena|::intern_type(prog, |arena|::TypeEntry {
             kind: |arena|::TYK_LAYOUT_STORAGE,
             flags: 0,
@@ -640,13 +641,13 @@ public machine unwrap_alias_name(src: @[u8], prog: @|arena|::ProgramArena, s0: u
             true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_ALIAS, false, qn.name_s, qn.name_l),
             _ -> 0
         };
-        transition d < 8 && aid > 0 && aid < 512 {
+        transition d < 8 && aid > 0 && aid < |arena|::MAX_DECLS {
             true -> step(src, prog, aid, d),
             _ -> NameArgsSpan { name_s: s, name_l: l, args_s: qn.args_s, args_l: qn.args_l }
         }
     }
     machine step(src: @[u8], prog: @|arena|::ProgramArena, aid: u64, d: u64) -> NameArgsSpan
-    requires aid < 512, d < 8 terminates? {
+    requires aid < |arena|::MAX_DECLS, d < 8 terminates? {
         let ad: |arena|::Decl = prog.decls[aid];
         transition ad.alias_type_len > 0 {
             true -> walk(src, prog, ad.alias_type_start, ad.alias_type_len, d + 1),
@@ -700,8 +701,8 @@ public machine resolve_accessor_type(src: @[u8], prog: @mutable |arena|::Program
         let eff_ety: u16 = match {
             sc > 0 -> sc,
             ls > 0 -> ls,
-            did > 0 && did < 512 -> intern_data_tid(prog, did),
-            _ -> 100
+            did > 0 && did < |arena|::MAX_DECLS -> intern_data_tid(prog, did),
+            _ -> |fir|::TY_DATA_BASE
         };
         |arena|::intern_type(prog, |arena|::TypeEntry {
             kind: |arena|::TYK_ACCESSOR,
@@ -718,7 +719,7 @@ public machine resolve_accessor_type(src: @[u8], prog: @mutable |arena|::Program
         })
     }
     machine intern_data_tid(prog: @mutable |arena|::ProgramArena, did: u64) -> u16
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let al: u64 = match d.align == 0 { true -> 1, _ -> d.align };
         let kind: u8 = match (d.flags & |arena|::FLAG_IS_SUM) != 0 { true -> |arena|::TYK_SUM, _ -> |arena|::TYK_RECORD };
@@ -784,16 +785,16 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |arena|::P
     }
     machine resolve_custom_policy(src: @[u8], prog: @mutable |arena|::ProgramArena, td: u64, pn_s: u64, pn_l: u64, pa_s: u64, pa_l: u64, err_pos: u64) -> u16 terminates? {
         let sat_did: u64 = lookup_decl_qual_or_scoped(src, prog, 0, |arena|::DECL_SATISFIES, pn_s, pn_l);
-        transition td < 512 && sat_did > 0 && sat_did < 512 {
+        transition td < |arena|::MAX_DECLS && sat_did > 0 && sat_did < |arena|::MAX_DECLS {
             true -> check_sat_target(src, prog, td, sat_did, pa_s, pa_l, err_pos),
             _ -> 0
         }
     }
     machine check_sat_target(src: @[u8], prog: @mutable |arena|::ProgramArena, td: u64, sat_did: u64, pa_s: u64, pa_l: u64, err_pos: u64) -> u16
-    requires td < 512, sat_did < 512 terminates? {
+    requires td < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS terminates? {
         let sd: |arena|::Decl = prog.decls[sat_did];
         let k_fl: [u8; 11] = "FixedLayout";
-        let resolved_tdid: u64 = match sd.const_val < 512 && sd.const_val > 0 {
+        let resolved_tdid: u64 = match sd.const_val < |arena|::MAX_DECLS && sd.const_val > 0 {
             true -> match prog.decls[sd.const_val].kind == |arena|::DECL_TRAIT {
                 true -> sd.const_val,
                 _ -> 0
@@ -802,7 +803,7 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |arena|::P
         };
         let tr_sp: NameArgsSpan = split_name_and_args(src, sd.alias_type_start, sd.alias_type_len);
         let tr_qn: NameArgsSpan = strip_qual_span(src, tr_sp.name_s, tr_sp.name_l);
-        let is_fl: bool = match resolved_tdid > 0 && resolved_tdid < 512 {
+        let is_fl: bool = match resolved_tdid > 0 && resolved_tdid < |arena|::MAX_DECLS {
             true -> {
                 let td_decl: |arena|::Decl = prog.decls[resolved_tdid];
                 span_eq_lit(src, td_decl.name_start, td_decl.name_len, @k_fl[..])
@@ -813,7 +814,7 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |arena|::P
         let args_l: u64 = match resolved_tdid > 0 { true -> sd.alias_type_len, _ -> tr_sp.args_l };
         let tgt_ok: bool = match args_l > 0 {
             true -> {
-                let sat_tgt: u64 = find_target_data(src, prog, args_s, args_l, 512);
+                let sat_tgt: u64 = find_target_data(src, prog, args_s, args_l, |arena|::MAX_DECLS);
                 sat_tgt == td || (sat_tgt == 0 && sd.gparam_count > 0)
             },
             _ -> false
@@ -825,7 +826,7 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |arena|::P
         }
     }
     machine intern_pending_plan(prog: @mutable |arena|::ProgramArena, td: u64, sat_did: u64, pa_s: u64, pa_l: u64, phash: u64, err_pos: u64) -> u16
-    requires td < 512, sat_did < 512 terminates? {
+    requires td < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS terminates? {
         let ex: u16 = |arena|::lookup_layout_plan_hashed(@prog.layout_plans, td as u16, sat_did as u16, phash);
         transition ex > 0 && (ex as u64) < 64 {
             true -> reuse_plan(prog, td, ex as u64),
@@ -833,7 +834,7 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |arena|::P
         }
     }
     machine reuse_plan(prog: @mutable |arena|::ProgramArena, td: u64, pid: u64) -> u16
-    requires td < 512, pid < 64 terminates? {
+    requires td < |arena|::MAX_DECLS, pid < 64 terminates? {
         let pfl: u8 = prog.layout_plans.plan_flags[pid];
         let lfl: u8 = (match (pfl & |arena|::LPF_NO_PADDING) != 0 { true -> |arena|::TYF_NO_PADDING, _ -> 0 })
             | (match (pfl & |arena|::LPF_ALL_BITS_VALID) != 0 { true -> |arena|::TYF_ALL_BITS_VALID, _ -> 0 });
@@ -843,12 +844,12 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |arena|::P
         let eff_al: u64 = match pal > 0 { true -> pal, _ -> 1 };
         |arena|::intern_type(prog, |arena|::TypeEntry {
             kind: |arena|::TYK_LAYOUT_STORAGE, flags: 0, layout_flags: lfl, copy_kind: ck,
-            lifetime_id: 0, elem_ty: (100 + td) as u16, decl_id: pid, array_len: 0, bit_width: 0,
+            lifetime_id: 0, elem_ty: ((|fir|::TY_DATA_BASE as u64) + td) as u16, decl_id: pid, array_len: 0, bit_width: 0,
             byte_size: bsz, align: eff_al
         })
     }
     machine alloc_plan(prog: @mutable |arena|::ProgramArena, td: u64, sat_did: u64, pa_s: u64, pa_l: u64, phash: u64, err_pos: u64) -> u16
-    requires td < 512, sat_did < 512 terminates? {
+    requires td < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS terminates? {
         let sz0: u64 = prog.decls[td].byte_size;
         let al0: u64 = match prog.decls[td].align > 0 { true -> prog.decls[td].align, _ -> 1 };
         let pid: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, td as u16, sat_did as u16, |arena|::BYTE_ORDER_NATIVE, 0, sz0, al0, 0, 0);
@@ -858,7 +859,7 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |arena|::P
         }
     }
     machine commit_pending(prog: @mutable |arena|::ProgramArena, td: u64, pid: u64, pa_s: u64, pa_l: u64, phash: u64) -> u16
-    requires td < 512, pid < 64 terminates? {
+    requires td < |arena|::MAX_DECLS, pid < 64 terminates? {
         prog.layout_plans.plan_policy_arg_s[pid] = pa_s;
         prog.layout_plans.plan_policy_arg_l[pid] = pa_l;
         prog.layout_plans.plan_policy_hash[pid] = phash;
@@ -867,7 +868,7 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |arena|::P
         let pal: u64 = match prog.decls[td].align > 0 { true -> prog.decls[td].align, _ -> 1 };
         |arena|::intern_type(prog, |arena|::TypeEntry {
             kind: |arena|::TYK_LAYOUT_STORAGE, flags: 0, layout_flags: 0, copy_kind: ck,
-            lifetime_id: 0, elem_ty: (100 + td) as u16, decl_id: pid, array_len: 0, bit_width: 0,
+            lifetime_id: 0, elem_ty: ((|fir|::TY_DATA_BASE as u64) + td) as u16, decl_id: pid, array_len: 0, bit_width: 0,
             byte_size: bsz, align: pal
         })
     }
