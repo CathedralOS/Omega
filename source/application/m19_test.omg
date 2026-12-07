@@ -1303,10 +1303,17 @@ machine g9_r5_twins_sat_space(
         && |cli|::resolve_build_policies_with_prog_ex(b_sat, cfg, s_cmt, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == 0;
 
     // R5-B1 negative 1: wrong trait name after `|other| ::`
-    let s_bad_name: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies |other| ::WrongOut { machine emit() reaches none {} } machine main() {}";
+    // Unknown `|other| ::WrongOut` is rejected at `scan_file_in_pkg` (`resolve_trait_refs`),
+    // while a known non-matching `|other| ::WrongOut` is rejected by `resolve_build_policies_with_prog_ex`.
+    let s_unk_name: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies |other| ::WrongOut { machine emit() reaches none {} } machine main() {}";
     |arena|::reset_program(prog);
-    let ok_bad_name: bool = |index|::scan_file_in_pkg(s_bad_name, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
-        && |index|::scan_file_in_pkg(s_bad_name, |arena|::PKG_ROOT, 0, 9, 8, 82, 188, ts, prog)
+    let ok_unk_name: bool = |index|::scan_file_in_pkg(s_unk_name, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
+        && !|index|::scan_file_in_pkg(s_unk_name, |arena|::PKG_ROOT, 0, 9, 8, 82, 188, ts, prog);
+    let s_bad_name: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; } public boundary trait WrongOut { machine emit() reaches WrongOut; }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies |other| ::WrongOut { machine emit() reaches none {} } machine main() {}";
+    |arena|::reset_program(prog);
+    let ok_bad_name: bool = ok_unk_name
+        && |index|::scan_file_in_pkg(s_bad_name, |arena|::PKG_ROOT, 0, 0, 9, 17, 133, ts, prog)
+        && |index|::scan_file_in_pkg(s_bad_name, |arena|::PKG_ROOT, 0, 9, 8, 150, 188, ts, prog)
         && |cli|::parse_build_file(b_sat, ts, cfg, prov)
         && |cli|::resolve_build_policies_with_prog_ex(b_sat, cfg, s_bad_name, prog, @sidx, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable std_m, @mutable et, @mutable ep) == |arena|::CHK_BOUNDARY_UNBOUND;
 

@@ -249,6 +249,116 @@ machine test_index_nested_machine_scopes_and_layout(ts: @mutable |lex|::TokenStr
     ok_d3 && ok_sat && ok_neg
 }
 
+machine test_index_track_a_policies_and_qual_traits(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    let pos_ls: [u8; 87] = "data Reg{a:u8;b:u8;}data MyReg=Reg;machine f(r:LayoutStorage<MyReg,CAbiPolicy>)->u64{0}";
+    let ok_ls: bool = |index|::scan_file(@pos_ls[..], ts, prog)
+        && prog.ok
+        && prog.layout_plans.plan_count >= 1;
+
+    let pos_tf: [u8; 170] = "trait TryFrom<Src,Err>{machine try_from(v:Src)->u8 ensures result>=1;}data Bad{}data Good{}Good satisfies TryFrom<u8,Bad>{machine try_from(v:u8)->u8 ensures result>=2{2}}";
+    let ok_tf_pos: bool = |index|::scan_file(@pos_tf[..], ts, prog) && prog.ok;
+
+    let neg_tf: [u8; 170] = "trait TryFrom<Src,Err>{machine try_from(v:Src)->u8 ensures result>=5;}data Bad{}data Good{}Good satisfies TryFrom<u8,Bad>{machine try_from(v:u8)->u8 ensures result>=2{2}}";
+    let ok_tf_neg: bool = !|index|::scan_file(@neg_tf[..], ts, prog)
+        && !prog.ok
+        && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
+
+    ok_ls && ok_tf_pos && ok_tf_neg
+}
+
+public machine test_index_track_a_refinements_and_bit_plans(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    // 1. Qualified trait `|h|::TryFrom<u8, Err>` multi-gparam parsing (`parse_sat_gp`).
+    let q_gp_pos: [u8; 175] = "data Err{}trait TryFrom<Src,Err>{machine try_from(v:Src)->u8 ensures result>=1;}data Good{}Good satisfies |h|::TryFrom<u8,Err>{machine try_from(v:u8)->u8 ensures result>=2{2}}";
+    let ok_qgp: bool = |index|::scan_file(@q_gp_pos[..], ts, prog) && prog.ok;
+
+    // 2. Structural `ensures` refinement (`|proof|::Identity` positive vs negative twin).
+    let ens_pos: [u8; 162] = "trait Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result==v);}data Imp{}Imp satisfies Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result==v){v}}";
+    let ok_ep: bool = |index|::scan_file(@ens_pos[..], ts, prog) && prog.ok;
+
+    let ens_neg: [u8; 164] = "trait Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result==v);}data Imp{}Imp satisfies Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result==v+1){v}}";
+    let ok_en: bool = !|index|::scan_file(@ens_neg[..], ts, prog)
+        && !prog.ok
+        && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
+
+    // 3. `machine * reaches none;` refined by `reaches none`.
+    let reach_none_pos: [u8; 116] = "trait Op{machine * reaches none;machine run()->u64;}data Pure{}Pure satisfies Op{machine run()->u64 reaches none{1}}";
+    let ok_rn: bool = |index|::scan_file(@reach_none_pos[..], ts, prog) && prog.ok;
+
+    // 4. `validate_layout_plan` direct arena tests: At, Bits tiling, hole, src overlap, mixed At+Bits, dst overlap.
+    let hdr_src: [u8; 21] = "data Hdr{a:u8;b:u16;}";
+
+    let ok_s1: bool = |index|::scan_file(@hdr_src[..], ts, prog) && prog.ok;
+    let e1a: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_AT, 0, 0, 0);
+    let e1b: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 1, |arena|::FPLAN_AT, 2, 0, 0);
+    let p1: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 1, 0, 0, 0, 4, 2, e1a, 2);
+    let ok_at_pos: bool = ok_s1 && e1a > 0 && e1b > 0 && p1 > 0 && |index|::validate_layout_plan(prog, p1 as u64, 1);
+
+    let ok_s2: bool = |index|::scan_file(@hdr_src[..], ts, prog) && prog.ok;
+    let e2a: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_BITS, 0, 4, (32u64 << 32) | (0u64 << 16) | 0u64);
+    let e2b: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_BITS, 0, 4, (32u64 << 32) | (4u64 << 16) | 4u64);
+    let e2c: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 1, |arena|::FPLAN_BITS, 0, 16, (32u64 << 32) | (8u64 << 16) | 0u64);
+    let p2: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 1, 0, 0, 0, 4, 4, e2a, 3);
+    let ok_bits_pos: bool = ok_s2 && e2a > 0 && e2b > 0 && e2c > 0 && p2 > 0 && |index|::validate_layout_plan(prog, p2 as u64, 1);
+
+    let ok_s3: bool = |index|::scan_file(@hdr_src[..], ts, prog) && prog.ok;
+    let e3a: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_BITS, 0, 4, (32u64 << 32) | (0u64 << 16) | 0u64);
+    let e3b: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 1, |arena|::FPLAN_BITS, 0, 16, (32u64 << 32) | (8u64 << 16) | 0u64);
+    let p3: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 1, 0, 0, 0, 4, 4, e3a, 2);
+    let ok_hole_neg: bool = ok_s3 && e3a > 0 && e3b > 0 && p3 > 0 && !|index|::validate_layout_plan(prog, p3 as u64, 1);
+
+    let ok_s4: bool = |index|::scan_file(@hdr_src[..], ts, prog) && prog.ok;
+    let e4a: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_BITS, 0, 5, (32u64 << 32) | (0u64 << 16) | 0u64);
+    let e4b: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_BITS, 0, 4, (32u64 << 32) | (5u64 << 16) | 4u64);
+    let e4c: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 1, |arena|::FPLAN_BITS, 0, 16, (32u64 << 32) | (12u64 << 16) | 0u64);
+    let p4: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 1, 0, 0, 0, 4, 4, e4a, 3);
+    let ok_sovlp_neg: bool = ok_s4 && e4a > 0 && e4b > 0 && e4c > 0 && p4 > 0 && !|index|::validate_layout_plan(prog, p4 as u64, 1);
+
+    let ok_s5: bool = |index|::scan_file(@hdr_src[..], ts, prog) && prog.ok;
+    let e5a: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_AT, 0, 0, 0);
+    let e5b: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_BITS, 0, 8, (32u64 << 32) | (8u64 << 16) | 0u64);
+    let e5c: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 1, |arena|::FPLAN_AT, 2, 0, 0);
+    let p5: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 1, 0, 0, 0, 4, 2, e5a, 3);
+    let ok_mix_neg: bool = ok_s5 && e5a > 0 && e5b > 0 && e5c > 0 && p5 > 0 && !|index|::validate_layout_plan(prog, p5 as u64, 1);
+
+    let ok_s6: bool = |index|::scan_file(@hdr_src[..], ts, prog) && prog.ok;
+    let e6a: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_BITS, 0, 8, (32u64 << 32) | (0u64 << 16) | 0u64);
+    let e6b: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 1, |arena|::FPLAN_BITS, 0, 16, (32u64 << 32) | (4u64 << 16) | 0u64);
+    let p6: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 1, 0, 0, 0, 4, 4, e6a, 2);
+    let ok_dovlp_neg: bool = ok_s6 && e6a > 0 && e6b > 0 && p6 > 0 && !|index|::validate_layout_plan(prog, p6 as u64, 1);
+
+    ok_qgp && ok_ep && ok_en && ok_rn && ok_at_pos && ok_bits_pos && ok_hole_neg && ok_sovlp_neg && ok_mix_neg && ok_dovlp_neg
+}
+
+public machine test_index_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    // 1. `p14`: trait inequality ensures refinement (`>=` on param `v`) positive & negative twins.
+    let p14_pos: [u8; 164] = "trait Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result >= v);}data Imp{}Imp satisfies Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result>=v){v}}";
+    let ok_p14_p: bool = |index|::scan_file(@p14_pos[..], ts, prog) && prog.ok;
+
+    let p14_neg: [u8; 164] = "trait Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result >= v);}data Imp{}Imp satisfies Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result<=v){v}}";
+    let ok_p14_n: bool = !|index|::scan_file(@p14_neg[..], ts, prog)
+        && !prog.ok
+        && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
+
+    // 2. `probe_fl_nested_pad`: FPLAN_AT member sets LPF_NO_PADDING iff nested record has TYF_NO_PADDING.
+    let pad_inner_src: [u8; 42] = "data Inner{a:u8;b:u8;}data Outer{x:Inner;}";
+    let ok_pi: bool = |index|::scan_file(@pad_inner_src[..], ts, prog) && prog.ok;
+    let e_pi: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_AT, 0, 0, 0);
+    let p_pi: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 2, 0, 0, 0, 2, 1, e_pi, 1);
+    let ok_pad_pos: bool = ok_pi && e_pi > 0 && p_pi > 0 && (p_pi as u64) < 64
+        && |index|::validate_layout_plan(prog, p_pi as u64, 2)
+        && (prog.layout_plans.plan_flags[p_pi as u64] & |arena|::LPF_NO_PADDING) != 0;
+
+    let pad_bad_src: [u8; 45] = "data Padded{a:u8;b:u16;}data Outer{x:Padded;}";
+    let ok_pb: bool = |index|::scan_file(@pad_bad_src[..], ts, prog) && prog.ok;
+    let e_pb: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_AT, 0, 0, 0);
+    let p_pb: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 2, 0, 0, 0, 4, 2, e_pb, 1);
+    let ok_pad_neg: bool = ok_pb && e_pb > 0 && p_pb > 0 && (p_pb as u64) < 64
+        && |index|::validate_layout_plan(prog, p_pb as u64, 2)
+        && (prog.layout_plans.plan_flags[p_pb as u64] & |arena|::LPF_NO_PADDING) == 0;
+
+    ok_p14_p && ok_p14_n && ok_pad_pos && ok_pad_neg
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     |index|::lifecycle_example()
         && test_index_file(ts, prog)
@@ -259,4 +369,7 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::
         && test_index_named_callable_aliases_and_inline_refusals(ts, prog)
         && test_index_evidence_binders_and_refusals(ts, prog)
         && test_index_nested_machine_scopes_and_layout(ts, prog)
+        && test_index_track_a_policies_and_qual_traits(ts, prog)
+        && test_index_track_a_refinements_and_bit_plans(ts, prog)
+        && test_index_track_a_r3_remediation(ts, prog)
 }

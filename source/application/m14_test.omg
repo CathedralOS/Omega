@@ -1058,7 +1058,7 @@ machine test_g11_iter2_aggregates(
     };
     let ok_adj: bool = r_adj.outcome == |psi|::PSI_OUTCOME_RETURNED && r_adj.exit_code == 88;
 
-    let s_df: @[u8] = "data Small [copy] { x: u64; y: u64; } data Pair [copy] { a: Small; b: Small; } machine helper(p: @mutable Pair) -> u64 { p.a = Small { x: 5, y: 6 }; p.a.x + p.b.x } machine main() -> u64 { mutable q: Pair = Pair { a: Small { x: 1, y: 2 }, b: Small { x: 33, y: 44 } }; helper(@mutable q) }";
+    let s_df: @[u8] = "data Small [copy] { x: u64; y: u64; } data Pair [copy] { a: Small; b: Small; } machine helper(p: @mutable Pair) -> u64 requires p.b.x <= 1000 { p.a = Small { x: 5, y: 6 }; p.a.x + p.b.x } machine main() -> u64 { mutable q: Pair = Pair { a: Small { x: 1, y: 2 }, b: Small { x: 33, y: 44 } }; helper(@mutable q) }";
     let ok_df_cmp: bool = |index|::scan_file(s_df, ts, prog);
     |psi|::reset_psi_module(@mutable pm);
     let ok_df_app: bool = ok_df_cmp

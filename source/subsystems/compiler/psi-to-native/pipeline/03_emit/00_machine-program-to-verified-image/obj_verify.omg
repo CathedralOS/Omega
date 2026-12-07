@@ -615,8 +615,12 @@ public machine verify_macho64_image(img: @[u8], img_len: u64) -> ObjVerifyResult
     requires lim >= 32, lim <= OV_MAX_IMG, ncmds <= 32, cmd_end <= lim, pos <= cmd_end, csz <= cmd_end - pos, i < 32, dsz >= 24, doff <= lim, dsz <= lim - doff terminates? {
         let sb_ok: bool = ov_u32_be(img, lim, doff) == 4208856256u32;
         let cd_off: u64 = ov_u32_be(img, lim, doff + 16) as u64;
-        let cd_pos: u64 = match cd_off <= dsz - 4 { true -> (doff + cd_off), _ -> 0 };
-        let cd_ok: bool = sb_ok && cd_off >= 20 && cd_off <= dsz - 4 && ov_u32_be(img, lim, cd_pos) == 4208856066u32;
+        let cd_pos: u64 = match dsz >= 40 && cd_off <= dsz - 40 && doff <= OV_MAX_IMG - 40 { true -> (doff + cd_off), _ -> 0 };
+        let ps_pow: u8 = match cd_pos > 0 { true -> ov_u8(img, lim, cd_pos + 39), _ -> 0 };
+        let cd_ok: bool = sb_ok && dsz >= 40 && cd_off >= 20 && cd_off <= dsz - 40 && cd_pos > 0
+            && ov_u32_be(img, lim, cd_pos) == 4208856066u32
+            && ov_u32_be(img, lim, cd_pos + 28) > 0
+            && (ps_pow == 12 || ps_pow == 14);
         transition cd_ok {
             true -> walk_cmd(img, lim, cputype, ftype, ncmds, cmd_end, i + 1, pos + csz, has_main, entry_off, true, has_id_dylib, text_foff, text_fsz, rt),
             _ -> ov_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC)
@@ -627,12 +631,20 @@ public machine verify_macho64_image(img: @[u8], img_len: u64) -> ObjVerifyResult
     requires lim >= 32, lim <= OV_MAX_IMG terminates? {
         let delta: u64 = match entry_off >= text_foff { true -> (entry_off - text_foff), _ -> 0 };
         let dylib_ok: bool = ftype == 6 && has_id_dylib && has_sig && !has_main;
+        let x64_stub_ok: bool = cputype != 16777223u32
+            || (text_fsz >= 9
+                && entry_off <= OV_MAX_IMG - 9
+                && entry_off + 9 <= lim
+                && delta <= text_fsz - 9
+                && ov_u8(img, lim, entry_off + 4) == 232
+                && check_x64_rel32_in_range(img, lim, entry_off + 4, text_foff, text_fsz));
         let exec_ok: bool = ftype == 2 && has_main && has_sig
             && text_fsz >= 4
             && entry_off >= text_foff
             && delta <= text_fsz - 4
             && entry_off <= lim - 4
-            && ov_u32_le(img, lim, entry_off) != 0;
+            && ov_u32_le(img, lim, entry_off) != 0
+            && x64_stub_ok;
         let arch16: u16 = match cputype == 16777223u32 { true -> 7, _ -> 12 };
         transition dylib_ok || exec_ok {
             true -> ov_ok(arch16, (ncmds & 65535) as u16, match ftype == 6 { true -> 0, _ -> entry_off }),

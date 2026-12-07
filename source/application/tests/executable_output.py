@@ -14,6 +14,61 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SAMPLE = ROOT / "samples/programs/arithmetic/led_mixer"
+def validate_macos_x86_64_macho(data: bytes) -> None:
+    import hashlib
+    import struct
+
+    assert len(data) >= 4096, len(data)
+    magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, _res = struct.unpack_from("<8I", data, 0)
+    assert magic == 0xFEEDFACF, hex(magic)
+    assert cputype == 0x01000007, hex(cputype)
+    assert cpusubtype == 3, cpusubtype
+    assert filetype == 2, filetype
+    assert ncmds == 8 and sizeofcmds == 496, (ncmds, sizeofcmds)
+
+    off = 32
+    entry_off = None
+    sig_off = None
+    sig_size = None
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from("<2I", data, off)
+        if cmd == 0x80000028:  # LC_MAIN
+            entry_off = struct.unpack_from("<Q", data, off + 8)[0]
+        elif cmd == 0x1D:  # LC_CODE_SIGNATURE
+            sig_off, sig_size = struct.unpack_from("<2I", data, off + 8)
+        off += cmdsize
+    assert entry_off == 0x4000, entry_off
+    assert sig_off is not None and sig_size is not None and sig_off + sig_size <= len(data), (sig_off, sig_size)
+
+    # _main stub: push rbp; mov rbp, rsp; call rel32; pop rbp; ret
+    stub = data[0x4000:0x4010]
+    assert stub[:5] == b"\x55\x48\x89\xe5\xe8", stub.hex()
+    assert stub[9:11] == b"\x5d\xc3", stub.hex()
+    rel32 = struct.unpack_from("<i", stub, 5)[0]
+    assert 0x4009 + rel32 >= 0x4010 and 0x4009 + rel32 < sig_off, rel32
+
+    # Darwin BSD syscalls in generated code: write (0x2000004) and exit (0x2000001)
+    text_slice = data[0x4010:sig_off]
+    assert b"\xb8\x04\x00\x00\x02\x0f\x05" in text_slice, "missing Darwin BSD write syscall 0x2000004"
+    assert b"\xb8\x01\x00\x00\x02\x0f\x05" in text_slice, "missing Darwin BSD exit syscall 0x2000001"
+
+    # CS_SuperBlob + CS_CodeDirectory + SHA-256 page digests
+    sb_magic, sb_len, sb_count = struct.unpack_from(">3I", data, sig_off)
+    assert sb_magic == 0xFADE0CC0 and sb_count >= 1, (hex(sb_magic), sb_count)
+    cd_off = sig_off + struct.unpack_from(">I", data, sig_off + 16)[0]
+    cd_magic, _cd_len, _cd_ver, _cd_flags, hash_off, ident_off, _n_special, n_code_slots, _code_limit = struct.unpack_from(">9I", data, cd_off)
+    assert cd_magic == 0xFADE0C02, hex(cd_magic)
+    assert n_code_slots >= 5, n_code_slots
+    assert data[cd_off + ident_off : cd_off + ident_off + 9] == b"omega-x64"
+    page_shift = data[cd_off + 39]
+    assert page_shift == 12, page_shift
+    slots_base = cd_off + hash_off
+    for page_idx in (0, 4):
+        expected = hashlib.sha256(data[page_idx * 4096 : (page_idx + 1) * 4096]).digest()
+        recorded = data[slots_base + page_idx * 32 : slots_base + (page_idx + 1) * 32]
+        assert expected == recorded, (page_idx, expected.hex(), recorded.hex())
+
+
 TARGETS = {
     "linux_x86_64": b"\x7fELF",
     "linux_arm64": b"\x7fELF",
@@ -51,6 +106,8 @@ def check_project(compiler, root, name):
         assert json.loads(report.read_bytes())["status"] == "ok"
         assert mode(report) & 0o111 == 0
         assert occupied_sibling.read_bytes() == b"keep"
+        if target == "macos_x86_64":
+            validate_macos_x86_64_macho(output.read_bytes())
         if target == "linux_x86_64":
             run = subprocess.run([output], cwd=root, capture_output=True, timeout=10)
             assert run.returncode == 70 and run.stdout == b"mix stable: channel clamps, counter rolls\n", run
