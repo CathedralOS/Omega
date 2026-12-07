@@ -18,7 +18,10 @@ mod write_frames;
 pub(crate) use origin_set::OriginSet;
 #[cfg(test)]
 use state::Slots;
-use state::{AliasIndex, TransferDestination, is_empty_case_slot, merge_state, merge_value};
+use state::{
+    AliasIndex, TransferDestination, is_empty_case_slot, merge_assigned_value, merge_state,
+    shared_none_value,
+};
 pub(crate) use state::{
     EffectObservations, InvocationStates, ResultObservations, State, States, StorageFrame,
     StorageResolution, UnobservedWrite,

@@ -81,10 +81,6 @@ impl<Value> LocationMap<Value> {
         Some(&rows[idx].1)
     }
 
-    pub(super) fn contains_key(&self, location: &DescriptorLocation) -> bool {
-        self.get(location).is_some()
-    }
-
     /// Borrow all non-empty projected rows stored under `root` in path order.
     pub(super) fn projected_rows(&self, root: PlaceId) -> &[(DescriptorLocation, Value)] {
         let Ok(index) = self.page_for_root(root) else {
@@ -313,6 +309,7 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
         Some(removed)
     }
 
+    #[cfg(test)]
     pub(super) fn get_mut(&mut self, location: &DescriptorLocation) -> Option<&mut Value> {
         let index = self.page(location).ok()?;
         let pos = self.pages[index]
