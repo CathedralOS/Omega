@@ -835,6 +835,7 @@ machine Main::main(@mutable self) {
     self.check_complete();
     self.check_machine_target(0, 1);
     assert self.parser.transition_statements[0].acknowledgements == 3;
+    self.check_acknowledged_transition_calls();
     self.parser.parse_view("machine p(){machine self(){}}");
     self.check_syntax_refused(20, 24);
     self.parser.parse_view("machine p(){machine 7(){}}");
@@ -3431,5 +3432,45 @@ machine Main::check_membership_terms(@mutable self, source: @[u8]) {
             OmegaBinaryOperatorKind::And -> return
             _ -> self.console.exit_process(1)
         }
+    }
+}
+
+machine Main::check_acknowledged_transition_calls(@mutable self) {
+    let source: @[u8] = "machine p(buf:u8){transition buf {0 -> blocks? Console::read_slice(0, buf), _ -> suspends? blocks? |io|::Console::read_slice(0, buf)}}";
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.transition_statement_count == 2;
+    self.check_acknowledged_transition_call_arm(source, 0, 1);
+    self.check_acknowledged_transition_call_arm(source, 1, 3);
+
+    self.parser.parse_view("machine p(x:u8){transition x {_ -> blocks? x}}");
+    self.check_syntax_refused(35, 45);
+    self.parser.parse_view("machine p(x:u8){transition x {_ -> blocks? Console::field}}");
+    self.check_syntax_refused(35, 58);
+}
+
+machine Main::check_acknowledged_transition_call_arm(
+    @mutable self,
+    source: @[u8],
+    index: i32,
+    expected_acknowledgements: i32
+) {
+    let arm: OmegaTransitionStatementSyntax = self.parser.transition_statements[index];
+    assert arm.acknowledgements == 0;
+    transition arm.target_kind {
+        OmegaTransitionTargetKind::Result -> check_expr(arm.result_expression)
+        _ -> self.console.exit_process(1)
+    }
+    machine check_expr(expr_index: i32) {
+        let expr: OmegaExpressionSyntax = self.parser.expressions[expr_index];
+        transition expr.kind {
+            OmegaExpressionKind::Call -> check_call(self.parser.call_expressions[expr.payload0])
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine check_call(call: OmegaCallExpressionSyntax) {
+        assert call.acknowledgements == expected_acknowledgements;
+        assert call.argument_count == 2;
+        self.check_span(source, call.target, "read_slice");
     }
 }
