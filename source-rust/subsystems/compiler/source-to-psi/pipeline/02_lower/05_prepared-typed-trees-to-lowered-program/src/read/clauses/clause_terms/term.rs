@@ -933,8 +933,15 @@ impl Program<'_> {
                             .find(|(_, (symbol, _))| *symbol == path.symbol)
                             .map(|(position, (_, literal))| (position, literal.clone()))
                             .ok_or_else(|| identity("value parameter binding"))?;
-                        let qualification =
-                            self.use_unfolded_argument(id, scope.owner, position)?;
+                        let qualification = if let Some(domain) =
+                            self.typed.domain_definition(scope.owner)
+                            && domain.subject_symbol == path.symbol
+                            && domain.target_type.is_valid()
+                        {
+                            self.value_type(id, domain.target_type)?.qualification()
+                        } else {
+                            self.use_unfolded_argument(id, scope.owner, position)?
+                        };
                         let scalar_type = literal.scalar_type();
                         (literal, ValueType::Scalar(scalar_type, qualification))
                     }
