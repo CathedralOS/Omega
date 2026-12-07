@@ -13,7 +13,16 @@
     { "id": "linux_x86_64", "machines": [] },
     { "id": "linux_arm64", "machines": [] },
     { "id": "macos_x86_64", "machines": [] },
-    { "id": "windows_x86_64", "machines": [] },
+    {
+      "id": "windows_x86_64",
+      "machines": [
+        {
+          "id": "intel-i9-12900k-16c-128g",
+          "label": "Intel Core i9-12900K (16c/24t \u00b7 128 GiB)",
+          "file": "windows_x86_64--intel-i9-12900k-16c-128g.json"
+        }
+      ]
+    },
     { "id": "windows_arm64", "machines": [] }
   ]
 }
