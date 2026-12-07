@@ -122,6 +122,7 @@ machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, lo
     machine consts_row(index: i32) {
         let slot: i32 = first.const_count + index;
         self.consts[slot] = local.consts[index];
+        self.consts[slot].first_parameter = local.consts[index].first_parameter + first.parameter_count;
         transition true { true -> consts(index + 1) }
     }
     machine states(index: i32) {
