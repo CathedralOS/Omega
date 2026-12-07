@@ -179,15 +179,44 @@ impl ExpressionTableLowerer<'_, '_> {
                 Some(_) => None,
                 None => types.infer(subject)?,
             };
-            let table = &self.target_trees.type_reference_table;
-            let selected = match declared
-                .map(|declared| crate::expressions::call_results::peel(program, declared))
-            {
-                Some(TypeReference::Named { symbol, .. }) => Some(*symbol),
-                Some(TypeReference::Generic(application)) => Some(application.base_symbol),
-                Some(_) => None,
-                None => inferred.and_then(|carrier| {
-                    table.type_head_symbol(table.peeled_type_reference(carrier))
+            let selected = match declared {
+                Some(mut reference) => {
+                    loop {
+                        reference = crate::expressions::call_results::peel(program, reference);
+                        if let TypeReference::Generic(application) = reference
+                            && program.symbols.sealed_intrinsic(application.base_symbol)
+                                == Some(
+                                    language_core::sealed_intrinsics::SealedIntrinsic::LayoutStorageData,
+                                )
+                            && let [semantic, _policy] =
+                                program.child_type_references(application.arguments)
+                        {
+                            reference = semantic;
+                            continue;
+                        }
+                        break;
+                    }
+                    match reference {
+                        TypeReference::Named { symbol, .. } => Some(*symbol),
+                        TypeReference::Generic(application) => Some(application.base_symbol),
+                        _ => None,
+                    }
+                }
+                None => inferred.and_then(|mut carrier| {
+                    loop {
+                        carrier = self
+                            .target_trees
+                            .type_reference_table
+                            .peeled_type_reference(carrier);
+                        if let Some(layout) = self.target_trees.layout_storage_arguments(carrier) {
+                            carrier = layout.semantic_type;
+                            continue;
+                        }
+                        break;
+                    }
+                    self.target_trees
+                        .type_reference_table
+                        .type_head_symbol(carrier)
                 }),
             };
             let owner = program.symbols.get(case).parent;
