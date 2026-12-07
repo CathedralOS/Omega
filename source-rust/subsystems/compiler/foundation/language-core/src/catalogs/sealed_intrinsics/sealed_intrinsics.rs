@@ -224,17 +224,12 @@ pub enum PackedIntegerPrimitive {
     UnpackHighDoublewordsU32x4,
     UnpackLowQuadwordsU32x4,
     UnpackHighQuadwordsU32x4,
-    Dot1F32x8,
-    Dot1F32x64,
-    Dot4F32x1024x2048,
     AddF32x8,
     SubF32x8,
     MulF32x8,
     FmaF32x8,
     SplatF32x8,
     HsumF32x8,
-    StepUpF32x64,
-    SincDot2F32x8,
     WrappingSubU8x16,
     MinU8x16,
     MaxU8x16,
@@ -250,7 +245,7 @@ pub enum PackedIntegerPrimitive {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 88] = [
+    pub const ALL: [Self; 83] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -316,17 +311,12 @@ impl PackedIntegerPrimitive {
         Self::UnpackHighDoublewordsU32x4,
         Self::UnpackLowQuadwordsU32x4,
         Self::UnpackHighQuadwordsU32x4,
-        Self::Dot1F32x8,
-        Self::Dot1F32x64,
-        Self::Dot4F32x1024x2048,
         Self::AddF32x8,
         Self::SubF32x8,
         Self::MulF32x8,
         Self::FmaF32x8,
         Self::SplatF32x8,
         Self::HsumF32x8,
-        Self::StepUpF32x64,
-        Self::SincDot2F32x8,
         Self::WrappingSubU8x16,
         Self::MinU8x16,
         Self::MaxU8x16,
@@ -413,17 +403,12 @@ impl PackedIntegerPrimitive {
             Self::UnpackHighDoublewordsU32x4 => "vpunpckhdq_u32x4",
             Self::UnpackLowQuadwordsU32x4 => "vpunpcklqdq_u32x4",
             Self::UnpackHighQuadwordsU32x4 => "vpunpckhqdq_u32x4",
-            Self::Dot1F32x8 => "vdot1_f32x8",
-            Self::Dot1F32x64 => "vdot1_f32x64",
-            Self::Dot4F32x1024x2048 => "vdot4_f32_1024_2048",
             Self::AddF32x8 => "add_f32x8",
             Self::SubF32x8 => "sub_f32x8",
             Self::MulF32x8 => "mul_f32x8",
             Self::FmaF32x8 => "fma_f32x8",
             Self::SplatF32x8 => "splat_f32x8",
             Self::HsumF32x8 => "hsum_f32x8",
-            Self::StepUpF32x64 => "vstepup_f32x64",
-            Self::SincDot2F32x8 => "vsincdot2_f32x8",
             Self::WrappingSubU8x16 => "vpsubb",
             Self::MinU8x16 => "vpminub",
             Self::MaxU8x16 => "vpmaxub",
@@ -488,11 +473,9 @@ impl PackedIntegerPrimitive {
             | Self::UnpackHighDoublewordsU32x4
             | Self::UnpackLowQuadwordsU32x4
             | Self::UnpackHighQuadwordsU32x4
-            | Self::Dot1F32x8
             | Self::AddF32x8
             | Self::SubF32x8
             | Self::MulF32x8
-            | Self::StepUpF32x64
             | Self::WrappingSubU8x16
             | Self::MinU8x16
             | Self::MaxU8x16
@@ -505,11 +488,7 @@ impl PackedIntegerPrimitive {
             | Self::DivF64x2
             | Self::MulHighI16x8
             | Self::MulHighRoundScaleI16x8 => 2,
-            Self::FmaF32x4
-            | Self::FmaF32x8
-            | Self::Dot1F32x64
-            | Self::Dot4F32x1024x2048
-            | Self::SincDot2F32x8 => 3,
+            Self::FmaF32x4 | Self::FmaF32x8 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating
@@ -1402,30 +1381,6 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "hardware/assembly_packed_integer.omg",
-        "vdot1_f32x8",
-        BundledFile::CoreAssemblyPackedInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
-            PackedIntegerPrimitive::Dot1F32x8,
-        )),
-    ),
-    row(
-        "hardware/assembly_packed_integer.omg",
-        "vdot1_f32x64",
-        BundledFile::CoreAssemblyPackedInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
-            PackedIntegerPrimitive::Dot1F32x64,
-        )),
-    ),
-    row(
-        "hardware/assembly_packed_integer.omg",
-        "vdot4_f32_1024_2048",
-        BundledFile::CoreAssemblyPackedInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
-            PackedIntegerPrimitive::Dot4F32x1024x2048,
-        )),
-    ),
-    row(
-        "hardware/assembly_packed_integer.omg",
         "add_f32x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1470,22 +1425,6 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::HsumF32x8,
-        )),
-    ),
-    row(
-        "hardware/assembly_packed_integer.omg",
-        "vstepup_f32x64",
-        BundledFile::CoreAssemblyPackedInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
-            PackedIntegerPrimitive::StepUpF32x64,
-        )),
-    ),
-    row(
-        "hardware/assembly_packed_integer.omg",
-        "vsincdot2_f32x8",
-        BundledFile::CoreAssemblyPackedInteger,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
-            PackedIntegerPrimitive::SincDot2F32x8,
         )),
     ),
     row(

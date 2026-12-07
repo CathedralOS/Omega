@@ -366,19 +366,6 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::BitOrU32x4 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitOrU32x4,
             ),
-            PackedIntegerPrimitive::Dot1F32x8 => crate::body::PackedIntegerOperation::FloatBinary(
-                semantic_vocabulary::PackedFloatBinaryOperation::Dot1F32x8,
-            ),
-            PackedIntegerPrimitive::Dot1F32x64 => {
-                crate::body::PackedIntegerOperation::FloatTernary(
-                    semantic_vocabulary::PackedFloatTernaryOperation::Dot1F32x64,
-                )
-            }
-            PackedIntegerPrimitive::Dot4F32x1024x2048 => {
-                crate::body::PackedIntegerOperation::FloatTernary(
-                    semantic_vocabulary::PackedFloatTernaryOperation::Dot4F32x1024x2048,
-                )
-            }
             PackedIntegerPrimitive::AddF32x8 => crate::body::PackedIntegerOperation::FloatBinary(
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8,
             ),
@@ -388,19 +375,9 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::MulF32x8 => crate::body::PackedIntegerOperation::FloatBinary(
                 semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8,
             ),
-            PackedIntegerPrimitive::StepUpF32x64 => {
-                crate::body::PackedIntegerOperation::FloatBinary(
-                    semantic_vocabulary::PackedFloatBinaryOperation::StepUpF32x64,
-                )
-            }
             PackedIntegerPrimitive::FmaF32x8 => crate::body::PackedIntegerOperation::FloatTernary(
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8,
             ),
-            PackedIntegerPrimitive::SincDot2F32x8 => {
-                crate::body::PackedIntegerOperation::FloatTernary(
-                    semantic_vocabulary::PackedFloatTernaryOperation::SincDot2F32x8,
-                )
-            }
             PackedIntegerPrimitive::SplatF32x8 => crate::body::PackedIntegerOperation::FloatUnary(
                 semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8,
             ),

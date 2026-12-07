@@ -394,22 +394,12 @@ pub const AARCH64_PACKED_INTERLEAVE4_U8X16_REGS_TO_MEM: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1077);
 pub const AARCH64_PACKED_INTERLEAVE4_U8X8_REGS_TO_MEM: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1078);
-pub const AARCH64_PACKED_DOT1_F32X8: RegisterConstraintKey =
-    RegisterConstraintKey::instruction(1079);
-pub const AARCH64_PACKED_DOT1_F32X64: RegisterConstraintKey =
-    RegisterConstraintKey::instruction(1080);
-pub const AARCH64_PACKED_DOT4_F32X1024X2048: RegisterConstraintKey =
-    RegisterConstraintKey::instruction(1081);
 pub const AARCH64_SCALAR_FLOAT_BINARY_REG: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1082);
 pub const AARCH64_SCALAR_FLOAT_UNARY_REG: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1083);
 pub const AARCH64_SCALAR_FLOAT_COMPARE_REG: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1084);
-pub const AARCH64_PACKED_STEPUP_F32X64: RegisterConstraintKey =
-    RegisterConstraintKey::instruction(1085);
-pub const AARCH64_PACKED_SINCDOT2_F32X8: RegisterConstraintKey =
-    RegisterConstraintKey::instruction(1086);
 pub const AARCH64_PACKED_TO_GPR64: RegisterConstraintKey = RegisterConstraintKey::instruction(1087);
 pub const AARCH64_PACKED_HIGH_TO_GPR64: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1117);
@@ -482,7 +472,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 279] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 274] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -723,14 +713,9 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 279] = 
     AARCH64_PACKED_DEINTERLEAVE4_U8X16_MEM_TO_REGS,
     AARCH64_PACKED_INTERLEAVE4_U8X16_REGS_TO_MEM,
     AARCH64_PACKED_INTERLEAVE4_U8X8_REGS_TO_MEM,
-    AARCH64_PACKED_DOT1_F32X8,
-    AARCH64_PACKED_DOT1_F32X64,
-    AARCH64_PACKED_DOT4_F32X1024X2048,
     AARCH64_SCALAR_FLOAT_BINARY_REG,
     AARCH64_SCALAR_FLOAT_UNARY_REG,
     AARCH64_SCALAR_FLOAT_COMPARE_REG,
-    AARCH64_PACKED_STEPUP_F32X64,
-    AARCH64_PACKED_SINCDOT2_F32X8,
     AARCH64_PACKED_TO_GPR64,
     AARCH64_FLOAT64_TO_VECTOR128,
     AARCH64_VECTOR128_TO_FLOAT64,

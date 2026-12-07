@@ -84,11 +84,9 @@ pub enum PackedFloatBinaryOperation {
     AddF32x4,
     SubF32x4,
     MulF32x4,
-    Dot1F32x8,
     AddF32x8,
     SubF32x8,
     MulF32x8,
-    StepUpF32x64,
     DivF32x4,
     AddF64x2,
     SubF64x2,
@@ -96,12 +94,9 @@ pub enum PackedFloatBinaryOperation {
     DivF64x2,
 }
 
-/// Ternary packed IEEE-754 binary32 operations (FMA and offset/strided dot products).
+/// Ternary packed IEEE-754 binary32 fused multiply-add operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PackedFloatTernaryOperation {
     FmaF32x4,
-    Dot1F32x64,
-    Dot4F32x1024x2048,
     FmaF32x8,
-    SincDot2F32x8,
 }

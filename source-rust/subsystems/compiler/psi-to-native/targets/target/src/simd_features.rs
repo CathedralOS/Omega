@@ -182,13 +182,8 @@ pub const fn packed_primitive_features(
             }
         }
 
-        // 256-bit AVX2 + FMA3 binary32 fused / DSP kernels.
-        P::FmaF32x8
-        | P::Dot1F32x8
-        | P::Dot1F32x64
-        | P::Dot4F32x1024x2048
-        | P::StepUpF32x64
-        | P::SincDot2F32x8 => SimdTargetFeatureRequirement {
+        // 256-bit AVX2 + FMA3 binary32 fused multiply-add.
+        P::FmaF32x8 => SimdTargetFeatureRequirement {
             x86_64: avx2_fma,
             aarch64: neon,
         },

@@ -615,13 +615,6 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSubF32x4 => MachineSemanticKind::PackedSubF32x4,
         SelectedInstructionKind::PackedMulF32x4 => MachineSemanticKind::PackedMulF32x4,
         SelectedInstructionKind::PackedFmaF32x4 => MachineSemanticKind::PackedFmaF32x4,
-        SelectedInstructionKind::PackedDot1F32x8 => MachineSemanticKind::PackedDot1F32x8,
-        SelectedInstructionKind::PackedDot1F32x64 => MachineSemanticKind::PackedDot1F32x64,
-        SelectedInstructionKind::PackedDot4F32x1024x2048 => {
-            MachineSemanticKind::PackedDot4F32x1024x2048
-        }
-        SelectedInstructionKind::PackedStepUpF32x64 => MachineSemanticKind::PackedStepUpF32x64,
-        SelectedInstructionKind::PackedSincDot2F32x8 => MachineSemanticKind::PackedSincDot2F32x8,
         SelectedInstructionKind::PackedAbsDiffI16x8 => MachineSemanticKind::PackedAbsDiffI16x8,
         SelectedInstructionKind::PackedMulI16x8 => MachineSemanticKind::PackedMulI16x8,
         SelectedInstructionKind::PackedTblU8x16 => MachineSemanticKind::PackedTblU8x16,

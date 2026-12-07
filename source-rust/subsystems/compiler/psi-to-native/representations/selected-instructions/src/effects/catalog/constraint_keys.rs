@@ -328,13 +328,6 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSubF32x4 => return self.rows.packed_sub_f32x4,
             MachineSemanticKind::PackedMulF32x4 => return self.rows.packed_mul_f32x4,
             MachineSemanticKind::PackedFmaF32x4 => return self.rows.packed_fma_f32x4,
-            MachineSemanticKind::PackedDot1F32x8 => return self.rows.packed_dot1_f32x8,
-            MachineSemanticKind::PackedDot1F32x64 => return self.rows.packed_dot1_f32x64,
-            MachineSemanticKind::PackedDot4F32x1024x2048 => {
-                return self.rows.packed_dot4_f32x1024x2048;
-            }
-            MachineSemanticKind::PackedStepUpF32x64 => return self.rows.packed_stepup_f32x64,
-            MachineSemanticKind::PackedSincDot2F32x8 => return self.rows.packed_sincdot2_f32x8,
             MachineSemanticKind::PackedAbsDiffI16x8 => return self.rows.packed_abs_diff_i16x8,
             MachineSemanticKind::PackedMulI16x8 => return self.rows.packed_mul_i16x8,
             MachineSemanticKind::PackedTblU8x16 => return self.rows.packed_tbl_u8x16,
