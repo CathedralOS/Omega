@@ -18,11 +18,17 @@ Run the borrowed-record fixtures from source and from emitted Psi artifacts. The
 python3 source/application/tests/borrowed_record_store.py /path/to/omega-written-cli
 ```
 
-Run the runtime byte-observation checks with both CLIs. This verifies the UTF-8 witness fixture (`source/application/tests/byte_observation`), all four core primitives (`valid_utf8`, `no_nul`, `ascii_only`, `non_empty`) across Psi, `.psi` replay and native host execution, non-core module isolation, and compile-time rejection of unknown names or wrong arguments.
+Run the runtime byte-observation checks with both CLIs. This verifies the UTF-8 witness fixture (`source/application/tests/fixtures/byte_observation`), all four core primitives (`valid_utf8`, `no_nul`, `ascii_only`, `non_empty`) across Psi, `.psi` replay and native host execution, non-core module isolation, and compile-time rejection of unknown names or wrong arguments.
 
 ```sh
 python3 source/application/tests/byte_observation.py /path/to/rust-cli /path/to/omega-written-cli
 python3 source/application/tests/byte_observation_imports.py /path/to/rust-cli /path/to/omega-written-cli
+```
+
+Python `unittest` suites for the harness scripts themselves live in `unit/`:
+
+```sh
+python3 -m unittest discover -s source/application/tests/unit -v
 ```
 
 The import check runs the same file-local aliases in Psi and in a native program whose source exceeds the streaming window. Rebinding an alias later in the same file must report the duplicate.
