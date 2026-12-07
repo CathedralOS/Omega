@@ -19,8 +19,8 @@
 # dependent evidence and must update every record.
 OMEGA_COMPILER_MANIFEST_SIZE=12656
 OMEGA_COMPILER_MANIFEST_SHA256=e72f02545f23c3edd66211b20f40979081dd8d7d07b15124ee19a858976597b8
-OMEGA_COMPILER_PACKED_SIZE=1948371
-OMEGA_COMPILER_PACKED_SHA256=fc2e47044c873535a0a0365c161034352eef8ba5be88ca0e17ffecfafeb6c1e0
+OMEGA_COMPILER_PACKED_SIZE=1950970
+OMEGA_COMPILER_PACKED_SHA256=99ff3b3df7db1f2e6d7824b1d1703fc57184e0abd3a872f5f8e29313fadf96e0
 
 # Bound gate-local entries packed on top of the bound member bytes. Each
 # omega-* gate appends its own customer entry after the packed D closure —

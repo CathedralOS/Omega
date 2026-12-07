@@ -105,11 +105,22 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     }
     machine boundary_item(index: i32, row: OmegaMachineSyntax) {
         let name: OmegaRelativeSpan = self.parser.members[row.first_path_member];
+        transition self.core_file_name(source, name, "process/process_exit_native.omg", "ProcessExitPrimitive") {
+            1 -> exit_primitive_shape(index, row, name)
+            _ -> non_exit_boundary_item(index, row)
+        }
+    }
+    machine exit_primitive_shape(index: i32, row: OmegaMachineSyntax, name: OmegaRelativeSpan) {
         transition (self.exit_service >= 0) && (row.is_public == 1) && (row.is_boundary == 1) &&
             (row.path_member_count == 1) && (row.is_bodyless == 1) && (row.has_target == 0) &&
-            (self.parser.machine_states[row.first_state].static_parameter_count == 0) &&
-            (self.core_file_name(source, name, "process/process_exit_native.omg", "ProcessExitPrimitive") == 1) {
+            (self.parser.machine_states[row.first_state].static_parameter_count == 0) {
             true -> binding(index, row, name)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine non_exit_boundary_item(index: i32, row: OmegaMachineSyntax) {
+        transition self.build.checking_scope {
+            1 -> primitive(index + 1)
             _ -> unsupported(row.start)
         }
     }
@@ -140,6 +151,12 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     machine console_provider(index: i32, row: OmegaImplementationSyntax, trait_id: i32) {
         transition (self.console_service >= 0) && (trait_id == self.console_service) {
             true -> console_provider_name(index, row)
+            _ -> non_host_provider(index, row)
+        }
+    }
+    machine non_host_provider(index: i32, row: OmegaImplementationSyntax) {
+        transition self.build.checking_scope {
+            1 -> implementation(index + 1)
             _ -> unsupported(row.name.start)
         }
     }
