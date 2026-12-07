@@ -3,7 +3,7 @@
 use diagnostics::{CheckingRefusalKind, Diagnostic};
 use semantic_vocabulary::{MachineId, ObligationId};
 use terminal_check_tables::obligations::ObligationKind;
-use terminal_check_tables::program::{Elaboration, SourceOrigin};
+use terminal_check_tables::program::{Elaboration, SourceOrigin, Unpositioned};
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, UnprovedCause};
 
 use super::RouteVerdict;
@@ -125,13 +125,21 @@ impl UnprovedObligation {
                 self.cause.describe(),
                 self.detail
             ),
-            Some(_) => format!(
-                "{} inside an open default-domain invariant window: a prior write left the clause \
-                 unproved and this use consumes the value before it is proved again ({}: {})",
-                self.statement,
-                self.cause.describe(),
-                self.detail
-            ),
+            Some(consumption) => {
+                let subject = match consumption.site {
+                    SourceOrigin::Unpositioned(Unpositioned::ImplicitReturn) => {
+                        "the implicit return"
+                    }
+                    _ => "this use",
+                };
+                format!(
+                    "{} inside an open default-domain invariant window: a prior write left the clause \
+                     unproved and {subject} consumes the value before it is proved again ({}: {})",
+                    self.statement,
+                    self.cause.describe(),
+                    self.detail
+                )
+            }
         }
     }
 

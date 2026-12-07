@@ -5444,6 +5444,36 @@ fn a_value_consumed_while_its_window_is_open_rejects_naming_the_write_and_the_us
 }
 
 #[test]
+fn an_unrestored_write_names_the_implicit_return_that_consumes_the_value() {
+    let source = r"
+data Counter [copy] requires self.value <= 60 { value: i32; }
+machine fill(counter: @write Counter, replacement: i32) requires replacement <= 61 {
+    counter.value = replacement;
+}
+";
+    let RouteVerdict::Rejected { unproved, .. } = entryless::judged(source, false) else {
+        panic!("the write can leave Counter.value at 61");
+    };
+    let obligation = unproved
+        .iter()
+        .find(|obligation| obligation.consumed.is_some())
+        .expect("the unproved invariant must reach the end of fill");
+    assert!(
+        obligation
+            .message()
+            .contains("the implicit return consumes the value")
+    );
+    let opening = obligation
+        .site
+        .span()
+        .expect("the field write has a source position");
+    assert_eq!(
+        opening.span.start,
+        source.find("value = replacement").unwrap()
+    );
+}
+
+#[test]
 fn a_window_is_proved_again_at_its_consumption_point_from_what_flow_adds() {
     // f(h: u32) -> u32 {
     //     mutable s = Span { low: 1, high: 9 };
