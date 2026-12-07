@@ -241,3 +241,217 @@ fn mutable_witness_callees_keep_narrow_write_frames() {
         }
     }
 }
+
+#[test]
+fn mutable_witness_callee_with_field_contract_passes_despite_reordered_structural_ids() {
+    use source_compiler::test_support::checking::{
+        CompilationRefusal, RouteVerdict, judge_compilation,
+    };
+
+    // `Extra` appears only in `use_extra` (a public root entry declared before
+    // `update`), so the root closure allocates `Extra`'s fields before `Pair`'s
+    // while the witness allocates `Pair` alone, giving `Pair.first` different
+    // `StructuralFieldId`s in root vs witness.
+    let program = Program::of(
+        "public data Extra { a: u8; b: u8; c: u8; }
+         public data Pair { first: u8; second: u8; }
+         public machine use_extra(e: Extra) -> u8 { e.a }
+         trait Fill {
+             machine fill(pair: @mutable Pair)
+             requires pair.first < 100u8
+             ensures pair.first < 200u8;
+         }
+         public machine update(pair: @mutable Pair)
+         requires pair.first < 100u8
+         ensures pair.first < 200u8 {
+             pair.first = pair.first + 1u8;
+         }
+         Impl satisfies Fill {
+             machine fill(pair: @mutable Pair)
+             requires pair.first < 100u8
+             ensures pair.first < 200u8 {
+                 update(@mutable $pair);
+             }
+         }
+         machine main() -> u8 {
+             use_extra(Extra { a: 1u8, b: 2u8, c: 3u8 })
+         }",
+    );
+    let closure = lower(RosterClosureLowering {
+        owner: &program.prepared,
+        roster: roster(&program),
+    })
+    .unwrap();
+    let lowered = closure.complete_with_mutable_stubs();
+    let TerminalCompilation::Prepared(prepared) = lowered.program() else {
+        panic!("the mutable witness must form")
+    };
+    let witness = prepared.witnesses[0].as_ref().unwrap();
+    let root = prepared.closure.as_ref().unwrap();
+    let link = witness
+        .root_witness_callees
+        .first()
+        .expect("narrow mutable helper must link to its checked root body");
+    let header = witness.module.machine(link.requirement).unwrap();
+    let concrete = root.module.machine(link.body).unwrap();
+    // Confirm the test exercises different local StructuralFieldIds in root vs witness.
+    assert_ne!(header.contract.requires, concrete.contract.requires);
+
+    // Positive: Stage 06 accepts on the first pass without a mutable-stub retry.
+    let verdicts = judge_compilation(TerminalCompilation::Prepared(prepared.clone()));
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "witness with reordered structural field IDs must pass: {verdicts:?}"
+    );
+
+    // Negative twin: tampering the witness header's ensures field must still refuse.
+    let mut tampered = prepared.clone();
+    let witness_mut = tampered.witnesses[0].as_mut().unwrap();
+    let pair_decl = witness_mut
+        .module
+        .types
+        .structural_types
+        .iter()
+        .find(|ty| {
+            witness_mut
+                .module
+                .identities
+                .text(ty.identity)
+                .is_some_and(|s| s.contains("Pair"))
+        })
+        .unwrap();
+    let second_field = pair_decl
+        .shape
+        .record_fields()
+        .unwrap()
+        .iter()
+        .find(|f| witness_mut.module.identities.text(f.identity) == Some("second"))
+        .unwrap()
+        .id;
+    let header_mut = witness_mut
+        .module
+        .machines
+        .iter_mut()
+        .find(|m| m.id == link.requirement)
+        .unwrap();
+    let semantic_vocabulary::Proposition::LessThan(
+        semantic_vocabulary::ScalarTerm::IntegerField { path, .. },
+        _,
+    ) = &mut header_mut.contract.ensures[0].proposition
+    else {
+        panic!("expected LessThan over IntegerField in update ensures");
+    };
+    path[0] = semantic_vocabulary::CanonicalStructuralPathSegment::Field(second_field);
+
+    let bad_verdicts = judge_compilation(TerminalCompilation::Prepared(tampered));
+    assert!(
+        bad_verdicts.iter().any(|verdict| matches!(
+            verdict,
+            Err(CompilationRefusal::Elaboration(refusal))
+                if refusal.reason == terminal_check_tables::RefusalReason::ForeignIdentity
+        )),
+        "tampered field contract must still be refused: {bad_verdicts:?}"
+    );
+
+    // Negative twin 2: tampering the witness link's contract commitment must
+    // fail `check_root_callees` against the checked root body.
+    let mut bad_link = prepared.clone();
+    let witness_link = &mut bad_link.witnesses[0].as_mut().unwrap().root_witness_callees[0];
+    witness_link.declaration.as_mut().unwrap().contract[0] ^= 1;
+    let bad_link_verdicts = judge_compilation(TerminalCompilation::Prepared(bad_link));
+    assert!(
+        bad_link_verdicts.iter().any(|verdict| matches!(
+            verdict,
+            Err(CompilationRefusal::Elaboration(refusal))
+                if refusal.detail.contains("witness helper does not match a checked root body")
+        )),
+        "tampered link contract commitment must fail check_root_callees: {bad_link_verdicts:?}"
+    );
+}
+
+#[test]
+fn bodyless_mutable_slice_callee_preserves_view_extent_while_struct_holder_invalidates() {
+    use source_compiler::test_support::checking::{RouteVerdict, judge_compilation};
+
+    // Positive: a bodyless mutable slice helper (`@mutable [u8]`) may mutate
+    // elements, never the caller's slice descriptor length (`out_line.length`).
+    let positive = Program::of(
+        "trait Reader {
+             machine read(out_line: @mutable [u8]) -> u64
+             ensures result <= out_line.length;
+         }
+         public machine fill(out_line: @mutable [u8], cap: u64) -> u64
+         requires cap == out_line.length
+         ensures result <= cap {
+             transition cap > 0u64 {
+                 true -> { out_line[0u64] = 65u8; 1u64 },
+                 false -> 0u64
+             }
+         }
+         Impl satisfies Reader {
+             machine read(out_line: @mutable [u8]) -> u64
+             ensures result <= out_line.length {
+                 let cap: u64 = out_line.length;
+                 fill(out_line, cap)
+             }
+         }
+         machine main() -> u64 { 0u64 }",
+    );
+    let closure = lower(RosterClosureLowering {
+        owner: &positive.prepared,
+        roster: roster(&positive),
+    })
+    .unwrap();
+    let lowered = closure.complete_with_mutable_stubs();
+    let TerminalCompilation::Prepared(prepared) = lowered.program() else {
+        panic!("the slice witness must form")
+    };
+    let witness = prepared.witnesses[0].as_ref().unwrap();
+    let fill = witness
+        .machines
+        .iter()
+        .find_map(|(id, &sym)| (sym == positive.machine_symbol("fill")).then_some(id))
+        .expect("witness calls fill");
+    assert!(witness.module.machine(fill).unwrap().blocks.is_empty());
+    let verdicts = judge_compilation(TerminalCompilation::Prepared(prepared.clone()));
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "bodyless @mutable [u8] callee must preserve out_line.length: {verdicts:?}"
+    );
+
+    // Negative twin: a `@mutable` record holding a slice field can replace
+    // the descriptor itself, so a bodyless requirement must NOT preserve `h.buf.length`.
+    let negative = Program::of(
+        "public data Holder<'a> { buf: @'a mutable [u8]; }
+         trait Mutate {
+             machine mutate<'a>(h: @mutable Holder<'a>, cap: u64) -> u64
+             requires cap == h.buf.length
+             ensures result <= cap;
+         }
+         machine caller<'a, M: Mutate>(h: @mutable Holder<'a>) -> u64
+         ensures result <= h.buf.length {
+             let cap: u64 = h.buf.length;
+             M::mutate(h, cap)
+         }
+         machine main() -> u64 { 0u64 }",
+    );
+    let mut neg_roster = roster(&negative);
+    neg_roster.entries.push(negative.machine_symbol("caller"));
+    let neg_closure = lower(RosterClosureLowering {
+        owner: &negative.prepared,
+        roster: neg_roster,
+    })
+    .unwrap();
+    let neg_lowered = neg_closure.complete();
+    let neg_verdicts = judge_compilation(neg_lowered.program().clone());
+    assert!(
+        neg_verdicts
+            .iter()
+            .any(|verdict| !matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "bodyless @mutable Holder callee must invalidate h.buf.length: {neg_verdicts:?}"
+    );
+}

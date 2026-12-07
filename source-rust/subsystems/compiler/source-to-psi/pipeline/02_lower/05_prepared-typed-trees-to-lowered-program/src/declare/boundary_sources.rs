@@ -177,6 +177,7 @@ pub(crate) fn boundary_declaration(
     source: &BoundaryDeclarationSource,
     signature: &Signature,
     proof: &terminal_psi::MachineContract,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<CheckedMachineDeclaration, &'static str> {
     let mut commitment = Commitment(DomainDigestEncoder::new(COMMITMENT_DOMAIN));
@@ -185,7 +186,16 @@ pub(crate) fn boundary_declaration(
         (mode.0, mode.1, mode.2, type_text).hash(&mut commitment);
     }
     source.result_type.hash(&mut commitment);
-    proof.requires.hash(&mut commitment);
+    proof.requires.len().hash(&mut commitment);
+    for proposition in &proof.requires {
+        let lookup = |index| identities.text(index);
+        terminal_psi::types::hash_proposition_for_commitment(
+            structural_types,
+            &lookup,
+            proposition,
+            &mut commitment,
+        );
+    }
     let mut content_rows = 0;
     for clause in &proof.ensures {
         // The portable source commitment below resolves each domain and path by
@@ -198,7 +208,13 @@ pub(crate) fn boundary_declaration(
         {
             content_rows += 1;
         } else {
-            clause.proposition.hash(&mut commitment);
+            let lookup = |index| identities.text(index);
+            terminal_psi::types::hash_proposition_for_commitment(
+                structural_types,
+                &lookup,
+                &clause.proposition,
+                &mut commitment,
+            );
         }
     }
     if content_rows != signature.content_ensures.len() {
@@ -216,7 +232,15 @@ pub(crate) fn boundary_declaration(
             )
             .map_err(|_| "routed membership lost its toolchain source identity")?
         };
-    commit_structural_guarantees(typed, &sources, signature, identities, &mut commitment)?;
+    commit_structural_guarantees(
+        typed,
+        &sources,
+        signature,
+        structural_types,
+        None,
+        identities,
+        &mut commitment,
+    )?;
     proof.crash_routes.hash(&mut commitment);
     signature.termination.hash(&mut commitment);
     let specialization = source
@@ -243,6 +267,7 @@ pub(crate) fn boundary_declaration(
 
 /// A bodyless callable commits to its complete retained operational ceiling.
 /// Service identities are portable declaration identities, never module slots.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn provider_declaration(
     typed: Option<&TypedTrees>,
     source: &BoundaryDeclarationSource,
@@ -250,9 +275,17 @@ pub(crate) fn provider_declaration(
     proof: &terminal_psi::MachineContract,
     envelope: &terminal_psi::TerminalCallableEnvelope,
     services: &crate::publication::reach::ServiceMap,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<CheckedMachineDeclaration, &'static str> {
-    let mut declaration = boundary_declaration(typed, source, signature, proof, identities)?;
+    let mut declaration = boundary_declaration(
+        typed,
+        source,
+        signature,
+        proof,
+        structural_types,
+        identities,
+    )?;
     declaration.published_may_suspend = envelope.suspends;
     declaration.published_may_block = envelope.blocks;
     let mut commitment = Commitment(DomainDigestEncoder::new(

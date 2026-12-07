@@ -191,6 +191,7 @@ pub(crate) fn provider_candidates(
     Ok(rows)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn declaration(
     typed: &TypedTrees,
     sources: &[(source_text::SourceId, [u8; 32])],
@@ -199,6 +200,8 @@ pub(super) fn declaration(
     machine: &TerminalMachine,
     published: Published<'_>,
     binder_reach: &BinderReach,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    structural_identities: Option<&TerminalIdentityTableBuilder>,
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<(CheckedMachineDeclaration, Option<PreparedApplication>), &'static str> {
     let declared = typed
@@ -243,6 +246,8 @@ pub(super) fn declaration(
     let contract = declaration_contract_commitment(
         typed,
         sources,
+        structural_types,
+        structural_identities,
         identities,
         &callable,
         formals,
@@ -393,13 +398,13 @@ pub(super) fn application(
         )
     });
     let mut prepared = (parameters.iter().all(|parameter| {
-            matches!(
-                parameter.kind,
-                TypeParameterKind::Type
-                    | TypeParameterKind::Implementation
-                    | TypeParameterKind::Machine { .. }
-            ) || parameter.kind.is_const_or_value()
-        }))
+        matches!(
+            parameter.kind,
+            TypeParameterKind::Type
+                | TypeParameterKind::Implementation
+                | TypeParameterKind::Machine { .. }
+        ) || parameter.kind.is_const_or_value()
+    }))
     .then(|| PreparedApplication {
         template,
         enclosing_capture,

@@ -97,6 +97,7 @@ impl ExternalProviderNamespace {
                 &supplied.proof,
                 &supplied_envelope,
                 services,
+                &module.types.structural_types,
                 &mut qualifications.identities,
             )
             .map_err(foreign)?;

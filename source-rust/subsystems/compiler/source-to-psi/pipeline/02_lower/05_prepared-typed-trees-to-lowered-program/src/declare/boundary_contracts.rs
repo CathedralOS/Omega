@@ -9,6 +9,7 @@ fn boundary_error(kind: LoweringRefusalKind, message: impl Into<String>) -> Diag
 /// There is no executable state to invent: the owning trait and requirement
 /// occupy the existing owner/entry coordinates of the declaration record.
 /// Provider checking and host installation still establish execution supply.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn boundary(
     typed: &TypedTrees,
     symbol: SymbolHandle,
@@ -16,6 +17,7 @@ pub(crate) fn boundary(
     execution: terminal_psi::CheckedBoundaryExecution,
     signature: &Signature,
     published: Published<'_>,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<
     (
@@ -73,7 +75,15 @@ pub(crate) fn boundary(
             ));
         }
         return top_level_boundary(
-            typed, symbol, header, execution, signature, published, None, identities,
+            typed,
+            symbol,
+            header,
+            execution,
+            signature,
+            published,
+            None,
+            structural_types,
+            identities,
         );
     }
     if let Some(expected_operation) = match execution {
@@ -103,7 +113,15 @@ pub(crate) fn boundary(
             ));
         }
         return top_level_boundary(
-            typed, symbol, header, execution, signature, published, None, identities,
+            typed,
+            symbol,
+            header,
+            execution,
+            signature,
+            published,
+            None,
+            structural_types,
+            identities,
         );
     }
     if matches!(
@@ -111,7 +129,14 @@ pub(crate) fn boundary(
         terminal_psi::CheckedBoundaryExecution::HostedPrimitive { .. }
     ) {
         return primitive_boundary(
-            typed, symbol, header, execution, signature, published, identities,
+            typed,
+            symbol,
+            header,
+            execution,
+            signature,
+            published,
+            structural_types,
+            identities,
         );
     }
     let (owner, requirement) = typed
@@ -154,6 +179,7 @@ pub(crate) fn boundary(
         requirement,
         signature,
         published,
+        structural_types,
         identities,
     )
     .map_err(|reason| {
@@ -175,6 +201,7 @@ pub(crate) fn boundary(
 
 // A primitive has a source declaration and a contract, but no source body.
 // State its actual machine identities without constructing a fictitious machine.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn primitive_boundary(
     typed: &TypedTrees,
     symbol: SymbolHandle,
@@ -182,6 +209,7 @@ pub(super) fn primitive_boundary(
     execution: terminal_psi::CheckedBoundaryExecution,
     signature: &Signature,
     published: Published<'_>,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<
     (
@@ -257,11 +285,13 @@ pub(super) fn primitive_boundary(
         signature,
         published,
         Some(service_declaration),
+        structural_types,
         identities,
     )
 }
 
 /// Publish source callable metadata for hosted and numeric primitives here.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn top_level_boundary(
     typed: &TypedTrees,
     symbol: SymbolHandle,
@@ -270,6 +300,7 @@ pub(super) fn top_level_boundary(
     signature: &Signature,
     published: Published<'_>,
     service_declaration: Option<[u8; 32]>,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<
     (
@@ -370,6 +401,8 @@ pub(super) fn top_level_boundary(
     let contract = declaration_contract_commitment(
         typed,
         &sources,
+        structural_types,
+        None,
         identities,
         &callable,
         formals,
@@ -437,6 +470,7 @@ pub(crate) fn trait_requirement(
     requirement: &crate::source_state::signature::StateSignature,
     signature: &Signature,
     published: Published<'_>,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<
     (
@@ -475,6 +509,8 @@ pub(crate) fn trait_requirement(
     let contract = declaration_contract_commitment(
         typed,
         sources,
+        structural_types,
+        None,
         identities,
         &callable,
         formals,
@@ -558,6 +594,8 @@ pub(super) fn commit_structural_guarantees(
     typed: Option<&TypedTrees>,
     sources: &[(source_text::SourceId, [u8; 32])],
     signature: &Signature,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    structural_identities: Option<&TerminalIdentityTableBuilder>,
     identities: &mut TerminalIdentityTableBuilder,
     commitment: &mut Commitment,
 ) -> Result<(), &'static str> {
@@ -608,7 +646,14 @@ pub(super) fn commit_structural_guarantees(
                 } => {
                     1u8.hash(commitment);
                     root.hash(commitment);
-                    path.hash(commitment);
+                    let table = structural_identities.unwrap_or(identities);
+                    let lookup = |index| table.text(index);
+                    terminal_psi::types::hash_structural_path_for_commitment(
+                        structural_types,
+                        &lookup,
+                        path,
+                        commitment,
+                    );
                     version.hash(commitment);
                 }
             }
@@ -621,6 +666,8 @@ pub(super) fn commit_structural_guarantees(
 pub(super) fn declaration_contract_commitment<'a>(
     typed: &TypedTrees,
     sources: &[(source_text::SourceId, [u8; 32])],
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    structural_identities: Option<&TerminalIdentityTableBuilder>,
     identities: &mut TerminalIdentityTableBuilder,
     callable: &str,
     formals: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
@@ -644,11 +691,36 @@ pub(super) fn declaration_contract_commitment<'a>(
             .hash(&mut commitment);
     }
     result_type.hash(&mut commitment);
-    requires.hash(&mut commitment);
-    for proposition in ensures {
-        proposition.hash(&mut commitment);
+    requires.len().hash(&mut commitment);
+    {
+        let table = structural_identities.unwrap_or(identities);
+        let lookup = |index| table.text(index);
+        for proposition in requires {
+            terminal_psi::types::hash_proposition_for_commitment(
+                structural_types,
+                &lookup,
+                proposition,
+                &mut commitment,
+            );
+        }
+        for proposition in ensures {
+            terminal_psi::types::hash_proposition_for_commitment(
+                structural_types,
+                &lookup,
+                proposition,
+                &mut commitment,
+            );
+        }
     }
-    commit_structural_guarantees(Some(typed), sources, signature, identities, &mut commitment)?;
+    commit_structural_guarantees(
+        Some(typed),
+        sources,
+        signature,
+        structural_types,
+        structural_identities,
+        identities,
+        &mut commitment,
+    )?;
     crash_routes.hash(&mut commitment);
     // A caller relies on the promise, never on how it is discharged:
     // termination.md, "Ranking subjects, view, rank range, cyclic-component
@@ -849,6 +921,7 @@ mod tests {
             terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts,
             &signature,
             published,
+            &[],
             &mut identities,
         )
         .unwrap_err();
@@ -866,6 +939,7 @@ mod tests {
             terminal_psi::CheckedBoundaryExecution::Provider,
             &signature,
             published,
+            &[],
             &mut identities,
         )
         .unwrap_err();
