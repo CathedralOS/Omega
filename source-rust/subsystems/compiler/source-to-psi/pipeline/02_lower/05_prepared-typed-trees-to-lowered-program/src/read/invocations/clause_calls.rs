@@ -1781,7 +1781,7 @@ impl Program<'_> {
         let outcome = (|| -> Checked<Proposition> {
             let mut bindings = scope.bound.to_vec();
             let boolean_subjects =
-                self.bind_dispatch_locals(id, scope, machine, locals, &mut bindings, true)?;
+                self.bind_dispatch_locals(id, scope, machine, locals, &mut bindings)?;
             let local_scope = ClauseScope {
                 bound: &bindings,
                 ..*scope
@@ -1938,7 +1938,7 @@ impl Program<'_> {
         let outcome = (|| -> Checked<Option<Vec<R>>> {
             let mut bindings = scope.bound.to_vec();
             let boolean_subjects =
-                match self.bind_dispatch_locals(id, scope, machine, locals, &mut bindings, false) {
+                match self.bind_dispatch_locals(id, scope, machine, locals, &mut bindings) {
                     Ok(subjects) => subjects,
                     Err(err)
                         if matches!(
@@ -2020,7 +2020,6 @@ impl Program<'_> {
         machine: SymbolHandle,
         locals: &[crate::source_state::statement::StatementNode],
         bindings: &mut Vec<(SymbolHandle, ScalarTerm)>,
-        strict_predicate: bool,
     ) -> Checked<
         Vec<(
             SymbolHandle,
@@ -2052,7 +2051,7 @@ impl Program<'_> {
                 boolean_subjects.push((local.symbol, local.initial_value));
                 continue;
             }
-            self.bind_clause_local(id, scope, local, expected, bindings, strict_predicate)?;
+            self.bind_clause_local(id, scope, local, expected, bindings)?;
         }
         Ok(boolean_subjects)
     }
@@ -2064,7 +2063,6 @@ impl Program<'_> {
         local: &crate::source_state::statement::TableLocalData,
         expected: ValueType,
         bindings: &mut Vec<(SymbolHandle, ScalarTerm)>,
-        strict_predicate: bool,
     ) -> Checked<()> {
         let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
         let typed = self.typed;
@@ -2080,17 +2078,13 @@ impl Program<'_> {
                 ));
             };
             if ty != expected {
-                return Err(if strict_predicate {
-                    crate::reject(
-                        id,
-                        crate::SourceOrigin::of(
-                            typed.expression_table.source_span(local.initial_value),
-                        ),
-                        "predicate local differs from its declared record type",
-                    )
-                } else {
-                    unsupported("value dispatch local differs from its declared record type")
-                });
+                return Err(crate::reject(
+                    id,
+                    crate::SourceOrigin::of(
+                        typed.expression_table.source_span(local.initial_value),
+                    ),
+                    "clause local differs from its declared record type",
+                ));
             }
             self.clause_dispatch_subjects.push(ClauseDispatchSubject {
                 symbol: local.symbol,
@@ -2113,17 +2107,11 @@ impl Program<'_> {
             )?
             .scalar(id)?;
         if ty != expected {
-            return Err(if strict_predicate {
-                crate::reject(
-                    id,
-                    crate::SourceOrigin::of(
-                        typed.expression_table.source_span(local.initial_value),
-                    ),
-                    "predicate local differs from its declared scalar type",
-                )
-            } else {
-                unsupported("value dispatch local differs from its declared scalar type")
-            });
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::of(typed.expression_table.source_span(local.initial_value)),
+                "clause local differs from its declared scalar type",
+            ));
         }
         self.retain_term_formation(id, [value.clone()])?;
         let position = bindings.len();
@@ -3985,5 +3973,132 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn bind_clause_local_classifies_type_mismatches_as_violation_and_unprojected_record_as_unsupported()
+     {
+        use crate::source_state::TypedTrees;
+        use crate::source_state::expression::{ExpressionNode, TableNamePath};
+        use crate::source_state::statement::TableLocalData;
+        use crate::source_symbols::SymbolTableBuilder;
+        use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralTypeId};
+        use symbols::{SymbolKind, SymbolNameRef};
+        use terminal_check_tables::RefusalReason::{Unsupported, Violation};
+
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let mut children = symbols
+            .insert_children(
+                root,
+                [
+                    (SymbolKind::State, SymbolNameRef::Static("owner")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("p")),
+                    (SymbolKind::Local, SymbolNameRef::Static("loc")),
+                ],
+            )
+            .handles();
+        let owner = children.next().unwrap();
+        let param_p = children.next().unwrap();
+        let local_sym = children.next().unwrap();
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let int_five = typed.expression_table.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::from_value(5),
+        ));
+        let bool_true = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let mut p_members = arena::HandleSpan::empty();
+        typed.expression_table.push_name_path_member(
+            &mut p_members,
+            crate::source_state::name::Identifier::generated("p"),
+        );
+        let p_name = typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                members: p_members,
+                symbol: param_p,
+                ..Default::default()
+            }));
+
+        let u32_ty = ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+        ));
+        let pair_ty = ValueType::record(StructuralTypeId::new(1).unwrap());
+        let other_ty = ValueType::record(StructuralTypeId::new(2).unwrap());
+
+        let slots = [crate::read::Slot {
+            symbol: param_p,
+            value_type: pair_ty,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        }];
+        let scope = ClauseScope {
+            slots: &slots,
+            values: &[None],
+            bound: &[],
+            owner,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+        let id = MachineId::new(1).unwrap();
+        let mut program = Program::new(&typed, false);
+        let mut bindings = Vec::new();
+
+        // Positive twin 1: matching scalar local binds cleanly.
+        let ok_scalar = TableLocalData {
+            symbol: local_sym,
+            initial_value: int_five,
+            ..Default::default()
+        };
+        program
+            .bind_clause_local(id, &scope, &ok_scalar, u32_ty, &mut bindings)
+            .expect("matching scalar local must bind");
+        assert_eq!(bindings.len(), 1);
+
+        // Negative twin 1: scalar local with wrong initializer type rejects as Violation.
+        let bad_scalar = TableLocalData {
+            symbol: local_sym,
+            initial_value: bool_true,
+            ..Default::default()
+        };
+        let scalar_err = program
+            .bind_clause_local(id, &scope, &bad_scalar, u32_ty, &mut bindings)
+            .expect_err("mistyped scalar local must reject");
+        assert_eq!(scalar_err.reason, Violation);
+
+        // Positive twin 2: matching projected record local binds cleanly.
+        let ok_record = TableLocalData {
+            symbol: local_sym,
+            initial_value: p_name,
+            ..Default::default()
+        };
+        program
+            .bind_clause_local(id, &scope, &ok_record, pair_ty, &mut bindings)
+            .expect("matching projected record local must bind");
+
+        // Negative twin 2: projected record local with wrong record type rejects as Violation.
+        let rec_err = program
+            .bind_clause_local(id, &scope, &ok_record, other_ty, &mut bindings)
+            .expect_err("mistyped record local must reject");
+        assert_eq!(rec_err.reason, Violation);
+
+        // Unprojected record local initializer stays Unsupported.
+        let unproj_record = TableLocalData {
+            symbol: local_sym,
+            initial_value: int_five,
+            ..Default::default()
+        };
+        let unproj_err = program
+            .bind_clause_local(id, &scope, &unproj_record, pair_ty, &mut bindings)
+            .expect_err("unprojected record local must stay Unsupported");
+        assert_eq!(unproj_err.reason, Unsupported);
     }
 }

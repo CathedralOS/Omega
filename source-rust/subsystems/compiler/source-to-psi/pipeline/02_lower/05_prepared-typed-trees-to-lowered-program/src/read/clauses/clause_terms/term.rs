@@ -297,6 +297,21 @@ impl Program<'_> {
                     return build_zero(self, ty, origin);
                 }
                 ExpressionNode::StructLiteral(literal) => literal,
+                ExpressionNode::Integer(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::TypeExpression(_) => {
+                    return Err(violation(
+                        "called machine's body differs from its record result",
+                    ));
+                }
                 _ => {
                     return Err(unavailable(
                         "called machine in a clause does not construct its returned record",
@@ -307,7 +322,7 @@ impl Program<'_> {
                 self.record_literal_type(id, expression, literal, Some(expected))?;
             let exact_result = self.agrees(Some(expected), Some(constructed));
             let data = self.data_type(id, record)?;
-            if !exact_result {
+            if !exact_result || (literal.case_symbol.is_some() && data.cases().is_empty()) {
                 return Err(violation(
                     "record in a clause differs from its returned field schema",
                 ));
@@ -955,12 +970,13 @@ impl Program<'_> {
                                 return Err(violation("extent of non-collection storage"));
                             };
                             let shape = &self.data_type(id, record)?.shape;
-                            if shape.fixed_array_extent().is_some()
-                                || shape.length_operation().is_none()
-                            {
+                            if shape.fixed_array_extent().is_some() {
                                 return Err(unavailable(
                                     "indexed extent of storage without a stored length",
                                 ));
+                            }
+                            if shape.length_operation().is_none() {
+                                return Err(violation("extent without its descriptor operation"));
                             }
                             let scalar_type = ScalarType::Integer(
                                 semantic_vocabulary::IntegerType::new(
@@ -3538,15 +3554,20 @@ impl Program<'_> {
                 let ValueType::Record(record, _, regions) = array_type else {
                     return Err(violation("index of something that is not an array"));
                 };
-                let StorageShape::FixedArray {
-                    element,
-                    qualification,
-                    length: terminal_psi::ArrayExtent::Literal(length),
-                } = self.data_type(id, record)?.shape
-                else {
-                    return Err(unavailable(
-                        "zero array index without a fixed literal extent",
-                    ));
+                let (element, qualification, length) = match self.data_type(id, record)?.shape {
+                    StorageShape::FixedArray {
+                        element,
+                        qualification,
+                        length: terminal_psi::ArrayExtent::Literal(length),
+                    } => (element, qualification, length),
+                    StorageShape::FixedArray { .. } => {
+                        return Err(unavailable(
+                            "zero array index without a fixed literal extent",
+                        ));
+                    }
+                    _ => {
+                        return Err(violation("index of something that is not an array"));
+                    }
                 };
                 if !qualification.domains.is_empty() {
                     return Err(reject(
@@ -4623,5 +4644,25 @@ mod classification_tests {
                 .reason,
             Violation
         );
+
+        // Violation: non-record expressions under `ClauseUse::Value(Some(record))`.
+        let record_ty = ValueType::record(semantic_vocabulary::StructuralTypeId::new(1).unwrap());
+        for (label, expr) in [
+            ("integer for record", one),
+            ("binary for record", trapping_add),
+            ("borrow for record", borrow),
+            ("range for record", range),
+            ("atomic for record", atomic),
+        ] {
+            assert_eq!(
+                program
+                    .clause_term(id, &absent_scope, expr, ClauseUse::Value(Some(record_ty)))
+                    .err()
+                    .unwrap_or_else(|| panic!("{label} should reject"))
+                    .reason,
+                Violation,
+                "{label}"
+            );
+        }
     }
 }

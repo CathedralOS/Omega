@@ -657,7 +657,7 @@ impl Program<'_> {
                     ));
                 }
                 let expected = self.value_type(id, local.type_reference)?;
-                self.bind_clause_local(id, scope, local, expected, &mut bindings, true)?;
+                self.bind_clause_local(id, scope, local, expected, &mut bindings)?;
             }
             let block_scope = ClauseScope {
                 bound: &bindings,
