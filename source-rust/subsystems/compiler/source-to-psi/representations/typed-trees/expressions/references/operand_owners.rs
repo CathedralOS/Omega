@@ -251,7 +251,7 @@ pub(super) fn visit_applied_data_members(
 /// generations at the same slot without allocating a vector per slot.
 pub struct ScopedOccurrences<Element> {
     // Per arena slot: one plus the index of the slot's first row; 0 is empty.
-    pub(super) heads: Vec<usize>,
+    pub(super) heads: Vec<u32>,
     pub(super) rows: Vec<ScopedOccurrenceRow<Element>>,
 }
 
@@ -259,7 +259,7 @@ pub(super) struct ScopedOccurrenceRow<Element> {
     pub(super) owner: SymbolHandle,
     pub(super) reference: arena::Handle<Element>,
     // One plus the index of the slot's next row; 0 ends the chain.
-    pub(super) next: usize,
+    pub(super) next: u32,
 }
 
 impl<Element> Default for ScopedOccurrences<Element> {
@@ -284,16 +284,22 @@ impl<Element> ScopedOccurrences<Element> {
         }
     }
 
-    /*
-        A run of the parallel owner walk touches only some slots. A zeroed
-        allocation leaves untouched pages to the allocator, where growing the
-        heads one insert at a time would write every slot below the highest.
-    */
-    pub(super) fn with_zeroed_slots(slots: usize) -> Self {
+    pub(super) fn from_heads(heads: Vec<u32>) -> Self {
         Self {
-            heads: vec![0; slots + 1],
+            heads,
             rows: Vec::new(),
         }
+    }
+
+    /// Clear only the `heads` slots touched by `self.rows` and return both the
+    /// collected rows and the reusable zeroed `heads` buffer.
+    pub(super) fn take_rows_and_clear_heads(
+        mut self,
+    ) -> (Vec<ScopedOccurrenceRow<Element>>, Vec<u32>) {
+        for row in &self.rows {
+            self.heads[row.reference.arena_index() as usize] = 0;
+        }
+        (self.rows, self.heads)
     }
 
     /// Insert each run's rows in run order, dropping repeated pairs.
@@ -304,7 +310,10 @@ impl<Element> ScopedOccurrences<Element> {
     where
         Element: 'rows,
     {
-        let mut table = Self::with_slot_capacity(slots);
+        let mut table = Self {
+            heads: vec![0; slots + 1],
+            rows: Vec::with_capacity(slots),
+        };
         for rows in runs {
             for row in rows {
                 table.insert(row.owner, row.reference);
@@ -322,6 +331,7 @@ impl<Element> ScopedOccurrences<Element> {
         let mut last = None;
         let mut link = self.heads[slot];
         while let Some(row) = link.checked_sub(1) {
+            let row = row as usize;
             let retained = &self.rows[row];
             if retained.owner == owner && retained.reference == reference {
                 return false;
@@ -334,7 +344,7 @@ impl<Element> ScopedOccurrences<Element> {
             reference,
             next: 0,
         });
-        let appended = self.rows.len();
+        let appended = u32::try_from(self.rows.len()).expect("occurrence row index fits in u32");
         match last {
             Some(row) => self.rows[row].next = appended,
             None => self.heads[slot] = appended,
@@ -353,7 +363,7 @@ impl<Element> ScopedOccurrences<Element> {
             .unwrap_or(0);
         std::iter::from_fn(move || {
             while let Some(row) = link.checked_sub(1) {
-                let retained = &self.rows[row];
+                let retained = &self.rows[row as usize];
                 link = retained.next;
                 if retained.reference == reference {
                     return Some(retained.owner);
@@ -473,27 +483,38 @@ pub(super) fn collect_operand_owners_in_parallel(
     let units = counter.next_unit;
     let type_slots = program.type_reference_table.type_reference_count();
     let expression_slots = program.expression_table.expression_count();
-    // Two runs per worker let a few heavy machines share workers. Every run
-    // owns slot-sized seen tables, so runs stay few.
+    // Two runs per worker let a few heavy machines share workers. Each worker
+    // thread allocates one pair of zeroed head tables via `map_init` and clears
+    // only the slots touched by each run before reusing them.
     let runs = (workers * 2).min(32).min(units).max(1);
     let walked: Vec<_> = (0..runs)
         .into_par_iter()
         .with_max_len(1)
-        .map(|run| {
-            let start = units * run / runs;
-            let end = units * (run + 1) / runs;
-            let mut walk = TypeOccurrences {
-                selection: occurrences.selection.clone(),
-                skip_proof_operands: occurrences.skip_proof_operands,
-                operand_owners_only: true,
-                unit_range: Some(start..end),
-                seen_types: ScopedOccurrences::with_zeroed_slots(type_slots),
-                seen_expressions: ScopedOccurrences::with_zeroed_slots(expression_slots),
-                ..TypeOccurrences::default()
-            };
-            visit_program_with_sidecars(program, &mut walk, &sidecars);
-            (walk.seen_types.rows, walk.seen_expressions.rows)
-        })
+        .map_init(
+            || (vec![0u32; type_slots + 1], vec![0u32; expression_slots + 1]),
+            |(type_heads, expression_heads), run| {
+                let start = units * run / runs;
+                let end = units * (run + 1) / runs;
+                let mut walk = TypeOccurrences {
+                    selection: occurrences.selection.clone(),
+                    skip_proof_operands: occurrences.skip_proof_operands,
+                    operand_owners_only: true,
+                    unit_range: Some(start..end),
+                    seen_types: ScopedOccurrences::from_heads(std::mem::take(type_heads)),
+                    seen_expressions: ScopedOccurrences::from_heads(std::mem::take(
+                        expression_heads,
+                    )),
+                    ..TypeOccurrences::default()
+                };
+                visit_program_with_sidecars(program, &mut walk, &sidecars);
+                let (type_rows, cleared_types) = walk.seen_types.take_rows_and_clear_heads();
+                let (expression_rows, cleared_expressions) =
+                    walk.seen_expressions.take_rows_and_clear_heads();
+                *type_heads = cleared_types;
+                *expression_heads = cleared_expressions;
+                (type_rows, expression_rows)
+            },
+        )
         .collect();
     let (types, expressions) = rayon::join(
         || ScopedOccurrences::replay(type_slots, walked.iter().map(|(types, _)| types)),

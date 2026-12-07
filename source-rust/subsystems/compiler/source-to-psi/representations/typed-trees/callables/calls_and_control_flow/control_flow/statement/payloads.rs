@@ -468,75 +468,93 @@ impl TypedTreeTables {
             }
         }
     }
-    pub fn expression_roots(
+    pub fn try_visit_expression_roots(
         &self,
         statement: &StatementNode,
-    ) -> Vec<(StatementRootRole, ExpressionHandle)> {
+        mut visit: impl FnMut(StatementRootRole, ExpressionHandle) -> std::ops::ControlFlow<()>,
+    ) -> std::ops::ControlFlow<()> {
         use StatementRootRole as Role;
-        let mut roots = Vec::new();
         match statement {
             StatementNode::Assembly(_) => {}
-            StatementNode::AssemblyFact(fact) => roots.extend(
-                self.proof_fact_expression_roots(fact.fact)
-                    .into_iter()
-                    .map(|expression| (Role::AssemblyFact, expression)),
-            ),
+            StatementNode::AssemblyFact(fact) => {
+                for &expression in self.proof_fact_expression_roots(fact.fact) {
+                    visit(Role::AssemblyFact, expression)?;
+                }
+            }
             StatementNode::Assignment(assignment) => {
-                roots.push((Role::AssignmentTarget, assignment.target));
-                roots.push((Role::AssignmentValue, assignment.value));
+                visit(Role::AssignmentTarget, assignment.target)?;
+                visit(Role::AssignmentValue, assignment.value)?;
             }
             StatementNode::Call(call) => {
                 if let Some(binding) = call.runtime_call {
-                    roots.push((Role::CallCallee, binding.callee));
+                    visit(Role::CallCallee, binding.callee)?;
                 }
-                roots.extend(
-                    self.statement_table
-                        .expression_handles(call.arguments)
-                        .iter()
-                        .map(|argument| (Role::CallArgument, *argument)),
-                );
+                for &argument in self.statement_table.expression_handles(call.arguments) {
+                    visit(Role::CallArgument, argument)?;
+                }
             }
             StatementNode::Expression(expression) | StatementNode::Evaluate { expression, .. } => {
-                roots.push((Role::Expression, *expression))
+                visit(Role::Expression, *expression)?;
             }
             StatementNode::LocalData(local) => {
                 if local.role != language_core::LocalBindingRole::AtomicObservedResult {
-                    roots.push((Role::LocalInitializer, local.initial_value));
+                    visit(Role::LocalInitializer, local.initial_value)?;
                 }
             }
             StatementNode::Transition(transition) => {
                 if let TransitionGuardNode::When(guard) = transition.guard {
-                    roots.push((Role::TransitionGuard, guard));
+                    visit(Role::TransitionGuard, guard)?;
                 }
                 for target in [transition.target, transition.continuation] {
                     if !self.statement_table.transition_target_is_valid(target) {
                         continue;
                     }
                     match self.statement_table.transition_target(target) {
-                        TransitionTargetNode::Named { arguments, .. } => roots.extend(
-                            self.statement_table
-                                .expression_handles(*arguments)
-                                .iter()
-                                .map(|argument| (Role::TransitionArgument, *argument)),
-                        ),
+                        TransitionTargetNode::Named { arguments, .. } => {
+                            for &argument in self.statement_table.expression_handles(*arguments) {
+                                visit(Role::TransitionArgument, argument)?;
+                            }
+                        }
                         TransitionTargetNode::Value(value) => {
-                            roots.push((Role::TransitionValue, *value));
+                            visit(Role::TransitionValue, *value)?;
                         }
                         TransitionTargetNode::Terminal => {}
                     }
                 }
             }
         }
+        std::ops::ControlFlow::Continue(())
+    }
+
+    pub fn visit_expression_roots(
+        &self,
+        statement: &StatementNode,
+        mut visit: impl FnMut(StatementRootRole, ExpressionHandle),
+    ) {
+        let _ = self.try_visit_expression_roots(statement, |role, expression| {
+            visit(role, expression);
+            std::ops::ControlFlow::Continue(())
+        });
+    }
+
+    pub fn expression_roots(
+        &self,
+        statement: &StatementNode,
+    ) -> Vec<(StatementRootRole, ExpressionHandle)> {
+        let mut roots = Vec::new();
+        self.visit_expression_roots(statement, |role, expression| {
+            roots.push((role, expression));
+        });
         roots
     }
-    pub fn proof_fact_expression_roots(&self, handle: Handle<ProofFact>) -> Vec<ExpressionHandle> {
+
+    pub fn proof_fact_expression_roots(&self, handle: Handle<ProofFact>) -> &[ExpressionHandle] {
         match self.proof_facts.get(handle) {
-            ProofFact::Expression(expression) => vec![*expression],
-            ProofFact::Membership(membership) => vec![membership.value],
+            ProofFact::Expression(expression) => std::slice::from_ref(expression),
+            ProofFact::Membership(membership) => std::slice::from_ref(&membership.value),
             ProofFact::Proposition(application) => self
                 .expression_table
-                .expression_handles(application.arguments)
-                .to_vec(),
+                .expression_handles(application.arguments),
         }
     }
     fn copy_proof_fact_from(
@@ -600,8 +618,21 @@ impl TypedTreeTables {
         handle: Handle<ProofFact>,
         symbols: crate::source_state::SymbolRebinding<'_>,
     ) {
-        for expression in self.proof_fact_expression_roots(handle) {
-            self.expression_table.remap_symbols_in(expression, symbols);
+        match self.proof_facts.get(handle) {
+            ProofFact::Expression(expression) => {
+                self.expression_table.remap_symbols_in(*expression, symbols);
+            }
+            ProofFact::Membership(membership) => {
+                let value = membership.value;
+                self.expression_table.remap_symbols_in(value, symbols);
+            }
+            ProofFact::Proposition(application) => {
+                let arguments = application.arguments;
+                for offset in 0..arguments.len() {
+                    let expression = self.expression_table.expression_handles(arguments)[offset];
+                    self.expression_table.remap_symbols_in(expression, symbols);
+                }
+            }
         }
         match self.proof_facts.get_mut(handle) {
             ProofFact::Expression(_) => {}

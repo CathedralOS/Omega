@@ -1227,7 +1227,7 @@ impl CallIndexes {
                 );
                 for contract in program.state_contracts(state) {
                     for fact in contract.facts.handles() {
-                        for expression in program.tables.proof_fact_expression_roots(fact) {
+                        for &expression in program.tables.proof_fact_expression_roots(fact) {
                             typed::references::visit_expression(
                                 program,
                                 &mut expressions,
@@ -1253,9 +1253,15 @@ impl CallIndexes {
                             assigned: None,
                         },
                     );
-                    for (_, expression) in program.tables.expression_roots(statement) {
-                        typed::references::visit_expression(program, &mut expressions, expression);
-                    }
+                    program
+                        .tables
+                        .visit_expression_roots(statement, |_, expression| {
+                            typed::references::visit_expression(
+                                program,
+                                &mut expressions,
+                                expression,
+                            );
+                        });
                 }
                 if let Some(error) = expressions.error {
                     return Err(error);

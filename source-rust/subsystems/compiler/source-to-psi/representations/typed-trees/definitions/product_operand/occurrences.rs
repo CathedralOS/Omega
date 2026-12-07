@@ -62,9 +62,9 @@ pub fn visit_build_selection_occurrences<'a>(
                 census.heads[handle.arena_index() as usize] = 0;
             }
             for statement in program.statement_table.statements(state.statement_nodes) {
-                for (_, root) in program.tables.expression_roots(statement) {
+                program.tables.visit_expression_roots(statement, |_, root| {
                     crate::source_state::references::visit_expression(program, &mut census, root);
-                }
+                });
             }
         }
     }
