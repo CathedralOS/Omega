@@ -3382,6 +3382,62 @@ terminates?
         "R11_02b: StaticInterruptWork event loop calling conditional-unmask helper",
         &v_cond_unmask,
     );
+
+    // Negative twin 7 (R11_01c): handler writes `@context.wake` only on one
+    // branch (conditional write, not a Must-write).
+    let conditional_handler_write = make_program(
+        "match context.wake.observed_time.load(NoOrdering) == 0u64 { true -> { record_and_publish(@context.wake, 1u64); }, false -> {} };",
+        "asm { sti; hlt }",
+        "@context.wake",
+    );
+    let v_cond_write = lower_and_judge(&conditional_handler_write);
+    assert_sync_rejected(
+        "R11_01c: StaticInterruptWork handler writing wake cell conditionally",
+        &v_cond_write,
+    );
+
+    // Negative twin 8 (R11_01d): handler uses `fetch_xor(1, Publish)` instead of
+    // `fetch_or(1, Publish)`, which can toggle bit 0 back to 0 on a second IRQ.
+    let xor_handler_write = make_program(
+        "context.wake.observed_time.store(1u64, NoOrdering); let _prior: u32 = context.wake.wake_pending.fetch_xor(1, Publish);",
+        "asm { sti; hlt }",
+        "@context.wake",
+    );
+    let v_xor_write = lower_and_judge(&xor_handler_write);
+    assert_sync_rejected(
+        "R11_01d: StaticInterruptWork handler using fetch_xor instead of fetch_or",
+        &v_xor_write,
+    );
+
+    // Negative twin 9 (R11_01e): `claim_pending` waits for two bits
+    // `(prior & 3) == 3`, while handler only sets bit 0 (`fetch_or(1)`).
+    let two_bit_partial = make_program(
+        "context.wake.observed_time.store(1u64, NoOrdering); let _prior: u32 = context.wake.wake_pending.fetch_or(1, Publish);",
+        "asm { sti; hlt }",
+        "@context.wake",
+    )
+    .replace("(prior & 1) == 1", "(prior & 3) == 3");
+    let v_two_bit_partial = lower_and_judge(&two_bit_partial);
+    assert_sync_rejected(
+        "R11_01e: StaticInterruptWork handler setting only 1 of 2 required wake bits",
+        &v_two_bit_partial,
+    );
+
+    // Positive twin 2 (R11_01e positive): `claim_pending` waits for
+    // `(prior & 3) == 3`, and handler sets both bits (`fetch_or(3)`).
+    let two_bit_complete = make_program(
+        "context.wake.observed_time.store(1u64, NoOrdering); let _prior: u32 = context.wake.wake_pending.fetch_or(3, Publish);",
+        "asm { sti; hlt }",
+        "@context.wake",
+    )
+    .replace("(prior & 1) == 1", "(prior & 3) == 3");
+    let v_two_bit_complete = lower_and_judge(&two_bit_complete);
+    assert!(
+        v_two_bit_complete
+            .iter()
+            .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "R11_01e positive: handler setting both required wake bits must be accepted: {v_two_bit_complete:?}"
+    );
 }
 
 #[test]
@@ -3397,6 +3453,9 @@ public machine verify_sync_model_mirror() -> bool reaches none terminates? {{
     let claim_pred: ValuePredicate = ValuePredicate {{ kind: PRED_MASK_EQ, mask: 1, value: 1 }};
     let good_wake: WriteEffect = WriteEffect {{ kind: EFF_FETCH_OR_CONST, value: 1 }};
     let bad_wake: WriteEffect = WriteEffect {{ kind: EFF_FETCH_OR_CONST, value: 2 }};
+    let xor_wake: WriteEffect = WriteEffect {{ kind: EFF_UNKNOWN, value: 0 }};
+
+    // Positive CFG: consumed wake self-edge + unmasked sleep back-edge.
     mutable cfg: MaskedCfg;
     cfg.node_count = 3;
     cfg.edge_count = 4;
@@ -3407,10 +3466,45 @@ public machine verify_sync_model_mirror() -> bool reaches none terminates? {{
     cfg.edges[1] = MaskedCfgEdge {{ from: 1, to: 2, must_unmask: false, consumed_wake_edge: false }};
     cfg.edges[2] = MaskedCfgEdge {{ from: 1, to: 1, must_unmask: false, consumed_wake_edge: true }};
     cfg.edges[3] = MaskedCfgEdge {{ from: 2, to: 1, must_unmask: true, consumed_wake_edge: false }};
+
+    // Negative CFG (R11_02): masked inner sub-cycle 1 -> 2 -> 3 -> 1 alongside unmasked 1 -> 4 -> 1.
+    mutable bad_cfg: MaskedCfg;
+    bad_cfg.node_count = 5;
+    bad_cfg.edge_count = 6;
+    bad_cfg.reachable[0] = true;
+    bad_cfg.reachable[1] = true;
+    bad_cfg.reachable[2] = true;
+    bad_cfg.reachable[3] = true;
+    bad_cfg.reachable[4] = true;
+    bad_cfg.edges[0] = MaskedCfgEdge {{ from: 0, to: 1, must_unmask: false, consumed_wake_edge: false }};
+    bad_cfg.edges[1] = MaskedCfgEdge {{ from: 1, to: 2, must_unmask: false, consumed_wake_edge: false }};
+    bad_cfg.edges[2] = MaskedCfgEdge {{ from: 2, to: 3, must_unmask: false, consumed_wake_edge: false }};
+    bad_cfg.edges[3] = MaskedCfgEdge {{ from: 3, to: 1, must_unmask: false, consumed_wake_edge: false }};
+    bad_cfg.edges[4] = MaskedCfgEdge {{ from: 1, to: 4, must_unmask: false, consumed_wake_edge: false }};
+    bad_cfg.edges[5] = MaskedCfgEdge {{ from: 4, to: 1, must_unmask: true, consumed_wake_edge: false }};
+
+    // Lock graphs: acyclic diamond vs 3-lock cycle vs self-reentrant lock.
     mutable lg: LockGraph;
-    lg.node_count = 2;
-    lg.edge_count = 1;
+    lg.node_count = 4;
+    lg.edge_count = 4;
     lg.edges[0] = LockEdge {{ before: 0, after: 1 }};
+    lg.edges[1] = LockEdge {{ before: 0, after: 2 }};
+    lg.edges[2] = LockEdge {{ before: 1, after: 3 }};
+    lg.edges[3] = LockEdge {{ before: 2, after: 3 }};
+
+    mutable cycle_lg: LockGraph;
+    cycle_lg.node_count = 3;
+    cycle_lg.edge_count = 3;
+    cycle_lg.edges[0] = LockEdge {{ before: 0, after: 1 }};
+    cycle_lg.edges[1] = LockEdge {{ before: 1, after: 2 }};
+    cycle_lg.edges[2] = LockEdge {{ before: 2, after: 0 }};
+
+    mutable self_lg: LockGraph;
+    self_lg.node_count = 1;
+    self_lg.edge_count = 1;
+    self_lg.edges[0] = LockEdge {{ before: 0, after: 0 }};
+
+    // Wait systems: valid 2-stage chain vs circular wait vs partial multi-wait vs diverging waker.
     mutable ws: WaitSystem;
     ws.participant_count = 2;
     ws.wait_count = 2;
@@ -3420,11 +3514,47 @@ public machine verify_sync_model_mirror() -> bool reaches none terminates? {{
     ws.waits[0] = WaitObligation {{ participant: 0, cell: 1, predicate: claim_pred }};
     ws.writes[0] = MustWrite {{ participant: 0, cell: 2, effect: WriteEffect {{ kind: EFF_STORE_CONST, value: 1 }} }};
     ws.waits[1] = WaitObligation {{ participant: 1, cell: 2, predicate: ValuePredicate {{ kind: PRED_EQ, mask: 0, value: 1 }} }};
+
+    mutable circular_ws: WaitSystem;
+    circular_ws.participant_count = 2;
+    circular_ws.wait_count = 2;
+    circular_ws.write_count = 2;
+    circular_ws.waits[0] = WaitObligation {{ participant: 0, cell: 1, predicate: claim_pred }};
+    circular_ws.writes[0] = MustWrite {{ participant: 0, cell: 2, effect: good_wake }};
+    circular_ws.waits[1] = WaitObligation {{ participant: 1, cell: 2, predicate: claim_pred }};
+    circular_ws.writes[1] = MustWrite {{ participant: 1, cell: 1, effect: good_wake }};
+
+    mutable partial_ws: WaitSystem;
+    partial_ws.participant_count = 2;
+    partial_ws.wait_count = 3;
+    partial_ws.write_count = 1;
+    partial_ws.initial_write_count = 1;
+    partial_ws.initial_writes[0] = MustWrite {{ participant: 0, cell: 1, effect: good_wake }};
+    partial_ws.waits[0] = WaitObligation {{ participant: 0, cell: 1, predicate: claim_pred }};
+    partial_ws.waits[1] = WaitObligation {{ participant: 0, cell: 3, predicate: claim_pred }};
+    partial_ws.writes[0] = MustWrite {{ participant: 0, cell: 2, effect: good_wake }};
+    partial_ws.waits[2] = WaitObligation {{ participant: 1, cell: 2, predicate: claim_pred }};
+
+    mutable unsafe_ws: WaitSystem;
+    unsafe_ws.participant_count = 2;
+    unsafe_ws.disqualified[0] = true;
+    unsafe_ws.wait_count = 1;
+    unsafe_ws.write_count = 1;
+    unsafe_ws.writes[0] = MustWrite {{ participant: 0, cell: 2, effect: good_wake }};
+    unsafe_ws.waits[0] = WaitObligation {{ participant: 1, cell: 2, predicate: claim_pred }};
+
     write_effect_implies(good_wake, claim_pred)
         && !write_effect_implies(bad_wake, claim_pred)
+        && !write_effect_implies(xor_wake, claim_pred)
         && masked_subgraph_is_acyclic(@cfg)
+        && !masked_subgraph_is_acyclic(@bad_cfg)
         && lock_order_is_acyclic(@lg)
+        && !lock_order_is_acyclic(@cycle_lg)
+        && !lock_order_is_acyclic(@self_lg)
         && wait_system_is_discharged(@ws)
+        && !wait_system_is_discharged(@circular_ws)
+        && !wait_system_is_discharged(@partial_ws)
+        && !wait_system_is_discharged(@unsafe_ws)
 }}
 "#
     );

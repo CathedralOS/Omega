@@ -633,4 +633,307 @@ mod tests {
             check_wait_discharge(&[(p_a, WriteEffect::FetchOrConst(1))], &[p0, p1]).is_none()
         );
     }
+
+    #[test]
+    fn lock_order_rejects_self_reentrant_and_three_lock_cycle_and_accepts_diamond() {
+        let l0 = field_res(0, 1);
+        let l1 = field_res(0, 2);
+        let l2 = field_res(0, 3);
+        let l3 = field_res(0, 4);
+
+        // Self-reentrant lock: L0 -> L0
+        let self_cycle = [LockOrderEdge {
+            before: l0.clone(),
+            after: l0.clone(),
+            machine: machine(1),
+            operation: op(1),
+        }];
+        assert!(check_lock_order_acyclic(&self_cycle).is_some());
+
+        // 3-lock cycle: L0 -> L1 -> L2 -> L0
+        let three_cycle = [
+            LockOrderEdge {
+                before: l0.clone(),
+                after: l1.clone(),
+                machine: machine(1),
+                operation: op(1),
+            },
+            LockOrderEdge {
+                before: l1.clone(),
+                after: l2.clone(),
+                machine: machine(2),
+                operation: op(2),
+            },
+            LockOrderEdge {
+                before: l2.clone(),
+                after: l0.clone(),
+                machine: machine(3),
+                operation: op(3),
+            },
+        ];
+        assert!(check_lock_order_acyclic(&three_cycle).is_some());
+
+        // Diamond DAG: L0 -> L1, L0 -> L2, L1 -> L3, L2 -> L3 (acyclic)
+        let diamond = [
+            LockOrderEdge {
+                before: l0.clone(),
+                after: l1.clone(),
+                machine: machine(1),
+                operation: op(1),
+            },
+            LockOrderEdge {
+                before: l0,
+                after: l2.clone(),
+                machine: machine(2),
+                operation: op(2),
+            },
+            LockOrderEdge {
+                before: l1,
+                after: l3.clone(),
+                machine: machine(3),
+                operation: op(3),
+            },
+            LockOrderEdge {
+                before: l2,
+                after: l3,
+                machine: machine(4),
+                operation: op(4),
+            },
+        ];
+        assert!(check_lock_order_acyclic(&diamond).is_none());
+    }
+
+    #[test]
+    fn wait_discharge_rejects_circular_self_partial_and_unsafe_wakers() {
+        let c0 = field_res(0, 10);
+        let c1 = field_res(0, 11);
+        let c2 = field_res(0, 12);
+        let eq1 = ValuePredicate::Eq(1);
+        let store1 = WriteEffect::StoreConst(1);
+
+        // 1. Three-participant circular wait: P0 waits on c2, P1 on c0, P2 on c1.
+        let p0 = WaitParticipant {
+            waits: vec![WaitObligation {
+                resource: c2.clone(),
+                predicate: eq1,
+                machine: machine(1),
+                operation: op(1),
+            }],
+            must_writes: vec![(c0.clone(), store1)],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        let p1 = WaitParticipant {
+            waits: vec![WaitObligation {
+                resource: c0.clone(),
+                predicate: eq1,
+                machine: machine(2),
+                operation: op(2),
+            }],
+            must_writes: vec![(c1.clone(), store1)],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        let p2 = WaitParticipant {
+            waits: vec![WaitObligation {
+                resource: c1.clone(),
+                predicate: eq1,
+                machine: machine(3),
+                operation: op(3),
+            }],
+            must_writes: vec![(c2.clone(), store1)],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        assert!(check_wait_discharge(&[], &[p0, p1, p2]).is_some());
+
+        // 2. Self-wait: P0 waits on c0 and only writes c0 after its wait.
+        let self_wait = WaitParticipant {
+            waits: vec![WaitObligation {
+                resource: c0.clone(),
+                predicate: eq1,
+                machine: machine(4),
+                operation: op(4),
+            }],
+            must_writes: vec![(c0.clone(), store1)],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        assert!(check_wait_discharge(&[], &[self_wait]).is_some());
+
+        // 3. Partial multi-wait: P0 waits on both c0 and c1; only c0 is written.
+        let multi_wait = WaitParticipant {
+            waits: vec![
+                WaitObligation {
+                    resource: c0.clone(),
+                    predicate: eq1,
+                    machine: machine(5),
+                    operation: op(5),
+                },
+                WaitObligation {
+                    resource: c1.clone(),
+                    predicate: eq1,
+                    machine: machine(5),
+                    operation: op(6),
+                },
+            ],
+            must_writes: vec![(c2.clone(), store1)],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        let downstream = WaitParticipant {
+            waits: vec![WaitObligation {
+                resource: c2.clone(),
+                predicate: eq1,
+                machine: machine(6),
+                operation: op(7),
+            }],
+            must_writes: vec![],
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false,
+        };
+        assert!(
+            check_wait_discharge(
+                &[(c0.clone(), store1)],
+                &[multi_wait.clone(), downstream.clone()],
+            )
+            .is_some()
+        );
+        // Positive twin: both c0 and c1 written -> multi_wait fires and discharges downstream.
+        assert!(
+            check_wait_discharge(
+                &[(c0.clone(), store1), (c1.clone(), store1)],
+                &[multi_wait, downstream.clone()],
+            )
+            .is_none()
+        );
+
+        // 4. Sole waker that may diverge, may crash, or has an unknown call must NOT discharge.
+        for (may_diverge, may_crash, has_unknown_call) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let unsafe_waker = WaitParticipant {
+                waits: vec![],
+                must_writes: vec![(c2.clone(), store1)],
+                may_diverge,
+                may_crash,
+                has_unknown_call,
+            };
+            assert!(
+                check_wait_discharge(&[], &[unsafe_waker, downstream.clone()]).is_some(),
+                "unsafe waker ({may_diverge}, {may_crash}, {has_unknown_call}) must not discharge wait"
+            );
+        }
+    }
+
+    #[test]
+    fn capacity_interleaving_rejects_cross_pool_cycle_and_oversubscription() {
+        let pool_a = PoolId(1);
+        let pool_b = PoolId(2);
+        let pools = [
+            CapacityPool {
+                id: pool_a,
+                capacity: 2,
+            },
+            CapacityPool {
+                id: pool_b,
+                capacity: 2,
+            },
+        ];
+
+        // Cross-pool cycle: worker 1 holds A then acquires B; worker 2 holds B then acquires A.
+        let cycle_workers = [
+            ParticipantProtocol {
+                steps: vec![
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_a,
+                        permits: 1,
+                        machine: machine(1),
+                        operation: op(1),
+                    },
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_b,
+                        permits: 1,
+                        machine: machine(1),
+                        operation: op(2),
+                    },
+                ],
+            },
+            ParticipantProtocol {
+                steps: vec![
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_b,
+                        permits: 1,
+                        machine: machine(2),
+                        operation: op(3),
+                    },
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_a,
+                        permits: 1,
+                        machine: machine(2),
+                        operation: op(4),
+                    },
+                ],
+            },
+        ];
+        assert!(check_capacity_interleaving(&pools, &cycle_workers).is_some());
+
+        // Single-pool nested oversubscription: 2 workers each hold 1 and request 1 more on capacity 2.
+        let oversubscribed = [
+            ParticipantProtocol {
+                steps: vec![
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_a,
+                        permits: 1,
+                        machine: machine(1),
+                        operation: op(1),
+                    },
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_a,
+                        permits: 1,
+                        machine: machine(1),
+                        operation: op(2),
+                    },
+                ],
+            },
+            ParticipantProtocol {
+                steps: vec![
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_a,
+                        permits: 1,
+                        machine: machine(2),
+                        operation: op(3),
+                    },
+                    ProtocolStep::AcquireCapacity {
+                        pool: pool_a,
+                        permits: 1,
+                        machine: machine(2),
+                        operation: op(4),
+                    },
+                ],
+            },
+        ];
+        assert!(check_capacity_interleaving(&pools, &oversubscribed).is_some());
+
+        // Positive twin: capacity 3 allows both nested acquires without deadlock.
+        let sufficient = [
+            CapacityPool {
+                id: pool_a,
+                capacity: 3,
+            },
+            CapacityPool {
+                id: pool_b,
+                capacity: 2,
+            },
+        ];
+        assert!(check_capacity_interleaving(&sufficient, &oversubscribed).is_none());
+    }
 }
