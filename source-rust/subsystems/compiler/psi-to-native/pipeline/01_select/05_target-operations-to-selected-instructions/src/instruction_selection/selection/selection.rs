@@ -25,10 +25,10 @@ pub(crate) use bytes::{byte_view_homes, element_view_homes, extent_copy, field_b
 pub(crate) use call_abi as scalar_call_abi;
 pub(crate) use inputs::{
     activation_storage_input, address_join_input, aggregate_result_input, arrival_parameter_input,
-    byte_concatenation_input, byte_owner_input, established_view_input, literal_compare_input,
-    native_code_layout_input, owned_block_home_input, primitive_local_input, record_input,
-    reference_input, scalar_array_input, storage_origin_input, structural_array_input,
-    structural_local_input, zeroed_structural_input,
+    byte_concatenation_input, byte_owner_input, established_view_input, native_code_layout_input,
+    owned_block_home_input, primitive_local_input, record_input, reference_input,
+    scalar_array_input, storage_origin_input, structural_array_input, structural_local_input,
+    zeroed_structural_input,
 };
 pub(crate) use transport::{
     block_order, foreign_scalar_backings, parameter_use, place_declaration, shared_parameters,

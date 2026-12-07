@@ -419,17 +419,37 @@ impl<'a> Expressions<'a> {
                     .ok()
                     .and_then(|index| self.preceding[index].1)
                     .ok_or(Error::Mismatch("installation Boolean has no comparison"))?;
-                if compare.kind != Kind::CompareI64 {
-                    return Err(Error::Mismatch(
-                        "installation Boolean does not read the expected comparison flags",
-                    ));
-                }
                 let kind = match row.kind {
                     Kind::MaterializeBooleanEqual => Binary::Equal,
                     Kind::MaterializeBooleanU64LessThan => Binary::Less,
                     _ => Binary::AtMost,
                 };
-                self.binary(compare, kind)?
+                match &compare.kind {
+                    Kind::CompareI64 => self.binary(compare, kind)?,
+                    Kind::CompareI64Zero => {
+                        Expr::binary(kind, self.input(compare, 0)?, Expr::constant(0))
+                    }
+                    Kind::CompareI64Immediate { immediate } => {
+                        let imm = match immediate {
+                            IntegerValue::Unsigned(value) => {
+                                u64::try_from(*value).map_err(|_| {
+                                    Error::Mismatch("installation immediate exceeds machine word")
+                                })?
+                            }
+                            IntegerValue::Signed(value) => i64::try_from(*value).map_err(|_| {
+                                Error::Mismatch(
+                                    "installation signed immediate exceeds machine word",
+                                )
+                            })? as u64,
+                        };
+                        Expr::binary(kind, self.input(compare, 0)?, Expr::constant(imm))
+                    }
+                    _ => {
+                        return Err(Error::Mismatch(
+                            "installation Boolean does not read the expected comparison flags",
+                        ));
+                    }
+                }
             }
             Kind::InstalledInterruptCpuCheck { gdt_bytes } => {
                 if operand(row, 3)? != register {

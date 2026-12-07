@@ -195,6 +195,28 @@ pub(crate) fn execute_with_frame(
                 compared = (value(0), 0);
                 continue;
             }
+            SelectedInstructionKind::CompareI64Immediate { immediate } => {
+                let imm = match immediate {
+                    IntegerValue::Unsigned(v) => u64::try_from(v).unwrap(),
+                    IntegerValue::Signed(v) => i64::try_from(v).unwrap() as u64,
+                };
+                compared = (value(0), imm);
+                continue;
+            }
+            SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
+                let imm = match immediate {
+                    IntegerValue::Unsigned(v) => u64::try_from(v).unwrap(),
+                    IntegerValue::Signed(v) => i64::try_from(v).unwrap() as u64,
+                };
+                (1, value(0).wrapping_add(imm))
+            }
+            SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. } => {
+                let imm = match immediate {
+                    IntegerValue::Unsigned(v) => u64::try_from(v).unwrap(),
+                    IntegerValue::Signed(v) => i64::try_from(v).unwrap() as u64,
+                };
+                (1, value(0).wrapping_sub(imm))
+            }
             SelectedInstructionKind::MaterializeBooleanEqual => {
                 (0, u64::from(compared.0 == compared.1))
             }
