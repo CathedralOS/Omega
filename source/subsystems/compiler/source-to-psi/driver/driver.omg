@@ -4,11 +4,15 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/ingest.omg as ing;
+use representations/analyze.omg as an;
+use representations/mono.omg as mono;
 use pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as cur00;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use pipeline/00_ingest/02_parsed-program-to-resolved-program/resolve.omg as res02;
-use mono.omg as mono;
-use lower.omg as lower;
+use pipeline/01_analyze/00_resolved-program-to-typed-program/typecheck.omg as tc00;
+use pipeline/01_analyze/01_typed-program-to-prepared-program/prepare.omg as prep01;
+use pipeline/02_lower/00_prepared-program-to-lowered-psi/lower.omg as lower;
+use pipeline/02_lower/00_prepared-program-to-lowered-psi/lower_from_prepared.omg as lprep00;
 use pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
@@ -47,6 +51,61 @@ public machine ingest_source_with_stats(
         _ -> {}
     };
     res
+}
+
+// Orchestrate `01_analyze/00` (typecheck) -> `01_analyze/01` (prepare spec) ->
+// `02_lower/00` (lower to FlatIR and drop frontend scratch tables) with stats.
+public machine analyze_and_lower_body_with_stats(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    ast: @|pir|::BodyAst,
+    syms: @mutable |pir|::BodySymbols,
+    tys: @mutable |pir|::BodyTypes,
+    spec: |pir|::SpecId,
+    mt: @|mono|::MonoTable,
+    prep: @mutable |pir|::BodyPrepared,
+    ir: @mutable |fir|::FlatIR,
+    stats: @mutable |pir|::PipelineStats
+) -> |an|::LoweredBodySummary terminates? {
+    let tc: |an|::TypedBodySummary = |tc00|::typecheck_body(src, prog, ast, syms, tys);
+    transition !tc.ok {
+        true -> |an|::LoweredBodySummary {
+            ok: false,
+            err_code: tc.err_code,
+            inst_count: 0,
+            dropped_frontend_tables: false
+        },
+        _ -> step_prep(src, prog, ast, syms, tys, spec, mt, prep, ir, stats)
+    }
+
+    machine step_prep(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        ast: @|pir|::BodyAst,
+        syms: @mutable |pir|::BodySymbols,
+        tys: @mutable |pir|::BodyTypes,
+        spec: |pir|::SpecId,
+        mt: @|mono|::MonoTable,
+        prep: @mutable |pir|::BodyPrepared,
+        ir: @mutable |fir|::FlatIR,
+        stats: @mutable |pir|::PipelineStats
+    ) -> |an|::LoweredBodySummary terminates? {
+        let pr: |an|::PreparedBodySummary = |prep01|::prepare_body_spec(src, prog, ast, syms, tys, spec, mt, prep);
+        transition !pr.ok {
+            true -> |an|::LoweredBodySummary {
+                ok: false,
+                err_code: pr.err_code,
+                inst_count: 0,
+                dropped_frontend_tables: false
+            },
+            _ -> {
+                stats.specs_count = |pir|::sat_add_u32(stats.specs_count, 1);
+                let lo: |an|::LoweredBodySummary = |lprep00|::lower_prepared_body_and_drop(ast, syms, tys, prep, ir);
+                stats.psi_ops_count = |pir|::sat_add_u32(stats.psi_ops_count, lo.inst_count);
+                lo
+            }
+        }
+    }
 }
 
 public machine check_source(
