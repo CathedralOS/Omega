@@ -159,6 +159,14 @@ struct PackedRegKeys {
     sub_u64x2_reg: Option<RegisterConstraintKey>,
     max_i16x8_reg: Option<RegisterConstraintKey>,
     cmpeq_i16x8_reg: Option<RegisterConstraintKey>,
+    saturating_add_u8x16_reg: Option<RegisterConstraintKey>,
+    saturating_sub_u8x16_reg: Option<RegisterConstraintKey>,
+    saturating_add_i8x16_reg: Option<RegisterConstraintKey>,
+    saturating_sub_i8x16_reg: Option<RegisterConstraintKey>,
+    saturating_add_i16x8_reg: Option<RegisterConstraintKey>,
+    saturating_sub_i16x8_reg: Option<RegisterConstraintKey>,
+    saturating_add_u16x8_reg: Option<RegisterConstraintKey>,
+    saturating_sub_u16x8_reg: Option<RegisterConstraintKey>,
     mul_i32x4_reg: Option<RegisterConstraintKey>,
     shift_right_i32x4_reg: Option<RegisterConstraintKey>,
     widen_i16x4_to_i32x4_reg: Option<RegisterConstraintKey>,
@@ -246,6 +254,14 @@ impl PackedRegKeys {
             sub_u64x2_reg: keys.packed_sub_u64x2_reg,
             max_i16x8_reg: keys.packed_max_i16x8_reg,
             cmpeq_i16x8_reg: keys.packed_cmpeq_i16x8_reg,
+            saturating_add_u8x16_reg: keys.packed_saturating_add_u8x16_reg,
+            saturating_sub_u8x16_reg: keys.packed_saturating_sub_u8x16_reg,
+            saturating_add_i8x16_reg: keys.packed_saturating_add_i8x16_reg,
+            saturating_sub_i8x16_reg: keys.packed_saturating_sub_i8x16_reg,
+            saturating_add_i16x8_reg: keys.packed_saturating_add_i16x8_reg,
+            saturating_sub_i16x8_reg: keys.packed_saturating_sub_i16x8_reg,
+            saturating_add_u16x8_reg: keys.packed_saturating_add_u16x8_reg,
+            saturating_sub_u16x8_reg: keys.packed_saturating_sub_u16x8_reg,
             mul_i32x4_reg: keys.packed_mul_i32x4_reg,
             shift_right_i32x4_reg: keys.packed_shift_right_i32x4_reg,
             widen_i16x4_to_i32x4_reg: keys.packed_widen_i16x4_to_i32x4_reg,
@@ -450,6 +466,14 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedSubU64x2
         | SelectedInstructionKind::PackedMaxI16x8
         | SelectedInstructionKind::PackedCmpEqI16x8
+        | SelectedInstructionKind::PackedSaturatingAddU8x16
+        | SelectedInstructionKind::PackedSaturatingSubU8x16
+        | SelectedInstructionKind::PackedSaturatingAddI8x16
+        | SelectedInstructionKind::PackedSaturatingSubI8x16
+        | SelectedInstructionKind::PackedSaturatingAddI16x8
+        | SelectedInstructionKind::PackedSaturatingSubI16x8
+        | SelectedInstructionKind::PackedSaturatingAddU16x8
+        | SelectedInstructionKind::PackedSaturatingSubU16x8
         | SelectedInstructionKind::PackedMulI32x4
         | SelectedInstructionKind::PackedSubI32x4
         | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating

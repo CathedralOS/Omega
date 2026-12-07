@@ -19,7 +19,8 @@ pub fn packed_integer_array_type<'types>(
         (
             WrappingAddU8x16 | WrappingSubU8x16 | MinU8x16 | MaxU8x16 | BitXorU64x2
             | ClmulStepU64x2 | ShuffleBytesU8x16 | BitOrU8x16 | CmpEqU8x16 | CmpGtI8x16
-            | BitAndU8x16,
+            | BitAndU8x16 | SaturatingAddU8x16 | SaturatingSubU8x16 | SaturatingAddI8x16
+            | SaturatingSubI8x16,
             _,
         )
         | (UdotU8x16ToU32x4, PackedArrayRole::Input | PackedArrayRole::RightInput)
@@ -61,7 +62,11 @@ pub fn packed_integer_array_type<'types>(
             | MulHighI16x8
             | MulHighRoundScaleI16x8
             | MaxI16x8
-            | CmpEqI16x8,
+            | CmpEqI16x8
+            | SaturatingAddI16x8
+            | SaturatingSubI16x8
+            | SaturatingAddU16x8
+            | SaturatingSubU16x8,
             _,
         )
         | (

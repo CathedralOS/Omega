@@ -138,7 +138,15 @@ pub const fn packed_primitive_features(
         | P::WrappingSubU64x2
         | P::MaxI16x8
         | P::CmpEqI16x8
-        | P::WrappingSubU32x4 => SimdTargetFeatureRequirement {
+        | P::WrappingSubU32x4
+        | P::SaturatingAddU8x16
+        | P::SaturatingSubU8x16
+        | P::SaturatingAddI8x16
+        | P::SaturatingSubI8x16
+        | P::SaturatingAddI16x8
+        | P::SaturatingSubI16x8
+        | P::SaturatingAddU16x8
+        | P::SaturatingSubU16x8 => SimdTargetFeatureRequirement {
             x86_64: sse2,
             aarch64: neon,
         },

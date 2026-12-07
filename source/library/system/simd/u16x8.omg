@@ -148,6 +148,28 @@ public machine wrapping_sub(
     from_i16_array(@out)
 }
 
+public machine saturating_add(
+    left: @|simd|::Lanes<u16, 8>,
+    right: @|simd|::Lanes<u16, 8>
+) -> |simd|::Lanes<u16, 8> {
+    let l: [i16; 8] = to_i16_array(left);
+    let r: [i16; 8] = to_i16_array(right);
+    mutable out: [i16; 8];
+    asm { vpaddusw out, l, r }
+    from_i16_array(@out)
+}
+
+public machine saturating_sub(
+    left: @|simd|::Lanes<u16, 8>,
+    right: @|simd|::Lanes<u16, 8>
+) -> |simd|::Lanes<u16, 8> {
+    let l: [i16; 8] = to_i16_array(left);
+    let r: [i16; 8] = to_i16_array(right);
+    mutable out: [i16; 8];
+    asm { vpsubusw out, l, r }
+    from_i16_array(@out)
+}
+
 public machine wrapping_mul(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
@@ -225,18 +247,12 @@ public machine cmp_eq(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
 ) -> |mask|::Mask<u16, 8> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u16_mask(left.values[0] == right.values[0]),
-            bool_to_u16_mask(left.values[1] == right.values[1]),
-            bool_to_u16_mask(left.values[2] == right.values[2]),
-            bool_to_u16_mask(left.values[3] == right.values[3]),
-            bool_to_u16_mask(left.values[4] == right.values[4]),
-            bool_to_u16_mask(left.values[5] == right.values[5]),
-            bool_to_u16_mask(left.values[6] == right.values[6]),
-            bool_to_u16_mask(left.values[7] == right.values[7])
-        ]
-    }
+    let l: [i16; 8] = to_i16_array(left);
+    let r: [i16; 8] = to_i16_array(right);
+    mutable out: [i16; 8];
+    asm { vpcmpeqw out, l, r }
+    let packed: |simd|::Lanes<u16, 8> = from_i16_array(@out);
+    |mask|::Mask { lanes: packed.values }
 }
 
 public machine cmp_ne(

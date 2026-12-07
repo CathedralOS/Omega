@@ -1682,6 +1682,14 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedSubU64x2
             | SelectedInstructionKind::PackedMaxI16x8
             | SelectedInstructionKind::PackedCmpEqI16x8
+            | SelectedInstructionKind::PackedSaturatingAddU8x16
+            | SelectedInstructionKind::PackedSaturatingSubU8x16
+            | SelectedInstructionKind::PackedSaturatingAddI8x16
+            | SelectedInstructionKind::PackedSaturatingSubI8x16
+            | SelectedInstructionKind::PackedSaturatingAddI16x8
+            | SelectedInstructionKind::PackedSaturatingSubI16x8
+            | SelectedInstructionKind::PackedSaturatingAddU16x8
+            | SelectedInstructionKind::PackedSaturatingSubU16x8
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -1909,6 +1917,54 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedCmpEqI16x8Reg,
                         self.packed_keys
                             .cmpeq_i16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSaturatingAddU8x16 => (
+                        SelectedInstructionKind::PackedSaturatingAddU8x16Reg,
+                        self.packed_keys
+                            .saturating_add_u8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSaturatingSubU8x16 => (
+                        SelectedInstructionKind::PackedSaturatingSubU8x16Reg,
+                        self.packed_keys
+                            .saturating_sub_u8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSaturatingAddI8x16 => (
+                        SelectedInstructionKind::PackedSaturatingAddI8x16Reg,
+                        self.packed_keys
+                            .saturating_add_i8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSaturatingSubI8x16 => (
+                        SelectedInstructionKind::PackedSaturatingSubI8x16Reg,
+                        self.packed_keys
+                            .saturating_sub_i8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSaturatingAddI16x8 => (
+                        SelectedInstructionKind::PackedSaturatingAddI16x8Reg,
+                        self.packed_keys
+                            .saturating_add_i16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSaturatingSubI16x8 => (
+                        SelectedInstructionKind::PackedSaturatingSubI16x8Reg,
+                        self.packed_keys
+                            .saturating_sub_i16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSaturatingAddU16x8 => (
+                        SelectedInstructionKind::PackedSaturatingAddU16x8Reg,
+                        self.packed_keys
+                            .saturating_add_u16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSaturatingSubU16x8 => (
+                        SelectedInstructionKind::PackedSaturatingSubU16x8Reg,
+                        self.packed_keys
+                            .saturating_sub_u16x8_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedMulI32x4 => (

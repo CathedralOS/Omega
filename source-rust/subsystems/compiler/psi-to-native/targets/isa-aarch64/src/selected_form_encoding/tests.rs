@@ -1303,6 +1303,102 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &["q1", "q2", "q0"],
             &[0x6e62_8c20],
         ),
+        (
+            Kind::PackedSaturatingAddU8x16,
+            Fam::PackedSaturatingAddU8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_0c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedSaturatingSubU8x16,
+            Fam::PackedSaturatingSubU8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_2c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedSaturatingAddI8x16,
+            Fam::PackedSaturatingAddI8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_0c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedSaturatingSubI8x16,
+            Fam::PackedSaturatingSubI8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_2c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedSaturatingAddI16x8,
+            Fam::PackedSaturatingAddI16x8,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e61_0c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedSaturatingSubI16x8,
+            Fam::PackedSaturatingSubI16x8,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e61_2c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedSaturatingAddU16x8,
+            Fam::PackedSaturatingAddU16x8,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_0c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedSaturatingSubU16x8,
+            Fam::PackedSaturatingSubU16x8,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_2c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedSaturatingAddU8x16Reg,
+            Fam::PackedSaturatingAddU8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e22_0c20],
+        ),
+        (
+            Kind::PackedSaturatingSubU8x16Reg,
+            Fam::PackedSaturatingSubU8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e22_2c20],
+        ),
+        (
+            Kind::PackedSaturatingAddI8x16Reg,
+            Fam::PackedSaturatingAddI8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e22_0c20],
+        ),
+        (
+            Kind::PackedSaturatingSubI8x16Reg,
+            Fam::PackedSaturatingSubI8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e22_2c20],
+        ),
+        (
+            Kind::PackedSaturatingAddI16x8Reg,
+            Fam::PackedSaturatingAddI16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e62_0c20],
+        ),
+        (
+            Kind::PackedSaturatingSubI16x8Reg,
+            Fam::PackedSaturatingSubI16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e62_2c20],
+        ),
+        (
+            Kind::PackedSaturatingAddU16x8Reg,
+            Fam::PackedSaturatingAddU16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e62_0c20],
+        ),
+        (
+            Kind::PackedSaturatingSubU16x8Reg,
+            Fam::PackedSaturatingSubU16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e62_2c20],
+        ),
     ];
     for &(kind, family, names, expected_words) in cases {
         let ops = vs(p, names);

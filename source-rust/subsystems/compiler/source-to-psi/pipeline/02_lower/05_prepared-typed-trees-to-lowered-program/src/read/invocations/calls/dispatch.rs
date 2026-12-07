@@ -445,6 +445,46 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::WrappingSubU32x4,
                 )
             }
+            PackedIntegerPrimitive::SaturatingAddU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingAddU8x16,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingSubU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingSubU8x16,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingAddI8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingAddI8x16,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingSubI8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingSubI8x16,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingAddI16x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingAddI16x8,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingSubI16x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingSubI16x8,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingAddU16x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingAddU16x8,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingSubU16x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingSubU16x8,
+                )
+            }
         };
         let free = self.machine_lifetimes(target);
         let mut bound = crate::read::regions::Substitution::new();

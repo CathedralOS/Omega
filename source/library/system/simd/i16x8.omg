@@ -33,6 +33,18 @@ public machine wrapping_sub(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<
     |simd|::Lanes { values: values }
 }
 
+public machine saturating_add(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
+    mutable values: [i16; 8];
+    asm { vpaddsw values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine saturating_sub(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
+    mutable values: [i16; 8];
+    asm { vpsubsw values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
 public machine wrapping_abs(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
     asm { vpabsw values, input.values }

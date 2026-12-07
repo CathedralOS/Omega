@@ -98,6 +98,14 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedSubU64x2
             | Kind::PackedMaxI16x8
             | Kind::PackedCmpEqI16x8
+            | Kind::PackedSaturatingAddU8x16
+            | Kind::PackedSaturatingSubU8x16
+            | Kind::PackedSaturatingAddI8x16
+            | Kind::PackedSaturatingSubI8x16
+            | Kind::PackedSaturatingAddI16x8
+            | Kind::PackedSaturatingSubI16x8
+            | Kind::PackedSaturatingAddU16x8
+            | Kind::PackedSaturatingSubU16x8
             | Kind::PackedLoad128 { .. }
             | Kind::PackedStore128 { .. }
             | Kind::PackedLoad64ZeroExtend { .. }
@@ -175,6 +183,14 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedSubU64x2Reg
             | Kind::PackedMaxI16x8Reg
             | Kind::PackedCmpEqI16x8Reg
+            | Kind::PackedSaturatingAddU8x16Reg
+            | Kind::PackedSaturatingSubU8x16Reg
+            | Kind::PackedSaturatingAddI8x16Reg
+            | Kind::PackedSaturatingSubI8x16Reg
+            | Kind::PackedSaturatingAddI16x8Reg
+            | Kind::PackedSaturatingSubI16x8Reg
+            | Kind::PackedSaturatingAddU16x8Reg
+            | Kind::PackedSaturatingSubU16x8Reg
             | Kind::PackedMulAddI32x4Reg
             | Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
             | Kind::PackedCopy128Reg
@@ -392,7 +408,15 @@ fn encode(
         | Kind::PackedAddU64x2
         | Kind::PackedSubU64x2
         | Kind::PackedMaxI16x8
-        | Kind::PackedCmpEqI16x8 => {
+        | Kind::PackedCmpEqI16x8
+        | Kind::PackedSaturatingAddU8x16
+        | Kind::PackedSaturatingSubU8x16
+        | Kind::PackedSaturatingAddI8x16
+        | Kind::PackedSaturatingSubI8x16
+        | Kind::PackedSaturatingAddI16x8
+        | Kind::PackedSaturatingSubI16x8
+        | Kind::PackedSaturatingAddU16x8
+        | Kind::PackedSaturatingSubU16x8 => {
             let (family, op) = match kind {
                 Kind::PackedAddU8x16 => (Fam::PackedAddU8x16, 0x4e21_8400_u32),
                 Kind::PackedAddI16x8 => (Fam::PackedAddI16x8, 0x4e61_8400_u32),
@@ -437,6 +461,14 @@ fn encode(
                 Kind::PackedSubU64x2 => (Fam::PackedSubU64x2, 0x6ee1_8400_u32),
                 Kind::PackedMaxI16x8 => (Fam::PackedMaxI16x8, 0x4e61_6400_u32),
                 Kind::PackedCmpEqI16x8 => (Fam::PackedCmpEqI16x8, 0x6e61_8c00_u32),
+                Kind::PackedSaturatingAddU8x16 => (Fam::PackedSaturatingAddU8x16, 0x6e21_0c00_u32),
+                Kind::PackedSaturatingSubU8x16 => (Fam::PackedSaturatingSubU8x16, 0x6e21_2c00_u32),
+                Kind::PackedSaturatingAddI8x16 => (Fam::PackedSaturatingAddI8x16, 0x4e21_0c00_u32),
+                Kind::PackedSaturatingSubI8x16 => (Fam::PackedSaturatingSubI8x16, 0x4e21_2c00_u32),
+                Kind::PackedSaturatingAddI16x8 => (Fam::PackedSaturatingAddI16x8, 0x4e61_0c00_u32),
+                Kind::PackedSaturatingSubI16x8 => (Fam::PackedSaturatingSubI16x8, 0x4e61_2c00_u32),
+                Kind::PackedSaturatingAddU16x8 => (Fam::PackedSaturatingAddU16x8, 0x6e61_0c00_u32),
+                Kind::PackedSaturatingSubU16x8 => (Fam::PackedSaturatingSubU16x8, 0x6e61_2c00_u32),
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
@@ -1344,7 +1376,15 @@ fn encode(
         | Kind::PackedAddU64x2Reg
         | Kind::PackedSubU64x2Reg
         | Kind::PackedMaxI16x8Reg
-        | Kind::PackedCmpEqI16x8Reg => {
+        | Kind::PackedCmpEqI16x8Reg
+        | Kind::PackedSaturatingAddU8x16Reg
+        | Kind::PackedSaturatingSubU8x16Reg
+        | Kind::PackedSaturatingAddI8x16Reg
+        | Kind::PackedSaturatingSubI8x16Reg
+        | Kind::PackedSaturatingAddI16x8Reg
+        | Kind::PackedSaturatingSubI16x8Reg
+        | Kind::PackedSaturatingAddU16x8Reg
+        | Kind::PackedSaturatingSubU16x8Reg => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Fam::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Fam::PackedSubI16x8Reg,
@@ -1385,6 +1425,14 @@ fn encode(
                 Kind::PackedSubU64x2Reg => Fam::PackedSubU64x2Reg,
                 Kind::PackedMaxI16x8Reg => Fam::PackedMaxI16x8Reg,
                 Kind::PackedCmpEqI16x8Reg => Fam::PackedCmpEqI16x8Reg,
+                Kind::PackedSaturatingAddU8x16Reg => Fam::PackedSaturatingAddU8x16Reg,
+                Kind::PackedSaturatingSubU8x16Reg => Fam::PackedSaturatingSubU8x16Reg,
+                Kind::PackedSaturatingAddI8x16Reg => Fam::PackedSaturatingAddI8x16Reg,
+                Kind::PackedSaturatingSubI8x16Reg => Fam::PackedSaturatingSubI8x16Reg,
+                Kind::PackedSaturatingAddI16x8Reg => Fam::PackedSaturatingAddI16x8Reg,
+                Kind::PackedSaturatingSubI16x8Reg => Fam::PackedSaturatingSubI16x8Reg,
+                Kind::PackedSaturatingAddU16x8Reg => Fam::PackedSaturatingAddU16x8Reg,
+                Kind::PackedSaturatingSubU16x8Reg => Fam::PackedSaturatingSubU16x8Reg,
                 _ => Fam::PackedBitAndNotI16x8Reg,
             };
             check_alt(physical, alternative, family)?;
@@ -1438,6 +1486,14 @@ fn encode(
                 Kind::PackedSubU64x2Reg => neon_rrr(0x6ee0_8400, d, l, r),
                 Kind::PackedMaxI16x8Reg => neon_rrr(0x4e60_6400, d, l, r),
                 Kind::PackedCmpEqI16x8Reg => neon_rrr(0x6e60_8c00, d, l, r),
+                Kind::PackedSaturatingAddU8x16Reg => neon_rrr(0x6e20_0c00, d, l, r),
+                Kind::PackedSaturatingSubU8x16Reg => neon_rrr(0x6e20_2c00, d, l, r),
+                Kind::PackedSaturatingAddI8x16Reg => neon_rrr(0x4e20_0c00, d, l, r),
+                Kind::PackedSaturatingSubI8x16Reg => neon_rrr(0x4e20_2c00, d, l, r),
+                Kind::PackedSaturatingAddI16x8Reg => neon_rrr(0x4e60_0c00, d, l, r),
+                Kind::PackedSaturatingSubI16x8Reg => neon_rrr(0x4e60_2c00, d, l, r),
+                Kind::PackedSaturatingAddU16x8Reg => neon_rrr(0x6e60_0c00, d, l, r),
+                Kind::PackedSaturatingSubU16x8Reg => neon_rrr(0x6e60_2c00, d, l, r),
                 _ => unreachable!(),
             };
             Ok(make_encoded(

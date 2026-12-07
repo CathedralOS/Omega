@@ -547,6 +547,126 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc5, 0xf1, 0x75, 0xc2],
         ),
         (
+            Kind::PackedSaturatingAddU8x16,
+            Family::PackedSaturatingAddU8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xdc, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSaturatingSubU8x16,
+            Family::PackedSaturatingSubU8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xd8, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSaturatingAddI8x16,
+            Family::PackedSaturatingAddI8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xec, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSaturatingSubI8x16,
+            Family::PackedSaturatingSubI8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xe8, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSaturatingAddI16x8,
+            Family::PackedSaturatingAddI16x8,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xed, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSaturatingSubI16x8,
+            Family::PackedSaturatingSubI16x8,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xe9, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSaturatingAddU16x8,
+            Family::PackedSaturatingAddU16x8,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xdd, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSaturatingSubU16x8,
+            Family::PackedSaturatingSubU16x8,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xd9, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSaturatingAddU8x16Reg,
+            Family::PackedSaturatingAddU8x16Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xdc, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingSubU8x16Reg,
+            Family::PackedSaturatingSubU8x16Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xd8, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingAddI8x16Reg,
+            Family::PackedSaturatingAddI8x16Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xec, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingSubI8x16Reg,
+            Family::PackedSaturatingSubI8x16Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xe8, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingAddI16x8Reg,
+            Family::PackedSaturatingAddI16x8Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xed, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingSubI16x8Reg,
+            Family::PackedSaturatingSubI16x8Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xe9, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingAddU16x8Reg,
+            Family::PackedSaturatingAddU16x8Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xdd, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingSubU16x8Reg,
+            Family::PackedSaturatingSubU16x8Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xd9, 0xc2],
+        ),
+        (
             Kind::PackedMulHighRoundScaleI16x8,
             Family::PackedMulHighRoundScaleI16x8,
             &["rdi", "rsi", "rdx"],

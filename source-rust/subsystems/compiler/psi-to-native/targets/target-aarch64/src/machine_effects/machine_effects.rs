@@ -277,6 +277,14 @@ fn declaration(
                 | MachineSemanticKind::PackedSubU64x2
                 | MachineSemanticKind::PackedMaxI16x8
                 | MachineSemanticKind::PackedCmpEqI16x8
+                | MachineSemanticKind::PackedSaturatingAddU8x16
+                | MachineSemanticKind::PackedSaturatingSubU8x16
+                | MachineSemanticKind::PackedSaturatingAddI8x16
+                | MachineSemanticKind::PackedSaturatingSubI8x16
+                | MachineSemanticKind::PackedSaturatingAddI16x8
+                | MachineSemanticKind::PackedSaturatingSubI16x8
+                | MachineSemanticKind::PackedSaturatingAddU16x8
+                | MachineSemanticKind::PackedSaturatingSubU16x8
         ) {
             MachineMemoryEffect::PackedBinary16BytesV1
         } else if matches!(semantic, MachineSemanticKind::PackedFmaF32x4) {
@@ -424,6 +432,14 @@ fn declaration(
                 | MachineSemanticKind::PackedSubU64x2
                 | MachineSemanticKind::PackedMaxI16x8
                 | MachineSemanticKind::PackedCmpEqI16x8
+                | MachineSemanticKind::PackedSaturatingAddU8x16
+                | MachineSemanticKind::PackedSaturatingSubU8x16
+                | MachineSemanticKind::PackedSaturatingAddI8x16
+                | MachineSemanticKind::PackedSaturatingSubI8x16
+                | MachineSemanticKind::PackedSaturatingAddI16x8
+                | MachineSemanticKind::PackedSaturatingSubI16x8
+                | MachineSemanticKind::PackedSaturatingAddU16x8
+                | MachineSemanticKind::PackedSaturatingSubU16x8
                 | MachineSemanticKind::PackedAbsI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI32x4
@@ -821,6 +837,14 @@ fn encoded_effects(
         | S::PackedSubU64x2
         | S::PackedMaxI16x8
         | S::PackedCmpEqI16x8
+        | S::PackedSaturatingAddU8x16
+        | S::PackedSaturatingSubU8x16
+        | S::PackedSaturatingAddI8x16
+        | S::PackedSaturatingSubI8x16
+        | S::PackedSaturatingAddI16x8
+        | S::PackedSaturatingSubI16x8
+        | S::PackedSaturatingAddU16x8
+        | S::PackedSaturatingSubU16x8
         | S::PackedMulI32x4
         | S::PackedSubI32x4
         | S::PackedPackI32x4PairToI16x8Saturating
@@ -1097,6 +1121,14 @@ fn encoded_effects(
         | S::PackedSubU64x2Reg
         | S::PackedMaxI16x8Reg
         | S::PackedCmpEqI16x8Reg
+        | S::PackedSaturatingAddU8x16Reg
+        | S::PackedSaturatingSubU8x16Reg
+        | S::PackedSaturatingAddI8x16Reg
+        | S::PackedSaturatingSubI8x16Reg
+        | S::PackedSaturatingAddI16x8Reg
+        | S::PackedSaturatingSubI16x8Reg
+        | S::PackedSaturatingAddU16x8Reg
+        | S::PackedSaturatingSubU16x8Reg
         | S::PackedMulI32x4Reg
         | S::PackedSubI32x4Reg => plain(vec![0, 1], vec![2]),
         S::PackedMulHighI16x8Reg => {
@@ -1388,6 +1420,14 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedSubU64x2
         | MachineSemanticKind::PackedMaxI16x8
         | MachineSemanticKind::PackedCmpEqI16x8
+        | MachineSemanticKind::PackedSaturatingAddU8x16
+        | MachineSemanticKind::PackedSaturatingSubU8x16
+        | MachineSemanticKind::PackedSaturatingAddI8x16
+        | MachineSemanticKind::PackedSaturatingSubI8x16
+        | MachineSemanticKind::PackedSaturatingAddI16x8
+        | MachineSemanticKind::PackedSaturatingSubI16x8
+        | MachineSemanticKind::PackedSaturatingAddU16x8
+        | MachineSemanticKind::PackedSaturatingSubU16x8
         | MachineSemanticKind::PackedMulI32x4
         | MachineSemanticKind::PackedSubI32x4
         | MachineSemanticKind::PackedConcatU8x8

@@ -895,7 +895,11 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::CmpEqU32x4
                 | PackedIntegerBinaryOperation::WrappingAddU64x2
                 | PackedIntegerBinaryOperation::WrappingSubU64x2
-                | PackedIntegerBinaryOperation::WrappingSubU32x4),
+                | PackedIntegerBinaryOperation::WrappingSubU32x4
+                | PackedIntegerBinaryOperation::SaturatingAddU8x16
+                | PackedIntegerBinaryOperation::SaturatingSubU8x16
+                | PackedIntegerBinaryOperation::SaturatingAddI8x16
+                | PackedIntegerBinaryOperation::SaturatingSubI8x16),
             left,
             right,
         } = &operation.kind
@@ -939,6 +943,38 @@ impl TerminalExecution<'_> {
                     let l: [u64; 2] = self.packed_input_u64_lanes(left, input_check)?;
                     let r: [u64; 2] = self.packed_input_u64_lanes(right, input_check)?;
                     (0..2).map(|i| l[i].wrapping_sub(r[i])).collect()
+                }
+                PackedIntegerBinaryOperation::SaturatingAddU8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16)
+                        .map(|i| u64::from((l[i] as u8).saturating_add(r[i] as u8)))
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::SaturatingSubU8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16)
+                        .map(|i| u64::from((l[i] as u8).saturating_sub(r[i] as u8)))
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::SaturatingAddI8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16)
+                        .map(|i| {
+                            u64::from((l[i] as u8 as i8).saturating_add(r[i] as u8 as i8) as u8)
+                        })
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::SaturatingSubI8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16)
+                        .map(|i| {
+                            u64::from((l[i] as u8 as i8).saturating_sub(r[i] as u8 as i8) as u8)
+                        })
+                        .collect()
                 }
                 PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => {
                     let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
@@ -1793,6 +1829,14 @@ fn packed_binary_lanes(
         MinI16x8 => std::array::from_fn(|i| left[i].min(right[i])),
         MaxI16x8 => std::array::from_fn(|i| left[i].max(right[i])),
         CmpEqI16x8 => std::array::from_fn(|i| if left[i] == right[i] { -1 } else { 0 }),
+        SaturatingAddI16x8 => std::array::from_fn(|i| left[i].saturating_add(right[i])),
+        SaturatingSubI16x8 => std::array::from_fn(|i| left[i].saturating_sub(right[i])),
+        SaturatingAddU16x8 => {
+            std::array::from_fn(|i| (left[i] as u16).saturating_add(right[i] as u16) as i16)
+        }
+        SaturatingSubU16x8 => {
+            std::array::from_fn(|i| (left[i] as u16).saturating_sub(right[i] as u16) as i16)
+        }
         CmpGtI16x8 => std::array::from_fn(|i| if left[i] > right[i] { -1 } else { 0 }),
         BitAndI16x8 => std::array::from_fn(|i| left[i] & right[i]),
         BitAndNotI16x8 => std::array::from_fn(|i| (!left[i]) & right[i]),
@@ -1836,6 +1880,10 @@ fn packed_binary_lanes(
         | WrappingSubU32x4
         | WrappingAddU64x2
         | WrappingSubU64x2
+        | SaturatingAddU8x16
+        | SaturatingSubU8x16
+        | SaturatingAddI8x16
+        | SaturatingSubI8x16
         | PackI32x4PairToI16x8Saturating
         | ConcatU8x8
         | NarrowPairI16x8ToU8x16Saturating => {
