@@ -5,33 +5,33 @@
 //!
 //! Internal stage modules stay private:
 //! ```compile_fail,E0603
-//! use admitted_native_inputs_to_target_bound_program::abstract_lowering::admit_providers;
+//! use admitted_native_inputs_to_abstract_operations::abstract_lowering::admit_providers;
 //! ```
 //! ```compile_fail,E0603
-//! use admitted_native_inputs_to_target_bound_program::abstract_lowering::entry_receiver;
+//! use admitted_native_inputs_to_abstract_operations::abstract_lowering::entry_receiver;
 //! ```
 //! ```compile_fail,E0603
-//! use admitted_native_inputs_to_target_bound_program::abstract_lowering::operations;
+//! use admitted_native_inputs_to_abstract_operations::abstract_lowering::operations;
 //! ```
 //! ```compile_fail,E0603
-//! use admitted_native_inputs_to_target_bound_program::abstract_lowering::selected_execution;
+//! use admitted_native_inputs_to_abstract_operations::abstract_lowering::selected_execution;
 //! ```
 //! ```compile_fail,E0603
-//! use admitted_native_inputs_to_target_bound_program::abstract_lowering::selected_input;
+//! use admitted_native_inputs_to_abstract_operations::abstract_lowering::selected_input;
 //! ```
 //!
 //! Retired direct entry functions are not exported:
 //! ```compile_fail,E0432
-//! use admitted_native_inputs_to_target_bound_program::abstract_lowering::lower_native_root;
+//! use admitted_native_inputs_to_abstract_operations::abstract_lowering::lower_native_root;
 //! ```
 //! ```compile_fail,E0432
-//! use admitted_native_inputs_to_target_bound_program::abstract_lowering::lower_native_callable;
+//! use admitted_native_inputs_to_abstract_operations::abstract_lowering::lower_native_callable;
 //! ```
 //! ```compile_fail,E0432
-//! use admitted_native_inputs_to_target_bound_program::abstract_lowering::admit_prepared_native_realization;
+//! use admitted_native_inputs_to_abstract_operations::abstract_lowering::admit_prepared_native_realization;
 //! ```
 //! ```compile_fail,E0432
-//! use admitted_native_inputs_to_target_bound_program::abstract_lowering::admit_executable_entry;
+//! use admitted_native_inputs_to_abstract_operations::abstract_lowering::admit_executable_entry;
 //! ```
 //!
 //! Module layout:

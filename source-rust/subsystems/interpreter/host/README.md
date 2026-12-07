@@ -28,7 +28,7 @@ validate the calls this host can serve. The [native worker](native-worker/native
 owns the OS clock calls and filesystem handles behind those bindings.
 
 The [sponsor](native-sponsor/native_sponsor.rs) installs only completed
-foreign-adapter images from stage 15 ([publisher](../../compiler/psi-to-native/pipeline/15_objects-to-image/image-emission/src/entries/mod.rs)).
+foreign-adapter images from stage 15 ([publisher](../../compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/entries/mod.rs)).
 Stage 15 issues a `NativeForeignAdapterImage` after emitting a shared container
 from a closed adapter object and hashing its bytes. The sponsor matches each
 request's target, ABI, normalized locator, application digest, and image digest

@@ -16,7 +16,7 @@ installation-binding-issuer = { path = "../../../../representations/bound-framed
 target-vocabulary = { path = "../../../../representations/target-operations/target-vocabulary" }
 operation-operands = { path = "../../../../representations/operation-operands" }
 physical-program = { path = "../../../../representations/post-allocation-machine/body-facts" }
-frame-planning = { package = "selected-instructions-to-register-homes", path = ".." }
+frame-planning = { package = "selected-instructions-to-bound-framed-machine", path = ".." }
 program-entry-contracts = { path = "../../../../representations/program-entry-contracts" }
 physical-recipes = { path = "../../../../representations/selected-instructions/physical-recipes" }
 installation-admission = { path = "../../../../verification/installation-admission" }

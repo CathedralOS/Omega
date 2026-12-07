@@ -17,31 +17,31 @@ See wiki/spec/build/optimizations.md#phase-and-product-boundaries.
 
 //! Internal frame planning and physical projection modules are private:
 //! ```compile_fail,E0603
-//! use selected_instructions_to_register_homes::frame_protocol::PlannedTargetFrameProtocols;
+//! use selected_instructions_to_bound_framed_machine::frame_protocol::PlannedTargetFrameProtocols;
 //! ```
 //! ```compile_fail,E0603
-//! use selected_instructions_to_register_homes::boundary_settlements;
+//! use selected_instructions_to_bound_framed_machine::boundary_settlements;
 //! ```
 //! ```compile_fail,E0603
-//! use selected_instructions_to_register_homes::call_origins;
+//! use selected_instructions_to_bound_framed_machine::call_origins;
 //! ```
 //! ```compile_fail,E0603
-//! use selected_instructions_to_register_homes::foreign_call_plans;
+//! use selected_instructions_to_bound_framed_machine::foreign_call_plans;
 //! ```
 //! ```compile_fail,E0603
-//! use selected_instructions_to_register_homes::image_origins;
+//! use selected_instructions_to_bound_framed_machine::image_origins;
 //! ```
 //! ```compile_fail,E0603
-//! use selected_instructions_to_register_homes::instruction_roster;
+//! use selected_instructions_to_bound_framed_machine::instruction_roster;
 //! ```
 //! ```compile_fail,E0603
-//! use selected_instructions_to_register_homes::internal_call_plans;
+//! use selected_instructions_to_bound_framed_machine::internal_call_plans;
 //! ```
 //! ```compile_fail,E0603
-//! use selected_instructions_to_register_homes::physical_facts;
+//! use selected_instructions_to_bound_framed_machine::physical_facts;
 //! ```
 //! ```compile_fail,E0603
-//! use selected_instructions_to_register_homes::stack_demand;
+//! use selected_instructions_to_bound_framed_machine::stack_demand;
 //! ```
 
 #![forbid(unsafe_code)]
@@ -253,7 +253,7 @@ pub mod test_support {
 ///
 /// ```compile_fail,E0308
 /// fn bypass(bare: selected_body::SelectedFactsParts) {
-///     let _ = selected_instructions_to_register_homes::stage_register_allocation(bare);
+///     let _ = selected_instructions_to_bound_framed_machine::stage_register_allocation(bare);
 /// }
 /// ```
 pub fn stage_register_allocation(

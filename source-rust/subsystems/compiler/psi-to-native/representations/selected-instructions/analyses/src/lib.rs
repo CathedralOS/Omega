@@ -1,8 +1,8 @@
 //! Shared pre-allocation dataflow, live-range, machine-effect, and allocation
 //! legality analyses over `SelectedInstructionPlan`.
 //!
-//! Stages 06 (`06_selected-instructions-to-selected-instructions`) and 07
-//! (`07_selected-instructions-to-register-homes`) both consume these analyses
+//! Stages 06 (`02_selected-instructions-to-selected-instructions`) and 07
+//! (`03_selected-instructions-to-bound-framed-machine`) both consume these analyses
 //! over the shared selected representation without linking each other.
 //! `handoff` moves admitted analysis records across `SelectedBody`, while
 //! `recovery_reanalysis` reuses unchanged per-function rows across rewrites and

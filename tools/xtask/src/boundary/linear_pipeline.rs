@@ -12,11 +12,11 @@ fn recycled(root: &str, path: &str) -> bool {
 }
 
 pub(super) const NATIVE_STAGES: [&str; 5] = [
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image",
 ];
 pub(super) const SOURCE_DRIVER: &str = "source-rust/subsystems/compiler/source-to-psi";
 const SOURCE_PIPELINE: &str = "source-rust/subsystems/compiler/source-to-psi/pipeline";
@@ -663,7 +663,7 @@ mod tests {
         assert!(
             direct
                 .iter()
-                .any(|row| row.starts_with("encoding -> 15_objects-to-image:")),
+                .any(|row| row.starts_with("encoding -> 04_bound-framed-machine-to-image:")),
             "{direct:?}"
         );
     }
@@ -923,7 +923,7 @@ mod tests {
     #[test]
     fn nested_stages_and_streaming_reject_indirect_production_edges() {
         const SHARED: &str = "shared";
-        const ENCODER: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image/test-encoder";
+        const ENCODER: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/test-encoder";
         const FIXTURE: &str = "_recycling/source-rust/test-support/image-fixtures";
         let paths = NATIVE_STAGES
             .into_iter()
@@ -975,21 +975,21 @@ mod tests {
         })
         .unwrap();
         assert!(errors.iter().any(|v| {
-            v.contains("04_abstract-operations-to-selected-instructions -> shared -> test-encoder")
+            v.contains("01_abstract-operations-to-selected-instructions -> shared -> test-encoder")
         }));
         assert!(errors.iter().any(|v| {
             v.contains("01_tokens-to-syntax-trees -> shared -> 00_source-files-to-tokens")
         }));
         assert!(errors.iter().any(|error| {
             error.contains(
-                "06_selected-instructions-to-selected-instructions -> 15_objects-to-image",
+                "02_selected-instructions-to-selected-instructions -> 04_bound-framed-machine-to-image",
             )
         }));
         assert!(errors.iter().any(|error| error.contains(
             "06_lowered-program-to-checked-program -> shared -> 00_source-files-to-tokens"
         )));
         assert!(errors.iter().any(|v| v.contains(
-            "07_selected-instructions-to-register-homes -> shared -> 01_admitted-native-inputs-to-target-bound-program"
+            "03_selected-instructions-to-bound-framed-machine -> shared -> 00_admitted-native-inputs-to-abstract-operations"
         )));
         assert!(
             errors
