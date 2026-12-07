@@ -18,7 +18,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_x64.omg as macho64_x64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg as elf64_a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg as pe64_a64;
-use e2e_helpers.omg as e2e;
+use self_tests/e2e_helpers.omg as e2e;
 
 machine images_equal(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image) -> bool terminates? {
     transition a.ok && b.ok && a.len == 66560 && b.len == 66560 && a.dirty_code_end == b.dirty_code_end && a.dirty_code_end <= 66048 {
