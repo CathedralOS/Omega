@@ -7583,3 +7583,305 @@ fn dce_preserves_scalar_float_compare_flags_before_conditional_branches() {
         }
     );
 }
+
+#[test]
+fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to_block_host() {
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use selected_instructions::{
+        SelectedInstructionProvenanceData, SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::OperationId;
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let fa_key = keys.frame_address.unwrap();
+    let copy_key = keys.copy_i64;
+    let load128_key = keys.packed_load_128.unwrap();
+    let add_reg_key = keys.packed_add_i16x8_reg.unwrap();
+    let store128_key = keys.packed_store_128.unwrap();
+    let jump_key = keys.jump;
+    let ret_key = keys.return_unit;
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let copy_row = env.constraint(copy_key).unwrap();
+    let load128_row = env.constraint(load128_key).unwrap();
+    let add_reg_row = env.constraint(add_reg_key).unwrap();
+    let store128_row = env.constraint(store128_key).unwrap();
+
+    let gp_class = copy_row.operands[0].class;
+    let vec_class = add_reg_row.operands[2].class;
+    let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let op_fa = OperationId::new(10).unwrap();
+    let op_cont = OperationId::new(11).unwrap();
+    let folded_edge = EdgeId::new(7).unwrap();
+    let ret_edge = EdgeId::new(8).unwrap();
+    let b0_src = BlockId::new(1).unwrap();
+
+    let ext_in = VirtualRegisterId(0);
+    let ext_out = VirtualRegisterId(1);
+    let dead_fa_ptr = VirtualRegisterId(2);
+    let dead_edge_copy = VirtualRegisterId(3);
+    let v_in = VirtualRegisterId(4);
+    let v_sum = VirtualRegisterId(5);
+
+    let vregs = vec![
+        VirtualRegister {
+            id: ext_in,
+            scalar_type: i64_ty(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: 0,
+                source_value: ValueId::new(1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: ext_out,
+            scalar_type: i64_ty(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: 1,
+                source_value: ValueId::new(2).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dead_fa_ptr,
+            scalar_type: i64_ty(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: ValueId::new(3).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dead_edge_copy,
+            scalar_type: i64_ty(),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(1),
+                source_value: ValueId::new(4).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: v_in,
+            scalar_type: u128_ty,
+            class: vec_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(2),
+                source_value: ValueId::new(5).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: v_sum,
+            scalar_type: u128_ty,
+            class: vec_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(3),
+                source_value: ValueId::new(6).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    let mut func = base_function(
+        vec![SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 16,
+            alignment: 16,
+        }],
+        vregs,
+        vec![],
+        SelectedInstructionId(99),
+        ret_key,
+    );
+    func.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(b0_src),
+            instructions: vec![
+                // Dead FrameAddress carrying work provenance, read only by dead_edge_copy.
+                SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    constraint: fa_key,
+                    operands: vec![op_from(fa_row, 0, dead_fa_ptr)],
+                    implicit_uses: fa_row.implicit_uses.clone(),
+                    implicit_defs: fa_row.implicit_defs.clone(),
+                    clobbers: fa_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::from_data(
+                        SelectedInstructionProvenanceData {
+                            operations: vec![op_fa],
+                            work: vec![WorkSettlement {
+                                site: PsiProvenance::Operation(op_fa),
+                                units: 1,
+                            }],
+                            ..Default::default()
+                        },
+                    ),
+                },
+                // Dead CopyI64 carrying edge provenance (as emitted by EdgeTransfer folding).
+                SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::CopyI64,
+                    constraint: copy_key,
+                    operands: vec![
+                        op_from(copy_row, 0, dead_fa_ptr),
+                        op_from(copy_row, 1, dead_edge_copy),
+                    ],
+                    implicit_uses: copy_row.implicit_uses.clone(),
+                    implicit_defs: copy_row.implicit_defs.clone(),
+                    clobbers: copy_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::from_data(
+                        SelectedInstructionProvenanceData {
+                            edges: vec![folded_edge],
+                            ..Default::default()
+                        },
+                    ),
+                },
+                // Live promoted NEON instructions that serve as the block provenance host.
+                SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                    constraint: load128_key,
+                    operands: vec![
+                        op_from(load128_row, 0, ext_in),
+                        op_from(load128_row, 1, v_in),
+                    ],
+                    implicit_uses: load128_row.implicit_uses.clone(),
+                    implicit_defs: load128_row.implicit_defs.clone(),
+                    clobbers: load128_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::PackedAddI16x8Reg,
+                    constraint: add_reg_key,
+                    operands: vec![
+                        op_from(add_reg_row, 0, v_in),
+                        op_from(add_reg_row, 1, v_in),
+                        op_from(add_reg_row, 2, v_sum),
+                    ],
+                    implicit_uses: add_reg_row.implicit_uses.clone(),
+                    implicit_defs: add_reg_row.implicit_defs.clone(),
+                    clobbers: add_reg_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(4),
+                    kind: SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                    constraint: store128_key,
+                    operands: vec![
+                        op_from(store128_row, 0, ext_out),
+                        op_from(store128_row, 1, v_sum),
+                    ],
+                    implicit_uses: store128_row.implicit_uses.clone(),
+                    implicit_defs: store128_row.implicit_defs.clone(),
+                    clobbers: store128_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ],
+            // OperationContinuation terminator forbids attaching work/edges to the terminator.
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(5),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: jump_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::from_data(
+                        SelectedInstructionProvenanceData {
+                            operations: vec![op_cont],
+                            ..Default::default()
+                        },
+                    ),
+                },
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    role: SelectedSuccessorRole::OperationContinuation { operation: op_cont },
+                    source_target: b0_src,
+                    psi_edge: None,
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Operation {
+                source: b0_src,
+                operation: op_cont,
+            },
+            instructions: vec![],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(6),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: ret_edge,
+            },
+        },
+    ]
+    .into();
+
+    super::cleanup::dce_and_copy_prop(
+        &mut func,
+        &std::collections::HashMap::new(),
+        &std::collections::HashSet::new(),
+        &std::collections::HashMap::new(),
+        &std::collections::HashSet::new(),
+        &std::collections::HashSet::new(),
+    );
+
+    assert!(
+        func.blocks[0].instructions.iter().all(|i| !matches!(
+            i.kind,
+            SelectedInstructionKind::FrameAddress { .. } | SelectedInstructionKind::CopyI64
+        )),
+        "both dead CopyI64 (edge provenance) and dead FrameAddress (work provenance) must be eliminated"
+    );
+    // Terminator must remain clean (empty work and edges) for OperationContinuation validity.
+    let SelectedTerminator::Jump {
+        instruction: term_inst,
+        ..
+    } = &func.blocks[0].terminator
+    else {
+        panic!("expected Jump terminator");
+    };
+    assert!(term_inst.provenance.work.is_empty());
+    assert!(term_inst.provenance.edges.is_empty());
+    // Surviving host instruction must carry both the transferred work and folded edge.
+    let host = func.blocks[0].instructions.last().unwrap();
+    assert!(host.provenance.edges.contains(&folded_edge));
+    assert!(host.provenance.operations.contains(&op_fa));
+    assert_eq!(host.provenance.work.len(), 1);
+}
