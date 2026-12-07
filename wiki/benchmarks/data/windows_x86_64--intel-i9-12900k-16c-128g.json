@@ -2304,7 +2304,91 @@
           }
         ]
       },
-      "apps": []
+      "apps": [
+        {
+          "id": "squalr",
+          "name": "Squalr",
+          "comparator": "Rust (nightly --release)",
+          "summary": "squalr-engine-scanning (6 scan kernels, 1-thread parity)",
+          "verify": "6/6 BIT-EXACT",
+          "build": {
+            "omega_wall_s": 7.5,
+            "rust_wall_s": 36.7,
+            "omega_bin_kib": 246.0,
+            "rust_bin_kib": 988.5,
+            "omega_rss_mib": 5.1,
+            "rust_rss_mib": 4.7
+          },
+          "workloads": [
+            {
+              "name": "byte_array_boyer_moore",
+              "label": "Byte Array (Boyer-Moore)",
+              "unit": "MiB/s",
+              "omega_rate": 185.4,
+              "rust_rate": 2803.6,
+              "omega_ms": 539.2,
+              "rust_ms": 35.7,
+              "matches": 25600,
+              "verify": "BIT-EXACT"
+            },
+            {
+              "name": "byte_array_masked",
+              "label": "Byte Array (Masked)",
+              "unit": "MiB/s",
+              "omega_rate": 70.0,
+              "rust_rate": 571.7,
+              "omega_ms": 428.6,
+              "rust_ms": 52.5,
+              "matches": 7680,
+              "verify": "BIT-EXACT"
+            },
+            {
+              "name": "element_scan_u32_scalar",
+              "label": "Element Scan u32 (Scalar)",
+              "unit": "MiB/s",
+              "omega_rate": 289.3,
+              "rust_rate": 2828.6,
+              "omega_ms": 345.6,
+              "rust_ms": 35.4,
+              "matches": 102400,
+              "verify": "BIT-EXACT"
+            },
+            {
+              "name": "element_scan_u32_vector",
+              "label": "Element Scan u32 (Vector)",
+              "unit": "MiB/s",
+              "omega_rate": 264.5,
+              "rust_rate": 11360.2,
+              "omega_ms": 378.1,
+              "rust_ms": 8.8,
+              "matches": 102400,
+              "verify": "BIT-EXACT"
+            },
+            {
+              "name": "pointer_scan_binary",
+              "label": "Pointer Scan (Binary, 128 ranges)",
+              "unit": "MiB/s",
+              "omega_rate": 39.9,
+              "rust_rate": 1045.1,
+              "omega_ms": 3211.3,
+              "rust_ms": 122.5,
+              "matches": 32768,
+              "verify": "BIT-EXACT"
+            },
+            {
+              "name": "pointer_scan_linear",
+              "label": "Pointer Scan (Linear, 4 ranges)",
+              "unit": "MiB/s",
+              "omega_rate": 52.4,
+              "rust_rate": 2591.8,
+              "omega_ms": 2443.2,
+              "rust_ms": 49.4,
+              "matches": 1024,
+              "verify": "BIT-EXACT"
+            }
+          ]
+        }
+      ]
     }
   ],
   "history": [
