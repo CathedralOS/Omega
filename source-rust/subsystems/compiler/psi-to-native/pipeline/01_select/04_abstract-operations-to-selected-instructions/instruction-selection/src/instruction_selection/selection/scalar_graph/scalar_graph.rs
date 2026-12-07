@@ -187,6 +187,7 @@ pub(crate) fn build_with_environment(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
     input: &crate::input::BoundExecutionPlan<'_>,
+    normalize_entry_integers: bool,
 ) -> Result<SelectedFunction, SelectedInstructionError> {
     let source = crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
     let mut current_operation = None;
@@ -198,10 +199,12 @@ pub(crate) fn build_with_environment(
         &mut current_operation,
         backings,
         input,
+        normalize_entry_integers,
     )
     .map_err(|error| error.attributed(source.machine, current_operation))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn select_function(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -210,6 +213,7 @@ pub(crate) fn select_function(
     current_operation: &mut Option<semantic_vocabulary::OperationId>,
     backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
     input: &crate::input::BoundExecutionPlan<'_>,
+    normalize_entry_integers: bool,
 ) -> Result<SelectedFunction, SelectedInstructionError> {
     let invalid = || SelectedInstructionError::unsupported_shape(function);
     let order = crate::instruction_selection::selection::block_order::derive(source)?;
@@ -494,7 +498,8 @@ pub(crate) fn select_function(
                 let output = builder.register(value, site, scalar_type)?;
                 builder.emit(kind, key, &[input, output], value_provenance(value))?;
                 output
-            } else if integer_carrier_normalization(scalar_type) != SelectedInstructionKind::CopyI64
+            } else if normalize_entry_integers
+                && integer_carrier_normalization(scalar_type) != SelectedInstructionKind::CopyI64
             {
                 let output = builder.register(value, site, scalar_type)?;
                 let (kind, key) =

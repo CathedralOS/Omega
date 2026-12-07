@@ -88,10 +88,19 @@ pub(crate) fn emit(
     let output = builder.register(result.value, result.definition_site, scalar_type)?;
     let (kind, key) = incoming_float_transfer(scalar_type.as_checking(), &builder.constraints.keys)
         .unwrap_or_else(|| {
-            crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
-                scalar_type,
-                &builder.constraints.keys,
-            )
+            // Direct calls to internal Omega machines always return integers and
+            // Booleans already normalized to their 64-bit register carrier.
+            if matches!(call.target, target_vocabulary::NativeCallTarget::Machine(_)) {
+                (
+                    SelectedInstructionKind::CopyI64,
+                    builder.constraints.keys.copy_i64,
+                )
+            } else {
+                crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
+                    scalar_type,
+                    &builder.constraints.keys,
+                )
+            }
         });
     builder.emit(
         kind,
