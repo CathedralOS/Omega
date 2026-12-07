@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import signal
 import struct
 import subprocess
@@ -94,13 +95,20 @@ def native_target():
     system, machine = platform.system(), platform.machine()
     if (system, machine) == ("Linux", "x86_64"):
         return "linux"
+    if (system, machine) == ("Darwin", "arm64"):
+        return "macos"
     if system == "Windows" and machine in ("AMD64", "x86_64"):
         return "windows"
     return None
 
 
 def native_extension():
-    return ".exe" if native_target() == "windows" else ".elf"
+    target = native_target()
+    if target == "windows":
+        return ".exe"
+    if target == "macos":
+        return ".macho"
+    return ".elf"
 
 
 def gamma_backend_source(target):
@@ -111,6 +119,9 @@ def gamma_backend_source(target):
     elif target in ("linux", "linux-live"):
         policy = "live" if target == "linux-live" else "cumulative"
         backend = ["linux_x86_64/native.gamma", f"linux_x86_64/pairs/{policy}.gamma"]
+    elif target in ("macos", "macos-live"):
+        policy = "live" if target == "macos-live" else "cumulative"
+        backend = ["macos_arm64/native.gamma", f"linux_x86_64/pairs/{policy}.gamma"]
     elif target == "windows":
         backend = ["windows_x86_64/native.gamma"]
     else:
@@ -131,9 +142,16 @@ def produce(compiler, source, artifact, seconds):
 
 def executable(artifact, target):
     """Make a produced native image or Alpha tape runnable and return its path."""
-    if target == "linux":
+    if target in ("linux", "linux-live"):
         artifact.chmod(0o700)
         return artifact
+    if target in ("macos", "macos-live"):
+        program = artifact.with_suffix("")
+        shutil.copyfile(artifact, program)
+        program.chmod(0o700)
+        subprocess.run(["codesign", "-f", "-s", "-", "-i", "gamma", str(program)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return program
     if target == "windows":
         return artifact
     if target == "alpha":
@@ -151,7 +169,7 @@ def gamma_program(host, runner, source, artifact, seconds):
     """
     if host == "gamma":
         return runner, gamma_request(source)
-    if host not in ("alpha", "linux", "windows"):
+    if host not in ("alpha", "linux", "macos", "windows"):
         raise ValueError(f"unknown Gamma host {host!r}")
     produce(runner, source, artifact, seconds)
     return executable(artifact, host), b""

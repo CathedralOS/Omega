@@ -427,8 +427,10 @@ def run(work, vm, producer, realize, seconds):
         if os.name == 'nt':
             report['children_maxrss_kib'] = None
         else:
+            import platform
             import resource
-            report['children_maxrss_kib'] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+            rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+            report['children_maxrss_kib'] = rss // 1024 if platform.system() == 'Darwin' else rss
         pending = work / 'result.json.tmp'
         pending.write_text(json.dumps(report, indent=2) + '\n')
         pending.replace(work / 'result.json')
@@ -588,7 +590,8 @@ def run(work, vm, producer, realize, seconds):
         scan_spec.loader.exec_module(scan_controls)
         predecessor = ROOT / 'build/independent-native-reference'
         alpha = predecessor / 'alpha-compiler'
-        assert identity(alpha.read_bytes()) == report['enum_customer']['alpha_compiler_image']
+        assert (identity((predecessor / ('alpha-compiler' + vm.native_extension())).read_bytes())
+                == report['enum_customer']['alpha_compiler_image'])
 
         def alpha_program(name, receipt):
             tape = observe(alpha, receipt)
