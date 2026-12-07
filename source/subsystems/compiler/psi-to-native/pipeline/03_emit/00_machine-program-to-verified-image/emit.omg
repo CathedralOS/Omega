@@ -42,7 +42,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/constant_bytes.omg;
 use {compiler_foundation}/check_state.omg as chk;
-use pipeline/02_allocate/00_target-operations-to-machine-program/regalloc.omg as ra;
+use representations/regalloc_plan.omg as ra;
 use pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;
 
 public const ABI_WIN64: u8 = 1;

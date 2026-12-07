@@ -50,11 +50,7 @@ public machine resolve_body_with_view_stats(
             let res: |ing|::ResolvedProgramSummary = |res02|::resolve_body_symbols_indexed(src, view, decl_hashes, buckets, ast, syms);
             stats.decls_count = view.decl_count;
             let bytes_used: u64 = ((view.decl_cap as u64) * 9) + ((view.bucket_cap as u64) * 4);
-            stats.alloc_bytes = |pir|::sat_add_u64(stats.alloc_bytes, bytes_used);
-            match stats.alloc_bytes > stats.peak_bytes {
-                true -> { stats.peak_bytes = stats.alloc_bytes; },
-                _ -> {}
-            };
+            |pir|::pipeline_stats_record_alloc(stats, bytes_used, bytes_used);
             res
         }
     }
@@ -135,9 +131,9 @@ public machine analyze_and_lower_body_with_stats(
                 dropped_frontend_tables: false
             },
             _ -> {
-                stats.specs_count = |pir|::sat_add_u32(stats.specs_count, 1);
+                stats.specs_count = match stats.specs_count < 4294967295u32 { true -> stats.specs_count + 1, _ -> stats.specs_count };
                 let lo: |an|::LoweredBodySummary = |lprep00|::lower_prepared_body_and_drop(ast, syms, tys, prep, ir);
-                stats.psi_ops_count = |pir|::sat_add_u32(stats.psi_ops_count, lo.inst_count);
+                stats.psi_ops_count = |pir|::sat_add_u64(stats.psi_ops_count, lo.inst_count as u64);
                 lo
             }
         }

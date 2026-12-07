@@ -22,9 +22,9 @@ Allocates zero heap memory and tiny fixed-size local range arrays (< 512 B).
 */
 
 use {compiler_foundation}/check_state.omg as chk;
-use pipeline/00_admit/00_published-psi-to-target-program/verify_install.omg as vinst;
-use pipeline/00_admit/00_published-psi-to-target-program/verify_provider.omg as vprov;
-use pipeline/01_select/00_target-program-to-target-operations/verify_corresp.omg as vcorr;
+use representations/verify_install.omg as vinst;
+use representations/verify_provider.omg as vprov;
+use representations/verify_corresp.omg as vcorr;
 
 const OV_MAX_IMG: u64 = 1000000000;
 

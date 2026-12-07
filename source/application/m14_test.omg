@@ -27,11 +27,11 @@ use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
-use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_arm64.omg as a64;
-use {compiler_psi_to_native}/elf64_arm64.omg as elf_a64;
-use {compiler_psi_to_native}/macho64_arm64.omg as macho_a64;
-use {compiler_psi_to_native}/pe64_arm64.omg as pe_a64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/elf64_arm64.omg as elf_a64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/macho64_arm64.omg as macho_a64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/pe64_arm64.omg as pe_a64;
 use cli.omg as cli;
 
 // --- Helpers ---

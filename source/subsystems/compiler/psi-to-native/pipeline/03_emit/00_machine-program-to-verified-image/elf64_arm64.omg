@@ -21,9 +21,9 @@ Exact ELF64 layout (load address 0x400000, 64 KiB page alignment):
 */
 
 use {compiler_foundation}/arena_slab.omg as slab;
-use emit.omg as emit;
-use emit_arm64.omg as a64;
-use elf64.omg as elf64;
+use pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
+use pipeline/03_emit/00_machine-program-to-verified-image/emit_arm64.omg as a64;
+use pipeline/03_emit/00_machine-program-to-verified-image/elf64.omg as elf64;
 use pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;
 
 public const ELF64_ARM64_MAX_IMAGE: u64 = 65792;

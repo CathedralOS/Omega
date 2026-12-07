@@ -31,8 +31,8 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
-use emit.omg as emit;
-use pipeline/02_allocate/00_target-operations-to-machine-program/regalloc.omg as ra;
+use pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
+use representations/regalloc_plan.omg as ra;
 use pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;
 
 // --- ABI & Fixup Constants ---

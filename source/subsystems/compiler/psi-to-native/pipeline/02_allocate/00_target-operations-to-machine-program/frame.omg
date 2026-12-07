@@ -8,7 +8,7 @@ Unified register allocation and fixed-frame sizing for ALL six hosted targets
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/target_program.omg as tp;
-use pipeline/02_allocate/00_target-operations-to-machine-program/regalloc.omg as ra;
+use representations/regalloc_plan.omg as ra;
 
 machine fail_body(code: u8, hdr: |tp|::TargetProgramHeader) -> |tp|::MachineBodySummary terminates? {
     |tp|::MachineBodySummary {
