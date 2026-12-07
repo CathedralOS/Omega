@@ -579,6 +579,10 @@ pub struct LockOrderSummary {
     /// Formal structural parameter indices on which this machine (or a callee)
     /// enters an unmodeled atomic-dependent cycle awaiting an external writer.
     pub(in crate::storage::synchronization) cycle_wait_formals: Vec<usize>,
+    /// Exact formal atomic cells observed inside unresolved `cycle_wait_formals`
+    /// wait cycles (excluding non-cycle atomic/boundary operations such as
+    /// wakers or thread spawners in the same machine); `None` if unknown.
+    pub(in crate::storage::synchronization) cycle_wait_atomics: Option<Vec<LockSubject>>,
     /// Formal structural fields shared with an asynchronous native callback on
     /// every normal return path, along with the exact wait fields (if any) that
     /// block the callback from reaching that mutation.
@@ -728,6 +732,13 @@ impl LockOrderSummary {
             }
         }
         if let Some(subjects) = &mut self.observed_atomics {
+            for subject in subjects.iter_mut() {
+                map_one(subject)?;
+            }
+            subjects.sort();
+            subjects.dedup();
+        }
+        if let Some(subjects) = &mut self.cycle_wait_atomics {
             for subject in subjects.iter_mut() {
                 map_one(subject)?;
             }

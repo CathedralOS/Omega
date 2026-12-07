@@ -112,17 +112,16 @@ fn structural_type_may_contain_atomic(
     false
 }
 
-/// Returns `true` for foreign ABI or compiler-hosted external I/O boundaries
-/// that take no callbacks, perform no synchronous re-entry, and touch no
-/// atomic-bearing or opaque storage, so they cannot observe private atomic
-/// cells in this module.
-pub(in crate::storage::synchronization) fn is_non_atomic_external_boundary(
+/// Returns `Some(param_indices)` when an external `boundary` has no callback
+/// binders, direct callbacks, synchronous entries, or atomic-bearing/opaque
+/// `attachment` or `result`, so any atomic observation can only reach storage
+/// passed through the returned `structural_parameters` indices whose types may
+/// contain atomic or opaque storage. Returns `None` (fail closed) otherwise.
+pub(in crate::storage::synchronization) fn pure_external_boundary_atomic_param_indices(
     module: &TerminalModule,
     boundary: semantic_vocabulary::BoundaryMachineId,
-) -> bool {
-    let Some(row) = module.boundary_machine(boundary) else {
-        return false;
-    };
+) -> Option<Vec<usize>> {
+    let row = module.boundary_machine(boundary)?;
     if row.declaration.as_ref().is_some_and(|decl| {
         matches!(
             decl.execution,
@@ -131,28 +130,44 @@ pub(in crate::storage::synchronization) fn is_non_atomic_external_boundary(
                 | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
         )
     }) {
-        return true;
+        return Some(Vec::new());
     }
-    let Ok(abi) = module.boundary_calling_abi(boundary) else {
-        return false;
-    };
-    let Ok(storage) = &abi.storage else {
-        return false;
-    };
-    storage.telescope.binders.is_empty()
+    let abi = module.boundary_calling_abi(boundary).ok()?;
+    let storage = abi.storage.as_ref().ok()?;
+    if !(storage.telescope.binders.is_empty()
         && storage.telescope.direct_callbacks.is_empty()
         && row.published_synchronous_entries.is_empty()
         && row
             .attachment
             .is_none_or(|ty| !structural_type_may_contain_atomic(module, ty))
         && row
-            .structural_parameters
-            .iter()
-            .all(|param| !structural_type_may_contain_atomic(module, param.structural_type))
-        && row
             .result
             .structural()
-            .is_none_or(|ty| !structural_type_may_contain_atomic(module, ty))
+            .is_none_or(|ty| !structural_type_may_contain_atomic(module, ty)))
+    {
+        return None;
+    }
+    Some(
+        row.structural_parameters
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, param)| {
+                structural_type_may_contain_atomic(module, param.structural_type).then_some(idx)
+            })
+            .collect(),
+    )
+}
+
+/// Returns `true` for foreign ABI or compiler-hosted external I/O boundaries
+/// that take no callbacks, perform no synchronous re-entry, and touch no
+/// atomic-bearing or opaque storage, so they cannot observe private atomic
+/// cells in this module.
+pub(in crate::storage::synchronization) fn is_non_atomic_external_boundary(
+    module: &TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    pure_external_boundary_atomic_param_indices(module, boundary)
+        .is_some_and(|indices| indices.is_empty())
 }
 
 /// Whole-module O(V + E) equivalent of
@@ -786,6 +801,7 @@ mod tests {
         let b_atomic_foreign = BoundaryMachineId::new(3).unwrap();
         let b_callback_foreign = BoundaryMachineId::new(4).unwrap();
         let b_provider = BoundaryMachineId::new(5).unwrap();
+        let b_mixed_foreign = BoundaryMachineId::new(6).unwrap();
 
         module.interfaces.boundary_machines.extend([
             boundary_decl(
@@ -812,6 +828,11 @@ mod tests {
                 vec![structural_param(1)],
             ),
             boundary_decl(5, CheckedBoundaryExecution::Provider, Vec::new()),
+            boundary_decl(
+                6,
+                CheckedBoundaryExecution::Provider,
+                vec![structural_param(1), structural_param(2)],
+            ),
         ]);
 
         let sig_plain = CallingSignatureId::new(1).unwrap();
@@ -833,19 +854,39 @@ mod tests {
                 boundary: b_callback_foreign,
                 application: Ok(sig_cb),
             },
+            CallingSignatureDeclaration {
+                boundary: b_mixed_foreign,
+                application: Ok(sig_plain),
+            },
         ]);
 
         // Positive: hosted console I/O and callback-free plain foreign ABI do not observe atomics.
         assert!(is_non_atomic_external_boundary(&module, b_hosted));
+        assert_eq!(
+            pure_external_boundary_atomic_param_indices(&module, b_hosted),
+            Some(Vec::new())
+        );
         assert!(!may_observe(
             &module,
             TargetMachineCallable::Boundary(b_hosted)
         ));
         assert!(is_non_atomic_external_boundary(&module, b_plain_foreign));
+        assert_eq!(
+            pure_external_boundary_atomic_param_indices(&module, b_plain_foreign),
+            Some(Vec::new())
+        );
         assert!(!may_observe(
             &module,
             TargetMachineCallable::Boundary(b_plain_foreign)
         ));
+        assert_eq!(
+            pure_external_boundary_atomic_param_indices(&module, b_atomic_foreign),
+            Some(vec![0])
+        );
+        assert_eq!(
+            pure_external_boundary_atomic_param_indices(&module, b_mixed_foreign),
+            Some(vec![1])
+        );
 
         // Negative twins: atomic-bearing foreign ABI, callback-taking foreign ABI,
         // and Omega Provider boundaries without Calling ABI remain atomic-observing.
@@ -858,11 +899,19 @@ mod tests {
             &module,
             b_callback_foreign
         ));
+        assert_eq!(
+            pure_external_boundary_atomic_param_indices(&module, b_callback_foreign),
+            None
+        );
         assert!(may_observe(
             &module,
             TargetMachineCallable::Boundary(b_callback_foreign)
         ));
         assert!(!is_non_atomic_external_boundary(&module, b_provider));
+        assert_eq!(
+            pure_external_boundary_atomic_param_indices(&module, b_provider),
+            None
+        );
         assert!(may_observe(
             &module,
             TargetMachineCallable::Boundary(b_provider)
