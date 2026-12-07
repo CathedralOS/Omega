@@ -366,8 +366,12 @@ pub(crate) fn boundary_call_write_effect_for_row(
             _ => false,
         };
     let is_plain_provider = declaration.declaration.as_ref().is_some_and(|decl| {
-        decl.execution == terminal_psi::CheckedBoundaryExecution::Provider
-            && !decl.source.published_may_suspend
+        matches!(
+            decl.execution,
+            terminal_psi::CheckedBoundaryExecution::Provider
+                | terminal_psi::CheckedBoundaryExecution::NumericPrimitive
+                | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
+        ) && !decl.source.published_may_suspend
             && (!decl.source.published_may_block || waits_without_storage)
     });
     let non_escaping_header = declaration.published_service_ceiling.is_empty()

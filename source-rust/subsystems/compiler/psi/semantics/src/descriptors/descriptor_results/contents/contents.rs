@@ -827,30 +827,87 @@ impl DescriptorContentsQuery {
         Some(bytes)
     }
 
-    /// A slice may select different offsets on each invocation. Its original
-    /// inline array bounds every element while retaining the field's policies.
+    /// A slice or runtime-indexed element may select different offsets on each
+    /// invocation. Its enclosing inline array or element step bounds every
+    /// element while retaining the field's policies.
     pub(crate) fn access_bound(
         &self,
         index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
         root_type: StructuralTypeId,
         projection: &Projection,
         through_contents: bool,
-        position_exists: impl FnMut(DescriptorPosition) -> bool,
+        mut position_exists: impl FnMut(DescriptorPosition) -> bool,
     ) -> Option<Self> {
         if let Some(exact) = self.projected(index, root_type, projection, through_contents) {
             return Some(exact);
         }
-        let input = projection.enclosing_window_input_path(position_exists)?;
+        if !projection.indirect
+            && !projection.is_native_enclosing_storage()
+            && !projection.is_within_region_enclosing_storage()
+            && !projection.is_resident_extent_view()
+            && projection.window.is_none()
+        {
+            let mut query = self.clone();
+            let mut selected = self.selected_type_indexed(index, root_type)??;
+            if through_contents
+                && let StructuralTypeShape::Reference { referent, .. } = index.find(selected)?.shape
+            {
+                query.steps.push(DescriptorContentsStep::Address(
+                    DescriptorPathSegment::Referent,
+                ));
+                selected = referent;
+            }
+            let suffix = if let Ok(Some(raw_path)) =
+                projection.validate_captured_storage_address(&mut position_exists)
+            {
+                (!raw_path.iter().any(|segment| {
+                    matches!(
+                        segment,
+                        StructuralPathSegment::Referent
+                            | StructuralPathSegment::FixedRange { .. }
+                            | StructuralPathSegment::RepresentationView { .. }
+                    )
+                }))
+                .then_some(raw_path)
+                .and_then(|raw_path| {
+                    descriptor_contents_query_indexed(index, self.root, selected, &raw_path, None)
+                })
+            } else {
+                projection
+                    .captured_element_bound_path(&mut position_exists)
+                    .and_then(|origin_path| {
+                        descriptor_contents_query_for_origin_path(
+                            index.types(),
+                            self.root,
+                            selected,
+                            &origin_path,
+                        )
+                    })
+            };
+            if let Some(suffix) = suffix {
+                query.steps.extend(suffix.steps);
+                query.validate_indexed(index, root_type)?;
+                return Some(query);
+            }
+        }
+        let input = projection
+            .enclosing_window_input_path(&mut position_exists)
+            .or_else(|| {
+                projection
+                    .window_presentation_input_path(index.types().iter(), &mut position_exists)
+            })?;
         let array = self.projected(index, root_type, &Projection::new(input), through_contents)?;
         let ty = array.selected_type_indexed(index, root_type)??;
-        matches!(
-            index.find(ty)?.shape,
+        match index.find(ty)?.shape {
             StructuralTypeShape::FixedArray { .. }
-                | StructuralTypeShape::ByteSequence(
-                    terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
-                )
-        )
-        .then_some(array)
+            | StructuralTypeShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+                | terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                | terminal_psi::ByteSequenceCarrier::BoundedView { .. },
+            )
+            | StructuralTypeShape::ElementView { .. } => Some(array),
+            _ => None,
+        }
     }
 
     pub(crate) fn conservative_projection(
@@ -889,6 +946,9 @@ impl ByteSequenceAccess {
             Op::ByteSequenceLength { .. }
             | Op::StructuralByteSequenceFieldLength { .. }
             | Op::ByteSequenceSubslice { .. }
+            | Op::ElementViewLength { .. }
+            | Op::ElementViewSubslice { .. }
+            | Op::ElementViewFixedArray { .. }
             | Op::StructuralByteViewFieldStore { .. } => Some(Self::Descriptor),
             Op::ByteSequenceRead { .. }
             | Op::ByteSequenceWrite { .. }
@@ -1188,6 +1248,60 @@ pub fn descriptor_contents_query_with(
         }
     }
     let suffix = descriptor_location(types, root, tip, &static_path, final_field)?;
+    query
+        .steps
+        .extend(suffix.path.into_iter().map(DescriptorContentsStep::Address));
+    query.validate(types, root_type)?;
+    Some(query)
+}
+
+fn descriptor_contents_query_for_origin_path(
+    types: &[StructuralTypeDeclaration],
+    root: PlaceId,
+    root_type: StructuralTypeId,
+    path: &[terminal_psi::ReferenceOriginProjection],
+) -> Option<DescriptorContentsQuery> {
+    let mut query = DescriptorContentsQuery {
+        root,
+        steps: Vec::new(),
+    };
+    let mut tip = root_type;
+    let mut static_path = Vec::new();
+    for segment in path {
+        match segment {
+            terminal_psi::ReferenceOriginProjection::Element => {
+                let prefix = descriptor_location(types, root, tip, &static_path, None)?;
+                tip = descriptor_location_type(types, tip, &prefix.path)?;
+                query
+                    .steps
+                    .extend(prefix.path.into_iter().map(DescriptorContentsStep::Address));
+                let declaration = terminal_psi::find_structural_type(types, tip)?;
+                let element = match declaration.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                query.steps.push(DescriptorContentsStep::Element {
+                    element,
+                    selector: None,
+                });
+                tip = element;
+                static_path.clear();
+            }
+            terminal_psi::ReferenceOriginProjection::Exact(segment) => {
+                if matches!(
+                    segment,
+                    StructuralPathSegment::Referent
+                        | StructuralPathSegment::FixedRange { .. }
+                        | StructuralPathSegment::RepresentationView { .. }
+                ) {
+                    return None;
+                }
+                static_path.push(segment.clone());
+            }
+        }
+    }
+    let suffix = descriptor_location(types, root, tip, &static_path, None)?;
     query
         .steps
         .extend(suffix.path.into_iter().map(DescriptorContentsStep::Address));
