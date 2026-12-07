@@ -2,6 +2,7 @@
 // four backend pipeline phases (`00_admit`, `01_select`, `02_allocate`,
 // `03_emit`). Both x86-64 and ARM64 route through caller-owned `RegAllocPlan`.
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
 use {compiler_foundation}/pipeline_ir.omg as pir;
@@ -151,5 +152,32 @@ public machine patch_calls(target: u8, out: @mutable |x64|::OutputBuffer) -> boo
     transition target == 1 || target == 4 || target == 6 {
         true -> |x64|::patch_call_fixups(out),
         _ -> |arm64|::patch_arm64_fixups(out)
+    }
+}
+
+// Stream emitted machine code from fixed `OutputBuffer` into a growable
+// `arena_slab::OutputView` (>64 KiB code) and record allocated/peak bytes.
+public machine copy_output_to_slab_view(
+    out: @|x64|::OutputBuffer,
+    view: @mutable |slab|::OutputView,
+    bytes: @mutable [u8],
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    transition !out.ok || !view.ok || out.len > 65536 {
+        true -> false,
+        _ -> {
+            let ok: bool = |slab|::out_view_append_slice(view, bytes, @out.bytes[..], out.len);
+            match ok {
+                true -> {
+                    stats.alloc_bytes = |pir|::sat_add_u64(stats.alloc_bytes, out.len);
+                    match stats.alloc_bytes > stats.peak_bytes {
+                        true -> { stats.peak_bytes = stats.alloc_bytes; },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            ok
+        }
     }
 }
