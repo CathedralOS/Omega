@@ -4,6 +4,7 @@
 use super::lifetimes::FlowPredecessors;
 use super::live_positions::{DeadTailCutoff, DescriptorStart, LocationsByPosition};
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(super) fn transported_locations(
@@ -292,10 +293,116 @@ fn lookup_transport_loc(
     }
 }
 
+struct TransportScratch {
+    pos_count: usize,
+    stamp: u32,
+    locs: Vec<DescriptorLocation>,
+    loc_ids: BTreeMap<DescriptorLocation, u32>,
+    established: Vec<LocSet>,
+    established_stamp: Vec<u32>,
+    touched: Vec<u32>,
+    in_worklist: Vec<bool>,
+    worklist: VecDeque<u32>,
+    must_seeds: Vec<u32>,
+    candidates: Vec<DescriptorLocation>,
+}
+
+impl TransportScratch {
+    const fn new() -> Self {
+        Self {
+            pos_count: 0,
+            stamp: 0,
+            locs: Vec::new(),
+            loc_ids: BTreeMap::new(),
+            established: Vec::new(),
+            established_stamp: Vec::new(),
+            touched: Vec::new(),
+            in_worklist: Vec::new(),
+            worklist: VecDeque::new(),
+            must_seeds: Vec::new(),
+            candidates: Vec::new(),
+        }
+    }
+
+    fn reset(&mut self, pos_count: usize) {
+        self.locs.clear();
+        self.loc_ids.clear();
+        self.touched.clear();
+        self.must_seeds.clear();
+        self.candidates.clear();
+        if !self.worklist.is_empty() {
+            self.in_worklist.fill(false);
+            self.worklist.clear();
+        }
+
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 || self.pos_count != pos_count {
+            self.pos_count = pos_count;
+            self.stamp = 1;
+            self.established.clear();
+            self.established_stamp.clear();
+            self.in_worklist.clear();
+            if self.established.capacity() > 65_536 {
+                self.established.shrink_to(0);
+                self.established_stamp.shrink_to(0);
+                self.in_worklist.shrink_to(0);
+            }
+            self.established.resize(pos_count, LocSet::EMPTY);
+            self.established_stamp.resize(pos_count, 0);
+            self.in_worklist.resize(pos_count, false);
+        }
+    }
+
+    #[inline]
+    fn established_is_empty(&self, pos_idx: u32) -> bool {
+        let idx = pos_idx as usize;
+        self.established_stamp[idx] != self.stamp || self.established[idx].is_empty()
+    }
+
+    #[inline]
+    fn established_mut(&mut self, pos_idx: u32) -> &mut LocSet {
+        let idx = pos_idx as usize;
+        if self.established_stamp[idx] != self.stamp {
+            self.established_stamp[idx] = self.stamp;
+            self.established[idx] = LocSet::EMPTY;
+            self.touched.push(pos_idx);
+        }
+        &mut self.established[idx]
+    }
+
+    #[inline]
+    fn set_established(&mut self, pos_idx: u32, value: LocSet) -> bool {
+        let idx = pos_idx as usize;
+        if self.established_stamp[idx] != self.stamp {
+            if value.is_empty() {
+                return false;
+            }
+            self.established_stamp[idx] = self.stamp;
+            self.established[idx] = value;
+            self.touched.push(pos_idx);
+            return true;
+        }
+        if self.established[idx] != value {
+            self.established[idx] = value;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+thread_local! {
+    static TRANSPORT_SCRATCH: RefCell<TransportScratch> = const {
+        RefCell::new(TransportScratch::new())
+    };
+}
+
+#[allow(clippy::too_many_arguments)]
 fn transport_authority_mask(
     before: &LocSet,
     locs: &mut Vec<DescriptorLocation>,
     loc_ids: &mut BTreeMap<DescriptorLocation, u32>,
+    candidates: &mut Vec<DescriptorLocation>,
     definitions: &[DescriptorLocation],
     derivations: &[(DescriptorLocation, DescriptorLocation)],
     invalidate_containers: bool,
@@ -315,7 +422,7 @@ fn transport_authority_mask(
     if derivations.is_empty() {
         return after;
     }
-    let mut candidates = Vec::new();
+    candidates.clear();
     before.for_each_bit(|id| {
         let location = &locs[id as usize];
         for (source, destination) in derivations {
@@ -326,7 +433,7 @@ fn transport_authority_mask(
             }
         }
     });
-    for candidate in candidates {
+    for candidate in candidates.drain(..) {
         let mut any_source = false;
         let mut ok = !may;
         for (source, destination) in derivations {
@@ -355,21 +462,24 @@ fn transport_authority_mask(
 
 fn materialize_loc_sets(
     index: &FlowPredecessors<'_>,
-    established: &[LocSet],
+    scratch: &TransportScratch,
     overflow: &BTreeMap<DescriptorPosition, LocSet>,
-    locs: &[DescriptorLocation],
     steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     pad_empty_positions: bool,
 ) -> LocationsByPosition {
     let mut out = BTreeMap::new();
-    for (pos_idx, set) in established.iter().enumerate() {
+    for &pos_idx in &scratch.touched {
+        let set = &scratch.established[pos_idx as usize];
         if !set.is_empty() {
-            out.insert(index.positions[pos_idx], set.to_btree_set(locs));
+            out.insert(
+                index.positions[pos_idx as usize],
+                set.to_btree_set(&scratch.locs),
+            );
         }
     }
     for (&pos, set) in overflow {
         if !set.is_empty() {
-            out.insert(pos, set.to_btree_set(locs));
+            out.insert(pos, set.to_btree_set(&scratch.locs));
         }
     }
     if pad_empty_positions {
@@ -401,45 +511,96 @@ pub(super) fn transported_locations_with_predecessors(
             &owned_predecessors
         }
     };
-    let pos_count = index.positions.len();
-    let mut locs: Vec<DescriptorLocation> = Vec::with_capacity(8);
-    let mut loc_ids: BTreeMap<DescriptorLocation, u32> = BTreeMap::new();
-    let desc_id = intern_transport_loc(&mut locs, &mut loc_ids, descriptor.clone());
+    let mut surviving = surviving;
+    TRANSPORT_SCRATCH
+        .try_with(|cell| match cell.try_borrow_mut() {
+            Ok(mut scratch) => Some(transported_locations_with_scratch(
+                &mut scratch,
+                steps,
+                index,
+                cutoff,
+                same_block_max,
+                birth,
+                descriptor,
+                start,
+                invalidate_containers,
+                pad_empty_positions,
+                surviving.as_deref_mut(),
+            )),
+            Err(_) => None,
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| {
+            let mut scratch = TransportScratch::new();
+            transported_locations_with_scratch(
+                &mut scratch,
+                steps,
+                index,
+                cutoff,
+                same_block_max,
+                birth,
+                descriptor,
+                start,
+                invalidate_containers,
+                pad_empty_positions,
+                surviving,
+            )
+        })
+}
 
-    let mut established: Vec<LocSet> = vec![LocSet::EMPTY; pos_count];
+#[allow(clippy::too_many_arguments)]
+fn transported_locations_with_scratch(
+    scratch: &mut TransportScratch,
+    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    index: &FlowPredecessors<'_>,
+    cutoff: Option<&DeadTailCutoff>,
+    same_block_max: Option<DescriptorPosition>,
+    birth: DescriptorPosition,
+    descriptor: &DescriptorLocation,
+    start: DescriptorStart,
+    invalidate_containers: bool,
+    pad_empty_positions: bool,
+    surviving: Option<&mut LocationsByPosition>,
+) -> LocationsByPosition {
+    let pos_count = index.positions.len();
+    scratch.reset(pos_count);
+    let desc_id = intern_transport_loc(&mut scratch.locs, &mut scratch.loc_ids, descriptor.clone());
+
     let mut overflow: BTreeMap<DescriptorPosition, LocSet> = BTreeMap::new();
     let birth_idx = index.position_index(birth);
     if start == DescriptorStart::AtEntry {
         if let Some(bi) = birth_idx {
-            established[bi as usize].insert(desc_id);
+            scratch.established_mut(bi).insert(desc_id);
         } else {
             overflow.entry(birth).or_default().insert(desc_id);
         }
     }
 
-    let mut in_worklist = vec![false; pos_count];
-    let mut worklist = VecDeque::new();
     if let Some(bi) = birth_idx {
-        in_worklist[bi as usize] = true;
-        worklist.push_back(bi);
+        scratch.in_worklist[bi as usize] = true;
+        scratch.worklist.push_back(bi);
     }
-    let mut must_seeds: Vec<u32> = Vec::new();
     let mut needs_must_pass = false;
 
-    while let Some(pos_idx) = worklist.pop_front() {
-        in_worklist[pos_idx as usize] = false;
+    while let Some(pos_idx) = scratch.worklist.pop_front() {
+        scratch.in_worklist[pos_idx as usize] = false;
         let position = index.positions[pos_idx as usize];
         let step = index.steps[pos_idx as usize];
-        let before = &established[pos_idx as usize];
         if step.authority_derivations.len() > 1 {
             needs_must_pass = true;
             for &target_idx in &index.edge_targets[pos_idx as usize] {
                 if target_idx != u32::MAX && Some(target_idx) != birth_idx {
-                    must_seeds.push(target_idx);
+                    scratch.must_seeds.push(target_idx);
                 }
             }
         }
         let needs_birth_insert = start == DescriptorStart::AfterDefinition && position == birth;
+        let before = if scratch.established_stamp[pos_idx as usize] == scratch.stamp {
+            &scratch.established[pos_idx as usize]
+        } else {
+            &LocSet::EMPTY
+        };
         let mut after = if before.is_empty() {
             LocSet::EMPTY
         } else if step.definitions.is_empty() && step.authority_derivations.is_empty() {
@@ -447,8 +608,9 @@ pub(super) fn transported_locations_with_predecessors(
         } else {
             transport_authority_mask(
                 before,
-                &mut locs,
-                &mut loc_ids,
+                &mut scratch.locs,
+                &mut scratch.loc_ids,
+                &mut scratch.candidates,
                 &step.definitions,
                 &step.authority_derivations,
                 invalidate_containers,
@@ -477,8 +639,9 @@ pub(super) fn transported_locations_with_predecessors(
                     continue;
                 }
                 let kept = if let Some(cutoff) = cutoff {
-                    let filtered = after
-                        .filter_bits(|id| !cutoff.stops_after(locs[id as usize].root, position));
+                    let filtered = after.filter_bits(|id| {
+                        !cutoff.stops_after(scratch.locs[id as usize].root, position)
+                    });
                     if filtered.is_empty() {
                         continue;
                     }
@@ -489,13 +652,13 @@ pub(super) fn transported_locations_with_predecessors(
                 if target_idx != u32::MAX {
                     if index.pred_edges[target_idx as usize].len() > 1 {
                         needs_must_pass = true;
-                        must_seeds.push(target_idx);
+                        scratch.must_seeds.push(target_idx);
                     }
-                    if established[target_idx as usize].union_with(&kept)
-                        && !in_worklist[target_idx as usize]
+                    if scratch.established_mut(target_idx).union_with(&kept)
+                        && !scratch.in_worklist[target_idx as usize]
                     {
-                        in_worklist[target_idx as usize] = true;
-                        worklist.push_back(target_idx);
+                        scratch.in_worklist[target_idx as usize] = true;
+                        scratch.worklist.push_back(target_idx);
                     }
                 } else {
                     overflow.entry(edge.target).or_default().union_with(&kept);
@@ -505,25 +668,27 @@ pub(super) fn transported_locations_with_predecessors(
             if !edge.effects.is_empty() || edge.bindings.len() > 1 {
                 needs_must_pass = true;
                 if target_idx != u32::MAX {
-                    must_seeds.push(target_idx);
+                    scratch.must_seeds.push(target_idx);
                 }
             }
             let mut transported = if after.is_empty() {
                 LocSet::EMPTY
             } else {
                 let filtered = if let Some(cutoff) = cutoff {
-                    after.filter_bits(|id| !cutoff.stops_after(locs[id as usize].root, position))
+                    after.filter_bits(|id| {
+                        !cutoff.stops_after(scratch.locs[id as usize].root, position)
+                    })
                 } else {
                     after.clone()
                 };
                 if filtered.is_empty() {
                     LocSet::EMPTY
                 } else {
-                    let set = filtered.to_btree_set(&locs);
+                    let set = filtered.to_btree_set(&scratch.locs);
                     let moved = edge.transport_locations(&set, invalidate_containers, true);
                     let mut mask = LocSet::EMPTY;
                     for loc in moved {
-                        let id = intern_transport_loc(&mut locs, &mut loc_ids, loc);
+                        let id = intern_transport_loc(&mut scratch.locs, &mut scratch.loc_ids, loc);
                         mask.insert(id);
                     }
                     mask
@@ -538,13 +703,13 @@ pub(super) fn transported_locations_with_predecessors(
             if target_idx != u32::MAX {
                 if index.pred_edges[target_idx as usize].len() > 1 {
                     needs_must_pass = true;
-                    must_seeds.push(target_idx);
+                    scratch.must_seeds.push(target_idx);
                 }
-                if established[target_idx as usize].union_with(&transported)
-                    && !in_worklist[target_idx as usize]
+                if scratch.established_mut(target_idx).union_with(&transported)
+                    && !scratch.in_worklist[target_idx as usize]
                 {
-                    in_worklist[target_idx as usize] = true;
-                    worklist.push_back(target_idx);
+                    scratch.in_worklist[target_idx as usize] = true;
+                    scratch.worklist.push_back(target_idx);
                 }
             } else {
                 overflow
@@ -555,138 +720,136 @@ pub(super) fn transported_locations_with_predecessors(
         }
     }
 
-    if let Some(surviving) = surviving {
-        *surviving = materialize_loc_sets(
-            index,
-            &established,
-            &overflow,
-            &locs,
-            steps,
-            pad_empty_positions,
-        );
-    }
-
     // Start with every name this borrow can reach, then remove names missing
     // on any arrival. When no reached node has multiple predecessors or
     // multi-source derivations, `must` is identical to `may`.
-    if needs_must_pass {
-        let mut shrink_worklist = VecDeque::new();
-        for pos_idx in must_seeds {
-            if Some(pos_idx) != birth_idx
-                && !established[pos_idx as usize].is_empty()
-                && !in_worklist[pos_idx as usize]
-            {
-                in_worklist[pos_idx as usize] = true;
-                shrink_worklist.push_back(pos_idx);
-            }
+    if !needs_must_pass {
+        let authorized =
+            materialize_loc_sets(index, scratch, &overflow, steps, pad_empty_positions);
+        if let Some(surviving) = surviving {
+            *surviving = authorized.clone();
         }
-        while let Some(pos_idx) = shrink_worklist.pop_front() {
-            in_worklist[pos_idx as usize] = false;
-            let position = index.positions[pos_idx as usize];
-            let preds = &index.pred_edges[pos_idx as usize];
-            let any_empty_pred = preds.is_empty()
-                || preds.iter().any(|&(pred_idx, _)| {
-                    let has_birth = (start == DescriptorStart::AfterDefinition
-                        && Some(pred_idx) == birth_idx)
-                        || (start == DescriptorStart::OnEdgeTo(position)
-                            && Some(pred_idx) == birth_idx);
-                    !has_birth && established[pred_idx as usize].is_empty()
-                });
-            let current = if any_empty_pred {
-                LocSet::EMPTY
-            } else {
-                let mut current: Option<LocSet> = None;
-                for &(pred_idx, edge) in preds {
-                    let pred_pos = index.positions[pred_idx as usize];
-                    let step = index.steps[pred_idx as usize];
-                    let before = &established[pred_idx as usize];
-                    let mut after = if before.is_empty() {
-                        LocSet::EMPTY
-                    } else if step.definitions.is_empty() && step.authority_derivations.is_empty() {
-                        before.clone()
-                    } else {
-                        transport_authority_mask(
-                            before,
-                            &mut locs,
-                            &mut loc_ids,
-                            &step.definitions,
-                            &step.authority_derivations,
-                            invalidate_containers,
-                            false,
-                        )
-                    };
-                    if start == DescriptorStart::AfterDefinition && Some(pred_idx) == birth_idx {
-                        after.insert(desc_id);
-                    }
-                    let mut transported = if after.is_empty() {
-                        LocSet::EMPTY
-                    } else if edge.is_plain_fallthrough() {
-                        if let Some(cutoff) = cutoff {
-                            after.filter_bits(|id| {
-                                !cutoff.stops_after(locs[id as usize].root, pred_pos)
-                            })
-                        } else {
-                            after
-                        }
-                    } else {
-                        let filtered = if let Some(cutoff) = cutoff {
-                            after.filter_bits(|id| {
-                                !cutoff.stops_after(locs[id as usize].root, pred_pos)
-                            })
-                        } else {
-                            after
-                        };
-                        if filtered.is_empty() {
-                            LocSet::EMPTY
-                        } else {
-                            let set = filtered.to_btree_set(&locs);
-                            let moved =
-                                edge.transport_locations(&set, invalidate_containers, false);
-                            let mut mask = LocSet::EMPTY;
-                            for loc in moved {
-                                let id = intern_transport_loc(&mut locs, &mut loc_ids, loc);
-                                mask.insert(id);
-                            }
-                            mask
-                        }
-                    };
-                    if start == DescriptorStart::OnEdgeTo(position) && Some(pred_idx) == birth_idx {
-                        transported.insert(desc_id);
-                    }
-                    match &mut current {
-                        None => current = Some(transported),
-                        Some(existing) => existing.intersect_with(&transported),
-                    }
-                    if current.as_ref().is_some_and(LocSet::is_empty) {
-                        break;
-                    }
+        return authorized;
+    }
+
+    if let Some(surviving) = surviving {
+        *surviving = materialize_loc_sets(index, scratch, &overflow, steps, pad_empty_positions);
+    }
+
+    for i in 0..scratch.must_seeds.len() {
+        let pos_idx = scratch.must_seeds[i];
+        if Some(pos_idx) != birth_idx
+            && !scratch.established_is_empty(pos_idx)
+            && !scratch.in_worklist[pos_idx as usize]
+        {
+            scratch.in_worklist[pos_idx as usize] = true;
+            scratch.worklist.push_back(pos_idx);
+        }
+    }
+    scratch.must_seeds.clear();
+    while let Some(pos_idx) = scratch.worklist.pop_front() {
+        scratch.in_worklist[pos_idx as usize] = false;
+        let position = index.positions[pos_idx as usize];
+        let preds = &index.pred_edges[pos_idx as usize];
+        let any_empty_pred = preds.is_empty()
+            || preds.iter().any(|&(pred_idx, _)| {
+                let has_birth = (start == DescriptorStart::AfterDefinition
+                    && Some(pred_idx) == birth_idx)
+                    || (start == DescriptorStart::OnEdgeTo(position)
+                        && Some(pred_idx) == birth_idx);
+                !has_birth && scratch.established_is_empty(pred_idx)
+            });
+        let current = if any_empty_pred {
+            LocSet::EMPTY
+        } else {
+            let mut current: Option<LocSet> = None;
+            for &(pred_idx, edge) in preds {
+                let pred_pos = index.positions[pred_idx as usize];
+                let step = index.steps[pred_idx as usize];
+                let before = if scratch.established_stamp[pred_idx as usize] == scratch.stamp {
+                    &scratch.established[pred_idx as usize]
+                } else {
+                    &LocSet::EMPTY
+                };
+                let mut after = if before.is_empty() {
+                    LocSet::EMPTY
+                } else if step.definitions.is_empty() && step.authority_derivations.is_empty() {
+                    before.clone()
+                } else {
+                    transport_authority_mask(
+                        before,
+                        &mut scratch.locs,
+                        &mut scratch.loc_ids,
+                        &mut scratch.candidates,
+                        &step.definitions,
+                        &step.authority_derivations,
+                        invalidate_containers,
+                        false,
+                    )
+                };
+                if start == DescriptorStart::AfterDefinition && Some(pred_idx) == birth_idx {
+                    after.insert(desc_id);
                 }
-                current.unwrap_or(LocSet::EMPTY)
-            };
-            if established[pos_idx as usize] != current {
-                established[pos_idx as usize] = current;
-                for &target_idx in &index.edge_targets[pos_idx as usize] {
-                    if target_idx != u32::MAX
-                        && Some(target_idx) != birth_idx
-                        && !established[target_idx as usize].is_empty()
-                        && !in_worklist[target_idx as usize]
-                    {
-                        in_worklist[target_idx as usize] = true;
-                        shrink_worklist.push_back(target_idx);
+                let mut transported = if after.is_empty() {
+                    LocSet::EMPTY
+                } else if edge.is_plain_fallthrough() {
+                    if let Some(cutoff) = cutoff {
+                        after.filter_bits(|id| {
+                            !cutoff.stops_after(scratch.locs[id as usize].root, pred_pos)
+                        })
+                    } else {
+                        after
                     }
+                } else {
+                    let filtered = if let Some(cutoff) = cutoff {
+                        after.filter_bits(|id| {
+                            !cutoff.stops_after(scratch.locs[id as usize].root, pred_pos)
+                        })
+                    } else {
+                        after
+                    };
+                    if filtered.is_empty() {
+                        LocSet::EMPTY
+                    } else {
+                        let set = filtered.to_btree_set(&scratch.locs);
+                        let moved = edge.transport_locations(&set, invalidate_containers, false);
+                        let mut mask = LocSet::EMPTY;
+                        for loc in moved {
+                            let id =
+                                intern_transport_loc(&mut scratch.locs, &mut scratch.loc_ids, loc);
+                            mask.insert(id);
+                        }
+                        mask
+                    }
+                };
+                if start == DescriptorStart::OnEdgeTo(position) && Some(pred_idx) == birth_idx {
+                    transported.insert(desc_id);
+                }
+                match &mut current {
+                    None => current = Some(transported),
+                    Some(existing) => existing.intersect_with(&transported),
+                }
+                if current.as_ref().is_some_and(LocSet::is_empty) {
+                    break;
+                }
+            }
+            current.unwrap_or(LocSet::EMPTY)
+        };
+        if scratch.set_established(pos_idx, current) {
+            for &target_idx in &index.edge_targets[pos_idx as usize] {
+                if target_idx != u32::MAX
+                    && Some(target_idx) != birth_idx
+                    && !scratch.established_is_empty(target_idx)
+                    && !scratch.in_worklist[target_idx as usize]
+                {
+                    scratch.in_worklist[target_idx as usize] = true;
+                    scratch.worklist.push_back(target_idx);
                 }
             }
         }
     }
 
-    materialize_loc_sets(
-        index,
-        &established,
-        &overflow,
-        &locs,
-        steps,
-        pad_empty_positions,
-    )
+    materialize_loc_sets(index, scratch, &overflow, steps, pad_empty_positions)
 }
 
 pub(super) fn transport_authority<'locations>(
