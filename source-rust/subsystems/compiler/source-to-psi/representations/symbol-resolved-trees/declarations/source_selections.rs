@@ -353,7 +353,7 @@ impl SelectionRows {
 
 impl PartialEq for SelectionRows {
     fn eq(&self, other: &Self) -> bool {
-        self.view() == other.view()
+        self.view().eq_shared(other.view())
     }
 }
 

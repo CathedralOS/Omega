@@ -113,6 +113,39 @@ impl<T> RetainedRows<T> {
                 .zip(prefix.iter())
                 .all(|(left, right)| left == right)
     }
+
+    /// Compare two retained row tables whose rows satisfy `Eq`, skipping shared
+    /// backing batches and identical record references via pointer identity.
+    #[inline]
+    pub fn eq_shared(&self, other: &Self) -> bool
+    where
+        T: Eq,
+    {
+        self.len() == other.len() && self.starts_with_shared(other)
+    }
+
+    /// Check whether `self` starts with `prefix` for `Eq` rows, skipping shared
+    /// backing batches and identical record references via pointer identity.
+    #[inline]
+    pub fn starts_with_shared(&self, prefix: &Self) -> bool
+    where
+        T: Eq,
+    {
+        if self.len() < prefix.len() {
+            return false;
+        }
+        if Arc::ptr_eq(&self.order, &prefix.order) && self.records.eq_shared(&prefix.records) {
+            return true;
+        }
+        self.order
+            .iter()
+            .zip(prefix.order.iter())
+            .all(|(left, right)| {
+                let left_row = self.row(*left);
+                let right_row = prefix.row(*right);
+                std::ptr::eq(left_row, right_row) || left_row == right_row
+            })
+    }
     pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
         let Some(first_removed) = self
             .order
@@ -453,5 +486,51 @@ mod tests {
         assert!(predecessor.records.is_valid(stale));
         Arc::make_mut(&mut rows.order)[0] = retired;
         let _ = &rows[0];
+    }
+
+    #[test]
+    fn eq_shared_and_starts_with_shared_skip_shared_records() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Clone, Debug)]
+        struct Counted {
+            value: u32,
+            comparisons: Arc<AtomicUsize>,
+        }
+        impl PartialEq for Counted {
+            fn eq(&self, other: &Self) -> bool {
+                self.comparisons.fetch_add(1, Ordering::Relaxed);
+                self.value == other.value
+            }
+        }
+        impl Eq for Counted {}
+
+        let comparisons = Arc::new(AtomicUsize::new(0));
+        let base = RetainedRows::from(
+            (0..150u32)
+                .map(|value| Counted {
+                    value,
+                    comparisons: Arc::clone(&comparisons),
+                })
+                .collect::<Vec<_>>(),
+        );
+        let mut extended = base.clone();
+        assert!(extended.eq_shared(&base));
+        assert_eq!(comparisons.load(Ordering::Relaxed), 0);
+
+        extended.push(Counted {
+            value: 150,
+            comparisons: Arc::clone(&comparisons),
+        });
+        assert!(extended.starts_with_shared(&base));
+        assert_eq!(
+            comparisons.load(Ordering::Relaxed),
+            0,
+            "shared records in extended prefix must not call PartialEq"
+        );
+
+        extended[42].value = 999;
+        assert!(!extended.starts_with_shared(&base));
+        assert!(!extended.eq_shared(&base));
     }
 }

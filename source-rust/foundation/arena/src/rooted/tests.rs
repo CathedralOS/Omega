@@ -574,3 +574,87 @@ fn extend_shared_shares_pages_and_detaches_only_mutated_slots() {
     let decoded: RootedArena<u32> = record_storage::decode(&bytes, limits).unwrap();
     assert_eq!(decoded, rows);
 }
+
+#[test]
+fn eq_shared_and_starts_with_shared_skip_shared_pages_and_catch_mutations() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone, Debug)]
+    struct Counted {
+        value: u32,
+        comparisons: Arc<AtomicUsize>,
+    }
+    impl Default for Counted {
+        fn default() -> Self {
+            Self {
+                value: 0,
+                comparisons: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+    }
+    impl PartialEq for Counted {
+        fn eq(&self, other: &Self) -> bool {
+            self.comparisons.fetch_add(1, Ordering::Relaxed);
+            self.value == other.value
+        }
+    }
+    impl Eq for Counted {}
+
+    let comparisons = Arc::new(AtomicUsize::new(0));
+    let mut base = RootedArena::new();
+    let base_span = base.insert_many((0..300u32).map(|value| Counted {
+        value,
+        comparisons: Arc::clone(&comparisons),
+    }));
+
+    let mut extended = base.clone();
+    assert!(extended.eq_shared(&base));
+    assert_eq!(comparisons.load(Ordering::Relaxed), 0);
+
+    extended.append(Counted {
+        value: 300,
+        comparisons: Arc::clone(&comparisons),
+    });
+    let extended_span = HandleSpan::from_parts(Handle::from_parts(1, 1), extended.len() as u32);
+    assert!(
+        extended
+            .span_or_empty(extended_span)
+            .starts_with_shared(base.span_or_empty(base_span))
+    );
+    assert_eq!(
+        comparisons.load(Ordering::Relaxed),
+        0,
+        "shared association pages and shared record references must skip element comparisons"
+    );
+
+    // Rewriting one slot inside page 1 with the same value only compares that detached slot.
+    let detached = base_span.handle_at(150);
+    extended.set(
+        detached,
+        Counted {
+            value: 150,
+            comparisons: Arc::clone(&comparisons),
+        },
+    );
+    assert!(
+        extended
+            .span_or_empty(extended_span)
+            .starts_with_shared(base.span_or_empty(base_span))
+    );
+    assert_eq!(comparisons.load(Ordering::Relaxed), 1);
+
+    // Changing a prefix slot's value must be rejected.
+    extended.set(
+        detached,
+        Counted {
+            value: 999,
+            comparisons: Arc::clone(&comparisons),
+        },
+    );
+    assert!(
+        !extended
+            .span_or_empty(extended_span)
+            .starts_with_shared(base.span_or_empty(base_span))
+    );
+    assert!(!extended.eq_shared(&base));
+}
