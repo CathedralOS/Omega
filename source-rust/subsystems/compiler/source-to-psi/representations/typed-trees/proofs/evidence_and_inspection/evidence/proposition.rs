@@ -92,12 +92,182 @@ fn type_reference_mentions_any(
     type_reference: TypeReferenceHandle,
     symbols: &[SymbolHandle],
 ) -> bool {
-    let mut references = FreeInputMentions::new(program, symbols);
+    if symbols.is_empty() {
+        return false;
+    }
+    if symbols.len() <= 64 {
+        let mut references = SmallFreeInputMentions::new(program, symbols);
+        crate::source_state::references::visit_type_reference(
+            program,
+            &mut references,
+            type_reference,
+        );
+        return references.mentioned;
+    }
+    let mut references = LargeFreeInputMentions::new(program, symbols);
     crate::source_state::references::visit_type_reference(program, &mut references, type_reference);
     references.mentioned
 }
 
-struct FreeInputMentions<'program, 'query> {
+const SMALL_VISITED_LIMIT: usize = 16;
+
+enum SmallVisited<H: Copy + Eq + std::hash::Hash> {
+    Inline {
+        entries: [(H, u64); SMALL_VISITED_LIMIT],
+        len: usize,
+    },
+    Overflow(std::collections::HashSet<(H, u64)>),
+}
+
+impl<H: Copy + Eq + std::hash::Hash> SmallVisited<H> {
+    fn new(empty: H) -> Self {
+        Self::Inline {
+            entries: [(empty, 0); SMALL_VISITED_LIMIT],
+            len: 0,
+        }
+    }
+
+    fn insert(&mut self, handle: H, mask: u64) -> bool {
+        let entry = (handle, mask);
+        match self {
+            Self::Inline { entries, len } => {
+                if entries[..*len].contains(&entry) {
+                    return false;
+                }
+                if *len < SMALL_VISITED_LIMIT {
+                    entries[*len] = entry;
+                    *len += 1;
+                    return true;
+                }
+                let mut set = std::collections::HashSet::with_capacity(SMALL_VISITED_LIMIT * 2);
+                set.extend(entries.iter().copied());
+                set.insert(entry);
+                *self = Self::Overflow(set);
+                true
+            }
+            Self::Overflow(set) => set.insert(entry),
+        }
+    }
+}
+
+struct SmallFreeInputMentions<'program, 'query> {
+    program: &'program crate::source_state::TypedTrees,
+    symbols: &'query [SymbolHandle],
+    all_symbols_mask: u64,
+    mentioned: bool,
+    shadowed_mask: u64,
+    pending_mask: u64,
+    scopes: Vec<u64>,
+    types: SmallVisited<TypeReferenceHandle>,
+    expressions: SmallVisited<ExpressionHandle>,
+}
+
+impl<'program, 'query> SmallFreeInputMentions<'program, 'query> {
+    fn new(
+        program: &'program crate::source_state::TypedTrees,
+        symbols: &'query [SymbolHandle],
+    ) -> Self {
+        let all_symbols_mask = if symbols.len() == 64 {
+            u64::MAX
+        } else {
+            (1u64 << symbols.len()) - 1
+        };
+        Self {
+            program,
+            symbols,
+            all_symbols_mask,
+            mentioned: false,
+            shadowed_mask: 0,
+            pending_mask: 0,
+            scopes: Vec::new(),
+            types: SmallVisited::new(TypeReferenceHandle::invalid()),
+            expressions: SmallVisited::new(ExpressionHandle::invalid()),
+        }
+    }
+
+    #[inline]
+    fn symbol_mask(&self, target: SymbolHandle) -> u64 {
+        let mut mask = 0u64;
+        for (idx, &symbol) in self.symbols.iter().enumerate() {
+            if symbol == target {
+                mask |= 1u64 << idx;
+            }
+        }
+        mask
+    }
+
+    #[inline]
+    fn can_find_free(&self) -> bool {
+        !self.mentioned && self.shadowed_mask != self.all_symbols_mask
+    }
+}
+
+impl Extend<SymbolHandle> for SmallFreeInputMentions<'_, '_> {
+    fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
+        if !self.can_find_free() {
+            return;
+        }
+        let unshadowed = !self.shadowed_mask;
+        for symbol in symbols {
+            if (self.symbol_mask(symbol) & unshadowed) != 0 {
+                self.mentioned = true;
+                return;
+            }
+        }
+    }
+}
+
+impl crate::source_state::references::TypedReferences for SmallFreeInputMentions<'_, '_> {
+    fn callable_signature(&mut self, signature: &crate::source_state::signature::StateSignature) {
+        let mut mask = 0u64;
+        for parameter in self.program.state_signature_type_parameters(signature) {
+            mask |= self.symbol_mask(parameter.symbol);
+        }
+        for parameter in self.program.state_signature_parameters(signature) {
+            mask |= self.symbol_mask(parameter.symbol);
+        }
+        if signature.symbol.is_valid() {
+            mask |= self.symbol_mask(signature.symbol);
+            if let Some(children) = self.program.symbols.child_handles(signature.symbol) {
+                for child in children {
+                    mask |= self.symbol_mask(child);
+                }
+            }
+        }
+        self.pending_mask = mask;
+    }
+    fn callable_signature_contents(
+        &mut self,
+        _: &crate::source_state::signature::StateSignature,
+    ) -> bool {
+        self.can_find_free()
+    }
+    fn callable_contract(
+        &mut self,
+        _: crate::source_state::callable_values::RuntimeCallableContractHandle,
+    ) -> bool {
+        self.can_find_free()
+    }
+    fn enter_lexical_scope(&mut self, _: SymbolHandle) {
+        let added = std::mem::take(&mut self.pending_mask);
+        self.scopes.push(self.shadowed_mask);
+        self.shadowed_mask |= added;
+    }
+    fn leave_lexical_scope(&mut self) {
+        self.shadowed_mask = self.scopes.pop().unwrap_or(0);
+    }
+    fn statement(&mut self, _: &crate::source_state::statement::StatementNode) -> bool {
+        self.can_find_free()
+    }
+    fn type_reference(&mut self, reference: TypeReferenceHandle) -> bool {
+        self.can_find_free() && self.types.insert(reference, self.shadowed_mask)
+    }
+    fn expression(&mut self, expression: ExpressionHandle) -> bool {
+        self.can_find_free() && self.expressions.insert(expression, self.shadowed_mask)
+    }
+}
+
+struct LargeFreeInputMentions<'program, 'query> {
     program: &'program crate::source_state::TypedTrees,
     symbols: &'query [SymbolHandle],
     mentioned: bool,
@@ -107,7 +277,7 @@ struct FreeInputMentions<'program, 'query> {
     expressions: std::collections::HashSet<(ExpressionHandle, Vec<SymbolHandle>)>,
 }
 
-impl<'program, 'query> FreeInputMentions<'program, 'query> {
+impl<'program, 'query> LargeFreeInputMentions<'program, 'query> {
     fn new(
         program: &'program crate::source_state::TypedTrees,
         symbols: &'query [SymbolHandle],
@@ -123,6 +293,9 @@ impl<'program, 'query> FreeInputMentions<'program, 'query> {
         }
     }
     fn context(&self) -> Vec<SymbolHandle> {
+        if self.scopes.iter().all(Vec::is_empty) {
+            return Vec::new();
+        }
         let mut bound = self.scopes.iter().flatten().copied().collect::<Vec<_>>();
         bound.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
         bound.dedup();
@@ -130,8 +303,11 @@ impl<'program, 'query> FreeInputMentions<'program, 'query> {
     }
 }
 
-impl Extend<SymbolHandle> for FreeInputMentions<'_, '_> {
+impl Extend<SymbolHandle> for LargeFreeInputMentions<'_, '_> {
     fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
+        if self.mentioned {
+            return;
+        }
         self.mentioned |= symbols.into_iter().any(|symbol| {
             self.symbols.contains(&symbol)
                 && !self.scopes.iter().flatten().any(|bound| *bound == symbol)
@@ -139,32 +315,52 @@ impl Extend<SymbolHandle> for FreeInputMentions<'_, '_> {
     }
 }
 
-impl crate::source_state::references::TypedReferences for FreeInputMentions<'_, '_> {
+impl crate::source_state::references::TypedReferences for LargeFreeInputMentions<'_, '_> {
     fn callable_signature(&mut self, signature: &crate::source_state::signature::StateSignature) {
-        self.pending_binders = self
-            .program
-            .state_signature_type_parameters(signature)
-            .iter()
-            .map(|parameter| parameter.symbol)
-            .chain(
-                self.program
-                    .state_signature_parameters(signature)
-                    .iter()
-                    .map(|parameter| parameter.symbol),
-            )
-            .collect();
-        if signature.symbol.is_valid() {
-            self.pending_binders.push(signature.symbol);
-            if let Some(children) = self.program.symbols.child_handles(signature.symbol) {
-                self.pending_binders.extend(children);
+        self.pending_binders.clear();
+        for parameter in self.program.state_signature_type_parameters(signature) {
+            if self.symbols.contains(&parameter.symbol) {
+                self.pending_binders.push(parameter.symbol);
             }
         }
+        for parameter in self.program.state_signature_parameters(signature) {
+            if self.symbols.contains(&parameter.symbol) {
+                self.pending_binders.push(parameter.symbol);
+            }
+        }
+        if signature.symbol.is_valid() {
+            if self.symbols.contains(&signature.symbol) {
+                self.pending_binders.push(signature.symbol);
+            }
+            if let Some(children) = self.program.symbols.child_handles(signature.symbol) {
+                for child in children {
+                    if self.symbols.contains(&child) {
+                        self.pending_binders.push(child);
+                    }
+                }
+            }
+        }
+    }
+    fn callable_signature_contents(
+        &mut self,
+        _: &crate::source_state::signature::StateSignature,
+    ) -> bool {
+        !self.mentioned
+    }
+    fn callable_contract(
+        &mut self,
+        _: crate::source_state::callable_values::RuntimeCallableContractHandle,
+    ) -> bool {
+        !self.mentioned
     }
     fn enter_lexical_scope(&mut self, _: SymbolHandle) {
         self.scopes.push(std::mem::take(&mut self.pending_binders));
     }
     fn leave_lexical_scope(&mut self) {
         self.scopes.pop();
+    }
+    fn statement(&mut self, _: &crate::source_state::statement::StatementNode) -> bool {
+        !self.mentioned
     }
     fn type_reference(&mut self, reference: TypeReferenceHandle) -> bool {
         !self.mentioned && self.types.insert((reference, self.context()))
