@@ -44,8 +44,9 @@ impl<'a> Prover<'a> {
             else {
                 continue;
             };
-            let known = self.facts[index].proof(&self.facts);
-            let (left, right) = if known_first {
+            let known = self.facts[index].proof_arc(&self.facts);
+            let bridge = Arc::new(bridge);
+            let (left_equals_middle, middle_equals_right) = if known_first {
                 (known, bridge)
             } else {
                 (bridge, known)
@@ -53,8 +54,8 @@ impl<'a> Prover<'a> {
             return Some(node(
                 goal.clone(),
                 ProofRule::EqualityTransitivity {
-                    left_equals_middle: Arc::new(left),
-                    middle_equals_right: Arc::new(right),
+                    left_equals_middle,
+                    middle_equals_right,
                 },
             ));
         }

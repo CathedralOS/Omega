@@ -1,5 +1,41 @@
 use super::super::*;
 
+enum RelationStep {
+    DirectFact(usize),
+    EqualityFact { index: usize, flip: bool },
+    Materialized(ProofNode),
+}
+
+impl RelationStep {
+    fn is_order(&self) -> bool {
+        match self {
+            Self::DirectFact(_) | Self::EqualityFact { .. } => true,
+            Self::Materialized(proof) => order(&proof.conclusion).is_some(),
+        }
+    }
+
+    fn materialize(&self, facts: &[Fact]) -> Option<ProofNode> {
+        match self {
+            Self::DirectFact(index) => Some(facts[*index].proof(facts)),
+            Self::EqualityFact { index, flip } => {
+                let equality = facts[*index].proof_arc(facts);
+                if *flip {
+                    flip_arc(equality).and_then(weaken).ok()
+                } else {
+                    weaken_arc(equality).ok()
+                }
+            }
+            Self::Materialized(proof) => Some(proof.clone()),
+        }
+    }
+}
+
+pub(in crate::proofs::prove) enum CompoundOrderOrient {
+    Direct,
+    Weaken,
+    FlipWeaken,
+}
+
 impl<'a> Prover<'a> {
     /// Prove an integer comparison from a known order or bounds on its operands.
     pub(in crate::proofs::prove) fn compare(
@@ -14,7 +50,7 @@ impl<'a> Prover<'a> {
         if !strict
             && let Some(fact) = self.exact_fact(&Proposition::LessThan(left.clone(), right.clone()))
         {
-            return weaken(self.facts[fact].proof(&self.facts));
+            return weaken_arc(self.facts[fact].proof_arc(&self.facts));
         }
         if let (ScalarTerm::Value { .. }, ScalarTerm::Value { .. }) = (left, right)
             && let Some(proof) = self
@@ -351,7 +387,7 @@ impl<'a> Prover<'a> {
         strict: bool,
     ) -> Option<ProofNode> {
         struct RelationNode {
-            step: ProofNode,
+            step: RelationStep,
             parent: Option<usize>,
         }
         fn join_balanced(steps: &mut [Option<ProofNode>]) -> Option<ProofNode> {
@@ -369,8 +405,8 @@ impl<'a> Prover<'a> {
         let mut recorded: Vec<RelationNode> = Vec::new();
         let mut queue: std::collections::VecDeque<(ScalarTerm, usize, bool)> =
             std::collections::VecDeque::new();
-        for (next, step, step_strict) in self.steps(from, to, strict) {
-            if order(&step.conclusion).is_none() {
+        for (next, step, step_strict) in self.relation_steps(from, to, strict, false, None) {
+            if !step.is_order() {
                 continue;
             }
             let index = recorded.len();
@@ -396,11 +432,13 @@ impl<'a> Prover<'a> {
                         path.push(index);
                     }
                     path.reverse();
-                    let mut steps: Vec<Option<ProofNode>> = path
+                    let mut steps: Option<Vec<Option<ProofNode>>> = path
                         .into_iter()
-                        .map(|index| Some(recorded[index].step.clone()))
+                        .map(|index| Some(Some(recorded[index].step.materialize(&self.facts)?)))
                         .collect();
-                    if let Some(proof) = join_balanced(&mut steps) {
+                    if let Some(mut steps) = steps.take()
+                        && let Some(proof) = join_balanced(&mut steps)
+                    {
                         return Some(if at_strict && !strict {
                             weaken(proof).ok()?
                         } else {
@@ -410,8 +448,18 @@ impl<'a> Prover<'a> {
                 }
                 continue;
             }
-            for (next, step, step_strict) in self.steps(&at, to, strict && !at_strict) {
-                if order(&step.conclusion).is_none() {
+            for (next, step, step_strict) in
+                self.relation_steps(&at, to, strict && !at_strict, at_strict, Some(&visited))
+            {
+                if !step.is_order() {
+                    continue;
+                }
+                let next_strict = at_strict || step_strict;
+                if let ScalarTerm::Value { id, .. } = &next
+                    && visited
+                        .get(*id)
+                        .is_some_and(|seen| seen[usize::from(next_strict)])
+                {
                     continue;
                 }
                 let index = recorded.len();
@@ -419,38 +467,74 @@ impl<'a> Prover<'a> {
                     step,
                     parent: Some(node_index),
                 });
-                queue.push_back((next, index, at_strict || step_strict));
+                queue.push_back((next, index, next_strict));
             }
         }
         None
     }
 
     /// The order steps leaving `at`: `(next, proof of at R next, strict)`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::proofs::prove) fn steps(
         &mut self,
         at: &ScalarTerm,
         to: &ScalarTerm,
         strict: bool,
     ) -> Vec<(ScalarTerm, ProofNode, bool)> {
+        self.relation_steps(at, to, strict, false, None)
+            .into_iter()
+            .filter_map(|(next, step, step_strict)| {
+                Some((next, step.materialize(&self.facts)?, step_strict))
+            })
+            .collect()
+    }
+
+    fn relation_steps(
+        &mut self,
+        at: &ScalarTerm,
+        to: &ScalarTerm,
+        strict: bool,
+        at_strict: bool,
+        visited: Option<&ValueRows<[bool; 2]>>,
+    ) -> Vec<(ScalarTerm, RelationStep, bool)> {
         let mut steps = Vec::new();
         let ScalarTerm::Value { id, .. } = at else {
             return steps;
+        };
+        let is_seen = |candidate: &ScalarTerm, edge_strict: bool| -> bool {
+            let Some(visited) = visited else {
+                return false;
+            };
+            let ScalarTerm::Value { id, .. } = candidate else {
+                return false;
+            };
+            visited
+                .get(*id)
+                .is_some_and(|seen| seen[usize::from(at_strict || edge_strict)])
         };
         // Every matching case names `at`, either as an endpoint or within a
         // compound term. Reuse the prepared ordinal index, including its
         // opaque-term fallback, without changing which fact is tried first.
         let mut cursor = BoundFactCursor::default();
         while let Some(index) = self.bound_facts.next(*id, &mut cursor) {
-            let proposition = self.facts[index].proposition().clone();
             let axiom = self.facts[index].axiom;
-            match &proposition {
+            // Classify while borrowing `self.facts[index].proposition()` so
+            // non-matching facts and direct/equality steps never clone the
+            // proposition or eagerly materialize `Fact::proof`.
+            enum MatchKind {
+                Skip,
+                DirectOrder(bool),
+                DirectEquality { flip: bool },
+                CompoundOrArithmetic,
+            }
+            let kind = match self.facts[index].proposition() {
                 Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right)
                     if left == at && (matches!(right, ScalarTerm::Value { .. }) || right == to) =>
                 {
-                    // A compound endpoint can finish only this exact query;
-                    // it never becomes another graph vertex.
-                    let strict = matches!(proposition, Proposition::LessThan(..));
-                    steps.push((right.clone(), self.facts[index].proof(&self.facts), strict));
+                    MatchKind::DirectOrder(matches!(
+                        self.facts[index].proposition(),
+                        Proposition::LessThan(..)
+                    ))
                 }
                 Proposition::Equal(left, right)
                     if left != right
@@ -459,13 +543,85 @@ impl<'a> Prover<'a> {
                             || (right == at
                                 && (matches!(left, ScalarTerm::Value { .. }) || left == to))) =>
                 {
-                    let proof = self.facts[index].proof(&self.facts);
-                    let oriented = if left == at { Ok(proof) } else { flip(proof) };
-                    if let Ok(weakened) = oriented.and_then(weaken) {
-                        let next = if left == at { right } else { left };
-                        steps.push((next.clone(), weakened, false));
-                    }
+                    MatchKind::DirectEquality { flip: left != at }
                 }
+                Proposition::Equal(output, ScalarTerm::ExactIntegerAdd { left, .. })
+                    if (matches!(output, ScalarTerm::Value { .. }) && left.as_ref() == at)
+                        || (!self.floor_only() && output == at) =>
+                {
+                    MatchKind::CompoundOrArithmetic
+                }
+                Proposition::Equal(output, ScalarTerm::ExactIntegerSubtract { .. })
+                    if output == at =>
+                {
+                    MatchKind::CompoundOrArithmetic
+                }
+                Proposition::Equal(output, ScalarTerm::ExactIntegerDivide { .. })
+                    if output == at && axiom.is_some() =>
+                {
+                    MatchKind::CompoundOrArithmetic
+                }
+                Proposition::Equal(left_side, right_side)
+                    if (left_side == at && right_side.integer_remainder_operands().is_some())
+                        || (right_side == at
+                            && left_side.integer_remainder_operands().is_some()) =>
+                {
+                    MatchKind::CompoundOrArithmetic
+                }
+                Proposition::Equal(left_side, right_side)
+                    if (left_side == at
+                        && matches!(right_side, ScalarTerm::IntegerBitwiseAnd { .. }))
+                        || (right_side == at
+                            && matches!(left_side, ScalarTerm::IntegerBitwiseAnd { .. })) =>
+                {
+                    MatchKind::CompoundOrArithmetic
+                }
+                Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right)
+                    if !self.floor_only() && (!is_bare_scalar(left) || !is_bare_scalar(right)) =>
+                {
+                    MatchKind::CompoundOrArithmetic
+                }
+                Proposition::Equal(left, right)
+                    if !self.floor_only()
+                        && left != right
+                        && (!is_bare_scalar(left) || !is_bare_scalar(right))
+                        && (term_mentions(left, at) || term_mentions(right, at)) =>
+                {
+                    MatchKind::CompoundOrArithmetic
+                }
+                _ => MatchKind::Skip,
+            };
+            match kind {
+                MatchKind::Skip => continue,
+                MatchKind::DirectOrder(edge_strict) => {
+                    let (Proposition::LessOrEqual(_, right) | Proposition::LessThan(_, right)) =
+                        self.facts[index].proposition()
+                    else {
+                        unreachable!();
+                    };
+                    if !is_seen(right, edge_strict) {
+                        steps.push((right.clone(), RelationStep::DirectFact(index), edge_strict));
+                    }
+                    continue;
+                }
+                MatchKind::DirectEquality { flip } => {
+                    let Proposition::Equal(left, right) = self.facts[index].proposition() else {
+                        unreachable!();
+                    };
+                    let next = if flip { left } else { right };
+                    if !is_seen(next, false) {
+                        steps.push((
+                            next.clone(),
+                            RelationStep::EqualityFact { index, flip },
+                            false,
+                        ));
+                    }
+                    continue;
+                }
+                MatchKind::CompoundOrArithmetic => {}
+            }
+            let proposition = self.facts[index].proposition().clone();
+            match &proposition {
                 // `a < a + d` and `a - d < a` when `0 < d` (or `<=` when `0 <= d`).
                 // An arrival can prove the same result equation as an operation
                 // axiom. Either equation warrants the checked order step.
@@ -477,27 +633,35 @@ impl<'a> Prover<'a> {
                         right,
                     },
                 ) if matches!(output, ScalarTerm::Value { .. }) && left.as_ref() == at => {
+                    let seen_strict = is_seen(output, true);
+                    let seen_weak = is_seen(output, false);
+                    if seen_strict && seen_weak {
+                        continue;
+                    }
                     if let Some(positive) = self.positive(*scalar_type, right) {
-                        let conclusion = Proposition::LessThan(at.clone(), output.clone());
-                        steps.push((
-                            output.clone(),
-                            node(
-                                conclusion,
-                                ProofRule::IntegerAddOrder {
-                                    sum: Arc::new(self.facts[index].proof(&self.facts)),
-                                    positive: Arc::new(positive),
-                                },
-                            ),
-                            true,
-                        ));
-                    } else if let Some(nonnegative) = self.nonnegative(*scalar_type, right)
+                        if !seen_strict {
+                            let conclusion = Proposition::LessThan(at.clone(), output.clone());
+                            steps.push((
+                                output.clone(),
+                                RelationStep::Materialized(node(
+                                    conclusion,
+                                    ProofRule::IntegerAddOrder {
+                                        sum: self.facts[index].proof_arc(&self.facts),
+                                        positive: Arc::new(positive),
+                                    },
+                                )),
+                                true,
+                            ));
+                        }
+                    } else if !seen_weak
+                        && let Some(nonnegative) = self.nonnegative(*scalar_type, right)
                         && let Some(at_to_sum) =
                             self.order_from_nonnegative_offset(*scalar_type, nonnegative, at, sum)
                         && let Ok(sum_to_output) =
-                            flip(self.facts[index].proof(&self.facts)).and_then(weaken)
+                            flip_arc(self.facts[index].proof_arc(&self.facts)).and_then(weaken)
                         && let Ok(chained) = chain(at_to_sum, sum_to_output)
                     {
-                        steps.push((output.clone(), chained, false));
+                        steps.push((output.clone(), RelationStep::Materialized(chained), false));
                     }
                 }
                 Proposition::Equal(
@@ -508,21 +672,29 @@ impl<'a> Prover<'a> {
                         right,
                     },
                 ) if output == at => {
+                    let seen_strict = is_seen(left.as_ref(), true);
+                    let seen_weak = is_seen(left.as_ref(), false);
+                    if seen_strict && seen_weak {
+                        continue;
+                    }
                     if let Some(positive) = self.positive(*scalar_type, right) {
-                        let conclusion =
-                            Proposition::LessThan(output.clone(), left.as_ref().clone());
-                        steps.push((
-                            left.as_ref().clone(),
-                            node(
-                                conclusion,
-                                ProofRule::IntegerSubtractOrder {
-                                    difference: Arc::new(self.facts[index].proof(&self.facts)),
-                                    positive: Arc::new(positive),
-                                },
-                            ),
-                            true,
-                        ));
-                    } else if matches!(left.as_ref(), ScalarTerm::Value { .. })
+                        if !seen_strict {
+                            let conclusion =
+                                Proposition::LessThan(output.clone(), left.as_ref().clone());
+                            steps.push((
+                                left.as_ref().clone(),
+                                RelationStep::Materialized(node(
+                                    conclusion,
+                                    ProofRule::IntegerSubtractOrder {
+                                        difference: self.facts[index].proof_arc(&self.facts),
+                                        positive: Arc::new(positive),
+                                    },
+                                )),
+                                true,
+                            ));
+                        }
+                    } else if !seen_weak
+                        && matches!(left.as_ref(), ScalarTerm::Value { .. })
                         && let Some(nonnegative) = self.nonnegative(*scalar_type, right)
                         && let Some(diff_to_left) = self.order_from_nonnegative_offset(
                             *scalar_type,
@@ -530,16 +702,25 @@ impl<'a> Prover<'a> {
                             difference,
                             left,
                         )
-                        && let Ok(output_to_diff) = weaken(self.facts[index].proof(&self.facts))
+                        && let Ok(output_to_diff) =
+                            weaken_arc(self.facts[index].proof_arc(&self.facts))
                         && let Ok(chained) = chain(output_to_diff, diff_to_left)
                     {
-                        steps.push((left.as_ref().clone(), chained, false));
+                        steps.push((
+                            left.as_ref().clone(),
+                            RelationStep::Materialized(chained),
+                            false,
+                        ));
                     }
                 }
                 Proposition::Equal(output, sum @ ScalarTerm::ExactIntegerAdd { .. })
                     if !self.floor_only() && output == at =>
                 {
-                    steps.extend(self.interior_sum_edges(output, sum));
+                    steps.extend(self.interior_sum_edges(output, sum).into_iter().map(
+                        |(next, proof, edge_strict)| {
+                            (next, RelationStep::Materialized(proof), edge_strict)
+                        },
+                    ));
                 }
                 // `a / d <= a` when `0 <= a` and `0 < d`.
                 Proposition::Equal(output, expression @ ScalarTerm::ExactIntegerDivide { .. })
@@ -552,7 +733,7 @@ impl<'a> Prover<'a> {
                             .or_else(|| self.quotient_order(axiom, output, expression, false));
                         if let Some((dividend, proof)) = relation {
                             let strict = matches!(proof.conclusion, Proposition::LessThan(..));
-                            steps.push((dividend, proof, strict));
+                            steps.push((dividend, RelationStep::Materialized(proof), strict));
                         }
                     }
                 }
@@ -573,20 +754,20 @@ impl<'a> Prover<'a> {
                         && let Some((divisor, below)) =
                             self.remainder_below_divisor(Some(axiom), at, expression)
                     {
-                        steps.push((divisor, below, true));
+                        steps.push((divisor, RelationStep::Materialized(below), true));
                     } else if let Some((divisor, expr_below)) =
                         self.remainder_below_divisor(None, expression, expression)
                     {
-                        let eq = self.facts[index].proof(&self.facts);
+                        let eq = self.facts[index].proof_arc(&self.facts);
                         let weakened = if reverse {
-                            flip(eq).and_then(weaken)
+                            flip_arc(eq).and_then(weaken)
                         } else {
-                            weaken(eq)
+                            weaken_arc(eq)
                         };
                         if let Ok(at_le_expr) = weakened
                             && let Ok(chained) = chain(at_le_expr, expr_below)
                         {
-                            steps.push((divisor, chained, true));
+                            steps.push((divisor, RelationStep::Materialized(chained), true));
                         }
                     }
                 }
@@ -615,7 +796,10 @@ impl<'a> Prover<'a> {
                     };
                     let mut at_le_expr: Option<ProofNode> = None;
                     for operand in [left.as_ref(), right.as_ref()] {
-                        if !matches!(operand, ScalarTerm::Value { .. }) || operand == at {
+                        if !matches!(operand, ScalarTerm::Value { .. })
+                            || operand == at
+                            || is_seen(operand, false)
+                        {
                             continue;
                         }
                         let Some(expr_le_operand) = self.closed(Proposition::LessOrEqual(
@@ -627,11 +811,11 @@ impl<'a> Prover<'a> {
                         let relation = match &at_le_expr {
                             Some(proof) => proof.clone(),
                             None => {
-                                let eq = self.facts[index].proof(&self.facts);
+                                let eq = self.facts[index].proof_arc(&self.facts);
                                 let weakened = if reverse {
-                                    flip(eq).and_then(weaken)
+                                    flip_arc(eq).and_then(weaken)
                                 } else {
-                                    weaken(eq)
+                                    weaken_arc(eq)
                                 };
                                 let Ok(proof) = weakened else {
                                     break;
@@ -641,7 +825,11 @@ impl<'a> Prover<'a> {
                             }
                         };
                         if let Ok(chained) = chain(relation, expr_le_operand) {
-                            steps.push((operand.clone(), chained, false));
+                            steps.push((
+                                operand.clone(),
+                                RelationStep::Materialized(chained),
+                                false,
+                            ));
                         }
                     }
                 }
@@ -651,13 +839,14 @@ impl<'a> Prover<'a> {
                 Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right)
                     if !self.floor_only() && (!is_bare_scalar(left) || !is_bare_scalar(right)) =>
                 {
-                    if let Some(step) = self.compound_order_step(
+                    if let Some((next, proof, edge_strict)) = self.compound_order_step(
                         at,
                         left,
                         right,
-                        self.facts[index].proof(&self.facts),
+                        index,
+                        CompoundOrderOrient::Direct,
                     ) {
-                        steps.push(step);
+                        steps.push((next, RelationStep::Materialized(proof), edge_strict));
                     }
                 }
                 Proposition::Equal(left, right)
@@ -666,17 +855,26 @@ impl<'a> Prover<'a> {
                         && (!is_bare_scalar(left) || !is_bare_scalar(right)) =>
                 {
                     if term_mentions(left, at)
-                        && let Ok(weakened) = weaken(self.facts[index].proof(&self.facts))
-                        && let Some(step) = self.compound_order_step(at, left, right, weakened)
+                        && let Some((next, proof, edge_strict)) = self.compound_order_step(
+                            at,
+                            left,
+                            right,
+                            index,
+                            CompoundOrderOrient::Weaken,
+                        )
                     {
-                        steps.push(step);
+                        steps.push((next, RelationStep::Materialized(proof), edge_strict));
                     }
                     if term_mentions(right, at)
-                        && let Ok(weakened) =
-                            flip(self.facts[index].proof(&self.facts)).and_then(weaken)
-                        && let Some(step) = self.compound_order_step(at, right, left, weakened)
+                        && let Some((next, proof, edge_strict)) = self.compound_order_step(
+                            at,
+                            right,
+                            left,
+                            index,
+                            CompoundOrderOrient::FlipWeaken,
+                        )
                     {
-                        steps.push(step);
+                        steps.push((next, RelationStep::Materialized(proof), edge_strict));
                     }
                 }
                 _ => {}
@@ -958,7 +1156,8 @@ impl<'a> Prover<'a> {
         at: &ScalarTerm,
         left: &ScalarTerm,
         right: &ScalarTerm,
-        order_proof: ProofNode,
+        order_fact: usize,
+        orient: CompoundOrderOrient,
     ) -> Option<(ScalarTerm, ProofNode, bool)> {
         let relevant = if matches!(right, ScalarTerm::Value { .. }) {
             right != at
@@ -987,6 +1186,17 @@ impl<'a> Prover<'a> {
         if &next == at {
             return None;
         }
+        let order_proof = match orient {
+            CompoundOrderOrient::Direct => self.facts[order_fact].proof(&self.facts),
+            CompoundOrderOrient::Weaken => {
+                weaken_arc(self.facts[order_fact].proof_arc(&self.facts)).ok()?
+            }
+            CompoundOrderOrient::FlipWeaken => {
+                flip_arc(self.facts[order_fact].proof_arc(&self.facts))
+                    .and_then(weaken)
+                    .ok()?
+            }
+        };
         let mut proof = match at_to_left {
             Some(step_in) => chain(step_in, order_proof).ok()?,
             None => order_proof,

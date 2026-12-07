@@ -1123,6 +1123,10 @@ fn chain_math(first: ProofNode, second: ProofNode) -> Option<ProofNode> {
 
 /// An equality or strict order implies the corresponding non-strict order.
 fn weaken(relation: ProofNode) -> Result<ProofNode, Unproven> {
+    weaken_arc(Arc::new(relation))
+}
+
+fn weaken_arc(relation: Arc<ProofNode>) -> Result<ProofNode, Unproven> {
     let (Proposition::Equal(left, right) | Proposition::LessThan(left, right)) =
         &relation.conclusion
     else {
@@ -1131,24 +1135,21 @@ fn weaken(relation: ProofNode) -> Result<ProofNode, Unproven> {
     let conclusion = Proposition::LessOrEqual(left.clone(), right.clone());
     Ok(node(
         conclusion,
-        ProofRule::IntegerOrderWeakening {
-            relation: Arc::new(relation),
-        },
+        ProofRule::IntegerOrderWeakening { relation },
     ))
 }
 
 /// `a == b` to `b == a`.
 fn flip(equality: ProofNode) -> Result<ProofNode, Unproven> {
+    flip_arc(Arc::new(equality))
+}
+
+fn flip_arc(equality: Arc<ProofNode>) -> Result<ProofNode, Unproven> {
     let Proposition::Equal(left, right) = &equality.conclusion else {
         return Err("symmetry of a non-equality");
     };
     let conclusion = Proposition::Equal(right.clone(), left.clone());
-    Ok(node(
-        conclusion,
-        ProofRule::EqualitySymmetry {
-            equality: Arc::new(equality),
-        },
-    ))
+    Ok(node(conclusion, ProofRule::EqualitySymmetry { equality }))
 }
 
 /// `goal` from `absurd`, a proved proposition whose denotation is
