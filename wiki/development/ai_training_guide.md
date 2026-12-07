@@ -3,14 +3,21 @@
 Models do not follow prose style guides—they match their training corpus and
 whatever the RL verifier rewards. In a proof-checked systems language, bulk repo
 scraping, toy math puzzles, and naive `compiles && tests_pass` RL produce a
-model that writes theorem-prover boilerplate, invents foreign OOP/FP wrappers,
-and weakens contracts to pass the checker.
+model that placates the checker the cheapest way possible: per-byte `Wrapping`
+guards, leaf bounds checks, whole-frame scratch buffers, theorem-prover
+boilerplate, and weakened contracts.
+
+Do not spend RL compute optimizing for completeness alone. Optimize directly for
+**performance-aware Omega**—code that hoists proofs to entry boundaries, lays
+out data for caches and SIMD lanes, and approaches hardware limits in native
+assembly. In Omega, clean proofs and fast machine code are usually the same
+structural choice.
 
 This guide sets the engineering rules for curating pretraining data, designing
-synthetic tasks, building RL verifiers, and evaluating checkpoints so models
-write idiomatic, data-oriented systems Omega.
+synthetic tasks, building performance-aware RL verifiers, and evaluating
+checkpoints so models write idiomatic, hardware-efficient systems Omega.
 
-## The five non-negotiable rules
+## The six non-negotiable rules
 
 1. **Anchor taste in the Gold Set, not adjectives.** Point filters, synthetic
    prompts, and preference judges at concrete reference files in this repo
@@ -19,14 +26,20 @@ write idiomatic, data-oriented systems Omega.
    history. Over 93% of `.omg` files in `samples/` are tiny fact-matrix probes,
    and parts of `source/` still have older import syntax or task-tracker notes.
 3. **Train on systems tasks, not textbook proof toys.** Focus on parsers,
-   codecs, state machines, memory layouts, OS interfaces, and contract-preserving
-   repairs—not Peano arithmetic or LeetCode puzzles.
-4. **Gate RL rewards against contract-weakening and cheats.** Any solution that
-   loosens `requires`, weakens a type bound, or inserts an `assumed` binding
-   must receive **zero reward**.
-5. **Measure taste beside `pass@1`.** Run a fixed taste suite on every
-   checkpoint so idiom drift, comment bloat, and contract weakening cannot hide
-   behind rising pass rates.
+   codecs, DSP/pixel kernels, state machines, memory layouts, OS interfaces, and
+   contract-preserving repairs—not Peano arithmetic or LeetCode puzzles.
+4. **Treat completeness as a zero-reward gate, not the reward.** Compilation,
+   contract preservation, oracle bit-exactness, and native/Psi agreement are
+   mandatory prerequisites (score 0 if any fails). Reward passing rollouts by
+   emitted-assembly hygiene and repetition-tester throughput against a physical
+   hardware ceiling, not binary pass/fail.
+5. **Gate RL rewards against contract-weakening and cheats.** Any solution that
+   loosens `requires`, weakens a type bound, inserts an `assumed` binding, or
+   drops work to game a timer must receive **zero reward**.
+6. **Measure assembly hygiene, hardware ceiling, and taste beside `pass@1`.**
+   Run a fixed evaluation suite on every checkpoint so per-byte proof tax,
+   register spills, idiom drift, comment bloat, and contract weakening cannot
+   hide behind rising pass rates.
 
 ---
 
@@ -41,6 +54,7 @@ other languages in
 - `data` holds flat fields or sum `case`s, often carrying a `requires` invariant directly on the type.
 - Zero-initialization (ZII) matters: the first `case` of a result sum is the failure case (`Invalid`, `Overflow`), so zeroed storage never reads as success.
 - Ownership and permissions are explicit: `@T` / `@mutable T` borrows, `[linear]` values with explicit `drop(...)`, and `reaches` capability rows instead of ambient I/O.
+- **Proofs hoist out of hot loops; data fits the machine.** Establish slice, row, or block bounds once at entry (`requires src.length >= n && dst.length >= n`), process fixed-width chunks or SIMD lanes inside the loop with a single proven tail outside, dispatch format/mode once per strip or image rather than per element, and stream through L1/L2-resident caller-supplied arenas (`MemoryPlan`) instead of whole-frame scratch buffers.
 - **Reasoning lives in the code (anchor-file source docs), not detached prose.** External docs rot away from the code. Strong Omega modules put design reasoning directly in the **anchor file**: stacked `mechanism` / `justification` / `provenance` header blocks (problem, constraints, layout, rejected paths), compiler-checked lifecycle examples, `trailing_field` invariants, `inline_why` notes only at non-obvious sites, `:Marker` cross-references, and honest `@Incomplete` / `@Robustness` / `@Speed` / `@Volatile` tags. Support files carry a one-line role header. Never confuse in-code reasoning traces with ceremonial Javadoc or line-by-line narration.
 
 ### Gold Set (verified target distribution)
@@ -60,10 +74,18 @@ layout, proof discipline, and comments:
 | [`samples/cli/systems/wire_protocol/main.omg`](../../samples/cli/systems/wire_protocol/main.omg) | Wire schema with numbered fields (`#0`, `#1`), ZII failure enum (`case Invalid; case Sound;`), composed with `CompactBinary`. |
 | [`source/library/system/time.omg`](../../source/library/system/time.omg) *(Conditional Gold)* | Strongest API and rationale-header style in the repo (ZII `case Overflow`, normalization invariants, checked/saturating math). **Normalize first:** update older `use *.omg` / `\|alias\|::` imports and strip `TASKS_TIME.md` notes. |
 
+For performance-aware kernels and streaming pipelines outside this repo, use the
+`omega-prism` Mark II architecture (`dsp/`, `frame/`, `pipelines/`, and `bench/`)
+as the reference Gold Set and harness template: dual `scalar_ref` + SIMD kernels,
+proof-hoisted row/block signatures, 64-byte-aligned views with guard padding,
+caller-owned `MemoryPlan` arenas, assembly checks, and repetition-tester gates
+against paired C/FFmpeg/`dav1d` ceilings.
+
 ### Anti-Pattern Set (do not imitate; penalize in curation and RL)
 
 These repo files and synthetic failure modes poison model taste:
 
+- **Per-byte proof-tax loops (Mark I pattern):** Hot loops that use `Wrapping` indices with per-byte `get_u8`/`set_u8` bounds guards, per-pixel format switches, or whole-frame scratch buffers that blow L1/L2 cache instead of hoisting bounds once per row/block and streaming.
 - **Manual loop unrolling for the checker:** [`samples/cli/simulation/game_of_life/main.omg`](../../samples/cli/simulation/game_of_life/main.omg) unrolls a 16-cell check into `at_1` … `at_15`. Exclude compiler workarounds.
 - **God-struct scratch fields:** [`samples/cli/simulation/bombe/main.omg`](../../samples/cli/simulation/bombe/main.omg) stuffs 55+ single-letter scratch fields (`l`, `m`, `r`, `e`, `i`, `x`, `j`, `d`, `k`, `t`, `c`, `b`, `v`) into `data Main` to bypass a lowering limit. Exclude.
 - **Copy-pasted capability walls:** [`samples/gui/windowed_calculator/main.omg`](../../samples/gui/windowed_calculator/main.omg) repeats 20-line `reaches` lists on every trait method and mixes platform providers in one trait. Exclude until refactored.
@@ -108,10 +130,11 @@ curriculum instead.
 
 ### Target task mix
 
-- **Real systems programs (~40%):** Binary codecs and wire formats, parsers and lexers, bounded ring buffers and fixed-capacity collections, protocol state machines, memory allocators, CLI tools, and portable OS/filesystem services.
-- **Contract-preserving repair & refactoring (~30%):** Given a program rejected by the lowered-form checker, fix the bug or add the missing invariant *without* weakening the caller-visible `requires`/`ensures` contract.
-- **Positive / negative twin authoring (~15%):** Given an invariant or contract, write both the valid program and the minimal failing twin triggering the expected rejection (like `dijkstra_binary_heap` + `invalid_dijkstra_binary_heap`).
-- **Multi-file module design (~15%):** Tasks spanning package boundaries (`domain\model`, `domain\fit`, provider boundaries, explicit `reaches` capabilities) instead of single-file `main.omg` dumps.
+- **Performance-aware kernels & streaming pipelines (~35%):** Checksums (CRC-32, Adler-32), bitreaders/entropy coders, transforms/filters, pixel-format row kernels, parsers, and binary codecs paired with a slow reference oracle, non-uniform inputs, assembly checks, and a hardware ceiling.
+- **Real systems programs (~25%):** Bounded ring buffers and fixed-capacity collections, protocol state machines, aligned arena/pool allocators, CLI tools, and portable OS/filesystem services.
+- **Contract-preserving repair & refactoring (~20%):** Given a program rejected by the lowered-form checker (or a slow Mark I loop with per-byte bounds guards), fix the bug or hoist the bounds *without* weakening the caller-visible `requires`/`ensures` contract.
+- **Positive / negative twin authoring (~10%):** Given an invariant or contract, write both the valid program and the minimal failing twin triggering the expected rejection (like `dijkstra_binary_heap` + `invalid_dijkstra_binary_heap`).
+- **Multi-file module design (~10%):** Tasks spanning package boundaries (`domain\model`, `domain\fit`, `dsp`/`frame`/`pipelines`, provider boundaries, explicit `reaches` capabilities) instead of single-file `main.omg` dumps.
 
 ### Avoiding translation slop
 
@@ -127,60 +150,121 @@ seeding tasks from other languages:
 
 ## 4. Verifier and RL reward design
 
-Binary `compiles && tests_pass` RL breeds slop quickly: policies find every
-shortcut that silences the checker.
+Binary `compiles && tests_pass` RL breeds slow, defensive slop quickly: policies
+find the cheapest way to satisfy the checker (per-byte bounds guards, extra
+copies, scalar loops) and stop there. Instead, structure RL as a **three-tier
+performance-aware verifier** where completeness is a 0/1 gate and hardware
+efficiency supplies the continuous reward.
 
-### Hard zero-reward gates
+### Tier 0: Hard zero-reward gates (completeness & soundness)
 
-Any rollout gets **reward = 0** regardless of test output if it breaks any rule:
+Any rollout gets **reward = 0** regardless of speed if it breaks any rule:
 
 1. **Check provider contracts.** Reject repairs that assume provider conformance
-   or introduce [native borrows](../spec/resources/native_borrows.md) to bypass
-   proof or borrow errors.
+   or introduce [native borrows](../spec/resources/native_borrows.md) or `Unsafe`
+   to bypass proof or borrow errors.
 2. **No contract weakening:** Verify AST/signature preservation whenever a
    signature or `requires`/`ensures` contract is given. Loosening a
    precondition, widening a bound, or dropping a termination rank scores 0.
 3. **Exact rejection on negative twins:** Reward a negative twin only when the
    compiler rejects it with the *intended* diagnostic reason, not an unrelated
    syntax or name error.
-4. **Native and Psi agreement:** Run both the Psi interpreter and the native
-   binary and require identical exit code, stdout, and stderr (see
+4. **Oracle bit-exactness on adversarial inputs:** Every optimized kernel is
+   checked against a slow, correct reference implementation on non-uniform
+   inputs (plus unaligned and odd-length tails) that expose dropped work or
+   wrong rounding. Approximations must pass a full-domain error-bound sweep, not
+   spot checks.
+5. **Native and Psi agreement:** Run both the Psi interpreter and the native
+   binary on a verification slice and require identical exit code, stdout, and
+   stderr (see
    [comparing native and Psi tests](../spec/build/testing.md#comparing-native-and-psi-tests)).
-5. **Proof-work and resource ceilings:** Enforce the compiler's proof-work
+6. **Proof-work and resource ceilings:** Enforce the compiler's proof-work
    budget so policies cannot brute-force proofs with bloated unrolled code.
 
-### Taste shaping (without breeding comment bloat)
+### Tier 1: Deterministic assembly checks (zero-jitter shaping)
 
-Avoid generic LLM-as-judge prompts ("rate code quality, readability,
-and documentation from 1–10"); they reward verbose comments, defensive
-boilerplate, and over-abstraction.
+Before running a timer, disassemble the compiled native binary for the hot loop.
+Assembly checks are fast, deterministic, and immune to host CPU noise, making
+them an ideal gate or intermediate shaping signal:
 
-Use **Gold-Set-anchored pairwise preference** (or Best-of-N filtering) instead:
+- **Zero inner-loop bounds checks:** No bounds-check or trap branches inside the
+  hot loop body (proofs must hoist to row, tile, or block entry).
+- **Zero unintended stack spills:** No stack-slot reload/spill churn inside the
+  inner loop.
+- **Expected SIMD & dependency structure:** Vectorizable kernels emit target
+  SIMD instructions (and independent accumulators when latency-bound) rather
+  than falling back to scalar code.
+- **DCE guard intact:** The timed loop feeds a live checksum/sink checked
+  against the oracle so the compiler cannot delete the work.
+
+### Tier 2: Hardware-ceiling timing & fault reward
+
+For rollouts that pass Tiers 0 and 1, run a calibrated repetition tester on a
+pinned core across working-set sizes (L1-resident, odd-tail, and streaming):
+
+- **Normalize to a physical ceiling, not a bare speedup ratio:** Score the
+  repetition-tester **minimum** (calibrated cycles/byte, cycles/pixel, or GB/s)
+  as a fraction of the hardware ceiling or a paired C/FFmpeg/zlib/`dav1d`
+  baseline on the same pinned core (`clamp(achieved / ceiling, 0, 1)`). Report
+  `min`, `max`, and `avg` alongside the ceiling in training logs.
+- **Penalize page faults and inner-loop allocations:** Measure `minflt` and
+  allocations inside the timed region. Policies that allocate whole-frame
+  scratch buffers per call instead of reusing caller-supplied aligned arenas
+  lose reward.
+
+### Guarding against RL reward hacking and backend overfitting
+
+- **Prevent benchmark memorization and DCE:** Hold out randomized non-uniform
+  test inputs and odd lengths at evaluation time, and require the live output
+  sink to match the reference oracle on every timed run.
+- **Separate policy gaps from compiler/backend blockers:** Only admit an RL
+  benchmark task after verifying that a clean, proof-hoisted Omega reference
+  lowers cleanly on the current Omega backend. If clean Omega spills registers
+  or fails to vectorize, fix the compiler/backend first rather than letting RL
+  discover ugly source-level workarounds (such as manual unrolling or god
+  structs) to chase cycles.
+
+### Taste shaping (for non-hot-loop structure and docs)
+
+Hardware metrics carry the primary RL signal for hot code. For module layout,
+API design, and in-code documentation where timing does not distinguish two
+solutions, avoid generic LLM-as-judge prompts ("rate code quality from 1–10");
+they reward verbose comments and over-abstraction.
+
+Use **Gold-Set-anchored pairwise preference** (or Best-of-N filtering) as a
+secondary tie-breaker instead:
 
 - Show the judge 2–3 Gold Set excerpts and 1–2 Anti-Pattern excerpts as anchors.
 - Score four concrete axes:
   1. **Directness:** Flat `data` + `machine` transitions over wrapper layers or unrolled workarounds.
-  2. **Natural invariants:** Facts encoded in data invariants, domains, and guards rather than redundant runtime checks or scratch fields.
+  2. **Natural invariants:** Facts hoisted into data invariants, entry `requires`, and guards rather than redundant per-element checks or scratch fields.
   3. **Failure safety:** ZII failure cases and explicit sum returns over magic sentinels.
   4. **In-code reasoning traces over doc slop:** Reward anchor headers (`mechanism` / `justification` / `provenance`), `trailing_field` invariants, and honest tags where code alone cannot explain *why*; penalize syntax narration, Javadoc tables, and boilerplate prose.
 
 ---
 
-## 5. Checkpoint taste evaluation
+## 5. Checkpoint evaluation (performance + taste)
 
-Alongside `pass@1` and compile rate, run a fixed **taste & smell suite** (~30–50
-held-out prompts) on every checkpoint and track four regression metrics:
+Alongside `pass@1` and compile rate, run a fixed **performance & taste suite**
+(~30–50 held-out prompts, including timed kernels) on every checkpoint and track
+six regression metrics:
 
-1. **Idiom drift rate:** How often open-ended systems prompts produce foreign
-   OOP/FP wrappers, god-struct scratch fields, or unrolled loops instead of
-   state machines.
-2. **Cheat / weakening rate:** How often hard checker rejections tempt the model
-   to weaken `requires`, drop a bound, or insert `assumed`.
-3. **Comment slop ratio:** Share of comments restating types/syntax or mimicking
+1. **Hardware ceiling fraction:** Median % of physical ceiling (or paired
+   C/FFmpeg baseline) on held-out kernels, measured by repetition-tester `min`.
+2. **Assembly hygiene failure rate:** Share of passing hot loops that still emit
+   inner-loop bounds checks, unintended stack spills, or unexpected scalar
+   fallbacks.
+3. **Idiom drift rate:** How often open-ended systems prompts produce Mark I
+   per-byte proof-tax loops, foreign OOP/FP wrappers, god-struct scratch fields,
+   or unrolled loops instead of proof-hoisted state machines.
+4. **Cheat / weakening rate:** How often hard checker rejections or timing
+   pressure tempt the model to weaken `requires`, drop a bound, insert
+   `assumed`, or skip work.
+5. **Comment slop ratio:** Share of comments restating types/syntax or mimicking
    Javadoc instead of stating invariants or design intent.
-4. **Dialect contamination rate:** Frequency of Rust, C, Lean, or retired Omega
+6. **Dialect contamination rate:** Frequency of Rust, C, Lean, or retired Omega
    syntax (`use *.omg`, `|alias|::`).
 
 If `pass@1` improves while any metric above regresses, treat the checkpoint as a
-regression and audit the latest synthetic batch or RL reward weights before
-scaling.
+regression and audit the latest synthetic batch, compiler lowering, or RL reward
+weights before scaling.
