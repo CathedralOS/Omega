@@ -235,3 +235,63 @@ fn every_machine_lowering_cannot_plan_is_its_own_verdict() {
         .collect();
     assert!(machines[0] < machines[1], "{refused:#?}");
 }
+
+/// Independent structural-qualification / permission refusals in different
+/// machines must all be collected and reported in one `RouteVerdict::Rejected`,
+/// rather than stopping after the first failing machine.
+#[test]
+fn every_independent_structural_qualification_violation_is_reported() {
+    let source = r#"
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
+data Ticket { number: u32; }
+domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
+machine stamp(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
+machine forge_a(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
+machine forge_b(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
+machine entry() -> u32 {
+    let a: Ticket in Stamped = forge_a(Ticket { number: 1u32 });
+    let b: Ticket in Stamped = forge_b(Ticket { number: 2u32 });
+    let pa: Ticket = a as -Stamped;
+    let pb: Ticket = b as -Stamped;
+    pa.number + pb.number
+}
+"#;
+    let typed = boundary_calls::typed(source);
+    let entry = boundary_calls::entry(&typed);
+    let frozen = crate::prepare_fixture(typed);
+    let mut verdicts = crate::judge_compilation(
+        crate::lowering::prepare_compilation(
+            &frozen,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[entry],
+                subjects: &[],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("fixture must lower to checker input")
+        .program,
+    );
+    assert_eq!(verdicts.len(), 1, "{verdicts:#?}");
+    match verdicts.remove(0).expect("must produce a verdict") {
+        RouteVerdict::Rejected { violations, .. } => {
+            assert_eq!(
+                violations.len(),
+                2,
+                "both forge_a and forge_b violations must be reported: {violations:#?}"
+            );
+            assert_ne!(
+                violations[0].machine, violations[1].machine,
+                "violations must come from distinct machines: {violations:#?}"
+            );
+        }
+        other => panic!("expected Rejected with 2 violations, got {other:#?}"),
+    }
+}

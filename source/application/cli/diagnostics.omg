@@ -33,6 +33,7 @@ Part of MARK III Tier 4 Milestone M22
 
 use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
+use {compiler_foundation}/check_state.omg as cst;
 
 public data LineSpan [copy] {
     line: u32;
@@ -504,5 +505,160 @@ public machine print_diagnostic(
     requires b.len <= 1024
     reaches |process_authority|::StandardOutput terminates? {
         |console|::Console::write_line(@b.bytes[0..b.len]);
+    }
+}
+
+// --- Grouped multi-refusal printing over `CheckRefusalLog` ---
+
+machine refusal_kind_seen_before(
+    log: @|cst|::CheckRefusalLog,
+    limit: u64,
+    code: u8
+) -> bool
+requires limit <= |cst|::MAX_REFUSALS terminates? {
+    walk(log, 0, limit, code)
+    machine walk(log: @|cst|::CheckRefusalLog, idx: u64, limit: u64, code: u8) -> bool
+    requires limit <= |cst|::MAX_REFUSALS terminates? {
+        transition idx < limit {
+            true -> step(log, idx, limit, code),
+            _ -> false
+        }
+    }
+    machine step(log: @|cst|::CheckRefusalLog, idx: u64, limit: u64, code: u8) -> bool
+    requires limit <= |cst|::MAX_REFUSALS, idx < limit terminates? {
+        transition log.err_kinds[idx] == code {
+            true -> true,
+            _ -> walk(log, idx + 1, limit, code)
+        }
+    }
+}
+
+machine refusal_kind_count_from(
+    log: @|cst|::CheckRefusalLog,
+    start: u64,
+    cap: u64,
+    code: u8
+) -> u64
+requires cap <= |cst|::MAX_REFUSALS terminates? {
+    walk(log, start, cap, code, 0)
+    machine walk(log: @|cst|::CheckRefusalLog, idx: u64, cap: u64, code: u8, acc: u64) -> u64
+    requires cap <= |cst|::MAX_REFUSALS terminates? {
+        transition idx < cap {
+            true -> step(log, idx, cap, code, acc),
+            _ -> acc
+        }
+    }
+    machine step(log: @|cst|::CheckRefusalLog, idx: u64, cap: u64, code: u8, acc: u64) -> u64
+    requires cap <= |cst|::MAX_REFUSALS, idx < cap terminates? {
+        let next_acc: u64 = match log.err_kinds[idx] == code && acc < |cst|::MAX_REFUSALS {
+            true -> acc + 1,
+            _ -> acc
+        };
+        walk(log, idx + 1, cap, code, next_acc)
+    }
+}
+
+machine print_grouped_tail(extra: u64, err_code: u8)
+reaches |process_authority|::StandardOutput terminates? {
+    mutable buf: DiagBuffer;
+    buf.len = 0;
+    buf.ok = false;
+    let ok: bool = diag_push_slice(@mutable buf, "  (+")
+        && diag_push_u64(@mutable buf, extra)
+        && diag_push_slice(@mutable buf, " more with error[E")
+        && diag_push_u64(@mutable buf, err_code as u64)
+        && diag_push_slice(@mutable buf, "]; pass --verbose to list every one)");
+    buf.ok = ok;
+    match ok && buf.len <= 1024 {
+        true -> emit_line(@buf),
+        _ -> {}
+    };
+    machine emit_line(b: @DiagBuffer)
+    requires b.len <= 1024
+    reaches |process_authority|::StandardOutput terminates? {
+        |console|::Console::write_line(@b.bytes[0..b.len]);
+    }
+}
+
+machine print_overflow_tail(overflow: u64)
+reaches |process_authority|::StandardOutput terminates? {
+    mutable buf: DiagBuffer;
+    buf.len = 0;
+    buf.ok = false;
+    let ok: bool = diag_push_slice(@mutable buf, "  (+")
+        && diag_push_u64(@mutable buf, overflow)
+        && diag_push_slice(@mutable buf, " additional refusals omitted after limit)");
+    buf.ok = ok;
+    match ok && buf.len <= 1024 {
+        true -> emit_line(@buf),
+        _ -> {}
+    };
+    machine emit_line(b: @DiagBuffer)
+    requires b.len <= 1024
+    reaches |process_authority|::StandardOutput terminates? {
+        |console|::Console::write_line(@b.bytes[0..b.len]);
+    }
+}
+
+public machine print_refusal_log(
+    file_name: @[u8],
+    src: @[u8],
+    log: @|cst|::CheckRefusalLog,
+    verbose: bool
+) reaches |process_authority|::StandardOutput terminates? {
+    let cap: u64 = match log.count <= |cst|::MAX_REFUSALS {
+        true -> log.count,
+        _ -> |cst|::MAX_REFUSALS
+    };
+    walk(file_name, src, log, 0, cap, verbose);
+    match log.overflow > 0 {
+        true -> print_overflow_tail(log.overflow),
+        _ -> {}
+    };
+    machine walk(
+        file_name: @[u8],
+        src: @[u8],
+        log: @|cst|::CheckRefusalLog,
+        idx: u64,
+        cap: u64,
+        verbose: bool
+    )
+    requires cap <= |cst|::MAX_REFUSALS
+    reaches |process_authority|::StandardOutput terminates? {
+        transition idx < cap {
+            true -> step(file_name, src, log, idx, cap, verbose),
+            _ -> {}
+        }
+    }
+    machine step(
+        file_name: @[u8],
+        src: @[u8],
+        log: @|cst|::CheckRefusalLog,
+        idx: u64,
+        cap: u64,
+        verbose: bool
+    )
+    requires cap <= |cst|::MAX_REFUSALS, idx < cap
+    reaches |process_authority|::StandardOutput terminates? {
+        let code: u8 = log.err_kinds[idx];
+        let pos: u64 = log.err_pos[idx];
+        let should_emit: bool = verbose || !refusal_kind_seen_before(log, idx, code);
+        match should_emit {
+            true -> {
+                print_diagnostic(file_name, src, pos, 1, code);
+                match !verbose {
+                    true -> {
+                        let same: u64 = refusal_kind_count_from(log, idx, cap, code);
+                        match same > 1 {
+                            true -> print_grouped_tail(same - 1, code),
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+        walk(file_name, src, log, idx + 1, cap, verbose)
     }
 }

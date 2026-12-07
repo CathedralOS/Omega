@@ -1856,6 +1856,40 @@ pub(super) fn validate(
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
 ) -> Judged<()> {
+    validate_all(rows, static_parameters, source_witnesses, private_helpers)
+        .map_err(|mut errors| errors.remove(0))
+}
+
+pub(super) fn validate_all(
+    rows: &DescriptorRowSource<'_, '_>,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+    private_helpers: &[MachineId],
+) -> Result<(), Vec<StructuralQualificationError>> {
+    let mut errors = Vec::new();
+    if let Err(error) = validate_collecting(
+        rows,
+        static_parameters,
+        source_witnesses,
+        private_helpers,
+        &mut errors,
+    ) {
+        errors.push(error);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+fn validate_collecting(
+    rows: &DescriptorRowSource<'_, '_>,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+    private_helpers: &[MachineId],
+    errors: &mut Vec<StructuralQualificationError>,
+) -> Judged<()> {
     let module = rows.module();
     let has_rules = |id| has_operation_rules(module, id);
     let any_scalar_rules = module
@@ -2297,7 +2331,9 @@ pub(super) fn validate(
             )
             .collect();
         for result in results {
-            result?;
+            if let Err(error) = result {
+                errors.push(error);
+            }
         }
     } else {
         let mut permissions = Permissions::new(
@@ -2305,13 +2341,21 @@ pub(super) fn validate(
             analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
         );
         for entry in work {
-            let identity = entry?;
-            permissions.check_machine(
+            let identity = match entry {
+                Ok(identity) => identity,
+                Err(error) => {
+                    errors.push(error);
+                    continue;
+                }
+            };
+            if let Err(error) = permissions.check_machine(
                 identity,
                 check_reads,
                 only_memory_rules,
                 static_parameters,
-            )?;
+            ) {
+                errors.push(error);
+            }
             permissions.subject_callers.clear();
             permissions.analysis.release_storage_snapshots();
         }

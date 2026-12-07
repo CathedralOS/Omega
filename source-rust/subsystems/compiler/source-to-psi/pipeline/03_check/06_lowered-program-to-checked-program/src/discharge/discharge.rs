@@ -52,7 +52,7 @@ use crate::calls::static_contracts;
 use crate::control_flow::rankings;
 use crate::control_flow::rankings::FiniteIntegerRanking;
 use crate::effects::operational;
-use crate::obligations::formation::{ReplayScope, prepare_replay};
+use crate::obligations::formation::{ReplayScope, prepare_replay_collecting};
 use crate::obligations::{formation, machine_batch, machine_inputs, minted};
 use crate::proofs::{equality, laws, prove};
 use crate::reports::branch_warnings;
@@ -694,6 +694,16 @@ pub(crate) fn prepare_discharge<'l>(
     identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
     activity: &mut ProofSearchActivity,
 ) -> Checked<PreparedDischarge<'l>> {
+    prepare_discharge_collecting(elaboration, laws, identities, activity, &mut Vec::new())
+}
+
+pub(crate) fn prepare_discharge_collecting<'l>(
+    elaboration: &mut Elaboration,
+    laws: &'l [laws::LawJudgment],
+    identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
+    activity: &mut ProofSearchActivity,
+    further: &mut Vec<Refusal>,
+) -> Checked<PreparedDischarge<'l>> {
     crate::static_contracts::forward_binder_suppliers(elaboration);
     for boundary in &elaboration.module.interfaces.boundary_machines {
         terminal_semantics::closed_conformances::validate_boundary_result_lifetimes(
@@ -741,7 +751,7 @@ pub(crate) fn prepare_discharge<'l>(
                 detail,
             )
         })?;
-    let mut scope = prepare_replay(elaboration, activity)?;
+    let mut scope = prepare_replay_collecting(elaboration, activity, further)?;
     let elaboration = scope.source();
     minted::width_questions_are_minted(elaboration)?;
     operational::judge(elaboration)?;

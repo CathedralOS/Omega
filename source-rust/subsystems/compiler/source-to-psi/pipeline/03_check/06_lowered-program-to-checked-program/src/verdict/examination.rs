@@ -138,8 +138,14 @@ pub(super) fn examine(
     crate::effects::fx_control::validate(&elaboration).map_err(fall_back_or_defect)?;
     crate::effects::gs_regime::validate(&elaboration).map_err(fall_back_or_defect)?;
     crate::owned_cleanup::materialize(&mut elaboration).map_err(fall_back_or_defect)?;
-    let mut prepared = match crate::prepare_discharge(&mut elaboration, laws, identities, activity)
-    {
+    let mut replay_extra = Vec::new();
+    let mut prepared = match crate::prepare_discharge_collecting(
+        &mut elaboration,
+        laws,
+        identities,
+        activity,
+        &mut replay_extra,
+    ) {
         Ok(prepared) => prepared,
         Err(refused) => {
             let unavailable = elaboration.with_provisional_provider_candidates(
@@ -151,7 +157,13 @@ pub(super) fn examine(
                     Ok(unavailable)
                 },
             )?;
-            return Err(discharge_refusal(&elaboration, refused, unavailable));
+            return Err(discharge_refusal(
+                &elaboration,
+                refused,
+                replay_extra,
+                unavailable,
+                further,
+            ));
         }
     };
     // `prepare_discharge` made the last module edit before publishing rankings.
@@ -194,19 +206,55 @@ pub(super) fn examine(
         Err(refused) => Err(discharge_refusal(
             &elaboration,
             refused,
+            Vec::new(),
             affine_unestablished,
+            further,
         )),
     }
 }
 
 /// Proof checking can stop at a cast whose operand was already consumed.
-/// Preserve the ownership check's located errors alongside the proof refusal.
+/// Preserve the ownership check's located errors alongside the proof refusal,
+/// and fold any additional independent replay refusals into the same verdict.
 fn discharge_refusal(
     elaboration: &Elaboration,
     refused: Refusal,
+    extra: Vec<Refusal>,
     unavailable: Vec<UnestablishedUse>,
+    further: &mut Vec<Refusal>,
 ) -> Checked<RouteVerdict> {
     let mut verdict = located_discharge_refusal(elaboration, refused)?;
+    for more in extra {
+        match located_discharge_refusal(elaboration, more) {
+            Ok(RouteVerdict::Rejected {
+                formations: more_formations,
+                violations: more_violations,
+                unproved: more_unproved,
+                unestablished: more_unestablished,
+                conflicts: more_conflicts,
+                exceeded: more_exceeded,
+            }) => {
+                if let RouteVerdict::Rejected {
+                    formations,
+                    violations,
+                    unproved,
+                    unestablished,
+                    conflicts,
+                    exceeded,
+                } = &mut verdict
+                {
+                    formations.extend(more_formations);
+                    violations.extend(more_violations);
+                    unproved.extend(more_unproved);
+                    unestablished.extend(more_unestablished);
+                    conflicts.extend(more_conflicts);
+                    exceeded.extend(more_exceeded);
+                }
+            }
+            Ok(RouteVerdict::FallBack(r)) => further.push(r),
+            Ok(_) | Err(_) => {}
+        }
+    }
     if let RouteVerdict::Rejected { unestablished, .. } = &mut verdict {
         unestablished.extend(unavailable);
     }
