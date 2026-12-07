@@ -180,6 +180,87 @@ fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
 }
 
 #[test]
+fn joined_loan_authority_accepts_grounded_loop_cycle_and_refuses_ungrounded_cycle() {
+    let from = position(0);
+    let header = position(1);
+    let body = position(2);
+    let left = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let right = semantic_vocabulary::ObligationId::new(2).unwrap();
+    let owned_binding = |source, target| {
+        DescriptorFlowBinding::new(
+            DescriptorFlowSource::Location(source),
+            target,
+            terminal_psi::StructuralAccess::Owned,
+            terminal_psi::StructuralAccess::Owned,
+        )
+        .unwrap()
+    };
+    let mut left_branch = edge(1);
+    left_branch.edge = Some(semantic_vocabulary::EdgeId::new(1).unwrap());
+    left_branch.parameters = vec![root(3)];
+    left_branch.bindings = vec![owned_binding(root(1), root(3))];
+    let mut right_branch = edge(1);
+    right_branch.edge = Some(semantic_vocabulary::EdgeId::new(2).unwrap());
+    right_branch.parameters = vec![root(3)];
+    right_branch.bindings = vec![owned_binding(root(2), root(3))];
+    let mut to_body = edge(2);
+    to_body.edge = Some(semantic_vocabulary::EdgeId::new(3).unwrap());
+    let mut back_edge = edge(1);
+    back_edge.edge = Some(semantic_vocabulary::EdgeId::new(4).unwrap());
+    back_edge.parameters = vec![root(3)];
+    back_edge.bindings = vec![owned_binding(root(3), root(3))];
+
+    let mut steps = BTreeMap::from([
+        (
+            from,
+            DescriptorFlowStep {
+                successors: vec![left_branch, right_branch],
+                ..Default::default()
+            },
+        ),
+        (
+            header,
+            DescriptorFlowStep {
+                inputs: vec![(Some(root(3)), None)],
+                successors: vec![to_body],
+                ..Default::default()
+            },
+        ),
+        (
+            body,
+            DescriptorFlowStep {
+                inputs: vec![(Some(root(3)), None)],
+                successors: vec![back_edge],
+                ..Default::default()
+            },
+        ),
+    ]);
+    let left_life = descriptor_entry_lifetime(&steps, from, &root(1));
+    let right_life = descriptor_entry_lifetime(&steps, from, &root(2));
+    let found = joined_loan_authority(
+        &steps,
+        (body, root(3)),
+        &[(left, &left_life), (right, &right_life)],
+        None,
+    )
+    .expect("loop back-edge grounded by left/right entry loans should succeed");
+    assert_eq!(found.nodes[&(from, root(1))], LoanChoice::Loan(left));
+    assert_eq!(found.nodes[&(from, root(2))], LoanChoice::Loan(right));
+
+    // Negative twin: removing the grounding entries leaves an ungrounded cycle.
+    steps.get_mut(&from).unwrap().successors.clear();
+    assert!(
+        joined_loan_authority(
+            &steps,
+            (body, root(3)),
+            &[(left, &left_life), (right, &right_life)],
+            None,
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn a_loop_keeps_entry_authority_only_while_every_backedge_keeps_it() {
     let mut steps = BTreeMap::from([
         (
