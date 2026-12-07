@@ -12,11 +12,13 @@ use super::super::{SelectedFunction, SelectedInstructionKind, ValueLocation, row
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::scalar_call_abi::tail_call_key;
 use calling_conventions::{CallingPolicy, IndirectPointerLocation, ValuePlacement};
+use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     SelectedCallTarget, SelectedInstruction, SelectedInstructionProvenance, SelectedTerminator,
     VirtualRegisterId, terminator_instruction, terminator_successors,
 };
+use semantic_vocabulary::OperationId;
 use target_vocabulary::CallSiteOwner;
 
 fn placement_uses_registers_only(placement: &ValuePlacement) -> bool {
@@ -114,17 +116,62 @@ fn is_pure_identity_copy(inst: &SelectedInstruction) -> bool {
         && inst.operands[1].access == RegisterOperandAccess::Def
 }
 
-fn merge_tail_provenance(
-    target: &mut SelectedInstructionProvenance,
-    extra: &SelectedInstructionProvenance,
-) {
+struct PartitionedTailProvenance {
+    tail: SelectedInstructionProvenance,
+    relocated_ops: Vec<OperationId>,
+    relocated_work: Vec<WorkSettlement>,
+}
+
+fn partition_tail_provenance<'a>(
+    call_provenance: &SelectedInstructionProvenance,
+    owner_op: OperationId,
+    extras: impl IntoIterator<Item = &'a SelectedInstructionProvenance>,
+) -> Option<PartitionedTailProvenance> {
+    let mut tail_data = call_provenance.clone().into_data();
+    let mut relocated_ops = Vec::new();
+    let mut relocated_work = Vec::new();
+    for extra in extras {
+        let extra_data = extra.as_data();
+        tail_data.values.extend(extra_data.values.iter().copied());
+        tail_data.edges.extend(extra_data.edges.iter().copied());
+        tail_data
+            .obligations
+            .extend(extra_data.obligations.iter().copied());
+        for &operation in &extra_data.operations {
+            if operation != owner_op {
+                relocated_ops.push(operation);
+            }
+        }
+        for settlement in &extra_data.work {
+            match settlement.site {
+                PsiProvenance::Operation(operation) if operation != owner_op => {
+                    relocated_work.push(*settlement);
+                }
+                _ => tail_data.work.push(*settlement),
+            }
+        }
+    }
+    let tail = SelectedInstructionProvenance::from_data(tail_data);
+    if !tail.work_settles_only_claimed_sites() {
+        return None;
+    }
+    Some(PartitionedTailProvenance {
+        tail,
+        relocated_ops,
+        relocated_work,
+    })
+}
+
+fn attach_relocated_provenance(
+    target: &SelectedInstructionProvenance,
+    relocated_ops: Vec<OperationId>,
+    relocated_work: Vec<WorkSettlement>,
+) -> Option<SelectedInstructionProvenance> {
     let mut data = target.clone().into_data();
-    let extra_data = extra.clone().into_data();
-    data.values.extend(extra_data.values);
-    data.edges.extend(extra_data.edges);
-    data.obligations.extend(extra_data.obligations);
-    data.work.extend(extra_data.work);
-    *target = SelectedInstructionProvenance::from_data(data);
+    data.operations.extend(relocated_ops);
+    data.work.extend(relocated_work);
+    let updated = SelectedInstructionProvenance::from_data(data);
+    updated.work_settles_only_claimed_sites().then_some(updated)
 }
 
 pub(crate) fn promote(
@@ -166,6 +213,17 @@ pub(crate) fn promote(
     for access in &function.memory_accesses {
         if let Some(flag) = has_mem_access.get_mut(access.instruction.0 as usize) {
             *flag = true;
+        }
+    }
+    let mut foreign_call_ops = std::collections::BTreeSet::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if matches!(
+                inst.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            ) {
+                foreign_call_ops.extend(inst.provenance.operations.iter().copied());
+            }
         }
     }
 
@@ -278,24 +336,53 @@ pub(crate) fn promote(
         if call_inst.provenance.operations.as_slice() != [owner_op] {
             continue;
         }
-        // Collect any dead merged operations from removed trailing copies or `ret_inst`
-        // (e.g. from jump contraction); we can only relocate them onto an immediately
-        // preceding non-call instruction.
-        let mut relocated_ops: Vec<semantic_vocabulary::OperationId> = Vec::new();
-        for copy in &insts[call_idx + 1..] {
-            relocated_ops.extend(copy.provenance.operations.iter().copied());
-        }
-        relocated_ops.extend(ret_inst.provenance.operations.iter().copied());
-        if !relocated_ops.is_empty()
-            && (call_idx == 0
-                || insts[call_idx - 1].kind.call_target().is_some()
-                || matches!(
-                    insts[call_idx - 1].kind,
-                    SelectedInstructionKind::NormalizedForeignCall { .. }
-                ))
-        {
+        // Partition dead merged operations and their matching operation work
+        // settlements from removed trailing copies and `ret_inst` (for example,
+        // from jump contraction). Non-owner operations and their work move
+        // together onto the immediately preceding safe instruction so every
+        // `WorkSettlement` stays attached to the instruction claiming its site.
+        let Some(partitioned) = partition_tail_provenance(
+            &call_inst.provenance,
+            owner_op,
+            insts[call_idx + 1..]
+                .iter()
+                .map(|copy| &copy.provenance)
+                .chain(std::iter::once(&ret_inst.provenance)),
+        ) else {
             continue;
-        }
+        };
+        let relocated_prev_provenance =
+            if !partitioned.relocated_ops.is_empty() || !partitioned.relocated_work.is_empty() {
+                if call_idx == 0 {
+                    continue;
+                }
+                let prev = &insts[call_idx - 1];
+                if prev.kind.call_target().is_some()
+                    || matches!(
+                        prev.kind,
+                        SelectedInstructionKind::NormalizedForeignCall { .. }
+                            | SelectedInstructionKind::SaveFloatingControl { .. }
+                            | SelectedInstructionKind::RestoreFloatingControl { .. }
+                    )
+                    || prev
+                        .provenance
+                        .operations
+                        .iter()
+                        .any(|op| foreign_call_ops.contains(op))
+                {
+                    continue;
+                }
+                let Some(updated) = attach_relocated_provenance(
+                    &prev.provenance,
+                    partitioned.relocated_ops,
+                    partitioned.relocated_work,
+                ) else {
+                    continue;
+                };
+                Some(updated)
+            } else {
+                None
+            };
 
         let call = &contract.call;
         if call.call_plan.policy != native_policy
@@ -369,21 +456,16 @@ pub(crate) fn promote(
         tail_inst.implicit_uses = tail_constraint.implicit_uses;
         tail_inst.implicit_defs = tail_constraint.implicit_defs;
         tail_inst.clobbers = tail_constraint.clobbers;
-        for copy in &insts[call_idx + 1..] {
-            merge_tail_provenance(&mut tail_inst.provenance, &copy.provenance);
-        }
-        merge_tail_provenance(&mut tail_inst.provenance, &ret_inst.provenance);
+        tail_inst.provenance = partitioned.tail;
 
         let block = &mut function.blocks[block_index];
         block.instructions.truncate(call_idx);
-        if !relocated_ops.is_empty() {
+        if let Some(updated_prev) = relocated_prev_provenance {
             let prev = block
                 .instructions
                 .last_mut()
                 .ok_or_else(SelectedInstructionError::custody)?;
-            let mut prev_data = prev.provenance.clone().into_data();
-            prev_data.operations.extend(relocated_ops);
-            prev.provenance = SelectedInstructionProvenance::from_data(prev_data);
+            prev.provenance = updated_prev;
         }
         block.terminator = SelectedTerminator::TailCall {
             instruction: tail_inst,
@@ -397,4 +479,108 @@ pub(crate) fn promote(
         selected_instructions::compaction::renumber_function(function);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{attach_relocated_provenance, partition_tail_provenance};
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use selected_instructions::{SelectedInstructionProvenance, SelectedInstructionProvenanceData};
+    use semantic_vocabulary::{EdgeId, OperationId};
+
+    #[test]
+    fn relocated_operation_work_moves_with_operation_to_preceding_instruction() {
+        let owner_op = OperationId::new(1).expect("nonzero op");
+        let relocated_op = OperationId::new(2).expect("nonzero op");
+        let prev_op = OperationId::new(3).expect("nonzero op");
+        let edge = EdgeId::new(7).expect("nonzero edge");
+
+        let call_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![owner_op],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(owner_op),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+        let ret_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![relocated_op],
+                edges: vec![edge],
+                work: vec![
+                    WorkSettlement {
+                        site: PsiProvenance::Operation(relocated_op),
+                        units: 1,
+                    },
+                    WorkSettlement {
+                        site: PsiProvenance::Edge(edge),
+                        units: 1,
+                    },
+                ],
+                ..Default::default()
+            });
+        let prev_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![prev_op],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(prev_op),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+
+        let partitioned =
+            partition_tail_provenance(&call_prov, owner_op, std::iter::once(&ret_prov))
+                .expect("partition should succeed");
+        assert_eq!(partitioned.tail.operations.as_slice(), &[owner_op]);
+        assert_eq!(partitioned.tail.edges.as_slice(), &[edge]);
+        assert!(partitioned.tail.work_settles_only_claimed_sites());
+        assert_eq!(partitioned.relocated_ops, vec![relocated_op]);
+        assert_eq!(
+            partitioned.relocated_work,
+            vec![WorkSettlement {
+                site: PsiProvenance::Operation(relocated_op),
+                units: 1,
+            }]
+        );
+
+        let updated_prev = attach_relocated_provenance(
+            &prev_prov,
+            partitioned.relocated_ops,
+            partitioned.relocated_work,
+        )
+        .expect("preceding instruction should accept relocated operation and work");
+        assert_eq!(updated_prev.operations, vec![prev_op, relocated_op]);
+        assert!(updated_prev.work_settles_only_claimed_sites());
+    }
+
+    #[test]
+    fn duplicate_edge_work_settlement_is_rejected() {
+        let owner_op = OperationId::new(1).expect("nonzero op");
+        let edge = EdgeId::new(5).expect("nonzero edge");
+        let call_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![owner_op],
+                edges: vec![edge],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Edge(edge),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+        let ret_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                edges: vec![edge],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Edge(edge),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+
+        assert!(
+            partition_tail_provenance(&call_prov, owner_op, std::iter::once(&ret_prov)).is_none()
+        );
+    }
 }
