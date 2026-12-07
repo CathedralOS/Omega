@@ -111,8 +111,19 @@ impl FoldedEntryReach {
         let roots: Vec<semantic_vocabulary::MachineId> = match module.program_entry_contract(target)
         {
             Ok(contract) => vec![contract.entry],
-            Err(_) if module.interfaces.program_entry_contracts.is_empty() => {
-                module.machines.iter().map(|machine| machine.id).collect()
+            Err(_)
+                if module.interfaces.program_entry_contracts.is_empty()
+                    && module
+                        .machines
+                        .iter()
+                        .any(|machine| !machine.blocks.is_empty()) =>
+            {
+                module
+                    .machines
+                    .iter()
+                    .filter(|machine| !machine.blocks.is_empty())
+                    .map(|machine| machine.id)
+                    .collect()
             }
             Err(reason) => return Err(reason),
         };
@@ -285,6 +296,89 @@ mod tests {
         let record = build_identity_optimization_execution_record(&module).unwrap();
         let program = CanonicalTerminalArtifact::from_parts(module, record, None).unwrap();
         let target = "linux_x86_64";
+        let analyses =
+            terminal_semantics::synchronous_calls::call_analyses(program.view().module());
+        assert!(
+            FoldedEntryReach::capture(program.view(), analyses.as_ref(), target, &[], false)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn shared_library_without_entry_contract_requires_executable_body() {
+        use semantic_vocabulary::{
+            BlockId, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId,
+            OperationId, ScalarType, ValueId,
+        };
+        use terminal_psi::{
+            Block, MachineContract, Operation, OperationKind, OperationResult, TerminalMachine,
+            TerminalMachineResult, Terminator, ValueDeclaration,
+        };
+
+        let target = "linux_x86_64";
+        let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let result = ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type,
+            qualifications: Default::default(),
+        };
+        let make_machine = |blocks| TerminalMachine {
+            id: MachineId::new(1).unwrap(),
+            attachment: None,
+            structural_places: Vec::new(),
+            call_formations: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            entry: BlockId::new(1).unwrap(),
+            blocks,
+            ranked_scc: None,
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            contract: MachineContract {
+                result: TerminalMachineResult::Scalar(result),
+                ..MachineContract::empty(ContractId::new(1).unwrap())
+            },
+            assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        };
+
+        // Positive: a module without ProgramEntry contracts (such as a shared
+        // library) succeeds when it carries at least one executable machine body.
+        let mut executable = terminal_psi::TerminalModule::declarations();
+        executable.machines.push(make_machine(vec![Block {
+            assembly_exit: None,
+            id: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: vec![Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(result),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(7),
+                },
+            )],
+            terminator: Terminator::Return {
+                edge: EdgeId::new(1).unwrap(),
+                value: result.id,
+                cleanup_actions: Vec::new(),
+            },
+        }]));
+        let record = build_identity_optimization_execution_record(&executable).unwrap();
+        let program = CanonicalTerminalArtifact::from_parts(executable, record, None).unwrap();
+        let analyses =
+            terminal_semantics::synchronous_calls::call_analyses(program.view().module());
+        assert!(
+            FoldedEntryReach::capture(program.view(), analyses.as_ref(), target, &[], false)
+                .is_ok()
+        );
+
+        // Negative twin: a module with only a bodyless declaration machine and
+        // no ProgramEntry contracts still has no executable entry to fold.
+        let mut bodyless = terminal_psi::TerminalModule::declarations();
+        bodyless.machines.push(make_machine(Vec::new()));
+        let record = build_identity_optimization_execution_record(&bodyless).unwrap();
+        let program = CanonicalTerminalArtifact::from_parts(bodyless, record, None).unwrap();
         let analyses =
             terminal_semantics::synchronous_calls::call_analyses(program.view().module());
         assert!(

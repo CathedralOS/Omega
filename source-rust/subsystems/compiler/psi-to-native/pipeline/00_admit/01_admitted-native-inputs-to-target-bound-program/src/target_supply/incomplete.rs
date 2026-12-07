@@ -46,8 +46,19 @@ impl MissingTargetSupplies {
         let entries: Vec<semantic_vocabulary::MachineId> =
             match module.program_entry_contract(target) {
                 Ok(contract) => vec![contract.entry],
-                Err(_) if module.interfaces.program_entry_contracts.is_empty() => {
-                    module.machines.iter().map(|machine| machine.id).collect()
+                Err(_)
+                    if module.interfaces.program_entry_contracts.is_empty()
+                        && module
+                            .machines
+                            .iter()
+                            .any(|machine| !machine.blocks.is_empty()) =>
+                {
+                    module
+                        .machines
+                        .iter()
+                        .filter(|machine| !machine.blocks.is_empty())
+                        .map(|machine| machine.id)
+                        .collect()
                 }
                 Err(reason) => return Err(refuse(reason)),
             };
