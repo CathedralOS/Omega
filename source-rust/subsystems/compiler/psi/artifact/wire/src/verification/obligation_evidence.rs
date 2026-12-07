@@ -706,6 +706,7 @@ pub struct EvidenceSealValidator<'module, 'seals> {
     seals: &'seals [ObligationEvidenceSeal],
     order: Vec<usize>,
     machines: Vec<MachineEvidenceGoals<'module>>,
+    prechecked_intact: Option<Vec<Option<bool>>>,
 }
 
 impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
@@ -744,7 +745,28 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             seals,
             order,
             machines,
+            prechecked_intact: None,
         }
+    }
+
+    /// Precomputes `ObligationEvidenceSeal::intact` across seals in parallel so
+    /// single-machine consumers with many obligations do not re-encode and hash
+    /// every seal sequentially on one thread. Error precedence is preserved by
+    /// deferring any codec failure to the site that queries that seal.
+    pub fn precheck_intact(&mut self) {
+        if self.prechecked_intact.is_some()
+            || self.seals.len() < 16
+            || worker_budget::current_workers() <= 1
+        {
+            return;
+        }
+        use rayon::prelude::*;
+        let results = self
+            .seals
+            .par_iter()
+            .map(|seal| seal.intact().ok())
+            .collect();
+        self.prechecked_intact = Some(results);
     }
 
     fn machine(&self, machine: MachineId) -> Option<&MachineEvidenceGoals<'module>> {
@@ -839,10 +861,18 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         };
         let machine = self.machine(seal.machine).ok_or_else(mismatch)?;
         let goal = machine.obligation(seal.obligation).ok_or_else(mismatch)?;
+        let intact = match self
+            .prechecked_intact
+            .as_ref()
+            .and_then(|cached| cached[position])
+        {
+            Some(intact) => intact,
+            None => seal.intact()?,
+        };
         if goal.site != site
             || !machine.names_one_site(site)
             || goal.proposition.as_ref() != Some(&seal.goal)
-            || !seal.intact()?
+            || !intact
         {
             return Err(mismatch());
         }
@@ -858,3 +888,137 @@ mod tests;
 
 #[cfg(test)]
 mod projection_tests;
+
+#[cfg(test)]
+mod precheck_tests {
+    use super::*;
+    use semantic_vocabulary::{
+        ContractId, EvidenceIdentity, IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId,
+    };
+    use terminal_psi::{
+        Operation, OperationKind, OperationResult, ProofNode, ProofRule, TerminalModule,
+        ValueDeclaration,
+    };
+
+    #[test]
+    fn parallel_intact_precheck_matches_on_demand_validation_for_valid_and_tampered_seals() {
+        let machine = MachineId::new(1).unwrap();
+        let mut module = TerminalModule::for_entry(machine);
+        let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let mut body = crate::semantic_module::entry_tests::unit_machine(machine);
+        body.declaration = None;
+        body.contract.id = ContractId::new(1).unwrap();
+        let mut ops = Vec::new();
+        let mut next_val = 1_u64;
+        let mut next_op = 1_u64;
+        let mut obligations = Vec::new();
+        for idx in 1..=20_u64 {
+            let v1 = ValueDeclaration {
+                id: ValueId::new(next_val).unwrap(),
+                scalar_type,
+                qualifications: Default::default(),
+            };
+            next_val += 1;
+            let v2 = ValueDeclaration {
+                id: ValueId::new(next_val).unwrap(),
+                scalar_type,
+                qualifications: Default::default(),
+            };
+            next_val += 1;
+            let v3 = ValueDeclaration {
+                id: ValueId::new(next_val).unwrap(),
+                scalar_type,
+                qualifications: Default::default(),
+            };
+            next_val += 1;
+            let ob = ObligationId::new(idx).unwrap();
+            let op_add = OperationId::new(next_op + 2).unwrap();
+            ops.push(Operation::unsuspended(
+                OperationId::new(next_op).unwrap(),
+                OperationResult::Scalar(v1),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(idx.into()),
+                },
+            ));
+            ops.push(Operation::unsuspended(
+                OperationId::new(next_op + 1).unwrap(),
+                OperationResult::Scalar(v2),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(1),
+                },
+            ));
+            ops.push(Operation::unsuspended(
+                op_add,
+                OperationResult::Scalar(v3),
+                OperationKind::ExactIntegerAdd {
+                    left: v1.id,
+                    right: v2.id,
+                    obligation: ob,
+                },
+            ));
+            next_op += 3;
+            obligations.push((op_add, ob));
+        }
+        body.blocks[0].operations = ops;
+        let goals = MachineEvidenceGoals::new(&body, &module, &std::sync::OnceLock::new());
+        let mut seals = Vec::new();
+        for &(_, ob) in &obligations {
+            let goal = goals.obligation(ob).unwrap().proposition.clone().unwrap();
+            seals.push(
+                ObligationEvidenceSeal::seal(
+                    machine,
+                    ob,
+                    goal.clone(),
+                    vec![goal.clone()],
+                    Vec::new(),
+                    CertificateEnvelope {
+                        identity: EvidenceIdentity::new(ob.get()).unwrap(),
+                        proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
+                        proof: ProofNode {
+                            conclusion: goal,
+                            rule: ProofRule::Assumption { index: 0 },
+                        },
+                    },
+                )
+                .unwrap(),
+            );
+        }
+        module.machines.push(body);
+
+        let mut prechecked = EvidenceSealValidator::new(&module, &seals);
+        prechecked.precheck_intact();
+        for (idx, &(op_id, ob)) in obligations.iter().enumerate() {
+            let fp = prechecked
+                .fingerprint(machine, ExecutionSite::Operation(op_id), ob)
+                .unwrap();
+            assert_eq!(fp, Some((idx, seals[idx].fingerprint)));
+        }
+
+        // Tampering with one seal's fingerprint must still fail with SealMismatch
+        // when prechecked, without breaking valid sibling seals.
+        seals[17].fingerprint[0] ^= 0xff;
+        let mut tampered = EvidenceSealValidator::new(&module, &seals);
+        tampered.precheck_intact();
+        assert!(
+            tampered
+                .fingerprint(
+                    machine,
+                    ExecutionSite::Operation(obligations[0].0),
+                    obligations[0].1,
+                )
+                .is_ok()
+        );
+        assert_eq!(
+            tampered.fingerprint(
+                machine,
+                ExecutionSite::Operation(obligations[17].0),
+                obligations[17].1,
+            ),
+            Err(EvidenceSealValidationError::SealMismatch {
+                machine,
+                site: ExecutionSite::Operation(obligations[17].0),
+                obligation: obligations[17].1,
+            })
+        );
+    }
+}

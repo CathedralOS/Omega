@@ -1,7 +1,6 @@
 use super::aggregate_results::established_home;
 use super::{KnownUnitInteger, LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
-use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::scalar::try_lower_integer_operation;
 use crate::target_lowering::scalar::{
     KnownInteger, KnownScalar, byte_views, element_views, equal_boolean, equal_integer,
@@ -226,7 +225,7 @@ pub(crate) fn lower(
             target_type,
             operand,
         } => {
-            let operand_value = match values.get(operand).cloned() {
+            let operand_value = match values.get(operand) {
                 Some(KnownScalar::Integer { scalar_type, value })
                     if scalar_type == *source_type
                         && source_type.can_exact_cast_to(*target_type) =>
@@ -261,7 +260,6 @@ pub(crate) fn lower(
         } => {
             let operand = |value: ValueId, expected: semantic_vocabulary::IntegerType| match values
                 .get(&value)
-                .cloned()
             {
                 Some(KnownScalar::Integer {
                     scalar_type,
@@ -309,9 +307,9 @@ pub(crate) fn lower(
             result,
             source,
         } => {
-            live.lengths.insert(result.value, source.clone());
             let expression =
                 removed_scalar_expression(&mut values, function.machine, result.value)?;
+            live.lengths.insert(result.value, source.clone());
             (*psi_operation, result.value, result.scalar_type, expression)
         }
         AbstractOperation::ElementViewLength {
@@ -319,9 +317,9 @@ pub(crate) fn lower(
             result,
             source,
         } => {
-            live.lengths.insert(result.value, source.clone());
             let expression =
                 removed_scalar_expression(&mut values, function.machine, result.value)?;
+            live.lengths.insert(result.value, source.clone());
             (*psi_operation, result.value, result.scalar_type, expression)
         }
         abstract_operations::byte_read_predicate_equal_pattern!(psi_operation, result, ..) => {
@@ -367,7 +365,6 @@ pub(crate) fn lower(
             let operand = |value| {
                 let known = values
                     .get(&value)
-                    .cloned()
                     .ok_or(LoweringError::UnknownValue(value))?;
                 let TargetScalarExpression::Boolean(expression) = known.into_expression(value)?
                 else {
@@ -391,7 +388,6 @@ pub(crate) fn lower(
         } => {
             let known_operand = values
                 .get(operand)
-                .cloned()
                 .ok_or(LoweringError::UnknownValue(*operand))?;
             let TargetScalarExpression::Boolean(operand_expression) =
                 known_operand.into_expression(*operand)?
@@ -422,13 +418,9 @@ pub(crate) fn lower(
             left,
             right,
         } => {
-            let left_value = values
-                .get(left)
-                .cloned()
-                .ok_or(LoweringError::UnknownValue(*left))?;
+            let left_value = values.get(left).ok_or(LoweringError::UnknownValue(*left))?;
             let right_value = values
                 .get(right)
-                .cloned()
                 .ok_or(LoweringError::UnknownValue(*right))?;
             let known = if matches!(operation, AbstractOperation::IntegerEqual { .. }) {
                 equal_integer(
@@ -483,15 +475,75 @@ pub(crate) fn lower(
     Ok(())
 }
 
-pub(crate) fn scalar_values(
-    live: &LiveDefinitions,
-    parameters: &[ScalarAbiValue],
-    types: &StructuralTypeLookup<'_>,
-) -> Result<DenseIdMap<ValueId, KnownScalar>, LoweringError> {
-    let mut values = live
-        .integers
-        .iter()
-        .map(|(value, known)| {
+/// On-demand view of live scalar definitions for one operation, avoiding
+/// cloning every live integer and boolean into a fresh dense map on each op.
+pub(crate) struct ScalarValues<'a> {
+    live: &'a LiveDefinitions,
+    parameters: &'a [ScalarAbiValue],
+    types: &'a StructuralTypeLookup<'a>,
+    inserted: Option<(ValueId, KnownScalar)>,
+    overflow: Vec<(ValueId, KnownScalar)>,
+}
+
+impl std::fmt::Debug for ScalarValues<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ScalarValues")
+            .field("integers", &self.live.integers.len())
+            .field("booleans", &self.live.booleans.len())
+            .field("scalar_homes", &self.live.scalar_homes.len())
+            .field(
+                "scalar_block_parameters",
+                &self.live.scalar_block_parameters.len(),
+            )
+            .field("inserted", &self.inserted)
+            .finish()
+    }
+}
+
+impl<'a> ScalarValues<'a> {
+    pub(crate) fn new(
+        live: &'a LiveDefinitions,
+        parameters: &'a [ScalarAbiValue],
+        types: &'a StructuralTypeLookup<'a>,
+    ) -> Self {
+        Self {
+            live,
+            parameters,
+            types,
+            inserted: None,
+            overflow: Vec::new(),
+        }
+    }
+
+    pub(crate) fn get(&self, value: &ValueId) -> Option<KnownScalar> {
+        if let Some((inserted_id, inserted_value)) = &self.inserted
+            && inserted_id == value
+        {
+            return Some(inserted_value.clone());
+        }
+        if let Some((_, inserted_value)) = self.overflow.iter().find(|(id, _)| id == value) {
+            return Some(inserted_value.clone());
+        }
+        if let Some(parameter) = self.live.scalar_block_parameters.get(value)
+            && parameter.scalar_type == ScalarType::Boolean
+            && parameter.value == *value
+        {
+            return Some(KnownScalar::BooleanRuntime(
+                TargetBooleanExpression::BlockParameter(*parameter),
+            ));
+        }
+        if let Some(home) = self.live.scalar_homes.get(value)
+            && home.scalar_type == ScalarType::Boolean
+        {
+            return Some(KnownScalar::BooleanRuntime(
+                TargetBooleanExpression::ScalarHome(*home),
+            ));
+        }
+        if let Some((_, immediate)) = self.live.booleans.get(value) {
+            return Some(KnownScalar::Boolean(*immediate));
+        }
+        if let Some(known) = self.live.integers.get(value) {
             let scalar_type = known.scalar_type();
             let expression = match *known {
                 KnownUnitInteger::BlockParameter {
@@ -508,92 +560,98 @@ pub(crate) fn scalar_values(
                 KnownUnitInteger::Parameter {
                     parameter_index, ..
                 } => {
-                    let parameter_index = usize::try_from(parameter_index)
-                        .map_err(|_| LoweringError::UnknownValue(value))?;
-                    let parameter = parameters
-                        .get(parameter_index)
-                        .ok_or(LoweringError::UnknownValue(value))?;
-                    if parameter.value != value
+                    let parameter_index = usize::try_from(parameter_index).ok()?;
+                    let parameter = self.parameters.get(parameter_index)?;
+                    if parameter.value != *value
                         || parameter.scalar_type != ScalarType::Integer(scalar_type)
                     {
-                        return Err(LoweringError::ValueTypeMismatch(value));
+                        return None;
                     }
+                    let location = scalar_parameter_location(
+                        &AbstractParameter {
+                            value: *value,
+                            scalar_type: parameter.scalar_type,
+                        },
+                        &parameter.placement,
+                        self.types,
+                    )
+                    .ok()?;
                     TargetIntegerExpression::Parameter {
-                        source_value: value,
+                        source_value: *value,
                         parameter_index,
-                        location: scalar_parameter_location(
-                            &AbstractParameter {
-                                value,
-                                scalar_type: parameter.scalar_type,
-                            },
-                            &parameter.placement,
-                            types,
-                        )?,
+                        location,
                     }
                 }
                 KnownUnitInteger::Immediate { value: literal, .. } => {
                     TargetIntegerExpression::Immediate {
-                        source_value: value,
+                        source_value: *value,
                         value: literal,
                     }
                 }
                 KnownUnitInteger::Home(home) => TargetIntegerExpression::ScalarHome(home),
             };
-            Ok((
-                value,
-                KnownScalar::Integer {
-                    scalar_type,
-                    value: KnownInteger::Runtime(expression),
-                },
-            ))
-        })
-        .collect::<Result<DenseIdMap<_, _>, LoweringError>>()?;
-    for (parameter_index, parameter) in parameters.iter().enumerate() {
-        if parameter.scalar_type == ScalarType::Boolean {
-            values.insert(
-                parameter.value,
-                KnownScalar::BooleanRuntime(TargetBooleanExpression::Parameter {
-                    source_value: parameter.value,
-                    parameter_index,
-                    location: scalar_parameter_location(
-                        &AbstractParameter {
-                            value: parameter.value,
-                            scalar_type: parameter.scalar_type,
-                        },
-                        &parameter.placement,
-                        types,
-                    )?,
-                }),
-            );
+            return Some(KnownScalar::Integer {
+                scalar_type,
+                value: KnownInteger::Runtime(expression),
+            });
         }
-    }
-    for (value, (_, immediate)) in &live.booleans {
-        values.insert(value, KnownScalar::Boolean(*immediate));
-    }
-    for (value, home) in live.scalar_homes.iter() {
-        if home.scalar_type == ScalarType::Boolean {
-            values.insert(
-                value,
-                KnownScalar::BooleanRuntime(TargetBooleanExpression::ScalarHome(*home)),
-            );
+        for (parameter_index, parameter) in self.parameters.iter().enumerate() {
+            if parameter.value == *value && parameter.scalar_type == ScalarType::Boolean {
+                let location = scalar_parameter_location(
+                    &AbstractParameter {
+                        value: parameter.value,
+                        scalar_type: parameter.scalar_type,
+                    },
+                    &parameter.placement,
+                    self.types,
+                )
+                .ok()?;
+                return Some(KnownScalar::BooleanRuntime(
+                    TargetBooleanExpression::Parameter {
+                        source_value: parameter.value,
+                        parameter_index,
+                        location,
+                    },
+                ));
+            }
         }
+        None
     }
-    for (value, parameter) in &live.scalar_block_parameters {
-        if matches!(
-            parameter.scalar_type,
-            ScalarType::IeeeFloat(_) | ScalarType::Callable(_)
-        ) {
-            continue;
+
+    pub(crate) fn insert(&mut self, id: ValueId, value: KnownScalar) -> Option<KnownScalar> {
+        if let Some(existing) = self.get(&id) {
+            return Some(existing);
         }
-        if parameter.scalar_type != ScalarType::Boolean || parameter.value != value {
-            return Err(LoweringError::ValueTypeMismatch(value));
+        if self.inserted.is_none() {
+            self.inserted = Some((id, value));
+        } else {
+            self.overflow.push((id, value));
         }
-        values.insert(
-            value,
-            KnownScalar::BooleanRuntime(TargetBooleanExpression::BlockParameter(*parameter)),
-        );
+        None
     }
-    Ok(values)
+
+    pub(crate) fn remove(&mut self, id: &ValueId) -> Option<KnownScalar> {
+        if self
+            .inserted
+            .as_ref()
+            .is_some_and(|(inserted_id, _)| inserted_id == id)
+        {
+            return self.inserted.take().map(|(_, value)| value);
+        }
+        let position = self
+            .overflow
+            .iter()
+            .position(|(inserted_id, _)| inserted_id == id)?;
+        Some(self.overflow.swap_remove(position).1)
+    }
+}
+
+pub(crate) fn scalar_values<'a>(
+    live: &'a LiveDefinitions,
+    parameters: &'a [ScalarAbiValue],
+    types: &'a StructuralTypeLookup<'a>,
+) -> Result<ScalarValues<'a>, LoweringError> {
+    Ok(ScalarValues::new(live, parameters, types))
 }
 
 pub(crate) fn bounded_owner_storage(
@@ -669,7 +727,7 @@ fn byte_sequence_operand_gate(
 }
 
 fn removed_scalar_expression(
-    values: &mut DenseIdMap<ValueId, KnownScalar>,
+    values: &mut ScalarValues<'_>,
     machine: semantic_vocabulary::MachineId,
     result_value: ValueId,
 ) -> Result<TargetScalarExpression, LoweringError> {

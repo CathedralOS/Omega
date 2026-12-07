@@ -1,6 +1,6 @@
 use super::{KnownInteger, KnownScalar};
 use crate::target_lowering::LoweringError;
-use crate::target_lowering::dense_id_map::DenseIdMap;
+use crate::target_lowering::control_flow::observations::ScalarValues;
 use abstract_operations::{IntegerArithmetic, IntegerArithmeticOperator, IntegerOverflowPolicy};
 use semantic_vocabulary::{IntegerType, IntegerValue, ValueId};
 use target_operations::TargetIntegerExpression;
@@ -12,7 +12,7 @@ pub(crate) enum IntegerBinaryKind {
     Arithmetic(IntegerArithmetic),
 }
 pub(crate) fn lower_integer_binary(
-    values: &DenseIdMap<ValueId, KnownScalar>,
+    values: &ScalarValues<'_>,
     result: ValueId,
     scalar_type: IntegerType,
     left_id: ValueId,
@@ -20,7 +20,7 @@ pub(crate) fn lower_integer_binary(
     kind: IntegerBinaryKind,
     psi_operation: semantic_vocabulary::OperationId,
 ) -> Result<KnownInteger, LoweringError> {
-    let operand = |id| match values.get(&id).cloned() {
+    let operand = |id| match values.get(&id) {
         Some(KnownScalar::Integer {
             scalar_type: operand_type,
             value,

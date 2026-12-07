@@ -96,6 +96,19 @@ impl Writer {
         self.bytes(&value.to_le_bytes());
     }
 
+    /// Reserves a 4-byte little-endian `u32` slot in the output buffer and
+    /// returns its starting byte offset for [`Self::patch_u32`].
+    pub fn reserve_u32(&mut self) -> usize {
+        let offset = self.bytes.len();
+        self.bytes.extend_from_slice(&0_u32.to_le_bytes());
+        offset
+    }
+
+    /// Overwrites a 4-byte slot previously reserved by [`Self::reserve_u32`].
+    pub fn patch_u32(&mut self, offset: usize, value: u32) {
+        self.bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
     pub fn u64(&mut self, value: u64) {
         self.bytes(&value.to_le_bytes());
     }
