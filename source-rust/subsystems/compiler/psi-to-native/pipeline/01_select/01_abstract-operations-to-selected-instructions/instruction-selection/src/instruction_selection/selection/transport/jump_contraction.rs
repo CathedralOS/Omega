@@ -380,11 +380,13 @@ pub(crate) fn contract(
                 let mut b_terminator = function.blocks[b_pos].terminator.clone();
                 if let Some(leftover) = copies.leftover {
                     if let Some(first) = b_instructions.first_mut().filter(|inst| {
-                        inst.kind.call_target().is_none()
-                            && !matches!(
-                                inst.kind,
-                                SelectedInstructionKind::NormalizedForeignCall { .. }
-                            )
+                        matches!(
+                            inst.kind,
+                            SelectedInstructionKind::CopyI64
+                                | SelectedInstructionKind::CopyFloat64
+                                | SelectedInstructionKind::Float64ToVector128
+                                | SelectedInstructionKind::Vector128ToFloat64
+                        )
                     }) {
                         merge_provenance(&mut first.provenance, leftover);
                     } else {
@@ -454,11 +456,13 @@ pub(crate) fn contract(
                 let mut b_terminator = function.blocks[b_pos].terminator.clone();
                 if let Some(leftover) = copies.leftover {
                     if let Some(first) = b_instructions.first_mut().filter(|inst| {
-                        inst.kind.call_target().is_none()
-                            && !matches!(
-                                inst.kind,
-                                SelectedInstructionKind::NormalizedForeignCall { .. }
-                            )
+                        matches!(
+                            inst.kind,
+                            SelectedInstructionKind::CopyI64
+                                | SelectedInstructionKind::CopyFloat64
+                                | SelectedInstructionKind::Float64ToVector128
+                                | SelectedInstructionKind::Vector128ToFloat64
+                        )
                     }) {
                         merge_provenance(&mut first.provenance, leftover);
                     } else {
