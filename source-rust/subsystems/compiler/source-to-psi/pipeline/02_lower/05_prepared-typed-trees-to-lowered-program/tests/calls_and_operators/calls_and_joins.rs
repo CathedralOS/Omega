@@ -217,7 +217,8 @@ fn returning_a_borrowed_field_disposes_only_the_matched_payload() {
             }
         }
     "#;
-    let check = |text| Program::try_of(&[("core/never.omg", NEVER), ("product/main.omg", text)]);
+    let check =
+        |text| Program::try_of(&[("core/types/never.omg", NEVER), ("product/main.omg", text)]);
     let good = check(source).expect("the selected branch can return its input reference");
     good.judged(|_| {}).accepted();
     let leak = source.replace("-> failed(),", "-> fallback,");
