@@ -612,7 +612,7 @@ impl Program<'_> {
     /// Reads a block expression in a contract clause (`{ let ...; tail }`),
     /// binding immutable local declarations into a nested clause scope before
     /// reading the tail expression.
-    fn read_clause_block<T>(
+    pub(in crate::read) fn read_clause_block<T>(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
