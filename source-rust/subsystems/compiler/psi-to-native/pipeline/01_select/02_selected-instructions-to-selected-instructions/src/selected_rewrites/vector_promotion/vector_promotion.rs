@@ -1097,7 +1097,7 @@ fn promote_function(
 
     let multi_def_vregs_pre = collect_multi_def_vregs(function);
     cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
-    if cleanup::fold_boolean_branches(function, &multi_def_vregs_pre) {
+    if cleanup::fold_boolean_branches(function, environment, &multi_def_vregs_pre) {
         cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
     }
     let empty_non_escaping = HashSet::new();
@@ -1660,7 +1660,7 @@ fn promote_function(
 
     let post_multi_def = collect_multi_def_vregs(function);
     cleanup::fold_scalar_immediates(function, environment, keys, &post_multi_def);
-    if cleanup::fold_boolean_branches(function, &post_multi_def) {
+    if cleanup::fold_boolean_branches(function, environment, &post_multi_def) {
         dce_and_copy_prop(
             function,
             &slot_sizes,
@@ -1739,7 +1739,7 @@ fn promote_function(
     if threaded || threaded_after || function.blocks.len() != blocks_before {
         let post_contract_multi_def = collect_multi_def_vregs(function);
         cleanup::fold_scalar_immediates(function, environment, keys, &post_contract_multi_def);
-        cleanup::fold_boolean_branches(function, &post_contract_multi_def);
+        cleanup::fold_boolean_branches(function, environment, &post_contract_multi_def);
         dce_and_copy_prop(
             function,
             &slot_sizes,
@@ -1749,7 +1749,7 @@ fn promote_function(
             &folded_ext_load_ids,
         );
         cleanup::fold_scalar_immediates(function, environment, keys, &post_contract_multi_def);
-        if cleanup::fold_boolean_branches(function, &post_contract_multi_def) {
+        if cleanup::fold_boolean_branches(function, environment, &post_contract_multi_def) {
             dce_and_copy_prop(
                 function,
                 &slot_sizes,

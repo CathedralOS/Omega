@@ -214,6 +214,13 @@ impl ValidatedTargetRegisterEnvironment {
         }
     }
 
+    pub fn admits_scalar_unsigned_immediate(&self, immediate: u64) -> bool {
+        match self.parts.target.architecture {
+            Architecture::X86_64 => immediate <= i32::MAX as u64,
+            Architecture::Aarch64 => immediate <= 4095,
+        }
+    }
+
     pub fn physical(&self) -> &ValidatedPhysicalRegisterModel {
         self.parts.physical
     }

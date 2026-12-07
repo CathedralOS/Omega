@@ -578,7 +578,7 @@ pub(super) fn fold_scalar_immediates(
                                 );
                                 consts.remove(&dst);
                                 continue;
-                            } else if c <= 4095
+                            } else if environment.admits_scalar_unsigned_immediate(c)
                                 && let (Some(key), Some(row)) = (ao_key, ao_row)
                                 && is_untied(row, 2)
                             {
@@ -609,7 +609,7 @@ pub(super) fn fold_scalar_immediates(
                             .map(|c| (lhs, c))
                             .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
                         if let Some((base, c)) = imm_pair
-                            && c <= 4095
+                            && environment.admits_scalar_unsigned_immediate(c)
                             && let Some(row) = add_imm_row
                             && is_untied(row, 2)
                         {
@@ -636,7 +636,7 @@ pub(super) fn fold_scalar_immediates(
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
                         if let Some(&c) = consts.get(&rhs)
-                            && c <= 4095
+                            && environment.admits_scalar_unsigned_immediate(c)
                             && let Some(row) = sub_imm_row
                             && is_untied(row, 2)
                         {
@@ -671,7 +671,7 @@ pub(super) fn fold_scalar_immediates(
                                     &[lhs],
                                 );
                                 continue;
-                            } else if c <= 4095
+                            } else if environment.admits_scalar_unsigned_immediate(c)
                                 && let Some(row) = cmp_imm_row
                                 && is_untied(row, 1)
                             {
@@ -832,6 +832,7 @@ pub(super) fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstr
 /// ConditionalBranch` directly into `Compare + ConditionalBranch*`.
 pub(super) fn fold_boolean_branches(
     function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
     multi_def_vregs: &HashSet<VirtualRegisterId>,
 ) -> bool {
     let mut changed = false;
@@ -1161,13 +1162,14 @@ pub(super) fn fold_boolean_branches(
                     } else if let SelectedInstructionKind::CompareI64Immediate { immediate } =
                         cmp_base.kind
                         && let Some(imm) = integer_value_to_u64(immediate)
-                        && imm < 4095
+                        && let Some(bumped) = imm.checked_add(1)
+                        && environment.admits_scalar_unsigned_immediate(bumped)
                     {
                         if !true_is_when_zero {
                             Some(BooleanBranchFoldPlan::LessThan {
                                 signed,
                                 swap_cmp_operands: false,
-                                bump_imm: Some(imm + 1),
+                                bump_imm: Some(bumped),
                                 invert_branch: false,
                             })
                         } else if can_invert {
