@@ -617,7 +617,7 @@ fn visit_successor_values(
     }
 }
 
-fn visit_terminator_values(
+pub(crate) fn visit_terminator_values(
     terminator: &legalized_operations::LegalizedScalarTerminator,
     mut visit: impl FnMut(semantic_vocabulary::ValueId),
 ) {

@@ -89,6 +89,8 @@ pub(crate) fn with_builder(
         wide_definitions: vec![],
         scalar_float_plan: Default::default(),
         live_float_registers: Default::default(),
+        conversion_alias_plan: Default::default(),
+        available_addresses: Default::default(),
         branch_compare_inverted: false,
     };
     let row = LegalizedScalarInstruction {

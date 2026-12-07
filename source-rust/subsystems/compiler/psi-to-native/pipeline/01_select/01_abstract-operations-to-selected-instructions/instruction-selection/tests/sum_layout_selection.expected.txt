@@ -57,7 +57,6 @@ access offset=4 count=4
 == membership-behind-pointer
 block SelectedBlockId(0) Source(BlockId(1))
   CopyI64
-  CopyI64
   Load64 { byte_offset: 0 }
   Load32 { byte_offset: 0 }
   MaterializeI64 Unsigned(0)

@@ -186,6 +186,12 @@ pub(crate) fn scale_by_stride(
     if stride == 1 {
         return Ok(index_register);
     }
+    if scale_provenance.as_data().work.is_empty()
+        && materialize_provenance.as_data().work.is_empty()
+        && let Some(cached) = builder.lookup_scaled_index(index_register, stride)
+    {
+        return Ok(cached);
+    }
     let scaled = transport_register(builder, place, byte_offset)?;
     if stride.is_power_of_two() {
         let shift = stride.trailing_zeros() as u8;
@@ -196,6 +202,7 @@ pub(crate) fn scale_by_stride(
                 &[index_register, scaled],
                 scale_provenance,
             )?;
+            builder.record_scaled_index(index_register, stride, scaled);
             return Ok(scaled);
         }
     }
@@ -211,6 +218,7 @@ pub(crate) fn scale_by_stride(
         &[index_register, stride_register, scaled],
         scale_provenance,
     )?;
+    builder.record_scaled_index(index_register, stride, scaled);
     Ok(scaled)
 }
 
@@ -316,8 +324,21 @@ pub(crate) fn place_pointer_at_site(
         builder.emit_local_frame_address(home.id, pointer, provenance.clone())?;
         pointer
     };
+    if byte_offset == 0 && provenance.as_data().work.is_empty() {
+        return Ok(input);
+    }
+    if byte_offset != 0
+        && provenance.as_data().work.is_empty()
+        && let Some(cached) = builder.lookup_offset_address(input, byte_offset)
+    {
+        return Ok(cached);
+    }
     let output = transport_register(builder, place, byte_offset)?;
-    transport_at_byte_offset(builder, input, output, byte_offset, provenance)
+    let address = transport_at_byte_offset(builder, input, output, byte_offset, provenance)?;
+    if byte_offset != 0 {
+        builder.record_offset_address(input, byte_offset, address);
+    }
+    Ok(address)
 }
 
 pub(crate) fn view_element_pointer(
@@ -329,14 +350,22 @@ pub(crate) fn view_element_pointer(
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let input = runtime_address::projection_base(source, builder, row, place, byte_offset)?
         .ok_or_else(|| invalid())?;
+    let provenance = invocation_provenance(row);
+    if byte_offset == 0 && provenance.as_data().work.is_empty() {
+        return Ok(input);
+    }
+    if byte_offset != 0
+        && provenance.as_data().work.is_empty()
+        && let Some(cached) = builder.lookup_offset_address(input, byte_offset)
+    {
+        return Ok(cached);
+    }
     let output = transport_register(builder, place, byte_offset)?;
-    transport_at_byte_offset(
-        builder,
-        input,
-        output,
-        byte_offset,
-        invocation_provenance(row),
-    )
+    let address = transport_at_byte_offset(builder, input, output, byte_offset, provenance)?;
+    if byte_offset != 0 {
+        builder.record_offset_address(input, byte_offset, address);
+    }
+    Ok(address)
 }
 
 pub(crate) fn operation(
@@ -573,8 +602,14 @@ pub(crate) fn displaced_memory_pointer(
     {
         return Ok((pointer, byte_offset));
     }
+    if provenance.as_data().work.is_empty()
+        && let Some(cached) = builder.lookup_offset_address(pointer, byte_offset)
+    {
+        return Ok((cached, 0));
+    }
     let address = transport_register(builder, place, byte_offset)?;
     builder.emit_address_offset(byte_offset, pointer, address, provenance)?;
+    builder.record_offset_address(pointer, byte_offset, address);
     Ok((address, 0))
 }
 
