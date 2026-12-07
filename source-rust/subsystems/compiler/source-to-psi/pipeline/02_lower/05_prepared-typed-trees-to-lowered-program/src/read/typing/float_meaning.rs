@@ -150,7 +150,7 @@ impl Program<'_> {
                 let (source, supplied) = self
                     .clause_term(id, scope, *argument, ClauseUse::Scalar(Some(expected)))?
                     .scalar(id)?;
-                if supplied.scalar() != Some(expected) {
+                if supplied != crate::body::ValueType::plain(expected) {
                     return Err(crate::reject(
                         id,
                         crate::SourceOrigin::of(typed.expression_table.source_span(*argument)),
@@ -417,7 +417,7 @@ impl Program<'_> {
                     let (term, supplied) = self
                         .clause_term(id, scope, argument, ClauseUse::Scalar(Some(expected)))?
                         .scalar(id)?;
-                    if supplied.scalar() != Some(expected) {
+                    if supplied != crate::body::ValueType::plain(expected) {
                         return Err(crate::reject(
                             id,
                             crate::SourceOrigin::of(typed.expression_table.source_span(argument)),

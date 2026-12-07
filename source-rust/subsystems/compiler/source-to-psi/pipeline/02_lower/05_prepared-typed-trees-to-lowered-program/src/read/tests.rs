@@ -4024,6 +4024,8 @@ fn clause_call_and_packed_dispatch_violations_reject_instead_of_refusing_unsuppo
                 access: ReferenceAccess::Mutable,
             }));
 
+    let u8_name = make_name(&mut typed, u8_arg, "u8_arg");
+    let one_u8_name_arg = typed.expression_table.insert_expression_handles([u8_name]);
     let one_u8_arg = typed.expression_table.insert_expression_handles([u8_lit]);
     let one_bool_arg = typed.expression_table.insert_expression_handles([bool_lit]);
     let one_other_arg = typed
@@ -4041,6 +4043,11 @@ fn clause_call_and_packed_dispatch_violations_reject_instead_of_refusing_unsuppo
     let call_valid_helper = TableCallExpression {
         target_symbol: helper,
         arguments: one_u8_arg,
+        ..Default::default()
+    };
+    let call_u8_name = TableCallExpression {
+        target_symbol: helper,
+        arguments: one_u8_name_arg,
         ..Default::default()
     };
     let call_wrong_arity = TableCallExpression {
@@ -4223,6 +4230,43 @@ fn clause_call_and_packed_dispatch_violations_reject_instead_of_refusing_unsuppo
             .bind_call_arguments(id, &scope, &call_wrong_scalar, &mut bad_type_bound)
             .unwrap_err(),
         "scalar carrier `bool` but the parameter it is passed for requires `u8`",
+    );
+
+    let qualified_u8_slots = [Slot {
+        symbol: u8_arg,
+        value_type: crate::body::ValueType::Scalar(
+            u8_scalar,
+            crate::body::Qualification {
+                policy: Some(crate::body::Policy::Wrapping),
+                domains: crate::body::DomainSet::EMPTY,
+            },
+        ),
+        assignable: false,
+        homed: false,
+        erased: false,
+        borrowed: None,
+        borrowed_regions: crate::body::Regions::NONE,
+    }];
+    let qualified_u8_values = [Some(ValueId::new(1).unwrap())];
+    let qualified_scope = ClauseScope {
+        logical: None,
+        subject: None,
+        formal_fields: true,
+        slots: &qualified_u8_slots,
+        values: &qualified_u8_values,
+        bound: &[],
+        owner: caller,
+        result: ResultTerm::Absent("result in test"),
+    };
+    let mut bad_qual_bound = [(
+        helper_param,
+        ScalarTerm::value(ValueId::new(1).unwrap(), u8_scalar),
+    )];
+    expect_violation(
+        program
+            .bind_call_arguments(id, &qualified_scope, &call_u8_name, &mut bad_qual_bound)
+            .unwrap_err(),
+        "Wrapping",
     );
 }
 

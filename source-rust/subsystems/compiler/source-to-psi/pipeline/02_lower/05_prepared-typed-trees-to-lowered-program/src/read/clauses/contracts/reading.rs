@@ -185,8 +185,8 @@ impl Program<'_> {
                                         ClauseUse::Scalar(Some(u8_ty)),
                                     )?
                                     .scalar(id)?;
-                                if port_ty.scalar() != Some(u16_ty)
-                                    || byte_ty.scalar() != Some(u8_ty)
+                                if port_ty != ValueType::plain(u16_ty)
+                                    || byte_ty != ValueType::plain(u8_ty)
                                 {
                                     return Err(crate::reject(
                                         id,
@@ -228,8 +228,8 @@ impl Program<'_> {
                                         ClauseUse::Scalar(Some(u64_ty)),
                                     )?
                                     .scalar(id)?;
-                                if index_ty.scalar() != Some(u32_ty)
-                                    || value_ty.scalar() != Some(u64_ty)
+                                if index_ty != ValueType::plain(u32_ty)
+                                    || value_ty != ValueType::plain(u64_ty)
                                 {
                                     return Err(crate::reject(
                                         id,
