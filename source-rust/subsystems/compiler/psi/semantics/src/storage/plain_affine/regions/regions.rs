@@ -530,8 +530,8 @@ impl Region {
     }
 }
 
-pub(super) fn owned_qualification_region(
-    types: &[terminal_psi::StructuralTypeDeclaration],
+pub(super) fn owned_qualification_region<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
     root: semantic_vocabulary::StructuralTypeId,
     path: &[terminal_psi::StructuralPathSegment],
 ) -> Option<Option<Vec<Segment>>> {
@@ -539,7 +539,7 @@ pub(super) fn owned_qualification_region(
         .iter()
         .position(|step| *step == terminal_psi::StructuralPathSegment::Referent)
         && let Some((_, descriptor)) =
-            crate::canonical_static_projection(types.iter(), root, &path[..at])
+            crate::canonical_static_projection(types.clone(), root, &path[..at])
         && matches!(
             descriptor.shape,
             terminal_psi::StructuralTypeShape::Reference { .. }
@@ -547,7 +547,7 @@ pub(super) fn owned_qualification_region(
     {
         return None;
     }
-    Some(crate::canonical_inline_region(types.iter(), root, path))
+    Some(crate::canonical_inline_region(types, root, path))
 }
 
 impl Decomposition {
@@ -700,29 +700,14 @@ impl WindowBacking {
     }
 }
 
-pub(super) fn lookup_structural_type(
-    types: &[StructuralTypeDeclaration],
-    id: StructuralTypeId,
-) -> Option<&StructuralTypeDeclaration> {
-    let raw = usize::try_from(id.get()).ok();
-    raw.and_then(|pos| pos.checked_sub(1))
-        .and_then(|pos| types.get(pos))
-        .filter(|declaration| declaration.id == id)
-        .or_else(|| {
-            raw.and_then(|pos| types.get(pos))
-                .filter(|declaration| declaration.id == id)
-        })
-        .or_else(|| types.iter().find(|declaration| declaration.id == id))
-}
-
 pub(super) fn affine_path_tip<'a>(
-    types: &'a [StructuralTypeDeclaration],
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'a>,
     mut root: StructuralTypeId,
     path: &[AffineSegment],
 ) -> Option<&'a StructuralTypeDeclaration> {
     let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
     for segment in path {
-        let declaration = lookup_structural_type(types, root)?;
+        let declaration = types.find(root)?;
         match segment {
             AffineSegment::Static(Segment::Referent) | AffineSegment::Window { .. } => return None,
             AffineSegment::Static(Segment::Case(case_id)) => {
@@ -752,7 +737,7 @@ pub(super) fn affine_path_tip<'a>(
                         || (leaf.atomic_cell_type().is_some()
                             && field.inline_carrier.is_some()) =>
                     {
-                        let carrier = lookup_structural_type(types, field.inline_carrier?)?;
+                        let carrier = types.find(field.inline_carrier?)?;
                         crate::inline_carrier_declaration(std::iter::once(carrier), field)?.id
                     }
                     _ => return None,
@@ -772,11 +757,11 @@ pub(super) fn affine_path_tip<'a>(
     if case_fields.is_some() {
         return None;
     }
-    lookup_structural_type(types, root)
+    types.find(root)
 }
 
 pub(super) fn canonical_affine_inline_region(
-    types: &[StructuralTypeDeclaration],
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<Vec<AffineSegment>> {
@@ -784,7 +769,7 @@ pub(super) fn canonical_affine_inline_region(
         .iter()
         .any(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
     {
-        return crate::canonical_inline_region(types.iter(), root, path)
+        return crate::canonical_inline_region(types, root, path)
             .map(|canonical| static_path(&canonical));
     }
     enum Position {
@@ -798,7 +783,7 @@ pub(super) fn canonical_affine_inline_region(
         let Position::Declared(current) = position else {
             return None;
         };
-        let declaration = lookup_structural_type(types, current)?;
+        let declaration = types.find(current)?;
         if let StructuralPathSegment::Case(case_id) = segment {
             if payload_fields.is_some() {
                 return None;
@@ -828,7 +813,7 @@ pub(super) fn canonical_affine_inline_region(
                         Position::Declared(*child)
                     }
                     leaf if leaf.atomic_cell_type().is_some() && field.inline_carrier.is_some() => {
-                        let carrier = lookup_structural_type(types, field.inline_carrier?)?;
+                        let carrier = types.find(field.inline_carrier?)?;
                         Position::Declared(
                             crate::inline_carrier_declaration(std::iter::once(carrier), field)?.id,
                         )
@@ -836,7 +821,7 @@ pub(super) fn canonical_affine_inline_region(
                     leaf if leaf.byte_sequence_carrier().is_some() => {
                         match leaf.byte_sequence_carrier().expect("checked above") {
                             terminal_psi::ByteSequenceCarrier::BoundedOwned { .. } => {
-                                let carrier = lookup_structural_type(types, field.inline_carrier?)?;
+                                let carrier = types.find(field.inline_carrier?)?;
                                 Position::Declared(
                                     crate::inline_carrier_declaration(
                                         std::iter::once(carrier),
@@ -884,7 +869,7 @@ pub(super) fn canonical_affine_inline_region(
 }
 
 pub(super) fn vacant_region_with(
-    types: &[StructuralTypeDeclaration],
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root_type: StructuralTypeId,
     region: &Region,
     path: &[AffineSegment],
@@ -912,13 +897,12 @@ pub(super) fn vacant_region_with(
         let Some(static_path) = to_static_path(&path) else {
             return Ok(false);
         };
-        let storage =
-            crate::canonical_structural_storage_path(types.iter(), selected_type, &static_path)
-                .ok_or(Error::malformed("vacancy has an untyped missing child"))?;
+        let storage = crate::canonical_structural_storage_path(types, selected_type, &static_path)
+            .ok_or(Error::malformed("vacancy has an untyped missing child"))?;
         missing.insert(storage);
     }
     Ok(crate::structural_region_is_vacant(
-        types,
+        types.types(),
         selected_type,
         &missing,
         &[],
@@ -927,7 +911,7 @@ pub(super) fn vacant_region_with(
 }
 
 pub(super) fn classify_store(
-    types: &[StructuralTypeDeclaration],
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root_type: StructuralTypeId,
     region: &Region,
     path: &[AffineSegment],

@@ -3,8 +3,8 @@ use super::*;
 /// The inline array whose established contents a retained runtime selector
 /// needs. It covers any element the operation could select, so it grants no
 /// exact extraction or vacant initialization.
-pub(crate) fn runtime_array_region(
-    types: &[StructuralTypeDeclaration],
+pub(crate) fn runtime_array_region<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<Vec<Segment>> {
@@ -12,12 +12,12 @@ pub(crate) fn runtime_array_region(
         .iter()
         .position(|segment| segment.runtime_index().is_some())?;
     let (array, indexed_type) =
-        crate::canonical_static_projection(types.iter(), root, &path[..indexed])?;
+        crate::canonical_static_projection(types.clone(), root, &path[..indexed])?;
     // An element view's elements are outside the storage that holds the
     // view. Only a fixed inline array's region covers its elements.
     (matches!(indexed_type.shape, StructuralTypeShape::FixedArray { .. })
         && matches!(
-            crate::runtime_read_projection_tip(types.iter(), root, path),
+            crate::runtime_read_projection_tip(types, root, path),
             Some(crate::Position::Declared(_) | crate::Position::ScalarField(_))
         ))
     .then_some(array)
@@ -255,7 +255,7 @@ pub(super) fn reference_backing_uses(
 
 pub(super) fn live_entries(
     machine: &TerminalMachine,
-    types: &[StructuralTypeDeclaration],
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     reference_candidates: Option<&crate::reference_ends::Candidates>,
     reference_backing: &std::collections::BTreeMap<
         crate::descriptor_lifetimes::DescriptorPosition,
@@ -273,7 +273,7 @@ pub(super) fn live_entries(
     for block in &machine.blocks {
         for parameter in &block.structural_parameters {
             if parameter.access == StructuralAccess::Owned
-                || crate::descriptor_results::is_descriptor(types.iter(), parameter.structural_type)
+                || types.is_descriptor(parameter.structural_type)
             {
                 continue;
             }
@@ -466,6 +466,7 @@ pub fn borrowed_address_liveness(
     machine: &TerminalMachine,
     types: &[StructuralTypeDeclaration],
 ) -> Result<BorrowedAddressLiveness, Error> {
+    let type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
     let mut headers = IdSet::new();
     let mut header_places = Vec::new();
     for block in &machine.blocks {
@@ -488,9 +489,11 @@ pub fn borrowed_address_liveness(
                     "borrowed address header has another block owner",
                 ));
             }
-            crate::structural_declaration(types.iter(), parameter.structural_type).ok_or(
-                Error::malformed("borrowed address header lost its declared carrier"),
-            )?;
+            type_index
+                .find(parameter.structural_type)
+                .ok_or(Error::malformed(
+                    "borrowed address header lost its declared carrier",
+                ))?;
             if crate::descriptor_results::DescriptorSlotKind::BorrowedStorage
                 .borrows_inline_storage(types, parameter.place, parameter.structural_type)
                 && headers.insert(parameter.place)
@@ -507,7 +510,7 @@ pub fn borrowed_address_liveness(
         return Ok(result);
     }
     let backing = Default::default();
-    let live = live_entries(machine, types, None, &backing)?;
+    let live = live_entries(machine, &type_index, None, &backing)?;
     for block in &machine.blocks {
         let end = u32::try_from(block.operations.len())
             .map_err(|_| Error::malformed("reference observation position overflows"))?;

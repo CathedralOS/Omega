@@ -546,7 +546,7 @@ fn publish_claims(contract: &mut MachineContract, cache: &mut Catalogues<'_>) ->
 /// possible new claims to the exact region of the caller that it borrowed.
 fn prepare_loan_completions(
     machine: &TerminalMachine,
-    types: &[StructuralTypeDeclaration],
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     cache: &mut Catalogues<'_>,
     mode: Mode,
     next: &mut u64,
@@ -567,11 +567,10 @@ fn prepare_loan_completions(
                 .ok_or(Error::malformed(
                     "exclusive call argument has no storage type",
                 ))?;
-            if !crate::projection_stays_in_inline_storage(types.iter(), root, &argument.path) {
+            if !crate::projection_stays_in_inline_storage(types, root, &argument.path) {
                 continue;
             }
-            let Some(subject) =
-                crate::runtime_structural_path_tip(types.iter(), root, &argument.path)
+            let Some(subject) = crate::runtime_structural_path_tip(types, root, &argument.path)
             else {
                 continue;
             };
@@ -681,14 +680,25 @@ impl<'types> Flow<'types> {
         self.mode == Mode::Verify
     }
 
+    #[cfg(test)]
     pub fn new(
         machine: &TerminalMachine,
         types: &'types [StructuralTypeDeclaration],
         mode: Mode,
         stable_field: impl Fn(&Op) -> Option<(Kind, Option<StructuralTypeId>)>,
     ) -> Result<(Self, ClaimsState), Error> {
+        let index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
+        Self::new_indexed(machine, &index, mode, stable_field)
+    }
+
+    pub fn new_indexed(
+        machine: &TerminalMachine,
+        types: &crate::descriptor_lifetimes::StructuralTypeIndex<'types>,
+        mode: Mode,
+        stable_field: impl Fn(&Op) -> Option<(Kind, Option<StructuralTypeId>)>,
+    ) -> Result<(Self, ClaimsState), Error> {
         let mut contract = machine.contract.clone();
-        let mut cache = Catalogues::new(types)?;
+        let mut cache = Catalogues::new(types.types())?;
         if mode == Mode::Publish {
             publish_claims(&mut contract, &mut cache)?;
         }
@@ -962,6 +972,7 @@ impl<'types> Flow<'types> {
             return Err(Error::malformed("claim returns repeat an edge"));
         }
         let mut disposable_type_parameter_types = types
+            .types()
             .iter()
             .filter(|decl| {
                 matches!(decl.shape, terminal_psi::StructuralTypeShape::TypeParameter)
@@ -1437,14 +1448,15 @@ impl<'types> Flow<'types> {
         window: Option<&(PlaceId, Vec<Path>)>,
         settled: bool,
     ) -> Result<(), Error> {
-        self.operation_with_indices(state, operation, types, roots, window, settled, |_| None)
+        let index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
+        self.operation_with_indices(state, operation, &index, roots, window, settled, |_| None)
     }
 
     pub fn operation_with_indices(
         &mut self,
         state: &mut ClaimsState,
         operation: &Operation,
-        types: &[StructuralTypeDeclaration],
+        types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
         roots: &[Option<super::Root>],
         window: Option<&(PlaceId, Vec<Path>)>,
         settled: bool,
@@ -1644,7 +1656,7 @@ impl<'types> Flow<'types> {
             match &operation.kind {
                 Op::DecomposeStructuralValue { subject } => {
                     let selected = crate::runtime_structural_path_tip(
-                        types.iter(),
+                        types,
                         root_type(subject.place)?,
                         &subject.path,
                     )
@@ -1765,11 +1777,9 @@ impl<'types> Flow<'types> {
                 }
                 Op::EstablishRecord { fields } | Op::EstablishStructuralCase { fields, .. } => {
                     if let Some(result) = operation.result.as_structural() {
-                        let owner =
-                            terminal_psi::find_structural_type(types, result.structural_type)
-                                .ok_or_else(|| {
-                                    Error::malformed("claim constructor has no declared carrier")
-                                })?;
+                        let owner = types.find(result.structural_type).ok_or_else(|| {
+                            Error::malformed("claim constructor has no declared carrier")
+                        })?;
                         let (case, _) = operation
                             .kind
                             .constructor_fields()
@@ -1846,7 +1856,7 @@ impl<'types> Flow<'types> {
                 Op::StructuralLeafCopy { source, path } => {
                     for claim in state.at(*source) {
                         let overlaps = crate::structural_claim_paths_may_overlap(
-                            types.iter(),
+                            types,
                             root_type(*source)?,
                             &claim.path,
                             path,

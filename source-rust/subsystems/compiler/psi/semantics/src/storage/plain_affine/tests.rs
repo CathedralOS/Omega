@@ -122,7 +122,8 @@ fn a_successor_can_reborrow_a_stored_view_into_a_canonical_header() {
             ..base.clone()
         };
         let types = [source, target, base.clone(), other_element];
-        validate_successor(&machine, &types, &[root], id(2), &[argument], None).is_ok()
+        let type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+        validate_successor(&machine, &type_index, &[root], id(2), &[argument], None).is_ok()
     };
     assert!(accepts(view(1, 3, Some(MutableBorrow)), view(2, 3, None)));
     assert!(!accepts(view(1, 3, Some(SharedBorrow)), view(2, 3, None)));
@@ -824,7 +825,8 @@ fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
         types[index].no_code_affine_cleanup = false;
         types[index].descriptor_cleanup = false;
     }
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.dispositions = vec![Some(false), Some(true), Some(false)];
     let mut residual = Region::new(true);
     residual.set(&[field(1)], false);
@@ -986,7 +988,8 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
 #[test]
 fn a_join_cannot_discard_a_live_transfer_only_residual() {
     let types = transfer_only_types(true);
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.dispositions.fill(Some(false));
     let held = Region::new(true);
     let mut joined = held.clone();
@@ -1007,7 +1010,8 @@ fn a_join_cannot_discard_a_live_transfer_only_residual() {
 #[test]
 fn only_an_empty_nondroppable_home_can_retire_without_disposing_a_value() {
     let types = transfer_only_types(false);
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.dispositions.fill(Some(false));
     let mut region = Region::new(true);
     assert!(analysis.dispose(id(1), &region, 0).is_err());
@@ -1030,7 +1034,9 @@ fn only_an_empty_nondroppable_home_can_retire_without_disposing_a_value() {
     intrinsic_types[0].owns_linear_claim = true;
     crate::owned_structure::validate_intrinsic_claim_roots(&intrinsic_types)
         .expect("the outer value owns a claim independently of its affine fields");
-    let mut intrinsic = owned_analysis(&intrinsic_types);
+    let intrinsic_type_index =
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&intrinsic_types);
+    let mut intrinsic = owned_analysis(&intrinsic_type_index);
     intrinsic.roots[0].as_mut().unwrap().multiplicity =
         terminal_psi::StructuralMultiplicity::Linear;
     intrinsic.dispositions.fill(Some(false));
@@ -1362,12 +1368,13 @@ fn a_backedge_keeps_candidate_and_backing_uses_live_until_their_definition() {
         }],
     )]);
     let backing = [((id(2), 1), vec![id(2)])].into();
+    let empty_types = crate::descriptor_lifetimes::StructuralTypeIndex::new(&[]);
     for (candidates, backing, live_across_loop) in [
         (None, &Default::default(), false),
         (Some(&candidates), &Default::default(), true),
         (None, &backing, true),
     ] {
-        let live = live_entries(&machine, &[], candidates, backing).unwrap();
+        let live = live_entries(&machine, &empty_types, candidates, backing).unwrap();
         assert_eq!(live[2].contains(id(2)), live_across_loop);
         assert_eq!(live[0].contains(id(2)), live_across_loop);
         assert!(live[2].contains(id(3)));
@@ -1621,11 +1628,12 @@ fn a_byte_element_successor_keeps_its_actual_scalar_and_access() {
         StructuralAccess::SharedBorrow,
         None,
     ))];
-    validate_successor(&machine, &types, &contracts, id(2), &arguments, None)
+    let type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    validate_successor(&machine, &type_index, &contracts, id(2), &arguments, None)
         .expect("the byte projection is the actual unqualified u8 scalar");
     machine.blocks[1].structural_parameters[0].structural_type = id(3);
     assert!(
-        validate_successor(&machine, &types, &contracts, id(2), &arguments, None).is_err(),
+        validate_successor(&machine, &type_index, &contracts, id(2), &arguments, None).is_err(),
         "a byte address cannot become a u16 address from the destination header"
     );
     machine.blocks[1].structural_parameters[0].structural_type = id(2);
@@ -1633,7 +1641,7 @@ fn a_byte_element_successor_keeps_its_actual_scalar_and_access() {
     let mut exclusive = arguments;
     exclusive[0].access = StructuralAccess::MutableBorrow;
     assert!(
-        validate_successor(&machine, &types, &contracts, id(2), &exclusive, None).is_err(),
+        validate_successor(&machine, &type_index, &contracts, id(2), &exclusive, None).is_err(),
         "a matching scalar type cannot strengthen the source view's permission"
     );
 }
@@ -1919,7 +1927,8 @@ fn ended_nominal_wrapper_disposes_only_remaining_components_in_reverse_order() {
     });
     types[0].no_code_affine_cleanup = false;
     types[0].descriptor_cleanup = false;
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     let mut region = Region::new(true);
     region.partition(&[]);
     assert_eq!(
@@ -1994,11 +2003,15 @@ pub(super) fn reconvergence_types() -> [StructuralTypeDeclaration; 3] {
     ]
 }
 
-pub(super) fn owned_analysis(types: &[StructuralTypeDeclaration]) -> Analysis<'_> {
+pub(super) fn owned_analysis<'a>(
+    type_index: &'a crate::descriptor_lifetimes::StructuralTypeIndex<'a>,
+) -> Analysis<'a> {
+    let types = type_index.types();
     Analysis {
         module: None,
         fences: None,
         types,
+        type_index,
         dispositions: vec![Some(true); types.len()],
         placed_transfers: false,
         resolving_formations: Vec::new(),
@@ -2063,7 +2076,8 @@ fn an_invalid_last_use_path_keeps_its_scheduled_operation() {
             unproved_case: None,
         }],
     )]);
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.reference_candidates = Some(&candidates);
     let state = State {
         erased_sources: Default::default(),
@@ -2098,7 +2112,8 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
         access: StructuralAccess::MutableBorrow,
     };
     let place = PlaceId::new(1).unwrap();
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     let mut state = State {
         erased_sources: Default::default(),
         regions: vec![Some(Region::new(true))],
@@ -2136,7 +2151,8 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
         matches!(analysis.unavailable.as_slice(), [Unavailable {site: Site::Operation(id), place: found, ..}]
         if *id == repeated.id && *found == place)
     );
-    let mut borrowed = owned_analysis(&types);
+    let borrowed_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut borrowed = owned_analysis(&borrowed_type_index);
     borrowed.roots[0].as_mut().unwrap().owned = false;
     let mut borrowed_state = State {
         erased_sources: Default::default(),
@@ -2163,7 +2179,8 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
     declarations[0].owns_linear_claim = true;
     declarations[0].no_code_affine_cleanup = false;
     declarations[0].descriptor_cleanup = false;
-    let mut analysis = owned_analysis(&declarations);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&declarations);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
     analysis.dispositions.fill(None);
     prepare_disposition(
@@ -2197,7 +2214,8 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
     declarations[1].owns_linear_claim = true;
     declarations[1].no_code_affine_cleanup = false;
     declarations[1].descriptor_cleanup = false;
-    let mut analysis = owned_analysis(&declarations);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&declarations);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
     analysis.dispositions.fill(None);
     prepare_disposition(
@@ -2224,16 +2242,16 @@ fn a_qualification_belongs_to_the_reference_backing_only_after_dereference() {
         access: StructuralAccess::MutableBorrow,
     };
     let field = Step::Field(TerminalIdentityIndex(1));
-    let inline = owned_qualification_region(&types, id(1), std::slice::from_ref(&field));
+    let inline = owned_qualification_region(types.iter(), id(1), std::slice::from_ref(&field));
     assert_eq!(inline, Some(Some(vec![Segment::Field(id(1))])));
     assert_eq!(
-        owned_qualification_region(&types, id(1), &[field.clone(), Step::Referent]),
+        owned_qualification_region(types.iter(), id(1), &[field.clone(), Step::Referent]),
         None,
     );
 
     // A malformed route cannot exempt an inline qualification from conservation.
     assert_eq!(
-        owned_qualification_region(&types, id(1), &[Step::Referent, field]),
+        owned_qualification_region(types.iter(), id(1), &[Step::Referent, field]),
         Some(None),
     );
 }
@@ -2272,7 +2290,8 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
             unproved_case: None,
         }],
     )]);
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.reference_candidates = Some(&candidates);
     let mut state = State {
         erased_sources: Default::default(),
@@ -2328,7 +2347,8 @@ fn a_reference_observation_needs_its_descriptor_without_owning_its_backing() {
         referent: StructuralTypeId::new(2).unwrap(),
         access: StructuralAccess::MutableBorrow,
     };
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     let place = PlaceId::new(1).unwrap();
     let site = Site::Operation(OperationId::new(1).unwrap());
     let mut state = State {
@@ -2389,7 +2409,8 @@ fn a_partly_moved_arrival_discards_only_the_nested_remainder_at_a_join() {
     // selected whole. Equalizing their retained owner must discard only
     // selected.second, leaving the sibling subtree and moved value alone.
     let types = reconvergence_types();
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     let mut partial = Region::new(true);
     partial.set(&[field(1), field(3)], false);
     let mut whole = Region::new(true);
@@ -2497,7 +2518,8 @@ fn a_scoped_array_partition_does_not_enumerate_untouched_elements() {
 #[test]
 fn rebuilt_children_cannot_be_erased_as_an_absent_ancestor() {
     let types = reconvergence_types();
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     let mut partial = Region::new(true);
     partial.set(&[field(1)], false);
     partial.set(&[field(1), field(3)], true);
@@ -3435,7 +3457,8 @@ fn qualified_root_allows_whole_nominal_cleanup_but_refuses_component_cleanup() {
     cleanup.id = id(9);
     module.machines.push(cleanup);
 
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.module = Some(&module);
     analysis.roots[0].as_mut().unwrap().decomposition = Decomposition::QualifiedRoot;
 
@@ -3468,7 +3491,8 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
     types[0].no_code_affine_cleanup = false;
     types[0].descriptor_cleanup = false;
 
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.dispositions = vec![Some(
         prepare_disposition(
             &types,
@@ -3485,7 +3509,8 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
     );
 
     types[0].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
-    let mut linear = owned_analysis(&types);
+    let linear_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut linear = owned_analysis(&linear_type_index);
     linear.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
     linear.dispositions = vec![Some(
         prepare_disposition(
@@ -3513,7 +3538,8 @@ fn affine_type_parameter_component_allows_residual_discard_while_linear_componen
     types[1].no_code_affine_cleanup = false;
     types[1].descriptor_cleanup = false;
 
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.dispositions = vec![Some(
         prepare_disposition(
             &types,
@@ -3546,7 +3572,8 @@ fn affine_type_parameter_component_allows_residual_discard_while_linear_componen
     );
 
     types[1].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
-    let mut linear = owned_analysis(&types);
+    let linear_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut linear = owned_analysis(&linear_type_index);
     linear.dispositions = vec![Some(
         prepare_disposition(
             &types,
@@ -3641,7 +3668,8 @@ fn component_cleanup_transfers_only_the_qualifications_inside_its_owned_subject(
     module.machines.push(cleanup);
     module.types.structural_types = types.to_vec();
 
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.module = Some(&module);
     let mut opened = Region::new(true);
     opened.partition(&[]);
@@ -3693,7 +3721,8 @@ fn missing_module_handoffs_and_borrowed_window_join_violations_classify_precisel
 
     // 2. Checking a fenced call while a borrowed window is open without a module is malformed.
     let plain_types = reconvergence_types();
-    let mut analysis = owned_analysis(&plain_types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&plain_types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.roots[0].as_mut().unwrap().owned = false;
     analysis.roots[0].as_mut().unwrap().parameter = true;
     analysis.roots[0].as_mut().unwrap().affine = true;
@@ -3787,7 +3816,8 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
     module.machines.push(machine.clone());
 
     // 1. Decomposing a borrowed (non-owned) subject rejects as Violation, not Unsupported.
-    let mut analysis = owned_analysis(&types);
+    let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&analysis_type_index);
     analysis.module = Some(&module);
     analysis.body = Some(&module.machines[0]);
     let mut state = State::default();
@@ -3832,7 +3862,8 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
     ));
 
     // 3. MoveStructuralField on a shared (non-owned, non-exclusive) tracked root rejects as Violation.
-    let mut shared_analysis = owned_analysis(&types);
+    let shared_analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut shared_analysis = owned_analysis(&shared_analysis_type_index);
     shared_analysis.roots[0].as_mut().unwrap().owned = false;
     shared_analysis.roots[0].as_mut().unwrap().exclusive = false;
     let mut shared_state = State::default();
@@ -3891,7 +3922,9 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
     let mut cleanup_module = TerminalModule::declarations();
     cleanup_module.types.structural_types = cleanup_types.to_vec();
     cleanup_module.machines.push(machine);
-    let mut cleanup_analysis = owned_analysis(&cleanup_types);
+    let cleanup_analysis_type_index =
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&cleanup_types);
+    let mut cleanup_analysis = owned_analysis(&cleanup_analysis_type_index);
     cleanup_analysis.module = Some(&cleanup_module);
     let mut actions = Vec::new();
     assert!(matches!(

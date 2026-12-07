@@ -5,7 +5,7 @@ use terminal_psi::{
 };
 
 pub fn structural_claim_paths_may_overlap<'types>(
-    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declarations: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     left: &[StructuralPathSegment],
     right: &[StructuralPathSegment],

@@ -59,6 +59,25 @@ impl BorrowedStorageClosure for crate::module_analyses::ModuleAnalyses<'_> {
     }
 }
 
+pub(super) enum MachineTypeIndex<'s> {
+    Borrowed(&'s crate::descriptor_lifetimes::StructuralTypeIndex<'s>),
+    Owned(std::cell::OnceCell<crate::descriptor_lifetimes::StructuralTypeIndex<'s>>),
+}
+
+impl<'s> MachineTypeIndex<'s> {
+    fn get(
+        &self,
+        types: &'s [StructuralTypeDeclaration],
+    ) -> &crate::descriptor_lifetimes::StructuralTypeIndex<'s> {
+        match self {
+            Self::Borrowed(index) => index,
+            Self::Owned(cell) => {
+                cell.get_or_init(|| crate::descriptor_lifetimes::StructuralTypeIndex::new(types))
+            }
+        }
+    }
+}
+
 /// The affine walks of one machine in one module. Every walk that needs
 /// conditional storage reads the same borrowed-storage graph, built from
 /// this machine; the first walk builds it and later walks reuse it. A walk
@@ -79,6 +98,9 @@ pub struct MachineAffine<'s> {
             crate::descriptor_results::DescriptorGraphError,
         >,
     >,
+    /// Pre-indexed structural type declarations shared from `ModuleAnalyses`,
+    /// or built lazily on first walk when constructed standalone.
+    pub(super) type_index: MachineTypeIndex<'s>,
     /// The call fences and type permissions of the bundle, shared by every
     /// walk over its module.
     pub(super) shared: Option<(&'s fences::CallFences<'s>, &'s TypePermissions)>,
@@ -107,6 +129,7 @@ impl<'s> MachineAffine<'s> {
             analyses: None,
             nominal_calls: &[],
             graph: std::cell::OnceCell::new(),
+            type_index: MachineTypeIndex::Owned(std::cell::OnceCell::new()),
             shared: None,
             fences: fences::CallFences::new(module),
         })
@@ -124,9 +147,14 @@ impl<'s> MachineAffine<'s> {
             analyses: Some(analyses),
             nominal_calls: analyses.nominal_calls,
             graph: std::cell::OnceCell::new(),
+            type_index: MachineTypeIndex::Borrowed(analyses.types()),
             shared: Some((&analyses.fences, &analyses.type_permissions)),
             fences: fences::CallFences::new(module),
         })
+    }
+
+    pub(super) fn type_index(&self) -> &crate::descriptor_lifetimes::StructuralTypeIndex<'s> {
+        self.type_index.get(&self.module.types.structural_types)
     }
 
     /// The bundle's call fences, so every walk over the module shares one;

@@ -1,4 +1,3 @@
-use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{OperationId, PlaceId, StructuralTypeId};
 use terminal_psi::StructuralRecordStorage;
 use terminal_psi::{
@@ -162,26 +161,24 @@ pub enum StructuralStoreValueError {
 }
 
 pub fn discardable_store_value<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     identity: StructuralTypeId,
     multiplicity: StructuralMultiplicity,
     has_claims: bool,
 ) -> bool {
-    let descriptor_cleanup = types
-        .clone()
-        .any(|declaration| declaration.id == identity && declaration.descriptor_cleanup);
+    let Some(declaration) = types.unique(identity) else {
+        return false;
+    };
+    let descriptor_cleanup = declaration.descriptor_cleanup;
     (multiplicity == StructuralMultiplicity::Unrestricted
         || multiplicity == StructuralMultiplicity::Affine
-            && types.clone().any(|declaration| {
-                declaration.id == identity
-                    && (declaration.no_code_affine_cleanup || descriptor_cleanup)
-            }))
+            && (declaration.no_code_affine_cleanup || descriptor_cleanup))
         && !has_claims
         && disposable_storage(types, identity, descriptor_cleanup, &mut Vec::new())
 }
 
 fn disposable_storage<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     identity: StructuralTypeId,
     descriptor_cleanup: bool,
     visiting: &mut Vec<StructuralTypeId>,
@@ -189,8 +186,7 @@ fn disposable_storage<'types>(
     if visiting.contains(&identity) {
         return false;
     }
-    let Some(declaration) = exactly_one(types.clone(), |declaration| declaration.id == identity)
-    else {
+    let Some(declaration) = types.unique(identity) else {
         return false;
     };
     visiting.push(identity);
@@ -235,7 +231,7 @@ fn disposable_storage<'types>(
 }
 
 fn fields_are_disposable<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     fields: &[StructuralFieldDeclaration],
     descriptor_cleanup: bool,
     visiting: &mut Vec<StructuralTypeId>,

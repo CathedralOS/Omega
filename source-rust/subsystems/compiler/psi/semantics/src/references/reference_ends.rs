@@ -756,7 +756,7 @@ fn required_contents(
                 )
             })?;
             let Some(array) = crate::plain_affine::runtime_array_region(
-                &module.types.structural_types,
+                module.types.structural_types.iter(),
                 root_type,
                 path,
             ) else {

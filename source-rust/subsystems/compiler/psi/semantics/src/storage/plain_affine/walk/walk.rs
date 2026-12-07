@@ -46,6 +46,20 @@ pub(super) fn walk(
 ) -> Result<Walked, Error> {
     use semantic_vocabulary::StructuralPlaceKind;
     let module = walks.map(|walks| walks.module);
+    if machine.blocks.is_empty() && claim_mode.is_none() {
+        return Ok(Walked {
+            plan: Plan::default(),
+            stops_without_claims: true,
+        });
+    }
+    let built_index;
+    let type_index = match walks {
+        Some(walks) => walks.type_index(),
+        None => {
+            built_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
+            &built_index
+        }
+    };
     // Each stable accessor's kind and the declared type of its schema field.
     let stable_field = |kind: &terminal_psi::OperationKind| {
         module
@@ -54,7 +68,7 @@ pub(super) fn walk(
                 (
                     accessor.kind,
                     crate::runtime_structural_path_tip(
-                        types.iter(),
+                        type_index,
                         accessor.schema,
                         &[StructuralPathSegment::Field(accessor.field)],
                     )
@@ -67,7 +81,7 @@ pub(super) fn walk(
     if machine.blocks.is_empty() {
         let claims = claim_mode
             .map(|mode| {
-                let (flow, _) = claims::Flow::new(machine, types, mode, stable_field)?;
+                let (flow, _) = claims::Flow::new_indexed(machine, type_index, mode, stable_field)?;
                 flow.finish(machine)
             })
             .transpose()?;
@@ -148,7 +162,7 @@ pub(super) fn walk(
         } else {
             for row in &parameter.projected_qualifications {
                 if let Some(path) =
-                    owned_qualification_region(types, parameter.structural_type, &row.path)
+                    owned_qualification_region(type_index, parameter.structural_type, &row.path)
                 {
                     protect(parameter.place, path)?;
                 }
@@ -231,7 +245,7 @@ pub(super) fn walk(
             } else {
                 for row in &result.projected_qualifications {
                     if let Some(path) =
-                        owned_qualification_region(types, result.structural_type, &row.path)
+                        owned_qualification_region(type_index, result.structural_type, &row.path)
                     {
                         protect(result.place, path)?;
                     }
@@ -309,7 +323,7 @@ pub(super) fn walk(
                 ty,
                 &claim.input.segments,
             )?;
-            crate::canonical_inline_region(types.iter(), ty, &authored)
+            crate::canonical_inline_region(type_index, ty, &authored)
         });
         protect(claim.input.root, path)?;
     }
@@ -440,10 +454,7 @@ pub(super) fn walk(
         // Fresh permission roots still require disposal even when the type allows later copies.
         let tracked = !declaration.is_copyable()
             || declaration.nominal_cleanup.is_some()
-            || terminal_psi::structural_type_contains_reference_by(
-                |id| terminal_psi::find_structural_type(types, id),
-                ty,
-            )
+            || type_index.contains_reference(ty)
             || required_result.is_some_and(|multiplicity| {
                 multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
             });
@@ -502,7 +513,7 @@ pub(super) fn walk(
         for ((edge, target), arguments) in successors.into_iter().zip(arguments) {
             validate_successor(
                 machine,
-                types,
+                type_index,
                 &contracts,
                 target,
                 arguments,
@@ -565,7 +576,7 @@ pub(super) fn walk(
         .collect::<Result<Vec<_>, _>>()?;
     let (claim_flow, initial_claims) = match claim_mode {
         Some(mode) => {
-            let (flow, state) = claims::Flow::new(machine, types, mode, stable_field)?;
+            let (flow, state) = claims::Flow::new_indexed(machine, type_index, mode, stable_field)?;
             (Some(flow), state)
         }
         None => (None, claims::ClaimsState::default()),
@@ -582,12 +593,10 @@ pub(super) fn walk(
         return Err(Error::malformed("entry block is outside the machine"));
     }
     let needs_backing = placed_transfers
-        || roots.iter().flatten().any(|root| {
-            terminal_psi::structural_type_contains_reference_by(
-                |id| types.iter().find(|declaration| declaration.id == id),
-                root.structural_type,
-            )
-        })
+        || roots
+            .iter()
+            .flatten()
+            .any(|root| type_index.contains_reference(root.structural_type))
         || machine.operations().any(|operation| {
             matches!(
                 &operation.kind,
@@ -604,12 +613,10 @@ pub(super) fn walk(
     });
     let keeps_borrowed_storage = needs_backing
         || module.is_some()
-            && roots.iter().flatten().any(|root| {
-                terminal_psi::structural_type_has_borrowed_storage_by(
-                    |id| types.iter().find(|declaration| declaration.id == id),
-                    root.structural_type,
-                )
-            });
+            && roots
+                .iter()
+                .flatten()
+                .any(|root| type_index.has_borrowed_storage(root.structural_type));
     let mut needs_storage_flow = keeps_borrowed_storage;
     if !needs_storage_flow && module.is_some() {
         for (root, place) in roots.iter().zip(&machine.structural_places) {
@@ -681,7 +688,7 @@ pub(super) fn walk(
     } else {
         Default::default()
     };
-    let live = live_entries(machine, types, reference_candidates, &backing)?;
+    let live = live_entries(machine, type_index, reference_candidates, &backing)?;
     let borrowed_headers = machine
         .block_structural_parameters()
         .filter(|parameter| parameter.access != StructuralAccess::Owned)
@@ -748,6 +755,7 @@ pub(super) fn walk(
         module,
         fences: walks.map(MachineAffine::fences),
         types,
+        type_index,
         dispositions,
         roots,
         borrowed_roots,
@@ -917,7 +925,7 @@ pub(super) fn walk(
 /// Checks that a successor edge only narrows (never widens) source access and ownership.
 pub(super) fn validate_successor(
     machine: &TerminalMachine,
-    types: &[StructuralTypeDeclaration],
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     contracts: &[Option<(
         StructuralTypeId,
         terminal_psi::StructuralMultiplicity,
@@ -960,7 +968,13 @@ pub(super) fn validate_successor(
             .ok_or(Error::malformed(
                 "structural successor argument has no actual source declaration",
             ))?;
-        if !crate::successor_argument_carrier_matches(types, tail, source, argument, parameter) {
+        if !crate::successor_argument_carrier_matches(
+            types.types(),
+            tail,
+            source,
+            argument,
+            parameter,
+        ) {
             return Err(Error::malformed(
                 "structural successor argument differs from its parameter type",
             ));
@@ -977,7 +991,7 @@ pub(super) fn validate_successor(
                 argument.access
             };
             if !crate::reference_source_projection_accessible(
-                types.iter(),
+                types,
                 source,
                 multiplicity,
                 access,
