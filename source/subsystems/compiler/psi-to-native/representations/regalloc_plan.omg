@@ -475,6 +475,7 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             22 -> true, // OP_BIT_AND
             23 -> true, // OP_BIT_OR
             24 -> true, // OP_CAST
+            25 -> is_scalar_gpr_type(ins.type_id), // OP_SELECT
             26 -> true, // OP_SHL
             27 -> true, // OP_SHR
             30 -> true, // OP_LOG_NOT
@@ -520,6 +521,7 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             22 -> true, // OP_BIT_AND
             23 -> true, // OP_BIT_OR
             24 -> true, // OP_CAST
+            25 -> is_scalar_gpr_type(ins.type_id), // OP_SELECT
             26 -> (ins.imm == 0), // OP_SHL (exact)
             27 -> (ins.imm == 0), // OP_SHR (exact)
             28 -> true, // OP_LOG_AND
@@ -528,6 +530,7 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             33 -> true, // OP_ADD_WRAP
             34 -> true, // OP_SUB_WRAP
             39 -> (ins.imm == 0), // OP_NEG_TRAP (exact)
+            40 -> true, // OP_BIT_NOT
             41 -> true, // OP_BIT_XOR
             47 -> true, // OP_UNREACHABLE
             57 -> true, // OP_CRASH

@@ -1563,6 +1563,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         40 -> emit_un(ir, plan, pc, inst, 2, out),    // OP_BIT_NOT
         30 -> emit_log_not(ir, plan, pc, inst, out),  // OP_LOG_NOT
         24 -> emit_cast(ir, plan, pc, inst, out),     // OP_CAST
+        25 -> emit_select_a64(ir, plan, pc, inst, out), // OP_SELECT
         59 -> emit_cast(ir, plan, pc, inst, out),     // OP_ADMIT_DOMAIN
         60 -> emit_cast(ir, plan, pc, inst, out),     // OP_STRIP_DOMAIN
         58 -> emit_process_exit_a64(ir, plan, pc, abi, inst, out), // OP_PROCESS_EXIT
@@ -2044,7 +2045,14 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         let rm: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> REG_X16 };
         let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) };
         let w: u32 = match kind { 1 -> enc_neg(rd, rm), _ -> enc_mvn(rd, rm) };
-        ok0 && emit_word(out, w) && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
+        let bw: u64 = |fir|::int_bit_width(inst.type_id);
+        let sig: bool = |fir|::is_signed_type(inst.type_id);
+        let mask_u: bool = kind != 1 && !sig && bw >= 1 && bw < 64;
+        let mask_s: bool = kind != 1 && sig && bw >= 1 && bw < 64 && bw != 8 && bw != 16 && bw != 32;
+        ok0 && emit_word(out, w)
+            && match mask_u { true -> emit_word(out, enc_ubfm(rd, rd, 0, (bw - 1) as u32)), _ -> true }
+            && match mask_s { true -> emit_word(out, enc_sbfm(rd, rd, 0, (bw - 1) as u32)), _ -> true }
+            && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
     }
     machine emit_log_not(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
@@ -2053,6 +2061,23 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         let rn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> REG_X16 };
         let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) };
         ok0 && emit_word(out, enc_cmp_imm(rn, 0)) && emit_word(out, enc_cset(rd, COND_EQ))
+            && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
+    }
+    machine emit_select_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
+        let rc: u8 = |ra|::get_val_reg(plan, inst.arg0);
+        let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
+        let r2: u8 = |ra|::get_val_reg(plan, inst.imm);
+        let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
+        let r_cond: u32 = match rc != |ra|::REG_NONE { true -> (rc as u32), _ -> REG_X16 };
+        let ok_c: bool = match rc != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) };
+        // `cmp r_cond, #0` sets NZCV; subsequent `a64_load_val_gpr` uses only `mov`/`ldr`/`movz`/`movn`/`movk`, preserving NZCV.
+        let ok_cmp: bool = ok_c && emit_word(out, enc_cmp_imm(r_cond, 0));
+        let rn: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> REG_X16 };
+        let rm: u32 = match r2 != |ra|::REG_NONE { true -> (r2 as u32), _ -> REG_X17 };
+        let ok_1: bool = ok_cmp && match r1 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X16, out) };
+        let ok_2: bool = ok_1 && match r2 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.imm, REG_X17, out) };
+        ok_2 && emit_word(out, enc_csel(rd, rn, rm, COND_NE))
             && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
     }
     machine emit_cast(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
