@@ -2468,8 +2468,23 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         spin_state.mark_non_interrupt_unresolved();
                     }
                 }
+                // Strict Must filter: an asynchronous callback mutation only
+                // backs a caller's wait when every normal return path of the
+                // callback guarantees the write (`guaranteed_writes`) OR the
+                // write occurs in the callback's unconditional, non-crashing
+                // entry prefix (`blocked_on.is_none()`).
+                let must_mutations: Vec<_> = mutations
+                    .into_iter()
+                    .filter(|m| {
+                        let subj = LockSubject {
+                            parameter: m.callback_param,
+                            path: m.path.clone(),
+                        };
+                        cb_body.summary.guaranteed_writes.contains(&subj) || m.blocked_on.is_none()
+                    })
+                    .collect();
                 record_async_worker_mutations(
-                    &mutations,
+                    &must_mutations,
                     call.structural_arguments,
                     places,
                     async_backed,

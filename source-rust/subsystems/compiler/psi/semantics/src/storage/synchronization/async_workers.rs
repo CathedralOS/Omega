@@ -363,9 +363,6 @@ fn reachable_and_unblocked_blocks(
             }
         }
     }
-    if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
-        return (reachable.clone(), reachable);
-    }
     let mut cycle_blocks = Facts::<BlockId, ()>::default();
     if let Ok(cycles) = crate::control_graph::control_cycle_members(machine) {
         for scc in cycles {
@@ -374,31 +371,30 @@ fn reachable_and_unblocked_blocks(
             }
         }
     }
-    // Blocks reachable from `machine.entry` without entering any non-Terminates
-    // control cycle or passing through a blocking call can execute their atomic
-    // writes before blocking on a spin.
+    // Strict Must entry prefix: only blocks unconditionally executed on EVERY
+    // path from `machine.entry` before any multi-arm branch, control cycle,
+    // blocking call, or trapping operation. Conditional branches are excluded
+    // here; terminating machines that write on every arm are admitted via
+    // `LockOrderSummary::guaranteed_writes` (Must-lattice intersection).
     let mut unblocked = Facts::<BlockId, ()>::default();
-    let mut u_stack = vec![machine.entry];
-    while let Some(id) = u_stack.pop() {
+    let mut current = Some(machine.entry);
+    while let Some(id) = current {
         if cycle_blocks.get(&id).is_some() || unblocked.insert(id, ()).is_some() {
-            continue;
+            break;
         }
-        if let Some(block) = machine.block(&id) {
-            // If this block contains a blocking call, operations before that
-            // call in `block` remain unblocked, but successor blocks do not.
-            if block
-                .operations
-                .iter()
-                .any(|op| op_may_block(module, op, boundary))
-            {
-                continue;
-            }
-            for (_, target) in block.terminator.successor_edges() {
-                if cycle_blocks.get(&target).is_none() && unblocked.get(&target).is_none() {
-                    u_stack.push(target);
-                }
-            }
+        let Some(block) = machine.block(&id) else {
+            break;
+        };
+        if block.operations.iter().any(|op| {
+            op_may_block(module, op, boundary)
+                || matches!(op.kind, OperationKind::TrappingInteger { .. })
+        }) {
+            break;
         }
+        current = match &block.terminator {
+            Terminator::Jump { target, .. } if cycle_blocks.get(target).is_none() => Some(*target),
+            _ => None,
+        };
     }
     (reachable, unblocked)
 }
@@ -935,5 +931,126 @@ mod tests {
         let (mutated, waits) = mutated_atomic_fields(&cyclic, &cyclic.machines[0], &no_boundary);
         assert_eq!(mutated, vec![(0, vec![field(1)], false)]);
         assert_eq!(waits, vec![(0, vec![field(2)])]);
+    }
+
+    #[test]
+    fn conditional_write_in_async_callback_is_not_unblocked_must_write() {
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let field = |n| StructuralPathSegment::Field(TerminalIdentityIndex(n));
+        let entry_id = MachineId::new(1).unwrap();
+        let p_entry = PlaceId::new(1).unwrap();
+        let b_entry = BlockId::new(1).unwrap();
+        let b_write = BlockId::new(2).unwrap();
+        let b_skip = BlockId::new(3).unwrap();
+        let v_cond = ValueId::new(1).unwrap();
+        let v_one = ValueId::new(2).unwrap();
+
+        let entry_block = Block::plain(
+            b_entry,
+            vec![ValueDeclaration {
+                id: v_cond,
+                scalar_type: ScalarType::Boolean,
+                qualifications: Default::default(),
+            }],
+            Terminator::Conditional {
+                condition: v_cond,
+                when_true: terminal_psi::SuccessorEdge {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: b_write,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+                when_false: terminal_psi::SuccessorEdge {
+                    edge: EdgeId::new(2).unwrap(),
+                    target: b_skip,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+            },
+        );
+        let mut write_block = Block::plain(
+            b_write,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(3).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        write_block.operations.push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: v_one,
+                scalar_type: ScalarType::Integer(u64_ty),
+                qualifications: Default::default(),
+            }),
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(1),
+            },
+        ));
+        write_block.operations.push(Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Unit,
+            OperationKind::AtomicAccess {
+                place: p_entry,
+                path: vec![field(1)],
+                event: AtomicAccessEvent::Store {
+                    value: v_one,
+                    ordering: MemoryOrdering::Publish,
+                },
+                resident_obligation: None,
+            },
+        ));
+        let skip_block = Block::plain(
+            b_skip,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(4).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+
+        let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+        contract.termination = Termination::Terminates;
+        contract.result = TerminalMachineResult::Unit;
+        contract.structural_parameters = vec![StructuralParameterDeclaration {
+            place: p_entry,
+            position: 0,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }];
+        let machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: entry_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: p_entry,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }],
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b_entry,
+            blocks: vec![entry_block, write_block, skip_block],
+            contract,
+        };
+        let mut module = TerminalModule::for_entry(entry_id);
+        module.machines = vec![machine];
+        let no_boundary = |_: BoundaryMachineId| None;
+        let (mutated, _) = mutated_atomic_fields(&module, &module.machines[0], &no_boundary);
+        // Conditional write is reachable (May), never an unblocked Must-write.
+        assert_eq!(mutated, vec![(0, vec![field(1)], false)]);
     }
 }
