@@ -1,7 +1,7 @@
 //! Forward transport of descriptor locations and authorization bitsets through
 //! control-flow steps and edges.
 
-use super::lifetimes::FlowPredecessors;
+use super::lifetimes::{FlowPredecessors, root_bit};
 use super::live_positions::{DeadTailCutoff, DescriptorStart, LocationsByPosition};
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
 use std::cell::RefCell;
@@ -253,6 +253,7 @@ impl LocSet {
 #[inline]
 fn intern_transport_loc(
     locs: &mut Vec<DescriptorLocation>,
+    loc_root_bits: &mut Vec<u64>,
     loc_ids: &mut BTreeMap<DescriptorLocation, u32>,
     loc: DescriptorLocation,
 ) -> u32 {
@@ -261,6 +262,7 @@ fn intern_transport_loc(
             return id as u32;
         }
         let id = locs.len() as u32;
+        loc_root_bits.push(root_bit(loc.root));
         locs.push(loc.clone());
         if locs.len() > 8 {
             for (i, existing) in locs.iter().enumerate() {
@@ -273,6 +275,7 @@ fn intern_transport_loc(
         return id;
     }
     let id = locs.len() as u32;
+    loc_root_bits.push(root_bit(loc.root));
     locs.push(loc.clone());
     loc_ids.insert(loc, id);
     id
@@ -297,6 +300,7 @@ struct TransportScratch {
     pos_count: usize,
     stamp: u32,
     locs: Vec<DescriptorLocation>,
+    loc_root_bits: Vec<u64>,
     loc_ids: BTreeMap<DescriptorLocation, u32>,
     established: Vec<LocSet>,
     established_stamp: Vec<u32>,
@@ -313,6 +317,7 @@ impl TransportScratch {
             pos_count: 0,
             stamp: 0,
             locs: Vec::new(),
+            loc_root_bits: Vec::new(),
             loc_ids: BTreeMap::new(),
             established: Vec::new(),
             established_stamp: Vec::new(),
@@ -326,6 +331,7 @@ impl TransportScratch {
 
     fn reset(&mut self, pos_count: usize) {
         self.locs.clear();
+        self.loc_root_bits.clear();
         self.loc_ids.clear();
         self.touched.clear();
         self.must_seeds.clear();
@@ -401,17 +407,23 @@ thread_local! {
 fn transport_authority_mask(
     before: &LocSet,
     locs: &mut Vec<DescriptorLocation>,
+    loc_root_bits: &mut Vec<u64>,
     loc_ids: &mut BTreeMap<DescriptorLocation, u32>,
     candidates: &mut Vec<DescriptorLocation>,
     definitions: &[DescriptorLocation],
     derivations: &[(DescriptorLocation, DescriptorLocation)],
+    def_root_mask: u64,
+    deriv_root_mask: u64,
     invalidate_containers: bool,
     may: bool,
 ) -> LocSet {
-    let mut after = if definitions.is_empty() {
+    let mut after = if def_root_mask == 0 {
         before.clone()
     } else {
         before.filter_bits(|id| {
+            if (def_root_mask & loc_root_bits[id as usize]) == 0 {
+                return true;
+            }
             let location = &locs[id as usize];
             !definitions.iter().any(|definition| {
                 definition.contains(location)
@@ -419,11 +431,14 @@ fn transport_authority_mask(
             })
         })
     };
-    if derivations.is_empty() {
+    if deriv_root_mask == 0 {
         return after;
     }
     candidates.clear();
     before.for_each_bit(|id| {
+        if (deriv_root_mask & loc_root_bits[id as usize]) == 0 {
+            return;
+        }
         let location = &locs[id as usize];
         for (source, destination) in derivations {
             if let Some(derived) = location.transported(source, destination)
@@ -453,7 +468,7 @@ fn transport_authority_mask(
             }
         }
         if any_source && ok {
-            let id = intern_transport_loc(locs, loc_ids, candidate);
+            let id = intern_transport_loc(locs, loc_root_bits, loc_ids, candidate);
             after.insert(id);
         }
     }
@@ -565,7 +580,12 @@ fn transported_locations_with_scratch(
 ) -> LocationsByPosition {
     let pos_count = index.positions.len();
     scratch.reset(pos_count);
-    let desc_id = intern_transport_loc(&mut scratch.locs, &mut scratch.loc_ids, descriptor.clone());
+    let desc_id = intern_transport_loc(
+        &mut scratch.locs,
+        &mut scratch.loc_root_bits,
+        &mut scratch.loc_ids,
+        descriptor.clone(),
+    );
 
     let mut overflow: BTreeMap<DescriptorPosition, LocSet> = BTreeMap::new();
     let birth_idx = index.position_index(birth);
@@ -601,18 +621,29 @@ fn transported_locations_with_scratch(
         } else {
             &LocSet::EMPTY
         };
+        let masks = index.root_masks[pos_idx as usize];
         let mut after = if before.is_empty() {
             LocSet::EMPTY
-        } else if step.definitions.is_empty() && step.authority_derivations.is_empty() {
+        } else if (masks.definitions | masks.authority_derivations) == 0 {
             before.clone()
+        } else if let LocSet::Small(bits) = *before
+            && bits.is_power_of_two()
+            && ((masks.definitions | masks.authority_derivations)
+                & scratch.loc_root_bits[bits.trailing_zeros() as usize])
+                == 0
+        {
+            LocSet::Small(bits)
         } else {
             transport_authority_mask(
                 before,
                 &mut scratch.locs,
+                &mut scratch.loc_root_bits,
                 &mut scratch.loc_ids,
                 &mut scratch.candidates,
                 &step.definitions,
                 &step.authority_derivations,
+                masks.definitions,
+                masks.authority_derivations,
                 invalidate_containers,
                 true,
             )
@@ -688,7 +719,12 @@ fn transported_locations_with_scratch(
                     let moved = edge.transport_locations(&set, invalidate_containers, true);
                     let mut mask = LocSet::EMPTY;
                     for loc in moved {
-                        let id = intern_transport_loc(&mut scratch.locs, &mut scratch.loc_ids, loc);
+                        let id = intern_transport_loc(
+                            &mut scratch.locs,
+                            &mut scratch.loc_root_bits,
+                            &mut scratch.loc_ids,
+                            loc,
+                        );
                         mask.insert(id);
                     }
                     mask
@@ -771,18 +807,29 @@ fn transported_locations_with_scratch(
                 } else {
                     &LocSet::EMPTY
                 };
+                let masks = index.root_masks[pred_idx as usize];
                 let mut after = if before.is_empty() {
                     LocSet::EMPTY
-                } else if step.definitions.is_empty() && step.authority_derivations.is_empty() {
+                } else if (masks.definitions | masks.authority_derivations) == 0 {
                     before.clone()
+                } else if let LocSet::Small(bits) = *before
+                    && bits.is_power_of_two()
+                    && ((masks.definitions | masks.authority_derivations)
+                        & scratch.loc_root_bits[bits.trailing_zeros() as usize])
+                        == 0
+                {
+                    LocSet::Small(bits)
                 } else {
                     transport_authority_mask(
                         before,
                         &mut scratch.locs,
+                        &mut scratch.loc_root_bits,
                         &mut scratch.loc_ids,
                         &mut scratch.candidates,
                         &step.definitions,
                         &step.authority_derivations,
+                        masks.definitions,
+                        masks.authority_derivations,
                         invalidate_containers,
                         false,
                     )
@@ -815,8 +862,12 @@ fn transported_locations_with_scratch(
                         let moved = edge.transport_locations(&set, invalidate_containers, false);
                         let mut mask = LocSet::EMPTY;
                         for loc in moved {
-                            let id =
-                                intern_transport_loc(&mut scratch.locs, &mut scratch.loc_ids, loc);
+                            let id = intern_transport_loc(
+                                &mut scratch.locs,
+                                &mut scratch.loc_root_bits,
+                                &mut scratch.loc_ids,
+                                loc,
+                            );
                             mask.insert(id);
                         }
                         mask

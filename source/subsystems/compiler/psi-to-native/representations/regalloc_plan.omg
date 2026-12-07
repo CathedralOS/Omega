@@ -84,6 +84,9 @@ public data RegAllocPlan {
     has_special_frame: u8;       // 1 B: 1 if any op needs an RBP/FP frame
     is_leaf_frameless: u8;       // 1 B: 1 if 0-byte prologue / 1-byte ret (x64) / 4-byte ret (A64)
     arch: u8;                    // 1 B: ARCH_X64_WIN / ARCH_X64_SYSV / ARCH_A64
+    plan_sret: u8;               // 1 B: 1 if planned with self_sret == true
+    plan_ready: u8;              // 1 B: 1 once plan_regalloc has completed
+    plan_runs: u32;              // 4 B: saturating count of plan_regalloc invocations on this plan
 }
 
 // --- Helper predicates ---
@@ -664,6 +667,43 @@ public machine is_self_tail_at(
 
 // --- Main Entry: Build `RegAllocPlan` in O(N) ---
 
+// Canonical aggregate-result sret predicate shared by `02_allocate/00` and `03_emit/00`.
+public machine plan_needs_sret(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    arch: u8
+) -> bool terminates? {
+    let ret_sz: u64 = agg_ret_bytes(prog, ir.decl_id, ir.ret_type);
+    transition {
+        arch == ARCH_X64_WIN -> (ret_sz > 8),
+        arch == ARCH_X64_SYSV -> (ret_sz > 16),
+        _ -> false
+    }
+    machine agg_ret_bytes(prog: @|arena|::ProgramArena, decl_id: u64, ty: u16) -> u64 terminates? {
+        let carrier: u16 = |fir|::strip_domains(prog, ty);
+        transition {
+            carrier == |fir|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_arr_sz(prog, decl_id),
+            |fir|::is_data_type(carrier) -> read_data_sz(prog, |fir|::data_decl_id(carrier)),
+            carrier == |fir|::TY_SLICE -> 16,
+            _ -> 0
+        }
+    }
+    machine read_arr_sz(prog: @|arena|::ProgramArena, did: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        prog.decls[did].align
+    }
+    machine read_data_sz(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> read_dsz(prog, did),
+            _ -> 0
+        }
+    }
+    machine read_dsz(prog: @|arena|::ProgramArena, did: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        prog.decls[did].byte_size
+    }
+}
+
 public machine plan_regalloc(
     prog: @|arena|::ProgramArena,
     ir: @|fir|::FlatIR,
@@ -671,7 +711,7 @@ public machine plan_regalloc(
     self_sret: bool,
     plan: @mutable RegAllocPlan
 ) terminates? {
-    init_plan(ir, arch, plan);
+    init_plan(ir, arch, self_sret, plan);
     classify_places(prog, ir, arch, self_sret, plan);
     scan_blocks(prog, ir, arch, self_sret, plan);
     extend_backedges(ir, plan);
@@ -680,8 +720,10 @@ public machine plan_regalloc(
     promote_places(prog, ir, arch, plan);
     linear_scan_vals(prog, ir, arch, plan);
     finalize_frameless(ir, self_sret, plan);
+    plan.plan_ready = 1;
+    plan.plan_runs = match plan.plan_runs < 4294967295u32 { true -> plan.plan_runs + 1, _ -> plan.plan_runs };
 
-    machine init_plan(ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
+    machine init_plan(ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
         plan.callee_saved_mask = 0;
         plan.clobber_mask = 0;
         plan.callee_saved_count = 0;
@@ -696,6 +738,8 @@ public machine plan_regalloc(
         plan.has_special_frame = 0;
         plan.is_leaf_frameless = 0;
         plan.arch = arch;
+        plan.plan_sret = match self_sret { true -> 1, _ -> 0 };
+        plan.plan_ready = 0;
         clear_vals(plan, 0, ir.val_count);
         clear_places(plan, 0, ir.place_count);
         clear_blocks(plan, 0, ir.block_count);

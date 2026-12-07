@@ -35,6 +35,11 @@ fn saved_program_owners_match_the_producers_canonical_revisions() {
             core_revision::FLOAT_OPERATIONS,
         ),
         (
+            BundledFile::CoreProcessAuthority,
+            &["process_authority.omg"],
+            core_revision::PROCESS_AUTHORITY,
+        ),
+        (
             BundledFile::CoreProcessExitNative,
             &["process_exit_native.omg"],
             core_revision::PROCESS_EXIT_NATIVE,
@@ -48,6 +53,11 @@ fn saved_program_owners_match_the_producers_canonical_revisions() {
             BundledFile::CoreUefiHandoffTermination,
             &["uefi_handoff_termination.omg"],
             core_revision::UEFI_HANDOFF_TERMINATION,
+        ),
+        (
+            BundledFile::CoreWaitWake,
+            &["wait_wake.omg"],
+            core_revision::WAIT_WAKE,
         ),
     ] {
         let relative: Vec<String> = components

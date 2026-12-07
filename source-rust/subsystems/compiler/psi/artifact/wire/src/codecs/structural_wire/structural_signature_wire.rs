@@ -180,6 +180,7 @@ wire_enum! {
         14 => RunPartition(operation: RunPartitionOp),
         15 => RunSlice(operation: RunSliceOp),
         16 => ByteRun(operation: ByteRunOp),
+        17 => StaticInterruptArrivalFrame,
     }
     Role: BoundaryDeclarationRole, "BoundaryDeclarationRole" { 0 => Callable, 1 => ContractEvidence }
     RequirementKind: BoundaryRequirementKind, "BoundaryRequirementKind" {
@@ -284,6 +285,7 @@ mod execution_tag_tests {
             (CheckedBoundaryExecution::StaticInterruptContext, 7),
             (CheckedBoundaryExecution::StaticInterruptBeginCompletion, 8),
             (CheckedBoundaryExecution::StaticInterruptFinishCompletion, 9),
+            (CheckedBoundaryExecution::StaticInterruptArrivalFrame, 17),
         ] {
             let mut writer = Writer::default();
             Execution::write(&mut writer, &value).unwrap();

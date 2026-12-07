@@ -2757,7 +2757,7 @@ machine main() {}
     assert!(
         wrong_type.iter().any(|error| error
             .message
-            .contains("Identity operand has no exact input observation")),
+            .contains("Identity operand differs from the written carrier")),
         "{wrong_type:?}"
     );
 

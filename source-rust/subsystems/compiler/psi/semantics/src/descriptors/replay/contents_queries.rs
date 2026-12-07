@@ -854,6 +854,16 @@ impl Replay<'_> {
                 element: actual,
                 length: terminal_psi::ArrayExtent::Literal(length),
             } if actual == *element => {
+                if length == 0 {
+                    return Some(BTreeSet::new());
+                }
+                if crate::descriptor_results::plain_owned_shape_indexed(&self.type_index, *element)
+                {
+                    let mut child = selected.clone();
+                    child.path.push(DescriptorPathSegment::FixedIndex(0));
+                    return self
+                        .contents_targets_at(machine, state, &child, suffix, depth, account);
+                }
                 if length > 4096 {
                     return None;
                 }
@@ -933,20 +943,150 @@ impl Replay<'_> {
             Origin::IncomingContents(query, projection) if projection == Projection::new(&[]) => {
                 query
             }
-            Origin::Backing(DescriptorCallOrigin::Argument { source, projection })
-                if projection.exact
-                    && !projection.indirect
-                    && projection.window.is_none()
-                    && projection.captured_at.is_none() =>
+            Origin::IncomingContents(query, projection)
+                if !projection.indirect
+                    && !projection.is_native_enclosing_storage()
+                    && !projection.is_within_region_enclosing_storage()
+                    && !projection.is_resident_extent_view() =>
             {
-                let root = *machine.place_types.get(&source)?;
-                let backing =
-                    self.type_index
-                        .descriptor_location(source, root, &projection.path, None)?;
-                if !self.reference_backing_matches(machine, state, &backing, reference, depth)? {
+                if state.contents_invalidated {
                     return None;
                 }
-                return self.contents_targets_at(machine, state, &backing, suffix, depth, None);
+                let (_, _, root_type) = self.parameter(machine, query.root)?;
+                query.validate(self.types, root_type)?;
+                let base_type = query.selected_type(self.types, root_type).flatten()?;
+                if projection.window.is_some() {
+                    let (backing_path, byte_recast) = projection
+                        .captured_window_reference_backing(
+                            self.types.iter(),
+                            base_type,
+                            reference,
+                            None,
+                            |at| machine.flow.contains_key(&at),
+                        )?;
+                    let steps = self.window_reference_backing_steps(
+                        query.root,
+                        base_type,
+                        &backing_path,
+                        byte_recast,
+                        referent,
+                        suffix,
+                    )?;
+                    return self
+                        .incoming_targets_at(machine, state, query, base_type, &steps, depth);
+                }
+                let raw_path = projection
+                    .validate_captured_storage_address(|at| machine.flow.contains_key(&at))
+                    .ok()??;
+                if raw_path.is_empty() {
+                    return None;
+                }
+                if !crate::reference_source_projection_compatible(
+                    self.types.iter(),
+                    base_type,
+                    &raw_path,
+                    reference,
+                ) {
+                    return None;
+                }
+                let mut steps = crate::descriptors::descriptor_results::contents::descriptor_contents_query_indexed(
+                    &self.type_index,
+                    query.root,
+                    base_type,
+                    &raw_path,
+                    None,
+                )?
+                .steps;
+                steps.extend_from_slice(suffix);
+                return self.incoming_targets_at(machine, state, query, base_type, &steps, depth);
+            }
+            Origin::Backing(DescriptorCallOrigin::Argument { source, projection })
+                if !projection.indirect
+                    && !projection.is_native_enclosing_storage()
+                    && !projection.is_within_region_enclosing_storage()
+                    && !projection.is_resident_extent_view() =>
+            {
+                let root = *machine.place_types.get(&source)?;
+                if projection.window.is_some() {
+                    let direct_view_access =
+                        self.parameter(machine, source).map(|(_, access, _)| access);
+                    let (backing_path, byte_recast) = projection
+                        .captured_window_reference_backing(
+                            self.types.iter(),
+                            root,
+                            reference,
+                            direct_view_access,
+                            |at| machine.flow.contains_key(&at),
+                        )?;
+                    let steps = self.window_reference_backing_steps(
+                        source,
+                        root,
+                        &backing_path,
+                        byte_recast,
+                        referent,
+                        suffix,
+                    )?;
+                    if direct_view_access.is_some()
+                        && steps.is_empty()
+                        && crate::descriptor_results::is_descriptor(self.types.iter(), root)
+                    {
+                        return Some(BTreeSet::from([DescriptorPayloadTarget::Incoming(
+                            DescriptorContentsQuery::from_location(&DescriptorLocation::whole(
+                                source,
+                            )),
+                        )]));
+                    }
+                    return self.contents_targets_at(
+                        machine,
+                        state,
+                        &DescriptorLocation::whole(source),
+                        &steps,
+                        depth,
+                        None,
+                    );
+                }
+                if projection.exact && projection.captured_at.is_none() {
+                    let backing = self.type_index.descriptor_location(
+                        source,
+                        root,
+                        &projection.path,
+                        None,
+                    )?;
+                    if !self
+                        .reference_backing_matches(machine, state, &backing, reference, depth)?
+                    {
+                        return None;
+                    }
+                    return self.contents_targets_at(machine, state, &backing, suffix, depth, None);
+                }
+                let raw_path = projection
+                    .validate_captured_storage_address(|at| machine.flow.contains_key(&at))
+                    .ok()??;
+                if !crate::reference_source_projection_compatible(
+                    self.types.iter(),
+                    root,
+                    &raw_path,
+                    reference,
+                ) {
+                    return None;
+                }
+                let mut backing = crate::descriptors::descriptor_results::contents::descriptor_contents_query_indexed(
+                    &self.type_index,
+                    source,
+                    root,
+                    &raw_path,
+                    None,
+                )?;
+                backing.steps.extend_from_slice(suffix);
+                backing.validate_indexed(&self.type_index, root)?;
+                return self.contents_targets_at(
+                    machine,
+                    state,
+                    &DescriptorLocation::whole(source),
+                    &backing.steps,
+                    depth,
+                    None,
+                );
             }
             _ => return None,
         };
@@ -1020,11 +1160,21 @@ impl Replay<'_> {
                     StructuralTypeShape::FixedArray {
                         element: actual,
                         length: terminal_psi::ArrayExtent::Literal(count),
-                    } if actual == *element && count <= 4096 => {
-                        for index in 0..count {
+                    } if actual == *element
+                        && (count <= 4096
+                            || crate::descriptor_results::plain_owned_shape_indexed(
+                                &self.type_index,
+                                *element,
+                            )) =>
+                    {
+                        if count == 0 {
+                        } else if crate::descriptor_results::plain_owned_shape_indexed(
+                            &self.type_index,
+                            *element,
+                        ) {
                             let mut child = query.clone();
                             child.steps.push(DescriptorContentsStep::Address(
-                                DescriptorPathSegment::FixedIndex(index),
+                                DescriptorPathSegment::FixedIndex(0),
                             ));
                             targets.extend(self.incoming_targets_at(
                                 machine,
@@ -1034,6 +1184,21 @@ impl Replay<'_> {
                                 &steps[length + 1..],
                                 depth,
                             )?);
+                        } else {
+                            for index in 0..count {
+                                let mut child = query.clone();
+                                child.steps.push(DescriptorContentsStep::Address(
+                                    DescriptorPathSegment::FixedIndex(index),
+                                ));
+                                targets.extend(self.incoming_targets_at(
+                                    machine,
+                                    state,
+                                    child,
+                                    *element,
+                                    &steps[length + 1..],
+                                    depth,
+                                )?);
+                            }
                         }
                     }
                     StructuralTypeShape::ElementView {
@@ -1056,6 +1221,68 @@ impl Replay<'_> {
             _ => return None,
         }
         Some(targets)
+    }
+
+    fn window_reference_backing_steps(
+        &self,
+        source: PlaceId,
+        root: StructuralTypeId,
+        backing_path: &[StructuralPathSegment],
+        byte_recast: bool,
+        referent: StructuralTypeId,
+        suffix: &[DescriptorContentsStep],
+    ) -> Option<Vec<DescriptorContentsStep>> {
+        let mut backing =
+            crate::descriptors::descriptor_results::contents::descriptor_contents_query_indexed(
+                &self.type_index,
+                source,
+                root,
+                backing_path,
+                None,
+            )?;
+        if suffix.is_empty() {
+            backing.validate_indexed(&self.type_index, root)?;
+            return Some(backing.steps);
+        }
+        DescriptorContentsQuery {
+            root: source,
+            steps: suffix.to_vec(),
+        }
+        .validate_indexed(&self.type_index, referent)?;
+        if byte_recast {
+            backing.validate_indexed(&self.type_index, root)?;
+            return Some(backing.steps);
+        }
+        let backing_tip = backing
+            .selected_type_indexed(&self.type_index, root)
+            .flatten()?;
+        match self.type_index.find(backing_tip)?.shape {
+            StructuralTypeShape::ByteSequence(_) => {}
+            StructuralTypeShape::FixedArray { element, .. }
+            | StructuralTypeShape::ElementView { element, .. } => {
+                let scalar_element = matches!(
+                    self.type_index.find(element)?.shape,
+                    StructuralTypeShape::PrimitiveScalar(_)
+                );
+                if !scalar_element {
+                    let (first, tail) = suffix.split_first()?;
+                    if !matches!(
+                        first,
+                        DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(_))
+                    ) {
+                        return None;
+                    }
+                    backing.steps.push(DescriptorContentsStep::Element {
+                        element,
+                        selector: None,
+                    });
+                    backing.steps.extend_from_slice(tail);
+                }
+            }
+            _ => return None,
+        }
+        backing.validate_indexed(&self.type_index, root)?;
+        Some(backing.steps)
     }
 
     fn account_value(
@@ -1213,9 +1440,47 @@ impl Replay<'_> {
             Origin::IncomingContents(query, projection) if projection == Projection::new(&[]) => {
                 Some(query)
             }
-            Origin::IncomingContents(..) | Origin::CapturedStorage(_) => return None,
+            Origin::IncomingContents(query, projection) => {
+                if state.contents_invalidated {
+                    return None;
+                }
+                let (_, _, root_type) = self.parameter(machine, query.root)?;
+                query.validate(self.types, root_type)?;
+                let base_type = query.selected_type(self.types, root_type).flatten()?;
+                let raw_path = projection
+                    .captured_window_or_storage_address(|at| machine.flow.contains_key(&at))?;
+                let path = match raw_path.split_last() {
+                    Some((StructuralPathSegment::FixedRange { .. }, prefix)) => prefix,
+                    _ => raw_path.as_slice(),
+                };
+                let mut backing_steps =
+                    crate::descriptors::descriptor_results::contents::descriptor_contents_query_indexed(
+                        &self.type_index,
+                        query.root,
+                        base_type,
+                        path,
+                        None,
+                    )?
+                    .steps;
+                backing_steps.extend(steps);
+                let state = self.live_state(machine, state, depth)?;
+                let _live = depth.capture(None);
+                return self.incoming_targets_at(
+                    machine,
+                    state,
+                    query,
+                    base_type,
+                    &backing_steps,
+                    depth,
+                );
+            }
+            Origin::CapturedStorage(_) => return None,
             Origin::Backing(DescriptorCallOrigin::Argument { source, projection }) => {
-                if projection.indirect {
+                if projection.indirect
+                    || projection.is_native_enclosing_storage()
+                    || projection.is_within_region_enclosing_storage()
+                    || projection.is_resident_extent_view()
+                {
                     return None;
                 }
                 let root_type = *machine.place_types.get(&source)?;
@@ -1227,9 +1492,16 @@ impl Replay<'_> {
                         &DescriptorLocation::whole(source),
                     ))
                 } else {
-                    let path = match projection.path.split_last() {
+                    let raw_path = if projection.exact && projection.captured_at.is_none() {
+                        projection.path.clone()
+                    } else {
+                        projection.captured_window_or_storage_address(|at| {
+                            machine.flow.contains_key(&at)
+                        })?
+                    };
+                    let path = match raw_path.split_last() {
                         Some((StructuralPathSegment::FixedRange { .. }, prefix)) => prefix,
-                        _ => projection.path.as_slice(),
+                        _ => raw_path.as_slice(),
                     };
                     let mut backing =
                         crate::descriptors::descriptor_results::contents::descriptor_contents_query_indexed(

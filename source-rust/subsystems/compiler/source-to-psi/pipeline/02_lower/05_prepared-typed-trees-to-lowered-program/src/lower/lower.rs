@@ -663,6 +663,7 @@ impl<'a> Lowering<'a> {
             invariants: Vec::new(),
             borrowed_roots: Vec::new(),
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_hardware_entry: None,
             owns_body: true,
             fallthrough: None,
             block_ranks: IdTable::default(),
@@ -1064,6 +1065,7 @@ struct Lowering<'a> {
     /// True only for the machine that authored the current body (controls warnings).
     owns_body: bool,
     assembly_target_requirement: RegisterTargetApplicability,
+    assembly_hardware_entry: Option<terminal_psi::AssemblyHardwareEntry>,
     /// Empty fallthrough block after a guarded arm, used to record unguarded branches.
     fallthrough: Option<crate::Branch>,
     /// Ranking measures captured per block; tail jumps measure successor values separately.

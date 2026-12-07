@@ -210,6 +210,54 @@ impl crate::TerminalModule {
         }
     }
 
+    /// Recognize bundled core capability services whose contract only governs
+    /// host I/O, process exit, process arguments, or wait/wake synchronization
+    /// without granting raw memory or foreign execution authority.
+    pub fn is_core_operand_bounded_service(&self, service: semantic_vocabulary::ServiceId) -> bool {
+        use language_core::bundled_files::{BundledFile, core_revision};
+        use language_core::core_vocabulary::CoreVocabulary;
+        let Some(service) = self.service(service) else {
+            return false;
+        };
+        matches!(
+            self.bundled_marker_service(
+                service,
+                BundledFile::CoreFilesystemAuthority,
+                &core_revision::FILESYSTEM_AUTHORITY,
+                None,
+            ),
+            Ok(CoreVocabulary::FilesystemService(_))
+        ) || matches!(
+            self.bundled_marker_service(
+                service,
+                BundledFile::CoreProcessAuthority,
+                &core_revision::PROCESS_AUTHORITY,
+                None,
+            ),
+            Ok(CoreVocabulary::StandardInputService
+                | CoreVocabulary::StandardOutputService
+                | CoreVocabulary::StandardErrorService
+                | CoreVocabulary::ProcessArgumentsService)
+        ) || matches!(
+            self.bundled_marker_service(
+                service,
+                BundledFile::CoreProcessExit,
+                &core_revision::PROCESS_EXIT,
+                None,
+            ),
+            Ok(CoreVocabulary::ProcessExitService)
+        ) || matches!(
+            self.bundled_service_role(
+                service,
+                BundledFile::CoreWaitWake,
+                &core_revision::WAIT_WAKE,
+                None,
+                false,
+            ),
+            Ok(CoreVocabulary::WaitWakeService)
+        )
+    }
+
     /// An unused source declaration has no retained service application. When
     /// present, verify the full installed marker and its parent before classifying it.
     pub fn retained_core_unsafe_service(
@@ -277,6 +325,17 @@ impl crate::TerminalModule {
         revision: &[u8; 32],
         parent: Option<&crate::ServiceDeclaration>,
     ) -> Result<language_core::core_vocabulary::CoreVocabulary, String> {
+        self.bundled_service_role(service, file, revision, parent, true)
+    }
+
+    fn bundled_service_role(
+        &self,
+        service: &crate::ServiceDeclaration,
+        file: language_core::bundled_files::BundledFile,
+        revision: &[u8; 32],
+        parent: Option<&crate::ServiceDeclaration>,
+        require_empty_methods: bool,
+    ) -> Result<language_core::core_vocabulary::CoreVocabulary, String> {
         use application_identity::type_identity::encoding::{
             CoordinateTag, atom, byte_atom, compound,
         };
@@ -315,12 +374,12 @@ impl crate::TerminalModule {
         if self.identities.text(schema.declaration) != Some(declaration.as_str())
             || self.identities.text(service.identity) != Some(application.as_str())
             || surface.trait_package_identity.is_some()
-            || !surface.methods.is_empty()
+            || (require_empty_methods && !surface.methods.is_empty())
             || surface.receiver_applications.iter().any(|row| {
                 row.trait_package_identity.is_some()
                     || !row.argument_identities.is_empty()
                     || !row.lifetime_argument_identities.is_empty()
-                    || !row.requirement_identities.is_empty()
+                    || (require_empty_methods && !row.requirement_identities.is_empty())
             })
         {
             return Err(
@@ -741,5 +800,108 @@ mod tests {
                 "accepted malformed case {case}"
             );
         }
+    }
+
+    fn core_fixture(
+        file: &str,
+        source_bytes: &[u8],
+        path: &str,
+        method_names: &[&str],
+    ) -> TerminalModule {
+        let mut module = TerminalModule::declarations();
+        let revision = source_provenance::toolchain_owned_identity_digest(
+            "core",
+            vec![file.to_owned()],
+            source_bytes,
+        )
+        .unwrap();
+        let declaration = intern(
+            &mut module,
+            &nominal(byte_atom(OwnerForm::ToolchainSource, &revision), path),
+        );
+        let application_text = application(path, vec![], vec![]);
+        let application = intern(&mut module, &application_text);
+        let mut surface = ServiceSurface::default();
+        surface.trait_name = surface.identities.intern(path);
+        let mut methods = Vec::new();
+        let mut requirement_identities = Vec::new();
+        for name in method_names {
+            let requirement_identity = surface.identities.intern(name);
+            requirement_identities.push(requirement_identity);
+            methods.push(ServiceMethod {
+                name: (*name).to_owned(),
+                requirement_owner: path.to_owned(),
+                requirement_identity,
+                ..ServiceMethod::default()
+            });
+        }
+        surface.methods = methods;
+        surface.receiver_applications = vec![ServiceReceiverApplication {
+            application: surface.identities.intern(&application_text),
+            trait_name: surface.trait_name,
+            trait_package_identity: None,
+            argument_identities: Vec::new(),
+            lifetime_argument_identities: Vec::new(),
+            requirement_identities,
+        }];
+        module.interfaces.services.push(ServiceDeclaration {
+            id: id(),
+            identity: application,
+            parents: Vec::new(),
+        });
+        module
+            .interfaces
+            .service_schemas
+            .push(TerminalServiceSchema {
+                declaration,
+                application,
+                surface: Arc::new(surface),
+            });
+        module
+    }
+
+    #[test]
+    fn core_operand_bounded_services_accept_wait_wake_and_process_services_and_refuse_tampering() {
+        let wait_module = core_fixture(
+            "wait_wake.omg",
+            include_bytes!("../../../../../../source/library/core/wait_wake.omg"),
+            "WaitWake",
+            &["wait"],
+        );
+        assert!(wait_module.is_core_operand_bounded_service(id()));
+
+        for proc_name in [
+            "StandardInput",
+            "StandardOutput",
+            "StandardError",
+            "ProcessArguments",
+        ] {
+            let proc_module = core_fixture(
+                "process_authority.omg",
+                include_bytes!("../../../../../../source/library/core/process_authority.omg"),
+                proc_name,
+                &[],
+            );
+            assert!(
+                proc_module.is_core_operand_bounded_service(id()),
+                "expected {proc_name} to be accepted"
+            );
+        }
+
+        let mut tampered = wait_module.clone();
+        let foreign_decl = intern(
+            &mut tampered,
+            &nominal(bare(OwnerForm::Toolchain), "WaitWake"),
+        );
+        tampered.interfaces.service_schemas[0].declaration = foreign_decl;
+        assert!(!tampered.is_core_operand_bounded_service(id()));
+
+        let mut extra_arg = wait_module;
+        let surface = Arc::make_mut(&mut extra_arg.interfaces.service_schemas[0].surface);
+        let arg = surface.identities.intern("T");
+        surface.receiver_applications[0]
+            .argument_identities
+            .push(arg);
+        assert!(!extra_arg.is_core_operand_bounded_service(id()));
     }
 }

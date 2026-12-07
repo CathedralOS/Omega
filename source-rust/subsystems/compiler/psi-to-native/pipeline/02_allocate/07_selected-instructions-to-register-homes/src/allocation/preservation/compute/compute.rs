@@ -47,6 +47,7 @@ pub(crate) fn derive(
     ordinary::derive(
         &mut traversal,
         &selected.plan().functions,
+        &selected.plan().contracts,
         &homes.plan().functions,
     )?;
     let usage = work::usage(&traversal)?;

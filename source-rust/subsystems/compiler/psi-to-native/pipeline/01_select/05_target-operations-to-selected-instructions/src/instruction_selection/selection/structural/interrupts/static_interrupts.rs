@@ -140,16 +140,29 @@ pub(crate) fn emit(
             SelectedMemoryAccessRole::WriteBacking,
             zero,
         )?;
+        store(
+            builder,
+            row,
+            token.place,
+            installed,
+            root::ARRIVAL_FRAME,
+            SelectedMemoryAccessRole::WriteBacking,
+            zero,
+        )?;
         return Ok(());
     }
     let result = result.as_ref().ok_or_else(failure)?;
     let shape =
         structural_reference_input::stored_value_shape(result.structural_type, declarations)
             .ok_or_else(failure)?;
-    let expected_bytes = if *operation == StaticInterruptOperation::Context {
-        abi::WORD_BYTES
-    } else {
-        permit::BYTES
+    let expected_bytes = match *operation {
+        StaticInterruptOperation::Context | StaticInterruptOperation::ArrivalFrame => {
+            abi::WORD_BYTES
+        }
+        StaticInterruptOperation::BeginCompletion => permit::BYTES,
+        StaticInterruptOperation::Install | StaticInterruptOperation::FinishCompletion => {
+            return Err(failure());
+        }
     };
     if shape.byte_size != expected_bytes || u32::from(shape.alignment) != abi::ALIGNMENT {
         return Err(failure());
@@ -187,6 +200,25 @@ pub(crate) fn emit(
             SelectedMemoryAccessRole::WritePlace,
             context,
         )?;
+    } else if *operation == StaticInterruptOperation::ArrivalFrame {
+        if !is_shared_arrival_frame_reference(declarations, result.structural_type) {
+            return Err(failure());
+        }
+        let arrival_frame = root_word(builder, root::ARRIVAL_FRAME)?;
+        crate::instruction_selection::selection::construction::scalar_graph::operation_control::require_nonzero(
+            builder,
+            row,
+            arrival_frame,
+        )?;
+        store(
+            builder,
+            row,
+            result.place,
+            pointer,
+            0,
+            SelectedMemoryAccessRole::WritePlace,
+            arrival_frame,
+        )?;
     } else {
         for (offset, value) in [
             (permit::ROOT, installed),
@@ -206,6 +238,38 @@ pub(crate) fn emit(
     }
     builder.transport.pointers.push((result.place, pointer));
     Ok(())
+}
+
+fn is_shared_arrival_frame_reference(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+    ty: semantic_vocabulary::StructuralTypeId,
+) -> bool {
+    let Some(terminal_psi::StructuralTypeShape::Reference {
+        referent,
+        access: terminal_psi::StructuralAccess::SharedBorrow,
+    }) = terminal_psi::find_structural_type(declarations, ty).map(|row| &row.shape)
+    else {
+        return false;
+    };
+    let Some(terminal_psi::StructuralTypeShape::FixedArray {
+        element,
+        length: terminal_psi::ArrayExtent::Literal(21),
+    }) = terminal_psi::find_structural_type(declarations, *referent).map(|row| &row.shape)
+    else {
+        return false;
+    };
+    let Ok(expected_u64) = semantic_vocabulary::IntegerType::new(
+        semantic_vocabulary::IntegerSign::Unsigned,
+        64_u8.into(),
+    ) else {
+        return false;
+    };
+    matches!(
+        terminal_psi::find_structural_type(declarations, *element).map(|row| &row.shape),
+        Some(terminal_psi::StructuralTypeShape::PrimitiveScalar(
+            semantic_vocabulary::ScalarType::Integer(actual)
+        )) if *actual == expected_u64
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

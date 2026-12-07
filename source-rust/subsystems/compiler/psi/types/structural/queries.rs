@@ -92,6 +92,124 @@ pub fn structural_type_contains_reference_by<'types>(
     )
 }
 
+const INLINE_TYPE_WALK_CAP: usize = 16;
+
+struct SmallTypeStack {
+    inline: [StructuralTypeId; INLINE_TYPE_WALK_CAP],
+    inline_len: usize,
+    overflow: Vec<StructuralTypeId>,
+}
+
+impl SmallTypeStack {
+    fn new(placeholder: StructuralTypeId) -> Self {
+        Self {
+            inline: [placeholder; INLINE_TYPE_WALK_CAP],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, id: StructuralTypeId) {
+        if self.inline_len < INLINE_TYPE_WALK_CAP && self.overflow.is_empty() {
+            self.inline[self.inline_len] = id;
+            self.inline_len += 1;
+        } else {
+            self.overflow.push(id);
+        }
+    }
+
+    fn extend(&mut self, ids: impl IntoIterator<Item = StructuralTypeId>) {
+        for id in ids {
+            self.push(id);
+        }
+    }
+
+    fn pop(&mut self) -> Option<StructuralTypeId> {
+        if let Some(id) = self.overflow.pop() {
+            return Some(id);
+        }
+        if self.inline_len > 0 {
+            self.inline_len -= 1;
+            return Some(self.inline[self.inline_len]);
+        }
+        None
+    }
+}
+
+struct SmallTypeSet {
+    inline: [StructuralTypeId; INLINE_TYPE_WALK_CAP],
+    inline_len: usize,
+    overflow: Option<Vec<StructuralTypeId>>,
+}
+
+impl SmallTypeSet {
+    fn with_first(first: StructuralTypeId) -> Self {
+        Self {
+            inline: [first; INLINE_TYPE_WALK_CAP],
+            inline_len: 1,
+            overflow: None,
+        }
+    }
+
+    fn insert(&mut self, id: StructuralTypeId) -> bool {
+        if let Some(overflow) = &mut self.overflow {
+            return match overflow.binary_search(&id) {
+                Ok(_) => false,
+                Err(pos) => {
+                    overflow.insert(pos, id);
+                    true
+                }
+            };
+        }
+        if self.inline[..self.inline_len].contains(&id) {
+            return false;
+        }
+        if self.inline_len < INLINE_TYPE_WALK_CAP {
+            self.inline[self.inline_len] = id;
+            self.inline_len += 1;
+            return true;
+        }
+        let mut sorted = Vec::with_capacity(self.inline_len + 1);
+        sorted.extend_from_slice(&self.inline[..self.inline_len]);
+        sorted.sort_unstable();
+        let inserted = match sorted.binary_search(&id) {
+            Ok(_) => false,
+            Err(pos) => {
+                sorted.insert(pos, id);
+                true
+            }
+        };
+        self.overflow = Some(sorted);
+        inserted
+    }
+}
+
+fn push_concrete_reference_children(shape: &StructuralTypeShape, pending: &mut SmallTypeStack) {
+    match shape {
+        StructuralTypeShape::Record { fields, .. } => {
+            pending.extend(structural_children(fields));
+        }
+        StructuralTypeShape::Sum { cases } => {
+            for case in cases {
+                pending.extend(structural_children(&case.fields));
+            }
+        }
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+            pending.extend(structural_children(fields));
+            for case in cases {
+                pending.extend(structural_children(&case.fields));
+            }
+        }
+        StructuralTypeShape::FixedArray { element, length }
+            if *length != crate::ArrayExtent::Literal(0) =>
+        {
+            pending.push(*element);
+        }
+        _ => {}
+    }
+}
+
 /// Like `structural_type_contains_reference_by`, but ignores uninstantiated
 /// `TypeParameter` leaves (which carry no concrete borrowed storage until a
 /// closed specialization supplies a concrete reference type).
@@ -99,8 +217,21 @@ pub fn structural_type_contains_concrete_reference_by<'types>(
     lookup: impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
     root: StructuralTypeId,
 ) -> bool {
-    let mut pending = vec![root];
-    let mut visited = std::collections::BTreeSet::new();
+    let Some(root_declaration) = lookup(root) else {
+        return false;
+    };
+    if matches!(
+        root_declaration.shape,
+        StructuralTypeShape::Reference { .. }
+    ) {
+        return true;
+    }
+    let mut pending = SmallTypeStack::new(root);
+    push_concrete_reference_children(&root_declaration.shape, &mut pending);
+    if pending.inline_len == 0 && pending.overflow.is_empty() {
+        return false;
+    }
+    let mut visited = SmallTypeSet::with_first(root);
     while let Some(current) = pending.pop() {
         if !visited.insert(current) {
             continue;
@@ -111,29 +242,7 @@ pub fn structural_type_contains_concrete_reference_by<'types>(
         if matches!(declaration.shape, StructuralTypeShape::Reference { .. }) {
             return true;
         }
-        match &declaration.shape {
-            StructuralTypeShape::Record { fields, .. } => {
-                pending.extend(structural_children(fields));
-            }
-            StructuralTypeShape::Sum { cases } => {
-                for case in cases {
-                    pending.extend(structural_children(&case.fields));
-                }
-            }
-            StructuralTypeShape::Mixed { fields, cases }
-            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-                pending.extend(structural_children(fields));
-                for case in cases {
-                    pending.extend(structural_children(&case.fields));
-                }
-            }
-            StructuralTypeShape::FixedArray { element, length }
-                if *length != crate::ArrayExtent::Literal(0) =>
-            {
-                pending.push(*element);
-            }
-            _ => {}
-        }
+        push_concrete_reference_children(&declaration.shape, &mut pending);
     }
     false
 }
@@ -160,14 +269,65 @@ pub fn structural_type_has_borrowed_storage_by<'types>(
     )
 }
 
+fn step_contains_children(
+    shape: &StructuralTypeShape,
+    contains_field: &impl Fn(&StructuralFieldType) -> bool,
+    pending: &mut SmallTypeStack,
+) -> bool {
+    let mut push_fields = |fields: &[StructuralFieldDeclaration]| {
+        pending.extend(structural_children(fields));
+        fields
+            .iter()
+            .any(|field| !field.relevance.is_erased() && contains_field(&field.field_type))
+    };
+    match shape {
+        // Generic values and borrowing opaque owners can retain references
+        // and views in their hidden contents.
+        StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => true,
+        StructuralTypeShape::Record { fields, .. } => push_fields(fields),
+        StructuralTypeShape::Sum { cases } => cases.iter().any(|case| push_fields(&case.fields)),
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+            push_fields(fields) || cases.iter().any(|case| push_fields(&case.fields))
+        }
+        StructuralTypeShape::FixedArray { element, length } => {
+            if *length != crate::ArrayExtent::Literal(0) {
+                pending.push(*element);
+            }
+            false
+        }
+        StructuralTypeShape::ElementView { element, .. } => {
+            pending.push(*element);
+            false
+        }
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::ByteSequence(_) => false,
+    }
+}
+
 fn structural_type_contains_by<'types>(
     lookup: impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
     root: StructuralTypeId,
     contains_declaration: impl Fn(&StructuralTypeDeclaration) -> bool,
     contains_field: impl Fn(&StructuralFieldType) -> bool,
 ) -> bool {
-    let mut pending = vec![root];
-    let mut visited = std::collections::BTreeSet::new();
+    let Some(root_declaration) = lookup(root) else {
+        return false;
+    };
+    if contains_declaration(root_declaration) {
+        return true;
+    }
+    let mut pending = SmallTypeStack::new(root);
+    if step_contains_children(&root_declaration.shape, &contains_field, &mut pending) {
+        return true;
+    }
+    if pending.inline_len == 0 && pending.overflow.is_empty() {
+        return false;
+    }
+    let mut visited = SmallTypeSet::with_first(root);
     while let Some(current) = pending.pop() {
         if !visited.insert(current) {
             continue;
@@ -178,45 +338,8 @@ fn structural_type_contains_by<'types>(
         if contains_declaration(declaration) {
             return true;
         }
-        let mut push_fields = |fields: &[StructuralFieldDeclaration]| {
-            pending.extend(structural_children(fields));
-            fields
-                .iter()
-                .any(|field| !field.relevance.is_erased() && contains_field(&field.field_type))
-        };
-        match &declaration.shape {
-            // Generic values and borrowing opaque owners can retain references
-            // and views in their hidden contents.
-            StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => {
-                return true;
-            }
-            StructuralTypeShape::Record { fields, .. } => {
-                if push_fields(fields) {
-                    return true;
-                }
-            }
-            StructuralTypeShape::Sum { cases } => {
-                if cases.iter().any(|case| push_fields(&case.fields)) {
-                    return true;
-                }
-            }
-            StructuralTypeShape::Mixed { fields, cases }
-            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-                if push_fields(fields) || cases.iter().any(|case| push_fields(&case.fields)) {
-                    return true;
-                }
-            }
-            StructuralTypeShape::FixedArray { element, length } => {
-                if *length != crate::ArrayExtent::Literal(0) {
-                    pending.push(*element);
-                }
-            }
-            StructuralTypeShape::ElementView { element, .. } => pending.push(*element),
-            StructuralTypeShape::Opaque
-            | StructuralTypeShape::Reference { .. }
-            | StructuralTypeShape::PrimitiveScalar(_)
-            | StructuralTypeShape::AtomicCell(_)
-            | StructuralTypeShape::ByteSequence(_) => {}
+        if step_contains_children(&declaration.shape, &contains_field, &mut pending) {
+            return true;
         }
     }
     false
@@ -343,4 +466,150 @@ pub fn structural_case_position(
     id: StructuralCaseId,
 ) -> Option<usize> {
     cases.iter().position(|case| case.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BindingRelevance, StructuralAccess, StructuralMultiplicity, StructuralRecordStorage,
+    };
+    use semantic_vocabulary::ScalarType;
+
+    fn decl(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            shape,
+            multiplicity: StructuralMultiplicity::Affine,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            quotient_carrier: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    fn record(id: u64, children: &[u64]) -> StructuralTypeDeclaration {
+        let fields = children
+            .iter()
+            .enumerate()
+            .map(|(ordinal, child)| StructuralFieldDeclaration {
+                id: StructuralFieldId::new((ordinal + 1) as u64).unwrap(),
+                identity: TerminalIdentityIndex::ABSENT,
+                declaration_identity: TerminalIdentityIndex::ABSENT,
+                relevance: BindingRelevance::Relevant,
+                field_type: StructuralFieldType::Structural(StructuralTypeId::new(*child).unwrap()),
+                inline_carrier: None,
+                storage: None,
+            })
+            .collect();
+        decl(
+            id,
+            StructuralTypeShape::Record {
+                fields,
+                storage: StructuralRecordStorage::Packed,
+            },
+        )
+    }
+
+    #[test]
+    fn contains_walks_handle_leaves_cycles_and_overflow_above_inline_cap() {
+        let scalar = StructuralTypeId::new(1).unwrap();
+        let param = StructuralTypeId::new(2).unwrap();
+        let reference = StructuralTypeId::new(3).unwrap();
+        let cycle_plain_a = StructuralTypeId::new(4).unwrap();
+        let cycle_plain_b = StructuralTypeId::new(5).unwrap();
+        let cycle_with_ref = StructuralTypeId::new(6).unwrap();
+
+        let mut types = vec![
+            decl(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            decl(2, StructuralTypeShape::TypeParameter),
+            decl(
+                3,
+                StructuralTypeShape::Reference {
+                    referent: scalar,
+                    access: StructuralAccess::SharedBorrow,
+                },
+            ),
+            record(4, &[5, 1]),
+            record(5, &[4]),
+            record(6, &[4, 3]),
+        ];
+
+        // Build a 24-node chain + fanout (exceeds INLINE_TYPE_WALK_CAP = 16)
+        // both ending at a plain scalar (id 100) and ending at a reference (id 200).
+        for step in 0..24u64 {
+            let next = if step + 1 == 24 { 1 } else { 101 + step };
+            types.push(record(100 + step, &[next]));
+        }
+        let wide_children: Vec<u64> = (100..124).collect();
+        types.push(record(150, &wide_children));
+
+        let mut wide_with_ref = wide_children;
+        wide_with_ref.push(3);
+        types.push(record(151, &wide_with_ref));
+
+        let lookup = |id| find_structural_type(&types, id);
+        let missing = StructuralTypeId::new(999).unwrap();
+
+        assert!(!structural_type_contains_reference_by(lookup, missing));
+        assert!(!structural_type_contains_concrete_reference_by(
+            lookup, missing
+        ));
+        assert!(!structural_type_has_borrowed_storage_by(lookup, missing));
+
+        assert!(!structural_type_contains_reference_by(lookup, scalar));
+        assert!(!structural_type_contains_concrete_reference_by(
+            lookup, scalar
+        ));
+        assert!(!structural_type_has_borrowed_storage_by(lookup, scalar));
+
+        assert!(structural_type_contains_reference_by(lookup, param));
+        assert!(!structural_type_contains_concrete_reference_by(
+            lookup, param
+        ));
+        assert!(structural_type_has_borrowed_storage_by(lookup, param));
+
+        assert!(structural_type_contains_reference_by(lookup, reference));
+        assert!(structural_type_contains_concrete_reference_by(
+            lookup, reference
+        ));
+        assert!(structural_type_has_borrowed_storage_by(lookup, reference));
+
+        assert!(!structural_type_contains_reference_by(
+            lookup,
+            cycle_plain_a
+        ));
+        assert!(!structural_type_contains_concrete_reference_by(
+            lookup,
+            cycle_plain_b
+        ));
+        assert!(structural_type_contains_reference_by(
+            lookup,
+            cycle_with_ref
+        ));
+        assert!(structural_type_contains_concrete_reference_by(
+            lookup,
+            cycle_with_ref
+        ));
+
+        let plain_deep = StructuralTypeId::new(150).unwrap();
+        let ref_deep = StructuralTypeId::new(151).unwrap();
+        assert!(!structural_type_contains_reference_by(lookup, plain_deep));
+        assert!(!structural_type_contains_concrete_reference_by(
+            lookup, plain_deep
+        ));
+        assert!(!structural_type_has_borrowed_storage_by(lookup, plain_deep));
+
+        assert!(structural_type_contains_reference_by(lookup, ref_deep));
+        assert!(structural_type_contains_concrete_reference_by(
+            lookup, ref_deep
+        ));
+        assert!(structural_type_has_borrowed_storage_by(lookup, ref_deep));
+    }
 }

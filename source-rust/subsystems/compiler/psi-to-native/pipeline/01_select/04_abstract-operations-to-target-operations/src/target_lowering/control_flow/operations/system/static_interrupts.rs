@@ -78,10 +78,15 @@ pub(crate) fn lower(
     let result_home = match (operation, result) {
         (StaticInterruptOperation::FinishCompletion, AbstractBoundaryResult::Unit) => None,
         (
-            StaticInterruptOperation::Context | StaticInterruptOperation::BeginCompletion,
+            StaticInterruptOperation::Context
+            | StaticInterruptOperation::ArrivalFrame
+            | StaticInterruptOperation::BeginCompletion,
             AbstractBoundaryResult::Structural(result),
         ) => {
-            if operation == StaticInterruptOperation::Context {
+            if matches!(
+                operation,
+                StaticInterruptOperation::Context | StaticInterruptOperation::ArrivalFrame
+            ) {
                 if !matches!(
                     types.get(result.structural_type).map(|row| &row.shape),
                     Some(StructuralTypeShape::Reference {

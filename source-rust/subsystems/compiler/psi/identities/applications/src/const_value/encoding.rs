@@ -28,7 +28,9 @@ fn node(
             }
             framed("integer", [integer_type.name(), value.to_string()])
         }
-        DecodedCanonicalConstValue::Boolean(value) => framed("boolean", [value.to_string()]),
+        DecodedCanonicalConstValue::Boolean(value) => {
+            framed("boolean", [if *value { "true" } else { "false" }])
+        }
         DecodedCanonicalConstValue::Float { format, bits } if declaration => match format {
             numeric_literals::FloatFormat::F32 if *bits <= u64::from(u32::MAX) => {
                 format!("float:f32:{bits:08x}")
@@ -58,30 +60,34 @@ fn node(
             )
         }
         DecodedCanonicalConstValue::Array { type_name, values } => {
-            let mut pieces = vec![type_name.clone()];
+            let mut pieces = Vec::with_capacity(values.len() + 1);
+            pieces.push(type_name.clone());
             for value in values {
                 pieces.push(node(value, depth + 1, nodes, declaration)?);
             }
             framed("array", pieces)
         }
-        DecodedCanonicalConstValue::Record { type_name, fields } => framed(
-            "record",
-            fields_encoding(vec![type_name.clone()], fields, depth, nodes, declaration)?,
-        ),
+        DecodedCanonicalConstValue::Record { type_name, fields } => {
+            let mut pieces = Vec::with_capacity(fields.len() * 2 + 1);
+            pieces.push(type_name.clone());
+            framed(
+                "record",
+                fields_encoding(pieces, fields, depth, nodes, declaration)?,
+            )
+        }
         DecodedCanonicalConstValue::Variant {
             type_name,
             case_name,
             fields,
-        } => framed(
-            "variant",
-            fields_encoding(
-                vec![type_name.clone(), case_name.clone()],
-                fields,
-                depth,
-                nodes,
-                declaration,
-            )?,
-        ),
+        } => {
+            let mut pieces = Vec::with_capacity(fields.len() * 2 + 2);
+            pieces.push(type_name.clone());
+            pieces.push(case_name.clone());
+            framed(
+                "variant",
+                fields_encoding(pieces, fields, depth, nodes, declaration)?,
+            )
+        }
     };
     (encoding.len() <= byte_limit(declaration)).then_some(encoding)
 }
@@ -93,6 +99,7 @@ fn fields_encoding(
     nodes: &mut usize,
     declaration: bool,
 ) -> Option<Vec<String>> {
+    pieces.reserve(fields.len() * 2);
     for (name, value) in fields {
         pieces.push(name.clone());
         pieces.push(node(value, depth + 1, nodes, declaration)?);

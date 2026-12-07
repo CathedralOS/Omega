@@ -242,8 +242,8 @@ impl<'a> Storage<'a> {
                         stored_scalar,
                     },
                 ) => {
-                    let view = terminal_semantics::representation_view_declaration(
-                        self.module.types.structural_types.iter(),
+                    let view = terminal_semantics::StructuralDeclarations::representation_view(
+                        &self.type_index,
                         *structural_type,
                         *stored_scalar,
                     )
@@ -645,14 +645,12 @@ impl<'a> Storage<'a> {
             )
         });
         if crosses {
-            let runtime = terminal_semantics::descriptor_lifetimes::descriptor_path(
-                self.types,
-                self.root_type(root, concerns)?,
-                &place.segments,
-            )
-            .ok_or_else(|| {
-                self.foreign(concerns, "a canonical storage read has no storage path")
-            })?;
+            let runtime = self
+                .type_index
+                .descriptor_path(self.root_type(root, concerns)?, &place.segments)
+                .ok_or_else(|| {
+                    self.foreign(concerns, "a canonical storage read has no storage path")
+                })?;
             self.require_readable(root, &runtime, concerns)?;
         } else {
             self.require_readable(root, &[], concerns)?;

@@ -1,0 +1,464 @@
+; Direct macOS ARM64 Mach-O assembler for the Gamma compiler.
+; x19 owns 256 word registers on the Mach-O stack; x20 owns a 128-GiB private
+; anonymous mapping reserved with BSD mmap. Scratch host registers never hold
+; language values across instructions. Branch and call fields emit uniform
+; 4-byte BL instructions (+-128 MiB reach); non-leaf helpers and user frames
+; spill x30 onto the 8 MiB Mach-O stack (x28 distinguishes tail calls so tail
+; recursion stays O(1) stack). Emitted Mach-O images carry zero imports and
+; need no Alpha seed, host compiler, or linker (only ad-hoc codesign on Apple
+; Silicon).
+
+; Each register slot is a single unsigned-offset load or store off x19.
+(def n_load_a ((s Int) (reg Int)) Int
+  (i_field s 4 (+ 4181721705 (* reg 1024)))) ; ldr x9, [x19, #(reg*8)]
+(def n_load_b ((s Int) (reg Int)) Int
+  (i_field s 4 (+ 4181721706 (* reg 1024)))) ; ldr x10, [x19, #(reg*8)]
+(def n_store ((s Int) (reg Int)) Int
+  (i_field s 4 (+ 4177527401 (* reg 1024)))) ; str x9, [x19, #(reg*8)]
+(def n_store_b ((s Int) (reg Int)) Int
+  (i_field s 4 (+ 4177527402 (* reg 1024)))) ; str x10, [x19, #(reg*8)]
+
+; Load 32-bit unsigned and full 64-bit signed immediates into x9 / x10.
+(def n_movk_opt ((s Int) (opcode Int) (chunk Int)) Int
+  (if chunk (i_field s 4 (+ opcode (* chunk 32))) s))
+
+(def n_load_u32_a ((s Int) (value Int)) Int
+  (let ((lo Int (% value 65536)) (hi Int (/ value 65536))
+        (a Int (i_field s 4 (+ 3531603977 (* lo 32))))) ; movz x9, #lo
+    (n_movk_opt a 4070572041 hi))) ; movk x9, #hi, lsl #16
+
+(def n_load_u32_b ((s Int) (value Int)) Int
+  (let ((lo Int (% value 65536)) (hi Int (/ value 65536))
+        (a Int (i_field s 4 (+ 3531603978 (* lo 32))))) ; movz x10, #lo
+    (n_movk_opt a 4070572042 hi))) ; movk x10, #hi, lsl #16
+
+; Negative values use ~value = (-1 - value), which stays in [0, INT64_MAX]
+; even for INT64_MIN, avoiding negation overflow.
+(def n_load_imm_a ((s Int) (value Int)) Int
+  (if (lt value 0)
+    (let ((inv Int (- -1 value))
+          (w0 Int (% inv 65536)) (q1 Int (/ inv 65536))
+          (w1 Int (% q1 65536)) (q2 Int (/ q1 65536))
+          (w2 Int (% q2 65536)) (w3 Int (/ q2 65536))
+          (a Int (i_field s 4 (+ 2457862153 (* w0 32)))) ; movn x9, #w0
+          (b Int (if w1 (i_field a 4 (+ 4070572041 (* (- 65535 w1) 32))) a))
+          (c Int (if w2 (i_field b 4 (+ 4072669193 (* (- 65535 w2) 32))) b)))
+      (if w3 (i_field c 4 (+ 4074766345 (* (- 65535 w3) 32))) c))
+    (let ((w0 Int (% value 65536)) (q1 Int (/ value 65536))
+          (w1 Int (% q1 65536)) (q2 Int (/ q1 65536))
+          (w2 Int (% q2 65536)) (w3 Int (/ q2 65536))
+          (a Int (i_field s 4 (+ 3531603977 (* w0 32)))) ; movz x9, #w0
+          (b Int (n_movk_opt a 4070572041 w1))
+          (c Int (n_movk_opt b 4072669193 w2)))
+      (n_movk_opt c 4074766345 w3))))
+
+; Uniform 4-byte BL sites set x30; helpers that branch or call spill x30 on
+; the 8 MiB stack, and x28 flags tail calls so h62 reuses the caller's slot.
+(def n_push_lr ((s Int)) Int (i_field s 4 4162785278)) ; str x30, [sp, #-16]!
+(def n_pop_lr ((s Int)) Int (i_field s 4 4165011454)) ; ldr x30, [sp], #16
+
+; Share checked bodies of frequent operations across call sites. Helpers use
+; native return addresses without entering a Gamma frame. Register 11 carries
+; a frame byte offset or tail-call argument word count.
+(def e_primitive ((s Int) (kind Int)) Int (i_call s (+ 20 kind)))
+(def e_slot ((s Int) (offset Int) (store Int)) Int
+  (i_call (i_imm s 11 (* offset 16)) (+ 40 store)))
+(def e_move_args ((s Int) (words Int)) Int
+  (i_call (i_imm s 11 words) 42))
+
+(def e_push_imm ((s Int) (value Int)) Int
+  (i_call (n_load_imm_a s value) 56))
+(def e_load_local ((s Int) (slot Int)) Int
+  (i_call (n_load_u32_a s (* slot 16)) 57))
+(def e_store_local ((s Int) (slot Int)) Int
+  (i_call (n_load_u32_a s (* slot 16)) 58))
+(def e_branch_if_zero ((s Int) (label Int)) Int
+  (i_address (i_field (i_call s 59) 4 3036676169) label)) ; bl 59; cbnz x9, +8; bl label
+(def e_call_direct ((s Int) (id Int)) Int
+  (e_push (i_call (i_call s 60) id)))
+(def e_call_tail ((s Int) (id Int) (argc Int) (parameters Int)) Int
+  (i_jmp (i_call (n_load_u32_b (n_load_u32_a s (* parameters 16)) argc) 61) id))
+(def e_enter_frame ((s Int) (parameters Int) (locals Int)) Int
+  (i_call (n_load_u32_b (n_load_u32_a (i_field s 4 2854093819) (* parameters 16)) (* locals 16)) 62))
+(def e_return ((s Int) (parameters Int)) Int
+  (i_jmp (n_load_u32_a s (* parameters 16)) 63))
+
+; Gamma pairs are immutable. Allocate into the first 8 MiB of the pair area;
+; when full, promote its reachable pairs into the rest of the area. Previously
+; promoted pairs cannot refer to younger objects. The only initial roots are
+; the tagged value-stack slots, including both operands of the pending pair.
+(def n_young_size () Int 8388608)
+(def n_young_end () Int (+ (e_pair_heap_base) (n_young_size)))
+
+; The old first value becomes a forwarding address, distinguished by -1 in
+; its first tag. Ordinary tags are 0 or 1. A shared child is copied only once.
+(def n_copy_pair_words ((s Int) (words Int) (source Int) (dest Int)) Int
+  (if words
+    (let ((loaded Int (i_load s 188 source)) (stored Int (i_store loaded dest 188)))
+      (n_copy_pair_words (e_add (e_add stored source 8) dest 8) (- words 1) source dest))
+    s))
+
+(def n_forward_cell ((s Int) (top Int) (cell Int) (source_end Int) (forward_tag Int)) Int
+  (let ((object Int 183) (tag_address Int 184) (from Int 185) (dest Int 186) (tag Int 188)
+        (entry Int (n_push_lr (s_mark s 44)))
+        (tag_slot Int (e_add (i_mov entry from cell) from 8))
+        (pair_only Int (i_jz (i_load tag_slot tag from) tag 45))
+        (loaded Int (i_load pair_only object cell))
+        (from_region Int (i_jlt loaded object source_end 46))
+        (unchanged Int (i_ret (n_pop_lr (s_mark from_region 45))))
+        (object_tag Int (e_add (i_mov (s_mark unchanged 46) tag_address object) tag_address 8))
+        (forwarded Int (i_jeq (i_load object_tag tag tag_address) tag forward_tag 47))
+        (save_dest Int (i_mov (n_promotion_room forwarded top) dest top))
+        (copied Int (n_copy_pair_words (i_mov save_dest from object) 4 from top))
+        (record Int (i_store (i_store copied object dest) tag_address forward_tag))
+        (address Int (i_load (s_mark record 47) dest object)))
+    (i_ret (n_pop_lr (i_store address cell dest)))))
+
+; Evacuate reachable pairs into the region starting at top. Each stack or
+; copied child cell is visited once. Label 44 forwards shared references.
+(def n_trace_pairs ((s Int) (top Int) (cell Int)) Int
+  (let ((first_copy Int 189)
+        (start Int (i_mov (n_push_lr (s_mark s 64)) first_copy top))
+        (stack Int (i_imm start cell (e_value_stack_base)))
+        (stack_done Int (i_jeq (s_mark stack 51) cell 246 52))
+        (stack_cell Int (i_call stack_done 44))
+        (advance Int (i_jmp (e_add stack_cell cell 16) 51))
+        (children Int (i_mov (s_mark advance 52) cell first_copy))
+        (children_done Int (i_jeq (s_mark children 53) cell top 54))
+        (child_cell Int (i_call children_done 44))
+        (next Int (i_jmp (e_add child_cell cell 16) 53)))
+    (i_ret (n_pop_lr (s_mark next 54)))))
+
+(def n_old_middle () Int
+  (+ (n_young_end) (* 32 (/ (- (e_pair_heap_end) (n_young_end)) 64))))
+
+; Once the nursery is empty every reachable pair is in the old region. If
+; that region occupies less than half the available space, its entire live
+; closure fits in the upper half. Copy it there, then back to the old base.
+; Keeping the old base fixed leaves the entire heap available to large live
+; sets. The next scan requires growth relative to the surviving population.
+(def n_collect_old_pairs ((s Int) (top Int) (source_end Int)) Int
+  (let ((next_scan Int 179) (limit Int 188)
+        (old_base Int (n_young_end)) (growth Int (* 8 (n_young_size)))
+        (mid Int (n_old_middle))
+        (floor Int (i_imm (n_push_lr (s_mark s 65)) limit (+ old_base growth)))
+        (small Int (i_jlt floor top limit 67))
+        (recent Int (i_jlt small top next_scan 67))
+        (room Int (i_jlt (i_imm recent limit mid) top limit 70))
+        (skip Int (i_ret (n_pop_lr (s_mark room 67))))
+        (compact_call Int (i_jmp (i_call (s_mark skip 70) 66) 67))
+        (old_end Int (i_mov (n_push_lr (s_mark compact_call 66)) source_end top))
+        (first_pass Int (i_call (i_imm old_end top mid) 64))
+        (copy_end Int (i_mov first_pass source_end top))
+        (second_pass Int (i_call (i_imm copy_end top old_base) 64))
+        (live Int (e_add (i_mov second_pass next_scan top) next_scan (- 0 old_base)))
+        (threshold Int (e_add (i_add live next_scan top) next_scan growth)))
+    (i_ret (n_pop_lr threshold))))
+
+(def n_minor_collection ((s Int)) Int (i_call (i_call s 64) 65))
+
+; The selected storage policy accounts for a full nursery and chooses
+; when to trace the old region. Both use the same roots and forwarding.
+(def n_collect_pairs ((s Int) (top Int) (cell Int) (young_end Int) (forward_tag Int)) Int
+  (let ((walk Int (n_trace_pairs s top cell))
+        (compact Int (n_collect_old_pairs walk top young_end))
+        (initialized Int (i_jnz (n_start_refill (s_mark compact 48)) top 50))
+        (initial_top Int (i_mov initialized top young_end))
+        (marker Int (i_imm (s_mark initial_top 50) forward_tag -1))
+        (collected Int (n_evacuate_nursery marker top))
+        (reset Int (i_imm collected 248 (e_pair_heap_base))))
+    (i_jmp reset 55)))
+
+(def n_pair_helpers ((s Int)) Int
+  (let ((top Int 180) (cell Int 182) (young_end Int 190) (forward_tag Int 191))
+    (n_collect_pairs (n_forward_cell s top cell young_end forward_tag)
+      top cell young_end forward_tag)))
+
+; Labels 27..39 implement the primitive kinds 7..19. The primitive body
+; applies the ordinary tag, arithmetic, input and output checks.
+(def n_primitive_helpers ((s Int) (kind Int)) Int
+  (if (eq kind 20) s
+    (let ((entry Int (n_push_lr (s_mark s (+ 20 kind))))
+          (space Int (if (eq kind 14)
+            (s_mark (i_jeq (i_imm entry 190 (n_young_end)) 248 190 48) 55) entry))
+          (body Int (e_primitive_body space kind)))
+      (n_primitive_helpers (i_ret (n_pop_lr body)) (+ kind 1)))))
+
+(def n_slot_helper ((s Int) (store Int)) Int
+  (let address Int (i_add (i_mov (s_mark s (+ 40 store)) 10 247) 10 11)
+    (i_ret (e_slot_at address store))))
+
+; Labels 56..63 share literal push, local slot access, boolean branch test,
+; call-depth check, tail-call frame transfer, function entry, and return.
+(def n_frame_helpers ((s Int)) Int
+  (let ((h56 Int (i_ret (n_pop_lr (i_call (i_imm (n_store (n_push_lr (s_mark s 56)) 0) 1 0) 14))))
+        (h57 Int (i_ret (n_pop_lr (i_call (e_slot_at (n_store
+          (i_field (n_load_b (n_push_lr (s_mark h56 57)) 247) 4 2332623177) 10) 0) 14)))) ; add x9, x10, x9
+        (h58 Int (i_ret (n_pop_lr (i_call (e_pop (n_store (n_push_lr (s_mark h57 58)) 11) 0) 41))))
+        (h59 Int (i_ret (n_pop_lr (n_load_a (i_jnz (e_pop (n_push_lr (s_mark h58 59)) 0) 1 1) 0))))
+        (h60 Int (i_ret (e_bound (e_add (s_mark h59 60) 243 1) 243 131072 2)))
+        (t0 Int (n_store_b (n_store (n_push_lr (s_mark h60 61)) 11) 13))
+        (t1 Int (i_mov (i_call t0 40) 14 0))
+        (t2 Int (i_mov (i_mov t1 8 246) 11 13))
+        (t3 Int (i_add (i_mul (i_imm t2 12 -16) 11 12) 8 11))
+        (t4 Int (i_add (i_mov (i_mov t3 9 247) 11 13) 11 13))
+        (t5 Int (i_field (i_mov (i_mov (i_call t4 42) 246 9) 247 14) 4 3531604028)) ; movz x28, #1
+        (h61 Int (i_ret (n_pop_lr t5)))
+        (p_head Int (n_push_lr (i_field (i_field (i_field (s_mark h61 62) 4 3036676188) 4 4162785275) 4 3531603996)))
+        (p0 Int (n_store_b (n_store p_head 11) 14))
+        (p1 Int (i_sub (i_mov (i_imm (i_mov p0 0 247) 1 0) 247 246) 247 11))
+        (h62 Int (i_ret (n_pop_lr (e_bound (i_add (e_push p1) 246 14) 246 134217728 2))))
+        (r0 Int (i_mov (i_mov (e_pop (n_store (s_mark h62 63) 11) 0) 6 0) 7 1))
+        (r1 Int (i_mov (i_mov (i_call r0 40) 246 247) 247 0)))
+    (i_ret (n_pop_lr (e_add (i_mov (i_mov r1 0 6) 1 7) 243 -1)))))
+
+(def i_stack_runtime ((s Int)) Int
+  (let ((primitives Int (n_primitive_helpers (e_stack_helpers s) 7))
+        (slots Int (n_slot_helper (n_slot_helper primitives 0) 1))
+        (entry Int (n_push_lr (s_mark slots 42)))
+        (loop Int (s_mark entry 71))
+        (copy Int (e_move_arg_word (i_jz loop 11 43)))
+        (next Int (e_add copy 11 -1)))
+    (n_frame_helpers (n_pair_helpers (i_ret (n_pop_lr (s_mark (i_jmp next 71) 43)))))))
+
+; ARM64 BL encodes a signed 26-bit instruction displacement from its own
+; address (+-128 MiB reach, covering the full 128 MiB image limit).
+(def i_target_width () Int 4)
+(def i_target_value ((size Int) (following Int) (suffix Int)) Int
+  (let disp Int (/ (+ (- following suffix) 4) 4)
+    (+ 2483027968 (if (lt disp 0) (+ disp 67108864) disp)))) ; 0x94000000 | imm26
+
+(def i_jmp ((s Int) (label Int)) Int (i_address s label))
+(def i_call ((s Int) (label Int)) Int (i_address s label))
+(def i_ret ((s Int)) Int (i_field s 4 3596551104)) ; ret
+
+; Seal stdin directly into [x20+268435456] with bulk BSD read(0, buf, remaining).
+; Reads up to 137363457 bytes so exceeding 137363456 jumps to label 4 (overflow).
+; Retries EINTR (4); any other error (C=1) exits 3.
+(def i_read_input ((s Int)) Int
+  (let ((r0 Int (i_field s 4 3531603989)) ; movz x21, #0
+        (r1 Int (i_field r0 4 3533832214)) ; movz x22, #0x1000, lsl #16
+        (r2 Int (i_field r1 4 2333475478)) ; add x22, x20, x22
+        (r3 Int (i_field r2 4 3531604023)) ; movz x23, #1
+        (r4 Int (i_field r3 4 4070639127)) ; movk x23, #0x830, lsl #16
+        (r5 Int (i_field r4 4 3531603968)) ; movz x0, #0
+        (r6 Int (i_field r5 4 2333409985)) ; add x1, x22, x21
+        (r7 Int (i_field r6 4 3407151842)) ; sub x2, x23, x21
+        (r8 Int (i_field r7 4 3531604080)) ; movz x16, #3 (SYS_read)
+        (r9 Int (i_field r8 4 3556773889)) ; svc #0x80
+        (r10 Int (i_field r9 4 1409286339)) ; b.cc +24 (read_ok)
+        (r11 Int (i_field r10 4 4043313183)) ; cmp x0, #4 (EINTR)
+        (r12 Int (i_field r11 4 1426063136)) ; b.eq -28 (read_loop)
+        (r13 Int (i_field r12 4 3531604064)) ; movz x0, #3
+        (r14 Int (i_field r13 4 3531604016)) ; movz x16, #1 (SYS_exit)
+        (r15 Int (i_field r14 4 3556773889)) ; svc #0x80
+        (r16 Int (i_field r15 4 3019899040)) ; cbz x0, +20 (read_done)
+        (r17 Int (i_field r16 4 2332033717)) ; add x21, x21, x0
+        (r18 Int (i_field r17 4 3944153791)) ; cmp x21, x23
+        (r19 Int (i_field r18 4 1426062923)) ; b.lt -56 (read_loop)
+        (r20 Int (i_address r19 4)) ; bl label 4 (input overflow)
+        (r21 Int (i_field r20 4 4177782389))) ; str x21, [x19, #1992] (reg 249)
+    (i_field r21 4 3531603996))) ; movz x28, #0 (clear tail-call flag)
+
+; Flush [x20+536870912..+reg250] directly with bulk BSD write(1, buf, remaining).
+; Retries EINTR (4); zero or error write (C=1) exits 3.
+(def i_write_output ((s Int)) Int
+  (let ((w0 Int (i_field s 4 4181977718)) ; ldr x22, [x19, #2000] (reg 250)
+        (w1 Int (i_field w0 4 3531603989)) ; movz x21, #0
+        (w2 Int (i_field w1 4 3533963287)) ; movz x23, #0x2000, lsl #16
+        (w3 Int (i_field w2 4 2333541015)) ; add x23, x20, x23
+        (w4 Int (i_field w3 4 3944088255)) ; cmp x21, x22
+        (w5 Int (i_field w4 4 1409286626)) ; b.hs +60 (write_done)
+        (w6 Int (i_field w5 4 3531604000)) ; movz x0, #1
+        (w7 Int (i_field w6 4 2333410017)) ; add x1, x23, x21
+        (w8 Int (i_field w7 4 3407151810)) ; sub x2, x22, x21
+        (w9 Int (i_field w8 4 3531604112)) ; movz x16, #4 (SYS_write)
+        (w10 Int (i_field w9 4 3556773889)) ; svc #0x80
+        (w11 Int (i_field w10 4 1409286339)) ; b.cc +24 (write_ok)
+        (w12 Int (i_field w11 4 4043313183)) ; cmp x0, #4 (EINTR)
+        (w13 Int (i_field w12 4 1426063072)) ; b.eq -36 (write_loop)
+        (w14 Int (i_field w13 4 3531604064)) ; movz x0, #3
+        (w15 Int (i_field w14 4 3531604016)) ; movz x16, #1 (SYS_exit)
+        (w16 Int (i_field w15 4 3556773889)) ; svc #0x80
+        (w17 Int (i_field w16 4 3036676000)) ; cbz x0, -12 (write_fail)
+        (w18 Int (i_field w17 4 2332033717))) ; add x21, x21, x0
+    (i_field w18 4 402653169))) ; b -60 (write_loop)
+
+(def i_halt ((s Int) (reg Int)) Int
+  (let ((a Int (i_field s 4 (+ 4181721696 (* reg 1024)))) ; ldr x0, [x19, #(reg*8)]
+        (b Int (i_field a 4 3531604016))) ; movz x16, #1 (SYS_exit)
+    (i_field b 4 3556773889))) ; svc #0x80
+
+(def i_imm ((s Int) (reg Int) (value Int)) Int
+  (n_store (n_load_imm_a s value) reg))
+(def i_mov ((s Int) (dst Int) (src Int)) Int
+  (n_store (n_load_a s src) dst))
+
+; Arithmetic operates on x9 and x10, then writes the result to a's slot.
+(def n_operands ((s Int) (a Int) (b Int)) Int
+  (n_load_b (n_load_a s a) b))
+(def i_add ((s Int) (a Int) (b Int)) Int
+  (n_store (i_field (n_operands s a b) 4 2332688681) a)) ; add x9, x9, x10
+(def i_sub ((s Int) (a Int) (b Int)) Int
+  (n_store (i_field (n_operands s a b) 4 3406430505) a)) ; sub x9, x9, x10
+(def i_mul ((s Int) (a Int) (b Int)) Int
+  (n_store (i_field (n_operands s a b) 4 2601155881) a)) ; mul x9, x9, x10
+
+; Shared lowering has already checked division by zero and INT64_MIN / -1.
+(def i_div ((s Int) (a Int) (b Int)) Int
+  (n_store (i_field (n_operands s a b) 4 2596932905) a)) ; sdiv x9, x9, x10
+(def i_mod ((s Int) (a Int) (b Int)) Int
+  (n_store (i_field (i_field (n_operands s a b) 4 2596932907) 4 2601166185) a)) ; sdiv x11; msub x9
+
+; x20 owns flat memory. x10 holds its offset, x9 the transferred value.
+(def i_loadb ((s Int) (dst Int) (addr Int)) Int
+  (n_store (i_field (n_load_b s addr) 4 946498185) dst)) ; ldrb w9, [x20, x10]
+(def i_load ((s Int) (dst Int) (addr Int)) Int
+  (n_store (i_field (n_load_b s addr) 4 4167723657) dst)) ; ldr x9, [x20, x10]
+(def i_storeb ((s Int) (addr Int) (src Int)) Int
+  (i_field (n_load_a (n_load_b s addr) src) 4 942303881)) ; strb w9, [x20, x10]
+(def i_store ((s Int) (addr Int) (src Int)) Int
+  (i_field (n_load_a (n_load_b s addr) src) 4 4163529353)) ; str x9, [x20, x10]
+
+; Conditional branches skip an unconditional B (+-128 MiB reach).
+(def n_compare ((s Int) (a Int) (b Int)) Int
+  (i_field (n_operands s a b) 4 3943301439)) ; cmp x9, x10
+(def i_jz ((s Int) (reg Int) (label Int)) Int
+  (i_address (i_field (n_load_a s reg) 4 3036676169) label)) ; cbnz x9, +8; b label
+(def i_jnz ((s Int) (reg Int) (label Int)) Int
+  (i_address (i_field (n_load_a s reg) 4 3019898953) label)) ; cbz x9, +8; b label
+(def i_jlt ((s Int) (a Int) (b Int) (label Int)) Int
+  (i_address (i_field (n_compare s a b) 4 1409286218) label)) ; b.ge +8; b label
+(def i_jeq ((s Int) (a Int) (b Int) (label Int)) Int
+  (i_address (i_field (n_compare s a b) 4 1409286209) label)) ; b.ne +8; b label
+
+; Emit count zero bytes in tail position.
+(def n_zeros ((count Int)) Int
+  (if count (let ignored Int (write 0) (n_zeros (- count 1))) 0))
+
+; Mach-O 64-bit ARM64 header + 11 load commands (640 bytes, padded to 4096).
+; __TEXT starts at 0x100000000; __text starts at file 0x1000 (VM 0x100001000)
+; with 80-byte n_start followed by Gamma code, rounded up to 16 KiB pages.
+; __LINKEDIT sits at file_size so ad-hoc codesign can attach LC_CODE_SIGNATURE.
+(def n_header_segments ((size Int) (file_size Int)) Int
+  (let (
+    ; mach_header_64 (32 bytes): MH_MAGIC_64, CPU_TYPE_ARM64, subtype 0,
+    ; MH_EXECUTE (2), 11 commands, 608 bytes, NOUNDEFS|DYLDLINK|TWOLEVEL|PIE.
+    (h0 Int (i_word 4277009103 4)) ; 0xfeedfacf
+    (h1 Int (i_word 16777228 4)) ; 0x0100000c (ARM64)
+    (h2 Int (i_word 0 4))
+    (h3 Int (i_word 2 4)) ; MH_EXECUTE
+    (h4 Int (i_word 11 4)) ; ncmds
+    (h5 Int (i_word 608 4)) ; sizeofcmds
+    (h6 Int (i_word 2097285 4)) ; 0x00200085
+    (h7 Int (i_word 0 4))
+    ; 1. LC_SEGMENT_64 __PAGEZERO (72 bytes): [0, 4 GiB)
+    (p0 Int (i_word 25 4)) (p1 Int (i_word 72 4))
+    (p2 Int (i_word 1095786335 4)) (p3 Int (i_word 1163543879 4))
+    (p4 Int (i_word 20306 4)) (p5 Int (i_word 0 4))
+    (p6 Int (i_word 0 8)) (p7 Int (i_word 4294967296 8))
+    (p8 Int (n_zeros 32))
+    ; 2. LC_SEGMENT_64 __TEXT + __text (152 bytes): [4 GiB, 4 GiB + file_size)
+    (t0 Int (i_word 25 4)) (t1 Int (i_word 152 4))
+    (t2 Int (i_word 1163157343 4)) (t3 Int (i_word 21592 4)) (t4 Int (n_zeros 8))
+    (t5 Int (i_word 4294967296 8)) ; vmaddr 0x100000000
+    (t6 Int (i_word file_size 8)) ; vmsize
+    (t7 Int (i_word 0 8)) ; fileoff
+    (t8 Int (i_word file_size 8)) ; filesize
+    (t9 Int (i_word 5 4)) (t10 Int (i_word 5 4)) ; maxprot/initprot r-x
+    (t11 Int (i_word 1 4)) (t12 Int (i_word 0 4)) ; nsects=1, flags=0
+    ; __text section (80 bytes; size sits at file offset 0xd8)
+    (s0 Int (i_word 1702125407 4)) (s1 Int (i_word 29816 4)) (s2 Int (n_zeros 8))
+    (s3 Int (i_word 1163157343 4)) (s4 Int (i_word 21592 4)) (s5 Int (n_zeros 8))
+    (s6 Int (i_word 4294971392 8)) ; addr 0x100001000
+    (s7 Int (i_word (+ size 80) 8)) ; size = n_start + code
+    (s8 Int (i_word 4096 4)) (s9 Int (i_word 2 4)) ; offset=0x1000, align=2
+    (s10 Int (i_word 0 8)) ; reloff=0, nreloc=0
+    (s11 Int (i_word 2147484672 4)) ; 0x80000400 PURE_INSTRUCTIONS|SOME_INSTRUCTIONS
+    (s12 Int (n_zeros 12))
+    ; 3. LC_SEGMENT_64 __LINKEDIT (72 bytes): empty until codesign
+    (l0 Int (i_word 25 4)) (l1 Int (i_word 72 4))
+    (l2 Int (i_word 1229741919 4)) (l3 Int (i_word 1145391950 4))
+    (l4 Int (i_word 21577 4)) (l5 Int (i_word 0 4))
+    (l6 Int (i_word (+ 4294967296 file_size) 8)) ; vmaddr
+    (l7 Int (i_word 16384 8)) ; vmsize 16 KiB
+    (l8 Int (i_word file_size 8)) ; fileoff
+    (l9 Int (i_word 0 8)) ; filesize
+    (l10 Int (i_word 1 4)) (l11 Int (i_word 1 4)) ; maxprot/initprot r--
+    (l12 Int (n_zeros 8))
+  ) 0))
+
+(def n_header_commands () Int
+  (let (
+    ; 4. LC_DYLD_INFO_ONLY (48 bytes, all zeros)
+    (c0 Int (i_word 2147483682 4)) (c1 Int (i_word 48 4)) (c2 Int (n_zeros 40))
+    ; 5. LC_SYMTAB (24 bytes, all zeros)
+    (c3 Int (i_word 2 4)) (c4 Int (i_word 24 4)) (c5 Int (n_zeros 16))
+    ; 6. LC_DYSYMTAB (80 bytes, all zeros)
+    (c6 Int (i_word 11 4)) (c7 Int (i_word 80 4)) (c8 Int (n_zeros 72))
+    ; 7. LC_LOAD_DYLINKER (32 bytes): /usr/lib/dyld
+    (c9 Int (i_word 14 4)) (c10 Int (i_word 32 4)) (c11 Int (i_word 12 4))
+    (c12 Int (i_word 1920169263 4)) (c13 Int (i_word 1651076143 4))
+    (c14 Int (i_word 1819894831 4)) (c15 Int (i_word 100 4)) (c16 Int (i_word 0 4))
+    ; 8. LC_UUID (24 bytes, deterministic zero UUID)
+    (c17 Int (i_word 27 4)) (c18 Int (i_word 24 4)) (c19 Int (n_zeros 16))
+    ; 9. LC_BUILD_VERSION (24 bytes): macOS 14.0 minos/sdk
+    (c20 Int (i_word 50 4)) (c21 Int (i_word 24 4)) (c22 Int (i_word 1 4))
+    (c23 Int (i_word 917504 4)) (c24 Int (i_word 917504 4)) (c25 Int (i_word 0 4))
+    ; 10. LC_MAIN (24 bytes): entryoff 0x1000, stacksize 8 MiB
+    (c26 Int (i_word 2147483688 4)) (c27 Int (i_word 24 4))
+    (c28 Int (i_word 4096 8)) (c29 Int (i_word 8388608 8))
+    ; 11. LC_LOAD_DYLIB (56 bytes): /usr/lib/libSystem.B.dylib
+    (c30 Int (i_word 12 4)) (c31 Int (i_word 56 4)) (c32 Int (i_word 24 4))
+    (c33 Int (i_word 2 4)) (c34 Int (i_word 88539136 4)) (c35 Int (i_word 65536 4))
+    (c36 Int (i_word 1920169263 4)) (c37 Int (i_word 1651076143 4))
+    (c38 Int (i_word 1651076143 4)) (c39 Int (i_word 1953724755 4))
+    (c40 Int (i_word 1110338917 4)) (c41 Int (i_word 1819894830 4))
+    (c42 Int (i_word 25193 4)) (c43 Int (i_word 0 4))
+  ) 0))
+
+(def n_header ((size Int)) Int
+  (let ((total Int (+ size 4176))
+        (file_size Int (* (/ (+ total 16383) 16384) 16384))
+        (a Int (n_header_segments size file_size))
+        (b Int (n_header_commands)))
+    (n_zeros 3456)))
+
+; Startup (80 bytes at file 0x1000): allocate and zero 256 register words on
+; sp (x19), map 128 GiB private anonymous memory (x20), exit 3 on mmap failure.
+(def n_start () Int
+  (let (
+    (s0 Int (i_word 3508536319 4)) ; sub sp, sp, #2048
+    (s1 Int (i_word 2432697331 4)) ; mov x19, sp
+    (s2 Int (i_word 2853372905 4)) ; mov x9, x19
+    (s3 Int (i_word 3531612170 4)) ; movz x10, #256
+    (s4 Int (i_word 4160783679 4)) ; str xzr, [x9], #8
+    (s5 Int (i_word 4043310410 4)) ; subs x10, x10, #1
+    (s6 Int (i_word 1426063297 4)) ; b.ne -8
+    (s7 Int (i_word 3531603968 4)) ; movz x0, #0
+    (s8 Int (i_word 3535799297 4)) ; movz x1, #0x20, lsl #32 (128 GiB)
+    (s9 Int (i_word 3531604066 4)) ; movz x2, #3 (PROT_READ|PROT_WRITE)
+    (s10 Int (i_word 3531735107 4)) ; movz x3, #0x1002 (MAP_PRIVATE|MAP_ANON)
+    (s11 Int (i_word 2457862148 4)) ; movn x4, #0 (fd = -1)
+    (s12 Int (i_word 3531603973 4)) ; movz x5, #0
+    (s13 Int (i_word 3531610288 4)) ; movz x16, #0xc5 (SYS_mmap)
+    (s14 Int (i_word 3556773889 4)) ; svc #0x80
+    (s15 Int (i_word 1409286275 4)) ; b.cc +16
+    (s16 Int (i_word 3531604064 4)) ; movz x0, #3
+    (s17 Int (i_word 3531604016 4)) ; movz x16, #1 (SYS_exit)
+    (s18 Int (i_word 3556773889 4)) ; svc #0x80
+    (s19 Int (i_word 2852127732 4)) ; mov x20, x0
+  ) 0))
+
+; Buffered publication owns 128 MiB: 4096-byte Mach-O header, 80-byte startup,
+; emitted code, and 16 KiB page alignment padding (max code 134,213,552 bytes).
+(def i_limit () Int 134213553)
+
+(def i_publish ((fields Int) (size Int) (labels Int)) Int
+  (if (lt size (i_limit))
+    (let ((header Int (n_header size))
+          (startup Int (n_start))
+          (done Int (i_output fields size labels size))
+          (pad Int (n_zeros (% (- 16384 (% (+ size 4176) 16384)) 16384))))
+      done)
+    (pair 254 0)))

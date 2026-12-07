@@ -2538,6 +2538,18 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 }
                 return (false, false);
             }
+            // `view_static_interrupt_arrival_frame`: borrows the captured
+            // 21-word hardware arrival frame; acquires no locks and cannot crash.
+            if self
+                .module
+                .boundary_machine(slot)
+                .and_then(|row| row.declaration.as_ref())
+                .is_some_and(|decl| {
+                    decl.execution == CheckedBoundaryExecution::StaticInterruptArrivalFrame
+                })
+            {
+                return (false, false);
+            }
         }
 
         let resolved = SelectedCall::resolve(call.callee, self.boundary);

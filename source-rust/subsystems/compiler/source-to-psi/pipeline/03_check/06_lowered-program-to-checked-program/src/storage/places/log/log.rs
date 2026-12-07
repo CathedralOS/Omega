@@ -1359,7 +1359,7 @@ impl<'a> Storage<'a> {
                 let transparent_reference = operation
                     .result
                     .as_structural()
-                    .and_then(|result| self.module.structural_type(result.structural_type))
+                    .and_then(|result| self.type_index.find(result.structural_type))
                     .is_some_and(|decl| {
                         matches!(
                             decl.shape,
@@ -1522,7 +1522,7 @@ impl<'a> Storage<'a> {
             return false;
         };
         for _ in 0..8 {
-            let Some(decl) = self.module.structural_type(ty) else {
+            let Some(decl) = self.type_index.find(ty) else {
                 return false;
             };
             if let StructuralTypeShape::Reference { referent, .. } = decl.shape {
@@ -1601,17 +1601,15 @@ impl<'a> Storage<'a> {
             return true;
         }
         visited.push(ty);
-        let Some(decl) = self.module.structural_type(ty) else {
+        let Some(decl) = self.type_index.find(ty) else {
             return false;
         };
         match &decl.shape {
             StructuralTypeShape::PrimitiveScalar(_) => true,
             StructuralTypeShape::Reference { referent, access } => match access {
                 StructuralAccess::SharedBorrow => true,
-                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => self
-                    .module
-                    .structural_type(*referent)
-                    .is_some_and(|ref_decl| {
+                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
+                    self.type_index.find(*referent).is_some_and(|ref_decl| {
                         matches!(
                             ref_decl.shape,
                             StructuralTypeShape::Record {
@@ -1619,7 +1617,8 @@ impl<'a> Storage<'a> {
                                 ..
                             }
                         )
-                    }),
+                    })
+                }
                 StructuralAccess::Owned => false,
             },
             StructuralTypeShape::FixedArray { element, .. } => {

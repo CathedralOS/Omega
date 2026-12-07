@@ -16,12 +16,59 @@ use crate::instruction_selection::structural_inputs::structural_unit_input::{
 pub(crate) fn entry(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    hardware_entry: Option<terminal_psi::AssemblyHardwareEntry>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let Some(signature) = &source.structural else {
+        if hardware_entry == Some(terminal_psi::AssemblyHardwareEntry::IdtErrorCode) {
+            return Err(SelectedInstructionError::unsupported_shape(function));
+        }
         return Ok(());
     };
+    if let Some(hardware_entry) = hardware_entry {
+        if environment.target().architecture != target::Architecture::X86_64 {
+            return Err(SelectedInstructionError::unsupported_shape(function));
+        }
+        builder.transport.parameter_homes = vec![false; signature.parameters.len()];
+        let expected_frame_bytes = hardware_entry.hardware_frame_bytes();
+        let mut saw_frame = false;
+        let mut saw_ack = false;
+        for parameter in &signature.parameters {
+            let place = parameter.semantic.place;
+            let used = crate::instruction_selection::selection::parameter_use::referent_used(
+                source, place,
+            );
+            let is_frame = matches!(
+                parameter.semantic.access,
+                StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+            ) && expected_frame_bytes > 0
+                && parameter.target.shape.byte_size == expected_frame_bytes;
+            let is_unused_linear_opaque = parameter.semantic.access == StructuralAccess::Owned
+                && parameter.semantic.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+                && !used;
+            if is_frame && !saw_frame && !saw_ack {
+                saw_frame = true;
+                if used {
+                    let pointer = transport_register(builder, place, 0)?;
+                    builder.emit_frame_address(
+                        selected_instructions::FrameStorageSlotId::ActivationBase,
+                        pointer,
+                        SelectedInstructionProvenance::default(),
+                    )?;
+                    builder.transport.pointers.push((place, pointer));
+                }
+            } else if is_unused_linear_opaque && !saw_ack {
+                saw_ack = true;
+            } else {
+                return Err(SelectedInstructionError::unsupported_shape(function));
+            }
+        }
+        if hardware_entry == terminal_psi::AssemblyHardwareEntry::IdtErrorCode && !saw_frame {
+            return Err(SelectedInstructionError::unsupported_shape(function));
+        }
+        return Ok(());
+    }
     let parameters = parameter_views(signature);
     if !accepts_graph(&source.call_plan, &parameters, source.geometry()) {
         return Err(SelectedInstructionError::unsupported_shape(function));

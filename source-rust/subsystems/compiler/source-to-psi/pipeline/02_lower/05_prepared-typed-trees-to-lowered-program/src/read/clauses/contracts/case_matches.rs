@@ -177,6 +177,11 @@ impl Program<'_> {
             });
         }
 
+        let mut arm_body = |program: &mut Self, body: ExpressionHandle| -> Checked<Proposition> {
+            let (clause, arguments) =
+                program.with_clause_arguments(id, |program| arm_body(program, body))?;
+            program.form_call_arguments(id, clause, arguments)
+        };
         let saved_subjects = self.clause_match_subjects.len();
         self.clause_match_subjects.extend(bindings);
         let result = match subjects.as_slice() {
@@ -196,6 +201,70 @@ impl Program<'_> {
         };
         self.clause_match_subjects.truncate(saved_subjects);
         result
+    }
+
+    /// Lowers a single-arm unconditional `match` expression (`v -> ...` or
+    /// predicate-free record destructuring `Pair { lo, hi } -> ...`) in any
+    /// value-term position by binding its subject captures and reading the arm.
+    /// Returns `Ok(None)` when the match has multiple arms, a guard, or a
+    /// conditional pattern so non-trivial dispatches stay refused as unserved.
+    pub(in crate::read) fn unconditional_contract_match_term<T>(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
+        matched: &TableMatchExpression,
+        read_arm: impl FnOnce(&mut Self, ExpressionHandle) -> Checked<T>,
+    ) -> Checked<Option<T>> {
+        let table = &self.typed.expression_table;
+        let arms = table.match_arms(matched.arms);
+        let [arm] = arms else {
+            return Ok(None);
+        };
+        if arm.guard.is_valid() {
+            return Ok(None);
+        }
+        let captures = table.match_captures(*matched);
+        let patterns = table.match_patterns(arm.patterns);
+        if patterns.len() != captures.len() {
+            return Ok(None);
+        }
+        let mut seen = std::collections::HashSet::with_capacity(captures.len());
+        let mut subjects = Vec::with_capacity(captures.len());
+        let mut bindings = Vec::with_capacity(captures.len());
+        for &capture in captures {
+            if !seen.insert(capture) || !table.contains_value_capture(capture) {
+                return Err(foreign_identity(id, "match without its contract subject"));
+            }
+            let entry = table.value_capture(capture);
+            if entry.owner != ValueCaptureOwner::Match || entry.definition != expression {
+                return Err(foreign_identity(id, "match without its contract subject"));
+            }
+            let (kind, binding) = self.classify_contract_match_subject(id, scope, entry.subject)?;
+            subjects.push(kind);
+            bindings.push(ClauseMatchSubject {
+                capture,
+                owner: scope.owner,
+                binding,
+            });
+        }
+        let arm_origin = SourceOrigin::of(arm.source_span);
+        for (subject, &pattern) in subjects.iter().zip(patterns.iter()) {
+            match (subject, pattern) {
+                (_, MatchPattern::Wildcard) => {}
+                (MatchSubjectKind::Record { record }, MatchPattern::Destructure(destructure))
+                    if !self.has_pattern_predicate(&destructure) =>
+                {
+                    self.check_record_pattern(id, *record, &destructure, arm_origin)?;
+                }
+                _ => return Ok(None),
+            }
+        }
+        let saved_subjects = self.clause_match_subjects.len();
+        self.clause_match_subjects.extend(bindings);
+        let result = read_arm(self, arm.value);
+        self.clause_match_subjects.truncate(saved_subjects);
+        result.map(Some)
     }
 
     fn classify_contract_match_subject(

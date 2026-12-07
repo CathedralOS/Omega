@@ -146,7 +146,7 @@ pub use language_core::inline_assembly::{
     AsmInterruptControlKind as InterruptControlKind, AsmPrivilegeExitKind as PrivilegeExitKind,
     AsmRegisterCarrier as RegisterCarrier, AsmRegisterOperation as RegisterOperation,
     AsmRegisterView, AsmSystemRegister as SystemRegister,
-    AsmTargetApplicability as RegisterTargetApplicability,
+    AsmTargetApplicability as RegisterTargetApplicability, AssemblyHardwareEntry,
 };
 pub use psi_effect_contracts::{
     ContractDependency, PortableWriteEntry, PortableWriteFrameDependency,

@@ -425,7 +425,7 @@ impl<'a> Replay<'a> {
             (
                 state,
                 Some((machine, prepared.before.as_ref())),
-                Some(&prepared.pruned_before),
+                Some(prepared.pruned_before.as_ref()),
             )
         };
         let observed = DescriptorReadDepth {

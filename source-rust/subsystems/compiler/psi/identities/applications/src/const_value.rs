@@ -322,12 +322,14 @@ fn decode_canonical_encoding(
 }
 
 fn framed(tag: &str, pieces: impl IntoIterator<Item = impl AsRef<str>>) -> String {
-    let mut encoding = tag.to_owned();
-    for piece in pieces {
+    use std::fmt::Write as _;
+
+    let iter = pieces.into_iter();
+    let mut encoding = String::with_capacity(tag.len() + iter.size_hint().0.saturating_mul(12));
+    encoding.push_str(tag);
+    for piece in iter {
         let piece = piece.as_ref();
-        encoding.push_str(piece.len().to_string().as_str());
-        encoding.push(':');
-        encoding.push_str(piece);
+        let _ = write!(encoding, "{}:{piece}", piece.len());
     }
     encoding
 }

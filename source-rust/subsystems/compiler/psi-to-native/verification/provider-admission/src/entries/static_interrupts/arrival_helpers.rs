@@ -330,6 +330,23 @@ fn check_closure<'a>(
                             ));
                         }
                     }
+                    StaticInterruptOperation::ArrivalFrame => {
+                        require_ack(
+                            identity,
+                            &invocation.parameters,
+                            InvocationSite::Operation(operation.id),
+                            actual,
+                        )?;
+                        let result = operation
+                            .result
+                            .as_structural()
+                            .ok_or_else(|| fail("arrival frame view has no reference result"))?;
+                        if !is_shared_arrival_frame_reference(module, result.structural_type) {
+                            return Err(fail(
+                                "arrival frame view must return a shared borrow to [u64; 21]",
+                            ));
+                        }
+                    }
                     StaticInterruptOperation::BeginCompletion => {}
                     StaticInterruptOperation::FinishCompletion => {
                         let begin = births.iter().copied().find(|begin| {
@@ -492,6 +509,35 @@ fn require_ack(
             "arrival helper {operation:?} does not receive this arrival's unchanged acknowledgement"
         ))
     }
+}
+
+fn is_shared_arrival_frame_reference(module: &TerminalModule, ty: StructuralTypeId) -> bool {
+    let Some(StructuralTypeShape::Reference {
+        referent,
+        access: StructuralAccess::SharedBorrow,
+    }) = module.structural_type(ty).map(|row| &row.shape)
+    else {
+        return false;
+    };
+    let Some(StructuralTypeShape::FixedArray {
+        element,
+        length: terminal_psi::ArrayExtent::Literal(21),
+    }) = module.structural_type(*referent).map(|row| &row.shape)
+    else {
+        return false;
+    };
+    let Ok(expected_u64) = semantic_vocabulary::IntegerType::new(
+        semantic_vocabulary::IntegerSign::Unsigned,
+        64_u8.into(),
+    ) else {
+        return false;
+    };
+    matches!(
+        module.structural_type(*element).map(|row| &row.shape),
+        Some(StructuralTypeShape::PrimitiveScalar(
+            semantic_vocabulary::ScalarType::Integer(actual)
+        )) if *actual == expected_u64
+    )
 }
 
 struct ExecutionOrder<'a> {
@@ -1004,5 +1050,397 @@ impl<'a> Calls<'a> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        BlockId, BoundaryMachineId, ContractId, EdgeId, IntegerSign, IntegerType, PlaceId,
+        ScalarType, ServiceId, StructuralPlaceKind,
+    };
+    use terminal_psi::{
+        ArrayExtent, Block, BoundaryDeclarationRole, BoundaryMachineDeclaration,
+        BoundaryMachineResult, BoundaryParameterKind, CheckedBoundaryCallable,
+        CheckedBoundaryExecution, CheckedMachineDeclaration, MachineContract,
+        NominalDeclarationIdentity, Operation, OperationKind, OperationResult,
+        RegisterTargetApplicability, StructuralMultiplicity, StructuralOperationResult,
+        StructuralParameterDeclaration, StructuralPlaceDeclaration, StructuralRecordStorage,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+        TerminalInstalledInterruptRegistration, TerminalMachine, TerminalMachineResult,
+        TerminalModule, Terminator,
+    };
+
+    fn make_type(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    fn run_arrival_frame_case(
+        result_shape: StructuralTypeShape,
+        pass_token: bool,
+        with_ack_param: bool,
+    ) -> Result<Vec<AdmittedInstalledInterruptHelper>, String> {
+        let u64_ty = StructuralTypeId::new(1).unwrap();
+        let ack_ty = StructuralTypeId::new(3).unwrap();
+        let ctx_ty = StructuralTypeId::new(4).unwrap();
+        let result_ty = StructuralTypeId::new(5).unwrap();
+        let u64_scalar =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64_u8.into()).unwrap());
+
+        let arrival_boundary = BoundaryMachineId::new(10).unwrap();
+        let install_boundary = BoundaryMachineId::new(11).unwrap();
+        let handler_id = MachineId::new(1).unwrap();
+        let completion_id = MachineId::new(2).unwrap();
+        let op_id = OperationId::new(1).unwrap();
+        let forged_op_id = OperationId::new(99).unwrap();
+        let block_id = BlockId::new(1).unwrap();
+        let edge_id = EdgeId::new(1).unwrap();
+        let ack_place = PlaceId::new(1).unwrap();
+        let local_place = PlaceId::new(2).unwrap();
+        let res_place = PlaceId::new(3).unwrap();
+
+        let mut module = TerminalModule::declarations();
+        module.types.structural_types = vec![
+            make_type(1, StructuralTypeShape::PrimitiveScalar(u64_scalar)),
+            make_type(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: u64_ty,
+                    length: ArrayExtent::Literal(21),
+                },
+            ),
+            make_type(
+                3,
+                StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            make_type(
+                4,
+                StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            make_type(5, result_shape),
+        ];
+
+        let nominal = NominalDeclarationIdentity::new(TerminalIdentityIndex(1));
+        module
+            .interfaces
+            .boundary_machines
+            .push(BoundaryMachineDeclaration {
+                id: arrival_boundary,
+                declaration: Some(CheckedBoundaryCallable {
+                    service_declaration: [0; 32],
+                    source: CheckedMachineDeclaration {
+                        machine: nominal.clone(),
+                        state: nominal.clone(),
+                        semantic_declaration: TerminalIdentityIndex(1),
+                        parameter_types: Vec::new(),
+                        callable: TerminalIdentityIndex(1),
+                        result_type: TerminalIdentityIndex(1),
+                        contract: [0; 32],
+                        published_may_suspend: false,
+                        published_may_block: false,
+                        specialization: None,
+                    },
+                    execution: CheckedBoundaryExecution::StaticInterruptArrivalFrame,
+                    method_arguments: Vec::new(),
+                }),
+                numeric_intrinsic: None,
+                role: BoundaryDeclarationRole::Callable,
+                kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
+                completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                unconditional_termination: false,
+                identity: TerminalIdentityIndex(1),
+                owner: nominal.clone(),
+                attachment: None,
+                parameter_order: vec![BoundaryParameterKind::Structural],
+                scalar_parameters: Vec::new(),
+                crash_routes: Vec::new(),
+                structural_parameters: vec![StructuralParameterDeclaration {
+                    place: ack_place,
+                    position: 0,
+                    structural_type: ack_ty,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    access: StructuralAccess::SharedBorrow,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                }],
+                result: BoundaryMachineResult::Structural(
+                    terminal_psi::BoundaryStructuralResultDeclaration {
+                        structural_type: result_ty,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                    },
+                ),
+                result_reference_regions: Vec::new(),
+                result_lifetimes: Some(vec![terminal_psi::DeclaredResultLifetime {
+                    inputs: vec![terminal_psi::BoundaryLifetimeDependency::Referent {
+                        argument_index: 0,
+                        access: StructuralAccess::SharedBorrow,
+                    }],
+                    results: vec![Vec::new()],
+                }]),
+                requires: Vec::new(),
+                normal_qualifications: Vec::new(),
+                scalar_domain_requirements: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                scalar_requires: Vec::new(),
+                scalar_ensures: Vec::new(),
+                reference_outputs: Vec::new(),
+                program_local_root_introductions: Vec::new(),
+                content_guarantees: Vec::new(),
+                fixed_service_reach: Vec::new(),
+                service_reach_is_installation_bound: false,
+                owning_service: None,
+                published_service_ceiling: Vec::new(),
+                published_synchronous_entries: Vec::new(),
+            });
+
+        let mut ops = Vec::new();
+        let mut structural_places = vec![StructuralPlaceDeclaration {
+            id: ack_place,
+            kind: StructuralPlaceKind::Parameter { position: 0 },
+        }];
+        if !pass_token {
+            structural_places.push(StructuralPlaceDeclaration {
+                id: local_place,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: forged_op_id,
+                    structural_type: ack_ty,
+                },
+            });
+            ops.push(Operation::unsuspended(
+                forged_op_id,
+                OperationResult::Structural(StructuralOperationResult {
+                    place: local_place,
+                    structural_type: ack_ty,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                }),
+                OperationKind::EstablishRecord { fields: Vec::new() },
+            ));
+        }
+        structural_places.push(StructuralPlaceDeclaration {
+            id: res_place,
+            kind: StructuralPlaceKind::OperationResult {
+                producer: op_id,
+                structural_type: result_ty,
+            },
+        });
+        ops.push(Operation::unsuspended(
+            op_id,
+            OperationResult::Structural(StructuralOperationResult {
+                place: res_place,
+                structural_type: result_ty,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            }),
+            OperationKind::BoundaryCall {
+                boundary: arrival_boundary,
+                arguments: Vec::new(),
+                structural_arguments: vec![StructuralArgument {
+                    place: if pass_token { ack_place } else { local_place },
+                    path: Vec::new(),
+                    access: StructuralAccess::SharedBorrow,
+                }],
+                completion_receipts: Vec::new(),
+                requirement_obligations: Vec::new(),
+            },
+        ));
+
+        let mut block = Block::plain(
+            block_id,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: edge_id,
+                cleanup_actions: Vec::new(),
+            },
+        );
+        block.operations = ops;
+
+        let mut handler = TerminalMachine {
+            id: handler_id,
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            attachment: None,
+            ranked_scc: None,
+            structural_places,
+            call_formations: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: block_id,
+            blocks: vec![block],
+            contract: MachineContract::empty(ContractId::new(1).unwrap()),
+        };
+        handler.parameter_order = vec![BoundaryParameterKind::Structural];
+        handler.structural_parameters = vec![StructuralParameterDeclaration {
+            place: ack_place,
+            position: 0,
+            structural_type: ack_ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }];
+        handler.result = TerminalMachineResult::Unit;
+
+        module.machines.push(handler);
+
+        let bodies = flat_rows(vec![(handler_id, module.machine(handler_id).unwrap())]).unwrap();
+        let call_graph = SynchronousCallGraph::new(&module, None).unwrap();
+        let invocations = Calls::new(&module, &bodies, &call_graph, [handler_id]).unwrap();
+        let graph =
+            descriptor_results::terminal_reference_graph_from(&module, vec![handler_id]).unwrap();
+        let registration = TerminalInstalledInterruptRegistration {
+            machine: MachineId::new(100).unwrap(),
+            operation: OperationId::new(100).unwrap(),
+            installer: install_boundary,
+            service: ServiceId::new(1).unwrap(),
+            registrar_boundary: install_boundary,
+            registrar: nominal.clone(),
+            registrar_owner: nominal.clone(),
+            registrar_application: String::new(),
+            registrar_declaring_application: String::new(),
+            registrar_arguments: Vec::new(),
+            registrar_lifetimes: Vec::new(),
+            registrar_requirement: String::new(),
+            slot_declaration: nominal,
+            slot_commitment: [0; 32],
+            slot_encoding: Vec::new(),
+            callbacks: Vec::new(),
+        };
+        let root = Root {
+            registration: &registration,
+            context: ctx_ty,
+            completion: completion_id,
+        };
+        let mut identities = bodies.map(|_, _| None);
+        let mut orders = bodies.map(|_, _| None);
+        let mut associations = Associations::default();
+        check_closure(
+            &module,
+            &graph,
+            &mut identities,
+            &mut orders,
+            &bodies,
+            &invocations,
+            &root,
+            0,
+            Invocation {
+                machine: handler_id,
+                parameters: if with_ack_param {
+                    vec![(0, Token::Acknowledgement)]
+                } else {
+                    Vec::new()
+                },
+            },
+            &mut associations,
+        )?;
+        Ok(associations.helpers)
+    }
+
+    #[test]
+    fn arrival_frame_helper_admits_valid_token_and_rejects_forged_token_or_wrong_return_type() {
+        let arr21_ty = StructuralTypeId::new(2).unwrap();
+        let u64_ty = StructuralTypeId::new(1).unwrap();
+
+        // Positive: valid Token::Acknowledgement + shared borrow to [u64; 21].
+        let helpers = run_arrival_frame_case(
+            StructuralTypeShape::Reference {
+                referent: arr21_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+            true,
+            true,
+        )
+        .expect("valid ArrivalFrame helper must be admitted");
+        assert_eq!(helpers.len(), 1);
+        assert_eq!(helpers[0].kind(), StaticInterruptOperation::ArrivalFrame);
+
+        // Negative 1a: forged local token (same layout, not parameter 0).
+        let err = run_arrival_frame_case(
+            StructuralTypeShape::Reference {
+                referent: arr21_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+            false,
+            true,
+        )
+        .expect_err("forged local acknowledgement token must be rejected");
+        assert!(
+            err.contains("unchanged acknowledgement"),
+            "unexpected error: {err}"
+        );
+
+        // Negative 1b: unassociated entry (no Token::Acknowledgement).
+        let err = run_arrival_frame_case(
+            StructuralTypeShape::Reference {
+                referent: arr21_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+            true,
+            false,
+        )
+        .expect_err("unassociated handler without Token::Acknowledgement must be rejected");
+        assert!(
+            err.contains("unchanged acknowledgement"),
+            "unexpected error: {err}"
+        );
+
+        // Negative 2a: wrong return type (mutable borrow instead of shared borrow).
+        let err = run_arrival_frame_case(
+            StructuralTypeShape::Reference {
+                referent: arr21_ty,
+                access: StructuralAccess::MutableBorrow,
+            },
+            true,
+            true,
+        )
+        .expect_err("mutable borrow return type must be rejected");
+        assert!(err.contains("[u64; 21]"), "unexpected error: {err}");
+
+        // Negative 2b: wrong referent type (@u64 instead of @[u64; 21]).
+        let err = run_arrival_frame_case(
+            StructuralTypeShape::Reference {
+                referent: u64_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+            true,
+            true,
+        )
+        .expect_err("non-[u64; 21] referent must be rejected");
+        assert!(err.contains("[u64; 21]"), "unexpected error: {err}");
     }
 }

@@ -1198,4 +1198,296 @@ mod tests {
             assert!(super::build(0, &source, &missing_block, &[], builder, &x64_env).is_err());
         });
     }
+
+    #[test]
+    fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_linear_ack() {
+        use crate::instruction_selection::selection::structural::access_lifecycles::tests::with_builder;
+        use calling_conventions::{
+            CallSignature, CallingPolicy, ValuePlacement, ValueShape, evaluate_call_plan,
+        };
+        use legalized_operations::{
+            LegalizedCallUnitParameter, LegalizedScalarBlock, LegalizedScalarFunction,
+            LegalizedScalarTerminator, LegalizedStructuralContract,
+        };
+        use operation_evidence::provenance::EffectLink;
+        use selected_instructions::{FrameStorageSlotId, SelectedInstructionKind};
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, MachineId, PlaceId, ScalarType, ServiceId,
+            StructuralPlaceKind, StructuralTypeId, ValueId,
+        };
+        use structural_storage::structural_type_catalog::StructuralTypeCatalog;
+        use target::NativeTarget;
+        use target_vocabulary::TargetStructuralParameter;
+        use terminal_psi::{
+            ArrayExtent, AssemblyHardwareEntry, PrivilegeExitKind, StructuralAccess,
+            StructuralMultiplicity, StructuralParameterDeclaration, StructuralPlaceDeclaration,
+            StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+        };
+
+        let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let elem_ty = StructuralTypeId::new(1).unwrap();
+        let frame5_ty = StructuralTypeId::new(2).unwrap();
+        let frame6_ty = StructuralTypeId::new(3).unwrap();
+        let ack_ty = StructuralTypeId::new(4).unwrap();
+        let types = vec![
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: elem_ty,
+                identity: TerminalIdentityIndex(1),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::PrimitiveScalar(u64_scalar),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: frame5_ty,
+                identity: TerminalIdentityIndex(2),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::FixedArray {
+                    element: elem_ty,
+                    length: ArrayExtent::Literal(5),
+                },
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: frame6_ty,
+                identity: TerminalIdentityIndex(3),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::FixedArray {
+                    element: elem_ty,
+                    length: ArrayExtent::Literal(6),
+                },
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: ack_ty,
+                identity: TerminalIdentityIndex(4),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Linear,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::Opaque,
+            },
+        ];
+
+        let frame_place = PlaceId::new(1).unwrap();
+        let ack_place = PlaceId::new(2).unwrap();
+        let make_fn = |frame_ty: StructuralTypeId, frame_bytes: u32, with_ack: bool| {
+            let block = LegalizedScalarBlock {
+                id: BlockId::new(1).unwrap(),
+                parameters: vec![],
+                structural_parameters: Vec::new().into(),
+                instructions: vec![],
+                terminator: LegalizedScalarTerminator::PrivilegeExit {
+                    psi_edge: EdgeId::new(1).unwrap(),
+                    machine_control: ServiceId::new(1).unwrap(),
+                    interrupt_control: ServiceId::new(2).unwrap(),
+                    kind: PrivilegeExitKind::InterruptReturnFullContext,
+                    operands: (1..=5).map(|i| ValueId::new(i).unwrap()).collect(),
+                    restored_registers: Some(
+                        legalized_operations::LegalizedPrivilegeExitRegisters {
+                            source: frame_place,
+                            access: StructuralAccess::SharedBorrow,
+                            path: vec![],
+                            indices: vec![],
+                        },
+                    ),
+                    work: vec![],
+                    effect: EffectLink {
+                        input: 0,
+                        output: 0,
+                    },
+                    ownership: vec![],
+                },
+            };
+            let call_plan = evaluate_call_plan(
+                CallingPolicy::native_for_target(NativeTarget::linux_x64()),
+                &CallSignature {
+                    parameters: vec![],
+                    result: None,
+                },
+            )
+            .unwrap();
+            let frame_shape = ValueShape::borrowed_reference(frame_bytes, 8);
+            let mut params = vec![LegalizedCallUnitParameter {
+                semantic: StructuralParameterDeclaration {
+                    place: frame_place,
+                    position: 0,
+                    structural_type: frame_ty,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    access: StructuralAccess::SharedBorrow,
+                    qualifications: vec![],
+                    projected_qualifications: vec![],
+                    additional_input_qualifications: Vec::new(),
+                },
+                target: TargetStructuralParameter {
+                    place: frame_place,
+                    structural_type: frame_ty,
+                    access: StructuralAccess::SharedBorrow,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    projected_qualifications: vec![],
+                    shape: frame_shape,
+                    placement: ValuePlacement {
+                        shape: frame_shape,
+                        locations: vec![],
+                    },
+                },
+            }];
+            let mut places = vec![StructuralPlaceDeclaration {
+                id: frame_place,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }];
+            if with_ack {
+                let ack_shape = ValueShape::integer(0, 1);
+                params.push(LegalizedCallUnitParameter {
+                    semantic: StructuralParameterDeclaration {
+                        place: ack_place,
+                        position: 1,
+                        structural_type: ack_ty,
+                        multiplicity: StructuralMultiplicity::Linear,
+                        access: StructuralAccess::Owned,
+                        qualifications: vec![],
+                        projected_qualifications: vec![],
+                        additional_input_qualifications: Vec::new(),
+                    },
+                    target: TargetStructuralParameter {
+                        place: ack_place,
+                        structural_type: ack_ty,
+                        access: StructuralAccess::Owned,
+                        multiplicity: StructuralMultiplicity::Linear,
+                        projected_qualifications: vec![],
+                        shape: ack_shape,
+                        placement: ValuePlacement {
+                            shape: ack_shape,
+                            locations: vec![],
+                        },
+                    },
+                });
+                places.push(StructuralPlaceDeclaration {
+                    id: ack_place,
+                    kind: StructuralPlaceKind::Parameter { position: 1 },
+                });
+            }
+            LegalizedScalarFunction {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                call_plan,
+                parameters: vec![],
+                entry_block: BlockId::new(1).unwrap(),
+                structural: Some(LegalizedStructuralContract {
+                    result: None,
+                    structural_types: StructuralTypeCatalog::new(types.clone(), vec![]),
+                    parameters: params,
+                    structural_places: places,
+                    entry_claims: vec![],
+                    published_service_ceiling: vec![],
+                }),
+                blocks: vec![block],
+            }
+        };
+
+        let x64_env =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+                .unwrap();
+        let arm_env =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+                .unwrap();
+
+        for (entry, frame_ty, bytes, with_ack) in [
+            (
+                AssemblyHardwareEntry::IdtNoErrorCode,
+                frame5_ty,
+                40u32,
+                true,
+            ),
+            (AssemblyHardwareEntry::IdtErrorCode, frame6_ty, 48u32, false),
+        ] {
+            let function = make_fn(frame_ty, bytes, with_ack);
+            let geometry = NativeGeometry::new(&types, NativeTarget::linux_x64()).unwrap();
+            let source = NativeFunction::new(&function, &geometry);
+            with_builder(NativeTarget::linux_x64(), |builder, _| {
+                crate::instruction_selection::selection::structural::entry(
+                    0,
+                    &source,
+                    Some(entry),
+                    &x64_env,
+                    builder,
+                )
+                .unwrap();
+                assert!(builder.transport.local_slots.is_empty());
+                assert_eq!(builder.transport.pointers.len(), 1);
+                assert_eq!(builder.transport.pointers[0].0, frame_place);
+                assert_eq!(builder.instructions.len(), 1);
+                assert_eq!(
+                    builder.instructions[0].kind,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::ActivationBase,
+                        byte_offset: 0,
+                    }
+                );
+            });
+
+            // Negative: ARM64 refuses x86-64 exact-control hardware entries.
+            let arm_geometry = NativeGeometry::new(&types, NativeTarget::linux_arm64()).unwrap();
+            let arm_source = NativeFunction::new(&function, &arm_geometry);
+            with_builder(NativeTarget::linux_arm64(), |builder, _| {
+                assert!(
+                    crate::instruction_selection::selection::structural::entry(
+                        0,
+                        &arm_source,
+                        Some(entry),
+                        &arm_env,
+                        builder,
+                    )
+                    .is_err()
+                );
+            });
+        }
+
+        // Negative: 6-qword IDT arrival with a 5-qword (40-byte) frame rejects.
+        let bad_function = make_fn(frame5_ty, 40, false);
+        let geometry = NativeGeometry::new(&types, NativeTarget::linux_x64()).unwrap();
+        let source = NativeFunction::new(&bad_function, &geometry);
+        with_builder(NativeTarget::linux_x64(), |builder, _| {
+            assert!(
+                crate::instruction_selection::selection::structural::entry(
+                    0,
+                    &source,
+                    Some(AssemblyHardwareEntry::IdtErrorCode),
+                    &x64_env,
+                    builder,
+                )
+                .is_err()
+            );
+        });
+    }
 }

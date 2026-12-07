@@ -1,6 +1,7 @@
 //! Backward liveness and demand computation for descriptor locations across a
 //! machine's flow graph.
 
+use super::lifetimes::root_bit;
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition, FlowPredecessors};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +14,7 @@ struct LivePositionsScratch {
     occ_stamp: Vec<u32>,
     occ_id: Vec<u32>,
     locs: Vec<DescriptorLocation>,
+    loc_root_bits: Vec<u64>,
     loc_ids: BTreeMap<DescriptorLocation, u32>,
     occ_pos: Vec<u32>,
     occ_loc: Vec<u32>,
@@ -37,6 +39,7 @@ impl LivePositionsScratch {
             occ_stamp: Vec::new(),
             occ_id: Vec::new(),
             locs: Vec::new(),
+            loc_root_bits: Vec::new(),
             loc_ids: BTreeMap::new(),
             occ_pos: Vec::new(),
             occ_loc: Vec::new(),
@@ -56,6 +59,7 @@ impl LivePositionsScratch {
 
     fn reset(&mut self, pos_count: usize) {
         self.locs.clear();
+        self.loc_root_bits.clear();
         self.loc_ids.clear();
         self.occ_pos.clear();
         self.occ_loc.clear();
@@ -92,6 +96,7 @@ impl LivePositionsScratch {
                 return id as u32;
             }
             let id = self.locs.len() as u32;
+            self.loc_root_bits.push(root_bit(loc.root));
             self.locs.push(loc);
             if self.locs.len() > SMALL_LOC_LINEAR_LIMIT {
                 for (idx, existing) in self.locs.iter().enumerate() {
@@ -104,6 +109,7 @@ impl LivePositionsScratch {
             return id;
         }
         let id = self.locs.len() as u32;
+        self.loc_root_bits.push(root_bit(loc.root));
         self.loc_ids.insert(loc.clone(), id);
         self.locs.push(loc);
         id
@@ -311,11 +317,14 @@ fn location_live_positions_with_scratch(
         let loc_idx = scratch.occ_loc[occ_id as usize];
         let position = index.positions[pos_idx as usize];
         let step = index.steps[pos_idx as usize];
+        let masks = index.root_masks[pos_idx as usize];
+        let rbit = scratch.loc_root_bits[loc_idx as usize];
         {
             let name = &scratch.locs[loc_idx as usize];
-            if step
-                .observed_inputs()
-                .any(|input| input.contains(name) || name.contains(input))
+            if (masks.observed & rbit) != 0
+                && step
+                    .observed_inputs()
+                    .any(|input| input.contains(name) || name.contains(input))
             {
                 scratch.observations.push(occ_id);
                 if step.may_escape
@@ -327,15 +336,16 @@ fn location_live_positions_with_scratch(
                 scratch.observations.push(occ_id);
             }
             scratch.outputs.clear();
-            if !step
-                .definitions
-                .iter()
-                .any(|definition| definition.contains(name))
+            if (masks.definitions & rbit) == 0
+                || !step
+                    .definitions
+                    .iter()
+                    .any(|definition| definition.contains(name))
             {
                 scratch.outputs.push(loc_idx);
             }
         }
-        if !step.derivations.is_empty() {
+        if (masks.derivations & rbit) != 0 {
             let derived: Vec<DescriptorLocation> = {
                 let name = &scratch.locs[loc_idx as usize];
                 step.derivations

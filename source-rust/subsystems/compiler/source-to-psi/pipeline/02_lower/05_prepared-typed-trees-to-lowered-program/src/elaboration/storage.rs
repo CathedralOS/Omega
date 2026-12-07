@@ -381,15 +381,18 @@ fn install_storage_plan_outcome(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
 ) -> Checked<(lower::machine_order::ApplyOutcome, bool)> {
-    let (_any_changed, rosters_changed, invoke_owned_changed) =
+    let (any_changed, rosters_changed, invoke_owned_changed) =
         install_storage_plan_detail(machine, plan)?;
     // `StoreStructuralField::disposition` is never read by `ModuleAnalyses`
     // (descriptor rows, callee summaries, call fences, or reference ends), so
-    // disposition-only edits leave cached analyses warm.
+    // disposition-only edits commit back to `module.machines` while leaving
+    // cached analyses warm.
     let outcome = if invoke_owned_changed {
         lower::machine_order::ApplyOutcome::AffectsCallers
     } else if rosters_changed {
         lower::machine_order::ApplyOutcome::LocalOnly
+    } else if any_changed {
+        lower::machine_order::ApplyOutcome::AnalysisInvariant
     } else {
         lower::machine_order::ApplyOutcome::Unchanged
     };

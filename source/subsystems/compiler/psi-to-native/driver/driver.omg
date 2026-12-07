@@ -54,8 +54,47 @@ public machine emit_body_with_plan_stats(
     ok
 }
 
+public machine emit_body_with_ready_plan(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    plan: @|ra|::RegAllocPlan,
+    out: @mutable |x64|::OutputBuffer
+) -> bool terminates? {
+    transition target {
+        1 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
+        2 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_AAPCS64, plan, out),
+        3 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, plan, out),
+        4 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_WIN64, plan, out),
+        5 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_WIN_ARM64, plan, out),
+        6 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
+        _ -> false
+    }
+}
+
+public machine emit_body_with_ready_plan_stats(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    plan: @|ra|::RegAllocPlan,
+    out: @mutable |x64|::OutputBuffer,
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    let before: u64 = out.len;
+    let ok: bool = emit_body_with_ready_plan(target, prog, ir, cs, plan, out);
+    let delta: u64 = match ok && out.len >= before { true -> out.len - before, _ -> 0 };
+    match ok {
+        true -> |pir|::pipeline_stats_record_emit(stats, delta),
+        _ -> {}
+    };
+    ok
+}
+
 // Full orchestrated backend pipeline for one body:
 //   00_admit/00 -> 01_select/00 -> [01_select/01] -> 02_allocate/00 -> [02_allocate/01] -> emit
+// Register allocation runs once in `02_allocate/00`; `03_emit` consumes the immutable `@RegAllocPlan`.
 public machine emit_body_pipeline_with_stats(
     target: u8,
     prog: @|arena|::ProgramArena,
@@ -105,7 +144,7 @@ public machine emit_body_pipeline_with_stats(
         let m0: |tp|::MachineBodySummary = |alloc00|::allocate_machine_body(hdr, prog, ir, plan);
         let m1: |tp|::MachineBodySummary = |alloc01|::optimize_machine_body(m0, disable_opt);
         transition m1.ok && m1.fixed_frame_ok {
-            true -> emit_body_with_plan_stats(target, prog, ir, cs, plan, out, stats),
+            true -> emit_body_with_ready_plan_stats(target, prog, ir, cs, plan, out, stats),
             _ -> false
         }
     }

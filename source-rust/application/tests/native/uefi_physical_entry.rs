@@ -1784,3 +1784,170 @@ public machine efi_main(
         "expected PE32+ EFI application output"
     );
 }
+
+#[test]
+fn uefi_physical_entry_emits_full_context_iretq_and_sysretq_with_checked_terminator_custody() {
+    let temp = TempDir::new("uefi-phys-full-context-exit");
+    let dir = temp.path();
+
+    let build = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "uefi_full_context_exits" };
+    builder.subsystem = Subsystem::EfiApplication;
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    Build::bind(builder, uefi_x86_64::PhysicalEntry, |app|::efi_main);
+}
+"#;
+
+    let main = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/never.omg;
+use {system}/targets/uefi_x86_64/session.omg as session;
+use {system}/uefi_x86_64_entry.omg as firmware;
+
+asm machine syscall_entry_stub(user_rip: u64, user_flags: u64, user_rsp: u64)
+requires user_rip <= 140737488355327u64
+    && user_flags == 514u64
+    && user_rsp <= 140737488355327u64
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    swapgs;
+    wrmsr 3221225601, 5348058917240832;
+    wrmsr 3221225602, 18446603336221196288;
+    swapgs;
+    sysretq user_rip, user_flags;
+}
+
+machine exit_trap_full_context() -> |never|::Never
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
+    let gprs: [u64; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+    asm { iretq @frame, @gprs }
+}
+
+machine exit_syscall_full_context() -> |never|::Never
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry_stub }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    let user_rsp: u64 = 65536;
+    let gprs: [u64; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+    asm { sysretq user_rip, user_flags, user_rsp, @gprs }
+}
+
+public machine efi_main(
+    session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
+    system_table: @|firmware|::EfiSystemTable in |session|::FirmwareArrival
+) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let bs: u64 = system_table.boot_services;
+    let ret: |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn =
+        |firmware|::return_to_firmware(session, 0u64);
+    transition bs == 1u64 {
+        true -> do_trap(ret),
+        false -> check_sys(ret, bs),
+    }
+
+    machine do_trap(
+        ret: |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
+    ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    {
+        let _n: |never|::Never = exit_trap_full_context();
+        ret
+    }
+
+    machine check_sys(
+        ret: |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn,
+        bs: u64
+    ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    {
+        transition bs == 2u64 {
+            true -> do_sys(ret),
+            false -> finish(ret),
+        }
+
+        machine do_sys(
+            ret: |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
+        ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
+        reaches |assembly|::MachineControl + |assembly|::InterruptControl
+        {
+            let _n: |never|::Never = exit_syscall_full_context();
+            ret
+        }
+
+        machine finish(
+            ret: |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
+        ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
+        {
+            ret
+        }
+    }
+}
+"#;
+
+    write_project(dir, build, main);
+    let out_dir = dir.join("out");
+    let output = omega_cmd(dir)
+        .args([
+            "--target",
+            "uefi_x86_64",
+            "--build-dir",
+            out_dir.to_str().unwrap(),
+            "build.omg",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "UEFI PhysicalEntry with reachable full-context iretq/sysretq failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let exe = std::fs::read(out_dir.join("omega-program.exe")).unwrap();
+    check_pe32_plus_efi_image(&exe);
+
+    let called_bodies: Vec<&[u8]> = exe
+        .windows(5)
+        .enumerate()
+        .filter_map(|(offset, call)| {
+            if call[0] != 0xe8 {
+                return None;
+            }
+            let displacement = i32::from_le_bytes(call[1..].try_into().unwrap());
+            let start = (offset + 5).checked_add_signed(displacement as isize)?;
+            exe.get(start..)
+        })
+        .collect();
+    assert!(
+        called_bodies.iter().any(|body| {
+            body.get(..1024)
+                .unwrap_or(body)
+                .windows(2)
+                .any(|w| w == [0x48, 0xcf])
+        }),
+        "expected a direct CALL target emitting full-context `iretq` (`48 CF`)"
+    );
+    assert!(
+        called_bodies.iter().any(|body| {
+            body.get(..1024)
+                .unwrap_or(body)
+                .windows(3)
+                .any(|w| w == [0x48, 0x0f, 0x07])
+        }),
+        "expected a direct CALL target emitting full-context `sysretq` (`48 0F 07`)"
+    );
+    assert!(
+        exe.windows(3).any(|w| w == [0x0f, 0x01, 0xf8]),
+        "expected emitted PE32+ image to retain exact-control `swapgs` (`0F 01 F8`) in `syscall_entry_stub`"
+    );
+}

@@ -15,6 +15,12 @@ use access_vocabulary::AccessOperation;
 
 // Reuse a judgment only for this function, instruction and value. The
 // same helper can receive different storage on its separate invocations.
+#[derive(Clone, Default)]
+struct SubjectCallers {
+    subjects: Vec<Subject>,
+    has_empty_actuals: bool,
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Subject {
     machine: MachineId,
@@ -117,7 +123,7 @@ struct PermissionsContext<'a> {
 struct Permissions<'ctx, 'a> {
     ctx: &'ctx PermissionsContext<'a>,
     analysis: DescriptorAnalysis<'a>,
-    subject_callers: std::collections::BTreeMap<Subject, Vec<Subject>>,
+    subject_callers: std::collections::BTreeMap<Subject, SubjectCallers>,
 }
 
 impl<'a> std::ops::Deref for Permissions<'_, 'a> {
@@ -547,7 +553,7 @@ impl<'a> Permissions<'_, 'a> {
         })
     }
 
-    fn callers(&mut self, subject: &Subject) -> Judged<Vec<Subject>> {
+    fn callers(&mut self, subject: &Subject) -> Judged<SubjectCallers> {
         if let Some(known) = self.subject_callers.get(subject) {
             return Ok(known.clone());
         }
@@ -556,12 +562,14 @@ impl<'a> Permissions<'_, 'a> {
         Ok(result)
     }
 
-    fn resolve_callers(&mut self, subject: &Subject) -> Judged<Vec<Subject>> {
+    fn resolve_callers(&mut self, subject: &Subject) -> Judged<SubjectCallers> {
         // Literal storage has no lending activation. Its declaration can be in
         // another machine, so its place cannot be looked up in this frame.
         if matches!(
             subject.source,
-            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { .. })
+            DescriptorSourceOrigin::Backing(
+                DescriptorCallOrigin::Literal { .. } | DescriptorCallOrigin::Empty
+            )
         ) || matches!(
             &subject.source,
             DescriptorSourceOrigin::Provider(provider)
@@ -574,7 +582,7 @@ impl<'a> Permissions<'_, 'a> {
                         terminal_psi::CheckedBoundaryExecution::RunSlice(_)
                     ))
         ) {
-            return Ok(Vec::new());
+            return Ok(SubjectCallers::default());
         }
         let current = self.descriptor(subject.machine)?;
         // A returning step releases the storage packed into its incoming owner.
@@ -597,7 +605,7 @@ impl<'a> Permissions<'_, 'a> {
             current.place_definition(root),
             Some(DescriptorDefinition::Parameter { .. })
         ) {
-            return Ok(Vec::new());
+            return Ok(SubjectCallers::default());
         }
         let range = self.incoming.partition_point(|row| row.0 < subject.machine)
             ..self
@@ -612,15 +620,18 @@ impl<'a> Permissions<'_, 'a> {
                 subject.machine,
                 &query,
             )?;
-            return Ok(vec![Subject {
-                machine: subject.machine,
-                position: subject.position,
-                source: subject.source.clone(),
-                active_principal: subject.active_principal,
-                public_input: Some(public_input),
-            }]);
+            return Ok(SubjectCallers {
+                subjects: vec![Subject {
+                    machine: subject.machine,
+                    position: subject.position,
+                    source: subject.source.clone(),
+                    active_principal: subject.active_principal,
+                    public_input: Some(public_input),
+                }],
+                has_empty_actuals: false,
+            });
         }
-        let mut result = Vec::new();
+        let mut result = SubjectCallers::default();
         for index in range {
             let (_, caller, position, owner, ref invocation) = self.incoming[index];
             let (actuals, active_principal, public_input) = match invocation {
@@ -666,21 +677,32 @@ impl<'a> Permissions<'_, 'a> {
                     None,
                 ),
             };
-            let actuals = actuals
-                .filter(|actuals| !actuals.is_empty())
-                .ok_or_else(|| {
-                    failure(
-                        caller,
-                        "the compiler cannot trace every argument to the storage supplied to this helper",
-                    )
-                })?;
-            result.extend(actuals.into_iter().map(|source| Subject {
-                machine: caller,
-                position,
-                source,
-                active_principal,
-                public_input: public_input.clone(),
-            }));
+            let actuals = actuals.ok_or_else(|| {
+                failure(
+                    caller,
+                    "the compiler cannot trace every argument to the storage supplied to this helper",
+                )
+            })?;
+            let mut non_empty = actuals.into_iter().filter(|source| {
+                !matches!(
+                    source,
+                    DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty)
+                )
+            });
+            let mut had_non_empty = false;
+            for source in &mut non_empty {
+                had_non_empty = true;
+                result.subjects.push(Subject {
+                    machine: caller,
+                    position,
+                    source,
+                    active_principal,
+                    public_input: public_input.clone(),
+                });
+            }
+            if !had_non_empty {
+                result.has_empty_actuals = true;
+            }
         }
         Ok(result)
     }
@@ -962,7 +984,8 @@ impl<'a> Permissions<'_, 'a> {
         rule.answers.insert(key.clone(), None);
         let result = (|| {
             let callers = self.callers(&subject)?;
-            let entry = self.is_entry(&subject)? || callers.is_empty();
+            let entry = self.is_entry(&subject)?
+                || (callers.subjects.is_empty() && !callers.has_empty_actuals);
             if entry && encountered && !granted {
                 // The unauthorized instruction or terminator owns this refusal.
                 // An outer caller ending the search is not that site.
@@ -991,8 +1014,8 @@ impl<'a> Permissions<'_, 'a> {
                     violation: Some(violation),
                 });
             }
-            let mut found = entry && encountered;
-            for caller in callers {
+            let mut found = (entry || callers.has_empty_actuals) && encountered;
+            for caller in callers.subjects {
                 found |= self.route(caller, granted, encountered, rule)?;
             }
             Ok(found)
@@ -1148,6 +1171,12 @@ impl<'a> Permissions<'_, 'a> {
             }
             let retained = matches!(subject.source, DescriptorSourceOrigin::OwnerBacking(_));
             visited.insert(subject.clone(), !retained);
+            if matches!(
+                subject.source,
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty)
+            ) {
+                continue;
+            }
             let mut requirements = Vec::new();
             if let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
                 machine,
@@ -1248,7 +1277,7 @@ impl<'a> Permissions<'_, 'a> {
             if retained {
                 // Every possible owner must reach the preparation that supplied
                 // the bytes. Its own address cannot settle the backing policy.
-                if callers.is_empty() {
+                if callers.subjects.is_empty() && !callers.has_empty_actuals {
                     return Err(failure(
                         subject.machine,
                         "the compiler cannot trace this worker's released storage to its preparation",
@@ -1256,7 +1285,7 @@ impl<'a> Permissions<'_, 'a> {
                 }
                 pending.push((subject, true));
             }
-            pending.extend(callers.into_iter().map(|caller| (caller, false)));
+            pending.extend(callers.subjects.into_iter().map(|caller| (caller, false)));
         }
         Ok(())
     }
@@ -1480,17 +1509,18 @@ impl<'a> Permissions<'_, 'a> {
             let origins = self
                 .analysis
                 .symbolic_contents_origins(machine, position, &query)
-                .filter(|origins| !origins.is_empty())
                 .ok_or_else(|| failure(machine, "byte access has no checked backing"))?;
             for source in origins {
+                if matches!(
+                    source,
+                    DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty)
+                ) {
+                    continue;
+                }
                 check_source(self, source)?;
             }
         }
-        let targets = match self
-            .analysis
-            .payload_targets(machine, position, &query)
-            .filter(|targets| !targets.is_empty())
-        {
+        let targets = match self.analysis.payload_targets(machine, position, &query) {
             Some(targets) => targets,
             None => {
                 // A reference returned by `lease_get` / `lease_get_mutable`

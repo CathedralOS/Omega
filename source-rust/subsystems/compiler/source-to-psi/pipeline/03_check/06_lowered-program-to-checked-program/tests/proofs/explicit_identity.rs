@@ -290,7 +290,7 @@ machine demand(xs: @Cell<u64>, ys: @Cell<u64>) { reflexive::<u64>(xs, ys); }";
     let wrong_carrier = proof(&source.replace("Identity::<Cell<T>>", "Identity::<Cell<bool>>"));
     refused_before_checking(
         &wrong_carrier,
-        "Identity operand has no exact input observation",
+        "Identity operand differs from the written carrier",
     );
     let wrong = proof(&source.replace("($xs, $xs)", "($xs, $ys)"));
     assert!(

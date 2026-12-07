@@ -540,17 +540,15 @@ impl<'a> Storage<'a> {
                     continue;
                 };
                 let root = self.root_type(home.root, concerns)?;
-                let path = terminal_semantics::descriptor_lifetimes::descriptor_path(
-                    &self.module.types.structural_types,
-                    root,
-                    &home.path,
-                )
-                .ok_or_else(|| {
-                    self.foreign(
-                        concerns,
-                        "the checked local callback input lost its storage path",
-                    )
-                })?;
+                let path = self
+                    .type_index
+                    .descriptor_path(root, &home.path)
+                    .ok_or_else(|| {
+                        self.foreign(
+                            concerns,
+                            "the checked local callback input lost its storage path",
+                        )
+                    })?;
                 let Some((Segment::Referent, carrier)) = place.segments.split_last() else {
                     captured.push(place.clone());
                     continue;

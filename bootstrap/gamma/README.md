@@ -4,9 +4,9 @@
 | --- | --- |
 | Interpret | Beta compiles the [Gamma interpreter](interpreter/gamma_evaluator.beta) into Alpha tape. It reads a Gamma source program and its input. |
 | Compile to Alpha | The [Alpha backend](compiler/alpha/alpha_backend.gamma) emits tape for the seed VM. |
-| Compile to native | The [Linux x86-64 backend](compiler/linux_x86_64/native.gamma) emits ELF executables; the [Windows x86-64 backend](compiler/windows_x86_64/native.gamma) emits PE32+ executables. |
+| Compile to native | The [Linux x86-64 backend](compiler/linux_x86_64/native.gamma) emits ELF executables; the [macOS ARM64 backend](compiler/macos_arm64/native.gamma) emits Mach-O executables; the [Windows x86-64 backend](compiler/windows_x86_64/native.gamma) emits PE32+ executables. |
 
-Both compilers use the same [frontend](compiler/frontend.gamma) and [lowering](compiler/compiler.gamma). The interpreter can run the compiler's Gamma source to build its first executable. Once built, either host compiler can construct either target backend. [Language](LANGUAGE.md) · [Host and target measurements](../../wiki/development/bootstrap/gamma-hosts.md)
+Both compilers use the same [frontend](compiler/frontend.gamma) and [lowering](compiler/compiler.gamma). The interpreter can run the compiler's Gamma source to build its first executable. Once built, any host compiler can construct any target backend. [Language](LANGUAGE.md) · [Host and target measurements](../../wiki/development/bootstrap/gamma-hosts.md) · [macOS ARM64 notes](../../wiki/development/bootstrap/macos-arm64.md)
 
 The Alpha compiler emits plain instructions whenever they fit the 16,777,212-byte
 stamp. For larger code it can put an Alpha decoder, an instruction dictionary

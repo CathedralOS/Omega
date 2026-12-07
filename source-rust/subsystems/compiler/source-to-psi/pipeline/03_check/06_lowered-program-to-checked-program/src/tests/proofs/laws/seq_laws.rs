@@ -411,7 +411,18 @@ ensures |proof|::Identity::<List<T>>(xs, xs) {}
         .replace("ys: List<T>", "ys: List<U>");
     signature(&judged(&separate));
     let crossed = judged(&separate.replace("(xs, xs)", "(xs, ys)"));
-    assert!(crossed.iter().any(|part| matches!(part, RouteVerdict::FallBack(refusal) if refusal.detail.contains("Identity operand has no exact input observation"))), "{crossed:?}");
+    assert!(
+        crossed.iter().any(|part| matches!(
+            part,
+            RouteVerdict::Rejected { violations, .. }
+                if violations.iter().any(|violation| {
+                    violation
+                        .statement
+                        .contains("Identity operand differs from the written carrier")
+                })
+        )),
+        "{crossed:?}"
+    );
 }
 
 #[test]

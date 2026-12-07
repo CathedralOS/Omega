@@ -7,6 +7,14 @@ use platform_custody::temporary_directory::TemporaryDirectory;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+/// Format a host filesystem path for use inside an Omega string literal
+/// (stripping Windows extended-length `\\?\` prefixes and normalizing
+/// path separators to `/`).
+pub fn omega_path_literal(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    raw.strip_prefix(r"\\?\").unwrap_or(&raw).replace('\\', "/")
+}
+
 /// Writes each `(relative path, contents)` pair, creating parent directories,
 /// into a scratch directory named after `name`. The project is removed when
 /// the returned directory is dropped.

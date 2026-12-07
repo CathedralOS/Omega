@@ -733,6 +733,11 @@ impl Lowering<'_> {
                     );
                 }
                 let edge = self.no_successor_edge(Vec::new(), *source)?;
+                if let Some(entry) = self.assembly_hardware_entry {
+                    self.draft()?.assembly_exit = Some(
+                        terminal_psi::AssemblyExitConstraint::HardwareEntryExit(entry),
+                    );
+                }
                 self.terminate(Terminator::PrivilegeExit {
                     edge,
                     machine_control: *machine_control,
@@ -817,6 +822,7 @@ impl Lowering<'_> {
                 Ok(Reached::Value(()))
             }
             Statement::AssemblyGraph {
+                hardware_entry,
                 scratch_slots,
                 hardware_registers,
                 scalar_clause_slots,
@@ -825,6 +831,7 @@ impl Lowering<'_> {
                 blocks,
                 source,
             } => self.lower_assembly_graph(
+                *hardware_entry,
                 scratch_slots,
                 hardware_registers,
                 scalar_clause_slots,

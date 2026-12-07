@@ -200,6 +200,264 @@ fn assembly_return_must_initialize_the_selected_plans_exact_result_view() {
 }
 
 #[test]
+fn hardware_entry_binds_x86_64_arrival_contracts_and_rejects_mismatched_targets_or_frames() {
+    use semantic_vocabulary::{PlaceId, ServiceId, StructuralPlaceKind, StructuralTypeId};
+    use terminal_psi::{
+        ArrayExtent, AssemblyExitConstraint, AssemblyHardwareEntry, BoundaryParameterKind,
+        PrivilegeExitKind, RegisterTargetApplicability, StructuralAccess, StructuralMultiplicity,
+        StructuralParameterDeclaration, StructuralPlaceDeclaration, StructuralTypeDeclaration,
+        StructuralTypeShape,
+    };
+
+    let u64_ty = scalar_type();
+    let elem_id = StructuralTypeId::new(1).unwrap();
+    let frame5_id = StructuralTypeId::new(2).unwrap();
+    let frame6_id = StructuralTypeId::new(3).unwrap();
+    let ack_id = StructuralTypeId::new(4).unwrap();
+    let base_types = || {
+        let mut builder = terminal_psi::TerminalIdentityTableBuilder::default();
+        let types = vec![
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: elem_id,
+                identity: builder.intern("u64"),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::PrimitiveScalar(u64_ty),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: frame5_id,
+                identity: builder.intern("[u64; 5]"),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::FixedArray {
+                    element: elem_id,
+                    length: ArrayExtent::Literal(5),
+                },
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: frame6_id,
+                identity: builder.intern("[u64; 6]"),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::FixedArray {
+                    element: elem_id,
+                    length: ArrayExtent::Literal(6),
+                },
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: ack_id,
+                identity: builder.intern("InterruptAcknowledgement"),
+                quotient_carrier: None,
+                owns_linear_claim: true,
+                multiplicity: StructuralMultiplicity::Linear,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::Opaque,
+            },
+        ];
+        let machine_control = builder.intern("MachineControl");
+        let interrupt_control = builder.intern("InterruptControl");
+        (types, builder.build(), machine_control, interrupt_control)
+    };
+
+    let build_module = |entry: AssemblyHardwareEntry,
+                        frame_ty: Option<StructuralTypeId>,
+                        with_ack: bool,
+                        syscall_scalars: bool| {
+        let mut body = machine(
+            1,
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(0),
+            },
+        );
+        body.contract.result = TerminalMachineResult::Unit;
+        body.assembly_target_requirement = RegisterTargetApplicability::X86_64;
+        body.blocks[0].operations.clear();
+        let mut operands = Vec::new();
+        if syscall_scalars {
+            for raw in 1..=3 {
+                body.contract.parameters.push(ValueDeclaration {
+                    id: ValueId::new(raw).unwrap(),
+                    scalar_type: u64_ty,
+                    qualifications: Default::default(),
+                });
+                body.contract
+                    .parameter_order
+                    .push(BoundaryParameterKind::Scalar);
+            }
+            operands.push(ValueId::new(1).unwrap());
+            operands.push(ValueId::new(2).unwrap());
+        } else {
+            for raw in 1..=5 {
+                let id = ValueId::new(raw).unwrap();
+                body.blocks[0].operations.push(Operation::unsuspended(
+                    OperationId::new(raw).unwrap(),
+                    OperationResult::Scalar(ValueDeclaration {
+                        id,
+                        scalar_type: u64_ty,
+                        qualifications: Default::default(),
+                    }),
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(u128::from(raw)),
+                    },
+                ));
+                operands.push(id);
+            }
+        }
+        let mut pos = 0u32;
+        if let Some(ty) = frame_ty {
+            let place = PlaceId::new(1).unwrap();
+            body.contract
+                .structural_parameters
+                .push(StructuralParameterDeclaration {
+                    place,
+                    position: pos,
+                    structural_type: ty,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    access: StructuralAccess::SharedBorrow,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                });
+            body.structural_places.push(StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::Parameter { position: pos },
+            });
+            body.contract
+                .parameter_order
+                .push(BoundaryParameterKind::Structural);
+            pos += 1;
+        }
+        if with_ack {
+            let place = PlaceId::new(2).unwrap();
+            body.contract
+                .structural_parameters
+                .push(StructuralParameterDeclaration {
+                    place,
+                    position: pos,
+                    structural_type: ack_id,
+                    multiplicity: StructuralMultiplicity::Linear,
+                    access: StructuralAccess::Owned,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                });
+            body.structural_places.push(StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::Parameter { position: pos },
+            });
+            body.contract
+                .parameter_order
+                .push(BoundaryParameterKind::Structural);
+        }
+        body.blocks[0].terminator = Terminator::PrivilegeExit {
+            edge: EdgeId::new(1).unwrap(),
+            machine_control: ServiceId::new(1).unwrap(),
+            interrupt_control: ServiceId::new(2).unwrap(),
+            kind: if entry == AssemblyHardwareEntry::Syscall {
+                PrivilegeExitKind::SystemReturn
+            } else {
+                PrivilegeExitKind::InterruptReturn
+            },
+            operands,
+            restored_registers: None,
+        };
+        body.blocks[0].assembly_exit = Some(AssemblyExitConstraint::HardwareEntryExit(entry));
+        let mut module = TerminalModule::for_entry(body.id);
+        let (types, identities, machine_control, interrupt_control) = base_types();
+        module.types.structural_types = types;
+        module.identities = identities;
+        module.interfaces.services = vec![
+            terminal_psi::ServiceDeclaration {
+                id: ServiceId::new(1).unwrap(),
+                identity: machine_control,
+                parents: Vec::new(),
+            },
+            terminal_psi::ServiceDeclaration {
+                id: ServiceId::new(2).unwrap(),
+                identity: interrupt_control,
+                parents: Vec::new(),
+            },
+        ];
+        module.machines.push(body);
+        module
+    };
+
+    for (entry, frame_ty, with_ack, syscall_scalars) in [
+        (
+            AssemblyHardwareEntry::IdtNoErrorCode,
+            Some(frame5_id),
+            true,
+            false,
+        ),
+        (
+            AssemblyHardwareEntry::IdtErrorCode,
+            Some(frame6_id),
+            false,
+            false,
+        ),
+        (AssemblyHardwareEntry::Syscall, None, false, true),
+    ] {
+        let module = build_module(entry, frame_ty, with_ack, syscall_scalars);
+        let reach = scope(module.clone(), "linux_x86_64").unwrap();
+        assert_eq!(
+            reach.assembly_hardware_entries,
+            vec![target_bound_program::AssemblyHardwareEntryPlan {
+                machine: machine_id(1),
+                entry,
+            }]
+        );
+        // Negative twin: ARM64 must reject every x86-64 exact-control hardware entry.
+        assert!(scope(module, "linux_arm64").is_err());
+    }
+
+    // Negative twin: 6-qword IDT arrival with a 5-qword frame rejects.
+    let bad_frame = build_module(
+        AssemblyHardwareEntry::IdtErrorCode,
+        Some(frame5_id),
+        false,
+        false,
+    );
+    assert!(
+        assembly_returns::bind_hardware_entry(
+            target::TargetProfile::from_canonical_target_name("linux_x86_64").unwrap(),
+            &bad_frame,
+            &bad_frame.machines[0],
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn sequence_bounds_read_only_selected_constructors() {
     let mut module = TerminalModule::for_entry(machine_id(1));
     module.machines = vec![machine(

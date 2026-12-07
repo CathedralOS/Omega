@@ -220,9 +220,11 @@ pub(super) fn prepare(
         let mut configuration = ConfigurationLease::new(registration.service);
         let work_closure = calls.from_root(work)?;
         configuration.require(module, &work_closure)?;
-        // Reject early interrupt enablement before table publication (in Validate
-        // or on any pre-publication path in the installer, including helpers).
-        configuration.require_masked(&calls.from_root(validator)?)?;
+        // Reject early interrupt enablement and privilege exit before table
+        // publication (in Validate or on any pre-publication path in the installer).
+        let validator_closure = calls.from_root(validator)?;
+        configuration.require_masked(&validator_closure)?;
+        require_no_privilege_exit(&validator_closure)?;
         require_masked_before_install(
             module,
             registration.machine,
@@ -606,17 +608,13 @@ impl ConfigurationLease {
                     ));
                 }
             }
-            for block in &body.blocks {
-                if matches!(
-                    block.terminator,
-                    terminal_psi::Terminator::PrivilegeExit { .. }
-                ) {
-                    return Err(format!(
-                        "installed context requires stable CPU configuration; machine {:?} block {:?} executes a privilege exit",
-                        body.id, block.id,
-                    ));
-                }
-            }
+            // Checked `Terminator::PrivilegeExit` (`iretq`/`sysretq`) is allowed
+            // inside post-publication `Work` and installed handlers: Stage 06
+            // enforces canonical RIP/RSP, valid Ring-0/Ring-3 selectors, safe
+            // RFLAGS, MSR/GS.base regime, `MachineControl + InterruptControl`,
+            // and linear `InterruptAcknowledgement in Pending` discharge before
+            // exit. It never modifies GDTR, IDTR, or TR and leaves `Work`'s
+            // borrowed tables, stacks, and context pinned.
         }
         for &boundary in &closure.boundaries {
             if !self.boundaries.insert(boundary) {
@@ -635,6 +633,7 @@ impl ConfigurationLease {
                 }
                 Some(
                     StaticInterruptOperation::Context
+                    | StaticInterruptOperation::ArrivalFrame
                     | StaticInterruptOperation::BeginCompletion
                     | StaticInterruptOperation::FinishCompletion,
                 ) => {}
@@ -673,6 +672,25 @@ impl ConfigurationLease {
     }
 }
 
+fn require_no_privilege_exit(
+    closure: &terminal_semantics::synchronous_calls::SynchronousCallClosure<'_>,
+) -> Result<(), String> {
+    for body in &closure.machines {
+        for block in &body.blocks {
+            if matches!(
+                block.terminator,
+                terminal_psi::Terminator::PrivilegeExit { .. }
+            ) {
+                return Err(format!(
+                    "pre-publication machine {:?} block {:?} executes a privilege exit before table publication",
+                    body.id, block.id,
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn is_interrupt_enable(kind: &OperationKind) -> bool {
     matches!(
         kind,
@@ -688,9 +706,9 @@ fn is_interrupt_enable(kind: &OperationKind) -> bool {
     )
 }
 
-/// Reject early interrupt enablement on operations that can execute before
-/// `X86StaticInterruptScope::run` publishes the interrupt table, including
-/// through helper calls and across arbitrary CFG block orderings.
+/// Reject early interrupt enablement and privilege exits on operations that can
+/// execute before `X86StaticInterruptScope::run` publishes the interrupt table,
+/// including through helper calls and across arbitrary CFG block orderings.
 fn require_masked_before_install(
     module: &TerminalModule,
     installer: MachineId,
@@ -761,6 +779,61 @@ fn require_masked_before_install(
                         callee, installer, operation.id,
                     )
                 })?;
+                require_no_privilege_exit(&closure).map_err(|_| {
+                    format!(
+                        "pre-publication privilege exit through helper {:?} called from machine {:?} operation {:?} precedes table publication",
+                        callee, installer, operation.id,
+                    )
+                })?;
+            }
+        }
+    }
+
+    // Forward reachability from `body.entry` stopping at `install_block_idx`
+    // catches pre-publication branches terminating in `PrivilegeExit` (which
+    // has no successors and therefore does not appear in `can_reach_install`).
+    let mut reachable_before_install = vec![false; body.blocks.len()];
+    if let Some(entry_idx) = body.blocks.iter().position(|block| block.id == body.entry) {
+        let mut queue = std::collections::VecDeque::from([entry_idx]);
+        reachable_before_install[entry_idx] = true;
+        while let Some(idx) = queue.pop_front() {
+            if idx == install_block_idx {
+                continue;
+            }
+            for target in body.blocks[idx].terminator.successor_targets() {
+                if let Some(target_idx) = body.blocks.iter().position(|b| b.id == target)
+                    && !reachable_before_install[target_idx]
+                {
+                    reachable_before_install[target_idx] = true;
+                    queue.push_back(target_idx);
+                }
+            }
+        }
+    }
+    for (idx, block) in body.blocks.iter().enumerate() {
+        if !reachable_before_install[idx] || idx == install_block_idx {
+            continue;
+        }
+        if matches!(
+            block.terminator,
+            terminal_psi::Terminator::PrivilegeExit { .. }
+        ) {
+            return Err(format!(
+                "pre-publication privilege exit in machine {:?} block {:?} precedes table publication",
+                installer, block.id,
+            ));
+        }
+        if !can_reach_install[idx] {
+            for operation in &block.operations {
+                if let Some(callee) = operation.kind.direct_callee() {
+                    let closure = calls.from_root(callee)?;
+                    require_no_privilege_exit(&closure).map_err(|_| {
+                        format!(
+                            "pre-publication privilege exit through helper {:?} called from machine {:?} operation {:?} precedes table publication",
+                            callee, installer, operation.id,
+                        )
+                    })?;
+                }
             }
         }
     }
@@ -769,9 +842,9 @@ fn require_masked_before_install(
 
 /// Require `InterruptControl` authority on both `Work` and the installer
 /// boundary whenever `Work` (or any helper it calls) enables maskable
-/// interrupts after table publication, and reject wrong-CPU / cross-scope
-/// interrupt operations. Work that stays masked adds no `InterruptControl`
-/// requirement.
+/// interrupts or executes a `PrivilegeExit` after table publication, and
+/// reject wrong-CPU / cross-scope interrupt operations. Work that stays masked
+/// adds no `InterruptControl` requirement.
 fn require_authorized_post_publication_enablement(
     module: &TerminalModule,
     work: MachineId,
@@ -800,13 +873,22 @@ fn require_authorized_post_publication_enablement(
         }
     }
     let enabling_site = work_closure.machines.iter().find_map(|body| {
-        body.blocks
-            .iter()
-            .flat_map(|block| &block.operations)
-            .find(|op| is_interrupt_enable(&op.kind))
-            .map(|op| (body.id, op.id))
+        body.blocks.iter().find_map(|block| {
+            block
+                .operations
+                .iter()
+                .find(|op| is_interrupt_enable(&op.kind))
+                .map(|op| format!("machine {:?} operation {:?}", body.id, op.id))
+                .or_else(|| {
+                    matches!(
+                        block.terminator,
+                        terminal_psi::Terminator::PrivilegeExit { .. }
+                    )
+                    .then(|| format!("machine {:?} block {:?} privilege exit", body.id, block.id))
+                })
+        })
     });
-    let Some((enabling_machine, enabling_operation)) = enabling_site else {
+    let Some(enabling_site) = enabling_site else {
         return Ok(());
     };
     let canonical_interrupt_control =
@@ -826,8 +908,7 @@ fn require_authorized_post_publication_enablement(
         .map(|svc| svc.id)
         .ok_or_else(|| {
             format!(
-                "post-publication interrupt enablement in machine {:?} operation {:?} lacks InterruptControl authority",
-                enabling_machine, enabling_operation,
+                "post-publication interrupt enablement in {enabling_site} lacks InterruptControl authority",
             )
         })?;
     let work_machine = module
@@ -841,8 +922,7 @@ fn require_authorized_post_publication_enablement(
             .contains(&interrupt_control)
     {
         return Err(format!(
-            "post-publication interrupt enablement in machine {:?} operation {:?} lacks propagated InterruptControl authority on Work/installer",
-            enabling_machine, enabling_operation,
+            "post-publication interrupt enablement in {enabling_site} lacks propagated InterruptControl authority on Work/installer",
         ));
     }
     Ok(())
@@ -868,7 +948,6 @@ fn changes_configuration(operation: RegisterOperation) -> bool {
             | RegisterOperation::SystemWrite(_)
             | RegisterOperation::ModelSpecificWrite
             | RegisterOperation::ModelSpecificEntryWrite
-            | RegisterOperation::PrivilegeExit(_)
     )
 }
 

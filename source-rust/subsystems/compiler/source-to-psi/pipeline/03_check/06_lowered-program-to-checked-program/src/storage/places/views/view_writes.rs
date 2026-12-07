@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use terminal_check_tables::{Checked, Construct, MachineTables};
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
 use terminal_semantics::descriptor_lifetimes::{
-    DescriptorLocation, DescriptorPathSegment, DescriptorPosition, descriptor_path,
+    DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
 };
 use terminal_semantics::descriptor_results::{
     DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin, UnknownDescriptorContents,
@@ -298,7 +298,8 @@ impl<'a> Storage<'a> {
                                 for referent in carried.exact {
                                     let mut full = base.path.clone();
                                     full.extend(referent);
-                                    let Some(path) = descriptor_path(self.types, root_type, &full)
+                                    let Some(path) =
+                                        self.type_index.descriptor_path(root_type, &full)
                                     else {
                                         fallback_aliases = true;
                                         continue;
@@ -320,7 +321,8 @@ impl<'a> Storage<'a> {
                                 for view in carried.element_views {
                                     let mut full = base.path.clone();
                                     full.extend(view);
-                                    let Some(path) = descriptor_path(self.types, root_type, &full)
+                                    let Some(path) =
+                                        self.type_index.descriptor_path(root_type, &full)
                                     else {
                                         fallback_aliases = true;
                                         continue;
@@ -525,7 +527,9 @@ impl<'a> Storage<'a> {
                 let raw = self.stored_at(input.root, &path, concerns)?;
                 let is_pointer = match self.shape(&raw, concerns)? {
                     Shape::View => true,
-                    Shape::Typed(ty) => DescriptorSlotKind::BorrowedStorage.is_slot(self.types, ty),
+                    Shape::Typed(ty) => {
+                        DescriptorSlotKind::BorrowedStorage.is_slot_indexed(self.type_index, ty)
+                    }
                     _ => false,
                 };
                 // A fresh input borrow exposes its address only within this call.
@@ -719,9 +723,12 @@ impl<'a> Storage<'a> {
                 if carrier.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
                     carrier.path.pop();
                 }
-                let path = descriptor_path(self.types, root, &carrier.path).ok_or_else(|| {
-                    self.foreign(concerns, "unknown payload lost its exact containing path")
-                })?;
+                let path = self
+                    .type_index
+                    .descriptor_path(root, &carrier.path)
+                    .ok_or_else(|| {
+                        self.foreign(concerns, "unknown payload lost its exact containing path")
+                    })?;
                 found.unknown_contents.push(PendingPayloadWrite {
                     carrier: self.stored_at(region.root, &path, concerns)?,
                     contents,
@@ -733,9 +740,12 @@ impl<'a> Storage<'a> {
                 if !may_upgrade && self.beneath_shared_reference(root, &path) {
                     continue;
                 }
-                let path = descriptor_path(self.types, root, &path).ok_or_else(|| {
-                    self.foreign(concerns, "payload descriptor lost its typed path")
-                })?;
+                let path = self
+                    .type_index
+                    .descriptor_path(root, &path)
+                    .ok_or_else(|| {
+                        self.foreign(concerns, "payload descriptor lost its typed path")
+                    })?;
                 let descriptor = self.stored_at(region.root, &path, concerns)?;
                 if matches!(
                     self.byte_shape(region.root, &path, concerns)?,

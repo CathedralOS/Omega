@@ -337,6 +337,63 @@ impl AsmPrivilegeExitKind {
     }
 }
 
+/// Modeled x86-64 hardware arrival frame for an exact-control hardware-entry
+/// `asm machine` (`wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions`).
+///
+/// An exact-control hardware entry is entered directly by x86-64 hardware
+/// (an IDT gate or `SYSCALL` via `IA32_LSTAR`), emits zero uncontracted
+/// prologue, callee-save spills, or epilogue, and exits only through a
+/// modeled non-returning privilege exit (`iretq`/`sysretq`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum AssemblyHardwareEntry {
+    /// 5-qword IDT arrival frame (`[RIP, CS, RFLAGS, RSP, SS]`, 40 bytes) at `[RSP]`.
+    IdtNoErrorCode,
+    /// 6-qword IDT arrival frame (`[ERROR_CODE, RIP, CS, RFLAGS, RSP, SS]`, 48 bytes) at `[RSP]`.
+    IdtErrorCode,
+    /// `SYSCALL` arrival (`RCX = user RIP`, `R11 = user RFLAGS`, `RSP = user RSP`,
+    /// entered with user `GS.base` active).
+    Syscall,
+}
+
+impl AssemblyHardwareEntry {
+    pub const fn wire_tag(self) -> u8 {
+        match self {
+            Self::IdtNoErrorCode => 1,
+            Self::IdtErrorCode => 2,
+            Self::Syscall => 3,
+        }
+    }
+
+    pub const fn from_wire_tag(tag: u8) -> Option<Self> {
+        match tag {
+            1 => Some(Self::IdtNoErrorCode),
+            2 => Some(Self::IdtErrorCode),
+            3 => Some(Self::Syscall),
+            _ => None,
+        }
+    }
+
+    pub const fn idt_frame_words(self) -> Option<u64> {
+        match self {
+            Self::IdtNoErrorCode => Some(5),
+            Self::IdtErrorCode => Some(6),
+            Self::Syscall => None,
+        }
+    }
+
+    pub const fn hardware_frame_bytes(self) -> u32 {
+        match self {
+            Self::IdtNoErrorCode => 40,
+            Self::IdtErrorCode => 48,
+            Self::Syscall => 0,
+        }
+    }
+
+    pub const fn enters_with_user_gs(self) -> bool {
+        matches!(self, Self::Syscall)
+    }
+}
+
 /// Architectural x86-64 checked-assembly contract constants for privilege,
 /// trap-frame, and FPU/SSE instructions (`wiki/spec/language/assembly.md`).
 pub const X86_CR3_PAGE_ALIGNMENT_MASK: u64 = 0xfff;

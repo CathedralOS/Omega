@@ -224,10 +224,13 @@ fn compute_module_callable_summaries(
         return summaries;
     }
 
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
     loop {
         let mut any_changed = false;
         for machine in &callable_machines {
-            let next = summarize_callable_machine(module, machine, &summaries);
+            let next = summarize_callable_machine(&type_index, machine, &summaries);
             let prev = summaries.entry_or_default(machine.id.get());
             if *prev != next {
                 *prev = next;
@@ -242,7 +245,7 @@ fn compute_module_callable_summaries(
 }
 
 fn summarize_callable_machine(
-    module: &TerminalModule,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     summaries: &DenseTable<ReturnedCallableBorrows>,
 ) -> ReturnedCallableBorrows {
@@ -259,10 +262,7 @@ fn summarize_callable_machine(
     }
     for (idx, param) in machine.structural_parameters.iter().enumerate() {
         let borrows = param.access != StructuralAccess::Owned
-            || terminal_psi::structural_type_has_borrowed_storage_by(
-                |id| module.structural_type(id),
-                param.structural_type,
-            );
+            || type_index.has_borrowed_storage(param.structural_type);
         if borrows {
             place_origins
                 .entry_or_default(param.place.get())

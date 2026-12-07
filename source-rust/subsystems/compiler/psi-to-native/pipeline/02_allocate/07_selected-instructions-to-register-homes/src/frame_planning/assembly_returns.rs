@@ -9,6 +9,15 @@ use semantic_vocabulary::IntegerValue;
 pub(super) fn validate(frame: &crate::PhysicalFrameProgram) -> Result<(), &'static str> {
     let program = &frame.instructions;
     for obligation in program.contracts.function_abis().iter() {
+        if obligation.assembly_return.is_some() && obligation.assembly_hardware_entry.is_some() {
+            return Err(
+                "an assembly function cannot combine a scalar register return with a hardware-entry contract",
+            );
+        }
+        if obligation.assembly_hardware_entry.is_some() {
+            validate_hardware_entry(frame, obligation.machine)?;
+            continue;
+        }
         let Some(view) = obligation.assembly_return else {
             continue;
         };
@@ -130,4 +139,72 @@ fn establishes(
             .operations
             .contains(&version.operation)
         && instruction.provenance.values.contains(&version.value)
+}
+
+fn validate_hardware_entry(
+    frame: &crate::PhysicalFrameProgram,
+    machine: semantic_vocabulary::MachineId,
+) -> Result<(), &'static str> {
+    let layout_plan = frame.frame.plan();
+    if layout_plan.target.architecture != target::Architecture::X86_64 {
+        return Err("exact-control hardware-entry assembly requires an x86-64 target");
+    }
+    let layout = layout_plan
+        .functions
+        .iter()
+        .find(|row| row.machine == machine)
+        .ok_or("exact-control hardware-entry assembly has no frame layout")?;
+    if layout.frame_size_bytes != 0
+        || layout.red_zone_resident_bytes != 0
+        || !layout.callee_save_slots.is_empty()
+        || !layout.local_storage_slots.is_empty()
+        || layout.outgoing_abi_area.byte_size != 0
+    {
+        return Err(
+            "exact-control hardware-entry assembly cannot introduce a compiler-allocated stack frame or callee-save slots",
+        );
+    }
+    let protocol = frame
+        .protocols
+        .functions()
+        .iter()
+        .find(|row| row.machine == machine)
+        .ok_or("exact-control hardware-entry assembly has no physical frame recipe")?;
+    use physical_recipes::frame_protocol::FrameRecipe;
+    let FrameRecipe::X86(recipe) = protocol.recipe() else {
+        return Err("exact-control hardware-entry assembly requires an x86-64 frame recipe");
+    };
+    if recipe.frame_size_bytes() != 0 || !recipe.slots().is_empty() || recipe.probe().touches != 0 {
+        return Err(
+            "exact-control hardware-entry assembly requires zero prologue and epilogue bytes",
+        );
+    }
+    let function = frame
+        .instructions
+        .machine
+        .function(machine)
+        .ok_or("missing exact-control hardware-entry body in physical program")?;
+    let mut saw_privileged_stop = false;
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            match instruction.alternative.encoded.control {
+                MachineEncodedControlEffect::ReturnFromActivationStackV1
+                | MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. } => {
+                    return Err(
+                        "exact-control hardware-entry assembly cannot emit an ordinary return",
+                    );
+                }
+                MachineEncodedControlEffect::PrivilegedStopV1 => {
+                    saw_privileged_stop = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    if !saw_privileged_stop {
+        return Err(
+            "exact-control hardware-entry assembly must exit through a modeled privilege-exit instruction",
+        );
+    }
+    Ok(())
 }

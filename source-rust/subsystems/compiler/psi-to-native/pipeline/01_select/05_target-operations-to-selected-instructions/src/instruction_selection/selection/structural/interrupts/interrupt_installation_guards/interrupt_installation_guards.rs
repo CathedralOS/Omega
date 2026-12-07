@@ -24,13 +24,17 @@ use table::{validate_code_selector, validate_table};
 
 pub(crate) const CONTROL_BYTES: u32 = 128;
 pub(crate) const CONTROL_ALIGNMENT: u16 = 16;
-pub(crate) const DESCRIPTOR_OFFSET: u32 = 48;
-const GATE_INDEX: u32 = 64;
-const ARRIVAL_INDEX: u32 = 72;
-const STACK_INDEX: u32 = 80;
-const MATCH_COUNT: u32 = 88;
-const TIMER_ROOT: u32 = 96;
-const STACK_TOP: u32 = 104;
+pub(crate) const DESCRIPTOR_OFFSET: u32 = 64;
+const GATE_INDEX: u32 = 80;
+const ARRIVAL_INDEX: u32 = 88;
+const STACK_INDEX: u32 = 96;
+const MATCH_COUNT: u32 = 104;
+const TIMER_ROOT: u32 = 112;
+const STACK_TOP: u32 = 120;
+
+const _: () = assert!(runtime_abi::static_interrupts::root::BYTES <= DESCRIPTOR_OFFSET);
+const _: () = assert!(DESCRIPTOR_OFFSET + 10 <= GATE_INDEX);
+const _: () = assert!(STACK_TOP + 8 <= CONTROL_BYTES);
 
 pub(crate) struct GuardEntry<'a> {
     pub entry: &'a bound_installations::BoundInterruptEntry,

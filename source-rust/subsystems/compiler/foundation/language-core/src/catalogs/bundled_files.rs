@@ -50,6 +50,7 @@ macro_rules! bundled_library_files {
             CoreTaskRegister => "core/task_register.omg",
             CoreUefiHandoffTermination => "core/uefi_handoff_termination.omg",
             CoreUnsafe => "core/unsafe.omg",
+            CoreWaitWake => "core/wait_wake.omg",
         }
     };
 }
@@ -100,6 +101,7 @@ macro_rules! define_files {
                     Self::CoreFloatOperations => Some(&core_revision::FLOAT_OPERATIONS),
                     Self::CoreLayout => Some(&core_revision::LAYOUT),
                     Self::CoreNumericPolicy => Some(&core_revision::NUMERIC_POLICY),
+                    Self::CoreProcessAuthority => Some(&core_revision::PROCESS_AUTHORITY),
                     Self::CoreProcessExit => Some(&core_revision::PROCESS_EXIT),
                     Self::CoreProcessExitNative => Some(&core_revision::PROCESS_EXIT_NATIVE),
                     Self::CoreProgramImage => Some(&core_revision::PROGRAM_IMAGE),
@@ -107,6 +109,7 @@ macro_rules! define_files {
                     Self::CoreReply => Some(&core_revision::REPLY),
                     Self::CoreUefiHandoffTermination => Some(&core_revision::UEFI_HANDOFF_TERMINATION),
                     Self::CoreUnsafe => Some(&core_revision::UNSAFE),
+                    Self::CoreWaitWake => Some(&core_revision::WAIT_WAKE),
                     _ => None,
                 }
             }

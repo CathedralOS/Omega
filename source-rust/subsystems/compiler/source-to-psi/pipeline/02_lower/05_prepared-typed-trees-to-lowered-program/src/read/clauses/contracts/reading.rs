@@ -536,7 +536,9 @@ impl Program<'_> {
                 )),
             };
         }
-        Err(unserved(
+        Err(crate::reject(
+            id,
+            SourceOrigin::of(typed.expression_table.source_span(expression)),
             "foundation type argument that is not a proposition",
         ))
     }
@@ -610,7 +612,7 @@ impl Program<'_> {
     /// Reads a block expression in a contract clause (`{ let ...; tail }`),
     /// binding immutable local declarations into a nested clause scope before
     /// reading the tail expression.
-    fn read_clause_block<T>(
+    pub(in crate::read) fn read_clause_block<T>(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
@@ -1925,6 +1927,27 @@ mod tests {
                 .unwrap_err()
                 .reason,
             Violation
+        );
+
+        // Negative twin 4: foundation type argument that is a value type rather than a proposition -> Violation.
+        let non_prop_member = crate::source_state::expression::StaticMachineArgument {
+            symbol: u32_symbol,
+            type_reference: u32_ref,
+            ..Default::default()
+        };
+        let foundation_err = program
+            .foundation_type_clause(
+                id,
+                &scope,
+                zero,
+                &non_prop_member,
+                Some(symbols::FixedCoreDeclaration::Strict),
+            )
+            .unwrap_err();
+        assert_eq!(foundation_err.reason, Violation);
+        assert_eq!(
+            foundation_err.detail,
+            "foundation type argument that is not a proposition"
         );
     }
 }

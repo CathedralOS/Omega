@@ -783,6 +783,36 @@ fn validate_non_return_effects(
         }
         (
             SelectedInstructionKind::RegisterAccess {
+                operation:
+                    selected_instructions::RegisterOperation::PrivilegeExit(
+                        kind @ (selected_instructions::PrivilegeExitKind::InterruptReturnFullContext
+                        | selected_instructions::PrivilegeExitKind::SystemReturnFullContext),
+                    ),
+            },
+            memory,
+            None,
+        ) => {
+            let (pointer_operand, expected_reads): (u16, &[u16]) = match kind {
+                selected_instructions::PrivilegeExitKind::InterruptReturnFullContext => {
+                    (5, &[0, 1, 2, 3, 4, 5])
+                }
+                selected_instructions::PrivilegeExitKind::SystemReturnFullContext => {
+                    (3, &[0, 1, 2, 3])
+                }
+                _ => unreachable!(),
+            };
+            memory
+                == (MachineEncodedMemoryEffect::ReadPointerV1 {
+                    pointer_operand,
+                    byte_count: 120,
+                })
+                && effects.external_operand_reads == expected_reads
+                && effects.external_operand_writes.is_empty()
+                && effects.control == MachineEncodedControlEffect::PrivilegedStopV1
+                && effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+        }
+        (
+            SelectedInstructionKind::RegisterAccess {
                 operation: selected_instructions::RegisterOperation::MemoryFence(_),
             },
             MachineEncodedMemoryEffect::CatalogFenceV1,

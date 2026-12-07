@@ -618,3 +618,167 @@ fn a_byte_offset_in_a_word_array_is_not_an_element_index() {
         assert_eq!(offsets, expected);
     }
 }
+
+#[test]
+fn mutually_recursive_windows_keep_one_repeated_cycle_while_presentation_cycles_drop() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+    use terminal_psi::{ArrayExtent, StructuralTypeShape};
+
+    let at_a = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
+    let at_b = (semantic_vocabulary::BlockId::new(1).unwrap(), 1);
+    let (start, end) = (ValueId::new(1).unwrap(), ValueId::new(2).unwrap());
+    let win_a = Projection::window(start, end, at_a);
+    let win_b = Projection::window(start, end, at_b);
+    let cycle = win_a.then(&win_b).then(&win_a);
+    assert!(cycle.enclosing_window_input_path(|_| true) == Some(&[]));
+    let steps = cycle
+        .address
+        .as_ref()
+        .expect("window cycle remains bounded");
+    assert_eq!(steps.len(), 2);
+    assert!(
+        steps
+            .iter()
+            .all(|step| matches!(step, AddressStep::Window { repeated: true, .. }))
+    );
+
+    let byte = structural_decl(
+        1,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+        )),
+    );
+    let view = Projection::new(&[StructuralPathSegment::RepresentationView {
+        structural_type: structural_decl(
+            2,
+            StructuralTypeShape::FixedArray {
+                element: byte.id,
+                length: ArrayExtent::Literal(4),
+            },
+        )
+        .id,
+        stored_scalar: None,
+    }]);
+    let blocked = win_a.then(&view).then(&win_b).then(&win_a);
+    assert!(blocked.address.is_none());
+}
+
+#[test]
+fn captured_window_or_storage_address_allows_trailing_windows_only() {
+    let at = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
+    let field_a = StructuralPathSegment::Field(TerminalIdentityIndex(7));
+    let field_b = StructuralPathSegment::Field(TerminalIdentityIndex(8));
+    let selector = StructuralPathSegment::RuntimeIndex {
+        index: ValueId::new(3).unwrap(),
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    };
+    let (start, end) = (ValueId::new(1).unwrap(), ValueId::new(2).unwrap());
+    let path_before_window = vec![
+        StructuralPathSegment::Referent,
+        field_a.clone(),
+        selector,
+        field_b.clone(),
+    ];
+    let path_without_runtime = vec![
+        StructuralPathSegment::Referent,
+        field_a.clone(),
+        StructuralPathSegment::FixedIndex(2),
+        field_b.clone(),
+    ];
+    let projection = Projection::new(&path_before_window)
+        .at(at)
+        .with_window(start, end, at);
+    assert_eq!(
+        projection.captured_window_or_storage_address(|p| p == at),
+        Some(path_before_window)
+    );
+    assert_eq!(
+        Projection::new(&path_without_runtime)
+            .with_window(start, end, at)
+            .without_runtime_coordinates()
+            .captured_window_or_storage_address(|p| p == at),
+        Some(path_without_runtime)
+    );
+    assert_eq!(
+        projection
+            .then(&Projection::new(&[field_a]))
+            .captured_window_or_storage_address(|p| p == at),
+        None
+    );
+    assert_eq!(
+        Projection::new(&[field_b])
+            .at(at)
+            .with_window(start, end, at)
+            .then(
+                &Projection::new(&[StructuralPathSegment::RuntimeIndex {
+                    index: ValueId::new(4).unwrap(),
+                    obligation: semantic_vocabulary::ObligationId::new(2).unwrap(),
+                }])
+                .without_runtime_coordinates()
+            )
+            .captured_window_or_storage_address(|_| true),
+        None
+    );
+}
+
+#[test]
+fn window_presentation_input_path_requires_plain_owned_array_elements() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+    use terminal_psi::{ArrayExtent, StructuralAccess, StructuralTypeShape};
+
+    let byte = structural_decl(
+        1,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+        )),
+    );
+    let ref_byte = structural_decl(
+        2,
+        StructuralTypeShape::Reference {
+            referent: byte.id,
+            access: StructuralAccess::SharedBorrow,
+        },
+    );
+    let plain_array = structural_decl(
+        3,
+        StructuralTypeShape::FixedArray {
+            element: byte.id,
+            length: ArrayExtent::Literal(4),
+        },
+    );
+    let ref_array = structural_decl(
+        4,
+        StructuralTypeShape::FixedArray {
+            element: ref_byte.id,
+            length: ArrayExtent::Literal(4),
+        },
+    );
+    let types = [&byte, &ref_byte, &plain_array, &ref_array];
+    let at = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
+    let (start, end) = (ValueId::new(1).unwrap(), ValueId::new(2).unwrap());
+    let field = StructuralPathSegment::Field(TerminalIdentityIndex(7));
+    let index = StructuralPathSegment::RuntimeIndex {
+        index: ValueId::new(3).unwrap(),
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    };
+    let plain_view = Projection::new(&[StructuralPathSegment::RepresentationView {
+        structural_type: plain_array.id,
+        stored_scalar: None,
+    }]);
+    let ref_view = Projection::new(&[StructuralPathSegment::RepresentationView {
+        structural_type: ref_array.id,
+        stored_scalar: None,
+    }]);
+    let idx_proj = Projection::new(&[index]).at(at);
+    let base = Projection::new(std::slice::from_ref(&field)).with_window(start, end, at);
+    let ok = base.then(&plain_view).then(&idx_proj);
+    assert_eq!(
+        ok.window_presentation_input_path(types.into_iter(), |p| p == at),
+        Some(std::slice::from_ref(&field))
+    );
+    let bad = base.then(&ref_view).then(&idx_proj);
+    assert_eq!(
+        bad.window_presentation_input_path(types.into_iter(), |p| p == at),
+        None
+    );
+}

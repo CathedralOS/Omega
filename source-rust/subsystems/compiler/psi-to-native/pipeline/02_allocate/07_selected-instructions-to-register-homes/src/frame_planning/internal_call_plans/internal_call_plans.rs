@@ -57,7 +57,12 @@ fn prepare(
         homes: Vec::new(),
         calls: Vec::new(),
     };
-    if let Some(contract) = &selected.structural {
+    let is_hardware_entry = source
+        .program
+        .contracts
+        .function_abi(selected.machine)
+        .is_some_and(|abi| abi.assembly_hardware_entry.is_some());
+    if !is_hardware_entry && let Some(contract) = &selected.structural {
         let parameters = &mut publication.parameters;
         let homes = &mut publication.homes;
         for parameter in &contract.parameters {

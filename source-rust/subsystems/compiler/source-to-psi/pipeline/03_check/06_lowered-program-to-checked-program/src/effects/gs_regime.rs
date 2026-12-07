@@ -4,31 +4,35 @@
 //! (`wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions`).
 
 use crate::refusal;
-use semantic_vocabulary::{BlockId, OperationId};
+use semantic_vocabulary::BlockId;
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{Checked, Construct, RefusalReason};
-use terminal_psi::{Operation, OperationKind, RegisterAccessEvent, TerminalMachine, Terminator};
+use terminal_psi::{
+    AssemblyHardwareEntry, Operation, OperationKind, RegisterAccessEvent, TerminalMachine,
+    Terminator,
+};
 
 /// Persistent `GS.base` regime tracked forward over a machine's CFG.
 ///
-/// Ordinary Omega machines enter with kernel `GS.base` active. Each `swapgs`
-/// exchanges active `GS.base` with `IA32_KERNEL_GS_BASE`, toggling between
+/// Ordinary Omega machines enter with kernel `GS.base` active, while exact-control
+/// `SYSCALL` hardware entries enter from Ring 3 with user `GS.base` active. Each
+/// `swapgs` exchanges active `GS.base` with `IA32_KERNEL_GS_BASE`, toggling between
 /// `Kernel` and `User`. Joining two paths with different active regimes yields
 /// `Conflict`, which neither ordinary execution nor another `swapgs` can
 /// disambiguate.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GsRegime {
     Kernel,
-    User(OperationId),
-    Conflict(OperationId),
+    User,
+    Conflict,
 }
 
 impl GsRegime {
-    fn toggle(self, op: OperationId) -> Self {
+    fn toggle(self) -> Self {
         match self {
-            Self::Kernel => Self::User(op),
-            Self::User(_) => Self::Kernel,
-            Self::Conflict(first) => Self::Conflict(first),
+            Self::Kernel => Self::User,
+            Self::User => Self::Kernel,
+            Self::Conflict => Self::Conflict,
         }
     }
 
@@ -37,9 +41,9 @@ impl GsRegime {
             return false;
         }
         let next = match (*self, incoming) {
-            (Self::Conflict(op), _) | (_, Self::Conflict(op)) => Self::Conflict(op),
-            (Self::User(op), Self::Kernel) | (Self::Kernel, Self::User(op)) => Self::Conflict(op),
-            (Self::User(op), Self::User(_)) => Self::User(op),
+            (Self::Conflict, _) | (_, Self::Conflict) => Self::Conflict,
+            (Self::User, Self::Kernel) | (Self::Kernel, Self::User) => Self::Conflict,
+            (Self::User, Self::User) => Self::User,
             (Self::Kernel, Self::Kernel) => Self::Kernel,
         };
         if next != *self {
@@ -65,6 +69,9 @@ fn operation_calls_ordinary_code(operation: &Operation) -> bool {
 }
 
 fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
+    let enters_with_user_gs = machine
+        .hardware_entry()
+        .is_some_and(AssemblyHardwareEntry::enters_with_user_gs);
     let has_swapgs = machine.operations().any(|op| {
         matches!(
             op.kind,
@@ -74,7 +81,7 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
             }
         )
     });
-    if !has_swapgs {
+    if !has_swapgs && !enters_with_user_gs {
         return Ok(());
     }
 
@@ -84,7 +91,11 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
     };
 
     let mut entry_states: Vec<Option<GsRegime>> = vec![None; machine.blocks.len()];
-    entry_states[entry_idx] = Some(GsRegime::Kernel);
+    entry_states[entry_idx] = Some(if enters_with_user_gs {
+        GsRegime::User
+    } else {
+        GsRegime::Kernel
+    });
     let mut worklist = vec![entry_idx];
 
     while let Some(idx) = worklist.pop() {
@@ -99,7 +110,7 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                     event: RegisterAccessEvent::SwapGsBase,
                     ..
                 } => {
-                    regime = regime.toggle(operation.id);
+                    regime = regime.toggle();
                 }
                 OperationKind::RegisterAccess {
                     event: RegisterAccessEvent::ProcessorHalt,
@@ -112,7 +123,7 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                     if operation_calls_ordinary_code(operation) {
                         match regime {
                             GsRegime::Kernel => {}
-                            GsRegime::User(_) => {
+                            GsRegime::User => {
                                 return Err(refusal(
                                     RefusalReason::Violation,
                                     machine.id,
@@ -120,7 +131,7 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                                     "swapgs left user GS.base active before calling ordinary checked code",
                                 ));
                             }
-                            GsRegime::Conflict(_) => {
+                            GsRegime::Conflict => {
                                 return Err(refusal(
                                     RefusalReason::Violation,
                                     machine.id,
@@ -143,7 +154,7 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
             | Terminator::InvokeNoNormal { edge, .. }
             | Terminator::ExternalCompletion { edge, .. } => match regime {
                 GsRegime::Kernel => {}
-                GsRegime::User(_) => {
+                GsRegime::User => {
                     return Err(refusal(
                         RefusalReason::Violation,
                         machine.id,
@@ -151,7 +162,7 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                         "swapgs left user GS.base active without restoring kernel GS.base before ordinary checked code resumes",
                     ));
                 }
-                GsRegime::Conflict(_) => {
+                GsRegime::Conflict => {
                     return Err(refusal(
                         RefusalReason::Violation,
                         machine.id,
@@ -160,8 +171,8 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                     ));
                 }
             },
-            Terminator::PrivilegeExit { edge, .. } => {
-                if let GsRegime::Conflict(_) = regime {
+            Terminator::PrivilegeExit { edge, kind, .. } => match regime {
+                GsRegime::Conflict => {
                     return Err(refusal(
                         RefusalReason::Violation,
                         machine.id,
@@ -169,7 +180,16 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                         "conflicting swapgs paths leave active GS.base indeterminate at privilege exit",
                     ));
                 }
-            }
+                GsRegime::Kernel if enters_with_user_gs && kind.is_system_return() => {
+                    return Err(refusal(
+                        RefusalReason::Violation,
+                        machine.id,
+                        Construct::Edge(*edge),
+                        "swapgs left kernel GS.base active before returning to Ring 3 via sysretq",
+                    ));
+                }
+                GsRegime::Kernel | GsRegime::User => {}
+            },
             Terminator::Crash { .. } | Terminator::EliminateEmpty { .. } => {}
             Terminator::Jump { target, .. } => {
                 propagate(

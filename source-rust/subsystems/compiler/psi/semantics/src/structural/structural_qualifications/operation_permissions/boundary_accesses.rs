@@ -43,6 +43,7 @@ fn inline_data(module: &TerminalModule, root: StructuralTypeId) -> bool {
         }
         match &ty.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) if numeric(*scalar) => continue,
+            StructuralTypeShape::AtomicCell(cell) if numeric(cell.scalar_type()) => continue,
             StructuralTypeShape::ByteSequence(carrier) if owned_bytes(*carrier) => continue,
             StructuralTypeShape::FixedArray { element, .. } => {
                 pending.push(*element);
@@ -284,18 +285,19 @@ impl Permissions<'_, '_> {
         }
         let header = self.module.boundary_machine(*boundary)?;
         let declaration = header.declaration.as_ref()?;
-        // A fixed filesystem service may change the host filesystem. The typed
-        // call-scoped operands still bound which caller storage crosses the
-        // interface. Keep arbitrary services and installation-dependent reach
-        // opaque, including raw memory and foreign execution authority.
-        let filesystem_reach = |services: &[semantic_vocabulary::ServiceId]| {
+        // Fixed core filesystem, process, exit, and wait/wake services may
+        // interact with their host domains, while the typed call-scoped
+        // operands still bound which caller storage crosses the interface.
+        // Keep arbitrary services and installation-dependent reach opaque,
+        // including raw memory and foreign execution authority.
+        let bounded_core_reach = |services: &[semantic_vocabulary::ServiceId]| {
             services
                 .iter()
-                .all(|id| self.module.core_filesystem_service(*id).is_ok())
+                .all(|id| self.module.is_core_operand_bounded_service(*id))
         };
-        let filesystem = !header.published_service_ceiling.is_empty()
-            && filesystem_reach(&header.published_service_ceiling)
-            && filesystem_reach(&header.fixed_service_reach)
+        let bounded_core_service = !header.published_service_ceiling.is_empty()
+            && bounded_core_reach(&header.published_service_ceiling)
+            && bounded_core_reach(&header.fixed_service_reach)
             && !header.service_reach_is_installation_bound;
         let closed_envelope = |may_wait| {
             self.module
@@ -305,7 +307,7 @@ impl Permissions<'_, '_> {
                 .is_some_and(|ceiling| {
                     ceiling.invocations.is_empty()
                         && (ceiling.service_reach.is_empty()
-                            || (filesystem && filesystem_reach(&ceiling.service_reach)))
+                            || (bounded_core_service && bounded_core_reach(&ceiling.service_reach)))
                         && !ceiling.suspends
                         && (may_wait || !ceiling.blocks)
                 })
@@ -323,10 +325,10 @@ impl Permissions<'_, '_> {
                     // producing read remains charged at its original instruction.
                     non_address_scalar(*declared) && scalar_type(*actual) == Some(*declared)
                 })
-            || (!filesystem
+            || (!bounded_core_service
                 && (!header.published_service_ceiling.is_empty()
                     || !header.fixed_service_reach.is_empty()))
-            || (filesystem
+            || (bounded_core_service
                 && (!closed_envelope(true)
                     || matches!(&header.result,
                 terminal_psi::BoundaryMachineResult::Scalar(v) if !non_address_scalar(v.scalar_type))))
@@ -350,8 +352,9 @@ impl Permissions<'_, '_> {
         {
             return None;
         }
-        let read_only_reaches_none_provider =
-            !filesystem && *write_effect == ProviderWriteEffect::None && closed_envelope(true);
+        let read_only_reaches_none_provider = !bounded_core_service
+            && *write_effect == ProviderWriteEffect::None
+            && closed_envelope(true);
         let mut accesses = Vec::new();
         for ((formal, actual), query) in header
             .structural_parameters

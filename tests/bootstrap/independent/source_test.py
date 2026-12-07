@@ -30,7 +30,8 @@ def maxrss_kib():
     if os.name == "nt":
         return None
     import resource
-    return resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    return rss // 1024 if platform.system() == "Darwin" else rss
 
 
 def source(native):
@@ -62,6 +63,13 @@ def realize(artifact, executable):
                 if attempt == 19:
                     raise
                 time.sleep(0.05)
+    elif NATIVE_TARGET == "macos":
+        if len(data) < 0x100 or data[:8] != b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01":
+            raise AssertionError("native compiler failed to produce Mach-O ARM64")
+        shutil.copyfile(artifact, executable)
+        executable.chmod(0o755)
+        subprocess.run(["codesign", "-f", "-s", "-", "-i", "gamma", str(executable)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         if data[:7] != b"\x7fELF\x02\x01\x01":
             raise AssertionError("native compiler failed to produce ELF64 little endian")
@@ -120,13 +128,19 @@ def boundaries(work, native_source, compiler, seconds):
     tiny_source = b"(def main () Int 42)"
     tiny = vm.compile_program(work, tiny_source, "boundary", compiler=compiler,
                               realize=realize)
+    tiny_artifact = work / ("boundary" + vm.native_extension())
+    tiny_bytes = tiny_artifact.read_bytes()
     if NATIVE_TARGET == "windows":
         # PE32+ .text VirtualSize at 0x1a0 equals 848-byte startup plus code_size.
-        code_size = struct.unpack_from("<I", tiny.read_bytes(), 0x1a0)[0] - 848
+        code_size = struct.unpack_from("<I", tiny_bytes, 0x1a0)[0] - 848
         marker = b"(def i_limit () Int 134215857)"
+    elif NATIVE_TARGET == "macos":
+        # Mach-O __text.size at 0xd8 equals 80-byte startup plus code_size.
+        code_size = struct.unpack_from("<Q", tiny_bytes, 0xd8)[0] - 80
+        marker = b"(def i_limit () Int 134213553)"
     else:
         # Linux realization has a 128-byte ELF header and an 88-byte startup.
-        code_size = tiny.stat().st_size - 216
+        code_size = len(tiny_bytes) - 216
         marker = b"(def i_limit () Int 134217513)"
     assert native_source.count(marker) == 1
     for limit, succeeds in ((code_size, False), (code_size + 1, True)):
@@ -136,7 +150,7 @@ def boundaries(work, native_source, compiler, seconds):
                                      compiler=compiler, realize=realize)
         status, artifact = vm.execute(profile, tiny_source, seconds)
         if succeeds:
-            assert status == 0 and artifact == tiny.read_bytes(), ("capacity adjacent", status)
+            assert status == 0 and artifact == tiny_bytes, ("capacity adjacent", status)
         else:
             assert status == 254 and artifact == b"", ("capacity incomplete", status)
 
@@ -152,12 +166,16 @@ def boundaries(work, native_source, compiler, seconds):
     def mapping_limit():
         resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
 
-    for label, before in (("mmap", mapping_limit),
-                          ("read", lambda: os.close(0)),
-                          ("write", lambda: os.close(1))):
+    checks = [("read", lambda: os.close(0)), ("write", lambda: os.close(1))]
+    if NATIVE_TARGET != "macos":
+        checks.insert(0, ("mmap", mapping_limit))
+    for label, before in checks:
         result = subprocess.run([str(tiny)], input=b"", capture_output=True,
                                 timeout=seconds, preexec_fn=before)
         assert (result.returncode, result.stdout, result.stderr) == (3, b"", b""), label
+    if NATIVE_TARGET == "macos":
+        print("native boundaries: exact/adjacent image capacity and read/write failures", flush=True)
+        return 4
     print("native boundaries: exact/adjacent image capacity and mmap/read/write failures", flush=True)
     return 5
 
@@ -168,7 +186,7 @@ def main():
     vm.add_invocation_budget(parser)
     args = parser.parse_args()
     if NATIVE_TARGET is None:
-        parser.error("native construction currently requires Linux x86-64 or Windows x86-64")
+        parser.error("native construction currently requires Linux x86-64, macOS ARM64, or Windows x86-64")
     mode = "accelerated" if args.accelerated else "reference"
     ext = vm.native_extension()
     work = ROOT / "build" / ("independent-native-" + mode)
@@ -242,7 +260,7 @@ def main():
     report = {"mode": mode, "target": NATIVE_TARGET, "compiler_source": identity(native_source),
               "compiler_elf": identity(native), "construction_seconds": elapsed,
               "alpha_customer_source": identity(alpha_source),
-              "alpha_customer_elf": identity(customer.read_bytes()),
+              "alpha_customer_elf": identity((work / ("alpha-compiler" + ext)).read_bytes()),
               "alpha_customer_tape": identity(alpha_tape),
               "native_rebuilds": 2, "semantic_controls_each_target": accepted,
               "refusal_controls_each_target": rejected, "native_boundary_controls": boundary_controls,

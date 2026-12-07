@@ -43,7 +43,7 @@ def main():
                         help="compile the full Omega bootstrap compiler (OCREQ V1) through Profile-2 Delta/native")
     args = parser.parse_args()
     if construction.NATIVE_TARGET is None:
-        parser.error("native successors currently require Linux x86-64 or Windows x86-64")
+        parser.error("native successors currently require Linux x86-64, macOS ARM64, or Windows x86-64")
     ext = vm.native_extension()
     work = ROOT / "build/independent-successors"
     work.mkdir(parents=True, exist_ok=True)
@@ -77,16 +77,24 @@ def main():
     assert report["mode"] == "reference", "successors require the source-constructed compiler"
     assert report["compiler_source"] == construction.identity(construction.source(True))
     compiler = predecessor / "compiler2"
-    assert report["compiler_elf"] == construction.identity(compiler.read_bytes())
+    assert report["compiler_elf"] == construction.identity((predecessor / ("compiler2" + ext)).read_bytes())
     # The retained differential evaluator is also a semantic executable. Bind
     # it to the audited seed plus the Gamma tape reconstructed in the cold run.
     vm.shell('''
       . "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
       . "$OMEGA_REPO_ROOT/tools/bootstrap/gamma/evaluator_env.sh"
-      materialize_gamma_evaluator "$1/reference-expected"
+      materialize_gamma_evaluator "$1/reference"
     ''', work)
     reference = predecessor / "reference"
-    assert reference.read_bytes() == (work / "reference-expected").read_bytes(), "retained Gamma evaluator identity"
+    if construction.NATIVE_TARGET == "macos":
+        vm.shell('''
+          . "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
+          tape_in_seed "$1" > "$3/ref-actual.tape"
+          tape_in_seed "$2" > "$3/ref-expected.tape"
+          cmp -s "$3/ref-actual.tape" "$3/ref-expected.tape"
+        ''', reference, work / "reference", work)
+    else:
+        assert reference.read_bytes() == (work / "reference").read_bytes(), "retained Gamma evaluator identity"
     result.update(native_compiler_source=report["compiler_source"],
                   native_compiler_elf=report["compiler_elf"],
                   gamma_evaluator_image=construction.identity(reference.read_bytes()))

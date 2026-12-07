@@ -640,7 +640,7 @@ impl<'a> Storage<'a> {
         storage.initial_contents_are_declared(references, tables)?;
         storage.forming().log = storage.stores(references, tables, value_types)?;
         storage.forming().cleanup_writes =
-            crate::owned_cleanup::writes(module, lowered, references)?;
+            crate::owned_cleanup::writes(module, lowered, type_index, references)?;
         // All writes have been authenticated against their operations. Keep the
         // writes to original guest addresses for reaching-value queries. Provider
         // scalar cells have no captured guest address, including when lent to a

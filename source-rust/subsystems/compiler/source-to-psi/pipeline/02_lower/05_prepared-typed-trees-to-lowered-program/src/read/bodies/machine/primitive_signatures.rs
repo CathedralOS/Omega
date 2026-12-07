@@ -820,7 +820,7 @@ impl<'t> Program<'t> {
                     crate::read::contracts::formal_place(id, &slots, slots.len())?,
                     value_type,
                 ),
-                Some(ValueType::Rigid(_)) => ResultTerm::Absent("result of a rigid type"),
+                Some(ValueType::Rigid(_)) => ResultTerm::Unsupported("result of a rigid type"),
                 None => ResultTerm::Absent("result of a Unit machine"),
             },
             subject: None,

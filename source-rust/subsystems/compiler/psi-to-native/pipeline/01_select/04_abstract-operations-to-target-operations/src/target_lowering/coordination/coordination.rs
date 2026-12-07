@@ -230,6 +230,8 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
                 .assembly_register_versions
                 .clone_from(&plan.assembly_register_versions);
         }
+        lowered.assembly_hardware_entry =
+            verified_input.and_then(|facts| facts.assembly_hardware_entry(function.machine));
         lowered.scalar_abi = scalar_abis.get(&function.machine).cloned();
         lowered.mixed_structural_scalar_abi =
             mixed_structural_scalar_abis.get(&function.machine).cloned();

@@ -37,6 +37,36 @@ impl Program<'_> {
         {
             return self.clause_term(id, scope, subject, usage);
         }
+        if let ExpressionNode::Block(block) = table.expression(expression) {
+            return self.read_clause_block(
+                id,
+                scope,
+                block,
+                origin,
+                "a contract block used as a term must end with a value expression",
+                |program, block_scope, tail| program.clause_term(id, block_scope, tail, usage),
+            );
+        }
+        if let ExpressionNode::Match(matched) = table.expression(expression) {
+            let mut slot = Some(usage);
+            if let Some(term) = self.unconditional_contract_match_term(
+                id,
+                scope,
+                expression,
+                matched,
+                |program, arm_value| {
+                    program.clause_term(
+                        id,
+                        scope,
+                        arm_value,
+                        slot.take().expect("unconditional arm runs once"),
+                    )
+                },
+            )? {
+                return Ok(term);
+            }
+            usage = slot.expect("usage preserved when match is conditional");
+        }
 
         let build_zero = |program: &mut Self,
                           root_ty: ValueType,
@@ -214,15 +244,22 @@ impl Program<'_> {
                     return Ok(returned);
                 }
                 ExpressionNode::ArrayLiteral(elements) => {
-                    let StorageShape::FixedArray {
-                        element,
-                        qualification,
-                        length: terminal_psi::ArrayExtent::Literal(length),
-                    } = self.data_type(id, record)?.shape
-                    else {
-                        return Err(unavailable(
-                            "array literal in a clause requires a fixed literal extent",
-                        ));
+                    let (element, qualification, length) = match self.data_type(id, record)?.shape {
+                        StorageShape::FixedArray {
+                            element,
+                            qualification,
+                            length: terminal_psi::ArrayExtent::Literal(length),
+                        } => (element, qualification, length),
+                        StorageShape::FixedArray { .. } => {
+                            return Err(unavailable(
+                                "array literal in a clause requires a fixed literal extent",
+                            ));
+                        }
+                        _ => {
+                            return Err(violation(
+                                "array literal differs from its expected record result",
+                            ));
+                        }
                     };
                     let authored = table.expression_handles(*elements);
                     if authored.len() as u64 != length {
@@ -860,7 +897,8 @@ impl Program<'_> {
                                     ty,
                                 ));
                             }
-                            ResultTerm::Absent(why) => return Err(unavailable(why)),
+                            ResultTerm::Absent(why) => return Err(violation(why)),
+                            ResultTerm::Unsupported(why) => return Err(unavailable(why)),
                         }
                     }
                     // A value parameter bound to its argument, including one
@@ -1602,17 +1640,26 @@ impl Program<'_> {
                                     }
                                 }
                                 _ => {
-                                    return Err(unavailable(
+                                    return Err(identity(
                                         "comparison as a Boolean value of operands that are neither integers nor bool",
                                     ));
                                 }
                             }
                         } else {
                             let Some(ScalarType::Integer(carrier)) = selected.scalar() else {
-                                return Err(unavailable(
+                                return Err(identity(
                                     "arithmetic contract term has no selected integer carrier",
                                 ));
                             };
+                            if policy == Some(crate::body::Policy::Trapping) {
+                                return Err(reject(
+                                    id,
+                                    SourceOrigin::of(table.source_span(read)),
+                                    "a trapping arithmetic operation in a contract clause: \
+                                     an operation that can crash forms no proof term, and it is \
+                                     not read as exact or mathematical arithmetic",
+                                ));
+                            }
                             crate::policy::term(operation, policy, carrier, left, right)
                                 .ok_or_else(|| {
                                 unavailable(
@@ -1730,13 +1777,21 @@ impl Program<'_> {
                         ));
                     }
                     ExpressionNode::Cast(cast) => {
-                        if cast.form == language_core::cast_form::CastForm::Value {
-                            return Err(identity("value cast in a clause lost its result type"));
-                        }
-                        let entry = cast
-                            .form
-                            .entry()
-                            .ok_or_else(|| unavailable("cast in a clause term"))?;
+                        let entry = match cast.form {
+                            language_core::cast_form::CastForm::Value => {
+                                return Err(identity(
+                                    "value cast in a clause lost its result type",
+                                ));
+                            }
+                            language_core::cast_form::CastForm::Recast(_) => {
+                                return Err(reject(
+                                    id,
+                                    SourceOrigin::of(table.source_span(read)),
+                                    "reference recast cannot be used as a scalar value in a clause",
+                                ));
+                            }
+                            language_core::cast_form::CastForm::Entry(entry) => entry,
+                        };
                         let run = self.read_domain_cast(
                             id,
                             crate::read::casts::CastContext::Clause,
@@ -1872,7 +1927,41 @@ impl Program<'_> {
                     ExpressionNode::Call(_) => self
                         .clause_term(id, scope, read, ClauseUse::Value(None))?
                         .scalar(id)?,
-                    _ => return Err(unavailable("expression with no carrier value term")),
+                    ExpressionNode::Atomic(_) => {
+                        return Err(reject(
+                            id,
+                            SourceOrigin::of(table.source_span(read)),
+                            "an atomic operation cannot appear in a contract term",
+                        ));
+                    }
+                    ExpressionNode::Range(_)
+                    | ExpressionNode::String(_)
+                    | ExpressionNode::ArrayLiteral(_)
+                    | ExpressionNode::StructLiteral(_)
+                    | ExpressionNode::Borrow(_)
+                    | ExpressionNode::TypeExpression(_) => {
+                        return Err(reject(
+                            id,
+                            SourceOrigin::of(table.source_span(read)),
+                            "expression has no scalar carrier value term",
+                        ));
+                    }
+                    ExpressionNode::SavedSubject(_) => {
+                        return Err(identity("saved match subject outside its match"));
+                    }
+                    ExpressionNode::Block(_) => {
+                        return Err(identity(
+                            "block expression was not lowered at clause_term entry",
+                        ));
+                    }
+                    ExpressionNode::Match(_)
+                    | ExpressionNode::MachineValue(_)
+                    | ExpressionNode::UndeterminedNaN(_) => {
+                        return Err(unavailable("expression with no carrier value term"));
+                    }
+                    ExpressionNode::Unary(_) => {
+                        return Err(identity("unhandled unary operator in a clause term"));
+                    }
                 }
             };
             self.complete_contract_operator(id, scope, expression, operands)?;
@@ -2723,7 +2812,7 @@ impl Program<'_> {
                             "clause application needs an unconditional pure and total operation",
                         ));
                     }
-                    if !call.machine_arguments.is_empty() || !call.evidence_arguments.is_empty() {
+                    if !call.machine_arguments.is_empty() {
                         return Err(unavailable(
                             "clause application needs an unconditional pure and total operation",
                         ));
@@ -2889,7 +2978,12 @@ impl Program<'_> {
                             | language_core::ReferenceAccess::WriteOnly,
                         ) => false,
                     };
-                    if slot.value_type != expected || !borrowed_ok {
+                    if slot.value_type != expected {
+                        return Err(violation(
+                            "Identity operand differs from the written carrier",
+                        ));
+                    }
+                    if !borrowed_ok {
                         return Err(unavailable(
                             "Identity operand has no exact input observation",
                         ));
@@ -2932,11 +3026,14 @@ impl Program<'_> {
                     {
                         // As for `$a` below: only a shared loan keeps the
                         // referent the clause names.
-                        if slot.value_type != expected
-                            || slot.borrowed.as_ref().is_some_and(|borrowed| {
-                                *borrowed != language_core::ReferenceAccess::Shared
-                            })
-                            || slot.erased
+                        if slot.value_type != expected {
+                            return Err(violation(
+                                "Identity operand differs from the written carrier",
+                            ));
+                        }
+                        if slot.borrowed.as_ref().is_some_and(|borrowed| {
+                            *borrowed != language_core::ReferenceAccess::Shared
+                        }) || slot.erased
                             || matches!(expected, ValueType::Rigid(_))
                         {
                             return Err(unavailable(
@@ -2976,11 +3073,17 @@ impl Program<'_> {
                     // keeps it there: the machine may write through a
                     // `@mutable` formal, after which a fact about the entry
                     // value says nothing of the referent a call observes.
-                    if slot.value_type != expected
-                        || slot.borrowed.as_ref().is_none_or(|borrowed| {
-                            *borrowed != language_core::ReferenceAccess::Shared
-                        })
-                    {
+                    if slot.borrowed.is_none() {
+                        return Err(violation(
+                            "dereference of other than a borrowed formal in a clause",
+                        ));
+                    }
+                    if slot.value_type != expected {
+                        return Err(violation(
+                            "Identity operand differs from the written carrier",
+                        ));
+                    }
+                    if slot.borrowed != Some(language_core::ReferenceAccess::Shared) {
                         return Err(unavailable(
                             "Identity operand has no exact input observation",
                         ));
@@ -3547,7 +3650,20 @@ impl Program<'_> {
             return self.clause_term(id, scope, expression, ClauseUse::Value(Some(constructed)));
         }
         let ExpressionNode::Call(call) = table.expression(expression) else {
-            return Err(unavailable("clause application lost its selected call"));
+            return Err(match usage {
+                ClauseUse::Proposition => identity("clause application lost its selected call"),
+                ClauseUse::Value(_)
+                    if !matches!(
+                        table.expression(expression),
+                        ExpressionNode::StructLiteral(_)
+                            | ExpressionNode::Match(_)
+                            | ExpressionNode::Name(_)
+                    ) =>
+                {
+                    violation("clause expression does not denote a constructed value")
+                }
+                _ => unavailable("clause application lost its selected call"),
+            });
         };
         let source = table.source_span(expression);
         let unfolded = self.unfold(
@@ -4253,6 +4369,259 @@ mod classification_tests {
                 .expect("huge literal")
                 .reason,
             Unsupported
+        );
+    }
+
+    #[test]
+    fn clause_term_classifies_scalar_recast_trapping_and_result_violations() {
+        use crate::source_state::expression::{
+            TableAtomicExpression, TableBorrowExpression, TableNamePath, TableRangeExpression,
+            TableSavedSubject,
+        };
+        use crate::source_state::name::Identifier;
+        use language_core::atomic::{
+            AtomicExpressionResultCustody, AtomicOrderingPlan, MemoryOrdering,
+        };
+        use semantic_vocabulary::{IntegerSign, IntegerType};
+
+        let mut builder = crate::source_symbols::SymbolTableBuilder::new();
+        let owner = builder.insert_root(SymbolKind::Root, symbols::SymbolNameRef::Static("check"));
+        let children: Vec<_> = builder
+            .insert_children(
+                owner,
+                crate::source_symbols::builtin_type_symbols()
+                    .into_iter()
+                    .chain([
+                        (SymbolKind::Parameter, symbols::SymbolNameRef::Static("x")),
+                        (
+                            SymbolKind::Domain,
+                            symbols::SymbolNameRef::Static("Positive"),
+                        ),
+                    ]),
+            )
+            .handles()
+            .collect();
+        let param = children[symbols::BUILTIN_TYPE_COUNT];
+        let domain_symbol = children[symbols::BUILTIN_TYPE_COUNT + 1];
+        let mut typed = crate::source_state::TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let i32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(symbols::BuiltinTypeAtom::Integer(
+                numerics::integer_carrier::FixedInteger::signed(32),
+            ))
+            .expect("i32 symbol");
+        let i32_type = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+        let trapping_i32 = ValueType::Scalar(
+            i32_type,
+            Qualification::of_policy(crate::body::Policy::Trapping),
+        );
+        let id = MachineId::new(1).expect("valid machine id");
+        let val_id = ValueId::new(1).expect("valid value id");
+
+        let mut x_members = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member(&mut x_members, Identifier::generated("x"));
+        let x_name = typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                members: x_members,
+                symbol: param,
+                ..Default::default()
+            }));
+        let one = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+        let trapping_add =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::Add,
+                    policy: ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                    left: x_name,
+                    right: one,
+                }));
+        let recast = typed
+            .expression_table
+            .insert(ExpressionNode::Cast(TableCastExpression {
+                value: x_name,
+                target_type: Default::default(),
+                operand_type: Default::default(),
+                recast_storage_type: Default::default(),
+                result_type: Default::default(),
+                target_label: Default::default(),
+                domain: ArithmeticDomain::Exact,
+                semantic_domain: Default::default(),
+                semantic_domain_arguments: Default::default(),
+                semantic_domain_symbol: SymbolHandle::invalid(),
+                semantic_domain_id: Default::default(),
+                form: language_core::cast_form::CastForm::Recast(
+                    language_core::ReferenceAccess::Shared,
+                ),
+            }));
+        let atomic = typed
+            .expression_table
+            .insert(ExpressionNode::Atomic(TableAtomicExpression {
+                value: x_name,
+                exchange_operands: None,
+                result: ExpressionHandle::invalid(),
+                ordering: AtomicOrderingPlan::Store(MemoryOrdering::Publish),
+                result_custody: AtomicExpressionResultCustody::Scalar,
+            }));
+        let range = typed
+            .expression_table
+            .insert(ExpressionNode::Range(TableRangeExpression {
+                start: one,
+                end: one,
+                end_inclusive: false,
+            }));
+        let borrow = typed
+            .expression_table
+            .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                target: x_name,
+                access: language_core::ReferenceAccess::Shared,
+            }));
+        let saved = typed
+            .expression_table
+            .insert(ExpressionNode::SavedSubject(TableSavedSubject::default()));
+        let mut result_members = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member(&mut result_members, Identifier::generated("result"));
+        let reserved_result = typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                members: result_members,
+                reserved_result_of: owner,
+                ..Default::default()
+            }));
+
+        // Constrained i32 type adding a declared domain for `scalar_domain_cast_type`.
+        let i32_ref = typed.type_reference_table.insert(
+            crate::source_state::types::TypeReferenceNode::Named {
+                name: Identifier::generated("i32"),
+                symbol: i32_symbol,
+            },
+        );
+        let domain_id = typed.semantic_domains.intern("Positive");
+        let constraint = typed.type_reference_table.insert_constraints([
+            crate::source_state::types::TypeConstraintNode::Domain(
+                crate::source_state::types::DomainConstraint {
+                    symbol: domain_symbol,
+                    semantic_id: domain_id,
+                    name: Identifier::generated("Positive"),
+                    ..Default::default()
+                },
+            ),
+        ]);
+        let positive_i32_ref = typed.type_reference_table.insert(
+            crate::source_state::types::TypeReferenceNode::Constrained {
+                base_type: i32_ref,
+                constraints: constraint,
+            },
+        );
+        typed.push_domain_definition(crate::source_state::domain::DomainDefinition {
+            symbol: domain_symbol,
+            semantic_id: domain_id,
+            name: Identifier::generated("Positive"),
+            target_type: i32_ref,
+            ..Default::default()
+        });
+
+        let slots = [crate::read::Slot {
+            symbol: param,
+            value_type: trapping_i32,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::default(),
+        }];
+        let values = [Some(val_id)];
+        let absent_scope = ClauseScope {
+            slots: &slots,
+            values: &values,
+            bound: &[],
+            owner,
+            result: ResultTerm::Absent("result in an entry clause"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+        let rigid_scope = ClauseScope {
+            result: ResultTerm::Unsupported("result of a rigid type"),
+            ..absent_scope
+        };
+
+        let mut program = Program::new(&typed, false);
+
+        // Violation: trapping-qualified arithmetic, reference recast, atomic, range, borrow,
+        // non-constructed scalar in ClauseUse::Value(None), and forbidden `result`.
+        for (label, expr, usage) in [
+            ("trapping add", trapping_add, ClauseUse::Scalar(None)),
+            ("reference recast", recast, ClauseUse::Scalar(None)),
+            ("atomic", atomic, ClauseUse::Scalar(None)),
+            ("range", range, ClauseUse::Scalar(None)),
+            ("borrow", borrow, ClauseUse::Scalar(None)),
+            ("scalar in Value(None)", one, ClauseUse::Value(None)),
+            ("absent result", reserved_result, ClauseUse::Scalar(None)),
+        ] {
+            assert_eq!(
+                program
+                    .clause_term(id, &absent_scope, expr, usage)
+                    .err()
+                    .unwrap_or_else(|| panic!("{label} should be rejected"))
+                    .reason,
+                Violation,
+                "{label}"
+            );
+        }
+
+        // ForeignIdentity: unbound SavedSubject and non-Call under ClauseUse::Proposition.
+        assert_eq!(
+            program
+                .clause_term(id, &absent_scope, saved, ClauseUse::Scalar(None))
+                .err()
+                .expect("unbound saved subject")
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .clause_term(id, &absent_scope, one, ClauseUse::Proposition)
+                .err()
+                .expect("non-call proposition")
+                .reason,
+            ForeignIdentity
+        );
+
+        // Unsupported: genuinely unserved rigid result stays Unsupported.
+        assert_eq!(
+            program
+                .clause_term(id, &rigid_scope, reserved_result, ClauseUse::Scalar(None))
+                .err()
+                .expect("rigid result")
+                .reason,
+            Unsupported
+        );
+
+        // Violation: `scalar_domain_cast_type` adding a declared domain in a clause.
+        assert_eq!(
+            program
+                .scalar_domain_cast_type(
+                    id,
+                    positive_i32_ref,
+                    ValueType::plain(i32_type),
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                )
+                .expect_err("domain establishment in clause")
+                .reason,
+            Violation
         );
     }
 }

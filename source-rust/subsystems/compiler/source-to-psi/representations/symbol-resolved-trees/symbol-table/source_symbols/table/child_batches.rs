@@ -22,10 +22,17 @@ struct ChildChain {
     last: Handle<ChildBatch>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Eq)]
 pub(super) struct SupplementalChildren {
     batches: SymbolRows<ChildBatch>,
     parents: Arc<Vec<ChildChain>>,
+}
+
+impl PartialEq for SupplementalChildren {
+    fn eq(&self, other: &Self) -> bool {
+        self.batches.eq_shared(&other.batches)
+            && (Arc::ptr_eq(&self.parents, &other.parents) || self.parents == other.parents)
+    }
 }
 
 impl record_storage::Record for SupplementalChildren {

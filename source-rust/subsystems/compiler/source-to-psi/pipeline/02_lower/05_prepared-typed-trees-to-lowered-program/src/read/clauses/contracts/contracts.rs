@@ -206,8 +206,10 @@ pub(in crate::read) enum ResultTerm {
     Named(ValueId, ScalarType, Qualification),
     /// The declared result root, shared with structural result lowering.
     Structural(PlaceId, ValueType),
-    /// Why this clause cannot name `result`.
+    /// Why this clause cannot name `result` by language rule (`Violation`).
     Absent(&'static str),
+    /// Why this valid `result` shape is not served by the clause reader yet (`Unsupported`).
+    Unsupported(&'static str),
 }
 
 /// Integer order has an ordered complement. Other propositions can express

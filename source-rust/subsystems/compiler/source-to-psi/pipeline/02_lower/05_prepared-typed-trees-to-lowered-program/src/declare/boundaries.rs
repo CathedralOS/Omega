@@ -234,6 +234,9 @@ impl BoundaryNamespace {
                     language_core::static_interrupts::StaticInterruptOperation::FinishCompletion => {
                         CheckedBoundaryExecution::StaticInterruptFinishCompletion
                     }
+                    language_core::static_interrupts::StaticInterruptOperation::ArrivalFrame => {
+                        CheckedBoundaryExecution::StaticInterruptArrivalFrame
+                    }
                 },
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::LayoutTargetFacts) => {
                     CheckedBoundaryExecution::LayoutTargetFacts

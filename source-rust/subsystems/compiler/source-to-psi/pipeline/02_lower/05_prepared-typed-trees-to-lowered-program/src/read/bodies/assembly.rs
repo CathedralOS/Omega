@@ -16,8 +16,8 @@ use language_core::core_vocabulary::CoreVocabulary;
 use language_core::inline_assembly::{
     ASM_ZERO_FLAG_SLOT, AsmAuthorityRequirement, AsmCatalogEntry, AsmFxStateOperation,
     AsmGlobalDescriptorTableOperation, AsmInstructionContract, AsmPrivilegeExitKind,
-    AsmRegisterOperation, AsmRegisterView, asm_catalog_entry, asm_intrinsic_mnemonic,
-    scratch_register,
+    AsmRegisterOperation, AsmRegisterView, AssemblyHardwareEntry, asm_catalog_entry,
+    asm_intrinsic_mnemonic, scratch_register,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 use semantic_vocabulary::{MachineId, ServiceId, ServiceReachId, ValueId};
@@ -782,6 +782,26 @@ impl Program<'_> {
         let (operand, access, via_reference) = match self.node(id, raw)? {
             ExpressionNode::Borrow(borrow) => {
                 let operand = self.expression(id, slots, borrow.target, None)?;
+                if let ExpressionKind::Slot(slot) = &operand.kind
+                    && let Some(source_access) = slots[*slot].borrowed
+                {
+                    let permitted = match source_access {
+                        language_core::ReferenceAccess::Mutable => true,
+                        language_core::ReferenceAccess::Shared => {
+                            borrow.access == language_core::ReferenceAccess::Shared
+                        }
+                        language_core::ReferenceAccess::WriteOnly => {
+                            borrow.access == language_core::ReferenceAccess::WriteOnly
+                        }
+                    };
+                    if !permitted {
+                        return Err(reject(
+                            id,
+                            operand.source,
+                            format!("descriptor {role} borrow exceeds its source access"),
+                        ));
+                    }
+                }
                 (operand, borrow.access, false)
             }
             _ => {
@@ -1274,11 +1294,260 @@ impl Program<'_> {
         }))
     }
 
+    pub(crate) fn is_pending_interrupt_acknowledgement_type(&self, value_type: ValueType) -> bool {
+        let ValueType::Record(record, qualification, _) = value_type else {
+            return false;
+        };
+        let is_ack_type = self.record_sources.get(record).is_some_and(|src| {
+            self.typed.core_vocabulary(src.declaration)
+                == Some(CoreVocabulary::InterruptAcknowledgement)
+        });
+        let is_pending = qualification.domains.members().any(|domain| {
+            self.typed.core_vocabulary(domain.declaration)
+                == Some(CoreVocabulary::InterruptAcknowledgementPending)
+        });
+        is_ack_type && is_pending
+    }
+
+    pub(crate) fn has_pending_interrupt_acknowledgement_parameter(
+        &self,
+        id: MachineId,
+        structural_type: semantic_vocabulary::StructuralTypeId,
+    ) -> bool {
+        let Some(signature) = self.signatures.get(id) else {
+            return false;
+        };
+        signature
+            .parameters
+            .iter()
+            .enumerate()
+            .any(|(position, value_type)| {
+                signature.borrowed(position).is_none()
+                    && matches!(value_type, ValueType::Record(record, _, _) if *record == structural_type)
+                    && self.is_pending_interrupt_acknowledgement_type(*value_type)
+            })
+    }
+
+    fn is_u64_fixed_array_record(
+        &self,
+        id: MachineId,
+        record: semantic_vocabulary::StructuralTypeId,
+        expected_len: u64,
+    ) -> Checked<bool> {
+        let valid = match self.data_type(id, record)?.shape {
+            crate::StorageShape::FixedArray {
+                element,
+                qualification,
+                length: terminal_psi::ArrayExtent::Literal(len),
+            } if len == expected_len
+                && qualification.domains.is_empty()
+                && qualification.policy.is_none() =>
+            {
+                matches!(
+                    self.data_type(id, element)?.shape,
+                    crate::StorageShape::PrimitiveScalar {
+                        scalar_type: ScalarType::Integer(integer),
+                        qualification: element_qualification,
+                    } if element_qualification.domains.is_empty()
+                        && element_qualification.policy.is_none()
+                        && !integer.is_address()
+                        && integer.sign() == IntegerSign::Unsigned
+                        && integer.bits() == Some(64)
+                )
+            }
+            _ => false,
+        };
+        Ok(valid)
+    }
+
+    fn classify_hardware_entry(
+        &self,
+        id: MachineId,
+        slots: &[Slot],
+        parameter_count: usize,
+        is_machine_body: bool,
+        blocks: &[AssemblyGraphBlock],
+        result: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Option<AssemblyHardwareEntry>> {
+        if !is_machine_body {
+            return Ok(None);
+        }
+        let has_privilege_exit = blocks
+            .iter()
+            .any(|block| matches!(block.exit, AssemblyGraphExit::PrivilegeExit));
+        if !has_privilege_exit {
+            return Ok(None);
+        }
+        if blocks
+            .iter()
+            .any(|block| matches!(block.exit, AssemblyGraphExit::Return))
+        {
+            return Err(reject(
+                id,
+                source,
+                "exact-control hardware-entry asm machine cannot mix ordinary `ret` with privilege exits",
+            ));
+        }
+        if result.is_some() {
+            return Err(reject(
+                id,
+                source,
+                "exact-control hardware-entry asm machine must return unit",
+            ));
+        }
+        let mut has_iret = false;
+        let mut has_sysret = false;
+        for block in blocks {
+            for statement in &block.statements {
+                if let Statement::PrivilegeExit { kind, .. } = statement {
+                    if kind.is_interrupt_return() {
+                        has_iret = true;
+                    }
+                    if kind.is_system_return() {
+                        has_sysret = true;
+                    }
+                }
+            }
+        }
+        let params = slots.get(..parameter_count).unwrap_or(&[]);
+        let mut scalar_params = Vec::new();
+        let mut structural_params = Vec::new();
+        for slot in params {
+            if slot.erased {
+                continue;
+            }
+            if slot.borrowed.is_some() || matches!(slot.value_type, ValueType::Record(..)) {
+                structural_params.push(slot);
+            } else if let Some(scalar) = slot.value_type.scalar() {
+                scalar_params.push(scalar);
+            } else {
+                return Err(reject(
+                    id,
+                    source,
+                    "exact-control hardware-entry asm machine cannot take rigid generic parameters",
+                ));
+            }
+        }
+        let is_u64 = |scalar: ScalarType| {
+            matches!(
+                scalar,
+                ScalarType::Integer(integer)
+                    if !integer.is_address()
+                        && integer.sign() == IntegerSign::Unsigned
+                        && integer.bits() == Some(64)
+            )
+        };
+        let is_ack_slot = |slot: &Slot| {
+            slot.borrowed.is_none()
+                && self.is_pending_interrupt_acknowledgement_type(slot.value_type)
+        };
+        let borrowed_frame_words = |slot: &Slot| -> Checked<Option<u64>> {
+            if !matches!(
+                slot.borrowed,
+                Some(
+                    language_core::ReferenceAccess::Shared
+                        | language_core::ReferenceAccess::Mutable
+                )
+            ) {
+                return Ok(None);
+            }
+            let ValueType::Record(record, qualification, _) = slot.value_type else {
+                return Ok(None);
+            };
+            if !qualification.domains.is_empty() || qualification.policy.is_some() {
+                return Ok(None);
+            }
+            if self.is_u64_fixed_array_record(id, record, 5)? {
+                return Ok(Some(5));
+            }
+            if self.is_u64_fixed_array_record(id, record, 6)? {
+                return Ok(Some(6));
+            }
+            Ok(None)
+        };
+
+        // SYSCALL arrival: `(user_rip: u64, user_rflags: u64, user_rsp: u64)`
+        // or zero parameters with `sysretq`.
+        if scalar_params.len() == 3 && scalar_params.iter().all(|scalar| is_u64(*scalar)) {
+            if structural_params.is_empty()
+                || (structural_params.len() == 1 && is_ack_slot(structural_params[0]))
+            {
+                return Ok(Some(AssemblyHardwareEntry::Syscall));
+            }
+            return Err(reject(
+                id,
+                source,
+                "SYSCALL exact-control hardware-entry asm machine cannot take unmodeled structural parameters",
+            ));
+        }
+        if !scalar_params.is_empty() {
+            return Err(reject(
+                id,
+                source,
+                "exact-control hardware-entry asm machine scalar parameters must be empty (IDT) or `(user_rip: u64, user_rflags: u64, user_rsp: u64)` (SYSCALL)",
+            ));
+        }
+        match structural_params.as_slice() {
+            [] => {
+                if has_sysret && !has_iret {
+                    Ok(Some(AssemblyHardwareEntry::Syscall))
+                } else {
+                    Ok(Some(AssemblyHardwareEntry::IdtNoErrorCode))
+                }
+            }
+            [only] => {
+                if let Some(words) = borrowed_frame_words(only)? {
+                    return Ok(Some(if words == 6 {
+                        AssemblyHardwareEntry::IdtErrorCode
+                    } else {
+                        AssemblyHardwareEntry::IdtNoErrorCode
+                    }));
+                }
+                if is_ack_slot(only) {
+                    return Ok(Some(if has_sysret && !has_iret {
+                        AssemblyHardwareEntry::Syscall
+                    } else {
+                        AssemblyHardwareEntry::IdtNoErrorCode
+                    }));
+                }
+                Err(reject(
+                    id,
+                    source,
+                    "exact-control hardware-entry asm machine parameter must be a modeled hardware arrival frame (`@[u64; 5]` or `@[u64; 6]`) or `InterruptAcknowledgement in Pending`",
+                ))
+            }
+            [first, second] => {
+                if let Some(words) = borrowed_frame_words(first)?
+                    && is_ack_slot(second)
+                {
+                    return Ok(Some(if words == 6 {
+                        AssemblyHardwareEntry::IdtErrorCode
+                    } else {
+                        AssemblyHardwareEntry::IdtNoErrorCode
+                    }));
+                }
+                Err(reject(
+                    id,
+                    source,
+                    "exact-control hardware-entry asm machine parameters must be `(@[u64; 5] | @[u64; 6], InterruptAcknowledgement in Pending)`",
+                ))
+            }
+            _ => Err(reject(
+                id,
+                source,
+                "exact-control hardware-entry asm machine takes more parameters than the x86-64 hardware arrival frame provides",
+            )),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::read) fn assembly_machine(
         &mut self,
         id: MachineId,
         owner: SymbolHandle,
         slots: &[Slot],
+        parameter_count: usize,
         graph: &AssemblyControlFlow,
         statements: &[StatementNode],
         result: Option<ValueType>,
@@ -1307,7 +1576,15 @@ impl Program<'_> {
                 .iter()
                 .any(|slot| typed.symbols.name(slot.symbol).starts_with("asm#reg_init#"));
         if !straight_line_scalar_return {
-            return self.assembly_graph(id, owner, slots, graph, statements, result);
+            return self.assembly_graph(
+                id,
+                owner,
+                slots,
+                parameter_count,
+                graph,
+                statements,
+                result,
+            );
         }
         let unsupported = |what| refuse_at(id, Unserved::Statement(what));
         let mut registers = Vec::new();
@@ -1572,11 +1849,13 @@ impl Program<'_> {
         Err(foreign(id, "assembly instruction stream has no exit"))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn assembly_graph(
         &mut self,
         id: MachineId,
         owner: SymbolHandle,
         slots: &[Slot],
+        parameter_count: usize,
         graph: &AssemblyControlFlow,
         statements: &[StatementNode],
         result: Option<ValueType>,
@@ -1901,11 +2180,21 @@ impl Program<'_> {
                 source: block_source,
             });
         }
+        let hardware_entry = self.classify_hardware_entry(
+            id,
+            slots,
+            parameter_count,
+            graph.is_machine_body,
+            &lowered_blocks,
+            result,
+            default_site,
+        )?;
         let returns = lowered_blocks
             .iter()
             .any(|block| matches!(block.exit, AssemblyGraphExit::Return));
         Ok((
             vec![Statement::AssemblyGraph {
+                hardware_entry,
                 scratch_slots,
                 hardware_registers,
                 scalar_clause_slots,
@@ -1984,7 +2273,15 @@ mod tests {
         {
             let mut program = Program::new(&typed, false);
             let (lowered, returns) = program
-                .assembly_graph(machine, owner, &[], &valid_graph, &valid_statements, None)
+                .assembly_graph(
+                    machine,
+                    owner,
+                    &[],
+                    0,
+                    &valid_graph,
+                    &valid_statements,
+                    None,
+                )
                 .unwrap();
             assert!(returns);
             assert_eq!(lowered.len(), 1);
@@ -1994,14 +2291,14 @@ mod tests {
         let empty_graph = AssemblyControlFlow::default();
         assert_eq!(
             Program::new(&typed, false)
-                .assembly_graph(machine, owner, &[], &empty_graph, &[], None)
+                .assembly_graph(machine, owner, &[], 0, &empty_graph, &[], None)
                 .unwrap_err()
                 .reason,
             ForeignIdentity
         );
         assert_eq!(
             Program::new(&typed, false)
-                .assembly_graph(machine, owner, &[], &valid_graph, &[], None)
+                .assembly_graph(machine, owner, &[], 0, &valid_graph, &[], None)
                 .unwrap_err()
                 .reason,
             ForeignIdentity
@@ -2015,6 +2312,7 @@ mod tests {
                     machine,
                     owner,
                     &[],
+                    0,
                     &valid_graph,
                     &wrong_label_statements,
                     None
@@ -2032,6 +2330,7 @@ mod tests {
                     machine,
                     owner,
                     &[],
+                    0,
                     &bad_jump_graph,
                     &[StatementNode::Assembly(AssemblyControlPoint::Label(
                         bad_jump_label
@@ -2054,6 +2353,7 @@ mod tests {
                     machine,
                     owner,
                     &[],
+                    0,
                     &self_zf_graph,
                     &[StatementNode::Assembly(AssemblyControlPoint::Label(
                         self_zf_label
@@ -2085,6 +2385,7 @@ mod tests {
                     machine,
                     owner,
                     &[],
+                    0,
                     &ensures_graph,
                     &ensures_statements,
                     None
@@ -2103,6 +2404,7 @@ mod tests {
                     machine,
                     owner,
                     &[],
+                    0,
                     &enclosing_graph,
                     &[StatementNode::Assembly(AssemblyControlPoint::Label(
                         enclosing_label

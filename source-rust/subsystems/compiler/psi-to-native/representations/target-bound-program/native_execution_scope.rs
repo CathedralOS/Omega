@@ -178,6 +178,13 @@ pub struct AssemblyCallingPlan {
     pub call: calling_conventions::CallPlan,
 }
 
+/// The exact-control hardware-entry arrival contract bound for a reached x86-64 `asm machine`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AssemblyHardwareEntryPlan {
+    pub machine: MachineId,
+    pub entry: terminal_psi::AssemblyHardwareEntry,
+}
+
 /// A root or private entry, resolved against one target before the traversal starts.
 pub struct NativeScopeBinding<'a> {
     artifact: TerminalArtifactView<'a>,
@@ -261,9 +268,11 @@ impl<'a> NativeScopeBinding<'a> {
         emitted: ExecutionReach,
         selected_candidate_positions: Vec<usize>,
         mut assembly_returns: Vec<AssemblyCallingPlan>,
+        mut assembly_hardware_entries: Vec<AssemblyHardwareEntryPlan>,
         mut prepared_workers: Vec<crate::PreparedWorker>,
     ) -> Result<NativeExecutionScope, String> {
         assembly_returns.sort_unstable_by_key(|plan| plan.machine);
+        assembly_hardware_entries.sort_unstable_by_key(|plan| plan.machine);
         prepared_workers.sort_unstable_by_key(|worker| worker.shape().selected.preparation);
         if prepared_workers.iter().any(|worker| {
             let selected = worker.shape().selected;
@@ -287,6 +296,7 @@ impl<'a> NativeScopeBinding<'a> {
         )?;
         Ok(NativeExecutionScope {
             assembly_returns,
+            assembly_hardware_entries,
             prepared_workers,
             reach,
             source: Arc::clone(self.source),
@@ -302,6 +312,7 @@ impl<'a> NativeScopeBinding<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeExecutionScope {
     assembly_returns: Vec<AssemblyCallingPlan>,
+    assembly_hardware_entries: Vec<AssemblyHardwareEntryPlan>,
     prepared_workers: Vec<crate::PreparedWorker>,
     reach: TargetBoundReach,
     source: Arc<NativeScopeSource>,
@@ -325,6 +336,16 @@ impl NativeExecutionScope {
             .binary_search_by_key(&machine, |plan| plan.machine)
             .ok()
             .map(|index| &self.assembly_returns[index])
+    }
+
+    pub fn assembly_hardware_entry(
+        &self,
+        machine: MachineId,
+    ) -> Option<terminal_psi::AssemblyHardwareEntry> {
+        self.assembly_hardware_entries
+            .binary_search_by_key(&machine, |plan| plan.machine)
+            .ok()
+            .map(|index| self.assembly_hardware_entries[index].entry)
     }
 
     pub fn artifact_identity(&self) -> TerminalArtifactIdentity {

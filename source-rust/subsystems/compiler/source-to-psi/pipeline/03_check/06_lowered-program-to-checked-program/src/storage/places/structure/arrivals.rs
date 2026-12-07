@@ -37,10 +37,7 @@ impl Storage<'_> {
         Ok(*slot.borrowed.get_or_init(|| {
             terminal_semantics::arrival_parameter(self.lowered, root).is_some_and(|parameter| {
                 parameter.access != StructuralAccess::Owned
-                    && !terminal_semantics::descriptor_results::is_descriptor(
-                        self.types.iter(),
-                        parameter.structural_type,
-                    )
+                    && !self.type_index.is_descriptor(parameter.structural_type)
             })
         }))
     }

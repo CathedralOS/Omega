@@ -158,9 +158,42 @@ fn borrowed_successor(
     Some(())
 }
 
+#[inline]
+pub(super) fn root_bit(root: semantic_vocabulary::PlaceId) -> u64 {
+    1u64 << (root.get() & 63)
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct StepRootMasks {
+    pub(super) observed: u64,
+    pub(super) definitions: u64,
+    pub(super) derivations: u64,
+    pub(super) authority_derivations: u64,
+}
+
+impl StepRootMasks {
+    fn for_step(step: &DescriptorFlowStep) -> Self {
+        let mut masks = Self::default();
+        for input in step.observed_inputs() {
+            masks.observed |= root_bit(input.root);
+        }
+        for definition in &step.definitions {
+            masks.definitions |= root_bit(definition.root);
+        }
+        for (source, _) in &step.derivations {
+            masks.derivations |= root_bit(source.root);
+        }
+        for (source, _) in &step.authority_derivations {
+            masks.authority_derivations |= root_bit(source.root);
+        }
+        masks
+    }
+}
+
 pub struct FlowPredecessors<'a> {
     pub(super) positions: Vec<DescriptorPosition>,
     pub(super) steps: Vec<&'a DescriptorFlowStep>,
+    pub(super) root_masks: Vec<StepRootMasks>,
     pub(super) edge_targets: Vec<Vec<u32>>,
     pub(super) pred_edges: Vec<Vec<(u32, &'a DescriptorFlowEdge)>>,
 }
@@ -170,9 +203,11 @@ impl<'a> FlowPredecessors<'a> {
         let count = steps_map.len();
         let mut positions = Vec::with_capacity(count);
         let mut steps = Vec::with_capacity(count);
+        let mut root_masks = Vec::with_capacity(count);
         for (&position, step) in steps_map {
             positions.push(position);
             steps.push(step);
+            root_masks.push(StepRootMasks::for_step(step));
         }
         let mut pred_edges: Vec<Vec<(u32, &'a DescriptorFlowEdge)>> = vec![Vec::new(); count];
         let mut edge_targets = Vec::with_capacity(count);
@@ -192,6 +227,7 @@ impl<'a> FlowPredecessors<'a> {
         Self {
             positions,
             steps,
+            root_masks,
             edge_targets,
             pred_edges,
         }
@@ -517,6 +553,10 @@ fn returns_with_previous_authority(
     }
     let positions: Vec<DescriptorPosition> = visited.into_iter().collect();
     let step_refs: Vec<&DescriptorFlowStep> = positions.iter().map(|p| &steps[p]).collect();
+    let root_masks: Vec<StepRootMasks> = step_refs
+        .iter()
+        .map(|step| StepRootMasks::for_step(step))
+        .collect();
     let mut pred_edges: Vec<Vec<(u32, &DescriptorFlowEdge)>> = vec![Vec::new(); positions.len()];
     let mut edge_targets = Vec::with_capacity(positions.len());
     for (src_idx, step) in step_refs.iter().enumerate() {
@@ -535,6 +575,7 @@ fn returns_with_previous_authority(
     let returns = FlowPredecessors {
         positions,
         steps: step_refs,
+        root_masks,
         edge_targets,
         pred_edges,
     };

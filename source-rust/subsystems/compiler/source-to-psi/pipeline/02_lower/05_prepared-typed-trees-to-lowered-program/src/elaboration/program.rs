@@ -767,20 +767,40 @@ pub(super) fn lower_program_with_parallel<'source>(
         }
         lower::apply_machine_qualifications(&mut lowered, &mut qualifications)?;
         let lowered_id = lowered.machine.id;
-        if let Some(source) = declarations
-            && let Some(&symbol) = source.symbols.get(lowered_id)
-            && let Some(src_machine) = source.typed.machine_by_symbol(symbol)
-            && let Ok(Some((_, requirement))) =
-                source.conformer_requirement(lowered_id, src_machine)
-        {
-            let req_template = source
-                .typed
-                .closed_requirement_application(requirement.symbol)
-                .map_or(requirement.symbol, |closed| closed.template);
-            let is_ack_completion = source.typed.core_vocabulary(req_template)
-                == Some(
-                    language_core::core_vocabulary::CoreVocabulary::InterruptAcknowledgementCompletionComplete,
-                );
+        if let Some(source) = declarations {
+            let is_ack_completion = source
+                .symbols
+                .get(lowered_id)
+                .and_then(|&symbol| source.typed.machine_by_symbol(symbol))
+                .and_then(|src_machine| {
+                    source
+                        .conformer_requirement(lowered_id, src_machine)
+                        .ok()
+                        .flatten()
+                })
+                .is_some_and(|(_, requirement)| {
+                    let req_template = source
+                        .typed
+                        .closed_requirement_application(requirement.symbol)
+                        .map_or(requirement.symbol, |closed| closed.template);
+                    source.typed.core_vocabulary(req_template)
+                        == Some(
+                            language_core::core_vocabulary::CoreVocabulary::InterruptAcknowledgementCompletionComplete,
+                        )
+                });
+            let exits_via_privilege_exit = lowered.machine.blocks.iter().any(|block| {
+                matches!(
+                    block.terminator,
+                    terminal_psi::Terminator::PrivilegeExit { .. }
+                )
+            }) && !lowered.machine.blocks.iter().any(|block| {
+                matches!(
+                    block.terminator,
+                    terminal_psi::Terminator::Return { .. }
+                        | terminal_psi::Terminator::ReturnUnit { .. }
+                        | terminal_psi::Terminator::ReturnStructural { .. }
+                )
+            });
             let has_hardware_completion_write = lowered.machine.operations().any(|op| {
                 matches!(
                     op.kind,
@@ -792,7 +812,7 @@ pub(super) fn lower_program_with_parallel<'source>(
                         }
                 )
             });
-            if is_ack_completion
+            if (is_ack_completion || exits_via_privilege_exit)
                 && has_hardware_completion_write
                 && matches!(
                     lowered.machine.result,
@@ -802,6 +822,11 @@ pub(super) fn lower_program_with_parallel<'source>(
                 for param in &lowered.machine.structural_parameters {
                     if param.access == terminal_psi::StructuralAccess::Owned
                         && param.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+                        && (is_ack_completion
+                            || source.has_pending_interrupt_acknowledgement_parameter(
+                                lowered_id,
+                                param.structural_type,
+                            ))
                     {
                         module.proofs.assembly_linear_disposals.push(
                             terminal_psi::AssemblyLinearDisposal {

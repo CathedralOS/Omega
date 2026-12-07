@@ -643,3 +643,277 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
         "missing installer machine must fail closed"
     );
 }
+
+#[test]
+fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_rejected_before_publication_or_without_authority()
+ {
+    use super::{
+        ConfigurationLease, require_authorized_post_publication_enablement,
+        require_masked_before_install, require_no_privilege_exit,
+    };
+    use language_core::inline_assembly::{AsmGlobalDescriptorTableOperation, AsmPrivilegeExitKind};
+    use semantic_vocabulary::{BlockId, EdgeId, PlaceId};
+    use terminal_psi::{
+        Block, BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+        ServiceDeclaration, StructuralAccess, StructuralArgument, SuccessorEdge, Terminator,
+    };
+
+    let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+    let machine_control_name = identities.intern(
+        r"trait-application(declaration(nominal\(toolchain-owner\,path\(MachineControl\)\)),arguments(),lifetimes())",
+    );
+    let interrupt_control_name = identities.intern(
+        r"trait-application(declaration(nominal\(toolchain-owner\,path\(InterruptControl\)\)),arguments(),lifetimes())",
+    );
+    let installer_name = identities.intern("X86StaticInterruptScope::run");
+    let machine_control = ServiceId::new(1).unwrap();
+    let interrupt_control = ServiceId::new(2).unwrap();
+    let installer_boundary_id = BoundaryMachineId::new(1).unwrap();
+    let edge = EdgeId::new(1).unwrap();
+
+    let privilege_exit_terminator = || Terminator::PrivilegeExit {
+        edge,
+        machine_control,
+        interrupt_control,
+        kind: AsmPrivilegeExitKind::InterruptReturn,
+        operands: Vec::new(),
+        restored_registers: None,
+    };
+
+    // Work machine that terminates with checked PrivilegeExit (`iretq`).
+    let mut work_with_ic = machine(1, installer_boundary_id);
+    work_with_ic.blocks[0].operations.clear();
+    work_with_ic.blocks[0].terminator = privilege_exit_terminator();
+    work_with_ic.published_service_ceiling = vec![machine_control, interrupt_control];
+
+    let mut work_without_ic = work_with_ic.clone();
+    work_without_ic.id = MachineId::new(2).unwrap();
+    work_without_ic.published_service_ceiling = vec![machine_control];
+
+    // Handler machine that terminates with checked PrivilegeExit (`iretq`).
+    let mut handler_exit = machine(3, installer_boundary_id);
+    handler_exit.blocks[0].operations.clear();
+    handler_exit.blocks[0].terminator = privilege_exit_terminator();
+
+    // Machine that reloads GDTR (`lgdt`) — must remain rejected by ConfigurationLease.
+    let mut lgdt_machine = machine(4, installer_boundary_id);
+    lgdt_machine.blocks[0].operations = vec![Operation::unsuspended(
+        OperationId::new(1).unwrap(),
+        OperationResult::Unit,
+        OperationKind::GlobalDescriptorTable {
+            service: machine_control,
+            operation: AsmGlobalDescriptorTableOperation::Load,
+            source: StructuralArgument {
+                place: PlaceId::new(1).unwrap(),
+                path: Vec::new(),
+                access: StructuralAccess::SharedBorrow,
+            },
+        },
+    )];
+
+    // Pre-publication installer with an early branch that executes PrivilegeExit before Install.
+    let b1 = BlockId::new(1).unwrap();
+    let b2 = BlockId::new(2).unwrap();
+    let b3 = BlockId::new(3).unwrap();
+    let install_op = OperationId::new(10).unwrap();
+    let mut b2_block = Block::plain(
+        b2,
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge,
+            cleanup_actions: Vec::new(),
+        },
+    );
+    b2_block.operations = vec![Operation::unsuspended(
+        install_op,
+        OperationResult::Unit,
+        OperationKind::BoundaryCall {
+            boundary: installer_boundary_id,
+            arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            completion_receipts: Vec::new(),
+            requirement_obligations: Vec::new(),
+        },
+    )];
+    let mut pre_pub_branch_installer = machine(5, installer_boundary_id);
+    pre_pub_branch_installer.entry = b1;
+    pre_pub_branch_installer.blocks = vec![
+        Block::plain(
+            b1,
+            Vec::new(),
+            Terminator::Conditional {
+                condition: semantic_vocabulary::ValueId::new(1).unwrap(),
+                when_true: SuccessorEdge {
+                    edge,
+                    target: b2,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+                when_false: SuccessorEdge {
+                    edge: EdgeId::new(2).unwrap(),
+                    target: b3,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+            },
+        ),
+        b2_block,
+        Block::plain(b3, Vec::new(), privilege_exit_terminator()),
+    ];
+
+    let work_with_ic_id = work_with_ic.id;
+    let work_without_ic_id = work_without_ic.id;
+    let handler_exit_id = handler_exit.id;
+    let lgdt_id = lgdt_machine.id;
+    let pre_pub_installer_id = pre_pub_branch_installer.id;
+
+    let mut module = TerminalModule::declarations();
+    module.identities = identities.build();
+    module.interfaces.services.push(ServiceDeclaration {
+        id: machine_control,
+        identity: machine_control_name,
+        parents: Vec::new(),
+    });
+    module.interfaces.services.push(ServiceDeclaration {
+        id: interrupt_control,
+        identity: interrupt_control_name,
+        parents: Vec::new(),
+    });
+    module.machines = vec![
+        work_with_ic,
+        work_without_ic,
+        handler_exit,
+        lgdt_machine,
+        pre_pub_branch_installer,
+    ];
+
+    let installer_with_ic = BoundaryMachineDeclaration {
+        id: installer_boundary_id,
+        identity: installer_name,
+        owner: NominalDeclarationIdentity::new(installer_name),
+        declaration: None,
+        numeric_intrinsic: None,
+        role: BoundaryDeclarationRole::Callable,
+        kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
+        completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+        unconditional_termination: false,
+        attachment: None,
+        parameter_order: Vec::new(),
+        scalar_parameters: Vec::new(),
+        crash_routes: Vec::new(),
+        structural_parameters: Vec::new(),
+        result: BoundaryMachineResult::Unit,
+        result_reference_regions: Vec::new(),
+        result_lifetimes: None,
+        requires: Vec::new(),
+        normal_qualifications: Vec::new(),
+        scalar_domain_requirements: Vec::new(),
+        membership_requires: Vec::new(),
+        membership_ensures: Vec::new(),
+        scalar_requires: Vec::new(),
+        scalar_ensures: Vec::new(),
+        reference_outputs: Vec::new(),
+        program_local_root_introductions: Vec::new(),
+        content_guarantees: Vec::new(),
+        service_reach_is_installation_bound: false,
+        fixed_service_reach: Vec::new(),
+        owning_service: None,
+        published_service_ceiling: vec![machine_control, interrupt_control],
+        published_synchronous_entries: Vec::new(),
+    };
+    let mut installer_without_ic = installer_with_ic.clone();
+    installer_without_ic.published_service_ceiling = vec![machine_control];
+
+    let closure_of = |id: MachineId| SynchronousCallClosure {
+        machines: vec![module.machine(id).unwrap()],
+        boundaries: Default::default(),
+    };
+
+    // Positive 1: ConfigurationLease::require admits PrivilegeExit in Work and handlers,
+    // and require_masked admits terminal PrivilegeExit in installed handlers.
+    let mut lease = ConfigurationLease::new(machine_control);
+    assert!(
+        lease.require(&module, &closure_of(work_with_ic_id)).is_ok(),
+        "PrivilegeExit inside Work must be admitted by ConfigurationLease"
+    );
+    assert!(
+        lease.require(&module, &closure_of(handler_exit_id)).is_ok(),
+        "PrivilegeExit inside installed handler must be admitted by ConfigurationLease"
+    );
+    assert!(
+        lease.require_masked(&closure_of(handler_exit_id)).is_ok(),
+        "terminal PrivilegeExit inside installed handler must not be treated as nested unmasking"
+    );
+
+    // Positive 2: Post-publication PrivilegeExit in Work with InterruptControl on Work and installer passes.
+    assert!(
+        require_authorized_post_publication_enablement(
+            &module,
+            work_with_ic_id,
+            &installer_with_ic,
+            machine_control,
+            &closure_of(work_with_ic_id),
+        )
+        .is_ok(),
+        "post-publication PrivilegeExit with InterruptControl on Work and installer must pass"
+    );
+
+    // Negative 1: Missing InterruptControl on Work rejects.
+    let err = require_authorized_post_publication_enablement(
+        &module,
+        work_without_ic_id,
+        &installer_with_ic,
+        machine_control,
+        &closure_of(work_without_ic_id),
+    )
+    .expect_err("PrivilegeExit in Work without InterruptControl must reject");
+    assert!(
+        err.contains("lacks propagated InterruptControl authority"),
+        "{err}"
+    );
+
+    // Negative 2: Missing propagated InterruptControl on installer rejects.
+    let err = require_authorized_post_publication_enablement(
+        &module,
+        work_with_ic_id,
+        &installer_without_ic,
+        machine_control,
+        &closure_of(work_with_ic_id),
+    )
+    .expect_err("PrivilegeExit in Work without InterruptControl on installer must reject");
+    assert!(
+        err.contains("lacks propagated InterruptControl authority"),
+        "{err}"
+    );
+
+    // Negative 3: Pre-publication PrivilegeExit in Validate rejects.
+    assert!(
+        require_no_privilege_exit(&closure_of(handler_exit_id)).is_err(),
+        "PrivilegeExit in Validate must reject"
+    );
+
+    // Negative 4: Pre-publication PrivilegeExit on an installer branch before Install rejects.
+    let calls =
+        terminal_semantics::synchronous_calls::SynchronousCallGraph::new(&module, None).unwrap();
+    let err = require_masked_before_install(
+        &module,
+        pre_pub_installer_id,
+        install_op,
+        &calls,
+        &mut lease,
+    )
+    .expect_err("pre-publication PrivilegeExit branch before Install must reject");
+    assert!(err.contains("pre-publication privilege exit"), "{err}");
+
+    // Negative 5: Configuration-replacing instructions (lgdt) remain rejected.
+    assert!(
+        lease.require(&module, &closure_of(lgdt_id)).is_err(),
+        "lgdt inside installed scope must remain rejected"
+    );
+}

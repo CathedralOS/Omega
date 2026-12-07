@@ -265,10 +265,7 @@ fn a_crash_guard_reads_the_element_its_caller_selects() {
     // A guard describes invocation entry, so it still cannot name `result`.
     let result =
         rejected("machine f(items: @[u64; 2]) -> u64 crashes? Trap result == 0 { items[0] }");
-    assert!(
-        result.contains("contract result in an entry clause"),
-        "{result}"
-    );
+    assert!(result.contains("result in an entry clause"), "{result}");
 }
 
 /// A crash guard over a field, `p.a == 0`, reads that field of the lent

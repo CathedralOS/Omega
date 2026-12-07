@@ -4,10 +4,38 @@ use semantic_vocabulary::{BlockId, CanonicalStructuralPathSegment, PlaceId};
 
 pub type DescriptorPosition = (BlockId, u32);
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Eq)]
 pub struct DescriptorLocation {
     pub root: PlaceId,
     pub path: Vec<DescriptorPathSegment>,
+}
+
+impl PartialEq for DescriptorLocation {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.root == other.root
+            && (self.path.is_empty() && other.path.is_empty() || self.path == other.path)
+    }
+}
+
+impl PartialOrd for DescriptorLocation {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for DescriptorLocation {
+    #[inline]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.root.cmp(&other.root).then_with(|| {
+            if self.path.is_empty() || other.path.is_empty() {
+                self.path.len().cmp(&other.path.len())
+            } else {
+                self.path.cmp(&other.path)
+            }
+        })
+    }
 }
 
 pub use crate::ResolvedStructuralPathSegment as DescriptorPathSegment;
@@ -57,18 +85,25 @@ impl DescriptorLocation {
         })
     }
 
+    #[inline]
     pub fn whole(root: PlaceId) -> Self {
         Self {
             root,
             path: Vec::new(),
         }
     }
+    #[inline]
     pub fn overlaps(&self, other: &Self) -> bool {
         self.root == other.root && may_overlap(&Default::default(), &self.path, &other.path)
     }
+    #[inline]
     pub fn contains(&self, other: &Self) -> bool {
-        self.root == other.root && other.path.starts_with(&self.path)
+        self.root == other.root
+            && (self.path.is_empty()
+                || (other.path.len() >= self.path.len()
+                    && other.path[..self.path.len()] == self.path[..]))
     }
+    #[inline]
     pub fn transported(&self, source: &Self, destination: &Self) -> Option<Self> {
         if !source.contains(self) {
             return None;
@@ -219,5 +254,66 @@ mod tests {
         ));
         assert!(may_overlap(&Default::default(), &[i, left], &[j, left]));
         assert!(may_overlap(&Default::default(), &[i, left], &[j]));
+    }
+
+    #[test]
+    fn resolved_path_segment_and_location_ordering_and_containment_are_exact() {
+        use semantic_vocabulary::{ScalarType, StructuralCaseId, StructuralTypeId};
+        let ordered = [
+            DescriptorPathSegment::Field(StructuralFieldId::new(1).unwrap()),
+            DescriptorPathSegment::Field(StructuralFieldId::new(2).unwrap()),
+            DescriptorPathSegment::Case(StructuralCaseId::new(1).unwrap()),
+            DescriptorPathSegment::Case(StructuralCaseId::new(2).unwrap()),
+            DescriptorPathSegment::FixedIndex(0),
+            DescriptorPathSegment::FixedIndex(1),
+            DescriptorPathSegment::FixedRange { start: 0, end: 1 },
+            DescriptorPathSegment::FixedRange { start: 0, end: 2 },
+            DescriptorPathSegment::FixedRange { start: 1, end: 2 },
+            DescriptorPathSegment::RuntimeIndex {
+                selector: ValueId::new(1).unwrap(),
+            },
+            DescriptorPathSegment::RuntimeIndex {
+                selector: ValueId::new(2).unwrap(),
+            },
+            DescriptorPathSegment::Extent,
+            DescriptorPathSegment::RepresentationView {
+                structural_type: StructuralTypeId::new(1).unwrap(),
+                stored_scalar: None,
+            },
+            DescriptorPathSegment::RepresentationView {
+                structural_type: StructuralTypeId::new(1).unwrap(),
+                stored_scalar: Some(ScalarType::Boolean),
+            },
+            DescriptorPathSegment::Referent,
+            DescriptorPathSegment::AnyElement,
+            DescriptorPathSegment::UnknownContents,
+        ];
+        for (i, left) in ordered.iter().enumerate() {
+            for (j, right) in ordered.iter().enumerate() {
+                assert_eq!(left.cmp(right), i.cmp(&j));
+                assert_eq!(left.partial_cmp(right), Some(i.cmp(&j)));
+                assert_eq!(left == right, i == j);
+            }
+        }
+        let r1 = PlaceId::new(1).unwrap();
+        let r2 = PlaceId::new(2).unwrap();
+        let whole1 = DescriptorLocation::whole(r1);
+        let field1 = DescriptorLocation {
+            root: r1,
+            path: vec![ordered[0]],
+        };
+        let deep1 = DescriptorLocation {
+            root: r1,
+            path: vec![ordered[0], ordered[1]],
+        };
+        let whole2 = DescriptorLocation::whole(r2);
+        assert!(whole1 < field1 && field1 < deep1 && deep1 < whole2);
+        assert!(whole1.contains(&whole1));
+        assert!(whole1.contains(&field1));
+        assert!(whole1.contains(&deep1));
+        assert!(field1.contains(&deep1));
+        assert!(!deep1.contains(&field1));
+        assert!(!field1.contains(&whole1));
+        assert!(!whole1.contains(&whole2));
     }
 }

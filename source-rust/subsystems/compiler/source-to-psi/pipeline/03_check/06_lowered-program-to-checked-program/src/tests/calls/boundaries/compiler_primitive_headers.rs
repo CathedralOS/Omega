@@ -3579,6 +3579,41 @@ reaches none
 }
 "#,
     );
+    // 5. Descriptor/context array borrows must not exceed their source slot access.
+    assert_accepted(
+        "full-context iretq accepts readable mutable GPR array borrow",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(gprs: @mutable [u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
+    asm { iretq @frame, @gprs }
+}
+"#,
+    );
+    assert_rejected(
+        "full-context iretq rejects forging a readable @gprs borrow from a @write parameter",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(gprs: @write [u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
+    asm { iretq @frame, @gprs }
+}
+"#,
+    );
+    assert_rejected(
+        "fxsave64 rejects forging a @mutable borrow from a shared @[u8; 512] parameter",
+        r#"machine main(buf: @[u8; 512])
+requires align_of(buf) >= 16u64
+reaches none
+{
+    asm clobbers r10 { fxsave64 @mutable buf }
+}
+"#,
+    );
 }
 
 #[test]
@@ -3768,5 +3803,318 @@ invokes |task_register|::TaskRegisterControl
             .iter()
             .any(|v| matches!(v, Ok(crate::RouteVerdict::Rejected { .. }))),
         "activate_task_register with Entries=1 must reject: {verdicts:?}"
+    );
+}
+
+#[test]
+fn exact_control_hardware_entry_asm_machines_model_arrival_frames_gs_regime_and_linear_ack() {
+    use terminal_psi::{AssemblyExitConstraint, AssemblyHardwareEntry};
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("assembly_model.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("interrupt.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("never.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("representation.omg"),
+        core!("run.omg"),
+        core!("static_interrupt.omg"),
+    ];
+
+    let run = |source: &str, entry_name: &str| {
+        let typed = crate::tests::build_purpose::frontier_with_core(
+            source,
+            "machine build_entry() {}",
+            source_provenance::DependencyScope::Product,
+            &core,
+        );
+        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+        let entry = crate::tests::build_purpose::symbol(prepared.trees(), entry_name);
+        let lowered = crate::lowering::prepare_compilation(
+            &prepared,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[entry],
+                subjects: &[],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Portable,
+        );
+        match lowered {
+            Err(error) => Err(format!("lowering refused: {error:?}")),
+            Ok(lowered) => Ok(crate::judge_compilation(lowered.program)),
+        }
+    };
+
+    let assert_accepted_entry =
+        |label: &str, source: &str, entry_name: &str, expected: AssemblyHardwareEntry| {
+            let verdicts =
+                run(source, entry_name).unwrap_or_else(|err| panic!("{label} must lower: {err}"));
+            assert!(!verdicts.is_empty(), "{label}: no verdicts");
+            let mut saw_expected = false;
+            for verdict in verdicts {
+                let Ok(crate::RouteVerdict::Accepted(accepted)) = verdict else {
+                    panic!("{label} must pass: {verdict:?}");
+                };
+                let publication = accepted
+                    .publish()
+                    .expect("published exact-control hardware-entry module must validate");
+                let bytes = publication.artifact.to_bytes();
+                let decoded = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
+                    .expect("exact-control hardware-entry artifact must round-trip wire codec");
+                if decoded.semantic_module().machines.iter().any(|m| {
+                    m.blocks.iter().any(|b| {
+                        b.assembly_exit == Some(AssemblyExitConstraint::HardwareEntryExit(expected))
+                    })
+                }) {
+                    saw_expected = true;
+                }
+            }
+            assert!(
+                saw_expected,
+                "{label}: expected HardwareEntryExit({expected:?}) in published Terminal Psi"
+            );
+        };
+
+    let assert_refused = |label: &str, source: &str, entry_name: &str| match run(source, entry_name)
+    {
+        Err(_) => {}
+        Ok(verdicts) => assert!(
+            verdicts
+                .iter()
+                .any(|v| matches!(v, Ok(crate::RouteVerdict::Rejected { .. }) | Err(_))),
+            "{label} must reject: {verdicts:?}"
+        ),
+    };
+
+    // 1. 5-qword IDT arrival `asm machine` discharging linear `InterruptAcknowledgement in Pending` across `iretq`.
+    let idt_irq = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/interrupt.omg;
+
+asm machine irq_entry(
+    frame: @[u64; 5],
+    acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+)
+requires frame[0] <= 140737488355327u64
+    && frame[1] == 27u64
+    && frame[2] == 514u64
+    && frame[3] <= 140737488355327u64
+    && frame[4] == 35u64
+reaches |assembly|::MachineControl + |assembly|::InterruptControl + |assembly|::PortIo
+{
+    out 0x20, 0x20;
+    iretq @frame;
+}
+"#;
+    assert_accepted_entry(
+        "5-qword IDT IRQ asm machine discharges linear Pending acknowledgement across iretq",
+        idt_irq,
+        "irq_entry",
+        AssemblyHardwareEntry::IdtNoErrorCode,
+    );
+
+    // Negative twin 1a: `nop` without EOI write leaves linear `Pending` acknowledgement unconsumed at `iretq`.
+    assert_refused(
+        "IDT IRQ asm machine without hardware EOI write must reject",
+        &idt_irq.replace("out 0x20, 0x20;", "nop;"),
+        "irq_entry",
+    );
+
+    // Negative twin 1b: missing `in Pending` qualification cannot discharge linear acknowledgement via EOI.
+    assert_refused(
+        "IDT IRQ asm machine without Pending qualification must reject",
+        &idt_irq.replace("in |interrupt|::InterruptAcknowledgement::Pending", ""),
+        "irq_entry",
+    );
+
+    // Negative twin 1c: conditional path skipping EOI before `iretq` must reject.
+    let partial_eoi = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/interrupt.omg;
+
+asm machine irq_entry(
+    frame: @[u64; 5],
+    acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+)
+requires frame[0] <= 140737488355327u64
+    && frame[1] == 27u64
+    && frame[2] == 514u64
+    && frame[3] <= 140737488355327u64
+    && frame[4] == 35u64
+reaches |assembly|::MachineControl + |assembly|::InterruptControl + |assembly|::PortIo
+{
+    mov eax, 1;
+    test eax, eax;
+    jz skip;
+    transition -> ack;
+
+    asm machine ack {
+        out 0x20, 0x20;
+        jmp exit;
+    }
+
+    asm machine skip {
+        nop;
+        transition -> exit;
+    }
+
+    asm machine exit {
+        iretq @frame;
+    }
+}
+"#;
+    assert_refused(
+        "IDT IRQ asm machine skipping EOI on one branch before iretq must reject",
+        partial_eoi,
+        "irq_entry",
+    );
+
+    // 2. 6-qword IDT fault arrival (`[ERROR_CODE, RIP, CS, RFLAGS, RSP, SS]`) reading CR2 and exiting via `iretq`.
+    let idt_fault = r#"use {omega}/language/core/assembly.omg;
+
+asm machine page_fault_entry(frame: @[u64; 6])
+requires frame[1] <= 140737488355327u64
+    && frame[2] == 27u64
+    && frame[3] == 514u64
+    && frame[4] <= 140737488355327u64
+    && frame[5] == 35u64
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    iretq frame[1], frame[2], frame[3], frame[4], frame[5];
+}
+"#;
+    assert_accepted_entry(
+        "6-qword IDT fault asm machine models error-code arrival frame across iretq",
+        idt_fault,
+        "page_fault_entry",
+        AssemblyHardwareEntry::IdtErrorCode,
+    );
+
+    // Negative twin 2a: invalid 4-word arrival frame rejects.
+    assert_refused(
+        "4-qword arrival frame in exact-control asm machine must reject",
+        r#"use {omega}/language/core/assembly.omg;
+
+asm machine bad_entry(frame: @[u64; 4])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    iretq frame[0], frame[1], frame[2], frame[3], frame[3];
+}
+"#,
+        "bad_entry",
+    );
+
+    // 3. `SYSCALL` exact-control hardware entry with `(user_rip, user_rflags, user_rsp)`,
+    // Ring-3 user `GS.base` initial regime, paired `swapgs`, and sealed `IA32_LSTAR` installation.
+    let syscall_stub = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/assembly_model.omg;
+
+asm machine syscall_entry(user_rip: u64, user_rflags: u64, user_rsp: u64)
+requires user_rip <= 140737488355327u64
+requires user_rflags == 514u64
+requires user_rsp <= 140737488355327u64
+requires |assembly_model|::model_specific_written(3221225601u32, 5348058917240832u64)
+requires |assembly_model|::model_specific_written(3221225602u32, 18446603336221196288u64)
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    swapgs;
+    swapgs;
+    sysretq user_rip, user_rflags;
+}
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    let lstar_msr: u32 = 3221225602;
+    asm { wrmsr lstar_msr, syscall_entry }
+}
+"#;
+    assert_accepted_entry(
+        "SYSCALL exact-control asm machine with user GS.base entry and paired swapgs passes",
+        syscall_stub,
+        "syscall_entry",
+        AssemblyHardwareEntry::Syscall,
+    );
+
+    // Negative twin 3a: SYSCALL entry executing only one `swapgs` leaves kernel GS.base active at `sysretq`!
+    assert_refused(
+        "SYSCALL exact-control asm machine forgetting exit swapgs before sysretq must reject",
+        &syscall_stub.replace("swapgs;\n    swapgs;", "swapgs;"),
+        "syscall_entry",
+    );
+
+    // Negative twin 3b: SYSCALL entry with wrong scalar arrival arity (2 instead of 3) rejects.
+    assert_refused(
+        "SYSCALL exact-control asm machine with wrong scalar parameter count must reject",
+        r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/assembly_model.omg;
+
+asm machine bad_syscall(user_rip: u64, user_rflags: u64)
+requires user_rip <= 140737488355327u64
+requires user_rflags == 514u64
+requires |assembly_model|::model_specific_written(3221225601u32, 5348058917240832u64)
+requires |assembly_model|::model_specific_written(3221225602u32, 18446603336221196288u64)
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    sysretq user_rip, user_rflags;
+}
+"#,
+        "bad_syscall",
+    );
+
+    // Negative twin 3c: mixing ordinary `ret` and `iretq` in one exact-control asm machine rejects.
+    assert_refused(
+        "exact-control asm machine mixing ret and iretq must reject",
+        r#"use {omega}/language/core/assembly.omg;
+
+asm machine mixed_entry(frame: @[u64; 5])
+requires frame[0] <= 140737488355327u64
+    && frame[1] == 27u64
+    && frame[2] == 514u64
+    && frame[3] <= 140737488355327u64
+    && frame[4] == 35u64
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    mov eax, 1;
+    test eax, eax;
+    jz normal_ret;
+    transition -> priv_exit;
+
+    asm machine priv_exit {
+        iretq @frame;
+    }
+
+    asm machine normal_ret {
+        ret;
+    }
+}
+"#,
+        "mixed_entry",
     );
 }

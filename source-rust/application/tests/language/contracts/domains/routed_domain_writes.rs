@@ -174,7 +174,14 @@ fn a_selected_scalar_observation_preserves_a_write_sealed_ticket() {
         ("@", "", "", "", "", true),
         ("@", "", "ordinal: i32", "1i32", "", true),
         ("@", "", "ordinal: i32", "1i32", "blocks?", true),
-        ("@mutable ", "ticket.amount = 0u32;", "ordinal: i32", "1i32", "blocks?", false),
+        (
+            "@mutable ",
+            "ticket.amount = 0u32;",
+            "ordinal: i32",
+            "1i32",
+            "blocks?",
+            false,
+        ),
     ] {
         let main = format!(
             r#"{policy}
@@ -443,7 +450,10 @@ public machine main() crashes? Trap {{
         );
         assert_eq!(ok, allowed, "{report}");
         if !allowed {
-            assert!(report.contains("not allowed to read this value in machine `ordinary`"), "{report}");
+            assert!(
+                report.contains("not allowed to read this value in machine `ordinary`"),
+                "{report}"
+            );
         }
     }
 }
@@ -548,6 +558,326 @@ public WindowsProvider satisfies Fs {{
 }
 
 #[test]
+fn core_wait_wake_and_process_arguments_boundaries_enforce_atomic_and_slice_policies() {
+    let source = r#"
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/process_authority.omg as proc;
+use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/wait_wake.omg as core_wait;
+
+public data SealBox { locked: AtomicU64; open: AtomicU64; }
+public domain SealBox::Protected access BoxPolicy;
+BoxPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable p: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only { routes: [|reflect|::callable(seal_box)] });
+        |access|::allow_writers(@mutable p, |reflect|::field(SealBox::locked), []);
+        p
+    }
+}
+machine seal_box() -> SealBox in SealBox::Protected {
+    mutable b: SealBox;
+    b as +SealBox::Protected
+}
+
+public data Pool {
+    box: SealBox in SealBox::Protected;
+    slots: [AtomicU64; 2];
+}
+
+public boundary trait Waiter {
+    machine wake(word: @AtomicU64) reaches |core_wait|::WaitWake;
+    machine spawn(pool: @Pool) reaches |core_wait|::WaitWake;
+}
+public WaiterProvider satisfies Waiter {
+    machine wake(word: @AtomicU64) reaches |core_wait|::WaitWake { }
+    machine spawn(pool: @Pool) reaches |core_wait|::WaitWake { }
+}
+
+public data Page { bytes: [u8; 4]; }
+public domain Page::Sealed access PagePolicy;
+PagePolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable p: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only { routes: [|reflect|::callable(seal_page)] });
+        |access|::allow_writers(@mutable p, schema, []);
+        p
+    }
+}
+machine seal_page() -> Page in Page::Sealed { Page { bytes: [0, 0, 0, 0] } as +Page::Sealed }
+public data Pages { fixed: Page in Page::Sealed; scratch: [u8; 4]; }
+
+public boundary trait Args {
+    machine read(buf: @mutable [u8]) reaches |proc|::ProcessArguments;
+}
+public ArgsProvider satisfies Args {
+    machine read(buf: @mutable [u8]) reaches |proc|::ProcessArguments { }
+}
+
+machine call_wake(p: @Pool) reaches |core_wait|::WaitWake {
+    Waiter::wake(@p.box.WAKE_FIELD);
+}
+machine call_spawn(p: @Pool) reaches |core_wait|::WaitWake {
+    Waiter::spawn(p);
+}
+machine call_args(pages: @mutable Pages) reaches |proc|::ProcessArguments {
+    Args::read(@mutable pages.ARRAY[1..3]);
+}
+
+public machine main()
+reaches |core_wait|::WaitWake, |proc|::ProcessArguments {
+    mutable pages: Pages = Pages { fixed: seal_page(), scratch: [1, 2, 3, 4] };
+    mutable zero_slots: [AtomicU64; 2];
+    let pool: Pool = Pool {
+        box: seal_box(),
+        slots: zero_slots
+    };
+    CALL
+}"#;
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "core_boundary_access" };
+    Build::select_provider::<|app|::Waiter, |app|::WaiterProvider>(builder, linux_x86_64);
+    Build::select_provider::<|app|::Args, |app|::ArgsProvider>(builder, linux_x86_64);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#;
+    for (label, wake_field, array, call, expected_err) in [
+        (
+            "wake-open-atomic",
+            "open",
+            "scratch",
+            "call_wake(@pool);",
+            None,
+        ),
+        (
+            "wake-sealed-atomic",
+            "locked",
+            "scratch",
+            "call_wake(@pool);",
+            Some("not allowed to write"),
+        ),
+        (
+            "spawn-sealed-pool",
+            "open",
+            "scratch",
+            "call_spawn(@pool);",
+            Some("memory accesses are unresolved"),
+        ),
+        (
+            "args-scratch-bytes",
+            "open",
+            "scratch",
+            "call_args(@mutable pages);",
+            None,
+        ),
+        (
+            "args-sealed-bytes",
+            "open",
+            "fixed.bytes",
+            "call_args(@mutable pages);",
+            Some("not allowed to write"),
+        ),
+    ] {
+        let main = source
+            .replace("WAKE_FIELD", wake_field)
+            .replace("ARRAY", array)
+            .replace("CALL", call);
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &main), ("build.omg", build)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, expected_err.is_none(), "{label}: {report}");
+        if let Some(err) = expected_err {
+            assert!(report.contains(err), "{label}: {report}");
+        }
+    }
+}
+
+#[test]
+fn runtime_indexed_reference_borrows_enforce_domain_policies_in_loops() {
+    let source = r#"
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+
+data Slot { sealed: AtomicU64; open: AtomicU64; }
+domain Slot::Guarded access SlotPolicy;
+SlotPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable p: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only { routes: [|reflect|::callable(make_slot)] });
+        |access|::RULE(@mutable p, |reflect|::field(Slot::sealed), []);
+        p
+    }
+}
+machine make_slot() -> Slot in Slot::Guarded {
+    mutable slot: Slot;
+    slot as +Slot::Guarded
+}
+data Pool { slots: [Slot in Slot::Guarded; 2]; }
+
+machine write_slot_field(slot: @mutable Slot in Slot::Guarded) {
+    slot.WRITE_FIELD.store(1u64, Publish);
+}
+
+machine write_slot(pool: @mutable Pool, idx: u64)
+requires idx < 2u64 {
+    let slot: @mutable Slot in Slot::Guarded = @mutable pool.slots[idx];
+    write_slot_field(slot);
+}
+
+machine write_loop(pool: @mutable Pool, idx: u64, rem: u64)
+requires idx <= 2u64, rem <= 2u64, idx + rem == 2u64
+terminates by rem {
+    transition rem > 0u64 {
+        true -> step(pool, idx, rem),
+        false -> done()
+    }
+    machine step(pool: @mutable Pool, idx: u64, rem: u64)
+    requires idx < 2u64, rem <= 2u64, rem > 0u64, idx + rem == 2u64
+    terminates by rem {
+        write_slot(pool, idx);
+        write_loop(pool, idx + 1u64, rem - 1u64);
+    }
+    machine done() {}
+}
+
+machine read_loop(pool: @Pool, idx: u64, rem: u64, acc: u64) -> u64
+requires idx <= 2u64, rem <= 2u64, idx + rem == 2u64
+terminates by rem {
+    transition rem > 0u64 {
+        true -> step(pool, idx, rem, acc),
+        false -> acc
+    }
+    machine step(pool: @Pool, idx: u64, rem: u64, acc: u64) -> u64
+    requires idx < 2u64, rem <= 2u64, rem > 0u64, idx + rem == 2u64
+    terminates by rem {
+        let slot: @Slot in Slot::Guarded = @pool.slots[idx];
+        let v: u64 = slot.READ_FIELD.load(Receive);
+        read_loop(pool, idx + 1u64, rem - 1u64, acc +% v)
+    }
+}
+
+public machine main() {
+    mutable pool: Pool = Pool { slots: [make_slot(), make_slot()] };
+    write_loop(@mutable pool, 0u64, 2u64);
+    let _sum: u64 = read_loop(@pool, 0u64, 2u64, 0u64);
+}
+"#;
+    for (label, rule, write_field, read_field, expected_err) in [
+        ("open-fields", "allow_writers", "open", "open", None),
+        (
+            "sealed-write",
+            "allow_writers",
+            "sealed",
+            "open",
+            Some("not allowed to write"),
+        ),
+        (
+            "sealed-read",
+            "allow_readers",
+            "open",
+            "sealed",
+            Some("not allowed to read"),
+        ),
+    ] {
+        let main = source
+            .replace("RULE", rule)
+            .replace("WRITE_FIELD", write_field)
+            .replace("READ_FIELD", read_field);
+        let (ok, report) = project::check(
+            label,
+            &[
+                (
+                    "build.omg",
+                    include_str!("../../../fixtures/domains/run/access_plan_issuer/build.omg"),
+                ),
+                ("main.omg", &main),
+            ],
+            &[
+                "--check",
+                "--build-input",
+                "build.omg",
+                "--build-input",
+                "main.omg",
+                "build.omg",
+            ],
+        );
+        assert_eq!(ok, expected_err.is_none(), "{label}: {report}");
+        if let Some(err) = expected_err {
+            assert!(report.contains(err), "{label}: {report}");
+        }
+    }
+}
+
+#[test]
+fn borrowed_byte_slices_and_fixed_array_casts_enforce_domain_policies() {
+    let source = r#"
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/process_authority.omg as proc;
+use {omega}/language/core/reflect/reflect.omg;
+use {system}/arguments.omg as args;
+
+data Page { bytes: [u8; 16]; sealed: [u8; 16]; }
+domain Page::Guarded access PagePolicy;
+PagePolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable p: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only { routes: [|reflect|::callable(make_page)] });
+        |access|::allow_writers(@mutable p, |reflect|::field(Page::bytes), []);
+        |access|::allow_readers(@mutable p, |reflect|::field(Page::bytes), []);
+        p
+    }
+}
+machine make_page() -> Page in Page::Guarded {
+    mutable page: Page;
+    page as +Page::Guarded
+}
+
+machine copy8_chunk(src: @[u8], dst: @mutable [u8], off: u64, _page: @Page in Page::Guarded)
+requires src.length >= 8u64 && off <= src.length - 8u64
+    && dst.length >= 8u64 && off <= dst.length - 8u64
+terminates? reaches none {
+    let s: @[u8; 8] = @src[off..(off + 8u64)] as @[u8; 8];
+    let d: @mutable [u8; 8] = @mutable dst[off..(off + 8u64)] as @mutable [u8; 8];
+    $d = $s;
+}
+
+public machine main() reaches |proc|::ProcessArguments {
+    let page: Page in Page::Guarded = make_page();
+    mutable src: [u8; 16];
+    mutable dst: [u8; 16];
+    let n: u64 = |args|::CommandLine::read_command_line_slice(@mutable src[..]);
+    let off: u64 = match n == 0u64 { true -> 0u64, false -> 0u64 };
+    copy8_chunk(@src[..], @mutable dst[..], off, @page);
+}
+"#;
+    let build = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process_authority.omg as process;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "copy8_domain_test" };
+    let system_desc: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 1] = [
+        Build::service::<|process|::ProcessArguments>(builder)
+    ];
+    _ = |dependency|::add(builder, system_desc, @system_reach[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#;
+    let (ok, report) = project::check(
+        "copy8-domain",
+        &[("main.omg", source), ("build.omg", build)],
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+    );
+    assert!(ok, "copy8-domain: {report}");
+}
+
+#[test]
 fn witness_without_closed_callers_prunes_unreachable_folded_private_helpers() {
     let build = r#"use main.omg as app;
 use {omega}/language/core/external_binding.omg as native;
@@ -638,6 +968,447 @@ public WindowsProvider satisfies Fs {{
 
 public machine ping() -> u64 {{ 0u64 }}
 {ordinary_caller}
+"#
+        );
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &source), ("build.omg", build)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{label}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{label}: {report}");
+        }
+    }
+}
+
+#[test]
+fn runtime_indexed_reference_field_borrow_enforces_domain_policies() {
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "app" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#;
+    for (label, writer, allowed) in [
+        ("authorized", "set_edge_label", true),
+        ("unauthorized", "ping", false),
+    ] {
+        let source = format!(
+            r#"use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/reflect/reflect.omg as reflect;
+use {{omega}}/language/core/access/access.omg as access;
+
+data EdgeDesc [copy] {{
+    label_len: u8;
+}}
+domain EdgeDesc::Guarded access EdgePolicy;
+EdgePolicy satisfies |layout|::AccessPolicy {{
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {{
+        mutable p: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only {{ routes: [|reflect|::callable(make_edge)] }});
+        |access|::allow_writers(@mutable p, |reflect|::field(EdgeDesc::label_len), [|reflect|::callable({writer})]);
+        p
+    }}
+}}
+machine make_edge() -> EdgeDesc in EdgeDesc::Guarded {{
+    EdgeDesc {{ label_len: 0u8 }} as +EdgeDesc::Guarded
+}}
+data Envelope [copy] {{
+    lsp: [u8; 4];
+}}
+data FilterGraph {{
+    edges: [EdgeDesc in EdgeDesc::Guarded; 4];
+    envelopes: [Envelope; 4];
+}}
+machine make_graph() -> FilterGraph {{
+    let envs: [Envelope; 4];
+    FilterGraph {{
+        edges: [make_edge(), make_edge(), make_edge(), make_edge()],
+        envelopes: envs,
+    }}
+}}
+machine ping() -> u64 {{ 0u64 }}
+machine set_edge_label(e: @mutable EdgeDesc in EdgeDesc::Guarded) terminates? {{
+    e.label_len = 1u8;
+}}
+machine read_lsp(lsp: @[u8]) -> u8 requires lsp.length > 0u64 terminates? {{
+    lsp[0u64]
+}}
+machine resolve_input_pad(g: @mutable FilterGraph, idx: u64) -> u8
+requires idx < 4u64 terminates? {{
+    set_edge_label(@mutable g.edges[idx]);
+    read_lsp(@g.envelopes[idx].lsp[..])
+}}
+public machine main() terminates? {{
+    mutable g: FilterGraph = make_graph();
+    _ = resolve_input_pad(@mutable g, 0u64);
+}}
+"#
+        );
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &source), ("build.omg", build)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{label}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{label}: {report}");
+        }
+    }
+
+    for (label, writer, allowed) in [
+        ("large-array-authorized", "write_large", true),
+        ("large-array-unauthorized", "ping", false),
+    ] {
+        let source = format!(
+            r#"use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/reflect/reflect.omg as reflect;
+use {{omega}}/language/core/access/access.omg as access;
+
+data EdgeDesc [copy] {{
+    label_len: u8;
+}}
+data BigGraph {{
+    edges: [EdgeDesc; 4097];
+}}
+domain BigGraph::Guarded access BigPolicy;
+BigPolicy satisfies |layout|::AccessPolicy {{
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {{
+        mutable p: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only {{ routes: [|reflect|::callable(make_big)] }});
+        |access|::allow_writers(@mutable p, schema, [|reflect|::callable({writer})]);
+        p
+    }}
+}}
+machine make_big() -> BigGraph in BigGraph::Guarded {{
+    mutable b: BigGraph;
+    b as +BigGraph::Guarded
+}}
+machine ping() -> u64 {{ 0u64 }}
+machine write_large(e: @mutable EdgeDesc) terminates? {{
+    e.label_len = 1u8;
+}}
+machine resolve_large(g: @mutable BigGraph in BigGraph::Guarded, idx: u64)
+requires idx < 4097u64 terminates? {{
+    write_large(@mutable g.edges[idx]);
+}}
+public machine main() terminates? {{
+    mutable g: BigGraph in BigGraph::Guarded = make_big();
+    resolve_large(@mutable g, 0u64);
+}}
+"#
+        );
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &source), ("build.omg", build)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{label}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{label}: {report}");
+        }
+    }
+}
+
+#[test]
+fn representation_view_window_over_governed_bytes_enforces_writers() {
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "app" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#;
+    for (label, reader, allowed) in [("allowed", "main", true), ("denied", "ping", false)] {
+        let source = format!(
+            r#"use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/reflect/reflect.omg as reflect;
+use {{omega}}/language/core/access/access.omg as access;
+
+data Page [copy] {{
+    v: u8;
+}}
+domain Page::Guarded access PagePolicy;
+PagePolicy satisfies |layout|::AccessPolicy {{
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {{
+        mutable p: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only {{ routes: [|reflect|::callable(make_page)] }});
+        |access|::allow_readers(@mutable p, |reflect|::field(Page::v), [|reflect|::callable({reader})]);
+        |access|::allow_writers(@mutable p, |reflect|::field(Page::v), [|reflect|::callable(main)]);
+        p
+    }}
+}}
+machine make_page() -> Page in Page::Guarded {{
+    Page {{ v: 0u8 }} as +Page::Guarded
+}}
+machine ping() -> u64 {{ 0u64 }}
+machine step_pi16(pa: @mutable [u8], pos: u64) -> u8
+requires pos <= 16u64 && pa.length >= 32u64 terminates? {{
+    let view: @mutable [u8; 16] = @mutable pa[pos..(pos + 16u64)] as @mutable [u8; 16];
+    view[0u64] = 1u8;
+    view[0u64]
+}}
+public machine main() terminates? {{
+    let page: Page in Page::Guarded = make_page();
+    let _v: u8 = page.v;
+    mutable bytes: [u8; 32];
+    _ = step_pi16(@mutable bytes[..], 4u64);
+}}
+"#
+        );
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &source), ("build.omg", build)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{label}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to read"), "{label}: {report}");
+        }
+    }
+}
+
+#[test]
+fn recursive_slice_window_and_empty_array_actuals_enforce_domain_policies() {
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "app" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#;
+    for (label, writer, allowed) in [("allowed", "lpc_helper", true), ("denied", "ping", false)] {
+        let source = format!(
+            r#"use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/reflect/reflect.omg as reflect;
+use {{omega}}/language/core/access/access.omg as access;
+
+data Item [copy] {{
+    v: i64;
+}}
+domain Item::Guarded access OutPolicy;
+OutPolicy satisfies |layout|::AccessPolicy {{
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {{
+        mutable p: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only {{ routes: [|reflect|::callable(make_out)] }});
+        |access|::allow_writers(@mutable p, schema, [|reflect|::callable({writer})]);
+        p
+    }}
+}}
+machine make_out() -> Item in Item::Guarded {{
+    Item {{ v: 0i64 }} as +Item::Guarded
+}}
+machine ping() -> u64 {{ 0u64 }}
+machine lpc_helper(work: @mutable [i64], out: @mutable [Item in Item::Guarded]) terminates? {{
+    let _f: f64 = 1.0f64 + 2.0f64;
+    let _n: u64 = work.length;
+    transition out.length > 0u64 {{
+        true -> {{ out[0u64].v = 1i64; }},
+        false -> {{}}
+    }}
+}}
+machine blocks(pcm: @[u8], out: @mutable [Item in Item::Guarded], count: u64)
+terminates by count {{
+    transition count > 0u64 && pcm.length >= 4u64 {{
+        true -> emit_block(@pcm[..], out, count),
+        false -> {{}}
+    }}
+}}
+machine emit_block(pcm: @[u8], out: @mutable [Item in Item::Guarded], count: u64)
+requires count > 0u64 && pcm.length >= 4u64
+terminates by count {{
+    mutable empty: [i64; 0];
+    lpc_helper(@mutable empty[..], out);
+    blocks(@pcm[2u64..], out, count - 1u64)
+}}
+public machine main() terminates? {{
+    let pcm: [u8; 16];
+    mutable out: [Item in Item::Guarded; 4] = [make_out(), make_out(), make_out(), make_out()];
+    blocks(@pcm[..], @mutable out[..], 2u64);
+}}
+"#
+        );
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &source), ("build.omg", build)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{label}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{label}: {report}");
+        }
+    }
+}
+
+#[test]
+fn inactive_sum_case_reference_field_still_enforces_active_arm_domain_policy() {
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "app" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#;
+    for (label, writer, allowed) in [("allowed", "write_narrow", true), ("denied", "ping", false)] {
+        let source = format!(
+            r#"use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/reflect/reflect.omg as reflect;
+use {{omega}}/language/core/access/access.omg as access;
+
+data Samples {{
+    items: [i16; 4];
+}}
+domain Samples::Guarded access SamplesPolicy;
+SamplesPolicy satisfies |layout|::AccessPolicy {{
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {{
+        mutable p: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only {{ routes: [|reflect|::callable(make_samples)] }});
+        |access|::allow_writers(@mutable p, schema, [|reflect|::callable({writer})]);
+        p
+    }}
+}}
+machine make_samples() -> Samples in Samples::Guarded {{
+    mutable s: Samples;
+    s as +Samples::Guarded
+}}
+data SampleWrap {{
+    buf: Samples in Samples::Guarded;
+}}
+data Samples24 {{
+    bytes: [u8; 4];
+}}
+machine ping() -> u64 {{ 0u64 }}
+data Output<'buffer> {{
+    case Narrow(samples: @'buffer mutable SampleWrap);
+    case Packed24(samples: @'buffer mutable Samples24);
+}}
+machine write_narrow(w: @mutable SampleWrap) terminates? {{
+    w.buf.items[0u64] = 0i16;
+}}
+machine write_packed(w: @mutable Samples24) terminates? {{
+    w.bytes[0u64] = 0u8;
+}}
+machine clear_samples<'buffer>(dst: @mutable Output<'buffer>) terminates? {{
+    match dst {{
+        Output::Narrow {{ samples }} -> write_narrow(samples),
+        Output::Packed24 {{ samples }} -> write_packed(samples)
+    }}
+}}
+public machine main() terminates? {{
+    mutable wrap: SampleWrap = SampleWrap {{ buf: make_samples() }};
+    mutable out: Output = Output::Narrow {{ samples: @mutable wrap }};
+    clear_samples(@mutable out);
+}}
+"#
+        );
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &source), ("build.omg", build)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{label}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{label}: {report}");
+        }
+    }
+}
+
+#[test]
+fn struct_stored_view_fields_with_windows_enforce_backing_domain_policies() {
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "app" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#;
+    for (label, writer, allowed) in [("allowed", "write_item", true), ("denied", "ping", false)] {
+        let source = format!(
+            r#"use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/reflect/reflect.omg as reflect;
+use {{omega}}/language/core/access/access.omg as access;
+
+data Page [copy] {{
+    v: u8;
+}}
+domain Page::Guarded access PagePolicy;
+PagePolicy satisfies |layout|::AccessPolicy {{
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {{
+        mutable p: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only {{ routes: [|reflect|::callable(make_page)] }});
+        |access|::allow_readers(@mutable p, |reflect|::field(Page::v), [|reflect|::callable(main)]);
+        p
+    }}
+}}
+machine make_page() -> Page in Page::Guarded {{
+    Page {{ v: 0u8 }} as +Page::Guarded
+}}
+data OutItem [copy] {{
+    v: u8;
+}}
+domain OutItem::Guarded access OutPolicy;
+OutPolicy satisfies |layout|::AccessPolicy {{
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {{
+        mutable p: |layout|::AccessPlan = |access|::new_plan(
+            @schema, |layout|::Issuance::Only {{ routes: [|reflect|::callable(make_item)] }});
+        |access|::allow_writers(@mutable p, schema, [|reflect|::callable({writer})]);
+        p
+    }}
+}}
+machine make_item() -> OutItem in OutItem::Guarded {{
+    OutItem {{ v: 0u8 }} as +OutItem::Guarded
+}}
+machine ping() -> u64 {{ 0u64 }}
+data Job<'m, 'p, 'o, 'g> {{
+    masks: @'m [u8];
+    map: @'p [u32];
+    out: @'o mutable [u8];
+    items: @'g mutable [OutItem in OutItem::Guarded];
+}}
+machine read_u8(src: @[u8]) -> u8 requires src.length > 0u64 terminates? {{
+    src[0u64]
+}}
+machine read_u32(src: @[u32]) -> u32 requires src.length > 0u64 terminates? {{
+    src[0u64]
+}}
+machine write_u8(dst: @mutable [u8], v: u8) requires dst.length > 0u64 terminates? {{
+    dst[0u64] = v;
+}}
+machine write_item(dst: @mutable [OutItem in OutItem::Guarded], v: u8)
+requires dst.length > 0u64 terminates? {{
+    dst[0u64].v = v;
+}}
+machine draw_glyph<'m, 'p, 'o, 'g>(j: @mutable Job<'m, 'p, 'o, 'g>) terminates? {{
+    let m: u8 = match j.masks.length > 0u64 {{
+        true -> read_u8(@j.masks[..]),
+        false -> 0u8
+    }};
+    let _k: u32 = match j.map.length > 0u64 {{
+        true -> read_u32(@j.map[..]),
+        false -> 0u32
+    }};
+    match j.out.length > 0u64 {{
+        true -> write_u8(@mutable j.out[..], m),
+        false -> {{}}
+    }};
+    match j.items.length > 0u64 {{
+        true -> write_item(@mutable j.items[..], m),
+        false -> {{}}
+    }};
+}}
+machine step<'m, 'p, 'o, 'g>(j: @mutable Job<'m, 'p, 'o, 'g>, n: u64) terminates by n {{
+    transition n > 0u64 {{
+        true -> {{ draw_glyph(j); step(j, n - 1u64) }},
+        false -> {{}}
+    }}
+}}
+public machine main() terminates? {{
+    let page: Page in Page::Guarded = make_page();
+    let _v: u8 = page.v;
+    let masks: [u8; 4];
+    let map: [u32; 4];
+    mutable out: [u8; 4];
+    mutable items: [OutItem in OutItem::Guarded; 2] = [make_item(), make_item()];
+    mutable j: Job = Job {{
+        masks: @masks[..],
+        map: @map[..],
+        out: @mutable out[..],
+        items: @mutable items[..],
+    }};
+    step(@mutable j, 1u64);
+}}
 "#
         );
         let (ok, report) = project::check(
