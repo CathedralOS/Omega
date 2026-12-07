@@ -15,8 +15,9 @@ use selected_instructions::SelectedBlockId;
 use target::Architecture;
 
 use super::geometry::{
-    ConditionalBranchDescriptor, branch_size, conditional_branch_descriptor,
-    conditional_branch_family, derive_plan, function_pre_rows, instructions, select,
+    BaselineBranchTargets, ConditionalBranchDescriptor, branch_size, conditional_branch_descriptor,
+    conditional_branch_family, derive_plan, function_pre_rows, instructions,
+    resolve_baseline_branches, select,
 };
 use super::{
     OptimizedResolvedSelectedFormLayoutError as Error, ResolvedBranchEvidence,
@@ -144,7 +145,8 @@ pub fn validate_function(
         return Err(Error::ArtifactMismatch);
     }
     let layout = if allow_x86_short && architecture == Architecture::X86_64 {
-        current_x86_spans(&ordered, candidate)?
+        let branches = resolve_baseline_branches(architecture, &ordered, &pre_rows)?;
+        current_x86_spans(&ordered, candidate, branches)?
     } else {
         derive_plan(architecture, &ordered, &pre_rows)?
     };
@@ -182,6 +184,7 @@ pub fn validate_function(
                 physical,
                 instruction_offset,
                 &layout.block_offsets,
+                &layout.branches,
                 candidate_row,
                 layout.widened_branches.contains(&instruction.id),
                 encoded,
@@ -213,6 +216,7 @@ pub fn validate_function(
 fn current_x86_spans(
     ordered: &[&EncodedLayoutBlock],
     candidate: &ResolvedSelectedFunctionLayout,
+    branches: BaselineBranchTargets,
 ) -> Result<super::geometry::LayoutPlan, Error> {
     let mut layout = super::geometry::LayoutPlan {
         block_offsets: BTreeMap::new(),
@@ -220,6 +224,7 @@ fn current_x86_spans(
         instruction_offsets: BTreeMap::new(),
         function_size: 0,
         widened_branches: std::collections::BTreeSet::new(),
+        branches,
     };
     for (block, claimed) in ordered.iter().zip(&candidate.blocks) {
         if claimed.block != block.id || claimed.instructions.len() != block.instructions.len() + 1 {
@@ -315,6 +320,7 @@ pub fn validate_row(
     physical: &ValidatedPhysicalRegisterModel,
     expected_offset: u64,
     block_offsets: &BTreeMap<SelectedBlockId, u64>,
+    branches: &BaselineBranchTargets,
     candidate: &ResolvedSelectedFormRow,
     widened: bool,
     encoded: &SelectedFormEncodedRowStore,
@@ -424,6 +430,7 @@ pub fn validate_row(
             instruction,
             expected_offset,
             block_offsets,
+            branches,
             machine,
             physical,
             candidate,
@@ -441,6 +448,7 @@ fn validate_branch(
     instruction: &EncodedLayoutRow,
     instruction_offset: u64,
     block_offsets: &BTreeMap<SelectedBlockId, u64>,
+    branches: &BaselineBranchTargets,
     machine: &EncodedAlternativeRequirement,
     physical: &ValidatedPhysicalRegisterModel,
     candidate: &ResolvedSelectedFormRow,
@@ -464,9 +472,26 @@ fn validate_branch(
         let Some(ResolvedBranchEvidence::Jump(actual)) = candidate.branch.as_deref() else {
             return Err(Error::ArtifactMismatch);
         };
+        let target_block = branches.resolve(successor.block);
         let target = *block_offsets
-            .get(&successor.block)
+            .get(&target_block)
             .ok_or(Error::ArtifactMismatch)?;
+        if branches.is_elided(instruction.id) {
+            if !candidate.bytes.is_empty()
+                || machine.alternative.key.family
+                    != selected_instructions::MachineAlternativeFamily::Jump
+                || actual.source_block != block.id
+                || actual.target_edge != successor.psi_edge
+                || actual.target_block != target_block
+                || actual.target_offset != target
+                || target != instruction_offset
+                || actual.byte_displacement != 0
+                || actual.decoded_effects != machine.alternative.encoded
+            {
+                return Err(Error::ArtifactMismatch);
+            }
+            return Ok(());
+        }
         let effects = match architecture {
             Architecture::X86_64 => {
                 let end = instruction_offset
@@ -506,7 +531,7 @@ fn validate_branch(
         };
         if actual.source_block != block.id
             || actual.target_edge != successor.psi_edge
-            || actual.target_block != successor.block
+            || actual.target_block != target_block
             || actual.target_offset != target
             || actual.decoded_effects != effects
             || effects != machine.alternative.encoded
@@ -531,8 +556,9 @@ fn validate_branch(
     if machine.alternative.key.family != conditional_branch_family(predicate) {
         return Err(Error::ArtifactMismatch);
     }
+    let taken_block = branches.resolve(when_taken.block);
     let taken_offset = *block_offsets
-        .get(&when_taken.block)
+        .get(&taken_block)
         .ok_or(Error::ArtifactMismatch)?;
     let fallthrough_offset = *block_offsets
         .get(&when_fallthrough.block)
@@ -626,7 +652,7 @@ fn validate_branch(
         predicate,
         source_block: block.id,
         when_taken_edge: when_taken.psi_edge,
-        when_taken_block: when_taken.block,
+        when_taken_block: taken_block,
         when_taken_offset: taken_offset,
         when_fallthrough_edge: when_fallthrough.psi_edge,
         when_fallthrough_block: when_fallthrough.block,

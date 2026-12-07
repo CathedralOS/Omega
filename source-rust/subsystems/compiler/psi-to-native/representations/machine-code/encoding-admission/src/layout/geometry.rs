@@ -21,12 +21,39 @@ pub struct ConditionalBranchDescriptor<'a> {
     pub when_fallthrough: &'a EncodedLayoutSuccessor, // Successor edge that must sit immediately after the branch.
 }
 
+/// Resolved branch destinations and fallthrough-elided jumps for one function's
+/// baseline block order.
+///
+/// After register coalescing, empty `EdgeTransfer` blocks consist of zero-byte
+/// copies followed by a single `Jump`. Threading branches past those acyclic
+/// trampolines removes double-hop jumps, and eliding any `Jump` whose resolved
+/// destination already begins at the jump's own byte offset turns adjacent
+/// transfers into straight-line fallthrough.
+#[derive(Debug, Clone, Default)]
+pub struct BaselineBranchTargets {
+    resolved: Vec<(SelectedBlockId, SelectedBlockId)>,
+    elided_jumps: Vec<SelectedInstructionId>,
+}
+
+impl BaselineBranchTargets {
+    pub fn resolve(&self, block: SelectedBlockId) -> SelectedBlockId {
+        self.resolved
+            .binary_search_by_key(&block, |(id, _)| *id)
+            .map_or(block, |pos| self.resolved[pos].1)
+    }
+
+    pub fn is_elided(&self, instruction: SelectedInstructionId) -> bool {
+        self.elided_jumps.binary_search(&instruction).is_ok()
+    }
+}
+
 pub struct LayoutPlan {
     pub block_offsets: BTreeMap<SelectedBlockId, u64>, // Function-relative start offset of each block.
     pub block_sizes: BTreeMap<SelectedBlockId, u64>,   // Total byte size of each block.
     pub instruction_offsets: BTreeMap<SelectedInstructionId, u64>, // Function-relative byte offset of each instruction.
     pub function_size: u64, // Total byte size of the function across all blocks.
     pub widened_branches: BTreeSet<SelectedInstructionId>, // AArch64 conditional branches widened to 8-byte skip+branch pairs.
+    pub branches: BaselineBranchTargets, // Baseline trampoline resolutions and fallthrough-elided jumps.
 }
 
 /// One function's rows looked up by instruction. Instruction identifiers are
@@ -124,14 +151,160 @@ pub fn select(functions: &[EncodedLayoutFunction]) -> Result<SelectedFunctionLay
     }
 }
 
+pub fn resolve_baseline_branches(
+    architecture: Architecture,
+    blocks: &[&EncodedLayoutBlock],
+    pre_rows: &InstructionRows<SelectedFormEncodingRow>,
+) -> Result<BaselineBranchTargets, Error> {
+    let count = blocks.len();
+    let mut positions: Vec<(SelectedBlockId, usize)> = blocks
+        .iter()
+        .enumerate()
+        .map(|(idx, block)| (block.id, idx))
+        .collect();
+    if !positions.is_sorted_by_key(|(id, _)| *id) {
+        positions.sort_unstable_by_key(|(id, _)| *id);
+    }
+    let pos_of = |id: SelectedBlockId| -> Option<usize> {
+        positions
+            .binary_search_by_key(&id, |(block_id, _)| *block_id)
+            .ok()
+            .map(|pos| positions[pos].1)
+    };
+
+    let empty_widened = BTreeSet::new();
+    let mut zero_body = vec![false; count];
+    let mut deferred_jump: Vec<Option<(SelectedInstructionId, SelectedBlockId)>> =
+        vec![None; count];
+    let mut trampoline_next: Vec<Option<usize>> = vec![None; count];
+
+    for (idx, block) in blocks.iter().enumerate() {
+        let mut body_is_zero = true;
+        for instruction in &block.instructions {
+            let pre = pre_rows
+                .get(instruction.id)
+                .ok_or(Error::MissingInstruction(instruction.id))?;
+            if !matches!(pre.state, SelectedFormEncodingState::Encoded)
+                || instruction_size(architecture, instruction, pre, &empty_widened)? != 0
+            {
+                body_is_zero = false;
+                break;
+            }
+        }
+        zero_body[idx] = body_is_zero;
+        if let EncodedLayoutTerminator::Jump {
+            instruction: jump,
+            successor,
+        } = &block.terminator
+        {
+            let pre = pre_rows
+                .get(jump.id)
+                .ok_or(Error::MissingInstruction(jump.id))?;
+            if matches!(
+                pre.machine_disposition,
+                SelectedFormMachineDisposition::RetainedV1
+            ) && matches!(
+                pre.state,
+                SelectedFormEncodingState::DeferredControl {
+                    reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,
+                    ..
+                }
+            ) {
+                deferred_jump[idx] = Some((jump.id, successor.block));
+                if body_is_zero
+                    && successor.block != block.id
+                    && let Some(next_idx) = pos_of(successor.block)
+                    && next_idx != idx
+                {
+                    trampoline_next[idx] = Some(next_idx);
+                }
+            }
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum State {
+        Forward(usize),
+        Visiting,
+        Cycle,
+        End(SelectedBlockId),
+    }
+
+    let mut states: Vec<State> = (0..count)
+        .map(|idx| match trampoline_next[idx] {
+            Some(next) => State::Forward(next),
+            None => State::End(blocks[idx].id),
+        })
+        .collect();
+    let mut path = Vec::new();
+    for start in 0..count {
+        let mut cur = start;
+        let exit = loop {
+            match states[cur] {
+                State::Forward(next) => {
+                    path.push(cur);
+                    states[cur] = State::Visiting;
+                    cur = next;
+                }
+                State::Visiting => break State::Cycle,
+                known => break known,
+            }
+        };
+        for node in path.drain(..) {
+            states[node] = exit;
+        }
+    }
+
+    let mut resolved: Vec<(SelectedBlockId, SelectedBlockId)> = Vec::new();
+    for (idx, block) in blocks.iter().enumerate() {
+        if let State::End(target) = states[idx]
+            && target != block.id
+        {
+            resolved.push((block.id, target));
+        }
+    }
+    resolved.sort_unstable_by_key(|(id, _)| *id);
+
+    let resolve_id = |id: SelectedBlockId| -> SelectedBlockId {
+        resolved
+            .binary_search_by_key(&id, |(block_id, _)| *block_id)
+            .map_or(id, |pos| resolved[pos].1)
+    };
+
+    // Walk backward in emission order: a deferred jump whose resolved destination
+    // starts at the jump's own byte offset falls through with zero bytes.
+    let mut elided_jumps = Vec::new();
+    let mut next_block_at_end: Option<SelectedBlockId> = None;
+    for idx in (0..count).rev() {
+        let block = blocks[idx];
+        if let Some((jump_id, successor)) = deferred_jump[idx]
+            && Some(resolve_id(successor)) == next_block_at_end
+        {
+            elided_jumps.push(jump_id);
+            if !zero_body[idx] {
+                next_block_at_end = Some(block.id);
+            }
+        } else {
+            next_block_at_end = Some(block.id);
+        }
+    }
+    elided_jumps.sort_unstable();
+
+    Ok(BaselineBranchTargets {
+        resolved,
+        elided_jumps,
+    })
+}
+
 pub fn derive_plan(
     architecture: Architecture,
     blocks: &[&EncodedLayoutBlock],
     pre_rows: &InstructionRows<SelectedFormEncodingRow>,
 ) -> Result<LayoutPlan, Error> {
+    let branches = resolve_baseline_branches(architecture, blocks, pre_rows)?;
     let mut widened = BTreeSet::new();
     loop {
-        let plan = derive_once(architecture, blocks, pre_rows, &widened)?;
+        let plan = derive_once(architecture, blocks, pre_rows, &widened, &branches)?;
         if architecture != Architecture::Aarch64 {
             return Ok(plan);
         }
@@ -148,10 +321,8 @@ pub fn derive_plan(
             if !widening_candidate(descriptor.terminator, row) {
                 continue;
             }
-            let taken_offset = *plan
-                .block_offsets
-                .get(&descriptor.when_taken.block)
-                .ok_or_else(missing)?;
+            let taken_block = branches.resolve(descriptor.when_taken.block);
+            let taken_offset = *plan.block_offsets.get(&taken_block).ok_or_else(missing)?;
             let instruction_offset = *plan
                 .instruction_offsets
                 .get(&descriptor.terminator.id)
@@ -173,6 +344,7 @@ fn derive_once(
     blocks: &[&EncodedLayoutBlock],
     pre_rows: &InstructionRows<SelectedFormEncodingRow>,
     widened: &BTreeSet<SelectedInstructionId>,
+    branches: &BaselineBranchTargets,
 ) -> Result<LayoutPlan, Error> {
     let mut block_offsets = BTreeMap::new();
     let mut block_sizes = BTreeMap::new();
@@ -186,9 +358,12 @@ fn derive_once(
             let pre = pre_rows
                 .get(instruction.id)
                 .ok_or(Error::MissingInstruction(instruction.id))?;
-            offset = offset
-                .checked_add(instruction_size(architecture, instruction, pre, widened)?)
-                .ok_or(Error::OffsetOverflow)?;
+            let size = if branches.is_elided(instruction.id) {
+                0
+            } else {
+                instruction_size(architecture, instruction, pre, widened)?
+            };
+            offset = offset.checked_add(size).ok_or(Error::OffsetOverflow)?;
         }
         block_sizes.insert(block.id, offset - start);
     }
@@ -198,6 +373,7 @@ fn derive_once(
         instruction_offsets,
         function_size: offset,
         widened_branches: widened.clone(),
+        branches: branches.clone(),
     })
 }
 

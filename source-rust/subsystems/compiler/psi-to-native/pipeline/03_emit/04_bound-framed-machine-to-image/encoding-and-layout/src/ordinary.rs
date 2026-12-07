@@ -27,8 +27,9 @@ use crate::{
 };
 
 pub(crate) use encoding_admission::layout::geometry::{
-    ConditionalBranchDescriptor, InstructionRows, byte_displacement, conditional_branch_descriptor,
-    conditional_branch_family, derive_plan, function_pre_rows, instructions, select, unexpected,
+    BaselineBranchTargets, ConditionalBranchDescriptor, InstructionRows, byte_displacement,
+    conditional_branch_descriptor, conditional_branch_family, derive_plan, function_pre_rows,
+    instructions, select, unexpected,
 };
 
 pub(crate) fn derive_order(
@@ -139,6 +140,7 @@ pub(crate) fn layout(
                 instruction,
                 instruction_offset,
                 &layout.block_offsets,
+                &layout.branches,
                 machine,
                 pre,
                 physical,
@@ -189,6 +191,7 @@ fn resolve_row(
     instruction: &EncodedLayoutRow,
     instruction_offset: u64,
     block_offsets: &BTreeMap<SelectedBlockId, u64>,
+    branches: &BaselineBranchTargets,
     machine: &EncodedAlternativeRequirement,
     pre: &SelectedFormEncodingRow,
     _physical: &ValidatedPhysicalRegisterModel,
@@ -267,6 +270,7 @@ fn resolve_row(
             instruction,
             instruction_offset,
             block_offsets,
+            branches,
             machine,
             alternatives,
             widened,
@@ -509,6 +513,7 @@ fn resolve_branch(
     instruction: &EncodedLayoutRow,
     instruction_offset: u64,
     block_offsets: &BTreeMap<SelectedBlockId, u64>,
+    branches: &BaselineBranchTargets,
     machine: &EncodedAlternativeRequirement,
     alternatives: &machine_code::EncodedControlAlternatives,
     widened: bool,
@@ -521,10 +526,36 @@ fn resolve_branch(
         if jump.id != instruction.id {
             return unexpected(instruction.id);
         }
+        let target_block = branches.resolve(successor.block);
         let target_offset = *block_offsets
-            .get(&successor.block)
+            .get(&target_block)
             .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
         let encoded = &alternatives.baseline;
+        if encoded.alternative != machine.alternative.key {
+            return Err(Error::AlternativeMismatch(instruction.id));
+        }
+        let effects = encoded.footprint.encoded.clone();
+        if effects != machine.alternative.encoded {
+            return unexpected(instruction.id);
+        }
+        if branches.is_elided(instruction.id) {
+            if target_offset != instruction_offset {
+                return Err(Error::BranchFallthroughMismatch(instruction.id));
+            }
+            return Ok((
+                Vec::new(),
+                Some(Box::new(ResolvedBranchEvidence::Jump(
+                    ResolvedJumpEvidence {
+                        source_block: block.id,
+                        target_edge: successor.psi_edge,
+                        target_block,
+                        target_offset,
+                        byte_displacement: 0,
+                        decoded_effects: effects,
+                    },
+                ))),
+            ));
+        }
         let displacement = match architecture {
             Architecture::X86_64 => byte_displacement(
                 target_offset,
@@ -534,16 +565,10 @@ fn resolve_branch(
             )?,
             Architecture::Aarch64 => byte_displacement(target_offset, instruction_offset)?,
         };
-        if encoded.alternative != machine.alternative.key {
-            return Err(Error::AlternativeMismatch(instruction.id));
-        }
         let bytes = encoded
             .patch(byte_displacement(target_offset, instruction_offset)?)
             .map_err(|_| Error::UnexpectedEncodingState(instruction.id))?;
-        let effects = encoded.footprint.encoded.clone();
-        if effects != machine.alternative.encoded
-            || !declared_size_matches(machine.alternative.size, bytes.len() as u64)
-        {
+        if !declared_size_matches(machine.alternative.size, bytes.len() as u64) {
             return unexpected(instruction.id);
         }
         return Ok((
@@ -552,7 +577,7 @@ fn resolve_branch(
                 ResolvedJumpEvidence {
                     source_block: block.id,
                     target_edge: successor.psi_edge,
-                    target_block: successor.block,
+                    target_block,
                     target_offset,
                     byte_displacement: displacement,
                     decoded_effects: effects,
@@ -575,8 +600,9 @@ fn resolve_branch(
     if machine.alternative.key.family != conditional_branch_family(predicate) {
         return Err(Error::AlternativeMismatch(instruction.id));
     }
+    let taken_block = branches.resolve(when_taken.block);
     let taken_offset = *block_offsets
-        .get(&when_taken.block)
+        .get(&taken_block)
         .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
     let fallthrough_offset = *block_offsets
         .get(&when_fallthrough.block)
@@ -624,7 +650,7 @@ fn resolve_branch(
                 predicate,
                 source_block: block.id,
                 when_taken_edge: when_taken.psi_edge,
-                when_taken_block: when_taken.block,
+                when_taken_block: taken_block,
                 when_taken_offset: taken_offset,
                 when_fallthrough_edge: when_fallthrough.psi_edge,
                 when_fallthrough_block: when_fallthrough.block,
