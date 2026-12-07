@@ -3927,7 +3927,7 @@ impl Program<'_> {
         body: Option<ExpressionHandle>,
         result: ValueType,
     ) -> Checked<Proposition> {
-        if result.scalar() != Some(ScalarType::Boolean) {
+        if result != ValueType::plain(ScalarType::Boolean) {
             let origin = body.map_or(
                 SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                 |body| SourceOrigin::of(self.typed.expression_table.source_span(body)),

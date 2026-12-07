@@ -1829,3 +1829,86 @@ requires Extra <= 16u64 {{
         );
     }
 }
+
+#[test]
+fn predicate_called_in_clause_rejects_domain_qualified_boolean_result() {
+    let positive = "
+domain bool::Flag;
+
+machine is_positive(x: u64) -> bool {
+    x > 0u64
+}
+
+machine entry(x: u64) -> u64
+requires is_positive(x)
+ensures result > 0u64 {
+    x
+}
+";
+    assert!(
+        matches!(judged_invocation(positive), RouteVerdict::Accepted(_)),
+        "plain bool predicate in clause must be accepted"
+    );
+
+    let qualified_bool = "
+domain bool::Flag;
+
+machine is_positive(x: u64) -> bool in Flag {
+    (x > 0u64) as +Flag
+}
+
+machine entry(x: u64) -> u64
+requires is_positive(x)
+ensures result > 0u64 {
+    x
+}
+";
+    let rejected = judged_invocation(qualified_bool);
+    assert!(
+        matches!(rejected, RouteVerdict::Rejected { ref violations, .. } if !violations.is_empty()),
+        "domain-qualified bool predicate in clause must reject as a Violation: {rejected:?}"
+    );
+}
+
+#[test]
+fn declared_measure_body_rejects_qualified_scalar_mismatch() {
+    let positive = "
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+measure countdown(n: u64) -> u64 { n }
+
+machine entry(n: u64) -> u64
+terminates by n -> countdown {
+    match n {
+        0u64 -> 0u64,
+        _ -> entry(n - 1u64),
+    }
+}
+";
+    assert!(
+        matches!(judged_invocation(positive), RouteVerdict::Accepted(_)),
+        "declared measure returning plain u64 must be accepted"
+    );
+
+    let qualified_body = "
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+measure countdown(n: u64 in |numeric_policy|::Wrapping) -> u64 { n }
+
+machine entry(n: u64 in |numeric_policy|::Wrapping) -> u64
+terminates by n -> countdown {
+    let plain: u64 = n as - |numeric_policy|::Wrapping;
+    match plain {
+        0u64 -> 0u64,
+        _ -> entry((plain - 1u64) as + |numeric_policy|::Wrapping),
+    }
+}
+";
+    let rejected = judged_invocation(qualified_body);
+    assert!(
+        matches!(
+            rejected,
+            RouteVerdict::Rejected { ref violations, .. }
+                if violations.iter().any(|v| v.statement.contains("declared measure body does not match"))
+        ),
+        "declared measure body returning Wrapping u64 for plain u64 result must reject as a Violation: {rejected:?}"
+    );
+}
