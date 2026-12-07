@@ -520,6 +520,7 @@ data OmegaTypeConsumer {
     case StaticCallOperand;
     case ExpressionOperand;
     case ImplementationTrait;
+    case SatisfiesTrait;
     case RefinementBase;
     case AliasTarget;
     case Argument;
@@ -760,6 +761,7 @@ data OmegaMachineClauseSyntax {
     kind: OmegaMachineClauseKind;
     first_member: i32;
     member_count: i32;
+    trait_type: i32;
     first_view_member: i32;
     view_member_count: i32;
     // Arguments index the same ordered expression-handle table as source calls.
@@ -1777,6 +1779,9 @@ data OmegaParser {
     machine_clause_first_view_member: i32;
     machine_clause_subject_member_count: i32;
     machine_clause_start: i32;
+    satisfies_trait_start: i32;
+    satisfies_trait_end: i32;
+    satisfies_trait_type: i32;
     machine_is_bodyless: i32;
     deferred_body: OmegaRelativeSpan;
     machine_is_boundary: i32;
