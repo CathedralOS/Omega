@@ -86,9 +86,15 @@ impl<'a> Analysis<'a> {
             .collect::<Vec<_>>();
         captured.sort();
         captured.dedup();
+        if captured.is_empty() {
+            self.residences.clear();
+            self.residence_places.clear();
+            return Ok(());
+        }
         let mut residences = (0..self.roots.len())
             .map(|_| Vec::new())
             .collect::<Vec<_>>();
+        let mut residence_places = Vec::new();
         for source in captured {
             let Some(root) = self.root(source.root)?.filter(|root| root.owned) else {
                 continue;
@@ -125,9 +131,14 @@ impl<'a> Analysis<'a> {
                 at_entry,
                 |at, _: &DescriptorLocation| dispositions.contains(&at),
             );
+            if residences[raw].is_empty() {
+                residence_places.push(raw);
+            }
             residences[raw].push(Residence { path, live });
         }
+        residence_places.sort_unstable();
         self.residences = residences;
+        self.residence_places = residence_places;
         Ok(())
     }
 
@@ -140,30 +151,34 @@ impl<'a> Analysis<'a> {
             return Ok(Some(place));
         }
         let raw = self
-            .residences
-            .iter()
-            .enumerate()
-            .find(|(raw, captures)| {
-                captures.iter().any(|capture| {
-                    self.position.is_some_and(|at| capture.live.contains(&at))
-                        && state.regions[*raw]
-                            .as_ref()
-                            .is_none_or(|region| !region.available(&capture.path))
+            .position
+            .and_then(|at| {
+                self.residence_places.iter().copied().find(|&raw| {
+                    self.residences[raw].iter().any(|capture| {
+                        capture.live.contains(&at)
+                            && state.regions[raw]
+                                .as_ref()
+                                .is_none_or(|region| !region.available(&capture.path))
+                    })
                 })
             })
-            .map(|(raw, _)| raw)
             .or_else(|| {
-                self.roots.iter().enumerate().find_map(|(raw, root)| {
-                    state.regions[raw].as_ref().and_then(|region| {
-                        (region.initializing_at(&[])
-                            || root.as_ref().is_some_and(|root| {
+                state.regions.iter().enumerate().find_map(|(raw, region)| {
+                    let region = region.as_ref()?;
+                    if region.whole {
+                        return None;
+                    }
+                    (region.initializing_at(&[])
+                        || self
+                            .roots
+                            .get(raw)
+                            .and_then(Option::as_ref)
+                            .is_some_and(|root| {
                                 root.parameter
                                     && !root.owned
                                     && (root.affine || self.placed_transfers)
-                                    && !region.whole
                             }))
-                        .then_some(raw)
-                    })
+                    .then_some(raw)
                 })
             });
         raw.map(|raw| {
@@ -651,19 +666,17 @@ impl<'a> Analysis<'a> {
             // ordinary drop cleanups, and they must honor every open
             // restoration window and linear obligation (including an enclosing
             // interrupt-entry acknowledgement obligation) before leaving.
-            for (raw, root) in self.roots.iter().enumerate() {
-                let lent = root.as_ref().is_some_and(|root| {
-                    root.parameter && !root.owned && (root.affine || self.placed_transfers)
-                });
-                let borrowed_initializer = root.as_ref().is_some_and(|root| !root.owned)
-                    && state.regions[raw]
-                        .as_ref()
-                        .is_some_and(|region| region.initializing_at(&[]));
-                if (lent || borrowed_initializer)
-                    && state.regions[raw]
-                        .as_ref()
-                        .is_some_and(|region| !region.available(&[]))
-                {
+            for &raw in &self.borrowed_roots {
+                let Some(region) = state.regions[raw].as_ref() else {
+                    continue;
+                };
+                if region.available(&[]) {
+                    continue;
+                }
+                let root = self.roots[raw].as_ref().expect("borrowed root row");
+                let lent = root.parameter && (root.affine || self.placed_transfers);
+                let borrowed_initializer = region.initializing_at(&[]);
+                if lent || borrowed_initializer {
                     let place = u64::try_from(raw)
                         .ok()
                         .and_then(|raw| raw.checked_add(1))
@@ -821,19 +834,17 @@ impl<'a> Analysis<'a> {
             // incomplete. "one repaired branch does not repair another":
             // the frontier of a join is what every arrival holds.
             if target.is_none() {
-                for (raw, root) in self.roots.iter().enumerate() {
-                    let lent = root.as_ref().is_some_and(|root| {
-                        root.parameter && !root.owned && (root.affine || self.placed_transfers)
-                    });
-                    let borrowed_initializer = root.as_ref().is_some_and(|root| !root.owned)
-                        && outgoing.regions[raw]
-                            .as_ref()
-                            .is_some_and(|region| region.initializing_at(&[]));
-                    if (lent || borrowed_initializer)
-                        && outgoing.regions[raw]
-                            .as_ref()
-                            .is_some_and(|region| !region.available(&[]))
-                    {
+                for &raw in &self.borrowed_roots {
+                    let Some(region) = outgoing.regions[raw].as_ref() else {
+                        continue;
+                    };
+                    if region.available(&[]) {
+                        continue;
+                    }
+                    let root = self.roots[raw].as_ref().expect("borrowed root row");
+                    let lent = root.parameter && (root.affine || self.placed_transfers);
+                    let borrowed_initializer = region.initializing_at(&[]);
+                    if lent || borrowed_initializer {
                         let place = u64::try_from(raw)
                             .ok()
                             .and_then(|raw| raw.checked_add(1))
@@ -878,7 +889,9 @@ impl<'a> Analysis<'a> {
                 let mut selectors = Vec::new();
                 outgoing.residents.collect_runtime_selectors(&mut selectors);
                 for region in outgoing.regions.iter().flatten() {
-                    region.collect_runtime_selectors(&mut selectors);
+                    if !region.children.is_empty() {
+                        region.collect_runtime_selectors(&mut selectors);
+                    }
                 }
                 if !selectors.is_empty() {
                     let relations = self
@@ -902,11 +915,8 @@ impl<'a> Analysis<'a> {
             // differs from the settled frontier of its target in lent storage
             // violates the join rule.
             if let Some(there) = owned_there {
-                for (raw, root) in self.roots.iter().enumerate() {
-                    if root.as_ref().is_some_and(|root| {
-                        root.parameter && !root.owned && (root.affine || self.placed_transfers)
-                    }) && outgoing.regions[raw] != there.regions[raw]
-                    {
+                for &raw in &self.lent_window_roots {
+                    if outgoing.regions[raw] != there.regions[raw] {
                         return Err(Error::Violation {
                             detail: "arrivals that disagree on a window open in borrowed storage",
                             site: Some(Site::Edge(edge)),
@@ -915,8 +925,8 @@ impl<'a> Analysis<'a> {
                 }
             }
             if let (Some(there), Some(target)) = (owned_there, target) {
-                for (raw, captures) in self.residences.iter().enumerate() {
-                    for capture in captures
+                for &raw in &self.residence_places {
+                    for capture in self.residences[raw]
                         .iter()
                         .filter(|capture| capture.live.contains(&(target, 0)))
                     {

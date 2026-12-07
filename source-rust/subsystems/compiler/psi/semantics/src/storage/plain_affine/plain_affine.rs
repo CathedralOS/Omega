@@ -474,6 +474,8 @@ struct Analysis<'a> {
     types: &'a [StructuralTypeDeclaration],
     dispositions: Vec<Option<bool>>,
     roots: Vec<Option<Root>>,
+    borrowed_roots: Vec<usize>,
+    lent_window_roots: Vec<usize>,
     borrowed_headers: Vec<PlaceId>,
     unavailable: Vec<Unavailable>,
     unavailable_roots: Vec<Option<Site>>,
@@ -483,6 +485,7 @@ struct Analysis<'a> {
     body: Option<&'a TerminalMachine>,
     /// Keeps captured homes allocated for live descriptors; `State::regions` tracks availability.
     residences: Vec<Vec<Residence>>,
+    residence_places: Vec<usize>,
     position: Option<crate::descriptor_lifetimes::DescriptorPosition>,
     successor: Option<(usize, EdgeId)>,
     reference_candidates: Option<&'a crate::reference_ends::Candidates>,
