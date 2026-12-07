@@ -94,9 +94,22 @@ fn plan_machine_reference_ends(
     Ok(Some(plan))
 }
 
+/// Scope of machines to re-scan for reference-end candidates.
+pub(crate) enum ReferenceEndScope<'a> {
+    /// Scan every machine in the module (used on the initial pass).
+    All,
+    /// Re-scan only machines affected by local roster edits (`local_only`) or
+    /// summary-affecting edits (`summary_changed`) and their transitive callers.
+    Affected {
+        local_only: &'a [MachineId],
+        summary_changed: &'a [MachineId],
+    },
+}
+
 /// A machine whose reference ends cannot be planned yet is refused on its
 /// own: the first such refusal is returned once every machine was tried,
 /// and each later one is put in `further`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn install(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
@@ -105,6 +118,7 @@ pub(crate) fn install(
     further: &mut Vec<terminal_check_tables::Refusal>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     dirty: &[usize],
+    scope: ReferenceEndScope<'_>,
     parallel: bool,
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
@@ -121,8 +135,15 @@ pub(crate) fn install(
     let (planned_machines, carried) = {
         let module = &*module;
         let walks = ModuleWalks::from_reusable(module, nominal_calls, carried, dirty);
+        let only_machines = match scope {
+            ReferenceEndScope::All => None,
+            ReferenceEndScope::Affected {
+                local_only,
+                summary_changed,
+            } => walks.reference_end_affected_machines(local_only, summary_changed),
+        };
         let candidates = walks
-            .reference_end_candidates()
+            .reference_end_candidates_for(only_machines.as_deref())
             .map_err(|error| candidates_refusal(error, sources_ref))?;
         let mut active: Vec<usize> = module
             .machines
