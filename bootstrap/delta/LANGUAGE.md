@@ -66,7 +66,7 @@ opening quote (after source-byte validation). Whitespace, a parenthesis, a
 comment, or EOF must follow the closing quote. Parentheses and semicolons
 inside quotes are ordinary bytes.
 
-Byte literals are expressions only — never identifiers, type names, call heads,
+Byte literals are expressions only -- never identifiers, type names, call heads,
 or match patterns. They behave identically to other `Bytes` values with no
 implicit conversion to `Int` or nominal types; other byte values use
 `bytes_single`. They exist so the Epsilon-to-Delta compiler can emit readable
@@ -183,7 +183,7 @@ IDs reject. Adding an ID keeps envelope version 1, while changing the wire
 format requires a new version. Profile facts are never duplicated in the
 request or guessed from ambient state.
 
-Sealed input continues past the request with the bound support section — the
+Sealed input continues past the request with the bound support section -- the
 ordered files of [`compiler/support/support.gamma.sources`](compiler/support/support.gamma.sources)
 under `GammaComposedV2` (`bootstrap/gamma/interpreter/COMPOSED_ARTIFACT.md`):
 the byte-rope runtime, sealed-input support, and both `main` adapters authored
@@ -279,7 +279,7 @@ After static checking passes, missing `main` reports coordinate 0 and a wrong
 `main : Bytes -> Bytes` signature anchors at the `main` declaration name.
 
 The compiler embeds all diagnostic tables directly; no external host table acts
-as a runtime input. Generated-program statuses 248–254 are runtime outcomes,
+as a runtime input. Generated-program statuses 248-254 are runtime outcomes,
 never compiler DCOUT frames.
 
 ## Compilation requirements
@@ -297,9 +297,9 @@ checked signed arithmetic, tail-call preservation through `if`/`let`/`match`,
 and the five `Bytes` operations over a length-bearing rope.
 `ConformanceBytesV1` framing, schema checking, and execution work end to end.
 DCOUT covers request errors, source-byte and lexical errors, integer range,
-syntax, duplicate globals, local/pattern conflicts (codes 9–10), unknown names
-and types (11–14), type/arity mismatches (15–16), duplicate/nonexhaustive
-matches (17–18), missing `main` (19), and entry schema mismatch (20).
+syntax, duplicate globals, local/pattern conflicts (codes 9-10), unknown names
+and types (11-14), type/arity mismatches (15-16), duplicate/nonexhaustive
+matches (17-18), missing `main` (19), and entry schema mismatch (20).
 
 Before declaration resolution, the global census enforces:
 
