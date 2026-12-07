@@ -14,10 +14,176 @@ const X86_DEPLOYMENT_FEATURES_SCHEMA: &[u8] = b"omega.x86-deployment-features.v1
 const X86_SCALAR_FMA_DIFFERENTIAL_SCHEMA: &[u8] = b"omega.x86-scalar-fma-differential.v1";
 const X86_SCALAR_FMA_PROVIDER_SCHEMA: &[u8] = b"omega.x86-scalar-fma-provider.v1";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum X86TargetFeature {
+    Sse2,
+    Sse3,
+    Ssse3,
+    Sse4_1,
+    Sse4_2,
     Avx,
+    Avx2,
     Fma3,
+    Pclmulqdq,
+    Avx512f,
+    Avx512bw,
+    Avx512dq,
+    Avx512vl,
+}
+
+impl X86TargetFeature {
+    pub const ALL: [Self; 13] = [
+        Self::Sse2,
+        Self::Sse3,
+        Self::Ssse3,
+        Self::Sse4_1,
+        Self::Sse4_2,
+        Self::Avx,
+        Self::Avx2,
+        Self::Fma3,
+        Self::Pclmulqdq,
+        Self::Avx512f,
+        Self::Avx512bw,
+        Self::Avx512dq,
+        Self::Avx512vl,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Sse2 => "sse2",
+            Self::Sse3 => "sse3",
+            Self::Ssse3 => "ssse3",
+            Self::Sse4_1 => "sse4_1",
+            Self::Sse4_2 => "sse4_2",
+            Self::Avx => "avx",
+            Self::Avx2 => "avx2",
+            Self::Fma3 => "fma3",
+            Self::Pclmulqdq => "pclmulqdq",
+            Self::Avx512f => "avx512f",
+            Self::Avx512bw => "avx512bw",
+            Self::Avx512dq => "avx512dq",
+            Self::Avx512vl => "avx512vl",
+        }
+    }
+
+    // Preserves legacy scalar-FMA digest tags (`Avx = 1`, `Fma3 = 2`).
+    pub const fn tag(self) -> u8 {
+        match self {
+            Self::Avx => 1,
+            Self::Fma3 => 2,
+            Self::Sse2 => 3,
+            Self::Sse3 => 4,
+            Self::Ssse3 => 5,
+            Self::Sse4_1 => 6,
+            Self::Sse4_2 => 7,
+            Self::Avx2 => 8,
+            Self::Pclmulqdq => 9,
+            Self::Avx512f => 10,
+            Self::Avx512bw => 11,
+            Self::Avx512dq => 12,
+            Self::Avx512vl => 13,
+        }
+    }
+
+    const fn bit(self) -> u32 {
+        1u32 << (self.tag() - 1)
+    }
+}
+
+/// Closed bitset of x86-64 CPU target features with ISA implication closure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub struct X86FeatureSet(u32);
+
+impl X86FeatureSet {
+    pub const EMPTY: Self = Self(0);
+    /// Architectural x86-64 baseline (SSE2 is mandatory in 64-bit mode).
+    pub const BASELINE_X86_64: Self = Self::from_feature(X86TargetFeature::Sse2);
+
+    pub const fn from_feature(feature: X86TargetFeature) -> Self {
+        Self(feature.bit())
+    }
+
+    pub const fn from_slice(features: &[X86TargetFeature]) -> Self {
+        let mut bits = 0u32;
+        let mut i = 0;
+        while i < features.len() {
+            bits |= features[i].bit();
+            i += 1;
+        }
+        Self(bits)
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn with(self, feature: X86TargetFeature) -> Self {
+        Self(self.0 | feature.bit())
+    }
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn contains(self, feature: X86TargetFeature) -> bool {
+        (self.0 & feature.bit()) != 0
+    }
+
+    /// Expands this set with all features architecturally implied by its members.
+    pub const fn with_implied(self) -> Self {
+        let mut bits = self.0;
+        if (bits
+            & (X86TargetFeature::Avx512bw.bit()
+                | X86TargetFeature::Avx512dq.bit()
+                | X86TargetFeature::Avx512vl.bit()))
+            != 0
+        {
+            bits |= X86TargetFeature::Avx512f.bit();
+        }
+        if (bits & X86TargetFeature::Avx512f.bit()) != 0 {
+            bits |= X86TargetFeature::Avx2.bit() | X86TargetFeature::Fma3.bit();
+        }
+        if (bits & (X86TargetFeature::Avx2.bit() | X86TargetFeature::Fma3.bit())) != 0 {
+            bits |= X86TargetFeature::Avx.bit();
+        }
+        if (bits & X86TargetFeature::Avx.bit()) != 0 {
+            bits |= X86TargetFeature::Sse4_2.bit();
+        }
+        if (bits & X86TargetFeature::Sse4_2.bit()) != 0 {
+            bits |= X86TargetFeature::Sse4_1.bit();
+        }
+        if (bits & X86TargetFeature::Sse4_1.bit()) != 0 {
+            bits |= X86TargetFeature::Ssse3.bit();
+        }
+        if (bits & X86TargetFeature::Ssse3.bit()) != 0 {
+            bits |= X86TargetFeature::Sse3.bit();
+        }
+        if (bits & (X86TargetFeature::Sse3.bit() | X86TargetFeature::Pclmulqdq.bit())) != 0 {
+            bits |= X86TargetFeature::Sse2.bit();
+        }
+        Self(bits)
+    }
+
+    /// Returns true if this feature set (after implication closure) covers every
+    /// feature required by `required`.
+    pub const fn satisfies(self, required: Self) -> bool {
+        let have = self.with_implied().0;
+        let need = required.with_implied().0;
+        (need & !have) == 0
+    }
+
+    /// Returns the required features not satisfied by this set.
+    pub const fn missing_for(self, required: Self) -> Self {
+        let have = self.with_implied().0;
+        let need = required.with_implied().0;
+        Self(need & !have)
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = X86TargetFeature> {
+        X86TargetFeature::ALL
+            .into_iter()
+            .filter(move |&f| self.contains(f))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -313,10 +479,7 @@ fn requirement_identity(profile: TargetProfile, features: &[X86TargetFeature; 2]
     digest.bytes(profile);
     digest.u64(features.len() as u64);
     for feature in features {
-        digest.byte(match feature {
-            X86TargetFeature::Avx => 1,
-            X86TargetFeature::Fma3 => 2,
-        });
+        digest.byte(feature.tag());
     }
     digest.finish()
 }
@@ -340,10 +503,7 @@ fn hash_profile_and_features(
     digest.bytes(profile);
     digest.u64(features.len() as u64);
     for feature in features {
-        digest.byte(match feature {
-            X86TargetFeature::Avx => 1,
-            X86TargetFeature::Fma3 => 2,
-        });
+        digest.byte(feature.tag());
     }
 }
 
