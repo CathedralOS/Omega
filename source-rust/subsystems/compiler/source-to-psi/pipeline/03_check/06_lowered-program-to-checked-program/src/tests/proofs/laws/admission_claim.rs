@@ -42,10 +42,10 @@ fn judged(citation: &str) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         &[
-            ("nat.omg", "Nat", NAT),
-            ("nat.omg", "add", NAT),
-            ("nat.omg", "mul", NAT),
-            ("algebra.omg", "CommutativeSemiring", ALGEBRA),
+            ("math/nat.omg", "Nat", NAT),
+            ("math/nat.omg", "add", NAT),
+            ("math/nat.omg", "mul", NAT),
+            ("proof/algebra.omg", "CommutativeSemiring", ALGEBRA),
         ],
     );
     let prepared = crate::prepare_fixture(typed);

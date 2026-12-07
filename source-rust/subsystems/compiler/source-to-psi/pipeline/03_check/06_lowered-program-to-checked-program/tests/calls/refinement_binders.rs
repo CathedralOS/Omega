@@ -49,7 +49,7 @@ machine main() {
 fn a_refinement_binder_takes_a_base_implementation_whose_contract_fits() {
     Program::try_of(&[
         ("product/main.omg", FITS),
-        ("core/conversion.omg", CONVERSION),
+        ("core/types/conversion.omg", CONVERSION),
     ])
     .unwrap_or_else(|refusal| panic!("{refusal:?}"))
     .judged(|_| ())
@@ -75,7 +75,7 @@ fn a_refinement_binder_refuses_a_base_implementation_that_reaches_further() {
     assert_ne!(reaching, FITS);
     let message = match Program::try_of(&[
         ("product/main.omg", &reaching),
-        ("core/conversion.omg", CONVERSION),
+        ("core/types/conversion.omg", CONVERSION),
     ]) {
         Err(refusal) => refusal.message,
         // The selection breaks the ceiling its binder declares before any
@@ -217,8 +217,8 @@ machine main() { }
 fn law_program(source: &str) -> Program {
     Program::try_of(&[
         ("product/main.omg", source),
-        ("core/conversion.omg", CONVERSION),
-        ("core/foundation.omg", FOUNDATION),
+        ("core/types/conversion.omg", CONVERSION),
+        ("core/proof/foundation.omg", FOUNDATION),
     ])
     .unwrap_or_else(|refusal| panic!("{refusal:?}"))
 }

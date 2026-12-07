@@ -16,8 +16,8 @@ const FOUNDATION: &str = include_str!("../../../../../../../../../source/library
 
 fn checked(main: &str) -> Result<Verdict, source::EarlierRefusal> {
     Program::try_of(&[
-        ("core/equality.omg", EQUALITY),
-        ("core/foundation.omg", FOUNDATION),
+        ("core/proof/equality.omg", EQUALITY),
+        ("core/proof/foundation.omg", FOUNDATION),
         ("product/main.omg", main),
     ])
     .map(|program| program.judged(|_| {}))
@@ -785,7 +785,7 @@ fn saved_operation_evidence_replays_the_integer_identity_premise() {
         "machine increment(x: u8) -> u8 requires |proof|::Identity::<u8>(x, 1u8) { x + 1u8 }",
     );
     let program = Program::try_of(&[
-        ("core/foundation.omg", FOUNDATION),
+        ("core/proof/foundation.omg", FOUNDATION),
         ("product/main.omg", &main),
     ])
     .unwrap();
@@ -1246,8 +1246,8 @@ fn a_received_identity_names_the_selected_operation() {
     use terminal_check_tables::compilation::TerminalCompilation;
     use terminal_codec::ClosedTerminalModule;
     let program = Program::try_of(&[
-        ("core/equality.omg", EQUALITY),
-        ("core/foundation.omg", FOUNDATION),
+        ("core/proof/equality.omg", EQUALITY),
+        ("core/proof/foundation.omg", FOUNDATION),
         (
             "product/main.omg",
             include_str!("../fixtures/selected_clause_operation/positive/law.omg"),
@@ -1515,7 +1515,7 @@ machine main() {}
     ] {
         let main = format!("{preamble}{definition}");
         let program = Program::try_of(&[
-            ("core/foundation.omg", FOUNDATION),
+            ("core/proof/foundation.omg", FOUNDATION),
             ("product/main.omg", &main),
         ])
         .expect("the declaration lowers to a kernel judgment");

@@ -56,7 +56,7 @@ machine entry() -> Applied {{
             .join("../../../../../../../source/library/core");
         sources
             .add_with_metadata(
-                root.join("option.omg"),
+                root.join("types/option.omg"),
                 optional.into(),
                 root,
                 None,

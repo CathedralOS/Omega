@@ -52,7 +52,7 @@ pub(in crate::tests) fn judged(source: &str) -> Vec<RouteVerdict> {
         source,
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
-        &[("algebra.omg", "CommutativeSemiring", ALGEBRA)],
+        &[("proof/algebra.omg", "CommutativeSemiring", ALGEBRA)],
     );
     let prepared = crate::prepare_fixture(typed);
     let scope = source_provenance::DependencyScope::Product;

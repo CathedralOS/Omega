@@ -67,7 +67,7 @@ machine main() { }
 fn program(source: &str) -> Result<Program, program::EarlierRefusal> {
     Program::try_of(&[
         ("product/main.omg", source),
-        ("core/conversion.omg", CONVERSION),
+        ("core/types/conversion.omg", CONVERSION),
     ])
 }
 

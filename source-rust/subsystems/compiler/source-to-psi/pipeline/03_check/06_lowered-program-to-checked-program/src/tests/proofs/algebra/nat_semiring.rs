@@ -43,10 +43,10 @@ fn judged(source: &str) -> Vec<RouteVerdict> {
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         &[
-            ("nat.omg", "Nat", NAT),
-            ("nat.omg", "add", NAT),
-            ("nat.omg", "mul", NAT),
-            ("algebra.omg", "CommutativeSemiring", ALGEBRA),
+            ("math/nat.omg", "Nat", NAT),
+            ("math/nat.omg", "add", NAT),
+            ("math/nat.omg", "mul", NAT),
+            ("proof/algebra.omg", "CommutativeSemiring", ALGEBRA),
         ],
     );
     let prepared = crate::prepare_fixture(typed);
@@ -213,7 +213,7 @@ fn every_law_of_nat_but_division_and_gcd_is_judged() {
         &library_declarations(),
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
-        &[("algebra.omg", "CommutativeSemiring", ALGEBRA)],
+        &[("proof/algebra.omg", "CommutativeSemiring", ALGEBRA)],
     );
     let prepared = crate::prepare_fixture(typed);
     let scope = source_provenance::DependencyScope::Product;
