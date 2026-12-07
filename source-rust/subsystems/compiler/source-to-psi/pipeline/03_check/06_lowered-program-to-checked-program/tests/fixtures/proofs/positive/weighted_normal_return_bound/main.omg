@@ -1,0 +1,19 @@
+machine subtract_hundred(rest: u64) -> u64
+requires rest >= 100
+ensures embed(result) == embed(rest) - 100
+{ rest - 100 }
+
+machine increment(count: u64) -> u64
+requires count <= 9
+ensures embed(result) == embed(count) + 1
+{ count + 1 }
+
+machine consume(rest: u64, count: u64)
+requires embed(rest) + embed(count) * 100 <= 999
+{}
+
+machine advance(rest: u64, count: u64)
+requires rest >= 100 && count <= 9 && embed(rest) + embed(count) * 100 <= 999
+{
+    consume(subtract_hundred(rest), increment(count));
+}

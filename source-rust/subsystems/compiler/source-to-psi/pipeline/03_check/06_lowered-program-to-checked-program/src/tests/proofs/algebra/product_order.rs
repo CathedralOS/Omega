@@ -101,3 +101,34 @@ fn weighted_budget_can_exclude_the_digit_counters_upper_endpoint() {
         "{invalid:?}"
     );
 }
+
+const WEIGHTED_RETURNS: &str = include_str!(
+    "../../../../tests/fixtures/proofs/positive/weighted_normal_return_bound/main.omg"
+);
+
+#[test]
+fn weighted_bound_uses_both_normal_return_equations() {
+    let valid = judged(WEIGHTED_RETURNS, false);
+    assert!(matches!(valid, RouteVerdict::Accepted(_)), "{valid:?}");
+}
+
+#[test]
+fn weighted_bound_reports_a_counterexample_at_the_consuming_call() {
+    // Subtracting 99 raises a total of 999 to 1000 on this path.
+    let invalid = judged(&WEIGHTED_RETURNS.replace(" - 100", " - 99"), false);
+    let RouteVerdict::Rejected { unproved, .. } = &invalid else {
+        panic!("{invalid:?}");
+    };
+    let [row] = unproved.as_slice() else {
+        panic!("expected one unproved call requirement: {unproved:?}");
+    };
+    assert!(matches!(
+        row.kind,
+        terminal_check_tables::obligations::ObligationKind::CallRequirement { .. }
+    ));
+    assert!(
+        row.statement.contains("for call consume from advance"),
+        "{row:?}"
+    );
+    assert!(row.detail.contains("counterexample:"), "{row:?}");
+}
