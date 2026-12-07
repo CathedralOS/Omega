@@ -71,8 +71,10 @@ public data RegAllocPlan {
     param_places: [u8; 8];       // 8 B: PlaceId of non-erased params 0..7
     call_pos: [u16; 16];         // 32 B: inst indices of real calls (up to 16)
     callee_saved_mask: u32;      // 4 B: bitmask of callee-saved GPRs used
+    callee_saved_fp_mask: u32;   // 4 B: bitmask of callee-saved scalar FP regs used (AArch64 d8..d15)
     clobber_mask: u32;           // 4 B: bitmask of caller-saved GPRs clobbered by legacy ops
     callee_saved_count: u8;      // 1 B: popcount of callee_saved_mask
+    callee_saved_fp_count: u8;   // 1 B: popcount of callee_saved_fp_mask (0..=8)
     backedge_count: u8;          // 1 B: <= 8
     call_count: u8;              // 1 B: <= 16 (255 = saturated >16)
     param_count: u8;             // 1 B: non-erased param count (<= 8 for self-tail)
@@ -294,8 +296,9 @@ public machine callee_pool_reg(arch: u8, idx: u64) -> u8 terminates? {
     }
 }
 
-// FP/NEON pool: Win64 xmm0..xmm4 (5, xmm5 scratch, xmm6..xmm15 untouched);
-// SysV64 xmm0..xmm6 (7, xmm7 scratch); AArch64 v0..v6, v16..v29 (21, v7/v30/v31 scratch, v8..v15 untouched).
+// FP/NEON volatile pool: Win64 xmm0..xmm4 (5, xmm5 scratch, xmm6..xmm15 untouched);
+// SysV64 xmm0..xmm6 (7, xmm7 scratch); AArch64 v0..v6, v16..v29 (21, v7/v30/v31 scratch).
+// Callee-saved scalar FP pool: AArch64 d8..d15 (8 regs, low 64 bits only — never 128-bit SIMD!).
 machine fp_pool_len(arch: u8) -> u64 terminates? {
     transition arch {
         1 -> 5,
@@ -311,6 +314,24 @@ machine fp_pool_reg(arch: u8, idx: u64) -> u8 terminates? {
             _ -> match idx < 21 { true -> ((idx + 9) as u8), _ -> REG_NONE }
         },
         _ -> match idx < 7 { true -> (idx as u8), _ -> REG_NONE }
+    }
+}
+
+public machine is_fp_callee_saved(arch: u8, r: u8) -> bool terminates? {
+    arch == ARCH_A64 && r >= 8 && r <= 15
+}
+
+public machine fp_callee_pool_len(arch: u8) -> u64 terminates? {
+    transition arch == ARCH_A64 {
+        true -> 8,
+        _ -> 0
+    }
+}
+
+public machine fp_callee_pool_reg(arch: u8, idx: u64) -> u8 terminates? {
+    transition arch == ARCH_A64 && idx < 8 {
+        true -> ((8 + idx) as u8),
+        _ -> REG_NONE
     }
 }
 
@@ -725,8 +746,10 @@ public machine plan_regalloc(
 
     machine init_plan(ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
         plan.callee_saved_mask = 0;
+        plan.callee_saved_fp_mask = 0;
         plan.clobber_mask = 0;
         plan.callee_saved_count = 0;
+        plan.callee_saved_fp_count = 0;
         plan.backedge_count = 0;
         plan.call_count = 0;
         plan.param_count = 0;
@@ -1516,16 +1539,16 @@ public machine plan_regalloc(
         let erased: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
         let pf: u8 = plan.place_flags[pid];
         let _ok: bool = match !erased && plan.place_reg[pid] == REG_NONE {
-            true -> do_pr(arch, pid, pf, used_gpr, used_fp, plan),
+            true -> do_pr(arch, pid, pf, is_scalar_float_type(p.type_id), used_gpr, used_fp, plan),
             _ -> true
         };
         transition { _ -> promote_rest(prog, ir, arch, pid + 1, used_gpr, used_fp, plan) }
     }
-    machine do_pr(arch: u8, pid: u64, pf: u8, used_gpr: @mutable u32, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
+    machine do_pr(arch: u8, pid: u64, pf: u8, is_scalar_fp: bool, used_gpr: @mutable u32, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
     requires pid < 128 terminates? {
         transition {
             (pf & PF_ADDR_TAKEN) != 0 -> mark_stk_p(plan),
-            (pf & PF_FLOAT) != 0 -> alloc_fp_place(arch, pid, used_fp, plan),
+            (pf & PF_FLOAT) != 0 -> alloc_fp_place(arch, pid, is_scalar_fp, used_fp, plan),
             _ -> alloc_gpr_place(arch, pid, used_gpr, plan)
         }
     }
@@ -1533,13 +1556,40 @@ public machine plan_regalloc(
         plan.has_stack_place = 1;
         true
     }
-    machine alloc_fp_place(arch: u8, pid: u64, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
+    machine alloc_fp_place(arch: u8, pid: u64, is_scalar_fp: bool, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
     requires pid < 128 terminates? {
-        // Volatile XMM/V regs do not survive calls or SIMD scratch ops
-        transition plan.has_call != 0 || (plan.clobber_mask & 2147483648u32) != 0 {
-            true -> mark_stk_p(plan),
+        // Volatile XMM/V regs do not survive calls or SIMD scratch ops.
+        // On AArch64, scalar floats (f32/f64, low 64 bits only — never 128-bit SIMD)
+        // can live in callee-saved d8..d15 across calls.
+        transition {
+            (plan.clobber_mask & 2147483648u32) != 0 -> mark_stk_p(plan),
+            plan.has_call != 0 && arch == ARCH_A64 && is_scalar_fp -> try_fp_cs_p(arch, pid, 0, used_fp, plan),
+            plan.has_call != 0 -> mark_stk_p(plan),
             _ -> try_fp_p(arch, pid, 0, used_fp, plan)
         }
+    }
+    machine try_fp_cs_p(arch: u8, pid: u64, idx: u64, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
+    requires pid < 128 terminates? {
+        transition idx < fp_callee_pool_len(arch) && idx < 8 {
+            true -> chk_fp_cs_p(arch, pid, idx, used_fp, plan),
+            _ -> mark_stk_p(plan)
+        }
+    }
+    machine chk_fp_cs_p(arch: u8, pid: u64, idx: u64, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
+    requires pid < 128, idx < 8 terminates? {
+        let r: u8 = fp_callee_pool_reg(arch, idx);
+        let b: u32 = bit_u32(r);
+        transition r != REG_NONE && ($used_fp & b) == 0 {
+            true -> set_fp_cs_p(arch, pid, r, b, used_fp, plan),
+            _ -> try_fp_cs_p(arch, pid, idx + 1, used_fp, plan)
+        }
+    }
+    machine set_fp_cs_p(arch: u8, pid: u64, r: u8, b: u32, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
+    requires pid < 128 terminates? {
+        plan.place_reg[pid] = r;
+        $used_fp = $used_fp | b;
+        record_fp_cs(arch, r, plan);
+        true
     }
     machine try_fp_p(arch: u8, pid: u64, idx: u64, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
     requires pid < 128 terminates? {
@@ -1628,6 +1678,13 @@ public machine plan_regalloc(
         let is_new: bool = is_cs && (plan.callee_saved_mask & b) == 0;
         plan.callee_saved_mask = match is_new { true -> (plan.callee_saved_mask | b), _ -> plan.callee_saved_mask };
         plan.callee_saved_count = match is_new && plan.callee_saved_count < 32 { true -> (plan.callee_saved_count + 1), _ -> plan.callee_saved_count };
+    }
+    machine record_fp_cs(arch: u8, r: u8, plan: @mutable RegAllocPlan) terminates? {
+        let b: u32 = bit_u32(r);
+        let is_cs: bool = is_fp_callee_saved(arch, r);
+        let is_new: bool = is_cs && (plan.callee_saved_fp_mask & b) == 0;
+        plan.callee_saved_fp_mask = match is_new { true -> (plan.callee_saved_fp_mask | b), _ -> plan.callee_saved_fp_mask };
+        plan.callee_saved_fp_count = match is_new && plan.callee_saved_fp_count < 8 { true -> (plan.callee_saved_fp_count + 1), _ -> plan.callee_saved_fp_count };
     }
 
     // --- Pass 7: Linear-Scan Register Allocation for `Val`s ---
@@ -1719,7 +1776,7 @@ public machine plan_regalloc(
         let coal_r: u8 = try_coalesce_read(ir, arch, start as u64, is_fp, xcall, plan);
         transition {
             coal_r != REG_NONE -> assign_coalesced(v, coal_r, plan),
-            is_fp -> alloc_fp_val(arch, v, start, end_i, xcall, pf_mask, af, af_c, plan),
+            is_fp -> alloc_fp_val(ir, arch, v, start, end_i, xcall, pf_mask, af, af_c, plan),
             _ -> alloc_gpr_val(arch, v, start, end_i, xcall, pg_mask, ag, ag_c, plan)
         }
     }
@@ -1742,10 +1799,14 @@ public machine plan_regalloc(
         let pr: u8 = plan.place_reg[pid];
         let pf: u8 = plan.place_flags[pid];
         let p_is_fp: bool = (pf & PF_FLOAT) != 0;
+        let cs_ok: bool = match is_fp {
+            true -> is_fp_callee_saved(arch, pr),
+            _ -> is_callee_saved(arch, pr)
+        };
         let ok: bool = pr != REG_NONE
             && (pf & PF_WRITTEN) == 0
             && p_is_fp == is_fp
-            && (!xcall || (!is_fp && is_callee_saved(arch, pr)));
+            && (!xcall || cs_ok);
         transition ok { true -> pr, _ -> REG_NONE }
     }
     machine assign_coalesced(v: u64, r: u8, plan: @mutable RegAllocPlan) -> bool
@@ -1898,6 +1959,7 @@ public machine plan_regalloc(
         mask
     }
     machine alloc_fp_val(
+        ir: @|fir|::FlatIR,
         arch: u8,
         v: u64,
         start: u16,
@@ -1910,10 +1972,41 @@ public machine plan_regalloc(
     ) -> bool
     requires v < 1024 terminates? {
         let _e: u16 = end_i;
-        transition xcall || (plan.clobber_mask & 2147483648u32) != 0 {
-            true -> mark_val_spill(plan),
+        let is_scalar_fp: bool = is_scalar_float_type(ir.vals[v].type_id);
+        transition {
+            (plan.clobber_mask & 2147483648u32) != 0 -> mark_val_spill(plan),
+            xcall && arch == ARCH_A64 && is_scalar_fp -> try_alloc_fp_cs(arch, v, start, pf_mask, af, af_c, plan),
+            xcall -> mark_val_spill(plan),
             _ -> try_alloc_fp(arch, v, start, pf_mask, af, af_c, plan)
         }
+    }
+    machine try_alloc_fp_cs(arch: u8, v: u64, start: u16, pf_mask: u32, af: @mutable [u16; 24], af_c: @mutable u64, plan: @mutable RegAllocPlan) -> bool
+    requires v < 1024 terminates? {
+        let busy: u32 = expire_fp(start, af, af_c, plan) | pf_mask;
+        let r: u8 = scan_fp_cs(arch, 0, busy);
+        transition r != REG_NONE {
+            true -> assign_fp_cs_v(arch, v, r, af, af_c, plan),
+            _ -> mark_val_spill(plan)
+        }
+    }
+    machine scan_fp_cs(arch: u8, i: u64, busy: u32) -> u8 terminates? {
+        transition i < fp_callee_pool_len(arch) && i < 8 {
+            true -> chk_sf_cs(arch, i, busy),
+            _ -> REG_NONE
+        }
+    }
+    machine chk_sf_cs(arch: u8, i: u64, busy: u32) -> u8
+    requires i < 8 terminates? {
+        let r: u8 = fp_callee_pool_reg(arch, i);
+        transition r != REG_NONE && (busy & bit_u32(r)) == 0 {
+            true -> r,
+            _ -> scan_fp_cs(arch, i + 1, busy)
+        }
+    }
+    machine assign_fp_cs_v(arch: u8, v: u64, r: u8, af: @mutable [u16; 24], af_c: @mutable u64, plan: @mutable RegAllocPlan) -> bool
+    requires v < 1024 terminates? {
+        record_fp_cs(arch, r, plan);
+        assign_fp_v(v, r, af, af_c, plan)
     }
     machine try_alloc_fp(arch: u8, v: u64, start: u16, pf_mask: u32, af: @mutable [u16; 24], af_c: @mutable u64, plan: @mutable RegAllocPlan) -> bool
     requires v < 1024 terminates? {
@@ -1961,6 +2054,7 @@ public machine plan_regalloc(
             && plan.has_stack_place == 0
             && plan.has_spilled_val == 0
             && plan.callee_saved_count == 0
+            && plan.callee_saved_fp_count == 0
             && plan.has_stack_param == 0
             && plan.has_special_frame == 0
             && !self_sret;
