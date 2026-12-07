@@ -1,0 +1,153 @@
+use simd/simd.omg as simd;
+
+// Lane-wise truth masks matching SIMD comparison hardware representations.
+// Each lane in a canonical mask is all-ones (true) or all-zeros (false).
+public data Mask<T, const N: u64> {
+    lanes: [T; N];
+}
+
+machine bool_to_u8_lane(flag: bool) -> u8 {
+    transition flag {
+        true -> (255u8),
+        false -> (0u8)
+    }
+}
+
+machine bit_to_u8_lane(bits: u64, shift: u64) -> u8
+requires shift < 64u64 {
+    transition ((bits >> shift) & 1u64) != 0u64 {
+        true -> (255u8),
+        false -> (0u8)
+    }
+}
+
+public machine splat_u8x16(value: bool) -> Mask<u8, 16> {
+    let lane: u8 = bool_to_u8_lane(value);
+    Mask {
+        lanes: [
+            lane, lane, lane, lane, lane, lane, lane, lane,
+            lane, lane, lane, lane, lane, lane, lane, lane
+        ]
+    }
+}
+
+public machine from_raw_u8x16(lanes: @|simd|::Lanes<u8, 16>) -> Mask<u8, 16> {
+    Mask { lanes: lanes.values }
+}
+
+public machine from_bools_u8x16(flags: @[bool; 16]) -> Mask<u8, 16> {
+    Mask {
+        lanes: [
+            bool_to_u8_lane(flags[0]),
+            bool_to_u8_lane(flags[1]),
+            bool_to_u8_lane(flags[2]),
+            bool_to_u8_lane(flags[3]),
+            bool_to_u8_lane(flags[4]),
+            bool_to_u8_lane(flags[5]),
+            bool_to_u8_lane(flags[6]),
+            bool_to_u8_lane(flags[7]),
+            bool_to_u8_lane(flags[8]),
+            bool_to_u8_lane(flags[9]),
+            bool_to_u8_lane(flags[10]),
+            bool_to_u8_lane(flags[11]),
+            bool_to_u8_lane(flags[12]),
+            bool_to_u8_lane(flags[13]),
+            bool_to_u8_lane(flags[14]),
+            bool_to_u8_lane(flags[15])
+        ]
+    }
+}
+
+public machine to_bytes_u8x16(mask: @Mask<u8, 16>) -> |simd|::Lanes<u8, 16> {
+    |simd|::Lanes { values: mask.lanes }
+}
+
+public machine and_u8x16(left: @Mask<u8, 16>, right: @Mask<u8, 16>) -> Mask<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpand_u8x16 out, left.lanes, right.lanes }
+    Mask { lanes: out }
+}
+
+public machine or_u8x16(left: @Mask<u8, 16>, right: @Mask<u8, 16>) -> Mask<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpor out, left.lanes, right.lanes }
+    Mask { lanes: out }
+}
+
+public machine xor_u8x16(left: @Mask<u8, 16>, right: @Mask<u8, 16>) -> Mask<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpxor out, left.lanes, right.lanes }
+    Mask { lanes: out }
+}
+
+public machine not_u8x16(mask: @Mask<u8, 16>) -> Mask<u8, 16> {
+    let ones: [u8; 16] = [
+        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
+    ];
+    mutable out: [u8; 16];
+    asm { vpxor out, mask.lanes, ones }
+    Mask { lanes: out }
+}
+
+public machine to_bitmask_u8x16(mask: @Mask<u8, 16>) -> u64 {
+    mutable bits: [u32; 1];
+    asm { vpmovmskb bits, mask.lanes }
+    bits[0] as u64
+}
+
+public machine from_bitmask_u8x16(bits: u64) -> Mask<u8, 16> {
+    Mask {
+        lanes: [
+            bit_to_u8_lane(bits, 0u64),
+            bit_to_u8_lane(bits, 1u64),
+            bit_to_u8_lane(bits, 2u64),
+            bit_to_u8_lane(bits, 3u64),
+            bit_to_u8_lane(bits, 4u64),
+            bit_to_u8_lane(bits, 5u64),
+            bit_to_u8_lane(bits, 6u64),
+            bit_to_u8_lane(bits, 7u64),
+            bit_to_u8_lane(bits, 8u64),
+            bit_to_u8_lane(bits, 9u64),
+            bit_to_u8_lane(bits, 10u64),
+            bit_to_u8_lane(bits, 11u64),
+            bit_to_u8_lane(bits, 12u64),
+            bit_to_u8_lane(bits, 13u64),
+            bit_to_u8_lane(bits, 14u64),
+            bit_to_u8_lane(bits, 15u64)
+        ]
+    }
+}
+
+public machine any_u8x16(mask: @Mask<u8, 16>) -> bool {
+    to_bitmask_u8x16(mask) != 0u64
+}
+
+public machine all_u8x16(mask: @Mask<u8, 16>) -> bool {
+    to_bitmask_u8x16(mask) == 65535u64
+}
+
+public machine test_u8x16(mask: @Mask<u8, 16>, index: u64) -> bool
+requires index < 16u64 {
+    (mask.lanes[index] & 128u8) != 0u8
+}
+
+public machine select_u8x16(
+    mask: @Mask<u8, 16>,
+    when_true: @|simd|::Lanes<u8, 16>,
+    when_false: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    let ones: [u8; 16] = [
+        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
+    ];
+    mutable inv_mask: [u8; 16];
+    mutable t_part: [u8; 16];
+    mutable f_part: [u8; 16];
+    mutable out: [u8; 16];
+    asm { vpxor inv_mask, mask.lanes, ones }
+    asm { vpand_u8x16 t_part, when_true.values, mask.lanes }
+    asm { vpand_u8x16 f_part, when_false.values, inv_mask }
+    asm { vpor out, t_part, f_part }
+    |simd|::Lanes { values: out }
+}
