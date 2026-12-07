@@ -42,10 +42,15 @@ pub enum AsmRegisterOperation {
     SystemWrite(AsmSystemRegister),
     PortRead,
     PortWrite,
+    PortRead16,
+    PortWrite16,
+    PortRead32,
+    PortWrite32,
     ModelSpecificRead,
     ModelSpecificWrite,
     /// Write a compiler-sealed symbolic entry-stub identity to an admitted MSR (`IA32_LSTAR`).
     ModelSpecificEntryWrite,
+    TimeStampCounterRead,
     GlobalDescriptorTable(AsmGlobalDescriptorTableOperation), // Native descriptor access; byte loan retained separately.
     TaskRegisterActivate,
     TaskRegisterRead,
@@ -86,9 +91,14 @@ impl AsmRegisterOperation {
             Self::SystemWrite(register) => 0x100 | register.catalog_id() as u16,
             Self::PortRead => 0x200,
             Self::PortWrite => 0x201,
+            Self::PortRead16 => 0x202,
+            Self::PortWrite16 => 0x203,
+            Self::PortRead32 => 0x204,
+            Self::PortWrite32 => 0x205,
             Self::ModelSpecificRead => 0x300,
             Self::ModelSpecificWrite => 0x301,
             Self::ModelSpecificEntryWrite => 0x302,
+            Self::TimeStampCounterRead => 0x303,
         }
     }
 
@@ -145,9 +155,14 @@ impl AsmRegisterOperation {
             0x505 => return Some(Self::MemoryFence(AsmFenceKind::Aarch64Full)),
             0x200 => return Some(Self::PortRead),
             0x201 => return Some(Self::PortWrite),
+            0x202 => return Some(Self::PortRead16),
+            0x203 => return Some(Self::PortWrite16),
+            0x204 => return Some(Self::PortRead32),
+            0x205 => return Some(Self::PortWrite32),
             0x300 => return Some(Self::ModelSpecificRead),
             0x301 => return Some(Self::ModelSpecificWrite),
             0x302 => return Some(Self::ModelSpecificEntryWrite),
+            0x303 => return Some(Self::TimeStampCounterRead),
             _ => {}
         }
         let Some(register) = AsmSystemRegister::from_catalog_id((tag & 0xff) as u8) else {
@@ -166,8 +181,13 @@ impl AsmRegisterOperation {
             "asm#swapgs" => return Some(Self::SwapGsBase),
             "asm#port_in" => return Some(Self::PortRead),
             "asm#port_out" => return Some(Self::PortWrite),
+            "asm#port_in16" => return Some(Self::PortRead16),
+            "asm#port_out16" => return Some(Self::PortWrite16),
+            "asm#port_in32" => return Some(Self::PortRead32),
+            "asm#port_out32" => return Some(Self::PortWrite32),
             "asm#rdmsr" => return Some(Self::ModelSpecificRead),
             "asm#wrmsr" => return Some(Self::ModelSpecificWrite),
+            "asm#rdtsc" => return Some(Self::TimeStampCounterRead),
             _ => {}
         }
         if let Some(kind) = AsmInterruptControlKind::from_intrinsic_name(name) {
@@ -184,7 +204,10 @@ impl AsmRegisterOperation {
     pub const fn requires_service_authority(self) -> bool {
         !matches!(
             self,
-            Self::SystemRead(AsmSystemRegister::Rflags) | Self::MemoryFence(_) | Self::FxState(_)
+            Self::SystemRead(AsmSystemRegister::Rflags)
+                | Self::TimeStampCounterRead
+                | Self::MemoryFence(_)
+                | Self::FxState(_)
         )
     }
 
@@ -209,14 +232,17 @@ impl AsmRegisterOperation {
             Self::TaskRegisterRead | Self::SegmentRead(_) => &[],
             Self::SegmentReload(_) => &[U64, U16, U64, U64],
             Self::SystemRead(_)
+            | Self::TimeStampCounterRead
             | Self::ProcessorHalt
             | Self::SwapGsBase
             | Self::SoftwareInterrupt(_)
             | Self::InterruptControl(_)
             | Self::MemoryFence(_) => &[],
             Self::SystemWrite(_) | Self::GlobalDescriptorTable(_) | Self::FxState(_) => &[U64],
-            Self::PortRead => &[U16],
+            Self::PortRead | Self::PortRead16 | Self::PortRead32 => &[U16],
             Self::PortWrite => &[U16, U8],
+            Self::PortWrite16 => &[U16, U16],
+            Self::PortWrite32 => &[U16, U32],
             Self::ModelSpecificRead | Self::ModelSpecificEntryWrite => &[U32],
             Self::ModelSpecificWrite => &[U32, U64],
         }
@@ -224,11 +250,16 @@ impl AsmRegisterOperation {
 
     pub const fn result_carrier(self) -> Option<AsmRegisterCarrier> {
         match self {
-            Self::SystemRead(_) | Self::ModelSpecificRead => Some(AsmRegisterCarrier::U64),
+            Self::SystemRead(_) | Self::ModelSpecificRead | Self::TimeStampCounterRead => {
+                Some(AsmRegisterCarrier::U64)
+            }
             Self::PortRead | Self::TaskRegisterActivate | Self::SegmentReload(_) => {
                 Some(AsmRegisterCarrier::U8)
             }
-            Self::TaskRegisterRead | Self::SegmentRead(_) => Some(AsmRegisterCarrier::U16),
+            Self::PortRead16 | Self::TaskRegisterRead | Self::SegmentRead(_) => {
+                Some(AsmRegisterCarrier::U16)
+            }
+            Self::PortRead32 => Some(AsmRegisterCarrier::U32),
             _ => None,
         }
     }
@@ -248,7 +279,12 @@ impl AsmRegisterOperation {
             Self::SystemRead(_)
             | Self::PortRead
             | Self::PortWrite
+            | Self::PortRead16
+            | Self::PortWrite16
+            | Self::PortRead32
+            | Self::PortWrite32
             | Self::ModelSpecificRead
+            | Self::TimeStampCounterRead
             | Self::ProcessorHalt
             | Self::SwapGsBase
             | Self::SoftwareInterrupt(_)

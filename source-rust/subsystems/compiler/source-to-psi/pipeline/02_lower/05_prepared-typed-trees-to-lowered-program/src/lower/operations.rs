@@ -674,8 +674,17 @@ impl Lowering<'_> {
                     (AsmRegisterOperation::PortRead, [port]) => {
                         terminal_psi::RegisterAccessEvent::PortRead { port: *port }
                     }
+                    (AsmRegisterOperation::PortRead16, [port]) => {
+                        terminal_psi::RegisterAccessEvent::PortRead16 { port: *port }
+                    }
+                    (AsmRegisterOperation::PortRead32, [port]) => {
+                        terminal_psi::RegisterAccessEvent::PortRead32 { port: *port }
+                    }
                     (AsmRegisterOperation::ModelSpecificRead, [index]) => {
                         terminal_psi::RegisterAccessEvent::ModelSpecificRead { index: *index }
+                    }
+                    (AsmRegisterOperation::TimeStampCounterRead, []) => {
+                        terminal_psi::RegisterAccessEvent::TimeStampCounterRead
                     }
                     _ => {
                         return Err(self.internal(

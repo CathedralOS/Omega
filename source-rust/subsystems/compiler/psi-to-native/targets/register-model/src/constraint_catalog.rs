@@ -105,6 +105,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub model_specific_write: Option<RegisterConstraintKey>,
     pub processor_halt: Option<RegisterConstraintKey>,
     pub swap_gs_base: Option<RegisterConstraintKey>,
+    pub time_stamp_counter_read: Option<RegisterConstraintKey>,
     pub software_interrupt: Option<RegisterConstraintKey>,
     pub interrupt_control: Option<RegisterConstraintKey>,
     pub memory_fence: Option<RegisterConstraintKey>,

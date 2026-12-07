@@ -77,6 +77,20 @@ pub(crate) fn decode_register_access(
             port: reader.id("ValueId")?,
             value: reader.id("ValueId")?,
         },
+        RegisterOperation::PortRead16 => RegisterAccessEvent::PortRead16 {
+            port: reader.id("ValueId")?,
+        },
+        RegisterOperation::PortWrite16 => RegisterAccessEvent::PortWrite16 {
+            port: reader.id("ValueId")?,
+            value: reader.id("ValueId")?,
+        },
+        RegisterOperation::PortRead32 => RegisterAccessEvent::PortRead32 {
+            port: reader.id("ValueId")?,
+        },
+        RegisterOperation::PortWrite32 => RegisterAccessEvent::PortWrite32 {
+            port: reader.id("ValueId")?,
+            value: reader.id("ValueId")?,
+        },
         RegisterOperation::ModelSpecificRead => RegisterAccessEvent::ModelSpecificRead {
             index: reader.id("ValueId")?,
         },
@@ -90,6 +104,7 @@ pub(crate) fn decode_register_access(
                 target: reader.id("MachineId")?,
             }
         }
+        RegisterOperation::TimeStampCounterRead => RegisterAccessEvent::TimeStampCounterRead,
     };
     Ok(OperationKind::RegisterAccess { service, event })
 }

@@ -274,6 +274,16 @@ pub fn x86_64_register_constraint_catalog(
             .into_iter()
             .flat_map(|name| view(name).units.iter().copied()),
     );
+    let mut time_stamp_counter_read = instruction_row(
+        RegisterConstraintId(0),
+        crate::X86_64_TIME_STAMP_COUNTER_READ,
+        vec![allocatable(0, Access::Def, GPR64)],
+    );
+    time_stamp_counter_read.clobbers = sorted_units(
+        ["rax", "rdx"]
+            .into_iter()
+            .flat_map(|name| view(name).units.iter().copied()),
+    );
     let mut flags_restore = instruction_row(
         RegisterConstraintId(0),
         crate::X86_64_FLAGS_RESTORE,
@@ -565,6 +575,7 @@ pub fn x86_64_register_constraint_catalog(
             crate::X86_64_SWAP_GS_BASE,
             Vec::new(),
         ),
+        time_stamp_counter_read,
         instruction_row(
             RegisterConstraintId(0),
             crate::X86_64_SOFTWARE_INTERRUPT,

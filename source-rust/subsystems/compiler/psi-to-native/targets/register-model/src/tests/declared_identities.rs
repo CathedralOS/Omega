@@ -163,6 +163,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         model_specific_write: None,
         processor_halt: None,
         swap_gs_base: None,
+        time_stamp_counter_read: None,
         software_interrupt: None,
         interrupt_control: None,
         memory_fence: None,

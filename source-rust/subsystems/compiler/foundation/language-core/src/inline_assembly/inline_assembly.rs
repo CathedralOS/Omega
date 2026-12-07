@@ -83,6 +83,10 @@ pub enum AsmInstructionShape {
     SoftwareInterrupt,
     PortOut,
     PortIn,
+    PortOut16,
+    PortIn16,
+    PortOut32,
+    PortIn32,
     RegisterMove, // Data move between writable Omega place and readable value.
     MemoryTransfer(AsmMemoryTransferKind),
     MemoryFence(AsmFenceKind),
@@ -91,6 +95,7 @@ pub enum AsmInstructionShape {
     FlagsRestore,
     MsrRead,
     MsrWrite,
+    TimeStampCounterRead,
     ControlRegisterRead(AsmControlRegister),
     ControlRegisterWrite(AsmControlRegister),
     SystemRegisterRead(AsmSystemRegister),
@@ -903,6 +908,14 @@ const PORT_OUT_OPERANDS: &[AsmOperandConstraint] = &[
     AsmOperandConstraint::read("port", "dx", "u16", u16::MAX as u64),
     AsmOperandConstraint::read("value", "al", "u8", u8::MAX as u64),
 ];
+const PORT_OUT16_OPERANDS: &[AsmOperandConstraint] = &[
+    AsmOperandConstraint::read("port", "dx", "u16", u16::MAX as u64),
+    AsmOperandConstraint::read("value", "ax", "u16", u16::MAX as u64),
+];
+const PORT_OUT32_OPERANDS: &[AsmOperandConstraint] = &[
+    AsmOperandConstraint::read("port", "dx", "u16", u16::MAX as u64),
+    AsmOperandConstraint::read("value", "eax", "u32", u32::MAX as u64),
+];
 const SOFTWARE_INTERRUPT_OPERANDS: &[AsmOperandConstraint] = &[AsmOperandConstraint::read(
     "vector",
     "imm8",
@@ -911,6 +924,14 @@ const SOFTWARE_INTERRUPT_OPERANDS: &[AsmOperandConstraint] = &[AsmOperandConstra
 )];
 const PORT_IN_OPERANDS: &[AsmOperandConstraint] = &[
     AsmOperandConstraint::write_place("destination", "al", "u8"),
+    AsmOperandConstraint::read("port", "dx", "u16", u16::MAX as u64),
+];
+const PORT_IN16_OPERANDS: &[AsmOperandConstraint] = &[
+    AsmOperandConstraint::write_place("destination", "ax", "u16"),
+    AsmOperandConstraint::read("port", "dx", "u16", u16::MAX as u64),
+];
+const PORT_IN32_OPERANDS: &[AsmOperandConstraint] = &[
+    AsmOperandConstraint::write_place("destination", "eax", "u32"),
     AsmOperandConstraint::read("port", "dx", "u16", u16::MAX as u64),
 ];
 const FLAGS_SNAPSHOT_OPERANDS: &[AsmOperandConstraint] = &[AsmOperandConstraint::write_place(
@@ -931,6 +952,11 @@ const MSR_WRITE_OPERANDS: &[AsmOperandConstraint] = &[
     AsmOperandConstraint::read("MSR index", "ecx", "u32", u32::MAX as u64),
     AsmOperandConstraint::read("value", "edx:eax", "u64", u64::MAX),
 ];
+const RDTSC_OPERANDS: &[AsmOperandConstraint] = &[AsmOperandConstraint::write_place(
+    "destination",
+    "edx:eax",
+    "u64",
+)];
 
 const fn register_destination_operand(target_register: &'static str) -> AsmOperandConstraint {
     AsmOperandConstraint::write_place("destination", target_register, "u64")
@@ -946,6 +972,7 @@ const PORT_IN_CLOBBERS: &[&str] = &["rax", "rdx", "r10", "r15"];
 const FLAGS_OPERAND_CLOBBERS: &[&str] = &["r10", "r15"];
 const MSR_READ_CLOBBERS: &[&str] = &["rax", "rcx", "rdx", "r10", "r11", "r15"];
 const MSR_WRITE_CLOBBERS: &[&str] = &["rax", "rcx", "rdx", "r10", "r11", "r15"];
+const RDTSC_CLOBBERS: &[&str] = &["rax", "rdx"];
 const CONTROL_REGISTER_READ_CLOBBERS: &[&str] = &["r10", "r15"];
 const CONTROL_REGISTER_WRITE_CLOBBERS: &[&str] = &["rax", "r10", "r11", "r15"];
 const SYSTEM_REGISTER_READ_CLOBBERS: &[&str] = &["x9", "x15"];
@@ -1041,10 +1068,15 @@ pub fn asm_intrinsic_mnemonic(intrinsic_name: &str) -> Option<&'static str> {
         "asm#sysretq" => Some("sysretq"),
         "asm#port_out" => Some("out"),
         "asm#port_in" => Some("in"),
+        "asm#port_out16" => Some("outw"),
+        "asm#port_in16" => Some("inw"),
+        "asm#port_out32" => Some("outl"),
+        "asm#port_in32" => Some("inl"),
         "asm#pushfq" => Some("pushfq"),
         "asm#popfq" => Some("popfq"),
         "asm#rdmsr" => Some("rdmsr"),
         "asm#wrmsr" => Some("wrmsr"),
+        "asm#rdtsc" => Some("rdtsc"),
         _ => None,
     }
 }
@@ -1066,7 +1098,8 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
     use AsmInstructionShape::{
         CacheOperation, DerivedExit, DescriptorTableLoad, FlagsRestore, FlagsSnapshot, Halt,
         InstructionSerialization, InterruptControl, JumpState, MemoryTransfer, MsrRead, MsrWrite,
-        PortIn, PortOut, RegisterMove, SchedulingHint, SoftwareInterrupt, SwapGsBase,
+        PortIn, PortIn16, PortIn32, PortOut, PortOut16, PortOut32, RegisterMove, SchedulingHint,
+        SoftwareInterrupt, SwapGsBase, TimeStampCounterRead,
     };
     use AsmInterruptControlKind::{Disable, Enable};
     use AsmInterruptFlagEffect::{
@@ -1233,6 +1266,61 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
             interrupt_flag_effect: NoInterruptChange,
             flags_data_flow: NoFlagsDataFlow,
             clobbers: PORT_IN_CLOBBERS,
+        }),
+        "outw" => Contract(AsmInstructionContract {
+            availability: UserChecked,
+            shape: PortOut16,
+            target: X86_64,
+            required_authority: PortIoAuthority,
+            operands: PORT_OUT16_OPERANDS,
+            memory_ordering: NoOrdering,
+            interrupt_flag_effect: NoInterruptChange,
+            flags_data_flow: NoFlagsDataFlow,
+            clobbers: PORT_OUT_CLOBBERS,
+        }),
+        "inw" => Contract(AsmInstructionContract {
+            availability: UserChecked,
+            shape: PortIn16,
+            target: X86_64,
+            required_authority: PortIoAuthority,
+            operands: PORT_IN16_OPERANDS,
+            memory_ordering: NoOrdering,
+            interrupt_flag_effect: NoInterruptChange,
+            flags_data_flow: NoFlagsDataFlow,
+            clobbers: PORT_IN_CLOBBERS,
+        }),
+        "outl" => Contract(AsmInstructionContract {
+            availability: UserChecked,
+            shape: PortOut32,
+            target: X86_64,
+            required_authority: PortIoAuthority,
+            operands: PORT_OUT32_OPERANDS,
+            memory_ordering: NoOrdering,
+            interrupt_flag_effect: NoInterruptChange,
+            flags_data_flow: NoFlagsDataFlow,
+            clobbers: PORT_OUT_CLOBBERS,
+        }),
+        "inl" => Contract(AsmInstructionContract {
+            availability: UserChecked,
+            shape: PortIn32,
+            target: X86_64,
+            required_authority: PortIoAuthority,
+            operands: PORT_IN32_OPERANDS,
+            memory_ordering: NoOrdering,
+            interrupt_flag_effect: NoInterruptChange,
+            flags_data_flow: NoFlagsDataFlow,
+            clobbers: PORT_IN_CLOBBERS,
+        }),
+        "rdtsc" => Contract(AsmInstructionContract {
+            availability: UserChecked,
+            shape: TimeStampCounterRead,
+            target: X86_64,
+            required_authority: NoAuthority,
+            operands: RDTSC_OPERANDS,
+            memory_ordering: NoOrdering,
+            interrupt_flag_effect: NoInterruptChange,
+            flags_data_flow: NoFlagsDataFlow,
+            clobbers: RDTSC_CLOBBERS,
         }),
         "lfence" => Contract(AsmInstructionContract::memory_fence(Load)),
         "sfence" => Contract(AsmInstructionContract::memory_fence(Store)),

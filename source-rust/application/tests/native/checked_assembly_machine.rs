@@ -1225,3 +1225,167 @@ public machine main() {}
         "non-constant int v must refuse:\n{report}"
     );
 }
+
+#[test]
+fn port_io_16_32_and_rdtsc_enforce_authority_and_execute_natively() {
+    use terminal_psi::{OperationKind, RegisterAccessEvent};
+
+    let positive = r#"
+use {omega}/language/core/hardware/assembly.omg as assembly;
+
+machine read_port16(port: u16) -> u16 reaches |assembly|::PortIo {
+    mutable v: u16 = 0u16;
+    asm { inw v, port }
+    v
+}
+
+machine write_port16(port: u16, val: u16) reaches |assembly|::PortIo {
+    asm { outw port, val }
+}
+
+machine read_port32(port: u16) -> u32 reaches |assembly|::PortIo {
+    mutable v: u32 = 0u32;
+    asm { inl v, port }
+    v
+}
+
+machine write_port32(port: u16, val: u32) reaches |assembly|::PortIo {
+    asm { outl port, val }
+}
+
+machine read_tsc() -> u64 reaches none {
+    mutable t: u64 = 0u64;
+    asm { rdtsc t }
+    t
+}
+
+machine ok() reaches none {}
+
+machine fail() reaches none crashes? Trap {
+    crash Trap;
+}
+
+public machine main() reaches none crashes? Trap {
+    let t1: u64 = read_tsc();
+    let t2: u64 = read_tsc();
+    transition t1 > 0u64 && t2 >= t1 {
+        true -> ok(),
+        false -> fail()
+    }
+}
+"#;
+    let scratch = stage_source(positive);
+    let psi_out = project::omega(
+        scratch.path(),
+        &[
+            "--emit-psi",
+            "port_tsc.psi",
+            "--target",
+            "linux_x86_64",
+            "main.omg",
+        ],
+    );
+    assert!(
+        psi_out.status.success(),
+        "emit-psi for 16/32-bit port I/O and rdtsc failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&psi_out.stdout),
+        String::from_utf8_lossy(&psi_out.stderr),
+    );
+    let psi_bytes = std::fs::read(scratch.path().join("port_tsc.psi")).unwrap();
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&psi_bytes).unwrap();
+    let has_event = |pred: &dyn Fn(&RegisterAccessEvent) -> bool| {
+        artifact.view().module().machines.iter().any(|m| {
+            m.blocks.iter().any(|b| {
+                b.operations.iter().any(|op| {
+                    matches!(
+                        &op.kind,
+                        OperationKind::RegisterAccess { event, .. } if pred(event)
+                    )
+                })
+            })
+        })
+    };
+    assert!(has_event(&|e| matches!(
+        e,
+        RegisterAccessEvent::PortRead16 { .. }
+    )));
+    assert!(has_event(&|e| matches!(
+        e,
+        RegisterAccessEvent::PortWrite16 { .. }
+    )));
+    assert!(has_event(&|e| matches!(
+        e,
+        RegisterAccessEvent::PortRead32 { .. }
+    )));
+    assert!(has_event(&|e| matches!(
+        e,
+        RegisterAccessEvent::PortWrite32 { .. }
+    )));
+    assert!(has_event(&|e| matches!(
+        e,
+        RegisterAccessEvent::TimeStampCounterRead
+    )));
+
+    // Build and execute native x86-64 binary verifying rdtsc returns monotonic non-zero ticks.
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let out_dir = scratch.path().join("out");
+        let build_out = project::omega(
+            scratch.path(),
+            &[
+                "--target",
+                "linux_x86_64",
+                "--build-dir",
+                out_dir.to_str().unwrap(),
+                "main.omg",
+            ],
+        );
+        assert!(
+            build_out.status.success(),
+            "native build for rdtsc failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&build_out.stdout),
+            String::from_utf8_lossy(&build_out.stderr),
+        );
+        let exe = out_dir.join("omega-program");
+        let run = std::process::Command::new(&exe).output().unwrap();
+        assert!(
+            run.status.success(),
+            "native rdtsc binary failed: status={:?} stderr={}",
+            run.status.code(),
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+
+    // Negative 1: inw without PortIo must refuse.
+    let no_port_inw = r#"
+use {omega}/language/core/hardware/assembly.omg as assembly;
+
+machine bad_inw(port: u16) -> u16 reaches none {
+    mutable v: u16 = 0u16;
+    asm { inw v, port }
+    v
+}
+
+public machine main() {}
+"#;
+    let (status, report) = check_x86_source(no_port_inw);
+    assert!(
+        !status.status.success(),
+        "inw without PortIo must refuse:\n{report}"
+    );
+
+    // Negative 2: outl without PortIo must refuse.
+    let no_port_outl = r#"
+use {omega}/language/core/hardware/assembly.omg as assembly;
+
+machine bad_outl(port: u16, val: u32) reaches none {
+    asm { outl port, val }
+}
+
+public machine main() {}
+"#;
+    let (status, report) = check_x86_source(no_port_outl);
+    assert!(
+        !status.status.success(),
+        "outl without PortIo must refuse:\n{report}"
+    );
+}

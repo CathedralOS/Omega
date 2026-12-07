@@ -30,6 +30,20 @@ pub enum RegisterAccessEvent<Operand = ValueId> {
         port: Operand,
         value: Operand,
     },
+    PortRead16 {
+        port: Operand,
+    },
+    PortWrite16 {
+        port: Operand,
+        value: Operand,
+    },
+    PortRead32 {
+        port: Operand,
+    },
+    PortWrite32 {
+        port: Operand,
+        value: Operand,
+    },
     ModelSpecificRead {
         index: Operand,
     },
@@ -42,6 +56,7 @@ pub enum RegisterAccessEvent<Operand = ValueId> {
         index: Operand,
         target: MachineId,
     },
+    TimeStampCounterRead,
 }
 
 impl<Operand> RegisterAccessEvent<Operand> {
@@ -56,23 +71,33 @@ impl<Operand> RegisterAccessEvent<Operand> {
             Self::Write { register, .. } => AsmRegisterOperation::SystemWrite(*register),
             Self::PortRead { .. } => AsmRegisterOperation::PortRead,
             Self::PortWrite { .. } => AsmRegisterOperation::PortWrite,
+            Self::PortRead16 { .. } => AsmRegisterOperation::PortRead16,
+            Self::PortWrite16 { .. } => AsmRegisterOperation::PortWrite16,
+            Self::PortRead32 { .. } => AsmRegisterOperation::PortRead32,
+            Self::PortWrite32 { .. } => AsmRegisterOperation::PortWrite32,
             Self::ModelSpecificRead { .. } => AsmRegisterOperation::ModelSpecificRead,
             Self::ModelSpecificWrite { .. } => AsmRegisterOperation::ModelSpecificWrite,
             Self::ModelSpecificEntryWrite { .. } => AsmRegisterOperation::ModelSpecificEntryWrite,
+            Self::TimeStampCounterRead => AsmRegisterOperation::TimeStampCounterRead,
         }
     }
 
     pub fn inputs(&self) -> impl Iterator<Item = &Operand> {
         match self {
             Self::Read { .. }
+            | Self::TimeStampCounterRead
             | Self::ProcessorHalt
             | Self::SwapGsBase
             | Self::SoftwareInterrupt { .. }
             | Self::InterruptControl { .. }
             | Self::MemoryFence { .. } => [None, None],
             Self::Write { value, .. } => [Some(value), None],
-            Self::PortRead { port } => [Some(port), None],
-            Self::PortWrite { port, value } => [Some(port), Some(value)],
+            Self::PortRead { port } | Self::PortRead16 { port } | Self::PortRead32 { port } => {
+                [Some(port), None]
+            }
+            Self::PortWrite { port, value }
+            | Self::PortWrite16 { port, value }
+            | Self::PortWrite32 { port, value } => [Some(port), Some(value)],
             Self::ModelSpecificRead { index } => [Some(index), None],
             Self::ModelSpecificWrite { index, value } => [Some(index), Some(value)],
             Self::ModelSpecificEntryWrite { index, .. } => [Some(index), None],
@@ -107,6 +132,16 @@ impl<Operand> RegisterAccessEvent<Operand> {
                 port: map(port)?,
                 value: map(value)?,
             },
+            Self::PortRead16 { port } => RegisterAccessEvent::PortRead16 { port: map(port)? },
+            Self::PortWrite16 { port, value } => RegisterAccessEvent::PortWrite16 {
+                port: map(port)?,
+                value: map(value)?,
+            },
+            Self::PortRead32 { port } => RegisterAccessEvent::PortRead32 { port: map(port)? },
+            Self::PortWrite32 { port, value } => RegisterAccessEvent::PortWrite32 {
+                port: map(port)?,
+                value: map(value)?,
+            },
             Self::ModelSpecificRead { index } => {
                 RegisterAccessEvent::ModelSpecificRead { index: map(index)? }
             }
@@ -120,6 +155,7 @@ impl<Operand> RegisterAccessEvent<Operand> {
                     target: *target,
                 }
             }
+            Self::TimeStampCounterRead => RegisterAccessEvent::TimeStampCounterRead,
         })
     }
 }

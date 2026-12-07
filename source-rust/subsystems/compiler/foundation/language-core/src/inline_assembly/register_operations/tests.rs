@@ -81,6 +81,30 @@ fn x86_register_signatures_retain_exact_carriers_and_catalog_identity() {
             None,
         ),
         (
+            "asm#port_in16",
+            AsmRegisterOperation::PortRead16,
+            &[U16][..],
+            Some(U16),
+        ),
+        (
+            "asm#port_out16",
+            AsmRegisterOperation::PortWrite16,
+            &[U16, U16][..],
+            None,
+        ),
+        (
+            "asm#port_in32",
+            AsmRegisterOperation::PortRead32,
+            &[U16][..],
+            Some(U32),
+        ),
+        (
+            "asm#port_out32",
+            AsmRegisterOperation::PortWrite32,
+            &[U16, U32][..],
+            None,
+        ),
+        (
             "asm#rdmsr",
             AsmRegisterOperation::ModelSpecificRead,
             &[U32][..],
@@ -91,6 +115,12 @@ fn x86_register_signatures_retain_exact_carriers_and_catalog_identity() {
             AsmRegisterOperation::ModelSpecificWrite,
             &[U32, U64][..],
             None,
+        ),
+        (
+            "asm#rdtsc",
+            AsmRegisterOperation::TimeStampCounterRead,
+            &[][..],
+            Some(U64),
         ),
     ] {
         assert_eq!(
@@ -108,6 +138,11 @@ fn x86_register_signatures_retain_exact_carriers_and_catalog_identity() {
             AsmTargetApplicability::X86_64
         );
     }
+    assert!(!AsmRegisterOperation::TimeStampCounterRead.requires_service_authority());
+    assert!(AsmRegisterOperation::PortRead16.requires_service_authority());
+    assert!(AsmRegisterOperation::PortWrite16.requires_service_authority());
+    assert!(AsmRegisterOperation::PortRead32.requires_service_authority());
+    assert!(AsmRegisterOperation::PortWrite32.requires_service_authority());
     let entry_write = AsmRegisterOperation::ModelSpecificEntryWrite;
     assert_eq!(
         AsmRegisterOperation::from_catalog_tag(entry_write.catalog_tag()),
@@ -121,7 +156,7 @@ fn x86_register_signatures_retain_exact_carriers_and_catalog_identity() {
         entry_write.target_applicability(),
         AsmTargetApplicability::X86_64
     );
-    for tag in [0x202, 0x303, 0x404, u16::MAX] {
+    for tag in [0x206, 0x304, 0x404, u16::MAX] {
         assert_eq!(AsmRegisterOperation::from_catalog_tag(tag), None);
     }
 }

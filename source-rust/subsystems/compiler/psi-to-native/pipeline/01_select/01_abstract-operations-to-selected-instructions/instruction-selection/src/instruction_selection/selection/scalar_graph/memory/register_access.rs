@@ -114,10 +114,15 @@ pub(crate) fn emit(
         }
         RegisterOperation::SystemRead(_) => keys.system_register_read,
         RegisterOperation::SystemWrite(_) => keys.system_register_write,
-        RegisterOperation::PortRead => keys.port_register_read,
-        RegisterOperation::PortWrite => keys.port_register_write,
+        RegisterOperation::PortRead
+        | RegisterOperation::PortRead16
+        | RegisterOperation::PortRead32 => keys.port_register_read,
+        RegisterOperation::PortWrite
+        | RegisterOperation::PortWrite16
+        | RegisterOperation::PortWrite32 => keys.port_register_write,
         RegisterOperation::ModelSpecificRead => keys.model_specific_read,
         RegisterOperation::ModelSpecificWrite => keys.model_specific_write,
+        RegisterOperation::TimeStampCounterRead => keys.time_stamp_counter_read,
         RegisterOperation::ProcessorHalt => keys.processor_halt,
         RegisterOperation::SwapGsBase => keys.swap_gs_base,
         RegisterOperation::SoftwareInterrupt(_) => keys.software_interrupt,

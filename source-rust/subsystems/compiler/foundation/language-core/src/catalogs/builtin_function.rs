@@ -221,6 +221,14 @@ pub enum BuiltinFunction {
     /// `asm { int N }`: invokes an admitted x86-64 software interrupt vector (`CD ib`)
     /// under `MachineControl + InterruptControl`. Unnameable from source.
     AsmSoftwareInterrupt,
+    /// `asm { inw dst, port }`, `asm { outw port, val }`, `asm { inl dst, port }`,
+    /// `asm { outl port, val }`: 16-bit and 32-bit x86-64 port I/O under `PortIo`.
+    AsmPortIn16,
+    AsmPortOut16,
+    AsmPortIn32,
+    AsmPortOut32,
+    /// `asm { rdtsc dst }`: reads the unprivileged 64-bit x86-64 timestamp counter.
+    AsmReadTsc,
 }
 
 macro_rules! roster {
@@ -230,7 +238,7 @@ macro_rules! roster {
 }
 
 impl BuiltinFunction {
-    pub const COUNT: usize = 118;
+    pub const COUNT: usize = 123;
 
     /*
         The closed inventory in slot order: every compiler-installed builtin
@@ -376,6 +384,11 @@ impl BuiltinFunction {
         (Self::AsmFxRstor64, "asm#fxrstor64"),
         (Self::AsmSwapGs, "asm#swapgs"),
         (Self::AsmSoftwareInterrupt, "asm#int"),
+        (Self::AsmPortIn16, "asm#port_in16"),
+        (Self::AsmPortOut16, "asm#port_out16"),
+        (Self::AsmPortIn32, "asm#port_in32"),
+        (Self::AsmPortOut32, "asm#port_out32"),
+        (Self::AsmReadTsc, "asm#rdtsc"),
     ];
 
     pub fn from_ordinal(ordinal: usize) -> Option<Self> {
@@ -411,20 +424,25 @@ impl BuiltinFunction {
 
     /*
         Whether this builtin is one of the value-position asm intrinsics
-        (`in`, `pushfq`, `rdmsr`): the parser desugars the instruction to
-        `<dest> = asm#...(..)`, so the call yields a value in expression
-        position where every other asm intrinsic is a statement call. A
-        receiverless value call to one of these is therefore not an unresolved
-        machine call. The control- and system-register reads (`read_crN`,
-        `read_<sysreg>`) are value-position too, but their names, mnemonics and
-        operand contracts are owned by `language_core::inline_assembly`'s
-        register catalogs, which the same sites ask beside this predicate; this
-        set is exactly the three value intrinsics that are not register reads.
+        (`in`, `inw`, `inl`, `pushfq`, `rdmsr`, `rdtsc`): the parser desugars
+        the instruction to `<dest> = asm#...(..)`, so the call yields a value
+        in expression position where every other asm intrinsic is a statement
+        call. A receiverless value call to one of these is therefore not an
+        unresolved machine call. The control- and system-register reads
+        (`read_crN`, `read_<sysreg>`) are value-position too, but their names,
+        mnemonics and operand contracts are owned by
+        `language_core::inline_assembly`'s register catalogs, which the same
+        sites ask beside this predicate.
     */
     pub const fn is_value_position_asm_intrinsic(self) -> bool {
         matches!(
             self,
-            Self::AsmPortIn | Self::AsmSnapshotFlags | Self::AsmReadMsr
+            Self::AsmPortIn
+                | Self::AsmPortIn16
+                | Self::AsmPortIn32
+                | Self::AsmSnapshotFlags
+                | Self::AsmReadMsr
+                | Self::AsmReadTsc
         )
     }
 
