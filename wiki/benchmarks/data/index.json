@@ -10,7 +10,16 @@
         }
       ]
     },
-    { "id": "linux_x86_64", "machines": [] },
+    {
+      "id": "linux_x86_64",
+      "machines": [
+        {
+          "id": "intel-xeon-2c-8g",
+          "label": "Intel Xeon @ 2.30GHz (2c · 8 GiB)",
+          "file": "linux_x86_64--intel-xeon-2c-8g.json"
+        }
+      ]
+    },
     { "id": "linux_arm64", "machines": [] },
     { "id": "macos_x86_64", "machines": [] },
     {
