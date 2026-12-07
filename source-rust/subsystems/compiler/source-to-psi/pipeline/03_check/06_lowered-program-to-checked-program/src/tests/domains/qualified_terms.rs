@@ -1719,3 +1719,63 @@ machine entry() -> u32 in Marked {
         "{stripped_err}"
     );
 }
+
+/// A predicated domain declared on an arithmetic-policy-qualified carrier
+/// gives `self` that carrier's qualification inside its `requires` clause, so
+/// casts like `(self as - |numeric_policy|::Wrapping) != 0u32` establish and
+/// transport the predicate and reject values that violate it.
+#[test]
+fn a_predicated_domain_on_an_arithmetic_policy_carrier_keeps_self_qualification() {
+    let positive = "
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data WrapU32 = u32 in |numeric_policy|::Wrapping;
+domain WrapU32::NonZeroWrap requires (self as - |numeric_policy|::Wrapping) != 0u32;
+
+machine consume(value: WrapU32 in NonZeroWrap) -> u32
+ensures result != 0u32 {
+    value as -NonZeroWrap - |numeric_policy|::Wrapping
+}
+
+machine entry() -> u32 {
+    let wrapped: WrapU32 = 7u32 as + |numeric_policy|::Wrapping;
+    let non_zero: WrapU32 in NonZeroWrap = wrapped as = |numeric_policy|::Wrapping +NonZeroWrap;
+    consume(non_zero)
+}
+";
+    let typed = boundary_calls::typed(positive);
+    let entry = boundary_calls::entry(&typed);
+    let prepared = crate::prepare_fixture(typed);
+    let compilation = crate::lowering::prepare_compilation(
+        &prepared,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[entry],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("predicated domain on a Wrapping-qualified carrier must lower");
+    let verdict = crate::tests::entryless::whole_subject_result(crate::judge_compilation(
+        compilation.program,
+    ))
+    .unwrap();
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("predicated domain on a Wrapping-qualified carrier must be accepted: {verdict:?}");
+    };
+    let bytes = terminal_codec::encode_module(&accepted.elaboration.module).unwrap();
+    let received = terminal_codec::decode_module(&bytes).unwrap();
+    terminal_codec::sealing::prepare_received_execution(&received).unwrap();
+
+    let zero_violates_predicate = positive.replace("7u32", "0u32");
+    let rejected = judged_invocation(&zero_violates_predicate);
+    assert!(
+        matches!(rejected, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "zero must fail NonZeroWrap's predicate: {rejected:?}"
+    );
+}
