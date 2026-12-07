@@ -33,7 +33,7 @@ fn fixture() -> (
     let selected = SelectedInstruction {
         id: instruction,
         kind: SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(0_u8.into()),
+            value: IntegerValue::Unsigned(0x1122_3344_5566_7788_u64.into()),
         },
         constraint: RegisterConstraintKey {
             family: RegisterConstraintFamily::Instruction,
@@ -56,7 +56,7 @@ fn fixture() -> (
     let machine = PostAllocationMachineInstruction {
         instruction,
         address: None,
-        alternative: MachineAlternative {
+        alternative: std::sync::Arc::new(MachineAlternative {
             key: MachineAlternativeKey {
                 family: MachineAlternativeFamily::MaterializeI64,
                 variant: 0,
@@ -65,24 +65,25 @@ fn fixture() -> (
             size: MachineSizeKnowledge::ExactBytes(10),
             latency: MachineLatencyKnowledge::StableBaselineUnavailable,
             encoded: MachineEncodedEffects::fallthrough_v1(vec![], vec![0]),
-        },
+        }),
         operands: vec![PhysicalOperandFootprint {
             operand: 0,
             virtual_register,
             class: rax.class,
             view: rax.id,
             access: RegisterOperandAccess::Def,
-            storage_units: rax.units.clone(),
-            read_units: vec![],
-            write_units: rax.write_units.clone(),
+            storage_units: rax.units.as_slice().into(),
+            read_units: Vec::new().into(),
+            write_units: rax.write_units.as_slice().into(),
             write_semantics: Some(rax.write_semantics),
-        }],
-        implicit_unit_uses: vec![],
-        implicit_unit_defs: vec![],
-        implicit_unit_clobbers: vec![],
-        unit_uses: vec![],
-        unit_defs: rax.write_units.clone(),
-        unit_clobbers: vec![],
+        }]
+        .into_boxed_slice(),
+        implicit_unit_uses: Vec::new().into(),
+        implicit_unit_defs: Vec::new().into(),
+        implicit_unit_clobbers: Vec::new().into(),
+        unit_uses: Vec::new().into(),
+        unit_defs: rax.write_units.as_slice().into(),
+        unit_clobbers: Vec::new().into(),
     };
     (physical, selected, machine)
 }
@@ -95,15 +96,16 @@ fn make_jump_fixture(
     selected.kind = SelectedInstructionKind::Jump;
     selected.constraint = isa_x86_64::X86_64_JUMP;
     selected.operands.clear();
-    machine.operands.clear();
-    machine.unit_defs.clear();
-    machine.alternative.key = MachineAlternativeKey {
+    machine.operands = Box::default();
+    machine.unit_defs = Vec::new().into();
+    let alternative = std::sync::Arc::make_mut(&mut machine.alternative);
+    alternative.key = MachineAlternativeKey {
         family: MachineAlternativeFamily::Jump,
         variant: 0,
     };
-    machine.alternative.size = MachineSizeKnowledge::ExactBytes(5);
-    machine.alternative.encoded =
-        isa_x86_64::encode_x86_64_selected_jump_form(physical, machine.alternative.key, 0)
+    alternative.size = MachineSizeKnowledge::ExactBytes(5);
+    alternative.encoded =
+        isa_x86_64::encode_x86_64_selected_jump_form(physical, alternative.key, 0)
             .unwrap()
             .footprint()
             .encoded
@@ -179,7 +181,7 @@ fn current_machine_encoding_preserves_ordinary_bytes_and_rejects_retired_disposi
     assert!(matches!(row.state, SelectedFormEncodingState::Encoded));
     assert_eq!(
         encoded.bytes(row.code),
-        &[0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0]
+        &[0x48, 0xb8, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11]
     );
     replay_fixture_row(target, &selected, &machine, physical, &row, &encoded).unwrap();
     let mut changed = row.clone();
@@ -230,9 +232,12 @@ fn check_callable_rows(lends_owner: bool) {
     .unwrap();
     let constraint = if lends_owner {
         use selected_instructions::calls::private_inputs;
-        for alternative in &mut declaration.alternatives {
-            alternative.encoded = private_inputs::with_owner_effects(&alternative.encoded).unwrap();
+        let mut alternatives: Vec<_> = declaration.alternatives.iter().cloned().collect();
+        for alternative in &mut alternatives {
+            let inner = std::sync::Arc::make_mut(alternative);
+            inner.encoded = private_inputs::with_owner_effects(&inner.encoded).unwrap();
         }
+        declaration.alternatives = alternatives.into();
         private_inputs::add(
             &constraint,
             private_inputs::execution_owner(physical).unwrap(),
@@ -255,18 +260,9 @@ fn check_callable_rows(lends_owner: bool) {
         clobbers: constraint.clobbers.clone(),
         provenance: SelectedInstructionProvenance::default(),
     };
-    let mut machine = PostAllocationMachineInstruction {
-        instruction: selected.id,
-        address: None,
-        alternative: declaration.alternatives[0].clone(),
-        operands: Vec::new(),
-        implicit_unit_uses: constraint.implicit_uses.clone(),
-        implicit_unit_defs: constraint.implicit_defs.clone(),
-        implicit_unit_clobbers: constraint.clobbers.clone(),
-        unit_uses: constraint.implicit_uses.clone(),
-        unit_defs: constraint.implicit_defs.clone(),
-        unit_clobbers: constraint.clobbers.clone(),
-    };
+    let mut operands = Vec::new();
+    let mut unit_uses = constraint.implicit_uses.clone();
+    let mut unit_defs = constraint.implicit_defs.clone();
     for expected in &constraint.operands {
         let view = physical.model().view(expected.fixed_view.unwrap()).unwrap();
         let virtual_register = VirtualRegisterId(u32::from(expected.operand));
@@ -281,35 +277,47 @@ fn check_callable_rows(lends_owner: bool) {
             tied_to: expected.tied_to,
             early_clobber: expected.early_clobber,
         });
-        machine.operands.push(PhysicalOperandFootprint {
+        operands.push(PhysicalOperandFootprint {
             operand: expected.operand,
             virtual_register,
             class: view.class,
             view: view.id,
             access: expected.access,
-            storage_units: view.units.clone(),
+            storage_units: view.units.as_slice().into(),
             read_units: if reads {
-                view.units.clone()
+                view.units.as_slice().into()
             } else {
-                Vec::new()
+                Vec::new().into()
             },
             write_units: if reads {
-                Vec::new()
+                Vec::new().into()
             } else {
-                view.write_units.clone()
+                view.write_units.as_slice().into()
             },
             write_semantics: (!reads).then_some(view.write_semantics),
         });
         if reads {
-            machine.unit_uses.extend_from_slice(&view.units);
+            unit_uses.extend_from_slice(&view.units);
         } else {
-            machine.unit_defs.extend_from_slice(&view.write_units);
+            unit_defs.extend_from_slice(&view.write_units);
         }
     }
-    machine.unit_uses.sort_unstable();
-    machine.unit_uses.dedup();
-    machine.unit_defs.sort_unstable();
-    machine.unit_defs.dedup();
+    unit_uses.sort_unstable();
+    unit_uses.dedup();
+    unit_defs.sort_unstable();
+    unit_defs.dedup();
+    let machine = PostAllocationMachineInstruction {
+        instruction: selected.id,
+        address: None,
+        alternative: declaration.alternatives[0].clone(),
+        operands: operands.into_boxed_slice(),
+        implicit_unit_uses: constraint.implicit_uses.as_slice().into(),
+        implicit_unit_defs: constraint.implicit_defs.as_slice().into(),
+        implicit_unit_clobbers: constraint.clobbers.as_slice().into(),
+        unit_uses: unit_uses.into(),
+        unit_defs: unit_defs.into(),
+        unit_clobbers: constraint.clobbers.as_slice().into(),
+    };
 
     // Exercise the real row router and independent receiver rather than an ISA
     // helper.
@@ -323,7 +331,13 @@ fn check_callable_rows(lends_owner: bool) {
 
     let mut missing = machine.clone();
     let selector = physical.model().view_named("x16").unwrap().id;
-    missing.operands.retain(|operand| operand.view != selector);
+    missing.operands = missing
+        .operands
+        .iter()
+        .filter(|operand| operand.view != selector)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into_boxed_slice();
     assert!(matches!(
         encode_fixture_row(
             target,
@@ -490,18 +504,9 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                 clobbers: Vec::new(),
                 provenance: SelectedInstructionProvenance::default(),
             };
-            let mut machine = PostAllocationMachineInstruction {
-                instruction: selected.id,
-                alternative: declaration.alternatives[0].clone(),
-                operands: Vec::new(),
-                address: Some(address),
-                implicit_unit_uses: Vec::new(),
-                implicit_unit_defs: Vec::new(),
-                implicit_unit_clobbers: Vec::new(),
-                unit_uses: Vec::new(),
-                unit_defs: Vec::new(),
-                unit_clobbers: Vec::new(),
-            };
+            let mut operands = Vec::new();
+            let mut unit_uses = Vec::new();
+            let mut unit_defs = Vec::new();
             for (operand, name, access) in [
                 (
                     0,
@@ -526,31 +531,43 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                     tied_to: None,
                     early_clobber: false,
                 });
-                machine.operands.push(PhysicalOperandFootprint {
+                operands.push(PhysicalOperandFootprint {
                     operand,
                     virtual_register,
                     class: view.class,
                     view: view.id,
                     access,
-                    storage_units: view.units.clone(),
+                    storage_units: view.units.as_slice().into(),
                     read_units: if reads {
-                        view.units.clone()
+                        view.units.as_slice().into()
                     } else {
-                        Vec::new()
+                        Vec::new().into()
                     },
                     write_units: if reads {
-                        Vec::new()
+                        Vec::new().into()
                     } else {
-                        view.write_units.clone()
+                        view.write_units.as_slice().into()
                     },
                     write_semantics: (!reads).then_some(view.write_semantics),
                 });
                 if reads {
-                    machine.unit_uses.extend_from_slice(&view.units);
+                    unit_uses.extend_from_slice(&view.units);
                 } else {
-                    machine.unit_defs.extend_from_slice(&view.write_units);
+                    unit_defs.extend_from_slice(&view.write_units);
                 }
             }
+            let machine = PostAllocationMachineInstruction {
+                instruction: selected.id,
+                alternative: declaration.alternatives[0].clone(),
+                operands: operands.into_boxed_slice(),
+                address: Some(Box::new(address)),
+                implicit_unit_uses: Vec::new().into(),
+                implicit_unit_defs: Vec::new().into(),
+                implicit_unit_clobbers: Vec::new().into(),
+                unit_uses: unit_uses.into(),
+                unit_defs: unit_defs.into(),
+                unit_clobbers: Vec::new().into(),
+            };
             let function = PostAllocationMachineFunction {
                 machine: MachineId::new(1).unwrap(),
                 outgoing_arguments: Vec::new(),
@@ -587,7 +604,9 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                 let mut changed_encoded = encoded.clone();
                 match mutation {
                     0 => {
-                        changed_machine.alternative.encoded.memory =
+                        std::sync::Arc::make_mut(&mut changed_machine.alternative)
+                            .encoded
+                            .memory =
                             selected_instructions::MachineEncodedMemoryEffect::ReadPointerV1 {
                                 pointer_operand: 0,
                                 byte_count: 8,
@@ -603,8 +622,9 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                         changed_encoded.bytes_mut(changed_row.code)[0] ^= 1;
                     }
                     _ => {
-                        changed_machine.alternative.key.family =
-                            selected_instructions::MachineAlternativeFamily::Load64
+                        std::sync::Arc::make_mut(&mut changed_machine.alternative)
+                            .key
+                            .family = selected_instructions::MachineAlternativeFamily::Load64
                     }
                 }
                 assert!(
@@ -635,10 +655,10 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                 .is_err()
             );
             let mut foreign_machine = machine.clone();
-            foreign_machine.address = Some(PhysicalAddressOperation::Load64 {
+            foreign_machine.address = Some(Box::new(PhysicalAddressOperation::Load64 {
                 base_operand: 0,
                 byte_offset: 2,
-            });
+            }));
             let foreign =
                 encoding_admission::frame_address::resolve(&function, None, &foreign_machine)
                     .unwrap();
@@ -674,8 +694,7 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
 fn implicit_effect_drift_rejects_in_producer_and_replay() {
     let mut encoded = SelectedFormEncodedRowStore::new();
     let (physical, selected, mut machine) = fixture();
-    machine
-        .alternative
+    std::sync::Arc::make_mut(&mut machine.alternative)
         .encoded
         .implicit_unit_defs
         .push(RegisterUnitId(0xdead));
@@ -687,8 +706,7 @@ fn implicit_effect_drift_rejects_in_producer_and_replay() {
     ));
     let (physical, selected, machine) = fixture();
     let mut mutated = machine.clone();
-    mutated
-        .alternative
+    std::sync::Arc::make_mut(&mut mutated.alternative)
         .encoded
         .implicit_unit_defs
         .push(RegisterUnitId(0xdead));
@@ -756,7 +774,7 @@ fn declared_size_drift_rejects_in_producer_and_replay() {
         },
     ] {
         let (physical, selected, mut machine) = fixture();
-        machine.alternative.size = knowledge;
+        std::sync::Arc::make_mut(&mut machine.alternative).size = knowledge;
         assert!(matches!(
             encode_fixture_row(target, &selected, &machine, physical, None, &mut encoded),
             Err(Error::SizeDeclarationMismatch(
@@ -765,7 +783,7 @@ fn declared_size_drift_rejects_in_producer_and_replay() {
         ));
         let (physical, selected, machine) = fixture();
         let mut mutated = machine.clone();
-        mutated.alternative.size = knowledge;
+        std::sync::Arc::make_mut(&mut mutated.alternative).size = knowledge;
         let row =
             encode_fixture_row(target, &selected, &machine, physical, None, &mut encoded).unwrap();
         assert!(matches!(
@@ -776,10 +794,11 @@ fn declared_size_drift_rejects_in_producer_and_replay() {
         ));
     }
     let (physical, selected, mut machine) = fixture();
-    machine.alternative.size = MachineSizeKnowledge::EncoderResolved {
-        minimum_bytes: 1,
-        maximum_bytes: Some(15),
-    };
+    std::sync::Arc::make_mut(&mut machine.alternative).size =
+        MachineSizeKnowledge::EncoderResolved {
+            minimum_bytes: 1,
+            maximum_bytes: Some(15),
+        };
     let row =
         encode_fixture_row(target, &selected, &machine, physical, None, &mut encoded).unwrap();
     replay_fixture_row(target, &selected, &machine, physical, &row, &encoded).unwrap();

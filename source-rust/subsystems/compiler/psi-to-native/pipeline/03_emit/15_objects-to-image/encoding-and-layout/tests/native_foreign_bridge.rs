@@ -214,9 +214,12 @@ fn actual_c_retention_stack_float_and_record_calls() {
     let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let provider = repository
         .ancestors()
-        .nth(7)
-        .unwrap()
-        .join("samples/spec/build/foreign_retained_shared_borrow/fixture/provider.c");
+        .find_map(|dir| {
+            let candidate =
+                dir.join("samples/spec/build/foreign_retained_shared_borrow/fixture/provider.c");
+            candidate.is_file().then_some(candidate)
+        })
+        .expect("repository fixture provider.c exists");
     let executable = directory.join(if cfg!(windows) { "probe.exe" } else { "probe" });
     let output = Command::new(std::env::var_os("CC").unwrap_or_else(|| {
         if cfg!(windows) {
