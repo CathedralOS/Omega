@@ -995,7 +995,7 @@ fn encoded_effects(
                 },
             )
         }
-        S::PackedMaterializeZero => plain(vec![], vec![0]),
+        S::PackedMaterializeZero | S::MaterializeScalarFloatImmediate => plain(vec![], vec![0]),
         S::PackedCopy128Reg => plain(vec![0], vec![1]),
         S::PackedConcatU8x8Reg | S::PackedShuffleGeneralI16x8Reg => plain(vec![0, 1], vec![2]),
         S::PackedDeinterleave3U8x16MemToRegs | S::PackedDeinterleave4U8x16MemToRegs => {

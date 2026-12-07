@@ -861,6 +861,14 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::ScalarRepresentationView { .. } => {
                         integer_conversion::emit(source, operation, &mut builder, function)?
                     }
+                    LegalizedScalarInstructionKind::Constant(_)
+                        if ieee_float_arithmetic::try_emit_immediate_constant(
+                            operation,
+                            &mut builder,
+                        )? =>
+                    {
+                        continue;
+                    }
                     LegalizedScalarInstructionKind::BitwiseAnd { .. }
                     | LegalizedScalarInstructionKind::BitwiseNot { .. }
                     | LegalizedScalarInstructionKind::BitwiseOr { .. }

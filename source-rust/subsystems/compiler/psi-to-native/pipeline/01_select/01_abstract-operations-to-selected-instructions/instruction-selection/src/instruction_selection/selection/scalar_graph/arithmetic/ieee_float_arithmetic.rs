@@ -36,6 +36,7 @@ pub(crate) struct NativeFloatRegKeys {
     to_gpr64_key: RegisterConstraintKey,
     pub(crate) float64_to_vec128_key: RegisterConstraintKey,
     pub(crate) vec128_to_float64_key: RegisterConstraintKey,
+    pub(crate) materialize_imm_key: Option<RegisterConstraintKey>,
 }
 
 impl NativeFloatRegKeys {
@@ -66,6 +67,11 @@ impl NativeFloatRegKeys {
         let to_row = catalog.constraint(to_gpr64_key)?;
         let f2v_row = catalog.constraint(float64_to_vec128_key)?;
         let v2f_row = catalog.constraint(vec128_to_float64_key)?;
+        let materialize_imm_key = keys.materialize_scalar_float_immediate.filter(|&key| {
+            catalog
+                .constraint(key)
+                .is_some_and(|row| row.operands.len() == 1)
+        });
 
         let vec128_class = binary_row.operands.first()?.class;
         let float64_class = f2v_row.operands.first()?.class;
@@ -90,6 +96,12 @@ impl NativeFloatRegKeys {
         {
             return None;
         }
+        let materialize_imm_key = materialize_imm_key.filter(|&key| {
+            catalog
+                .constraint(key)
+                .and_then(|row| row.operands.first())
+                .is_some_and(|op| op.class == vec128_class)
+        });
         Some(Self {
             vec128_class,
             float64_class,
@@ -100,6 +112,7 @@ impl NativeFloatRegKeys {
             to_gpr64_key,
             float64_to_vec128_key,
             vec128_to_float64_key,
+            materialize_imm_key,
         })
     }
 }
@@ -121,6 +134,23 @@ fn is_scalar_ieee_float(scalar_type: ClosedScalarType) -> bool {
         scalar_type,
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32 | IeeeFloatFormat::Binary64)
     )
+}
+
+pub(crate) fn encodable_float_constant(
+    instruction: &LegalizedScalarInstruction,
+) -> Option<(IeeeFloatFormat, u64)> {
+    let LegalizedScalarInstructionKind::Constant(semantic_vocabulary::IntegerValue::Unsigned(bits)) =
+        instruction.kind
+    else {
+        return None;
+    };
+    let result = instruction.result?;
+    let ClosedScalarType::IeeeFloat(format) = result.scalar_type else {
+        return None;
+    };
+    let bits = u64::try_from(bits).ok()?;
+    selected_instructions::instructions::aarch64_scalar_float_immediate_encoding(format, bits)?;
+    Some((format, bits))
 }
 
 fn call_uses_value_only_as_register_float_arg(call: &LegalizedScalarCall, value: ValueId) -> bool {
@@ -297,7 +327,9 @@ impl ScalarFloatPlan {
                                 .as_ref()
                                 .is_some_and(is_register_float_placement)
                 );
-                if (is_fp_candidate || is_call_candidate)
+                let is_const_candidate = reg_keys.materialize_imm_key.is_some()
+                    && encodable_float_constant(instruction).is_some();
+                if (is_fp_candidate || is_call_candidate || is_const_candidate)
                     && let Some(result) = instruction.result
                     && is_scalar_ieee_float(result.scalar_type)
                 {
@@ -812,6 +844,44 @@ fn ensure_vec_operand(
         .live_float_registers
         .insert(value, vec_reg, site, value_type, false);
     Ok(vec_reg)
+}
+
+pub(crate) fn try_emit_immediate_constant(
+    operation: &LegalizedScalarInstruction,
+    state: &mut Builder<'_>,
+) -> Result<bool, SelectedInstructionError> {
+    let Some(reg_keys) = state.scalar_float_plan.keys else {
+        return Ok(false);
+    };
+    let Some(imm_key) = reg_keys.materialize_imm_key else {
+        return Ok(false);
+    };
+    let Some(result) = operation.result else {
+        return Ok(false);
+    };
+    if !state.scalar_float_plan.is_vec_only(result.value) {
+        return Ok(false);
+    }
+    let Some((format, bits)) = encodable_float_constant(operation) else {
+        return Ok(false);
+    };
+    let dst_vec = state.register(result.value, result.definition_site, result.scalar_type)?;
+    state.registers[dst_vec.0 as usize].class = reg_keys.vec128_class;
+    let provenance = operation_provenance(operation, vec![result.value]);
+    state.emit(
+        SelectedInstructionKind::MaterializeScalarFloatImmediate { format, bits },
+        imm_key,
+        &[dst_vec],
+        provenance,
+    )?;
+    state.live_float_registers.insert(
+        result.value,
+        dst_vec,
+        result.definition_site,
+        result.scalar_type,
+        true,
+    );
+    Ok(true)
 }
 
 pub(crate) fn emit(
@@ -1357,5 +1427,119 @@ mod tests {
         assert!(!plan.is_entry_vec_only(v_param));
         assert!(plan.is_vec_only(v_call));
         assert!(plan.is_vec_only(v_sum));
+    }
+
+    #[test]
+    fn scalar_float_plan_admits_encodable_float_constants_only_on_aarch64() {
+        let arm_target = NativeTarget::macos_arm64();
+        let x64_target = NativeTarget::linux_x64();
+        let f64_shape = calling_conventions::ValueShape::for_internal_scalar(f64_ty()).unwrap();
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(arm_target),
+            &CallSignature {
+                parameters: vec![f64_shape],
+                result: Some(f64_shape),
+            },
+        )
+        .unwrap();
+        let v_param = ValueId::new(1).unwrap();
+        let v_k15 = ValueId::new(2).unwrap();
+        let v_k0 = ValueId::new(3).unwrap();
+        let v_kbad = ValueId::new(4).unwrap();
+        let v_s1 = ValueId::new(5).unwrap();
+        let v_s2 = ValueId::new(6).unwrap();
+        let v_s3 = ValueId::new(7).unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let const_inst = |op: u64, val: u64, node: u32, bits: u64| LegalizedScalarInstruction {
+            operation: OperationId::new(op).unwrap(),
+            result: Some(def(val, 1, node, f64_ty())),
+            kind: LegalizedScalarInstructionKind::Constant(
+                semantic_vocabulary::IntegerValue::Unsigned(u128::from(bits)),
+            ),
+            work: vec![],
+            effect: EffectLink {
+                input: 0,
+                output: 0,
+            },
+            ownership: vec![],
+        };
+        let func = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: call_plan.clone(),
+            parameters: vec![LegalizedScalarParameter {
+                value: v_param,
+                scalar_type: f64_ty(),
+                definition_site: ValueDefinitionSite::FunctionParameter(0),
+                placement: call_plan.parameters[0].clone(),
+            }],
+            entry_block: b1,
+            structural: None,
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: vec![],
+                structural_parameters: Vec::new().into(),
+                instructions: vec![
+                    const_inst(1, 2, 0, 1.5_f64.to_bits()),
+                    const_inst(2, 3, 1, 0.0_f64.to_bits()),
+                    const_inst(3, 4, 2, (-0.0625_f64).to_bits()),
+                    fp_inst(
+                        4,
+                        def(5, 1, 3, f64_ty()),
+                        FloatOp::Add,
+                        vec![v_param, v_k15],
+                    ),
+                    fp_inst(5, def(6, 1, 4, f64_ty()), FloatOp::Add, vec![v_s1, v_k0]),
+                    fp_inst(6, def(7, 1, 5, f64_ty()), FloatOp::Add, vec![v_s2, v_kbad]),
+                ],
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: LegalizedScalarReturnValue::Value {
+                        value: v_s3,
+                        scalar_type: f64_ty(),
+                    },
+                    work: vec![],
+                    effect: EffectLink {
+                        input: 0,
+                        output: 0,
+                    },
+                    ownership: vec![],
+                }),
+            }],
+        };
+        let required =
+            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+        let arm_env =
+            register_environment::baseline_target_register_environment(arm_target).unwrap();
+        let arm_plan = ScalarFloatPlan::analyze(
+            &func,
+            arm_target,
+            &arm_env.selected_keys(),
+            arm_env.constraints(),
+            &required,
+            &[],
+            true,
+        );
+        // Positive: `1.5` (`fmov d, #imm8`) and `+0.0` (`movi d, #0`) stay vec_only.
+        assert!(arm_plan.is_vec_only(v_k15));
+        assert!(arm_plan.is_vec_only(v_k0));
+        // Negative: `-0.0625` (exponent 2^-4) is not encodable as `fmov #imm8` and stays GPR.
+        assert!(!arm_plan.is_vec_only(v_kbad));
+
+        // Negative: baseline x86-64 leaves `ScalarFloatPlan` disabled.
+        let x64_env =
+            register_environment::baseline_target_register_environment(x64_target).unwrap();
+        let x64_plan = ScalarFloatPlan::analyze(
+            &func,
+            x64_target,
+            &x64_env.selected_keys(),
+            x64_env.constraints(),
+            &required,
+            &[],
+            true,
+        );
+        assert!(!x64_plan.is_vec_only(v_k15));
+        assert!(!x64_plan.is_vec_only(v_k0));
     }
 }

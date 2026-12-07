@@ -1478,3 +1478,84 @@ fn conditional_branch_zero_encodes_beq_canonical_and_widened_forms() {
         widened
     );
 }
+
+#[test]
+fn materialize_scalar_float_immediate_encodes_movi_zero_and_fmov_imm8() {
+    use semantic_vocabulary::IeeeFloatFormat;
+    let p = phys();
+    let k = key(Fam::MaterializeScalarFloatImmediate);
+
+    for (format, bits, reg, expected_word) in [
+        (IeeeFloatFormat::Binary64, 0u64, "q0", 0x2f00_e400_u32), // movi d0, #0
+        (IeeeFloatFormat::Binary32, 0u64, "q31", 0x2f00_e41f_u32), // movi d31, #0
+        (
+            IeeeFloatFormat::Binary64,
+            1.0_f64.to_bits(),
+            "q0",
+            0x1e6e_1000_u32, // fmov d0, #1.0
+        ),
+        (
+            IeeeFloatFormat::Binary64,
+            1.5_f64.to_bits(),
+            "q1",
+            0x1e6f_1001_u32, // fmov d1, #1.5
+        ),
+        (
+            IeeeFloatFormat::Binary64,
+            (-1.5_f64).to_bits(),
+            "q1",
+            0x1e7f_1001_u32, // fmov d1, #-1.5
+        ),
+        (
+            IeeeFloatFormat::Binary64,
+            0.125_f64.to_bits(),
+            "q1",
+            0x1e68_1001_u32, // fmov d1, #0.125
+        ),
+        (
+            IeeeFloatFormat::Binary32,
+            u64::from(1.5_f32.to_bits()),
+            "q1",
+            0x1e2f_1001_u32, // fmov s1, #1.5
+        ),
+    ] {
+        let kind = Kind::MaterializeScalarFloatImmediate { format, bits };
+        let ops = vs(p, &[reg]);
+        let encoded = encode_aarch64_selected_form(p, kind, k, &ops).unwrap();
+        assert_eq!(encoded.bytes(), le(&[expected_word]));
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, k, &ops, encoded.bytes()).unwrap(),
+            encoded
+        );
+    }
+
+    // Negative: non-imm8 constant (-0.0625, exponent 2^-4) and -0.0 must fail closed.
+    for (format, bits) in [
+        (IeeeFloatFormat::Binary64, (-0.0625_f64).to_bits()),
+        (IeeeFloatFormat::Binary64, (-0.0_f64).to_bits()),
+        (IeeeFloatFormat::Binary32, u64::from((-0.0_f32).to_bits())),
+    ] {
+        assert_eq!(
+            encode_aarch64_selected_form(
+                p,
+                Kind::MaterializeScalarFloatImmediate { format, bits },
+                k,
+                &vs(p, &["q0"]),
+            ),
+            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+        );
+    }
+    // Negative: GPR operand instead of VECTOR128 must fail closed.
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::MaterializeScalarFloatImmediate {
+                format: IeeeFloatFormat::Binary64,
+                bits: 1.5_f64.to_bits(),
+            },
+            k,
+            &vs(p, &["x0"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+}

@@ -11,6 +11,7 @@ fn is_licm_hoistable_kind(kind: &SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedToGpr64
             | SelectedInstructionKind::Float64ToVector128
             | SelectedInstructionKind::Vector128ToFloat64
+            | SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
             | SelectedInstructionKind::PackedFromGpr64Pair
             | SelectedInstructionKind::BitsToFloat32
             | SelectedInstructionKind::BitsToFloat64

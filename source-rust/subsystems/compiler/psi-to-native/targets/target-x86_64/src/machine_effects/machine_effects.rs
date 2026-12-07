@@ -663,6 +663,7 @@ fn encoded_effects(
         | Semantic::PackedToGpr64
         | Semantic::Float64ToVector128
         | Semantic::Vector128ToFloat64
+        | Semantic::MaterializeScalarFloatImmediate
         | memory::declared_semantics!() => {
             return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
@@ -872,6 +873,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedToGpr64
         | Semantic::Float64ToVector128
         | Semantic::Vector128ToFloat64
+        | Semantic::MaterializeScalarFloatImmediate
         | memory::declared_semantics!() => {
             unreachable!("semantics with a dedicated declaration have no generic size")
         }

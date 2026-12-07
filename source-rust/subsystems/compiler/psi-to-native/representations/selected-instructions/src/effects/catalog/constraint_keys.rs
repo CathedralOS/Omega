@@ -421,6 +421,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::Vector128ToFloat64 => {
                 return self.rows.vector128_to_float64;
             }
+            MachineSemanticKind::MaterializeScalarFloatImmediate => {
+                return self.rows.materialize_scalar_float_immediate;
+            }
             MachineSemanticKind::PackedFromGpr64Pair => {
                 return self.rows.packed_from_gpr64_pair;
             }

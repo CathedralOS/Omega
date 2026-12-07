@@ -208,6 +208,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         packed_to_gpr64: None,
         float64_to_vector128: None,
         vector128_to_float64: None,
+        materialize_scalar_float_immediate: None,
         packed_from_gpr64_pair: None,
         packed_add_i16x8_reg: None,
         packed_sub_i16x8_reg: None,
